@@ -4,8 +4,9 @@ SharedStorageControl, and the preliminary shareability assessment Object >>
 boundaryAssessmentFor:mode: (Companion §5). Every stored value is boundary validated for repeated
 sharing; every read and write is one linearizable event; compound operations over several cells
 are atomic only inside Transaction atomic:, whose commit publishes them at once (M5, ADR-019
-D.3-D.5). From stage 4 the manager may lend the whole storage
-(SharedStorageControl >> footprint, ADR-018 B.5; failing until WS-A6). On the cells, two disciplined structures whose facades are
+D.3-D.5). The manager may lend the whole storage (SharedStorageControl >> footprint, ADR-018 B.5) or
+ranges of its slots that it has registered (registerDisjointRanges:, §4.14.1), these outside a
+transaction only. On the cells, two disciplined structures whose facades are
 process-owned and whose SharedReference is what crosses: SharedDictionary (buckets of immutable
 SharedDictionaryEntry chains, so a reader never sees a half-updated bucket; since M5 every update
 is a transaction that publishes the chain and the count together, so any number of writers and
@@ -18,7 +19,7 @@ until a wait primitive for shared cells exists.
 
 From stage 5 (ADR-019; slice M5.0 declares, the streams build): SharedReference >> awaitAt: and
 awaitAt:put:, the waiting forms of at: and at:put: under a suspending ordinary grant (§4.14.2;
-built by WS-A9.2: a FIFO queue per storage, woken at the borrow's return, no progress promised
+built by WS-A9.2: an order for each slot, woken at the borrow's return, no progress promised
 against a borrower that never settles; inside a transaction, since WS-A9.2b, the transaction
 rolls back and waits for the borrow's return outside the queue, then runs again, ADR-019 I.3),
 and SharedRegion, a shared region of ordinary objects whose every slot is a shared

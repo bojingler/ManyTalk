@@ -20,7 +20,7 @@ use mt_core::{ClassIndex, Format, Oop, Tag};
 use mt_heap::method_dictionary::{MethodDictionary, lookup};
 use mt_heap::{Heap, HeapConfig, ImageError, ImageMeta, LoadedImage, MAGIC};
 use mt_syntax::TemporariesPolicy;
-use mt_values::{KnownClasses, StateError, Values, ValuesState};
+use mt_values::{CompilerClasses, KnownClasses, StateError, Values, ValuesState};
 
 use crate::image::image_flags;
 use crate::sha256::hex;
@@ -324,6 +324,11 @@ impl<'h> ImageView<'h> {
         Some(format!("{text} class"))
     }
 
+    /// The class object of the class `index`, through the class table.
+    pub fn class_object(&self, index: ClassIndex) -> Option<Oop> {
+        Some(self.heap.classes().get(index)?.class_object)
+    }
+
     /// The class object of `oop`'s class (`object class`), through the class table.
     pub fn class_of(&self, oop: Oop) -> Option<Oop> {
         let record = self.heap.classes().get(self.heap.class_index_of(oop)?)?;
@@ -421,10 +426,19 @@ impl<'h> ImageView<'h> {
     /// variable `Packages` of `SystemDictionary` —, in load order; empty when the image has no
     /// records (a corpus without the class `Package`, or an image of an earlier slice).
     pub fn packages(&self) -> Vec<(String, String, String)> {
-        let Some(dictionary) = self.class_named("SystemDictionary") else {
-            return Vec::new();
-        };
-        let Some(package_class) = self.class_named("Package") else {
+        self.package_records(
+            self.kernel_class("SystemDictionary"),
+            self.kernel_class("Package"),
+        )
+    }
+
+    /// [`packages`](Self::packages), the two classes given.
+    fn package_records(
+        &self,
+        dictionary: Option<Oop>,
+        package_class: Option<Oop>,
+    ) -> Vec<(String, String, String)> {
+        let (Some(dictionary), Some(package_class)) = (dictionary, package_class) else {
             return Vec::new();
         };
         let fields: Vec<String> = self
@@ -469,9 +483,15 @@ impl<'h> ImageView<'h> {
     }
 
     /// The temporaries policy of the package `name` (ADR-012 §6) from the image's package
-    /// records (ADR-021 C.1), `None` when the image has no record for it.
-    pub fn package_temporaries(&self, name: &str) -> Option<TemporariesPolicy> {
-        self.packages()
+    /// records (ADR-021 C.1), `None` when the image has no record for it. For a compilation at run
+    /// time, which knows the `classes`.
+    pub(crate) fn package_temporaries(
+        &self,
+        name: &str,
+        classes: &CompilerClasses,
+    ) -> Option<TemporariesPolicy> {
+        let object = |class: Option<ClassIndex>| class.and_then(|class| self.class_object(class));
+        self.package_records(object(classes.system_dictionary), object(classes.package))
             .into_iter()
             .find(|(package, _, _)| package == name)
             .and_then(|(_, temporaries, _)| TemporariesPolicy::from_symbol(&temporaries))
@@ -515,6 +535,23 @@ impl<'h> ImageView<'h> {
     pub fn class_named(&self, name: &str) -> Option<Oop> {
         let class = self.global(name)?;
         self.has_slots(class).then_some(class)
+    }
+
+    /// The kernel's class of this name, whatever the global is bound to: the one at its place in the
+    /// table of well-known classes, else the first of the name that the class table has. The build
+    /// records the kernel's classes before a program can make one, and the class table keeps
+    /// every class (ADR-014's amendment on the runtime's own names). The second search walks the
+    /// class table: a compilation asks `crate::live::compiler_classes`, which does it once a session.
+    pub fn kernel_class(&self, name: &str) -> Option<Oop> {
+        let named = |class: &Oop| self.class_name(*class).as_deref() == Some(name);
+        let well_known = well_known_classes::NAMES.iter().position(|&n| n == name);
+        well_known
+            .and_then(|at| self.slot(self.special(special_objects::WELL_KNOWN_CLASSES), at))
+            .filter(named)
+            .or_else(|| {
+                let recorded = self.heap.classes().iter();
+                recorded.map(|(_, record)| record.class_object).find(named)
+            })
     }
 
     /// The global binding of this name: a binary search of the globals table, whose keys are
@@ -811,14 +848,14 @@ pub fn class_index_of(view: &ImageView<'_>, class: Oop) -> Option<ClassIndex> {
     ClassIndex::new(u32::try_from(index).ok()?)
 }
 
-/// The known classes of `mt-values` as the image names them (globals lookup by class name);
+/// The known classes of `mt-values` in the image's table of well-known classes;
 /// `ScaledDecimal`, which has no well-known position, by class: the one class besides the four
 /// other numeric ones whose descriptor declares the numeric domain
 /// (`KnownClasses::with_scaled_decimal_of`; the administrator's decision D175), whatever global
 /// names it. An image with two such classes, or one of another shape, is refused.
 pub fn known_classes(view: &ImageView<'_>) -> Result<KnownClasses, InspectError> {
     let index = |name: &str| {
-        view.class_named(name)
+        view.kernel_class(name)
             .and_then(|class| class_index_of(view, class))
             .ok_or_else(|| InspectError::Layout(format!("the image has no class {name}")))
     };

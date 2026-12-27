@@ -512,6 +512,10 @@ deviation since 0.10.0, D247).
   *Amended by slice WS-RA:* removing an ordinary grant, or ending a default allocation lease (A9.1),
   first records the global clock's position on each subdivision it gives back, so that an attempt
   of the issuer's takes the authority under a view that contains the return (ADR-019's amendment).
+  *Amended 2026-12-26:* the return of a grant over a shared storage wakes, for each slot that accesses
+  wait for, the one whose turn it is, once. They are found under the lock that removes the grant, those
+  of more than 32 slots under a new one, and nothing is allocated for them (ADR-019's amendment on a turn
+  for each slot).
 
 #### B.7 Disjoint plans and sequential lending (§4.16.3–4.16.4, §14.2)
 
@@ -4605,7 +4609,8 @@ ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the adminis
   return — B.5 and the implementation note "Return without a stop (B.6)" — releases
   `Unlocked(max(GVC, saved_version) + 1)`, the version at which "M5's TL2 validation sees the
   change" (D.3).
-- **B.6**: a return wakes the storage's access queue (I.2).
+- **B.6**: a return wakes the storage's access queue (I.2): the first access whose wait it has ended
+  (ADR-019's amendment on the waiting accesses' turn), since 2026-12-26 the first for each slot.
 - **C.2**: the reserved failure and the reconstruction take `runtime_tag`'s tag (L.4, L.7).
 - **K**: the inspector lists shared regions under `lifecycle.regions` (J.9).
 
@@ -5501,3 +5506,209 @@ testWhatADescriptorIsMadeOfDoesNotChange` and `testAUnionIsWhatItsRecordSays`;
 `ConformanceDisjointPlanTest >> testAPlanKeepsTheFootprintsItWasMadeWith`; `argument_arrays.rs`'s
 `a_union_is_formed_of_the_footprints_that_were_checked`. What stays as it was is in
 `testFootprintsCollectedOneByOneFormAUnion` and `testABorrowerAsksItsFootprintForItsPartsAlone`.
+
+## Amendment (C.4, C.8: what a lease allocated is a member of the region's root subdivision, 2026-12-26)
+
+For the text of §4.13.2 and §4.13.3 in 0.11.0: "An object that was allocated under an allocation
+lease belongs, from its allocation onward, to the leaf subdivision of the destination region in which
+the owner's own allocations are placed." No layout, image format or primitive row changes.
+
+**The defect.** Consolidation relabels nothing (C.4): an object keeps the tag of its fresh
+subdivision for good. `registerSubregionContaining:` compared each member's tag with the root's, so
+the bookkeeping of a lease decided what a program could register, and an owner could lend no part of a
+graph that its children had built.
+
+**What is asked now.** `AuthorityTables::is_direct_member` walks from the object's subdivision past
+`Fresh` and `Default` subdivisions, live and ended, to the root of the region; a `Registered` one on
+the way ends the walk. The root's own tag is the first comparison. The registration then does what it
+did: the tables' record and each member's tag in one step, over a shared region inside the round of
+ADR-019 J.6, where the members are asked again. A member leaves its fresh subdivision by the new tag;
+a default subdivision whose storage escaped stays with what is left in it (A9.1).
+
+**A live lease** refuses the registration by `registration_conflict`, the check of the amendment on C.8,
+with `BorrowConflict` before any effect, whichever member it covers: the owner may hold the reference
+(a child installed it into a borrowed slot and returned the borrow). A descendant's storage is its
+issuer's after its return (C.4), so it is covered until the outermost lease has returned. An object of
+another subregion, of another region or named twice is `InvalidFootprint` first, as before.
+
+**A lease of another transaction** is not ordinary: the registration waits on its queue
+(`Lent::Local`, ADR-019 F.3) and is asked again. The rule is tested with a lease that the test installs,
+since no program comes to it. The first lease into a region that a transaction of another execution
+finds is ordinary and outlasts it, and covers what is allocated beneath; where the transaction's
+process manages the region itself, it registers nothing inside. For the same reason a
+transaction-local default lease, which has no queue to wait on, counts as covered.
+
+**Known limit: a block of a returned lease.** A process that has returned an explicit lease may not
+evaluate a block that a settled descendant left in the lease's storage (§4.21.9), and
+`in_returned_lease` knows the block by its fresh subdivision. When the owner registers that very block
+as a member of a subregion while the process still runs, the block leaves that subdivision. Once
+registered it follows §6.8.11 like any other process's block: the process evaluates it only without a
+mutable cell and without a `^`, with its own authority alone. It gains access to no object. If an exact
+answer is ever wanted, a member that is a block can move into a fresh subdivision of the same ended
+lease beneath the subregion.
+
+**After `unregister:`** the members keep the subdivision of the former registration, as an owner's own
+objects always did (§4.13.5 says nothing of it), and cannot be registered in another. Their ranges can.
+
+**Tests.** `ConformanceBuiltPartsTest` (F-34.3-863, F-34.3-864); `mt-authority`'s
+`what_a_lease_allocated_is_a_direct_member_of_its_destination`; `mt-conformance`'s
+`a_registration_waits_for_an_allocation_lease_of_another_transaction`.
+
+## Amendment (A9.1: what is made of another process's block, 2026-12-26)
+
+`admit_foreign` refuses the evaluation of a settled descendant's block in the storage of a lease that the
+process has returned (§4.21.9; the amendment on another process's block). The constructions did not ask:
+`block value` was `OwnershipError`, and `block asSafeCallable value`, `block future value` or a fork of the
+block answered. They all read the block's code and captures in `capture::resolve_plan`, which asks the
+same question now (`Interpreter::in_returned_storage`), before anything else of the block is read. It
+answers `PlanError::ReturnedStorage`, the one refusal of a plan that is no `InvalidCapture`:
+`PlanError::signals` names `OwnershipError`, as the evaluation signals. A safe callable that was made
+before the return is an object of its maker and stays usable. A block without an outer context captures
+nothing and is admitted, by its evaluation too.
+
+**Test.** `ConformanceForeignBlockTest >> testNothingIsMadeOfABlockInAReturnedLeasesStorage`.
+
+## Amendment: the ranges of a shared storage (2026-12-26)
+
+§4.14.1: "The management capability registers ranges of the storage's slots, singly or as a disjoint
+batch, under the rules of §4.13.3. The storage itself takes the place of the indexed object. It also
+unregisters them (§4.13.5)." B.5 knew the footprint of a whole storage alone. This amendment adds the
+registration. Lending a range is a change of its own, the next amendment.
+
+**The operations** are the control's: `registerRangeFrom:length:`, `registerDisjointRanges:` with
+`{ first. count }` for each range, `unregister:` and `registeredFootprints`
+(`sharedStorageRegisterRange`, `sharedStorageRegisterDisjointRanges`, `sharedStorageUnregister`,
+`sharedStorageRegisteredFootprints`). One range is a batch of one. The argument and each pair are read
+once, by the function that reads those of a region's registrations and of `unionOf:`
+(`argument_elements`), and only the integers are kept.
+
+**The order of the reasons**, before any effect: who asks (`OwnershipError`), what is no range of the
+storage (`InvalidFootprint`), a live borrow of one of the slots (`BorrowConflict`, or the wait for
+another transaction's local grant, §4.16.6), an overlap with a registration or within the batch
+(`InvalidFootprint`), no room (`ResourceExhausted`; `FaultOperation::RangeRegister`). The borrow comes
+before the overlap because whatever is lent of a storage in part is registered as well, and the second
+reason would hide the first. The descriptors, the answer and the room in the control's list are
+allocated next. Then one step that allocates no object issues the ids and fills them in. Nobody else can
+change the verdict in between: only the manager registers and lends, and it is in the primitive.
+
+**The same rule for an object of a region** (§4.13.3: a range "contains no location that a live ordinary
+borrow covers when it is registered"). C.8 refused every registration of a range of an object while
+any slot of it was lent. The registration asks for its own slots now
+(`AuthorityTables::slots_lent_by`), in the same order of the reasons. Every other structural operation
+asks for the whole object as before, the registration of a subregion among them. An allocation lease is
+asked for first and covers its object, whatever the range (`registration_conflict`, the amendments on
+C.8 and C.4 above): only a lease refuses an empty range, which has no slot.
+
+**The records.** `FootprintKind::StorageRange { storage_hash, first, len, manager }` lies in the sorted
+index of the shared region's ranges, so an overlap is found as it is for an object (ADR-021 E.4 e) and
+confirmed through the control's own list. A storage never changes its size, so nothing but `unregister:`
+ends a registration.
+
+**The manager** is a `Domain`: the creating process or, for a storage made in a turn, the actor
+(§4.14.4), as with a region (ADR-017 A.3) and a shared region (ADR-019 J.1). The slot `MANAGER` of the
+storage and `PRINCIPAL` of its control hold it as one SmallInteger, a pid or `-1 - p` for the packed
+actor id `p` (`Domain::manager_payload`). They held the pid of the turn, so the actor lost its storage
+with the turn. An actor travels in an image under its id, and manages its storages there as before.
+
+**The end of the records** (G.3). The records of footprints were freed with their region. Those of a
+storage name the shared region, which never retires, so the record of every `control footprint` stayed.
+The tables now keep them by manager, and a retirement batch frees those of the processes and actors it
+finds ended (`SharedTables::retire_owners`). Each id keeps its answer to `isValid`. A manager that lives
+on keeps the record of every footprint it has asked for.
+
+**The descriptor** of a range has the kind `#range`, `region` nil and `target` nil. The storage's object
+lies in a third hidden slot, `STORAGE`, also for the whole storage's footprint; the coverage of a borrow
+is read from there. No program may get hold of that object. So `basicAt:` refuses the slot, and
+`basicSize` does not count it: whoever walks an object from 1 to `basicSize` meets it nowhere. The walk
+that judges what crosses a boundary leaves it out too (`BoundaryKinds::set_descriptor`), so a descriptor
+crosses as it did. The two hidden slots before it hold integers and stay readable;
+`FootprintDescriptor >> isTemporary` reads one. A descriptor is known by the class that the session found
+under the global `FootprintDescriptor` when it began (`Interpreter::descriptor_class`), for reflection as for
+a borrow, so a program that binds the name to something else changes neither. `footprint target` of a whole storage still answers its
+read-only reference.
+
+**The control's list** is a region's (slots 2 and 3), so both share the code that reads it. It begins
+with the first registration. When it is full, the ranges that were unregistered are left out of the new
+one, so a storage whose ranges come and go does not grow.
+
+**In an image** no registration lives on (ADR-017 H). The session marks carry the number of footprints
+issued, and the restore issues none below it. They are saved by a session that had an actor or had
+issued a footprint. A descriptor of an earlier layout is known by its size and is invalid.
+
+**Tests.** `ConformanceSharedStorageRangesTest` (F-34.3-853), `SharedStorageRangeTest`,
+`ConformanceExhaustionTest >> testAdmissionFailureBeforeARangeIsRegisteredEstablishesNothing`; in
+mt-authority the tests of `tables.rs`, `shared_tables.rs`, `grants.rs` and `boundary.rs`; in mt-interp's `executor.rs`
+`the_footprints_of_a_storage_retire_with_its_manager`, `registrations_end_with_the_image` and
+`what_an_image_of_layout_14_holds_is_read`.
+
+## Amendment: the loans of a part of a shared storage (2026-12-26)
+
+The manager lends the ranges it has registered (§4.14.1, §4.15.2), as it lends the whole storage, and the
+holder of an exclusive loan that permits it lends a range within its own on. B.5 marks a loan in the
+storage's `STATE` word, which is right for every cell or for none. This amendment gives a cell a mark of
+its own. A transaction doesn't lend a part yet (`InvalidFootprint`, `PART_IN_TRANSACTION`).
+
+**The coverage** is `Coverage::SharedCells { storage, hash, cells }` for both, `cells` being a
+`shared::CellRange { first, len, whole }`. Two of them overlap where they have a cell of one storage in
+common, and one contains another by its bounds (§4.13.4, §4.15.2): a range of every cell names the same
+locations as the storage. An empty one has none. A union has its parts from one storage. Its record goes with
+those of its parts when the manager has ended (`AuthorityTables::create_storage_union`).
+
+**The index.** The cells of every live grant lie in the range index, beside the ranges of ordinary objects
+(ADR-022 J row 4), by the storage's identity hash, and each hit is confirmed by the storage. So a question
+about a cell costs O(log n) in the loans of its storage. Before, every question walked the storage loans
+of the whole session. A plan's pairs are swept with the ranges'.
+
+**The marks.** The orec has a fourth state, `Lent(version)`, and `STATE` a bit, `PARTS_LENT`; the count of
+the read-only loans gives up its top bit for it (ADR-005's note on layout 16).
+
+| Loan | Of the whole storage, as before | Of a part |
+|---|---|---|
+| Read-only | the count in `STATE` | its cells `Lent(v)`, and `PARTS_LENT` |
+| Exclusive, ordinary | `EXCLUSIVE_ACTIVE`, every cell `Granted(lease)` | its cells `Granted(lease)`, and `PARTS_LENT` |
+| Exclusive, of a transaction | `EXCLUSIVE_ACTIVE` | (its cells `Lent(v)`, and `PARTS_LENT`) |
+
+`Lent(v)` keeps the cell's version. A read, a validation and the extension of a view take it as
+`Unlocked(v)`, since nobody writes the cell meanwhile: a read-only loan discards no transaction that only
+read. An ordinary write and a commit's lock are refused there, as `STATE` refuses them for the whole
+storage. A commit can't ask the tables, because whoever waits for it may have their lock (ADR-019 D.6), so
+the cell has to say it. A cell that an ordinary exclusive loan has made `Granted` stays so under what is lent
+on read-only.
+
+**Who asks the tables.** `shared::cell_is_lent` reads `STATE`, and while only parts are lent the cell's
+orec. An access to a cell without a mark goes on without a lock. No mark can appear before it has reached the
+cell: a loan is accepted in a world stop, and there is no safepoint in between. One can disappear, and
+then the cell is free. While nothing is lent, an access costs the one load of `STATE` it always did.
+
+**The verdict is a cell's** (`SharedCell`: the storage, its hash, the slot). The rule is the one of the
+amendment on sub-leases (`visit_suspending`, before `suspending_among`), over the grants that cover the
+cell. Asked for the storage it would be wrong: the holder of one part would pass for the holder of another.
+The at-once rule, the diagnostics' edge, the turn of a waiting access and the position at which cells came
+back (`cell_returned_since`, before `storage_returned_since`) ask for the cell as well. A member's
+witness names the slot while a part of the storage is lent, and the storage otherwise.
+
+**The return** (B.6). `mark_cells` and `unmark_cells` (`grants/cell_marks.rs`) set the marks at each
+acceptance and restore them at the return, for every kind of coverage; the callers don't choose between
+them any more. The marks are a function of the grants that live. The cells of an exclusive loan go to the
+exclusive loan it was lent on from, or are freed above the clock. Those of any other loan are freed unless
+another part covers them. The cells of all its parts come first and `STATE` after them, and nothing is
+allocated. A return finds the turns of the slots that the loan covered; those of other slots it can't have
+changed. The transactions waiting at their retry point are woken whatever their slot, and look again.
+
+**What a loan costs a transaction.** The versions of the grants stay one pair for each storage (ADR-019's
+amendment "Refusals and grants in an attempt's view"). An attempt that has written slot 5 is discarded when
+slot 1 is lent or comes back, once for each such event. Reads aren't affected. One version for each slot would
+cost every transactional write an entry more.
+
+**An unregistration** finds the loans over a storage too (`lenders_of`), and a registration asks for the
+loans of its own slots alone (`cells_lent_by`). A range that was unregistered is `InvalidFootprint` for the
+manager (§4.13.4), so the manager is read from the descriptor's storage and not from the coverage.
+
+**An image** has no loan, so the loader refuses one with a cell that is not `Unlocked`.
+
+**Tests.** `ConformanceSharedStorageLoansTest` (F-34.3-434, F-34.3-854 to F-34.3-858) and
+`SharedStorageLoanTest`: which loans go together, unions, a sequential loan, 300 loans in one plan,
+transactions and loans beside writers. In mt-authority `random_loans_of_parts_admit_and_mark_as_the_model_says`
+compares the tables and the marks with a model that knows only who lent which cells to whom, and
+`random_runs_wake_whoever_the_order_of_each_slot_gives_the_turn` lends ranges;
+`a_lent_cell_is_read_and_validated_as_a_free_one_and_fails_the_commit_that_writes_it` is a transaction's.

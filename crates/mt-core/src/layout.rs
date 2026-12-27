@@ -146,7 +146,19 @@ use crate::Format;
 /// (appended, so no other moves). The loader compares the format, so that a binary of layout 14
 /// refuses such an image; and an image of format 3 is refused with the remedy, though it holds no
 /// stand-in. No slot index or object size changed, and the bytecode version stays 2.
-pub const RUNTIME_LAYOUT_VERSION: u16 = 15;
+///
+/// 16 since the slots of a shared storage are registered in ranges (Foundation §4.14.1; ADR-005's
+/// note "runtime layout version 16"); 15 is not used on this line of versions. A
+/// [`footprint_descriptor_object`] has a third hidden slot, the storage, which reflection does not
+/// show; a [`shared_storage_control`] has the list of its registrations and their number, and its
+/// `PRINCIPAL`, like the storage's `MANAGER`, may name an actor; [`session_marks`] have the number
+/// of the footprints issued. An image of layout 14 is still read. Its descriptors are invalid, as
+/// they were made to be. A control in it would register nothing, and it names its manager by a pid,
+/// which another process of the new session may have. No image has one: `manytalk build` alone
+/// writes an image, and the storage that goes into it takes no control, since a control crosses no
+/// boundary. No header bit, format kind or well-known class is new; the image format stays 3 and
+/// the bytecode version 2.
+pub const RUNTIME_LAYOUT_VERSION: u16 = 16;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -1056,8 +1068,15 @@ pub mod footprint_descriptor_object {
     /// holder-bound (§7.5): the descriptor stays a read-only identity object that grants nothing
     /// and crosses boundaries (§4.11.2). Every descriptor before WS-A8 holds `nil`.
     pub const LEASE: usize = 7;
-    /// Number of slots the runtime gives a descriptor: the named ones and the two hidden ones.
-    pub const SLOT_COUNT: usize = 8;
+    /// Indexed slot 2 (absolute slot 8; layout version 16): the [`super::shared_storage_object`] of
+    /// a footprint of a shared storage, whole or a range of it, else `nil`. No program reads it:
+    /// the storage object is runtime-protected and never answered, so `basicAt:` refuses the slot
+    /// and `basicSize` does not count it ([`READABLE_SLOTS`]).
+    pub const STORAGE: usize = 8;
+    /// How many slots reflection shows: the named ones and the first two hidden ones.
+    pub const READABLE_SLOTS: usize = 8;
+    /// Number of slots the runtime gives a descriptor: the named ones and the three hidden ones.
+    pub const SLOT_COUNT: usize = 9;
 }
 
 /// `StringBuilder` instances: `#instVars : [ 'buffer', 'byteCount', 'characterCount' ]`.
@@ -1592,11 +1611,13 @@ pub mod cancellation_description {
 /// [`shared_storage_object::OREC_STATE_BITS`] bits are the
 /// state and whose remaining bits are the version, attempt or lease id (ADR-006).
 pub mod shared_storage_object {
-    /// SmallInteger: `readonly_count` in the low [`READONLY_COUNT_BITS`] bits,
-    /// [`EXCLUSIVE_ACTIVE`] and [`PENDING_EXTERNAL`] above (§4.16.6; ADR-006 anti-starvation), and
-    /// since slice WS-K89 [`WATCHED`] above them.
+    /// SmallInteger: the count of the read-only loans of the whole storage in the low
+    /// [`READONLY_COUNT_BITS`] bits, then [`PARTS_LENT`], [`EXCLUSIVE_ACTIVE`] and
+    /// [`PENDING_EXTERNAL`] (§4.16.6; ADR-006 anti-starvation), and since slice WS-K89 [`WATCHED`]
+    /// above them.
     pub const STATE: usize = 0;
-    /// SmallInteger: the pid of the managing principal (the holder of the control), or `nil`.
+    /// SmallInteger: the managing principal (the holder of the control), as the control's
+    /// [`super::shared_storage_control::PRINCIPAL`] names it, or `nil`.
     pub const MANAGER: usize = 1;
     /// SmallInteger: the number of cells.
     pub const SIZE: usize = 2;
@@ -1604,20 +1625,25 @@ pub mod shared_storage_object {
     pub const NAMED_SLOTS: usize = 3;
     /// Words per cell: the value and its orec.
     pub const CELL_STRIDE: usize = 2;
-    /// Bits of [`STATE`] holding the read-only grant count.
-    pub const READONLY_COUNT_BITS: u32 = 30;
+    /// Bits of [`STATE`] holding the count of the read-only grants over the whole storage.
+    pub const READONLY_COUNT_BITS: u32 = 29;
     /// Mask of the read-only grant count in [`STATE`].
     pub const READONLY_COUNT_MASK: i64 = (1 << READONLY_COUNT_BITS) - 1;
-    /// [`STATE`] bit: an exclusive grant is active (M4 borrows).
-    pub const EXCLUSIVE_ACTIVE: i64 = 1 << READONLY_COUNT_BITS;
+    /// [`STATE`] bit: a grant over a part of the storage lives (§4.14.1; ADR-018, layout version
+    /// 16). Which cells it covers their orecs say: [`OREC_LENT`] or [`OREC_GRANTED`].
+    pub const PARTS_LENT: i64 = 1 << READONLY_COUNT_BITS;
+    /// [`STATE`] bit: an exclusive grant over the whole storage is active (M4 borrows).
+    pub const EXCLUSIVE_ACTIVE: i64 = 1 << (READONLY_COUNT_BITS + 1);
+    /// The bits of [`STATE`] that a grant sets, over the whole storage or a part of it.
+    pub const GRANTS_MASK: i64 = READONLY_COUNT_MASK | PARTS_LENT | EXCLUSIVE_ACTIVE;
     /// [`STATE`] bit: an external writer waits for the grant to end, so a re-grant must not
     /// starve it.
-    pub const PENDING_EXTERNAL: i64 = 1 << (READONLY_COUNT_BITS + 1);
+    pub const PENDING_EXTERNAL: i64 = 1 << (READONLY_COUNT_BITS + 2);
     /// [`STATE`] bit (slice WS-K89; ADR-019's note of the slice): a process may watch a cell of
     /// the storage (`mt_authority::watch`), so a store's announcement takes the registry's lock;
     /// clear, it costs the one load of this word. Set and cleared under the registry's lock; no
     /// grant reads it (every grant's test masks its own bits).
-    pub const WATCHED: i64 = 1 << (READONLY_COUNT_BITS + 2);
+    pub const WATCHED: i64 = 1 << (READONLY_COUNT_BITS + 3);
     /// Low bits of an orec word holding its state.
     pub const OREC_STATE_BITS: u32 = 2;
     /// Mask of the orec state.
@@ -1626,8 +1652,11 @@ pub mod shared_storage_object {
     pub const OREC_UNLOCKED: i64 = 0b00;
     /// Orec state `TxLocked(attempt)` (never observed before M5).
     pub const OREC_TX_LOCKED: i64 = 0b01;
-    /// Orec state `Granted(lease)` (M4).
+    /// Orec state `Granted(lease)` (M4): an ordinary exclusive grant covers the cell.
     pub const OREC_GRANTED: i64 = 0b10;
+    /// Orec state `Lent(version)` (layout version 16): a grant over a part of the storage covers the
+    /// cell and leaves it its version, a read-only one or a transaction-local one.
+    pub const OREC_LENT: i64 = 0b11;
 
     /// The slot of the value of cell `i` (0-based; the corpus index is `i + 1`).
     pub const fn value_slot(i: usize) -> usize {
@@ -1665,10 +1694,19 @@ pub mod shared_reference {
 pub mod shared_storage_control {
     /// The [`super::shared_storage_object`].
     pub const STORAGE: usize = 0;
-    /// SmallInteger: the pid of the principal.
+    /// SmallInteger: the principal (§4.14.4, "the creating process or actor domain"): a process by
+    /// its pid, or an actor by its packed id `p` as `-1 - p` (layout version 16;
+    /// `mt_authority::Domain::manager_payload`).
     pub const PRINCIPAL: usize = 1;
+    /// Array of the storage's registered range descriptors in registration order, valid or not, or
+    /// `nil` before the first (layout version 16). The same slot as
+    /// [`super::region_control_object::FOOTPRINTS`].
+    pub const FOOTPRINTS: usize = 2;
+    /// SmallInteger: number of registrations in use in [`FOOTPRINTS`]; the same slot as
+    /// [`super::region_control_object::FOOTPRINT_COUNT`].
+    pub const FOOTPRINT_COUNT: usize = 3;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 2;
+    pub const SLOT_COUNT: usize = 4;
 }
 
 /// `TransferUnit` instances (ADR-011 C.2; §4.17): the corpus `#instVars : [ 'region', 'unit' ]`;
@@ -1867,8 +1905,14 @@ pub mod session_marks {
     /// starts every slot there, so a reference or a control naming a terminated or reclaimed
     /// actor never names a later one.
     pub const ACTOR_SLOTS: usize = 2;
+    /// The footprint high-water mark (layout version 16): one past the highest footprint id the
+    /// saving session issued. No registration lives on in an image, so a saved descriptor is
+    /// invalid in the restored session, whose own footprints begin here.
+    pub const FOOTPRINT_COUNT: usize = 3;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 3;
+    pub const SLOT_COUNT: usize = 4;
+    /// The slots of the marks before layout version 16, without [`FOOTPRINT_COUNT`].
+    pub const EARLIER_SLOT_COUNT: usize = 3;
 }
 
 /// The format of the special-objects array and the other plain pointer objects of this module.
@@ -2118,6 +2162,8 @@ mod tests {
             &[
                 shared_storage_control::STORAGE,
                 shared_storage_control::PRINCIPAL,
+                shared_storage_control::FOOTPRINTS,
+                shared_storage_control::FOOTPRINT_COUNT,
             ],
             shared_storage_control::SLOT_COUNT,
         );
@@ -2159,22 +2205,19 @@ mod tests {
         assert_eq!(orec_slot(5), NAMED_SLOTS + 11);
         assert_eq!(slot_count(0), NAMED_SLOTS);
         assert_eq!(slot_count(4), NAMED_SLOTS + 8);
-        assert_eq!(EXCLUSIVE_ACTIVE & READONLY_COUNT_MASK, 0);
-        assert_eq!(
-            PENDING_EXTERNAL & (READONLY_COUNT_MASK | EXCLUSIVE_ACTIVE),
-            0
-        );
-        assert_eq!(
-            WATCHED & (READONLY_COUNT_MASK | EXCLUSIVE_ACTIVE | PENDING_EXTERNAL),
-            0
-        );
-        let mut states = vec![OREC_UNLOCKED, OREC_TX_LOCKED, OREC_GRANTED];
+        // The count, then one bit each, and what a grant sets lies together.
+        assert_eq!(PARTS_LENT, READONLY_COUNT_MASK + 1);
+        assert_eq!(EXCLUSIVE_ACTIVE, PARTS_LENT << 1);
+        assert_eq!(GRANTS_MASK, (EXCLUSIVE_ACTIVE << 1) - 1);
+        assert_eq!(PENDING_EXTERNAL, GRANTS_MASK + 1);
+        assert_eq!(WATCHED, PENDING_EXTERNAL << 1);
+        let mut states = vec![OREC_UNLOCKED, OREC_TX_LOCKED, OREC_GRANTED, OREC_LENT];
         for state in &states {
             assert_eq!(state & !OREC_STATE_MASK, 0);
         }
         states.sort_unstable();
         states.dedup();
-        assert_eq!(states.len(), 3, "orec states are distinct");
+        assert_eq!(states.len(), 4, "orec states are distinct");
     }
 
     #[test]
@@ -2188,6 +2231,7 @@ mod tests {
                 session_marks::REGION_COUNT,
                 session_marks::NEXT_TAG,
                 session_marks::ACTOR_SLOTS,
+                session_marks::FOOTPRINT_COUNT,
             ],
             session_marks::SLOT_COUNT,
         );
@@ -2425,6 +2469,7 @@ mod tests {
     #[test]
     fn layout_version_14_appends_the_class_of_array_literals_and_moves_nothing() {
         // ADR-042 B: one position after the others; no format kind.
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 14) };
         assert_eq!(
             well_known_classes::LITERAL_ARRAY,
             well_known_classes::SHARED_REGION + 1
@@ -2433,9 +2478,46 @@ mod tests {
     }
 
     #[test]
+    fn layout_version_16_appends_what_the_ranges_of_a_shared_storage_need() {
+        // §4.14.1: slots at the end of what is there, and nothing else moves. A control's list of
+        // registrations lies where a region's control has its own, for the code that both share.
+        assert_eq!(RUNTIME_LAYOUT_VERSION, 16);
+        assert_eq!(
+            [
+                footprint_descriptor_object::STORAGE,
+                footprint_descriptor_object::READABLE_SLOTS,
+                footprint_descriptor_object::SLOT_COUNT
+            ],
+            [8, 8, 9]
+        );
+        assert_eq!(
+            [
+                shared_storage_control::FOOTPRINTS,
+                shared_storage_control::FOOTPRINT_COUNT,
+                shared_storage_control::SLOT_COUNT
+            ],
+            [
+                region_control_object::FOOTPRINTS,
+                region_control_object::FOOTPRINT_COUNT,
+                4
+            ]
+        );
+        assert_eq!(
+            [
+                session_marks::FOOTPRINT_COUNT,
+                session_marks::EARLIER_SLOT_COUNT,
+                session_marks::SLOT_COUNT
+            ],
+            [3, 3, 4]
+        );
+        assert_eq!(well_known_classes::COUNT, 80);
+    }
+
+    #[test]
     fn layout_version_14_appends_what_restart_offers_need() {
         // ADR-041 M: three positions; slots only at the end of what is there, but for `Exception`,
         // whose new slot moves those of its subclasses.
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 14) };
         assert_eq!(
             [
                 well_known_classes::OFFER_DESCRIPTION,
@@ -2580,7 +2662,7 @@ mod tests {
         );
         assert_eq!(
             footprint_descriptor_object::SLOT_COUNT,
-            footprint_descriptor_object::NAMED_SLOTS + 2
+            footprint_descriptor_object::NAMED_SLOTS + 3
         );
         assert_eq!(
             [

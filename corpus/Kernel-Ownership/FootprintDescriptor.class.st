@@ -1,8 +1,11 @@
 "I identify registered storage (spec §4.13.1): a whole registered subregion (#subregion), a
 registered range of logical slots within one indexed object (#range), or a finite union of
-nonoverlapping footprints (#union) — and, for lending (ADR-018 B.3, B.5), a whole region
+nonoverlapping footprints of one region or one shared storage (#union) — and, for lending
+(ADR-018 B.3, B.5), a whole region
 (#region, RegionControl >> wholeRegionFootprint) or every cell of a shared storage
 (#sharedStorage, SharedStorageControl >> footprint, my target a read-only SharedReference to it).
+A range of a shared storage's slots (#range, SharedStorageControl >> registerRangeFrom:length:,
+§4.14.1) has neither a region nor a target: I do not show which storage it is.
 I denote storage, not a transitive object graph; following a reference out of me needs separate
 authority. An empty range, or a subregion without a member, denotes no location: it overlaps nothing
 and may be lent beside whatever surrounds it, but not twice in one mutable partition (§4.13.4,
@@ -10,8 +13,13 @@ and may be lent beside whatever surrounds it, but not twice in one mutable parti
 atomically; using an invalid descriptor fails with InvalidFootprint (§4.13.4), and isValid
 reports the current state. I am an immutable-content identity object created by the runtime (or,
 for a union, by unionOf:); parts answers a fresh Array each time, and storing into it changes nothing
-in me. I grant nothing (§4.11.2), so I cross boundaries, and a BorrowRequest
-over me is what an operation's plan lends.
+in me. I grant nothing (§4.11.2), and a BorrowRequest over me is what an operation's plan lends.
+
+I cross a boundary when I hold nothing that may not: as a whole region, as a shared storage or a range
+of its slots, and as a range of an object of a shared region. As a range of an object of an owned
+region I hold that object, and as a subregion or a union my parts are an Array of the process that
+made me: then a block that captures me is BoundaryViolation for a future as for a child. A borrower
+asks its lease for me (BorrowLease >> footprint), or forms the union again from the parts that cross.
 
 An allocation lease's holder describes slots of an object in its fresh storage with temporary
 footprints (spec §4.23; ADR-018 C.7; AllocationLease >> temporaryDisjointRangesOf:specifications:
@@ -34,13 +42,14 @@ FootprintDescriptor class >> new [
 
 { #category : #'instance creation' }
 FootprintDescriptor class >> unionOf: footprints [
-	"A union footprint over the given nonoverlapping footprints of one region; InvalidFootprint
-	when they overlap, belong to different regions or are invalid. footprints is an Array, read once,
-	as at: reads it: AccessSuspended while it is lent exclusively. A union can be collected footprint
-	by footprint, FootprintDescriptor unionOf: { union. next }; one within which unions lie more than
-	eight deep is valid but not lent (InvalidFootprint)."
+	"A union footprint over the given nonoverlapping footprints of one region or of one shared storage;
+	InvalidFootprint when they overlap, belong to different ones or are invalid. footprints is an Array,
+	read once, as at: reads it: AccessSuspended while it is lent exclusively. A union can be collected
+	footprint by footprint, FootprintDescriptor unionOf: { union. next }; one within which unions lie more than
+	eight deep is valid but not lent (InvalidFootprint). A union crosses no boundary: a borrower that lends
+	one on forms it again from its parts."
 	<primitive: #footprintUnion>
-	^ InvalidFootprint signal: 'cannot form a union: it takes an Array of valid footprints of one region that do not overlap'
+	^ InvalidFootprint signal: 'cannot form a union: it takes an Array of valid footprints of one region or one shared storage that do not overlap'
 ]
 
 { #category : #accessing }
@@ -56,7 +65,8 @@ FootprintDescriptor >> region [
 
 { #category : #accessing }
 FootprintDescriptor >> target [
-	"The indexed object of a range footprint; nil otherwise."
+	"The indexed object of a range footprint; nil otherwise, and nil for a range of a shared
+	storage."
 	^ target
 ]
 

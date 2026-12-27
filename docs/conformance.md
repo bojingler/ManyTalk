@@ -3722,8 +3722,6 @@ by a test of each: a row that turns out to be met gets its test and stage 1.
   allocates in a shared region allocates there itself
 - **lending a part of a shared storage** (§4.14.1): 2 rows — the management capability registers and lends
   ranges of the storage's slots; today a `SharedStorage` is lent as a whole
-- **waiting order for each slot** (§4.14.2): 1 row — accesses wait in order for each slot, not for each
-  storage
 - **waiting-access selection** (§4.14.5): 15 rows — an extent in which accesses to the objects of a
   shared region wait for a grant
 - **transfer arguments** (§15.11.2): 12 rows — a message carries a unit in a one-shot argument object

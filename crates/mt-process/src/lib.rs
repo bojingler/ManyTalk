@@ -360,23 +360,23 @@ impl WaitReason {
 /// [`NativeKind::AccessWait`] frame reaches them (ADR-019 I.2, slice WS-A9.2): the frame names its
 /// queue and ticket, and whatever ends the access pops it — the access performed, a revalidation
 /// that failed, a cancellation delivered at the `Resend` frame above it, the process's fatal end
-/// ([`Process::leave_access_waits`]) —, so its ticket leaves the queue and the access whose turn it
-/// is then is woken: the baton passes on every exit. The primitive that queues the access
-/// installs the session's implementation in [`Process::access_exit`]; `mt-process` knows neither
-/// the tables nor the scheduler.
+/// ([`Process::leave_access_waits`]) —, so its ticket leaves the queue and the access to the same
+/// slot whose turn it is then is woken: the baton passes on every exit. The primitive that queues
+/// the access installs the session's implementation in [`Process::access_exit`]; `mt-process` knows
+/// neither the tables nor the scheduler.
 ///
 /// **The retry wait of an attempt** (ADR-019 I.3, slice WS-A9.2b): a transaction's boundary frame
 /// waiting at its retry point for the grants over a storage (`AtomicPhase::Retry` with
-/// [`RetryWait::Grants`]) is registered among that storage's retry waiters — beside the FIFO, with
+/// [`RetryWait::Grants`]) is registered among that storage's retry waiters — beside the queue, with
 /// no ticket —, and whatever takes the frame off the stack while it waits there — the cancellation
 /// the retry point delivers, the fatal end — leaves the registration through
 /// [`leave_retry`](Self::leave_retry), so no registration outlives its wait and wakes the process
 /// later for another one. The retry-wait hook that registers the process installs the session's
 /// implementation here too.
 pub trait AccessExit: Send + Sync + std::fmt::Debug {
-    /// The access `ticket` of `queue` has ended: its ticket leaves, and the first access left whose
-    /// wait has ended is woken. Idempotent; allocates nothing (§27.6.8: a fatal end's settlement
-    /// runs it).
+    /// The access `ticket` of `queue` has ended: its ticket leaves, and the first access left to
+    /// the same slot whose wait has ended is woken. Idempotent; allocates nothing (§27.6.8: a fatal
+    /// end's settlement runs it).
     fn leave(&self, queue: AccessWaitIdx, ticket: u64);
 
     /// The retry wait of process `pid` over `storage` has ended (ADR-019 I.3): its registration
@@ -686,8 +686,8 @@ pub struct Process {
     /// end; a transaction at its retry point (`RetryWait::Lease`), registered with its age and
     /// released when the transaction ends — its boundary frame leaves the stack — or the process
     /// does. The tables keep the registrations ([`AccessExit::leave_pending`] releases every one of
-    /// the process's); a local ticket of a storage's FIFO registers with its ticket instead. A root
-    /// while it names a storage.
+    /// the process's); a local ticket of a storage's queue registers with its ticket instead. A
+    /// root while it names a storage.
     pub pending: Option<PendingKey>,
     /// The process's attempt table of restricted Level 0 (ADR-022 C.2; [`level0::Level0Table`]):
     /// allocated at its first candidate send (slice WS-L1.1), `None` before and in every process
@@ -3901,6 +3901,7 @@ mod tests {
             phase: AtomicPhase::Retry {
                 wait: RetryWait::Grants {
                     storage: int(41),
+                    slot: 4,
                     op: Access::Read,
                 },
                 age: mt_core::AttemptId(7),
@@ -4137,6 +4138,7 @@ mod tests {
         };
         let grants = |n| RetryWait::Grants {
             storage: int(n),
+            slot: 4,
             op: Access::Write,
         };
         let recorded = Arc::new(Recorded::default());

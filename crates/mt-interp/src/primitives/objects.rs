@@ -4,7 +4,8 @@
 use mt_authority::{AccessFault, read_slot_resolving};
 use mt_bytecode::layout::{block, method};
 use mt_core::layout::{
-    class_object, global_binding, method_dictionary, special_objects, well_known_classes,
+    class_object, footprint_descriptor_object as fd, global_binding, method_dictionary,
+    special_objects, well_known_classes,
 };
 use mt_core::{Branch, Format, Oop, Tag};
 use mt_heap::method_dictionary::{
@@ -318,7 +319,9 @@ fn weak_store_refusal(
 }
 
 /// Number of indexed slots of `oop` as Smalltalk sees them (0 for immediates and objects
-/// without indexed part; `basicResize:` may have shrunk the count below the physical one).
+/// without indexed part; `basicResize:` may have shrunk the count below the physical one). A
+/// `FootprintDescriptor`'s last one is not among them: it holds a shared storage's object, which
+/// no program sees (`footprint_descriptor_object::STORAGE`).
 pub(super) fn indexed_size(interp: &Interpreter, heap: &Heap, oop: Oop) -> usize {
     if !oop.is_reference() {
         return 0;
@@ -326,7 +329,15 @@ pub(super) fn indexed_size(interp: &Interpreter, heap: &Heap, oop: Oop) -> usize
     let len = interp.logical_len(heap, oop);
     match heap.format(oop) {
         Format::Bytes | Format::Words => len,
-        _ => len.saturating_sub(instance_size(heap, oop)),
+        _ => {
+            let named = instance_size(heap, oop);
+            let hidden = len == fd::SLOT_COUNT
+                && named == fd::NAMED_SLOTS
+                && interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)
+                    == Some(heap.class_index(oop));
+            let len = if hidden { fd::READABLE_SLOTS } else { len };
+            len.saturating_sub(named)
+        }
     }
 }
 
@@ -1603,12 +1614,12 @@ pub fn behavior_is_abstract(
 ) -> Out {
     let class = recorded_receiver_or_fail!(interp, heap, process, call);
     let index = interp.class_index_of_class(heap, class).ok();
-    let name = rt_slot(heap, class, class_object::NAME)?;
     let is_abstract = class_kind(heap, class)? == class_object::KIND_ABSTRACT
-        || index.is_some() && index == interp.well_known_class(well_known_classes::OBJECT)
         || index.is_some_and(|index| is_remote_root(interp, index))
-        || symbol_is(heap, name, b"IdentityObject")
-        || symbol_is(heap, name, b"ValueObject");
+        || index.is_some()
+            && ["Object", "IdentityObject", global_names::VALUE_OBJECT]
+                .into_iter()
+                .any(|root| index == interp.global_class(heap, root));
     ret(interp.boolean(is_abstract))
 }
 
@@ -2169,7 +2180,7 @@ pub fn value_class_declare(
         return Ok(refused);
     }
     let superclass = interp
-        .global(heap, global_names::VALUE_OBJECT)
+        .global_class_object(heap, global_names::VALUE_OBJECT)
         .unwrap_or(interp.nil);
     let result = super::system::with_host(interp, heap, process, |host, heap, roots| {
         host.define_value_class(

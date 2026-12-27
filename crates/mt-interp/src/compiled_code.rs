@@ -669,8 +669,7 @@ struct ModelClass {
 impl ModelClass {
     fn resolve(interp: &Interpreter, heap: &Heap, name: &str) -> Converted<ModelClass> {
         let class = interp
-            .global(heap, name)
-            .filter(|c| interp.is_class_object(heap, *c))
+            .global_class_object(heap, name)
             .ok_or_else(|| format!("the image has no class {name}"))?;
         Ok(ModelClass {
             class,

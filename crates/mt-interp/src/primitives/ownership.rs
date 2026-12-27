@@ -32,7 +32,7 @@
 //! shared region's object, and `transferUnitDefine` (`mt-facilities`) the region itself.
 
 use mt_authority::precedence::Mark;
-use mt_authority::shared as cells;
+use mt_authority::shared::{self as cells, CellRange};
 use mt_authority::tm::Decided;
 use mt_authority::{
     Access, AccessFault, AuthorityContext, Coverage, Domain, FootprintId, FootprintKind,
@@ -44,8 +44,8 @@ use mt_core::{
     AllocationClass, Branch, ClassIndex, FaultOperation, InjectionPoint, LeaseIdx, NoAllocZone,
     Oop, Pid, Tag,
 };
-use mt_heap::{AllocRequest, Heap, SharedHeap};
-use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, LeaseKind, Reservation, ReturnStep};
+use mt_heap::{AllocRequest, Heap};
+use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, Reservation, ReturnStep};
 use mt_process::{FaultCompletion, FrameKind, Marker, NativeKind, Process, WaitReason};
 
 use super::objects::{indexed_size, instance_size};
@@ -56,35 +56,6 @@ use crate::placeholders::{
 };
 use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
 use crate::{Interpreter, VmError};
-
-/// Sets the marks of the `SharedStorage` whose cells the installed grant of `request` covers
-/// (ADR-018 B.5; ADR-020 I.3), in the acceptance's world stop and under the tables' write lock that
-/// installed it, before any `shared*` primitive can run: an ordinary exclusive grant sets
-/// `EXCLUSIVE_ACTIVE` and `Granted` orecs, the version its return resumes from saved; a
-/// transaction-local exclusive grant sets `EXCLUSIVE_ACTIVE` alone and leaves the orecs
-/// `Unlocked` — its holder's writes stay in its redo buffer until the outer commit, its reads are
-/// recorded TL2 reads, and every access path checks the verdict before it touches an orec —; a
-/// read-only grant counts itself. Nothing for any other coverage.
-pub(crate) fn set_storage_marks(
-    tables: &mut mt_authority::AuthorityTables,
-    heap: &SharedHeap,
-    request: &GrantRequest,
-    lease: LeaseIdx,
-) {
-    let Coverage::SharedCells { storage } = request.coverage else {
-        return;
-    };
-    match (request.kind, request.class) {
-        (LeaseKind::Exclusive, GrantClass::Ordinary) => {
-            let saved = cells::grant_exclusive(heap, storage, lease.slot);
-            tables.set_saved_version(lease, saved);
-        }
-        (LeaseKind::Exclusive, GrantClass::TransactionLocal(_)) => {
-            cells::grant_exclusive_local(heap, storage);
-        }
-        _ => cells::grant_read_only(heap, storage),
-    }
-}
 
 type Out = Result<PrimResult, VmError>;
 
@@ -579,6 +550,45 @@ pub(super) fn lent_storage_conflict(
     call: &PrimCall,
     target: Oop,
 ) -> Option<PrimResult> {
+    let every = (0, u32::MAX);
+    let message = "a live grant covers the storage: its membership and layout are stable while it is lent (§4.13.4)";
+    lent_slots_conflict(interp, heap, process, call, target, every, message)
+}
+
+/// The refusal of a range that is registered while a live borrow covers one of its slots
+/// (§4.13.3: a range "contains no location that a live ordinary borrow covers when it is
+/// registered; otherwise the registration fails with `BorrowConflict`"); a transaction-local
+/// grant over one is waited for (§4.16.6). `first` counts from 1. What is lent beside the range is
+/// no obstacle.
+fn lent_range_conflict(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    target: Oop,
+    (first, len): (i64, i64),
+) -> Option<PrimResult> {
+    let slots = ((first - 1) as u32, len as u32);
+    lent_slots_conflict(interp, heap, process, call, target, slots, RANGE_IS_LENT)
+}
+
+/// Why a transaction lends no part of a shared storage.
+pub(crate) const PART_IN_TRANSACTION: &str = "a part of a shared storage is lent outside a transaction only: lending one inside a transaction is not supported yet (§4.14.1, §20.13.2)";
+
+/// Why a range that a live borrow covers is not registered.
+const RANGE_IS_LENT: &str = "a live borrow covers a slot of the range (§4.13.3)";
+
+/// [`lent_storage_conflict`] for the indexed slots `slots`, `(first, length)` from 0, with the text
+/// of the `BorrowConflict`.
+fn lent_slots_conflict(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    target: Oop,
+    slots: (u32, u32),
+    message: &str,
+) -> Option<PrimResult> {
     if !target.is_reference() {
         return None;
     }
@@ -586,7 +596,7 @@ pub(super) fn lent_storage_conflict(
     let hash = heap.ident_hash(target);
     let (lent, entitled, ground, returned) = {
         let tables = interp.authority.read();
-        let lent = tables.storage_lent_by(tag, target, hash, Some(&process.authority));
+        let lent = tables.slots_lent_by(tag, target, hash, slots, Some(&process.authority));
         let returned = match (lent, &process.attempt) {
             (mt_authority::Lent::No, Some(_)) => tables.returned_since(tag, Access::Write),
             _ => 0,
@@ -628,28 +638,54 @@ pub(super) fn lent_storage_conflict(
         return Some(retry);
     }
     if entitled {
-        return Some(signal_borrow_conflict(
-            interp,
-            heap,
-            process,
-            call,
-            "a live grant covers the storage: its membership and layout are stable while it is lent (§4.13.4)",
-        ));
+        return Some(signal_borrow_conflict(interp, heap, process, call, message));
     }
     Some(fault(interp, heap, process, call, AccessFault::Ownership))
 }
 
+/// The elements of `array`, an Array or an array literal that the caller hands to a registration or a
+/// union, `size` of them where it has to have a size. They are read once, by the caller's authority
+/// ([`read_arguments`]: `AccessSuspended` where the Array is lent, `OwnershipError` where it is
+/// another process's): somebody else may write it while the primitive runs, the borrower of a slot or
+/// anyone in a shared region, so what this answers is what is checked and used. `Err` is the
+/// primitive's answer, a failure for anything that is no such Array.
+fn argument_elements(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    array: Oop,
+    size: Option<usize>,
+) -> Result<Vec<Oop>, PrimResult> {
+    if !interp.is_array(heap, array) {
+        return Err(PrimResult::Fail);
+    }
+    let count = interp.logical_len(heap, array);
+    if size.is_some_and(|size| size != count) {
+        return Err(PrimResult::Fail);
+    }
+    match read_arguments(interp, heap, process, array, count) {
+        Ok(elements) => Ok(elements),
+        // Its owner has shrunk it since it was counted.
+        Err(AccessFault::NoSuchSlot) => Err(PrimResult::Fail),
+        Err(f) => Err(fault(interp, heap, process, call, f)),
+    }
+}
+
 /// The refusal of a registration that names `target`, by the manager of its region: `BorrowConflict`
-/// while a live ordinary allocation lease covers the object (ADR-018 C.8, §4.21.5), an explicit one or
+/// while a live ordinary allocation lease covers the object (§4.13.2, §4.13.3), an explicit one or
 /// a child's default lease, which has no grant that [`lent_storage_conflict`] could find; then what
 /// that answers for the live borrows, and for the leases of another execution's open transaction,
-/// which the registration waits for. Before any effect.
+/// which the registration waits for. A registration of a `range`, `(first, length)` from 1, asks for
+/// the borrows of its own slots alone ([`lent_range_conflict`]); a lease covers the object whatever
+/// the range, an empty one too. Before any effect.
 fn registration_conflict(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
     target: Oop,
+    range: Option<(i64, i64)>,
 ) -> Option<PrimResult> {
     let tag = heap.tag(target);
     let leased = (interp.authority.read()).ordinary_lease_over(&process.authority, tag);
@@ -659,22 +695,27 @@ fn registration_conflict(
             heap,
             process,
             call,
-            "a live allocation lease covers the object: only its holder reaches it until the lease returns (§4.21.5)",
+            "a live allocation lease covers the object: it is registered once the outermost lease over it has returned (§4.13.2)",
         ));
     }
-    lent_storage_conflict(interp, heap, process, call, target)
+    match range {
+        Some(range) => lent_range_conflict(interp, heap, process, call, target, range),
+        None => lent_storage_conflict(interp, heap, process, call, target),
+    }
 }
 
 /// What a structural operation of the owner answers that would invalidate a registration lent as
-/// `lent` says (§4.13.4: the registration stays valid until the grant returns), before any
-/// effect: `BorrowConflict` for an ordinary grant, the wait for another transaction's (§4.16.6),
-/// `OwnershipError` for the own transaction's (ADR-020 I.1); `None` where nothing lends it.
+/// `lent` says (§4.13.4: the registration stays valid until the grant returns), or that would
+/// register what is lent so, before any effect: `BorrowConflict` with `message` for an ordinary
+/// grant, the wait for another transaction's (§4.16.6), `OwnershipError` for the own transaction's
+/// (ADR-020 I.1); `None` where nothing lends it.
 fn lent_registration_conflict(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
     lent: mt_authority::Lent,
+    message: &str,
 ) -> Option<PrimResult> {
     match lent {
         mt_authority::Lent::No => None,
@@ -682,13 +723,9 @@ fn lent_registration_conflict(
         mt_authority::Lent::Family(_) => {
             Some(fault(interp, heap, process, call, AccessFault::Ownership))
         }
-        mt_authority::Lent::Ordinary => Some(signal_borrow_conflict(
-            interp,
-            heap,
-            process,
-            call,
-            "a live grant depends on a registration the operation would invalidate (§4.13.4)",
-        )),
+        mt_authority::Lent::Ordinary => {
+            Some(signal_borrow_conflict(interp, heap, process, call, message))
+        }
     }
 }
 
@@ -735,17 +772,17 @@ fn footprint_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<Footprint
 }
 
 /// [`footprint_of`] with the `FootprintDescriptor` class's index given: a caller that reads many
-/// descriptors looks the class up once, since `Interpreter::global_class` scans the globals
-/// table by name — a scan per descriptor was most of what a registration cost in a binary
-/// search over the control's list (ADR-021 E.4 (e), slice A11.1).
+/// descriptors asks `Interpreter::global_class` once (ADR-021 E.4 (e), slice A11.1).
 fn descriptor_footprint(
     heap: &Heap,
     oop: Oop,
     descriptor_class: ClassIndex,
 ) -> Option<FootprintId> {
+    // A shorter one comes from an image of an earlier layout, whose footprints ended with the
+    // session that saved it: its id may be another footprint's now.
     if !oop.is_reference()
         || heap.class_index_of(oop) != Some(descriptor_class)
-        || heap.len(oop) <= fd::PLACEHOLDER_FOOTPRINT_ID
+        || heap.len(oop) < fd::PLACEHOLDER_SLOT_COUNT
     {
         return None;
     }
@@ -774,7 +811,8 @@ fn ranges_overlap(first_a: i64, len_a: i64, first_b: i64, len_b: i64) -> bool {
     len_a > 0 && len_b > 0 && first_a < first_b + len_b && first_b < first_a + len_a
 }
 
-/// The descriptors registered in `control`'s region, in registration order (valid or not).
+/// The descriptors registered in `control`'s region or shared storage, in registration order (valid
+/// or not).
 fn registrations(heap: &Heap, control: Oop) -> Result<Vec<Oop>, VmError> {
     let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS)?;
     let count = rt_int(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT)? as usize;
@@ -857,6 +895,8 @@ struct Spec {
     kind: &'static [u8],
     control: Oop,
     target: Oop,
+    /// The storage object of a shared storage's footprint or of a union of such, null for any other.
+    storage: Oop,
     first: Option<i64>,
     length: Option<i64>,
     parts: Oop,
@@ -876,7 +916,7 @@ fn new_descriptor(
     let mark = interp.scratch.len();
     interp
         .scratch
-        .extend([spec.control, spec.target, spec.parts]);
+        .extend([spec.control, spec.target, spec.parts, spec.storage]);
     let kind = interp.intern(heap, process, spec.kind)?;
     interp.scratch.push(kind);
     let descriptor = interp.alloc(
@@ -884,11 +924,12 @@ fn new_descriptor(
         process,
         AllocRequest::pointers(class, fd::PLACEHOLDER_SLOT_COUNT).with_tag(Tag::RUNTIME),
     )?;
-    let (control, target, parts, kind) = (
+    let (control, target, parts, storage, kind) = (
         interp.scratch[mark],
         interp.scratch[mark + 1],
         interp.scratch[mark + 2],
         interp.scratch[mark + 3],
+        interp.scratch[mark + 4],
     );
     interp.scratch.truncate(mark);
     let nil = interp.nil;
@@ -932,6 +973,12 @@ fn new_descriptor(
     )?;
     // A registration has no issuing lease (ADR-018 A.2; temporary footprints are WS-A8's).
     rt_set_slot(heap, descriptor, fd::PLACEHOLDER_LEASE, nil)?;
+    rt_set_slot(
+        heap,
+        descriptor,
+        fd::PLACEHOLDER_STORAGE,
+        if storage.is_null() { nil } else { storage },
+    )?;
     // Immutable-content identity object (the corpus accessors are plain slot reads).
     heap.set_tag(descriptor, Tag::VALUE);
     Ok(descriptor)
@@ -1027,7 +1074,8 @@ fn range_spec_ok(
     first - 1 + len <= size
 }
 
-/// `RegionControl >> registerRangeOf:from:length:` (§4.13.3).
+/// `RegionControl >> registerRangeOf:from:length:` (§4.13.3). A borrow of one of its slots is the
+/// reason before an overlap with a registration, as what is lent is registered itself.
 pub fn region_register_range(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1048,13 +1096,15 @@ pub fn region_register_range(
     let (Some(first), Some(len)) = (int_arg(call, process, 1), int_arg(call, process, 2)) else {
         return Ok(PrimResult::Fail);
     };
-    if !range_spec_ok(interp, heap, region, target, first, len)
-        || overlaps_registration(interp, heap, control, region, target, first, len)?
-    {
+    if !range_spec_ok(interp, heap, region, target, first, len) {
         return Ok(PrimResult::Fail);
     }
-    if let Some(out) = registration_conflict(interp, heap, process, call, target) {
+    let range = Some((first, len));
+    if let Some(out) = registration_conflict(interp, heap, process, call, target, range) {
         return Ok(out);
+    }
+    if overlaps_registration(interp, heap, control, region, target, first, len)? {
+        return Ok(PrimResult::Fail);
     }
     let size = indexed_size(interp, heap, target) as u32;
     let Ok(id) = interp.authority.register_range(
@@ -1075,6 +1125,7 @@ pub fn region_register_range(
             kind: b"range",
             control,
             target,
+            storage: Oop::NULL,
             first: Some(first),
             length: Some(len),
             parts: Oop::NULL,
@@ -1090,13 +1141,12 @@ pub fn region_register_range(
 }
 
 /// `RegionControl >> registerDisjointRanges:` (§4.13.3): every `{object. first. count}`
-/// specification is validated (kinds, membership, bounds, overlap with existing registrations
-/// and pairwise disjointness) before anything is registered; then all are, in order.
+/// specification is validated (kinds, membership, bounds, a lease over its object or a borrow of
+/// one of its slots, overlap with existing registrations and pairwise disjointness) before anything
+/// is registered; then all are, in order.
 ///
 /// The argument and each specification are read once, by the caller's authority
-/// ([`read_arguments`]: `AccessSuspended` where one is lent): another process may write them while
-/// this one runs — the borrower of a slot, or anyone in a shared region. What was read is what is
-/// validated and registered.
+/// ([`argument_elements`]). What was read is what is validated and registered.
 pub fn region_register_disjoint_ranges(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1114,22 +1164,15 @@ pub fn region_register_disjoint_ranges(
         return Ok(r);
     }
     let specs = call.arg(process, 0);
-    if !interp.is_array(heap, specs) {
-        return Ok(PrimResult::Fail);
-    }
-    let count = interp.logical_len(heap, specs);
-    let specs = match read_arguments(interp, heap, process, specs, count) {
+    let specs = match argument_elements(interp, heap, process, call, specs, None) {
         Ok(specs) => specs,
-        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+        Err(out) => return Ok(out),
     };
-    let mut parsed: Vec<(Oop, i64, i64)> = Vec::with_capacity(count);
+    let mut parsed: Vec<(Oop, i64, i64)> = Vec::with_capacity(specs.len());
     for spec in specs {
-        if !interp.is_array(heap, spec) || interp.logical_len(heap, spec) != 3 {
-            return Ok(PrimResult::Fail);
-        }
-        let spec = match read_arguments(interp, heap, process, spec, 3) {
+        let spec = match argument_elements(interp, heap, process, call, spec, Some(3)) {
             Ok(spec) => spec,
-            Err(f) => return Ok(fault(interp, heap, process, call, f)),
+            Err(out) => return Ok(out),
         };
         let target = spec[0];
         let (Some(first), Some(len)) =
@@ -1137,19 +1180,24 @@ pub fn region_register_disjoint_ranges(
         else {
             return Ok(PrimResult::Fail);
         };
-        if !range_spec_ok(interp, heap, region, target, first, len)
-            || overlaps_registration(interp, heap, control, region, target, first, len)?
-            || parsed
-                .iter()
-                .any(|&(t, f, l)| t == target && ranges_overlap(first, len, f, l))
-        {
+        if !range_spec_ok(interp, heap, region, target, first, len) {
             return Ok(PrimResult::Fail);
         }
         parsed.push((target, first, len));
     }
-    for &(target, _, _) in &parsed {
-        if let Some(out) = registration_conflict(interp, heap, process, call, target) {
+    for &(target, first, len) in &parsed {
+        let range = Some((first, len));
+        if let Some(out) = registration_conflict(interp, heap, process, call, target, range) {
             return Ok(out);
+        }
+    }
+    for (i, &(target, first, len)) in parsed.iter().enumerate() {
+        if overlaps_registration(interp, heap, control, region, target, first, len)?
+            || parsed[..i]
+                .iter()
+                .any(|&(t, f, l)| t == target && ranges_overlap(first, len, f, l))
+        {
+            return Ok(PrimResult::Fail);
         }
     }
     // The targets as they were validated, rooted across the allocations of the registration.
@@ -1203,6 +1251,7 @@ fn register_ranges(
                 kind: b"range",
                 control: call.receiver(process),
                 target,
+                storage: Oop::NULL,
                 first: Some(first),
                 length: Some(len),
                 parts: Oop::NULL,
@@ -1220,7 +1269,10 @@ fn register_ranges(
 
 /// `RegionControl >> registerSubregionContaining:` (§4.13.2): distinct direct members of the
 /// region's root subdivision move to a fresh child subdivision (their H1 tag is rewritten under
-/// the quiescence handshake, a no-op with one worker).
+/// the quiescence handshake, a no-op with one worker). What was allocated under an allocation lease
+/// into the region is such a member too, whichever fresh subdivision it carries
+/// (`AuthorityTables::is_direct_member`), and is refused only while a lease covers it
+/// ([`registration_conflict`]).
 ///
 /// The argument is read once, by the caller's authority, as in
 /// [`region_register_disjoint_ranges`]; the members that were checked are the ones that move, across
@@ -1242,23 +1294,25 @@ pub fn region_register_subregion(
         return Ok(r);
     }
     let members = call.arg(process, 0);
-    if !interp.is_array(heap, members) {
-        return Ok(PrimResult::Fail);
-    }
-    let root = interp.authority.root_tag(region);
-    let count = interp.logical_len(heap, members);
-    let members = match read_arguments(interp, heap, process, members, count) {
+    let members = match argument_elements(interp, heap, process, call, members, None) {
         Ok(members) => members,
-        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+        Err(out) => return Ok(out),
     };
-    for (i, &member) in members.iter().enumerate() {
-        if !member.is_reference() || heap.tag(member) != root || members[..i].contains(&member) {
-            return Ok(PrimResult::Fail);
+    let count = members.len();
+    {
+        let tables = interp.authority.read();
+        for (i, &member) in members.iter().enumerate() {
+            if !member.is_reference()
+                || !tables.is_direct_member(region, heap.tag(member))
+                || members[..i].contains(&member)
+            {
+                return Ok(PrimResult::Fail);
+            }
         }
     }
     // Moving members into a subregion relocates their logical membership (§4.13.2, §4.13.4).
     for &member in &members {
-        if let Some(out) = lent_storage_conflict(interp, heap, process, call, member) {
+        if let Some(out) = registration_conflict(interp, heap, process, call, member, None) {
             return Ok(out);
         }
     }
@@ -1285,14 +1339,13 @@ fn register_subregion(
     // objects any process may be accessing the members under a verdict cached for the root's tag,
     // so both happen inside a quiescence round that flushes every authority cache in it (ADR-019
     // J.6): the round is a GC point, after which the members, rooted meanwhile, are checked again.
-    let root = interp.authority.root_tag(region);
     let registered = if interp.authority.is_shared_region(region) {
         interp.install_in_round(heap, process, |interp, heap, process| {
             register_members(
                 interp,
                 heap,
                 &interp.scratch[mark..mark + count],
-                root,
+                region,
                 process,
             )
         })
@@ -1301,7 +1354,7 @@ fn register_subregion(
             interp,
             heap,
             &interp.scratch[mark..mark + count],
-            root,
+            region,
             process,
         )
     };
@@ -1329,6 +1382,7 @@ fn register_subregion(
             kind: b"subregion",
             control: call.receiver(process),
             target: Oop::NULL,
+            storage: Oop::NULL,
             first: None,
             length: None,
             parts,
@@ -1348,7 +1402,7 @@ fn register_subregion(
 type Registration = Result<(SubdivisionId, FootprintId), mt_core::ErrorCategory>;
 
 /// The registration of `registerSubregionContaining:` (§4.13.2): `members` — still direct members
-/// of the root subdivision tagged `root` — move into a fresh child subregion, the tables' record and
+/// of the root subdivision of `region` — move into a fresh child subregion, the tables' record and
 /// every member's H1 tag in one step. `None` when a member no longer is one (checked again after a
 /// quiescence round's GC point); the tables' refusal otherwise (`ResourceFailure` for a spent tag
 /// budget). `members` is the primitive's own copy, which nobody else writes.
@@ -1356,12 +1410,16 @@ fn register_members(
     interp: &Interpreter,
     heap: &Heap,
     members: &[Oop],
-    root: Tag,
+    region: RegionId,
     process: &Process,
 ) -> Option<Registration> {
-    if members.iter().any(|&member| heap.tag(member) != root) {
-        return None;
-    }
+    let root = {
+        let tables = interp.authority.read();
+        if (members.iter()).any(|&member| !tables.is_direct_member(region, heap.tag(member))) {
+            return None;
+        }
+        tables.root_tag(region)
+    };
     let registered = interp
         .authority
         .register_subregion(&process.authority, SubdivisionId(root.0));
@@ -1400,6 +1458,19 @@ pub fn region_unregister(
     {
         return Ok(PrimResult::Fail);
     }
+    unregister_footprint(interp, heap, process, call, id)
+}
+
+/// The end of the registration `id` for `unregister:` of a region's or a shared storage's control
+/// (§4.13.5), whose caller the primitive has checked: the control, or `BorrowConflict` while a live
+/// lease depends on the registration, itself or through a union.
+fn unregister_footprint(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    id: FootprintId,
+) -> Out {
     // ADR-019 F.3 (WS-A9.3; §4.16.6): a registration only transaction-local grants of other
     // attempts depend on is waited for — the owner is otherwise authorized —, then unregistered
     // after everything is validated again.
@@ -1418,7 +1489,7 @@ pub fn region_unregister(
         mt_authority::Lent::No | mt_authority::Lent::Ordinary => {}
     }
     match interp.authority.unregister(&process.authority, id) {
-        Ok(()) => Ok(PrimResult::Return(control)),
+        Ok(()) => Ok(PrimResult::Return(call.receiver(process))),
         // §4.13.5: unregistration does not revoke an accepted borrow (ADR-018 C.8).
         Err(mt_core::ErrorCategory::BorrowConflict) => Ok(signal_borrow_conflict(
             interp,
@@ -1446,7 +1517,18 @@ pub fn region_registered_footprints(
     if !interp.authority.manages(&process.authority, region) {
         return Ok(PrimResult::Fail);
     }
-    let valid: Vec<usize> = registrations(heap, control)?
+    valid_registrations(interp, heap, process, call)
+}
+
+/// A new Array of the valid registrations of the receiver, a region's or a shared storage's
+/// control, in registration order.
+fn valid_registrations(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let valid: Vec<usize> = registrations(heap, call.receiver(process))?
         .iter()
         .enumerate()
         .filter(|(_, d)| {
@@ -1473,12 +1555,18 @@ pub fn footprint_is_valid(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let Some(id) = footprint_of(interp, heap, call.receiver(process)) else {
-        return Ok(PrimResult::Fail);
+    let receiver = call.receiver(process);
+    let valid = match footprint_of(interp, heap, receiver) {
+        Some(id) => interp.authority.footprint_is_valid(id),
+        // One that an image of an earlier layout has: its registration ended with that session.
+        None if heap.tag(receiver) == Tag::VALUE
+            && heap.len(receiver) < fd::PLACEHOLDER_SLOT_COUNT =>
+        {
+            false
+        }
+        None => return Ok(PrimResult::Fail),
     };
-    Ok(PrimResult::Return(
-        interp.boolean(interp.authority.footprint_is_valid(id)),
-    ))
+    Ok(PrimResult::Return(interp.boolean(valid)))
 }
 
 /// A leaf of a footprint tree, for disjointness checks. An empty footprint — a zero-length range,
@@ -1489,10 +1577,46 @@ enum Leaf {
     Subregion(Tag),
     /// The whole region (`wholeRegionFootprint`): it overlaps every footprint of its region.
     Whole,
+    /// Cells of the one shared storage that a union has its parts of.
+    Cells(CellRange),
+}
+
+/// The shared storage that `descriptor` names and the cells of it that its record `kind` covers: a
+/// storage's footprint or a registered range of it (§4.14.1). `None` for any other footprint.
+fn storage_cells(heap: &Heap, descriptor: Oop, kind: &FootprintKind) -> Option<(Oop, CellRange)> {
+    let (hash, range) = match *kind {
+        FootprintKind::SharedStorage { storage_hash, .. } => (storage_hash, None),
+        FootprintKind::StorageRange {
+            storage_hash,
+            first,
+            len,
+            ..
+        } => (storage_hash, Some(CellRange::part(first, len))),
+        _ => return None,
+    };
+    let storage = descriptor_storage(heap, descriptor).filter(|&s| heap.ident_hash(s) == hash)?;
+    let cells = match range {
+        Some(range) => range,
+        None => CellRange::whole(cells::cell_count(heap, storage)?),
+    };
+    Some((storage, cells))
+}
+
+/// Who manages the shared storage `storage` (§4.14.4), as the storage itself records it.
+fn storage_manager(heap: &Heap, storage: Oop) -> Option<Domain> {
+    use mt_core::layout::shared_storage_object as so;
+    (rt_int(heap, storage, so::MANAGER).ok()).and_then(Domain::from_manager_payload)
+}
+
+/// The storage object in the hidden slot of `descriptor`, a shared storage's footprint, a range's or a
+/// union's of these; the slot is nil in every other one.
+fn descriptor_storage(heap: &Heap, descriptor: Oop) -> Option<Oop> {
+    (rt_slot(heap, descriptor, fd::PLACEHOLDER_STORAGE).ok())
+        .filter(|&s| s.is_reference() && s != heap.nil())
 }
 
 /// The leaves of `descriptor`, a union's by the parts its record names ([`union_parts`]), into `out`;
-/// `false` for anything that has none in a region. A union may lie within unions as deep as a program
+/// `false` for anything that is no footprint. A union may lie within unions as deep as a program
 /// has nested them, one more with each footprint it collects, so the walk keeps the parts it has still
 /// to look at in a list of its own.
 fn leaves(
@@ -1523,7 +1647,13 @@ fn leaves(
                 }
             }
             FootprintKind::WholeRegion(_) => out.push(Leaf::Whole),
-            FootprintKind::SharedStorage { .. } => return Ok(false),
+            FootprintKind::SharedStorage { .. } | FootprintKind::StorageRange { .. } => {
+                match storage_cells(heap, descriptor, &record.kind) {
+                    Some((_, cells)) if cells.len > 0 => out.push(Leaf::Cells(cells)),
+                    Some(_) => {}
+                    None => return Ok(false),
+                }
+            }
             FootprintKind::Union(ids) => {
                 let Some(parts) = union_parts(interp, heap, descriptor, ids) else {
                     return Ok(false);
@@ -1544,12 +1674,17 @@ fn disjoint(heap: &Heap, a: Leaf, b: Leaf) -> bool {
         (Leaf::Range(t, _, _), Leaf::Subregion(tag))
         | (Leaf::Subregion(tag), Leaf::Range(t, _, _)) => heap.tag(t) != tag,
         (Leaf::Subregion(x), Leaf::Subregion(y)) => x != y,
+        // One storage's, as the caller has checked.
+        (Leaf::Cells(a), Leaf::Cells(b)) => !a.overlaps(b),
+        // A storage lies in no region.
+        (Leaf::Cells(_), _) | (_, Leaf::Cells(_)) => true,
     }
 }
 
 /// `FootprintDescriptor class >> unionOf:` (§4.13.1): a union over valid, pairwise disjoint
-/// footprints of one region. Unions are descriptors, not registrations. The argument is read once, by
-/// the caller's authority, as in [`region_register_disjoint_ranges`].
+/// footprints of one region, or of one shared storage (§4.14.1), which lies in no region. Unions are
+/// descriptors, not registrations. The argument is read once, by the caller's authority, as in
+/// [`region_register_disjoint_ranges`].
 pub fn footprint_union(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1557,17 +1692,16 @@ pub fn footprint_union(
     call: &PrimCall,
 ) -> Out {
     let footprints = call.arg(process, 0);
-    if !interp.is_array(heap, footprints) || interp.logical_len(heap, footprints) == 0 {
-        return Ok(PrimResult::Fail);
-    }
-    let count = interp.logical_len(heap, footprints);
-    let footprints = match read_arguments(interp, heap, process, footprints, count) {
+    let footprints = match argument_elements(interp, heap, process, call, footprints, None) {
+        Ok(footprints) if footprints.is_empty() => return Ok(PrimResult::Fail),
         Ok(footprints) => footprints,
-        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+        Err(out) => return Ok(out),
     };
+    let count = footprints.len();
     let mut ids = Vec::new();
     let mut all_leaves = Vec::new();
-    let mut region = None;
+    // The region and the storage of the first one, which the others share.
+    let mut within = None;
     for &d in &footprints {
         let Some(id) = footprint_of(interp, heap, d) else {
             return Ok(PrimResult::Fail);
@@ -1575,10 +1709,11 @@ pub fn footprint_union(
         let Some(record) = interp.authority.footprint(id) else {
             return Ok(PrimResult::Fail);
         };
-        if !interp.authority.footprint_is_valid(id) || region.is_some_and(|r| r != record.region) {
+        let lies_in = (record.region, descriptor_storage(heap, d));
+        if !interp.authority.footprint_is_valid(id) || within.is_some_and(|w| w != lies_in) {
             return Ok(PrimResult::Fail);
         }
-        region = Some(record.region);
+        within = Some(lies_in);
         let mut mine = Vec::new();
         if !leaves(interp, heap, d, &mut mine)? {
             return Ok(PrimResult::Fail);
@@ -1592,13 +1727,17 @@ pub fn footprint_union(
         all_leaves.extend(mine);
         ids.push(id);
     }
-    let Some(region) = region else {
+    let Some((region, storage)) = within else {
         return Ok(PrimResult::Fail);
     };
-    if interp.authority.region_control(region).is_null() {
-        return Ok(PrimResult::Fail);
-    }
-    let Ok(id) = interp.authority.create_union(region, &ids) else {
+    let control = interp.authority.region_control(region);
+    let manager = storage.and_then(|storage| storage_manager(heap, storage));
+    let id = match (storage, manager) {
+        (Some(_), Some(manager)) => (interp.authority.write()).create_storage_union(manager, &ids),
+        (None, _) if !control.is_null() => interp.authority.create_union(region, &ids),
+        _ => return Ok(PrimResult::Fail),
+    };
+    let Ok(id) = id else {
         return Ok(PrimResult::Fail);
     };
     let mark = interp.scratch.len();
@@ -1620,7 +1759,12 @@ fn union_descriptor(
     count: usize,
 ) -> Result<Oop, VmError> {
     let parts = parts_array(interp, heap, process, mark, count)?;
-    let control = interp.authority.region_control(region);
+    // A shared storage's parts have no region, whose descriptor the union would name.
+    let storage = descriptor_storage(heap, interp.scratch[mark]);
+    let control = match storage {
+        Some(_) => Oop::NULL,
+        None => interp.authority.region_control(region),
+    };
     new_descriptor(
         interp,
         heap,
@@ -1629,6 +1773,7 @@ fn union_descriptor(
             kind: b"union",
             control,
             target: Oop::NULL,
+            storage: storage.unwrap_or(Oop::NULL),
             first: None,
             length: None,
             parts,
@@ -1768,7 +1913,10 @@ pub fn basic_resize(
                     .authority
                     .read()
                     .footprint_lent_by(id, Some(&process.authority));
-                if let Some(out) = lent_registration_conflict(interp, heap, process, call, lent) {
+                let message = "a live grant depends on a registration the operation would invalidate (§4.13.4)";
+                if let Some(out) =
+                    lent_registration_conflict(interp, heap, process, call, lent, message)
+                {
                     return Ok(out);
                 }
             }
@@ -1832,17 +1980,26 @@ pub struct FootprintCoverage {
     pub region: Option<RegionId>,
     /// What it covers.
     pub coverage: Coverage,
-    /// For a shared storage's footprint, the pid of the storage's manager — the one issuer
-    /// that may lend it (§4.15.2); `None` otherwise.
-    pub manager: Option<u64>,
+    /// For a shared storage's footprint, the storage's manager — the process or the actor that alone
+    /// may lend it (§4.14.4, §4.15.2); `None` otherwise.
+    pub manager: Option<Domain>,
+}
+
+impl FootprintCoverage {
+    /// Whether the execution of `issuer` manages the shared storage the footprint covers.
+    pub fn managed_by(&self, issuer: &AuthorityContext) -> bool {
+        self.manager
+            .is_some_and(|manager| Principal::of(issuer).holds(manager))
+    }
 }
 
 impl Interpreter {
     /// Resolves `descriptor`, a `FootprintDescriptor`, into what a grant would cover (ADR-018
     /// B.2–B.3): a subregion or the whole region as a subtree, a range as identity-confirmed
     /// slots of its target (the descriptor holds the target, the record its identity hash), a
-    /// union part by part. A footprint whose record is gone (a retired region's, G.3) covers
-    /// nothing; the issuer check refuses it first. `None` for anything that is not a descriptor.
+    /// union part by part, a shared storage or a range of it as its cells (§4.14.1). A footprint whose
+    /// record is gone (a retired region's, G.3) covers nothing; the issuer check refuses it first.
+    /// `None` for anything that is not a descriptor.
     pub fn footprint_coverage(&self, heap: &Heap, descriptor: Oop) -> Option<FootprintCoverage> {
         let footprint = footprint_of(self, heap, descriptor)?;
         let region = rt_slot(heap, descriptor, fd::PLACEHOLDER_REGION)
@@ -1854,16 +2011,9 @@ impl Interpreter {
             .and_then(|id| u32::try_from(id).ok())
             .map(RegionId);
         let coverage = self.descriptor_coverage(heap, descriptor, 0)?;
-        let manager = match coverage {
-            Coverage::SharedCells { storage } => rt_int(
-                heap,
-                storage,
-                mt_core::layout::shared_storage_object::MANAGER,
-            )
-            .ok()
-            .and_then(|pid| u64::try_from(pid).ok()),
-            _ => None,
-        };
+        // By the descriptor's storage and not by the coverage: a range that was unregistered covers
+        // nothing, and its manager is told that it is no footprint any more (§4.13.4).
+        let manager = descriptor_storage(heap, descriptor).and_then(|s| storage_manager(heap, s));
         Some(FootprintCoverage {
             footprint,
             region: if manager.is_some() { None } else { region },
@@ -1901,14 +2051,13 @@ impl Interpreter {
                     sub: SubdivisionId(heap.tag(target).0),
                 }
             }
-            FootprintKind::SharedStorage { storage_hash } => {
-                // The descriptor holds a read-only reference to the storage (B.5).
-                let reference = rt_slot(heap, descriptor, fd::PLACEHOLDER_TARGET).ok()?;
-                let storage = rt_slot(heap, reference, mt_core::layout::shared_reference::STORAGE)
-                    .ok()
-                    .filter(|s| s.is_reference() && heap.ident_hash(*s) == storage_hash);
-                match storage {
-                    Some(storage) => Coverage::SharedCells { storage },
+            FootprintKind::StorageRange { .. } | FootprintKind::SharedStorage { .. } => {
+                match storage_cells(heap, descriptor, &record.kind) {
+                    Some((storage, cells)) => Coverage::SharedCells {
+                        storage,
+                        hash: heap.ident_hash(storage),
+                        cells,
+                    },
                     None => Coverage::Union(Vec::new()),
                 }
             }
@@ -1970,9 +2119,7 @@ impl Interpreter {
         reservation: &Reservation<'_>,
     ) -> Result<(), GrantRefusal> {
         let leases = &reservation.lease_indices()[..requests.len()];
-        let cells = requests
-            .iter()
-            .any(|r| matches!(r.coverage, Coverage::SharedCells { .. }));
+        let cells = requests.iter().any(|r| r.coverage.storage().is_some());
         let region = {
             let tables = self.authority.read();
             requests.iter().any(|r| {
@@ -2040,8 +2187,8 @@ impl Interpreter {
         let mut tables = self.authority.write();
         let installed = tables.install_grants(issuer, requests, leases);
         if installed.is_ok() {
-            for (request, &lease) in requests.iter().zip(leases) {
-                set_storage_marks(&mut tables, heap, request, lease);
+            for &lease in leases {
+                tables.mark_cells(heap, lease);
             }
         }
         installed
@@ -2127,23 +2274,24 @@ impl Interpreter {
     /// world stop: the holder, the only one who reached the cells in place, has stopped
     /// accessing them — it settled or returns the lease itself.
     ///
-    /// It wakes the access whose turn it is in the storage's access queue: the first whose wait the
-    /// return has ended (`next_access_to_wake`; ADR-019 I.2; ADR-018 B.6 as amended). It is found
-    /// under the same lock — the lock a waiting access holds while it checks the grants and queues,
-    /// so no wake is lost — and woken once the lock is released: it revalidates and performs, fails
-    /// for an independent reason, or waits on for a grant accepted meanwhile. Where the grants that
-    /// the waiting accesses wait for still suspend them all, as a stranger's under the grant this
-    /// one was lent on from, none is woken. Beside it
-    /// the return wakes every transaction waiting at its retry point for the storage's grants (I.3,
-    /// WS-A9.2b), taken out of the queue under the same lock, under which each registered with its
-    /// grant check: each re-executes its attempt, or registers again while another grant suspends
-    /// it. For a
-    /// transaction-local grant of any coverage it also takes, under the same lock, the processes
-    /// waiting for its return in the grant's lease queue (ADR-019 F.3, WS-A9.3: parked bytecodes,
-    /// primitives and establishments, attempts at their retry point), each registered under that
-    /// lock while the grant lived, and wakes them after it: no wake is lost.
-    /// Allocation-free: the restoration stores atomically, the access's ticket was secured when it
-    /// queued, and the retry waiters' and the lease queue's lists move out whole.
+    /// It wakes, for each slot the grant covered that accesses wait for, the access whose turn it is:
+    /// the first one to that slot whose wait the return has ended (`AuthorityTables::turns`;
+    /// ADR-019 I.2; ADR-018 B.6 as amended). They are found under the same lock — the lock a
+    /// waiting access holds while it checks the grants and queues, so no wake is lost — and woken
+    /// once the lock is released: each revalidates and performs, fails for an independent reason,
+    /// or waits on for a grant accepted meanwhile. Where the grants that the accesses to a slot
+    /// wait for still suspend them all, as a stranger's under the grant this one was lent on from,
+    /// none of them is woken. Those of more slots than `Turns` holds are found under a new lock, a
+    /// number of slots at a time. Beside them the return wakes every transaction waiting at its
+    /// retry point for the storage's grants (I.3, WS-A9.2b), taken out of the queue under the same
+    /// lock, under which each registered with its grant check: each re-executes its attempt, or
+    /// registers again while another grant suspends it. For a transaction-local grant of any
+    /// coverage it also takes, under the same lock, the processes waiting for its return in the
+    /// grant's lease queue (ADR-019 F.3, WS-A9.3: parked bytecodes, primitives and establishments,
+    /// attempts at their retry point), each registered under that lock while the grant lived, and
+    /// wakes them after it: no wake is lost. Allocation-free: the restoration stores atomically,
+    /// the accesses' tickets were secured when they queued, `Turns` has its room in itself, and the
+    /// retry waiters' and the lease queue's lists move out whole.
     pub fn return_lease(&self, lease: LeaseIdx) -> LeaseReturn {
         self.return_lease_with(lease, |_, _| {})
     }
@@ -2165,60 +2313,40 @@ impl Interpreter {
             ReturnStep::Wait(child) => return LeaseReturn::Wait(child),
             ReturnStep::Ready => {}
         }
-        let (storage, turn, mut retrying, mut local) = {
+        let (storage, mut turns, mut retrying, mut local) = {
             let mut tables = self.authority.write();
             // ADR-019 F.3 (WS-A9.3): the processes waiting for this grant's return — external
             // executions excluded only by it, attempts at their retry point — are taken under the
             // lock that removes it, under which each registered while it lived: no wake is lost.
             let local = tables.take_local_waiters(lease);
-            let (storage, turn, retrying) = match tables.remove_grant(lease) {
-                Some(grant) => match grant.coverage {
-                    Coverage::SharedCells { storage } => {
-                        // The marks go in the step that removes the grant: no access is admitted
-                        // between the two (see the documentation above). A transaction-local
-                        // exclusive grant wrote nothing in place: its mark clears without a
-                        // version change (ADR-020 I.3). An exclusive grant lent on from another
-                        // exclusive one gives the cells back to that one's holder alone
-                        // (§4.15.4, §4.16.1): the outer grant's marks come back, or, for a
-                        // transaction-local one, which changed none, stay.
-                        let outer = tables.outer_storage_grant(&grant).map(|g| g.lease.slot);
-                        match (grant.kind, grant.class, outer) {
-                            (LeaseKind::Exclusive, GrantClass::Ordinary, Some(outer)) => {
-                                cells::return_to_outer_exclusive(&self.shared_heap, storage, outer);
-                            }
-                            (LeaseKind::Exclusive, GrantClass::Ordinary, None) => {
-                                cells::return_exclusive(
-                                    &self.shared_heap,
-                                    storage,
-                                    grant.saved_version,
-                                );
-                            }
-                            (LeaseKind::Exclusive, GrantClass::TransactionLocal(_), Some(_)) => {}
-                            (LeaseKind::Exclusive, GrantClass::TransactionLocal(_), None) => {
-                                cells::return_exclusive_local(&self.shared_heap, storage);
-                            }
-                            _ => cells::return_read_only(&self.shared_heap, storage),
-                        }
-                        (
-                            Some(storage),
-                            tables.next_access_to_wake(storage),
-                            tables.take_retry_waiters(storage),
-                        )
-                    }
-                    _ => (None, None, RetryWaiters::default()),
-                },
+            let removed = tables.remove_grant(lease);
+            let lent = removed.and_then(|g| Some((g.coverage.storage()?, g)));
+            let (storage, turns, retrying) = match lent {
+                Some((storage, grant)) => {
+                    // The marks go in the step that removes the grant: no access is admitted
+                    // between the two (see the documentation above). What is left of them the
+                    // grants still live say: a part lent on from an exclusive grant goes back to
+                    // that one's holder alone (§4.15.4, §4.16.1).
+                    tables.unmark_cells(&self.shared_heap, &grant);
+                    (
+                        Some(storage),
+                        Some(tables.turns(&grant.coverage)),
+                        tables.take_retry_waiters(storage),
+                    )
+                }
                 None => (None, None, RetryWaiters::default()),
             };
-            (storage, turn, retrying, local)
+            (storage, turns, retrying, local)
         };
         if let Some(storage) = storage {
             released(self, storage);
         }
-        if let Some(next) = turn {
-            self.sched.wake(next.pid);
+        while let Some(woken) = &mut turns {
+            self.sched.wake_each(woken.as_mut_slice(), |&pid| pid);
+            turns = self.authority.read().further_turns(woken);
         }
-        self.sched.wake_all(&mut retrying.reads);
-        self.sched.wake_all(&mut retrying.writes);
+        self.sched
+            .wake_each(retrying.as_mut_slice(), |waiter| waiter.pid);
         self.sched.wake_all(&mut local);
         if self
             .ledger
@@ -2537,16 +2665,20 @@ impl Interpreter {
                 let resolved = self.footprint_coverage(heap, descriptor).ok_or(
                     BorrowRefusal::InvalidFootprint("a borrow lends a FootprintDescriptor"),
                 )?;
+                // The marks and the waits of a transaction-local loan of a part are not built yet.
+                if class != GrantClass::Ordinary && resolved.coverage.has_part_of_storage() {
+                    return Err(BorrowRefusal::InvalidFootprint(PART_IN_TRANSACTION));
+                }
                 Ok(GrantRequest {
                     kind,
                     class,
                     delegation,
                     footprint: resolved.footprint,
                     region: resolved.region,
+                    manager: resolved.managed_by(issuer),
                     coverage: resolved.coverage,
                     holder: pid,
                     parent: None,
-                    manager: resolved.manager == Some(issuer.pid),
                 })
             };
             if symbol_named(self, heap, b"single", assigned) {
@@ -2904,7 +3036,7 @@ fn allocation_lease_in_use(
     if selected.is_some_and(|s| s.lease == Some(lease)) {
         return Ok(Some(SELECTED));
     }
-    let domain = interp.global(heap, global_names::ALLOCATION_DOMAIN);
+    let domain = interp.global_class_object(heap, global_names::ALLOCATION_DOMAIN);
     let in_fresh_storage = |object: Oop| {
         object.is_reference()
             && interp
@@ -3202,6 +3334,7 @@ pub fn region_whole_footprint(
             kind: b"region",
             control,
             target: Oop::NULL,
+            storage: Oop::NULL,
             first: None,
             length: None,
             parts: Oop::NULL,
@@ -3211,9 +3344,85 @@ pub fn region_whole_footprint(
     Ok(PrimResult::Return(descriptor))
 }
 
+// ---------------------------------------------------------------------------------------------
+// The management of a shared storage (§4.14.1, §4.14.4)
+// ---------------------------------------------------------------------------------------------
+
+/// What a `SharedStorageControl` stands for ([`Interpreter::storage_control`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StorageControl {
+    /// The storage object, which no program sees.
+    pub storage: Oop,
+    /// The process or the actor that manages the storage (§4.14.4).
+    pub manager: Domain,
+    /// Whether the control has room for a list of registrations: false for one that an image of an
+    /// earlier layout has.
+    pub registers: bool,
+}
+
+impl StorageControl {
+    /// Whether the execution of `ctx` manages the storage: the process that made it, or any turn of
+    /// the actor in whose turn it was made (§4.14.4: "The creating process or actor domain owns the
+    /// management capability").
+    pub fn managed_by(&self, ctx: &AuthorityContext) -> bool {
+        Principal::of(ctx).holds(self.manager)
+    }
+}
+
+impl Interpreter {
+    /// What `control` stands for: the runtime's own control (runtime-protected), never a look-alike
+    /// whose slots would name any object as a shared storage. `None` for anything else.
+    pub fn storage_control(&self, heap: &Heap, control: Oop) -> Option<StorageControl> {
+        use mt_core::layout::shared_storage_control as sc;
+        if !self.is_instance_of_well_known(
+            heap,
+            control,
+            well_known_classes::SHARED_STORAGE_CONTROL,
+        ) || heap.len(control) <= sc::PRINCIPAL
+            || heap.tag(control) != Tag::RUNTIME
+        {
+            return None;
+        }
+        Some(StorageControl {
+            storage: rt_slot(heap, control, sc::STORAGE).ok()?,
+            manager: Domain::from_manager_payload(rt_int(heap, control, sc::PRINCIPAL).ok()?)?,
+            registers: heap.len(control) >= sc::SLOT_COUNT,
+        })
+    }
+}
+
+/// The receiver's [`StorageControl`] for its manager, or the answer to anyone else: `OwnershipError`
+/// with `refusal`, and a failure for a receiver the runtime did not make.
+fn managed_storage(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    refusal: &str,
+) -> Result<StorageControl, PrimResult> {
+    let Some(control) = interp.storage_control(heap, call.receiver(process)) else {
+        return Err(PrimResult::Fail);
+    };
+    if control.managed_by(&process.authority) {
+        return Ok(control);
+    }
+    process.stack.truncate(call.base - 1);
+    Err(PrimResult::Control(interp.signal_well_known(
+        heap,
+        process,
+        well_known_classes::OWNERSHIP_ERROR,
+        refusal,
+        FaultCompletion::PushValue,
+    )))
+}
+
+/// Why the registrations of a shared storage are refused to whoever does not manage it.
+const NOT_THE_MANAGER: &str =
+    "only the manager of a shared storage registers and unregisters its ranges (§4.14.1)";
+
 /// `SharedStorageControl >> footprint` (`sharedStorageFootprint`, ADR-018 B.5): a fresh
 /// read-only `FootprintDescriptor` of kind `#sharedStorage` covering every cell, for the
-/// storage's manager — the control's principal — only (`OwnershipError`). Its `target` is a
+/// storage's manager only (`OwnershipError`). Its `target` is a
 /// read-only `SharedReference` to the storage, its `region` nil. It grants nothing (§4.11.2).
 pub fn shared_storage_footprint(
     interp: &mut Interpreter,
@@ -3221,34 +3430,21 @@ pub fn shared_storage_footprint(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    use mt_core::layout::{shared_reference as sr, shared_storage_control as sc};
-    let control = call.receiver(process);
-    // Slice WS-K34: the runtime's own control (runtime-protected), never a look-alike whose
-    // STORAGE names any object the lending would then mark and write as shared cells.
-    if !interp.is_instance_of_well_known(heap, control, well_known_classes::SHARED_STORAGE_CONTROL)
-        || heap.len(control) < sc::SLOT_COUNT
-        || heap.tag(control) != Tag::RUNTIME
-    {
-        return Ok(PrimResult::Fail);
-    }
-    if rt_int(heap, control, sc::PRINCIPAL)? != Pid(process.pid).as_small() {
-        process.stack.truncate(call.base - 1);
-        return Ok(PrimResult::Control(interp.signal_well_known(
-            heap,
-            process,
-            well_known_classes::OWNERSHIP_ERROR,
-            "only the manager of a shared storage may lend it",
-            FaultCompletion::PushValue,
-        )));
-    }
+    use mt_core::layout::shared_reference as sr;
+    let refusal = "only the manager of a shared storage may lend it";
+    let StorageControl {
+        storage, manager, ..
+    } = match managed_storage(interp, heap, process, call, refusal) {
+        Ok(control) => control,
+        Err(out) => return Ok(out),
+    };
     let Some(reference_class) = interp.well_known_class(well_known_classes::SHARED_REFERENCE)
     else {
         return Ok(PrimResult::Fail);
     };
-    let storage = rt_slot(heap, control, sc::STORAGE)?;
     let id = interp
         .authority
-        .shared_storage_footprint(heap.ident_hash(storage));
+        .shared_storage_footprint(heap.ident_hash(storage), manager);
     let mark = interp.scratch.len();
     interp.scratch.push(storage);
     let mode = interp.intern(heap, process, b"readOnly")?;
@@ -3270,6 +3466,7 @@ pub fn shared_storage_footprint(
             kind: b"sharedStorage",
             control: Oop::NULL,
             target: reference,
+            storage,
             first: None,
             length: None,
             parts: Oop::NULL,
@@ -3277,6 +3474,311 @@ pub fn shared_storage_footprint(
         },
     )?;
     Ok(PrimResult::Return(descriptor))
+}
+
+/// `SharedStorageControl >> registerRangeFrom:length:` (`sharedStorageRegisterRange`; §4.14.1 under
+/// the rules of §4.13.3): a batch of one (`register_storage_ranges`); answers its descriptor.
+pub fn shared_storage_register_range(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let control = match managed_storage(interp, heap, process, call, NOT_THE_MANAGER) {
+        Ok(control) => control,
+        Err(out) => return Ok(out),
+    };
+    let (Some(first), Some(len)) = (int_arg(call, process, 0), int_arg(call, process, 1)) else {
+        return Ok(PrimResult::Fail);
+    };
+    match register_storage_ranges(interp, heap, process, call, control, &[(first, len)])? {
+        Ok(descriptors) => Ok(PrimResult::Return(rt_slot(heap, descriptors, 0)?)),
+        Err(out) => Ok(out),
+    }
+}
+
+/// `SharedStorageControl >> registerDisjointRanges:` (`sharedStorageRegisterDisjointRanges`;
+/// §4.14.1, §4.13.3): every `{first. count}` specification is validated, then all are registered in
+/// one step or none; answers their descriptors in the order of the specifications.
+///
+/// The argument and each specification are read once, with the caller's authority
+/// (`argument_elements`): whoever may write them meanwhile, a child to whom one is lent or another
+/// process in a shared region, changes nothing of what was validated.
+pub fn shared_storage_register_disjoint_ranges(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let control = match managed_storage(interp, heap, process, call, NOT_THE_MANAGER) {
+        Ok(control) => control,
+        Err(out) => return Ok(out),
+    };
+    let specs = call.arg(process, 0);
+    let specs = match argument_elements(interp, heap, process, call, specs, None) {
+        Ok(specs) => specs,
+        Err(out) => return Ok(out),
+    };
+    let mut ranges = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let pair = match argument_elements(interp, heap, process, call, spec, Some(2)) {
+            Ok(pair) => pair,
+            Err(out) => return Ok(out),
+        };
+        let (Some(first), Some(len)) =
+            (pair[0].small_integer_value(), pair[1].small_integer_value())
+        else {
+            return Ok(PrimResult::Fail);
+        };
+        ranges.push((first, len));
+    }
+    match register_storage_ranges(interp, heap, process, call, control, &ranges)? {
+        Ok(descriptors) => Ok(PrimResult::Return(descriptors)),
+        Err(out) => Ok(out),
+    }
+}
+
+/// Registers `ranges`, each `(first, length)` with `first` from 1, of the storage that the receiver
+/// controls, all of them or none (§4.13.3): an Array of their descriptors in this order, or the
+/// refusal before any effect. The reasons in their order: a range outside the storage
+/// (`InvalidFootprint`); a live borrow of one of the slots (`BorrowConflict`, or the wait for a
+/// transaction-local one, §4.16.6), before an overlap, as what is lent is registered itself; an
+/// overlap with a registration or within the batch (`InvalidFootprint`); no room for the records
+/// (`ResourceExhausted`). An empty range has no slot, so that only the first concerns it (§4.13.4).
+///
+/// Everything is allocated before the registration, which makes no object and cannot fail: the
+/// descriptors, the answer, and the room in the control's list. In between nobody else changes the
+/// verdicts: only the manager registers and lends, and it is here.
+fn register_storage_ranges(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    control: StorageControl,
+    ranges: &[(i64, i64)],
+) -> Result<Result<Oop, PrimResult>, VmError> {
+    use mt_core::layout::shared_storage_object as so;
+    let StorageControl {
+        storage, manager, ..
+    } = control;
+    // The tables count cells in 32 bits, and the last number is the length of a whole storage.
+    let size = rt_int(heap, storage, so::SIZE)?.min(i64::from(u32::MAX - 1));
+    let inside = |&(first, len): &(i64, i64)| first >= 1 && len >= 0 && first - 1 + len <= size;
+    if !control.registers || !ranges.iter().all(inside) {
+        return Ok(Err(PrimResult::Fail));
+    }
+    let cells: Vec<(u32, u32)> = ranges
+        .iter()
+        .map(|&(first, len)| ((first - 1) as u32, len as u32))
+        .collect();
+    let hash = heap.ident_hash(storage);
+    let lent = {
+        let tables = interp.authority.read();
+        (cells.iter())
+            .map(|&range| tables.cells_lent_by((storage, hash), range, &process.authority))
+            .max_by_key(|lent| match lent {
+                mt_authority::Lent::No => 0,
+                mt_authority::Lent::Family(_) => 1,
+                mt_authority::Lent::Local(_) => 2,
+                mt_authority::Lent::Ordinary => 3,
+            })
+    };
+    if let Some(lent) = lent
+        && let Some(out) =
+            lent_registration_conflict(interp, heap, process, call, lent, RANGE_IS_LENT)
+    {
+        return Ok(Err(out));
+    }
+    let class = interp
+        .global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)
+        .ok_or(VmError::MissingClass("FootprintDescriptor"))?;
+    let receiver = call.receiver(process);
+    let overlaps = {
+        let mut sorted: Vec<(u32, u32)> = cells.iter().copied().filter(|&(_, l)| l > 0).collect();
+        sorted.sort_unstable();
+        let tables = interp.authority.read();
+        // The list has this storage's registrations alone; another storage may have the same hash.
+        let mut same = |id| registration_with_id(heap, receiver, id, class).is_some();
+        sorted.windows(2).any(|w| w[0].0 + w[0].1 > w[1].0)
+            || (cells.iter()).any(|&range| {
+                tables
+                    .storage_range_conflict(hash, range, &mut same)
+                    .is_some()
+            })
+    };
+    if overlaps {
+        return Ok(Err(PrimResult::Fail));
+    }
+    let admitted = interp.ledger.check(
+        InjectionPoint::BeforeCompoundAcceptance,
+        AllocationClass::Admission,
+        FaultOperation::RangeRegister,
+    );
+    if admitted.is_err() {
+        let signal = interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            well_known_classes::RESOURCE_EXHAUSTED,
+            "the records of the ranges could not be allocated",
+        );
+        return signal.map(Err);
+    }
+    let mark = interp.scratch.len();
+    let made = make_storage_ranges(interp, heap, process, call, storage, ranges);
+    if let Err(e) = made {
+        interp.scratch.truncate(mark);
+        return Err(e);
+    }
+    // The acceptance point (§4.13.3): the ids, their descriptors and the control's list in one
+    // step, which no collection and no other operation of the manager interrupts.
+    let first = (interp.authority.write()).register_storage_ranges(hash, manager, &cells);
+    let results = interp.scratch[mark];
+    let control = call.receiver(process);
+    let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS)?;
+    let count = rt_int(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT)? as usize;
+    for i in 0..ranges.len() {
+        let descriptor = interp.scratch[mark + 1 + i];
+        let id = small(i64::from(first.0) + i as i64);
+        rt_set_slot(heap, descriptor, fd::PLACEHOLDER_FOOTPRINT_ID, id)?;
+        heap.set_tag(descriptor, Tag::VALUE);
+        rt_set_slot(heap, results, i, descriptor)?;
+        rt_set_slot(heap, list, count + i, descriptor)?;
+    }
+    let registered = small((count + ranges.len()) as i64);
+    rt_set_slot(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT, registered)?;
+    interp.scratch.truncate(mark);
+    Ok(Ok(results))
+}
+
+/// The allocations of [`register_storage_ranges`], left on the scratch holder: the answer's Array,
+/// then a descriptor for each range, complete but for its id and still the runtime's. The
+/// control's list has room for them afterwards; one that is full leaves out the registrations that
+/// have ended, so that it stays as long as what is registered at once.
+fn make_storage_ranges(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    storage: Oop,
+    ranges: &[(i64, i64)],
+) -> Result<(), VmError> {
+    let class = interp
+        .global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)
+        .ok_or(VmError::MissingClass("FootprintDescriptor"))?;
+    let base = interp.scratch.len();
+    interp.scratch.push(storage);
+    let kind = interp.intern(heap, process, b"range")?;
+    interp.scratch.push(kind);
+    // A runtime-made result of the registration protocol, in the home region whatever is selected
+    // (ADR-018 C.2), as a region's.
+    let results = interp.new_runtime_array(heap, process, ranges.len())?;
+    interp.scratch.push(results);
+    for &(first, len) in ranges {
+        let request =
+            AllocRequest::pointers(class, fd::PLACEHOLDER_SLOT_COUNT).with_tag(Tag::RUNTIME);
+        let descriptor = interp.alloc(heap, process, request)?;
+        let (storage, kind, nil) = (interp.scratch[base], interp.scratch[base + 1], interp.nil);
+        for (slot, value) in [
+            (fd::PLACEHOLDER_KIND, kind),
+            // No region and no target: the storage is no program's to see.
+            (fd::PLACEHOLDER_REGION, nil),
+            (fd::PLACEHOLDER_TARGET, nil),
+            (fd::PLACEHOLDER_FIRST, small(first)),
+            (fd::PLACEHOLDER_LENGTH, small(len)),
+            (fd::PLACEHOLDER_PARTS, nil),
+            (fd::PLACEHOLDER_FOOTPRINT_ID, nil),
+            (fd::PLACEHOLDER_LEASE, nil),
+            (fd::PLACEHOLDER_STORAGE, storage),
+        ] {
+            rt_set_slot(heap, descriptor, slot, value)?;
+        }
+        interp.scratch.push(descriptor);
+    }
+    interp.scratch.drain(base..base + 2);
+    let control = call.receiver(process);
+    let count = rt_int(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT)? as usize;
+    let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS)?;
+    let room = if list == interp.nil {
+        0
+    } else {
+        heap.len(list)
+    };
+    if count + ranges.len() <= room {
+        return Ok(());
+    }
+    let live: Vec<usize> = registrations(heap, control)?
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| {
+            descriptor_footprint(heap, **d, class)
+                .is_some_and(|id| interp.authority.footprint_is_valid(id))
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let array = interp.require_class(well_known_classes::ARRAY)?;
+    let room = ((live.len() + ranges.len()) * 2).max(4);
+    let request = AllocRequest::pointers(array, room).with_tag(Tag::RUNTIME);
+    let grown = interp.alloc(heap, process, request)?;
+    let control = call.receiver(process);
+    let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS)?;
+    for (to, &from) in live.iter().enumerate() {
+        let descriptor = rt_slot(heap, list, from)?;
+        rt_set_slot(heap, grown, to, descriptor)?;
+    }
+    rt_set_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS, grown)?;
+    let count = small(live.len() as i64);
+    rt_set_slot(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT, count)?;
+    Ok(())
+}
+
+/// `SharedStorageControl >> unregister:` (`sharedStorageUnregister`; §4.14.1, §4.13.5): the manager's
+/// alone; the footprint has to be a valid registration of this storage (`InvalidFootprint`). Nothing
+/// else ends one.
+pub fn shared_storage_unregister(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let control = match managed_storage(interp, heap, process, call, NOT_THE_MANAGER) {
+        Ok(control) => control,
+        Err(out) => return Ok(out),
+    };
+    let descriptor = call.arg(process, 0);
+    let Some(id) = footprint_of(interp, heap, descriptor) else {
+        return Ok(PrimResult::Fail);
+    };
+    let registered = matches!(
+        interp.authority.footprint(id).map(|record| record.kind),
+        Some(FootprintKind::StorageRange { .. })
+    );
+    if !registered || rt_slot(heap, descriptor, fd::PLACEHOLDER_STORAGE)? != control.storage {
+        return Ok(PrimResult::Fail);
+    }
+    unregister_footprint(interp, heap, process, call, id)
+}
+
+/// `SharedStorageControl >> registeredFootprints` (`sharedStorageRegisteredFootprints`): the valid
+/// registrations of the storage's ranges in the order they were made, for its manager (the body
+/// signals `OwnershipError` for anyone else).
+pub fn shared_storage_registered_footprints(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    match interp.storage_control(heap, call.receiver(process)) {
+        Some(control) if control.managed_by(&process.authority) => {
+            if !control.registers {
+                return Ok(PrimResult::Return(
+                    interp.new_runtime_array(heap, process, 0)?,
+                ));
+            }
+            valid_registrations(interp, heap, process, call)
+        }
+        _ => Ok(PrimResult::Fail),
+    }
 }
 
 /// A read-only Array (tag 1) of `values` (immediates and Symbols), allocated in the process's
@@ -3306,6 +3808,7 @@ fn coverage_name(interp: &Interpreter, coverage: Option<&Coverage>) -> &'static 
         Some(Coverage::Range { .. }) => b"range",
         Some(Coverage::Union(_)) => b"union",
         Some(Coverage::Fresh(_)) => b"fresh",
+        Some(Coverage::SharedCells { cells, .. }) if !cells.whole => b"range",
         Some(Coverage::SharedCells { .. }) => b"sharedStorage",
         None => b"none",
     }
@@ -3317,16 +3820,16 @@ fn coverage_name(interp: &Interpreter, coverage: Option<&Coverage>) -> &'static 
 /// `#readOnly` or `#allocation`; `class` `#ordinary` or `#transactionLocal` (ADR-020 I.8; slice
 /// WS-A10.2: a grant of a plan admitted inside a transaction, or the grant API's); `state`
 /// `#active`, `#returning` or `#returned` (a sequential lending's record between grants); `depth`
-/// the lease's distance from the root of its lease tree; `coverage` `#subtree`, `#range`,
-/// `#union`, `#fresh`, `#sharedStorage`, or `#none` without a live grant; `transaction` the age of
-/// a transaction-local lease's transaction — the id of its outermost attempt's first attempt
-/// (ADR-020 A.1) —, `nil` for an ordinary one; `regionKind` and `regionId` (ADR-021 D.7, slice
-/// A11.1) the lease's region — the footprint's for a borrow, the destination's for an allocation
-/// lease — as its domain's kind (`#process`, `#actor`, `#shared`, `#image` for region 0,
-/// `#escrow`, `#discarded`, `#runtime`, or `#retired` when the region is gone) and its
-/// diagnostic id, the number `RegionDescriptor >> regionId` answers and `lifecycle.regions` shows
-/// as `id`, both `nil` for a borrow of shared storage, which has no region. Counts, pids and ids
-/// only, never contents, addresses or another process's storage.
+/// the lease's distance from the root of its lease tree; `coverage` `#subtree`, `#range` (of an
+/// object or of a shared storage's slots), `#union`, `#fresh`, `#sharedStorage`, or `#none` without
+/// a live grant; `transaction` the age of a transaction-local lease's transaction — the id of its
+/// outermost attempt's first attempt (ADR-020 A.1) —, `nil` for an ordinary one; `regionKind` and
+/// `regionId` (ADR-021 D.7, slice A11.1) the lease's region — the footprint's for a borrow, the
+/// destination's for an allocation lease — as its domain's kind (`#process`, `#actor`, `#shared`,
+/// `#image` for region 0, `#escrow`, `#discarded`, `#runtime`, or `#retired` when the region is
+/// gone) and its diagnostic id, the number `RegionDescriptor >> regionId` answers and
+/// `lifecycle.regions` shows as `id`, both `nil` for a borrow of shared storage, which has no
+/// region. Counts, pids and ids only, never contents, addresses or another process's storage.
 pub fn leases_snapshot(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -3495,7 +3998,9 @@ pub fn region_grants(
                     b"exclusive"
                 };
                 let kind: &'static [u8] = match tables.footprint(g.footprint).map(|f| &f.kind) {
-                    Some(FootprintKind::Range { .. }) => b"range",
+                    Some(FootprintKind::Range { .. } | FootprintKind::StorageRange { .. }) => {
+                        b"range"
+                    }
                     Some(FootprintKind::Union(_)) => b"union",
                     Some(FootprintKind::WholeRegion(_)) => b"region",
                     Some(FootprintKind::SharedStorage { .. }) => b"sharedStorage",
@@ -3809,7 +4314,8 @@ mod tests {
             let region = tables.create_region(Domain::Process(1));
             let root = SubdivisionId(tables.root_tag(region).0);
             let owner = AuthorityContext::new(1, region, root);
-            let footprint = tables.shared_storage_footprint(heap.ident_hash(storage));
+            let footprint =
+                tables.shared_storage_footprint(heap.ident_hash(storage), Domain::Process(1));
             for (i, (&kind, &lease)) in kinds.iter().zip(&leases).enumerate() {
                 let mut request = [GrantRequest {
                     kind,
@@ -3821,7 +4327,11 @@ mod tests {
                     },
                     footprint,
                     region: None,
-                    coverage: Coverage::SharedCells { storage },
+                    coverage: Coverage::SharedCells {
+                        storage,
+                        hash: heap.ident_hash(storage),
+                        cells: CellRange::whole(2),
+                    },
                     holder: Pid(holder(i)),
                     parent: None,
                     manager: !nested || i == 0,
@@ -3835,7 +4345,7 @@ mod tests {
                 tables
                     .install_grants(&issuer, &mut request, &[lease])
                     .expect("the grant is installed");
-                set_storage_marks(&mut tables, &heap, &request[0], lease);
+                tables.mark_cells(&heap, lease);
             }
             footprint
         };
@@ -3888,9 +4398,7 @@ mod tests {
             // Read without allocating: the hook runs inside the return's NoAllocZone.
             let tables = interp.authority.read();
             let granted = (0..holders).any(|i| {
-                tables.grants_held_by(holder(i)).any(
-                    |g| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage),
-                )
+                (tables.grants_held_by(holder(i))).any(|g| g.coverage.storage() == Some(storage))
             });
             let orec = |i| Orec::from_oop(heap.slot_seqcst(storage, so::orec_slot(i)));
             seen = Some(Released {

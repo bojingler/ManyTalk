@@ -865,11 +865,10 @@ impl Interpreter {
     /// it, abstract ones included. A metaclass never does: a class is an identity object, whichever
     /// branch its instances belong to (§1.11).
     pub(crate) fn is_value_branch(&self, heap: &Heap, class: Oop) -> Result<bool, VmError> {
+        let root = self.global_class_object(heap, global_names::VALUE_OBJECT);
         let mut c = class;
         while !c.is_null() && c != self.nil {
-            if rt_int(heap, c, class_object::KIND)? == class_object::KIND_VALUE
-                || symbol_is(heap, rt_slot(heap, c, class_object::NAME)?, b"ValueObject")
-            {
+            if rt_int(heap, c, class_object::KIND)? == class_object::KIND_VALUE || root == Some(c) {
                 return Ok(true);
             }
             c = rt_slot(heap, c, class_object::SUPERCLASS)?;

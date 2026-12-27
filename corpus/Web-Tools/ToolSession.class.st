@@ -2918,7 +2918,7 @@ ToolSession >> describeSharedRegion: aSharedRegion [
 
 { #category : #'operations - lifecycle' }
 ToolSession >> describeFootprint: aFootprintDescriptor [
-	"One registration as { kind, valid, first, length, target, parts }: kind subregion, range or union (section 4.13.1), whether it is still established (section 4.13.4), a range's first slot, its length and the class name of its target object, a union's number of parts; nil where a key does not apply."
+	"One registration as { kind, valid, first, length, target, parts }: kind subregion, range or union (section 4.13.1), whether it is still established (section 4.13.4), a range's first slot, its length and the class name of its target object (nil for a range of a shared storage), a union's number of parts; nil where a key does not apply."
 	| range union |
 	range := aFootprintDescriptor isRange.
 	union := aFootprintDescriptor kind == #union.
@@ -2927,7 +2927,7 @@ ToolSession >> describeFootprint: aFootprintDescriptor [
 		at: 'valid' put: aFootprintDescriptor isValid;
 		at: 'first' put: (range ifTrue: [ aFootprintDescriptor first ] ifFalse: [ nil ]);
 		at: 'length' put: (range ifTrue: [ aFootprintDescriptor length ] ifFalse: [ nil ]);
-		at: 'target' put: (range ifTrue: [ (Behavior nameOf: aFootprintDescriptor target class) asString ] ifFalse: [ nil ]);
+		at: 'target' put: ((range and: [ aFootprintDescriptor target notNil ]) ifTrue: [ (Behavior nameOf: aFootprintDescriptor target class) asString ] ifFalse: [ nil ]);
 		at: 'parts' put: (union ifTrue: [ aFootprintDescriptor parts size ] ifFalse: [ nil ]);
 		yourself
 ]

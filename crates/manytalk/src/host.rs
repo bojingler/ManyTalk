@@ -1183,7 +1183,7 @@ fn line_feeds(bytes: &[u8]) -> Vec<u8> {
 
 fn byte_array_class(heap: &Heap) -> Result<ClassIndex, HostError> {
     let view = ImageView::new(heap).map_err(|e| HostError::Io(e.to_string()))?;
-    view.class_named("ByteArray")
+    view.kernel_class("ByteArray")
         .and_then(|c| class_index_of(&view, c))
         .ok_or_else(|| HostError::Io("the image has no ByteArray class".to_string()))
 }

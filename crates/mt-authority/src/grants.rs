@@ -32,7 +32,8 @@
 //! a short list per region — holds the grants with a part that is not a range (a subtree, fresh
 //! storage, a whole region); every range part of every live grant is in the range index (the
 //! module `range_index`), one tree per identity hash of its target ordered by first slot, each
-//! part confirmed against the target its grant holds. The barrier's slow path for an object with
+//! part confirmed against the target its grant holds, and so are the cells of every grant over a
+//! shared storage, whole or a range of it (§4.14.1). The barrier's slow path for an object with
 //! lent ranges and the classification of its refusals ([`AuthorityTables::verdict_at`]: `decide`,
 //! `local_exclusion`), a structural operation's lenders ([`AuthorityTables::storage_lent_by`]) and
 //! an establishment's compatibility with the live grants find the grants over their own slots in
@@ -105,7 +106,12 @@
 //! them; A6.2 adds ranges, A6.3 shared storage, WS-A8 fresh storage.
 
 mod access_queues;
+mod cell_marks;
+#[cfg(test)]
+mod lent_cells;
 pub(crate) mod range_index;
+#[cfg(test)]
+mod waiting_order;
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -113,20 +119,32 @@ use std::hash::BuildHasherDefault;
 use std::ops::ControlFlow;
 
 use mt_core::{AccessWaitIdx, AttemptId, ErrorCategory, LeaseIdx, Oop, Pid, ScopeIdx};
+use mt_heap::SharedHeap;
 use mt_ledger::{GrantClass, LeaseKind};
 
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub use access_queues::deny_access_room;
 pub use access_queues::{
     AccessQueues, AccessTicket, Left, PendingKey, PendingRegistration, PendingRegrant,
-    PendingWaiter, Released, RetryWaiters, mark_pending_external,
+    PendingWaiter, Released, RetryWaiter, RetryWaiters, Turns, mark_pending_external,
 };
 use range_index::{RangeIndex, RangeNode};
 
 use crate::context::{Access, AuthorityContext};
+use crate::shared::CellRange;
 use crate::tables::{
     AuthorityTables, Domain, FootprintId, FootprintKind, IdHasher, Principal, RegionId,
     ReturnPositions, SubdivisionId,
 };
 use crate::tm::{Decided, Decider};
+
+#[cfg(test)]
+thread_local! {
+    /// How often a queued access was judged by the grants over its storage: what a return, a
+    /// leaving ticket and a look at the turn cost.
+    static JUDGED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// How a live grant stands to an execution (ADR-020 I.1; ADR-019 F.3; §4.11.6): what
 /// [`Grant::locality`] answers for an execution's pid and family.
@@ -182,11 +200,61 @@ pub enum Coverage {
     Union(Vec<Coverage>),
     /// An allocation lease's fresh storage (ADR-018 C.2; WS-A8).
     Fresh(SubdivisionId),
-    /// Every cell of a `SharedStorage` (ADR-018 B.5): `storage` is its storage object.
+    /// Cells of a `SharedStorage`: every one (ADR-018 B.5), or those of a registered range
+    /// (§4.14.1). Confirmed by identity as a range is.
     SharedCells {
         /// The storage object (a root of the tables while the grant lives).
         storage: Oop,
+        /// Its identity hash.
+        hash: u32,
+        /// Which cells.
+        cells: CellRange,
     },
+}
+
+/// One cell of a `SharedStorage`, as the tables are asked about it: the grants over it are found by
+/// the storage's identity hash and the slot, and confirmed by the storage itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SharedCell {
+    /// The storage object.
+    pub storage: Oop,
+    /// Its identity hash.
+    pub hash: u32,
+    /// The cell, counted from 0.
+    pub slot: u32,
+}
+
+impl SharedCell {
+    /// Cell `i` of `storage`. The cells from 2³² - 2 on share the last slot, which only a grant over
+    /// the whole storage covers; an access to one of them may wait for another's turn, and none is lost.
+    pub fn of(heap: &SharedHeap, storage: Oop, i: usize) -> SharedCell {
+        SharedCell {
+            storage,
+            hash: heap.ident_hash(storage),
+            slot: u32::try_from(i).unwrap_or(u32::MAX).min(u32::MAX - 1),
+        }
+    }
+
+    /// Cell `slot` of a `storage` that only a test knows, which has no heap to ask for a hash.
+    #[cfg(test)]
+    pub(crate) fn in_test(storage: Oop, slot: u32) -> SharedCell {
+        SharedCell {
+            storage,
+            hash: storage.raw() as u32,
+            slot,
+        }
+    }
+
+    /// What the range index is asked for.
+    fn probe(self) -> SlotProbe {
+        SlotProbe {
+            target: self.storage,
+            hash: self.hash,
+            first: self.slot,
+            len: 1,
+            named: false,
+        }
+    }
 }
 
 impl Coverage {
@@ -194,7 +262,7 @@ impl Coverage {
     fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         match self {
             Coverage::Range { target, .. } => visitor(target),
-            Coverage::SharedCells { storage } => visitor(storage),
+            Coverage::SharedCells { storage, .. } => visitor(storage),
             Coverage::Union(parts) => parts.iter_mut().for_each(|p| p.trace(visitor)),
             Coverage::Subtree(_) | Coverage::Fresh(_) => {}
         }
@@ -205,6 +273,40 @@ impl Coverage {
         match self {
             Coverage::Range { .. } => true,
             Coverage::Union(parts) => parts.iter().any(Coverage::has_ranges),
+            _ => false,
+        }
+    }
+
+    /// The whole of a `storage` that only a test knows ([`SharedCell::in_test`]).
+    #[cfg(test)]
+    pub(crate) fn storage_in_test(storage: Oop) -> Coverage {
+        Coverage::cells_in_test(storage, CellRange::EVERY)
+    }
+
+    /// The same of the cells `cells`.
+    #[cfg(test)]
+    pub(crate) fn cells_in_test(storage: Oop, cells: CellRange) -> Coverage {
+        Coverage::SharedCells {
+            storage,
+            hash: SharedCell::in_test(storage, 0).hash,
+            cells,
+        }
+    }
+
+    /// The storage whose cells this covers, alone or in a union, whose parts then all are its cells.
+    pub fn storage(&self) -> Option<Oop> {
+        match self {
+            Coverage::SharedCells { storage, .. } => Some(*storage),
+            Coverage::Union(parts) => parts.iter().find_map(Coverage::storage),
+            _ => None,
+        }
+    }
+
+    /// Whether this covers cells of a shared storage by a range of it and not as the whole.
+    pub fn has_part_of_storage(&self) -> bool {
+        match self {
+            Coverage::SharedCells { cells, .. } => !cells.whole,
+            Coverage::Union(parts) => parts.iter().any(Coverage::has_part_of_storage),
             _ => false,
         }
     }
@@ -256,12 +358,8 @@ pub struct Grant {
     /// grants its holder lent on over the same cells last returned (§3.4.1; ADR-018's amendment on
     /// sub-leases of a storage). The holder's cells are `Granted`, a state without a version, so an
     /// attempt of the holder, or of a closed child it lent them to, learns of such a return here
-    /// ([`AuthorityTables::storage_returned_since`]). A subdivision keeps its own positions.
+    /// ([`AuthorityTables::cell_returned_since`]). A subdivision keeps its own positions.
     pub returned: ReturnPositions,
-    /// For a grant over a shared storage: the storage's identity hash, which its footprint names.
-    /// The state of the grants over the storage is found by it ([`crate::grant_versions`]), here
-    /// where no heap is at hand.
-    pub storage_hash: Option<u32>,
     /// The position of a transaction-compatible operation a transaction-local grant is held for
     /// (ADR-020 D.3: "position j", decided from the grant's holder): the decider of a verdict the
     /// grant gives another execution of its transaction ([`Grant::family_decider`]). `None` for an
@@ -312,9 +410,9 @@ impl Grant {
     /// The pending count a wait for this grant registers in (ADR-020 I.5): its storage's for a
     /// grant over a `SharedStorage`'s cells, its footprint's otherwise.
     pub fn pending_key(&self) -> PendingKey {
-        match self.coverage {
-            Coverage::SharedCells { storage } => PendingKey::Storage(storage),
-            _ => PendingKey::Footprint(self.footprint),
+        match self.coverage.storage() {
+            Some(storage) => PendingKey::Storage(storage),
+            None => PendingKey::Footprint(self.footprint),
         }
     }
 
@@ -674,11 +772,11 @@ impl LentBy {
 pub enum SharedVerdict {
     /// No grant suspends it.
     Admitted,
-    /// A live ordinary grant suspends it: `AccessSuspended`, or the waiting forms' FIFO wait
+    /// A live ordinary grant suspends it: `AccessSuspended`, or the waiting forms' queued wait
     /// (I.1–I.2).
     Suspended,
     /// Only the transaction-local grants of other transactions exclude it, `lease` among them
-    /// (§4.16.6; F.3, WS-A9.3): an external access waits in the storage's FIFO, an attempt
+    /// (§4.16.6; F.3, WS-A9.3): an external access waits in the storage's queue, an attempt
     /// retries and waits at its retry point.
     Coordinate(LeaseIdx),
     /// Only transaction-local grants of the accessor's own transaction exclude it, `lease` among
@@ -697,7 +795,7 @@ pub enum AccessDependency {
     /// operation's pid block, its first pid), in grant order: a known edge to each.
     Holders(Vec<Pid>),
     /// No grant suspends the access itself; it waits for its turn behind this process, whose
-    /// earlier access none suspends either (§4.14.2): a known edge to it.
+    /// earlier access to the same slot none suspends either (§4.14.2): a known edge to it.
     Behind(Pid),
     /// Nothing known: the access is about to proceed, or no longer queued.
     Unknown,
@@ -765,7 +863,8 @@ pub(crate) struct GrantTable {
     /// leaves the list as short as the region's subtree grants.
     by_region: GrantMap<u32, Vec<LeaseIdx>>,
     /// Every range part of every live grant, a listed grant's included, by its target's identity
-    /// hash and ordered by first slot (B.2, B.4 step 4; ADR-022 J row 4).
+    /// hash and ordered by first slot (B.2, B.4 step 4; ADR-022 J row 4), and among them the cells of
+    /// the grants over shared storages, by the storage's.
     ranges: RangeIndex,
     /// How many live grants of ranges only each region has (in no list of `by_region`): whether
     /// [`AuthorityTables::region_has_grants`] holds, and whether the rare paths that need every
@@ -774,7 +873,8 @@ pub(crate) struct GrantTable {
     ranged: GrantMap<u32, u32>,
     /// The live grants of each holder, by pid (`validate_result`'s borrow coverage, B.4).
     by_holder: GrantMap<u64, Vec<LeaseIdx>>,
-    /// The live grants over shared storages (B.5): they have no region.
+    /// The live grants over shared storages (B.5): they have no region. For the rare walks; those
+    /// over a cell the range index finds.
     shared: Vec<LeaseIdx>,
     /// The live grants held by an operation's pid block (`span > 1`, B.7): found for any pid of
     /// the block by [`AuthorityTables::grants_held_by`].
@@ -992,14 +1092,82 @@ impl GrantTable {
     }
 }
 
-/// Calls `f` for every range part of `coverage`, in the order the range index numbers a grant's
-/// parts ([`nth_range`]).
+/// Calls `f` for every range part of `coverage`.
 fn for_each_range(coverage: &Coverage, f: &mut dyn FnMut(&Coverage)) {
-    match coverage {
-        Coverage::Range { .. } => f(coverage),
-        Coverage::Union(parts) => parts.iter().for_each(|p| for_each_range(p, f)),
-        _ => {}
+    for_each_part(coverage, &mut |part| {
+        if matches!(part, Coverage::Range { .. }) {
+            f(part);
+        }
+    });
+}
+
+/// A part of a coverage that names slots of one object: a range, or cells of a shared storage. What the
+/// range index has of a grant.
+#[derive(Clone, Copy, Debug)]
+struct Slots {
+    /// The object, or the storage.
+    object: Oop,
+    /// Its identity hash.
+    hash: u32,
+    first: u32,
+    len: u32,
+    /// The subdivision of a range's object; a storage has none.
+    sub: Option<SubdivisionId>,
+}
+
+impl Slots {
+    /// The slots of `part`, which is no union; `None` for one that names no slots.
+    fn of(part: &Coverage) -> Option<Slots> {
+        match *part {
+            Coverage::Range {
+                target,
+                hash,
+                first,
+                len,
+                sub,
+                ..
+            } => Some(Slots {
+                object: target,
+                hash,
+                first,
+                len,
+                sub: Some(sub),
+            }),
+            Coverage::SharedCells {
+                storage,
+                hash,
+                cells,
+            } => Some(Slots {
+                object: storage,
+                hash,
+                first: cells.first,
+                len: cells.len,
+                sub: None,
+            }),
+            _ => None,
+        }
     }
+
+    /// What finds the grants over these slots in the range index.
+    fn probe(&self) -> SlotProbe {
+        SlotProbe {
+            target: self.object,
+            hash: self.hash,
+            first: self.first,
+            len: self.len,
+            named: false,
+        }
+    }
+}
+
+/// Calls `f` for every part of `coverage` that names slots, in the order the range index numbers a
+/// grant's parts ([`nth_slots`]).
+fn for_each_slots(coverage: &Coverage, f: &mut dyn FnMut(Slots)) {
+    for_each_part(coverage, &mut |part| {
+        if let Some(slots) = Slots::of(part) {
+            f(slots);
+        }
+    });
 }
 
 /// Calls `f` for every part of `coverage` that is not a union.
@@ -1010,28 +1178,28 @@ pub(crate) fn for_each_part(coverage: &Coverage, f: &mut dyn FnMut(&Coverage)) {
     }
 }
 
-/// The range part `n` of `coverage`, counted in [`for_each_range`]'s order: what a node of the
-/// range index names (ADR-022 J row 4).
-fn nth_range(coverage: &Coverage, n: u32) -> Option<&Coverage> {
-    fn walk<'c>(coverage: &'c Coverage, n: &mut u32) -> Option<&'c Coverage> {
-        match coverage {
-            Coverage::Range { .. } if *n == 0 => Some(coverage),
-            Coverage::Range { .. } => {
-                *n -= 1;
-                None
-            }
-            Coverage::Union(parts) => parts.iter().find_map(|p| walk(p, n)),
-            _ => None,
+/// The part `n` of `coverage` that names slots, counted in [`for_each_slots`]'s order: what a node of
+/// the range index names (ADR-022 J row 4).
+fn nth_slots(coverage: &Coverage, n: u32) -> Option<Slots> {
+    fn walk(coverage: &Coverage, n: &mut u32) -> Option<Slots> {
+        if let Coverage::Union(parts) = coverage {
+            return parts.iter().find_map(|p| walk(p, n));
         }
+        let slots = Slots::of(coverage)?;
+        if *n == 0 {
+            return Some(slots);
+        }
+        *n -= 1;
+        None
     }
     let mut remaining = n;
     walk(coverage, &mut remaining)
 }
 
-/// Whether the range part `n` of `coverage` is over `target` (identity-confirmed, B.2): the check
+/// Whether the part `n` of `coverage` is over `target` (identity-confirmed, B.2): the check
 /// that a node of the range index, found by its target's identity hash, names this object.
 fn part_targets(coverage: &Coverage, n: u32, target: Oop) -> bool {
-    matches!(nth_range(coverage, n), Some(Coverage::Range { target: t, .. }) if *t == target)
+    nth_slots(coverage, n).is_some_and(|slots| slots.object == target)
 }
 
 /// Whether a range part of `coverage` contains every slot `probe` touches (none of them named).
@@ -1214,9 +1382,18 @@ impl AuthorityTables {
                     && u64::from(*f1) < u64::from(*f2) + u64::from(*l2)
                     && u64::from(*f2) < u64::from(*f1) + u64::from(*l1)
             }
-            (Coverage::SharedCells { storage: s1 }, Coverage::SharedCells { storage: s2 }) => {
-                s1 == s2
-            }
+            (
+                Coverage::SharedCells {
+                    storage: s1,
+                    cells: c1,
+                    ..
+                },
+                Coverage::SharedCells {
+                    storage: s2,
+                    cells: c2,
+                    ..
+                },
+            ) => s1 == s2 && c1.overlaps(*c2),
             (Coverage::SharedCells { .. }, _) | (_, Coverage::SharedCells { .. }) => false,
         }
     }
@@ -1253,9 +1430,18 @@ impl AuthorityTables {
                     && f1 <= f2
                     && u64::from(*f2) + u64::from(*l2) <= u64::from(*f1) + u64::from(*l1)
             }
-            (Coverage::SharedCells { storage: s1 }, Coverage::SharedCells { storage: s2 }) => {
-                s1 == s2
-            }
+            (
+                Coverage::SharedCells {
+                    storage: s1,
+                    cells: c1,
+                    ..
+                },
+                Coverage::SharedCells {
+                    storage: s2,
+                    cells: c2,
+                    ..
+                },
+            ) => s1 == s2 && c1.contains(*c2),
             _ => false,
         }
     }
@@ -1311,9 +1497,9 @@ impl AuthorityTables {
     }
 
     /// The live grants of `region` whose footprint is `footprint` or a union containing it: the
-    /// region's list, and while the region has grants of ranges only a walk over every grant for
-    /// them (ADR-022 J row 4; an unregistration and a release are structural operations, not the
-    /// access path).
+    /// region's list, the grants over shared storages, whose footprints name the shared region, and
+    /// while the region has grants of ranges only a walk over every grant for them (ADR-022 J row 4;
+    /// an unregistration and a release are structural operations, not the access path).
     fn lenders_of(&self, footprint: FootprintId, region: RegionId) -> impl Iterator<Item = &Grant> {
         let names = move |g: &&Grant| {
             g.footprint == footprint
@@ -1322,10 +1508,8 @@ impl AuthorityTables {
                     _ => false,
                 })
         };
-        let listed = self
-            .grants
-            .subtrees_of(region)
-            .iter()
+        let listed = (self.grants.subtrees_of(region).iter())
+            .chain(self.grants.of_shared())
             .filter_map(|&l| self.grants.get(l));
         let ranged = (self.grants.ranged_in(region) > 0)
             .then(|| self.grants.ranged_of(region))
@@ -1476,6 +1660,7 @@ impl AuthorityTables {
             any = any
                 || match part {
                     Coverage::Range { len, .. } => *len == 0,
+                    Coverage::SharedCells { cells, .. } => cells.len == 0,
                     Coverage::Subtree(sub) => self.is_memberless(*sub),
                     _ => false,
                 };
@@ -1488,7 +1673,13 @@ impl AuthorityTables {
     /// [`for_each_empty`](Self::for_each_empty) from the footprint `id` down.
     fn empty_registrations(&self, id: FootprintId, f: &mut dyn FnMut(FootprintId)) {
         match self.footprint(id).map(|record| &record.kind) {
-            Some(FootprintKind::Range { len: 0, .. }) => f(id),
+            // A whole storage does not say here whether it is empty; one that is not, named twice,
+            // overlaps itself.
+            Some(
+                FootprintKind::Range { len: 0, .. }
+                | FootprintKind::StorageRange { len: 0, .. }
+                | FootprintKind::SharedStorage { .. },
+            ) => f(id),
             Some(FootprintKind::Subregion(sub)) if self.is_memberless(*sub) => f(id),
             Some(FootprintKind::Union(parts)) => {
                 for &part in parts {
@@ -1541,10 +1732,10 @@ impl AuthorityTables {
     /// its first slot, and the earliest of them by request — of every one entered for an exclusive
     /// range, of the exclusive ones for a read-only range — gives its pair's later request; the
     /// entered ranges are kept in min-heaps by request whose passed tops leave for good, the first
-    /// slot growing along an object's sweep. Every pair with a part that is not a range — a
-    /// subtree, fresh storage, a storage's cells — is then compared by
-    /// [`coverages_overlap`](Self::coverages_overlap) as before, for the pairs that could still
-    /// answer an earlier request. The empty registrations, which no sweep over slots can bring
+    /// slot growing along an object's sweep. The cells of a shared storage are swept as the ranges of
+    /// an object are. Every pair with a part that is neither — a subtree, fresh storage — is then
+    /// compared by [`coverages_overlap`](Self::coverages_overlap) as before, for the pairs that could
+    /// still answer an earlier request. The empty registrations, which no sweep over slots can bring
     /// together, are sorted by footprint, and one named by two clashing requests gives its later
     /// request. O(r log r) for r ranges; allocation-free in `scratch` once
     /// [`reserve_grants`](Self::reserve_grants) secured it for the plan.
@@ -1566,16 +1757,12 @@ impl AuthorityTables {
         empty.clear();
         for (i, request) in requests.iter().enumerate() {
             let lent_exclusively = request.kind != LeaseKind::ReadOnly;
-            for_each_range(&request.coverage, &mut |part| {
-                if let Coverage::Range {
-                    target, first, len, ..
-                } = *part
-                    && len > 0
-                {
+            for_each_slots(&request.coverage, &mut |slots| {
+                if slots.len > 0 {
                     ranges.push(PlanRange {
-                        target,
-                        first,
-                        end: u64::from(first) + u64::from(len),
+                        target: slots.object,
+                        first: slots.first,
+                        end: u64::from(slots.first) + u64::from(slots.len),
                         request: i as u32,
                         exclusive: lent_exclusively,
                     });
@@ -1630,14 +1817,14 @@ impl AuthorityTables {
             }
             start = end;
         }
-        // The pairs with a part that is not a range, those that could still answer an earlier
+        // The pairs with a part that names no slots, those that could still answer an earlier
         // request than the ranges' did.
         for (i, request) in requests.iter().enumerate() {
             if first.is_some_and(|f| i >= f) {
                 break;
             }
             for_each_part(&request.coverage, &mut |part| {
-                if matches!(part, Coverage::Range { .. }) {
+                if Slots::of(part).is_some() {
                     return;
                 }
                 for (j, other) in requests.iter().enumerate() {
@@ -1861,55 +2048,34 @@ impl AuthorityTables {
 
     /// Visits every live grant whose coverage overlaps `coverage` (§4.13.4) — `region`'s, or the
     /// shared storages' for `None` —, at least once each, until `f` breaks (ADR-022 J row 4): the
-    /// region's list by the overlap rule; the grants over the coverage's ranges through the range
-    /// index, the parts of positive length meeting them; and for a coverage with a part that is
-    /// not a range, while the region has grants of ranges only, those by the rule too — a walk
-    /// over every grant, for a subtree lent beside lent ranges, which the access path never takes.
+    /// region's list by the overlap rule; the grants over the coverage's slots through the range
+    /// index, the parts of positive length meeting them, which is all for a shared storage; and for
+    /// a coverage with a part that is not a range, while the region has grants of ranges only,
+    /// those by the rule too — a walk over every grant, for a subtree lent beside lent ranges,
+    /// which the access path never takes.
     fn visit_overlapping_live<'a, B>(
         &'a self,
         region: Option<RegionId>,
         coverage: &Coverage,
         f: &mut impl FnMut(&'a Grant) -> ControlFlow<B>,
     ) -> ControlFlow<B> {
-        let Some(region) = region else {
-            for &lease in self.grants.of_shared() {
-                if let Some(g) = self.grants.get(lease)
-                    && self.coverages_overlap(&g.coverage, coverage)
-                {
-                    f(g)?;
-                }
-            }
-            return ControlFlow::Continue(());
-        };
-        for &lease in self.grants.subtrees_of(region) {
+        for &lease in region.map_or(&[][..], |region| self.grants.subtrees_of(region)) {
             if let Some(g) = self.grants.get(lease)
                 && self.coverages_overlap(&g.coverage, coverage)
             {
                 f(g)?;
             }
         }
-        let mut ranges = ControlFlow::Continue(());
-        for_each_range(coverage, &mut |part| {
-            if ranges.is_continue()
-                && let Coverage::Range {
-                    target,
-                    hash,
-                    first,
-                    len,
-                    ..
-                } = *part
-            {
-                let probe = SlotProbe {
-                    target,
-                    hash,
-                    first,
-                    len,
-                    named: false,
-                };
-                ranges = self.grants.visit_ranges_over(&probe, &mut *f);
+        let mut met = ControlFlow::Continue(());
+        for_each_slots(coverage, &mut |slots| {
+            if met.is_continue() {
+                met = self.grants.visit_ranges_over(&slots.probe(), &mut *f);
             }
         });
-        ranges?;
+        met?;
+        let Some(region) = region else {
+            return ControlFlow::Continue(());
+        };
         if !coverage.only_ranges() && self.grants.ranged_in(region) > 0 {
             for g in self.grants.ranged_of(region) {
                 if self.coverages_overlap(&g.coverage, coverage) {
@@ -1939,7 +2105,7 @@ impl AuthorityTables {
     /// Step 2 of B.3 for the table: secures the capacity `requests` will take, so that
     /// [`install_grants`](Self::install_grants) allocates nothing — the region's list or count,
     /// each holder's list by the grants it takes, a tree of the range index per target hash and a
-    /// node per range part (ADR-022 J row 4), and the room of the plan's pairwise check.
+    /// node per part that names slots (ADR-022 J row 4), and the room of the plan's pairwise check.
     pub fn reserve_grants(&mut self, requests: &[GrantRequest]) {
         let n = requests.len();
         self.grants.by_lease.reserve(n);
@@ -1960,11 +2126,9 @@ impl AuthorityTables {
                 }
             }
             let mut own = 0;
-            for_each_range(&request.coverage, &mut |part| {
-                if let Coverage::Range { hash, .. } = part {
-                    self.grants.ranges.reserve_tree(*hash);
-                    own += 1;
-                }
+            for_each_slots(&request.coverage, &mut |slots| {
+                self.grants.ranges.reserve_tree(slots.hash);
+                own += 1;
             });
             parts += own;
             widest = widest.max(own);
@@ -2032,20 +2196,13 @@ impl AuthorityTables {
         // region that ran in between may have taken that capacity, which this tops up.
         self.reserve_grants(requests);
         for (request, &lease) in requests.iter().zip(leases) {
-            let storage_hash = match self.footprint(request.footprint).map(|f| &f.kind) {
-                Some(&FootprintKind::SharedStorage { storage_hash }) => Some(storage_hash),
-                _ => None,
-            };
             // §3.4.1, §4.14.2: from here on the grant suspends others, so an attempt that was
             // admitted before is placed before this event. A transaction-local grant suspends
             // nobody: who meets it waits for the transaction (§4.16.6). The caller has stopped the
             // world for a grant over shared storage.
             if request.class == GrantClass::Ordinary {
-                self.shared_grant_changes(
-                    &request.coverage,
-                    storage_hash,
-                    request.kind == LeaseKind::ReadOnly,
-                );
+                let writes_only = request.kind == LeaseKind::ReadOnly;
+                self.shared_grant_changes(&request.coverage, writes_only);
             }
             let grant = Grant {
                 lease,
@@ -2060,7 +2217,6 @@ impl AuthorityTables {
                 footprint: request.footprint,
                 saved_version: 0,
                 returned: ReturnPositions::default(),
-                storage_hash,
                 held_for: None,
             };
             if matches!(request.class, GrantClass::TransactionLocal(_)) {
@@ -2086,22 +2242,16 @@ impl AuthorityTables {
                 .or_default()
                 .push(lease);
             // A range takes its object's subdivision off the cached path (B.4 step 4), and every
-            // range part enters the range index, numbered in `for_each_range`'s order.
+            // part that names slots enters the range index, numbered in `for_each_slots`' order.
             let mut part_no = 0;
-            for_each_range(&request.coverage, &mut |part| {
-                if let Coverage::Range {
-                    hash,
-                    first,
-                    len,
-                    sub,
-                    ..
-                } = *part
-                {
-                    self.grants.ranges.insert(hash, first, len, lease, part_no);
-                    part_no += 1;
-                    if let Some(s) = self.subdivision_entry(sub) {
-                        s.range_grants += 1;
-                    }
+            for_each_slots(&request.coverage, &mut |slots| {
+                let Slots {
+                    hash, first, len, ..
+                } = slots;
+                self.grants.ranges.insert(hash, first, len, lease, part_no);
+                part_no += 1;
+                if let Some(s) = slots.sub.and_then(|sub| self.subdivision_entry(sub)) {
+                    s.range_grants += 1;
                 }
             });
             self.grants.by_lease.insert(lease, grant);
@@ -2170,26 +2320,17 @@ impl AuthorityTables {
             });
             // And for the attempts that met the grant over shared storage, whose refusals end
             // here: before its marks are cleared, which the caller does next.
-            self.shared_grant_changes(
-                &grant.coverage,
-                grant.storage_hash,
-                grant.kind == LeaseKind::ReadOnly,
-            );
+            self.shared_grant_changes(&grant.coverage, grant.kind == LeaseKind::ReadOnly);
             if let Some(outer) = self.outer_storage_grant(&grant) {
                 outer.returned.record(grant.kind == LeaseKind::ReadOnly);
             }
         }
         let mut part_no = 0;
-        for_each_range(&grant.coverage, &mut |part| {
-            if let Coverage::Range {
-                hash, first, sub, ..
-            } = *part
-            {
-                self.grants.ranges.remove(hash, first, lease, part_no);
-                part_no += 1;
-                if let Some(s) = self.subdivision_entry(sub) {
-                    s.range_grants = s.range_grants.saturating_sub(1);
-                }
+        for_each_slots(&grant.coverage, &mut |slots| {
+            (self.grants.ranges).remove(slots.hash, slots.first, lease, part_no);
+            part_no += 1;
+            if let Some(s) = slots.sub.and_then(|sub| self.subdivision_entry(sub)) {
+                s.range_grants = s.range_grants.saturating_sub(1);
             }
         });
         // An allocation lease ends with its grant: its fresh storage consolidates (C.4; WS-A8).
@@ -2263,44 +2404,51 @@ impl AuthorityTables {
         Decided::new(Err(Suspended), Decider::External)
     }
 
-    /// The live exclusive grant over a shared storage from which `grant`, a grant over the same
-    /// cells, was lent on (§4.15.2), if it was: its holder gets the cells back when `grant`
-    /// returns, and nobody else (§4.15.4, §4.16.1). A lease returns after everything lent on from
-    /// it, so the grant found for a returning one is the innermost exclusive grant left. One lookup;
-    /// allocates nothing.
+    /// The live exclusive grant over a shared storage from which `grant`, a grant over cells of it,
+    /// was lent on (§4.15.2), if it was: its holder gets these cells back when `grant` returns, and
+    /// nobody else (§4.15.4, §4.16.1). It contains them, and may have more. A lease returns after
+    /// everything lent on from it, so the grant found for a returning one is the innermost exclusive
+    /// grant left over its cells. One lookup; allocates nothing.
     pub fn outer_storage_grant(&self, grant: &Grant) -> Option<&Grant> {
-        let Coverage::SharedCells { .. } = grant.coverage else {
-            return None;
-        };
+        grant.coverage.storage()?;
         self.grants
             .get(grant.parent?)
-            .filter(|outer| outer.kind == LeaseKind::Exclusive && outer.coverage == grant.coverage)
+            .filter(|outer| outer.kind == LeaseKind::Exclusive)
     }
 
-    /// The newest clock position at which `op` over the cells of `storage` came back to the authority
-    /// `ctx` uses there ([`Grant::returned`]; §3.4.1): over every grant `ctx` holds, of either
-    /// kind, and every grant outside it, since a grant within a transaction stands under an
-    /// ordinary one, whose cells came back to the transaction as a whole (§16.7.2). 0 when nothing
-    /// was lent on and returned, and for a context that holds no grant, whose accesses meet
-    /// versioned cells. Allocates nothing.
-    pub fn storage_returned_since(&self, ctx: &AuthorityContext, storage: Oop, op: Access) -> u64 {
+    /// The newest clock position at which `op` over `cell` came back to the authority `ctx` uses there
+    /// ([`Grant::returned`]; §3.4.1): over every grant over the cell that `ctx` holds, of either kind,
+    /// and every grant outside it, since a grant within a transaction stands under an ordinary one,
+    /// whose cells came back to the transaction as a whole (§16.7.2). A grant records the returns of
+    /// whatever was lent on from it, so the position may be another cell's, which costs a view that
+    /// is newer than it had to be. 0 when nothing was lent on and returned, and for a context that
+    /// holds no grant, whose accesses meet versioned cells. Allocates nothing.
+    pub fn cell_returned_since(&self, ctx: &AuthorityContext, cell: SharedCell, op: Access) -> u64 {
         let mut newest = 0;
-        for &lease in self.grants.of_shared() {
-            let over = |g: &&Grant| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage);
-            let mut at = self
-                .grants
-                .get(lease)
-                .filter(over)
-                .filter(|g| holds_in(g, ctx));
+        let _ = self.visit_cell_grants(cell, &mut |held| {
+            let mut at = Some(held).filter(|g| holds_in(g, ctx));
             while let Some(grant) = at {
                 newest = newest.max(grant.returned.since(op));
-                at = grant
-                    .parent
-                    .and_then(|outer| self.grants.get(outer))
-                    .filter(over);
+                at = grant.parent.and_then(|outer| self.grants.get(outer));
             }
-        }
+            ControlFlow::<()>::Continue(())
+        });
         newest
+    }
+
+    /// Visits the live grants that cover `cell`, over the whole storage or a part, until `f` breaks:
+    /// found by the range index, O(log n + m). Allocates nothing.
+    fn visit_cell_grants<'a, B>(
+        &'a self,
+        cell: SharedCell,
+        f: &mut impl FnMut(&'a Grant) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
+        self.grants.visit_ranges_over(&cell.probe(), f)
+    }
+
+    /// Whether a live grant that covers `cell` satisfies `pred`.
+    fn any_cell_grant(&self, cell: SharedCell, pred: impl FnMut(&Grant) -> bool) -> bool {
+        self.grants.any_range_over(&cell.probe(), pred)
     }
 
     /// Whether a lease of `ctx` covers some of the storage of `target` (tagged `tag`, identity
@@ -2328,32 +2476,26 @@ impl AuthorityTables {
         })
     }
 
-    /// Records the version an exclusive shared-storage grant replaced (B.5), set inside the
-    /// acceptance's world stop when the grant's marks are made.
-    pub fn set_saved_version(&mut self, lease: LeaseIdx, version: u64) {
-        if let Some(grant) = self.grants.by_lease.get_mut(&lease) {
-            grant.saved_version = version;
-        }
-    }
-
-    /// Whether `ctx` may perform `op` on the cells of shared storage `storage` while grants live
-    /// over it (ADR-018 B.5; §4.15.4–4.15.6, F-34.3-018): with an exclusive grant only its holder
-    /// reaches the cells — the manager included, everyone else is refused — and a holder of a
-    /// read-only sub-lease of it may read; where the holder lent it on exclusively, the innermost
-    /// holder alone reaches them; with read-only grants everyone reads and nobody writes. A
+    /// Whether `ctx` may perform `op` on `cell` of a shared storage while grants live over it
+    /// (ADR-018 B.5; §4.15.4–4.15.6, F-34.3-018), over the whole storage or a range that contains the
+    /// cell: with an exclusive grant only its holder reaches the cell — the manager included, everyone
+    /// else is refused — and a holder of a read-only sub-lease of it may read; where the holder lent it
+    /// on exclusively, the innermost holder alone reaches it; with read-only grants everyone reads and
+    /// nobody writes. What is granted or held over other cells says nothing about this one. A
     /// refusal is [`Suspended`](crate::AccessFault::Suspended) (ADR-019 I.1, `AccessSuspended`)
     /// before any cell is touched: the authority to access the cells is the `SharedReference`, a
     /// bearer capability whose mode the primitive checked first, so a refusal here is always a
-    /// live grant's suspension. The shared primitives ask only when the storage's `STATE` records
-    /// a grant. A refusal by transaction-local grants alone is a suspension here too;
+    /// live grant's suspension. The shared primitives ask only when the storage's marks say that a
+    /// grant may cover the cell ([`cell_is_lent`](crate::shared::cell_is_lent)). A refusal by
+    /// transaction-local grants alone is a suspension here too;
     /// [`shared_verdict`](Self::shared_verdict) tells it apart (ADR-019 F.3).
     pub fn shared_access(
         &self,
         ctx: &AuthorityContext,
-        storage: Oop,
+        cell: SharedCell,
         op: Access,
     ) -> Result<(), crate::AccessFault> {
-        if self.shared_admits(ctx, storage, op, Consulted::All) {
+        if self.shared_admits(ctx, cell, op, Consulted::All) {
             Ok(())
         } else {
             Err(crate::AccessFault::Suspended)
@@ -2365,31 +2507,24 @@ impl AuthorityTables {
     /// ordinary grant suspends it, an independent reason (`AccessSuspended`);
     /// [`SharedVerdict::Coordinate`] when the access would be admitted were the transaction-local
     /// grants removed and another transaction's excludes it — the external access waits for the
-    /// grant it names, in the storage's FIFO —; [`SharedVerdict::Family`] when only a grant of the
+    /// grant it names, in the storage's queue —; [`SharedVerdict::Family`] when only a grant of the
     /// context's own transaction excludes it (`OwnershipError`).
     ///
     /// **The decider** (ADR-020 D.3, A.3; slice WS-A10.1): every `SharedStorage` verdict comes
     /// with the authority that decided it, which a member's witness records: `Own` for an
-    /// admission — the `SharedReference`, or a lease the context holds over the storage —, the
+    /// admission — the `SharedReference`, or a lease the context holds over the cell —, the
     /// parent's for one by a lease an operation's pid block holds, `External` for a suspension
     /// or a coordination, a family grant's ([`Grant::family_decider`]) for its exclusion. The
-    /// shared primitives ask only when the storage's `STATE` records a grant, so the decider is
+    /// shared primitives ask only where a grant may cover the cell, so the decider is
     /// computed on that slow path alone.
     pub fn shared_verdict(
         &self,
         ctx: &AuthorityContext,
-        storage: Oop,
+        cell: SharedCell,
         op: Access,
     ) -> Decided<SharedVerdict> {
-        if self.shared_admits(ctx, storage, op, Consulted::All) {
-            let by_block = self.grants.of_shared().iter().any(|&l| {
-                self.grants.get(l).is_some_and(|g| {
-                    matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage)
-                        && g.span > 1
-                        && g.holds(ctx.pid)
-                        && ctx.leases.contains(&g.lease)
-                })
-            });
+        if self.shared_admits(ctx, cell, op, Consulted::All) {
+            let by_block = self.any_cell_grant(cell, |g| g.span > 1 && holds_in(g, ctx));
             let decider = if by_block {
                 Decider::Parent
             } else {
@@ -2397,13 +2532,13 @@ impl AuthorityTables {
             };
             return Decided::new(SharedVerdict::Admitted, decider);
         }
-        if self.grants.has_local() && self.shared_admits(ctx, storage, op, Consulted::Ordinary) {
+        if self.grants.has_local() && self.shared_admits(ctx, cell, op, Consulted::Ordinary) {
             let excluding = |locality: Locality| {
-                self.suspending_grants(ctx, storage, op)
+                self.suspending_grants(ctx, cell, op)
                     .into_iter()
                     .find(|g| g.locality(ctx.pid, ctx.family) == locality)
             };
-            if !self.shared_admits(ctx, storage, op, Consulted::WithoutFamily) {
+            if !self.shared_admits(ctx, cell, op, Consulted::WithoutFamily) {
                 if let Some(g) = excluding(Locality::External) {
                     return Decided::new(SharedVerdict::Coordinate(g.lease), Decider::External);
                 }
@@ -2414,88 +2549,105 @@ impl AuthorityTables {
         Decided::new(SharedVerdict::Suspended, Decider::External)
     }
 
-    /// Whether the grants over `storage` that `consulted` names admit `op` by `ctx`: the rule of
+    /// Whether the grants over `cell` that `consulted` names admit `op` by `ctx`: the rule of
     /// [`shared_access`](Self::shared_access).
     fn shared_admits(
         &self,
         ctx: &AuthorityContext,
-        storage: Oop,
+        cell: SharedCell,
         op: Access,
         consulted: Consulted,
     ) -> bool {
-        self.suspending_among(ctx, storage, op, consulted)
-            .next()
-            .is_none()
+        self.visit_suspending_among(ctx, cell, op, consulted, &mut |_| ControlFlow::Break(()))
+            .is_continue()
     }
 
-    /// The live grants over `storage` that suspend the queued access `waiting` of another process
-    /// (§4.14.2; ADR-019 I.2): the rule of [`shared_access`](Self::shared_access) for what that
-    /// process itself holds. A parked process keeps the leases it had when it queued, so the
+    /// Whether a live grant that `which` names suspends the queued access `waiting` of another process
+    /// to `cell` (§4.14.2; ADR-019 I.2): the rule of [`shared_access`](Self::shared_access) for what
+    /// that process itself holds. A parked process keeps the leases it had when it queued, so the
     /// tables' record of its grants says what its context would. Allocates nothing: a return and
     /// the end of a wait ask it.
-    fn suspending_waiting(
+    fn is_kept_waiting(
         &self,
-        storage: Oop,
+        cell: SharedCell,
         waiting: &AccessTicket,
-    ) -> impl Iterator<Item = &Grant> {
+        which: impl Fn(&Grant) -> bool,
+    ) -> bool {
+        #[cfg(test)]
+        JUDGED.set(JUDGED.get() + 1);
         let pid = waiting.pid.0;
-        self.suspending(storage, waiting.op, pid, |_| true, move |g| g.holds(pid))
+        let held = |g: &Grant| g.holds(pid);
+        self.visit_suspending(
+            cell,
+            waiting.op,
+            pid,
+            |_| true,
+            held,
+            &mut |g| match which(g) {
+                true => ControlFlow::Break(()),
+                false => ControlFlow::Continue(()),
+            },
+        )
+        .is_break()
     }
 
-    /// Whether the wait of the queued access `waiting` has ended: no grant of the kind it waits
-    /// for suspends it any more ([`AccessTicket::local`]). It may be admitted. It may also be
+    /// Whether the wait of the queued access `waiting` to `cell` has ended: no grant of the kind it
+    /// waits for suspends it any more ([`AccessTicket::local`]). It may be admitted. It may also be
     /// suspended by a grant of the other kind, which it has not looked at: an ordinary grant that
     /// was accepted while it waited for a transaction-local one, under which `at:put:` signals
     /// `AccessSuspended` ("it may succeed, or fail for an independently valid reason", §4.16.6) and
     /// `awaitAt:put:` waits on; or a transaction-local grant that outlives the ordinary ones, for
     /// which it registers in the storage's pending count (ADR-020 I.5).
-    fn wait_has_ended(&self, storage: Oop, waiting: &AccessTicket) -> bool {
+    fn wait_has_ended(&self, cell: SharedCell, waiting: &AccessTicket) -> bool {
         let pid = waiting.pid.0;
-        !self
-            .suspending_waiting(storage, waiting)
-            .any(|g| match waiting.local {
-                true => g.is_external_local(pid, None),
-                false => g.class == GrantClass::Ordinary,
-            })
+        !self.is_kept_waiting(cell, waiting, |g| match waiting.local {
+            true => g.is_external_local(pid, None),
+            false => g.class == GrantClass::Ordinary,
+        })
     }
 
-    /// The access whose turn it is among those that wait in `storage`'s queue, to be woken: the
-    /// first one, in the order in which they began waiting, whose wait has ended (§4.14.2; ADR-019
-    /// I.2, F.3). It looks again: it performs, fails for an independent reason, or waits on for a
-    /// grant of the other kind, and in each case passes the turn on. An access that a grant it
-    /// waits for still suspends has no turn and holds nobody up.
+    /// The access whose turn it is among those that wait for `cell`, to be woken: the first one, in
+    /// the order in which they began waiting, whose wait has ended (§4.14.2; ADR-019 I.2, F.3). It
+    /// looks again: it performs, fails for an independent reason, or waits on for a grant of the
+    /// other kind, and in each case passes the turn on. An access that a grant it waits for still
+    /// suspends has no turn and holds nobody up. Each slot has its own turn, and accesses to
+    /// different slots do not wait for each other.
     ///
     /// Whoever may have changed the answer asks under the write lock of the change and wakes the
-    /// process after it: a return ([`remove_grant`](Self::remove_grant)), a ticket that leaves
-    /// ([`leave_access_queue`](Self::leave_access_queue)), and a woken access that waits on. An
-    /// acceptance ends no wait, so it need not ask. ADR-019's amendment on the turn lists every
+    /// process after it: a return, for every slot that accesses wait for ([`turns`](Self::turns)),
+    /// and, for its own slot, a ticket that leaves
+    /// ([`leave_access_queue`](Self::leave_access_queue)) and a woken access that waits on. An
+    /// acceptance ends no wait, so it need not ask. ADR-019's amendments on the turn list every
     /// event. So at any time the access whose turn it is, or one before it that will pass the turn
     /// on, has been woken since it last looked, and none is forgotten.
     ///
-    /// Allocates nothing. One load while no queue lives; else it asks, for each access up to the
-    /// one it answers, the storage grants of the session.
-    pub fn next_access_to_wake(&self, storage: Oop) -> Option<AccessTicket> {
+    /// Allocates nothing. One load while no queue lives; else it asks, for each access to the slot
+    /// up to the one it answers, the grants over the slot.
+    pub fn next_access_to_wake(&self, cell: SharedCell) -> Option<AccessTicket> {
         self.access_queues
-            .waiting_for(storage)
-            .find(|waiting| self.wait_has_ended(storage, waiting))
+            .waiting_at(cell.storage, cell.slot)
+            .find(|waiting| self.wait_has_ended(cell, waiting))
             .copied()
     }
 
-    /// The first access, in the order in which they began waiting, of those in `storage`'s queue
+    /// The first access, in the order in which they began waiting, of those that wait for `cell` and
     /// that the live grants admit: the one that an admitted access waits for when it began to wait
     /// earlier (§4.14.2; ADR-019 I.2). Allocates nothing.
-    fn next_admitted_access(&self, storage: Oop) -> Option<AccessTicket> {
+    fn next_admitted_access(&self, cell: SharedCell) -> Option<AccessTicket> {
         self.access_queues
-            .waiting_for(storage)
-            .find(|waiting| self.suspending_waiting(storage, waiting).next().is_none())
+            .waiting_at(cell.storage, cell.slot)
+            .find(|waiting| !self.is_kept_waiting(cell, waiting, |_| true))
             .copied()
     }
 
     /// Whether the queued access `ticket` of `queue`, which the live grants admit, waits its turn:
-    /// an earlier one that they admit as well has not proceeded yet (§4.14.2; ADR-019 I.2).
+    /// an earlier one to the same slot that they admit as well has not proceeded yet (§4.14.2;
+    /// ADR-019 I.2).
     pub fn waits_its_turn(&self, queue: AccessWaitIdx, ticket: u64) -> bool {
-        let first = (self.access_queues.storage(queue))
-            .and_then(|storage| self.next_admitted_access(storage));
+        let queues = &self.access_queues;
+        let first = (queues.ticket(queue, ticket))
+            .and_then(|waiting| queues.cell(queue, waiting.slot))
+            .and_then(|cell| self.next_admitted_access(cell));
         debug_assert!(
             first.is_some_and(|first| first.ticket <= ticket),
             "the tables' record of a waiting process's grants admits what its context does"
@@ -2503,74 +2655,69 @@ impl AuthorityTables {
         first.is_some_and(|first| first.ticket < ticket)
     }
 
-    /// The live grants over `storage` that suspend `op` by `ctx` (ADR-018 B.5; ADR-019 I.2,
+    /// The live grants that suspend `op` on `cell` by `ctx` (ADR-018 B.5; ADR-019 I.2,
     /// I.4): empty exactly when [`shared_access`](Self::shared_access) admits the access, which
-    /// asks the same function, `suspending_among`. Allocates the answer (the waiting forms and the
-    /// diagnostics ask, never a settlement).
+    /// asks the same function, `visit_suspending_among`. Allocates the answer (the waiting forms and
+    /// the diagnostics ask, never a settlement).
     pub fn suspending_grants(
         &self,
         ctx: &AuthorityContext,
-        storage: Oop,
+        cell: SharedCell,
         op: Access,
     ) -> Vec<&Grant> {
-        self.suspending_among(ctx, storage, op, Consulted::All)
-            .collect()
+        let mut suspending = Vec::new();
+        let _ = self.visit_suspending_among(ctx, cell, op, Consulted::All, &mut |g| {
+            suspending.push(g);
+            ControlFlow::<()>::Continue(())
+        });
+        suspending
     }
 
-    /// The grants over `storage`, of those `consulted` names, that suspend `op` by `ctx`: the rule
-    /// ([`suspending`](Self::suspending)) as [`shared_access`](Self::shared_access) and
-    /// [`suspending_grants`](Self::suspending_grants) ask it, for the leases in the context.
-    fn suspending_among<'a>(
+    /// Visits the grants over `cell`, of those `consulted` names, that suspend `op` by `ctx`, until
+    /// `f` breaks: the rule ([`visit_suspending`](Self::visit_suspending)) as
+    /// [`shared_access`](Self::shared_access) and [`suspending_grants`](Self::suspending_grants) ask
+    /// it, for the leases in the context.
+    fn visit_suspending_among<'a, B>(
         &'a self,
         ctx: &AuthorityContext,
-        storage: Oop,
+        cell: SharedCell,
         op: Access,
         consulted: Consulted,
-    ) -> impl Iterator<Item = &'a Grant> {
-        self.suspending(
-            storage,
-            op,
-            ctx.pid,
-            move |g| consulted.consults(g, ctx),
-            move |g| holds_in(g, ctx),
-        )
+        f: &mut impl FnMut(&'a Grant) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
+        let consults = |g: &Grant| consulted.consults(g, ctx);
+        self.visit_suspending(cell, op, ctx.pid, consults, |g| holds_in(g, ctx), f)
     }
 
-    /// The grants over `storage`, of those `consults` names, that suspend `op` by the process
-    /// `pid`, which holds the ones `held` names: the one rule of every question about a lent
-    /// storage. Allocates nothing.
+    /// Visits the grants over `cell`, of those `consults` names, that suspend `op` by the process
+    /// `pid`, which holds the ones `held` names, until `f` breaks: the one rule of every question
+    /// about a lent cell. A grant that covers other cells of the storage and not this one has no part
+    /// in it, whoever holds it. Allocates nothing.
     ///
-    /// Exclusive grants over one storage are nested, each lent on from the one outside it
+    /// Exclusive grants over one cell are nested, each lent on from the one outside it
     /// (§4.15.2). What the accessor holds decides first (§4.15.4: an exclusive lease authorizes
     /// reads and writes within its footprint): for the holder of an exclusive grant, only what
     /// was lent on from it suspends an access, however many grants enclose it. For anyone else
     /// every exclusive grant does, the outermost one included, which returns last — and every
     /// read-only grant for a write —, unless a read-only sub-lease held by `ctx` admits a read.
     /// Without an exclusive grant every read-only grant suspends a write and nothing a read.
-    fn suspending(
-        &self,
-        storage: Oop,
+    fn visit_suspending<'a, B>(
+        &'a self,
+        cell: SharedCell,
         op: Access,
         pid: u64,
-        consults: impl Fn(&Grant) -> bool + Copy,
-        held: impl Fn(&Grant) -> bool + Copy,
-    ) -> impl Iterator<Item = &Grant> {
-        let live = move || {
-            self.grants
-                .of_shared()
-                .iter()
-                .filter_map(|&l| self.grants.get(l))
-                .filter(
-                    move |g| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage),
-                )
-                .filter(move |g| consults(g))
-        };
+        consults: impl Fn(&Grant) -> bool,
+        held: impl Fn(&Grant) -> bool,
+        f: &mut impl FnMut(&'a Grant) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
         let exclusive = |g: &Grant| g.kind == LeaseKind::Exclusive;
-        let holder = live().any(|g| exclusive(g) && held(g));
+        let holder = self.any_cell_grant(cell, |g| consults(g) && exclusive(g) && held(g));
         let reader = op == Access::Read
-            && live().any(|g| g.kind == LeaseKind::ReadOnly && g.parent.is_some() && held(g));
-        live().filter(move |g| {
-            if holder {
+            && self.any_cell_grant(cell, |g| {
+                consults(g) && g.kind == LeaseKind::ReadOnly && g.parent.is_some() && held(g)
+            });
+        self.visit_cell_grants(cell, &mut |g| {
+            let suspended = if holder {
                 let from_mine = |lease| {
                     self.grants
                         .get(lease)
@@ -2579,12 +2726,16 @@ impl AuthorityTables {
                 g.parent.is_some_and(from_mine) && suspends(g, pid, op)
             } else {
                 op == Access::Write || (exclusive(g) && !reader)
+            };
+            match consults(g) && suspended {
+                true => f(g),
+                false => ControlFlow::Continue(()),
             }
         })
     }
 
     /// The at-once rule of a waiting access (ADR-019 I.2, F-34.3-217; §4.14.2): whether an
-    /// ordinary grant that suspends `op` by `ctx` on `storage` is held by an execution of
+    /// ordinary grant that suspends `op` by `ctx` on `cell` is held by an execution of
     /// `ancestry` — the waiter and its structured ancestors, nearest first, as
     /// `mt_ledger::Ledger::structured_ancestry` answers them —, a grant that cannot return
     /// before the waiter settles; the access then signals `AccessSuspended` at once instead of
@@ -2592,11 +2743,11 @@ impl AuthorityTables {
     pub fn suspended_by_ancestry(
         &self,
         ctx: &AuthorityContext,
-        storage: Oop,
+        cell: SharedCell,
         op: Access,
         ancestry: &[Pid],
     ) -> bool {
-        self.suspending_grants(ctx, storage, op)
+        self.suspending_grants(ctx, cell, op)
             .into_iter()
             .filter(|g| g.class == GrantClass::Ordinary)
             .any(|g| ancestry.iter().any(|a| g.holds(a.0)))
@@ -2606,12 +2757,11 @@ impl AuthorityTables {
     /// §31: "a waiting shared-storage access … as a known dependency on the holders of the
     /// ordinary grants that suspend it"): the holders of the ordinary grants that suspend it —
     /// judged with the leases over the storage that `pid` holds, as its own context would —;
-    /// when none suspends it and it waits for its turn behind an earlier access that none suspends
-    /// either, that one (`next_admitted_access`);
-    /// [`AccessDependency::Unknown`] otherwise (about to proceed, or no longer queued). A
-    /// transaction waiting at its retry point among the queue's retry waiters (I.3, WS-A9.2b)
-    /// depends on the holders alike, and never on another access: it holds no place in the FIFO.
-    /// Diagnostics only: allocates.
+    /// when none suspends it and it waits for its turn behind an earlier access to the same slot
+    /// that none suspends either, that one (`next_admitted_access`); [`AccessDependency::Unknown`]
+    /// otherwise (about to proceed, or no longer queued). A transaction waiting at its retry point
+    /// among the queue's retry waiters (I.3, WS-A9.2b) depends on the holders alike, and never on
+    /// another access: it holds no place in the order of its slot. Diagnostics only: allocates.
     pub fn access_dependency(&self, queue: AccessWaitIdx, pid: Pid) -> AccessDependency {
         let queues = &self.access_queues;
         // ADR-019 F.3, I.4 (WS-A9.3): a wait for a transaction-local grant's return depends on the
@@ -2635,21 +2785,24 @@ impl AuthorityTables {
                 _ => AccessDependency::Unknown,
             };
         }
-        let Some(storage) = queues.storage(queue) else {
-            return AccessDependency::Unknown;
-        };
-        let (op, ticketed) = match (queues.ticket_of(queue, pid), queues.retry_op(queue, pid)) {
-            (Some(ticket), _) => (ticket.op, true),
-            (None, Some(op)) => (op, false),
+        let (op, slot, queued) = match (
+            queues.ticket_of(queue, pid),
+            queues.retry_waiter(queue, pid),
+        ) {
+            (Some(ticket), _) => (ticket.op, ticket.slot, true),
+            (None, Some(waiter)) => (waiter.op, waiter.slot, false),
             (None, None) => return AccessDependency::Unknown,
+        };
+        let Some(cell) = queues.cell(queue, slot) else {
+            return AccessDependency::Unknown;
         };
         let mut ctx = AuthorityContext::unbound(pid.0);
         ctx.leases = self
             .grants_held_by(pid.0)
-            .filter(|g| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage))
+            .filter(|g| g.coverage.storage() == Some(cell.storage))
             .map(|g| g.lease)
             .collect();
-        let suspending = self.suspending_grants(&ctx, storage, op);
+        let suspending = self.suspending_grants(&ctx, cell, op);
         let mut holders: Vec<Pid> = Vec::new();
         for g in &suspending {
             if g.class == GrantClass::Ordinary && !holders.contains(&g.holder) {
@@ -2668,8 +2821,8 @@ impl AuthorityTables {
         if !holders.is_empty() {
             return AccessDependency::Holders(holders);
         }
-        match self.next_admitted_access(storage) {
-            Some(first) if ticketed && first.pid != pid => AccessDependency::Behind(first.pid),
+        match self.next_admitted_access(cell).filter(|_| queued) {
+            Some(first) if first.pid != pid => AccessDependency::Behind(first.pid),
             _ => AccessDependency::Unknown,
         }
     }
@@ -2737,6 +2890,21 @@ impl AuthorityTables {
         hash: u32,
         ctx: Option<&AuthorityContext>,
     ) -> Lent {
+        self.slots_lent_by(tag, target, hash, (0, u32::MAX), ctx)
+    }
+
+    /// [`storage_lent_by`](Self::storage_lent_by) for the indexed slots `first..first + len` (0-based)
+    /// of `target` alone, as the registration of a range asks (§4.13.3: a range "contains no
+    /// location that a live ordinary borrow covers when it is registered"). No location, no
+    /// borrow of it: an empty range meets only an allocation lease over its object.
+    pub fn slots_lent_by(
+        &self,
+        tag: mt_core::Tag,
+        target: Oop,
+        hash: u32,
+        (first, len): (u32, u32),
+        ctx: Option<&AuthorityContext>,
+    ) -> Lent {
         if self.grants.is_empty() {
             return Lent::No;
         }
@@ -2747,13 +2915,14 @@ impl AuthorityTables {
         let probe = SlotProbe {
             target,
             hash,
-            first: 0,
-            len: u32::MAX,
+            first,
+            len,
             named: false,
         };
         let mut lent = LentBy::default();
         for &lease in self.grants.subtrees_of(region) {
             if let Some(g) = self.grants.get(lease)
+                && (len > 0 || g.kind == LeaseKind::Allocation)
                 && self.covers_sub(&g.coverage, sub)
                 && lent.add(g, ctx).is_break()
             {
@@ -2768,6 +2937,33 @@ impl AuthorityTables {
             return Lent::Ordinary;
         }
         lent.lent()
+    }
+
+    /// Who lends one of the cells `first..first + len` (0-based) of the shared storage `storage`, whose
+    /// identity hash is `hash`, for a registration by the execution of `ctx`, its manager (§4.13.3,
+    /// §4.14.1), classified as [`storage_lent_by`](Self::storage_lent_by) does. An empty range has no
+    /// cell that anybody could lend.
+    pub fn cells_lent_by(
+        &self,
+        (storage, hash): (Oop, u32),
+        (first, len): (u32, u32),
+        ctx: &AuthorityContext,
+    ) -> Lent {
+        let probe = SlotProbe {
+            target: storage,
+            hash,
+            first,
+            len,
+            named: false,
+        };
+        let mut lent = LentBy::default();
+        match self
+            .grants
+            .visit_ranges_over(&probe, &mut |g| lent.add(g, Some(ctx)))
+        {
+            ControlFlow::Break(_) => Lent::Ordinary,
+            ControlFlow::Continue(()) => lent.lent(),
+        }
     }
 
     /// Who lends footprint `footprint` (ADR-018 C.8, §4.13.5; ADR-019 F.3): the grants whose
@@ -3317,6 +3513,15 @@ mod tests {
         LeaseIdx::new(slot, 0)
     }
 
+    /// The transaction of process `pid`, which waits at its retry point for slot 0 of a storage.
+    fn retrying(pid: u64, op: Access) -> RetryWaiter {
+        RetryWaiter {
+            pid: Pid(pid),
+            slot: 0,
+            op,
+        }
+    }
+
     fn holder(pid: u64, w: &World, leases: &[LeaseIdx]) -> AuthorityContext {
         let mut ctx = AuthorityContext::new(pid, w.region, w.root);
         ctx.leases = leases.to_vec();
@@ -3679,7 +3884,8 @@ mod tests {
         }
         // The cells of a storage.
         let storage = Oop::small_integer(500).unwrap();
-        let cells = [GrantSubject::Storage(0x77), GrantSubject::Storage(0x78)];
+        let hash = SharedCell::in_test(storage, 0).hash;
+        let cells = [GrantSubject::Storage(hash), GrantSubject::Storage(hash + 1)];
         for (kind, class, event) in [
             (Exclusive, GrantClass::Ordinary, BOTH),
             (ReadOnly, GrantClass::Ordinary, WRITES),
@@ -3939,14 +4145,14 @@ mod tests {
         // what suspends it, and once nothing does on the head it waits behind.
         let mut w = world();
         let storage = Oop::small_integer(500).unwrap();
-        let footprint = w.t.shared_storage_footprint(0x55);
+        let footprint = w.t.shared_storage_footprint(0x55, Domain::Process(1));
         let cells = |kind, holder, manager| GrantRequest {
             kind,
             class: GrantClass::Ordinary,
             delegation: Delegation::ReadOnly,
             footprint,
             region: None,
-            coverage: Coverage::SharedCells { storage },
+            coverage: Coverage::storage_in_test(storage),
             holder: Pid(holder),
             parent: None,
             manager,
@@ -3964,15 +4170,17 @@ mod tests {
         for ctx in [&manager, &holder7, &holder8, &stranger] {
             for op in [Access::Read, Access::Write] {
                 assert_eq!(
-                    w.t.suspending_grants(ctx, storage, op).is_empty(),
-                    w.t.shared_access(ctx, storage, op).is_ok(),
+                    w.t.suspending_grants(ctx, SharedCell::in_test(storage, 0), op)
+                        .is_empty(),
+                    w.t.shared_access(ctx, SharedCell::in_test(storage, 0), op)
+                        .is_ok(),
                     "pid {} {op:?}",
                     ctx.pid
                 );
             }
         }
         let leases = |w: &World, ctx: &AuthorityContext, op| {
-            w.t.suspending_grants(ctx, storage, op)
+            w.t.suspending_grants(ctx, SharedCell::in_test(storage, 0), op)
                 .iter()
                 .map(|g| g.lease)
                 .collect::<Vec<_>>()
@@ -3985,19 +4193,43 @@ mod tests {
             "the read-only sub-lease it lent suspends the holder's writes"
         );
         // The at-once rule (F-34.3-217): a grant of the waiter or of a structured ancestor.
-        assert!(w.t.suspended_by_ancestry(&holder8, storage, Access::Write, &[Pid(8), Pid(7)]));
+        assert!(w.t.suspended_by_ancestry(
+            &holder8,
+            SharedCell::in_test(storage, 0),
+            Access::Write,
+            &[Pid(8), Pid(7)]
+        ));
         assert!(
-            w.t.suspended_by_ancestry(&stranger, storage, Access::Read, &[Pid(9), Pid(7)]),
+            w.t.suspended_by_ancestry(
+                &stranger,
+                SharedCell::in_test(storage, 0),
+                Access::Read,
+                &[Pid(9), Pid(7)]
+            ),
             "a fork of the exclusive grant's holder"
         );
-        assert!(!w.t.suspended_by_ancestry(&stranger, storage, Access::Read, &[Pid(9), Pid(1)]));
+        assert!(!w.t.suspended_by_ancestry(
+            &stranger,
+            SharedCell::in_test(storage, 0),
+            Access::Read,
+            &[Pid(9), Pid(1)]
+        ));
         // The diagnostics' dependency of a queued access (I.4).
-        let (queue, _) = w.t.enqueue_access(storage, Pid(9), Access::Read, false);
+        let (queue, _) =
+            w.t.enqueue_access(SharedCell::in_test(storage, 0), Pid(9), Access::Read, false)
+                .unwrap();
         assert_eq!(
             w.t.access_dependency(queue, Pid(9)),
             AccessDependency::Holders(vec![Pid(7)])
         );
-        let (same, _) = w.t.enqueue_access(storage, Pid(10), Access::Write, false);
+        let (same, _) =
+            w.t.enqueue_access(
+                SharedCell::in_test(storage, 0),
+                Pid(10),
+                Access::Write,
+                false,
+            )
+            .unwrap();
         assert_eq!(same, queue);
         assert_eq!(
             w.t.access_dependency(queue, Pid(10)),
@@ -4013,7 +4245,8 @@ mod tests {
             w.t.remove_grant(sub);
             w.t.remove_grant(exclusive);
             assert_eq!(
-                w.t.next_access_to_wake(storage).map(|t| t.pid),
+                w.t.next_access_to_wake(SharedCell::in_test(storage, 0))
+                    .map(|t| t.pid),
                 Some(Pid(9)),
                 "whom a return wakes, found without allocating"
             );
@@ -4036,14 +4269,14 @@ mod tests {
         kind: LeaseKind,
         holder: u64,
     ) -> Vec<GrantRequest> {
-        let footprint = w.t.shared_storage_footprint(0x77);
+        let footprint = w.t.shared_storage_footprint(0x77, Domain::Process(1));
         vec![GrantRequest {
             kind,
             class: GrantClass::Ordinary,
             delegation: Delegation::ReadOnly,
             footprint,
             region: None,
-            coverage: Coverage::SharedCells { storage },
+            coverage: Coverage::storage_in_test(storage),
             holder: Pid(holder),
             parent: None,
             manager: true,
@@ -4070,8 +4303,9 @@ mod tests {
             [Access::Read, Access::Write].map(|op| {
                 let mut pids = Vec::new();
                 for ctx in contexts {
-                    let suspending = w.t.suspending_grants(ctx, storage, op);
-                    let access = w.t.shared_access(ctx, storage, op);
+                    let suspending =
+                        w.t.suspending_grants(ctx, SharedCell::in_test(storage, 0), op);
+                    let access = w.t.shared_access(ctx, SharedCell::in_test(storage, 0), op);
                     assert_eq!(suspending.is_empty(), access.is_ok(), "{} {op:?}", ctx.pid);
                     if access.is_ok() {
                         pids.push(ctx.pid);
@@ -4093,7 +4327,7 @@ mod tests {
         contexts.push(holder(9, &w, &[inner]));
         assert_eq!(admitted(&w, &contexts), [vec![9], vec![9]]);
         let names = |w: &World, ctx: &AuthorityContext| {
-            w.t.suspending_grants(ctx, storage, Access::Write)
+            w.t.suspending_grants(ctx, SharedCell::in_test(storage, 0), Access::Write)
                 .iter()
                 .map(|g| g.lease)
                 .collect::<Vec<_>>()
@@ -4109,8 +4343,9 @@ mod tests {
         // The positions of the returns, for the holder that lent on alone (§3.4.1): both rights
         // after the exclusive one, the right to write after the read-only one.
         let since = |w: &World, at: usize| {
-            [Access::Read, Access::Write]
-                .map(|op| w.t.storage_returned_since(&contexts[at], storage, op))
+            [Access::Read, Access::Write].map(|op| {
+                w.t.cell_returned_since(&contexts[at], SharedCell::in_test(storage, 0), op)
+            })
         };
         let [read, write] = since(&w, 3);
         assert!(read > 0 && read == write);
@@ -4151,12 +4386,18 @@ mod tests {
         let (outer, seven) = lend(&mut w, &manager, LeaseKind::Exclusive, 7, 0);
         let (middle, eight) = lend(&mut w, &seven, LeaseKind::Exclusive, 8, 1);
         let (inner, _) = lend(&mut w, &eight, LeaseKind::Exclusive, 9, 2);
-        let queued = |w: &mut World, pid, op| w.t.enqueue_access(storage, Pid(pid), op, false);
+        let queued = |w: &mut World, pid, op| {
+            w.t.enqueue_access(SharedCell::in_test(storage, 0), Pid(pid), op, false)
+                .unwrap()
+        };
         let (queue, stranger) = queued(&mut w, 20, Access::Write);
         let (_, outer_holder) = queued(&mut w, 7, Access::Write);
         let (_, middle_holder) = queued(&mut w, 8, Access::Read);
         let (_, reader) = queued(&mut w, 21, Access::Read);
-        let turn = |w: &World| w.t.next_access_to_wake(storage).map(|t| t.pid.0);
+        let turn = |w: &World| {
+            w.t.next_access_to_wake(SharedCell::in_test(storage, 0))
+                .map(|t| t.pid.0)
+        };
         let behind = |w: &World, pid| w.t.access_dependency(queue, Pid(pid));
         assert_eq!(turn(&w), None, "every one is suspended");
         let zone = mt_core::NoAllocZone::enter();
@@ -4211,7 +4452,9 @@ mod tests {
             (lease, holder(to, w, &[lease]))
         };
         let since = |w: &World, ctx: &AuthorityContext| {
-            [Access::Read, Access::Write].map(|op| w.t.storage_returned_since(ctx, storage, op))
+            [Access::Read, Access::Write].map(|op| {
+                w.t.cell_returned_since(ctx, SharedCell::in_test(storage, 0), op)
+            })
         };
         let (_, outer) = lend(&mut w, &manager, LeaseKind::Exclusive, None, 7);
         let (lent_on, _) = lend(&mut w, &outer, LeaseKind::Exclusive, None, 10);
@@ -4237,28 +4480,42 @@ mod tests {
     #[test]
     fn a_retry_waiter_depends_on_the_suspending_holders_and_never_on_the_head() {
         // ADR-019 I.3, I.4 (WS-A9.2b): a transaction waiting at its retry point is registered in
-        // the storage's queue beside the FIFO, with no ticket — the FIFO's head and order are
+        // the storage's queue beside the tickets, with none itself — the order of a slot is
         // its tickets' alone —, once however often it registers; its wait-chain edge goes to the
         // holders of the grants that suspend its operation (a read-only grant suspends a write
-        // and no read), and never to the FIFO's head; a return takes the retry waiters whole,
-        // allocation-free, while the FIFO keeps its tickets and the queue lives on for them.
+        // and no read), and never to a queued access; a return takes the retry waiters whole,
+        // allocation-free, while the tickets stay and the queue lives on for them.
         let mut w = world();
         let storage = Oop::small_integer(600).unwrap();
         let manager = w.owner.clone();
         let requests = cells_request(&mut w, storage, LeaseKind::ReadOnly, 7);
         let read_only = w.install(&manager, requests, 0).unwrap()[0];
-        let (queue, ticket) = w.t.enqueue_access(storage, Pid(9), Access::Write, false);
+        let (queue, ticket) =
+            w.t.enqueue_access(
+                SharedCell::in_test(storage, 0),
+                Pid(9),
+                Access::Write,
+                false,
+            )
+            .unwrap();
         assert_eq!(
-            w.t.register_retry_wait(storage, Pid(12), Access::Write),
+            w.t.register_retry_wait(SharedCell::in_test(storage, 0), Pid(12), Access::Write),
             queue,
             "the storage's queue"
         );
         assert_eq!(
-            w.t.register_retry_wait(storage, Pid(12), Access::Write),
+            w.t.register_retry_wait(SharedCell::in_test(storage, 0), Pid(12), Access::Write),
             queue
         );
-        w.t.register_retry_wait(storage, Pid(13), Access::Read);
-        let (_, behind) = w.t.enqueue_access(storage, Pid(10), Access::Write, false);
+        w.t.register_retry_wait(SharedCell::in_test(storage, 0), Pid(13), Access::Read);
+        let (_, behind) =
+            w.t.enqueue_access(
+                SharedCell::in_test(storage, 0),
+                Pid(10),
+                Access::Write,
+                false,
+            )
+            .unwrap();
         let queues = w.t.access_queues();
         assert_eq!(
             queues
@@ -4267,16 +4524,16 @@ mod tests {
                 .map(|t| t.pid)
                 .collect::<Vec<_>>(),
             [Pid(9), Pid(10)],
-            "the tickets are the FIFO's waiters' alone"
+            "the tickets are the queued accesses' alone"
         );
         assert_eq!(
             queues.retry_waiters(queue),
-            [(Pid(13), Access::Read), (Pid(12), Access::Write)],
+            [retrying(12, Access::Write), retrying(13, Access::Read)],
             "each registered once"
         );
         assert_eq!((queues.waiting(), queues.retrying()), (2, 2));
         assert_eq!(
-            queues.retry_op(queue, Pid(9)),
+            queues.retry_waiter(queue, Pid(9)),
             None,
             "a ticket is no retry wait"
         );
@@ -4290,29 +4547,31 @@ mod tests {
             "a read-only grant suspends no read: the read is about to proceed"
         );
         // A return: the grant goes and the retry waiters are taken, under one write lock and
-        // without allocating; beside them the return wakes whose turn it is in the FIFO.
+        // without allocating; beside them the return wakes whose turn it is among the tickets.
         let taken = {
             let _zone = mt_core::NoAllocZone::enter();
             w.t.remove_grant(read_only);
-            let turn = w.t.next_access_to_wake(storage).map(|t| t.pid);
+            let turn =
+                w.t.next_access_to_wake(SharedCell::in_test(storage, 0))
+                    .map(|t| t.pid);
             let taken = w.t.take_retry_waiters(storage);
             assert_eq!(turn, Some(Pid(9)));
             taken
         };
         assert_eq!(
-            taken.entries(),
-            [(Pid(13), Access::Read), (Pid(12), Access::Write)]
+            taken.as_slice(),
+            [retrying(12, Access::Write), retrying(13, Access::Read)]
         );
         let queues = w.t.access_queues();
         assert_eq!((queues.waiting(), queues.retrying()), (2, 0));
-        assert_eq!(queues.queue_count(), 1, "the FIFO's tickets keep the queue");
+        assert_eq!(queues.queue_count(), 1, "the tickets keep the queue");
         assert_eq!(
             w.t.access_dependency(queue, Pid(10)),
             AccessDependency::Behind(Pid(9))
         );
         // A retry waiter that registers again behind a ticket waits for no turn: once nothing
-        // suspends it, it proceeds, whoever waits in the FIFO.
-        w.t.register_retry_wait(storage, Pid(12), Access::Write);
+        // suspends it, it proceeds, whoever is queued.
+        w.t.register_retry_wait(SharedCell::in_test(storage, 0), Pid(12), Access::Write);
         assert_eq!(
             w.t.access_dependency(queue, Pid(12)),
             AccessDependency::Unknown
@@ -4355,9 +4614,15 @@ mod tests {
                         let ctx = AuthorityContext::unbound(pid.0);
                         start.wait();
                         let mut t = tables.write();
-                        let suspended = t.shared_access(&ctx, storage, Access::Read).is_err();
+                        let suspended = t
+                            .shared_access(&ctx, SharedCell::in_test(storage, 0), Access::Read)
+                            .is_err();
                         if suspended {
-                            t.register_retry_wait(storage, pid, Access::Read);
+                            t.register_retry_wait(
+                                SharedCell::in_test(storage, 0),
+                                pid,
+                                Access::Read,
+                            );
                         }
                         (pid, suspended)
                     })
@@ -4376,14 +4641,13 @@ mod tests {
                 .filter(|&(_, suspended)| suspended)
                 .map(|(pid, _)| pid)
                 .collect();
-            let mut woken: Vec<Pid> = taken.reads.as_slice().to_vec();
+            let mut woken: Vec<Pid> = taken.as_slice().iter().map(|w| w.pid).collect();
             registered.sort_by_key(|p| p.0);
             woken.sort_by_key(|p| p.0);
             assert_eq!(
                 woken, registered,
                 "round {round}: every registered waiter is woken"
             );
-            assert!(taken.writes.is_empty());
             let t = tables.read();
             assert_eq!(
                 (
@@ -4685,9 +4949,7 @@ mod tests {
         assert!(!t.coverage_contains(&sub(w.a.0), &union));
         assert!(t.coverage_contains(&range(0, 4), &range(1, 2)));
         assert!(!t.coverage_contains(&range(1, 2), &range(0, 4)));
-        let storage = Coverage::SharedCells {
-            storage: Oop::small_integer(9).unwrap(),
-        };
+        let storage = Coverage::storage_in_test(Oop::small_integer(9).unwrap());
         assert!(t.coverages_overlap(&storage, &storage.clone()));
         assert!(!t.coverages_overlap(&storage, &sub(w.root)));
         assert!(matches!(
@@ -4721,14 +4983,13 @@ mod tests {
                         layout: 0,
                         sub: SubdivisionId(2),
                     },
-                    Coverage::SharedCells { storage: target },
+                    Coverage::storage_in_test(target),
                 ]),
                 parent: None,
                 region: None,
                 footprint: FootprintId(0),
                 saved_version: 0,
                 returned: ReturnPositions::default(),
-                storage_hash: None,
                 held_for: None,
             },
         );
@@ -4974,6 +5235,71 @@ mod tests {
     }
 
     #[test]
+    fn a_registration_meets_the_borrows_of_its_own_slots() {
+        // §4.13.3: a range is refused for a slot of its own that is lent, not for one beside it. A
+        // subtree lent covers every slot of its members; an empty range has none (§4.13.4). A
+        // storage is lent as a whole.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let (tag, array, hash) = (w.a1.0.tag(), Oop::small_integer(300).unwrap(), 0x33);
+        let range = w.t.register_range(1, w.region, hash, 8, 2, 3).unwrap();
+        let lent = w
+            .install(
+                &owner,
+                vec![GrantRequest {
+                    footprint: range,
+                    coverage: Coverage::Range {
+                        target: array,
+                        hash,
+                        first: 2,
+                        len: 3,
+                        layout: 0,
+                        sub: w.a1.0,
+                    },
+                    ..request(&w, LeaseKind::ReadOnly, w.a1, 7)
+                }],
+                0,
+            )
+            .unwrap()[0];
+        let by = |w: &World, slots| w.t.slots_lent_by(tag, array, hash, slots, Some(&owner));
+        for (slots, expected) in [
+            ((0, 2), Lent::No),
+            ((1, 2), Lent::Ordinary),
+            ((4, 1), Lent::Ordinary),
+            ((5, 3), Lent::No),
+            ((3, 0), Lent::No),
+        ] {
+            assert_eq!(by(&w, slots), expected, "{slots:?}");
+        }
+        w.t.remove_grant(lent).unwrap();
+        let subtree = vec![request(&w, LeaseKind::Exclusive, w.a1, 7)];
+        let lent = w.install(&owner, subtree, 1).unwrap()[0];
+        assert_eq!(by(&w, (0, 1)), Lent::Ordinary);
+        assert_eq!(by(&w, (0, 0)), Lent::No);
+        w.t.remove_grant(lent).unwrap();
+        assert_eq!(by(&w, (0, 8)), Lent::No);
+        // A storage's cells.
+        let [storage, other] = [500, 501].map(|n| Oop::small_integer(n).unwrap());
+        let cells = |w: &World, storage, cells| {
+            let hash = SharedCell::in_test(storage, 0).hash;
+            w.t.cells_lent_by((storage, hash), cells, &owner)
+        };
+        let whole = GrantRequest {
+            footprint: w.t.shared_storage_footprint(0x55, Domain::Process(1)),
+            region: None,
+            coverage: Coverage::storage_in_test(storage),
+            manager: true,
+            ..request(&w, LeaseKind::ReadOnly, w.a1, 7)
+        };
+        let lent = w.install(&owner, vec![whole], 2).unwrap()[0];
+        assert_eq!(cells(&w, storage, (3, 1)), Lent::Ordinary);
+        assert_eq!(cells(&w, storage, (3, 0)), Lent::No);
+        assert_eq!(cells(&w, other, (3, 1)), Lent::No);
+        w.t.remove_grant(lent).unwrap();
+        assert_eq!(cells(&w, storage, (3, 1)), Lent::No);
+    }
+
+    #[test]
     fn shared_storage_is_lent_by_its_manager_and_suspends_every_other_access() {
         // ADR-018 B.5; §4.15.2, §4.15.4–4.15.5, F-34.3-018: only the manager lends; an
         // exclusive grant admits its holder alone (a read-only sub-lease of it reads), read-only
@@ -4982,7 +5308,7 @@ mod tests {
         let mut w = world();
         let storage = Oop::small_integer(500).unwrap();
         let other = Oop::small_integer(501).unwrap();
-        let footprint = w.t.shared_storage_footprint(0x55);
+        let footprint = w.t.shared_storage_footprint(0x55, Domain::Process(1));
         assert!(w.t.footprint_is_valid(footprint));
         assert_eq!(
             w.t.unregister(1, footprint),
@@ -4995,7 +5321,7 @@ mod tests {
             delegation: Delegation::ReadOnly,
             footprint,
             region: None,
-            coverage: Coverage::SharedCells { storage },
+            coverage: Coverage::storage_in_test(storage),
             holder: Pid(holder),
             parent: None,
             manager,
@@ -5013,19 +5339,22 @@ mod tests {
             .unwrap()[0];
         let holder7 = holder(7, &w, &[exclusive]);
         let reader = |w: &World, pid| holder(pid, w, &[]);
-        assert_eq!(w.t.shared_access(&holder7, storage, Access::Write), Ok(()));
+        assert_eq!(
+            w.t.shared_access(&holder7, SharedCell::in_test(storage, 0), Access::Write),
+            Ok(())
+        );
         for op in [Access::Read, Access::Write] {
             assert_eq!(
-                w.t.shared_access(&manager, storage, op),
+                w.t.shared_access(&manager, SharedCell::in_test(storage, 0), op),
                 Err(crate::AccessFault::Suspended),
                 "the manager too"
             );
             assert_eq!(
-                w.t.shared_access(&reader(&w, 9), storage, op),
+                w.t.shared_access(&reader(&w, 9), SharedCell::in_test(storage, 0), op),
                 Err(crate::AccessFault::Suspended)
             );
             assert_eq!(
-                w.t.shared_access(&manager, other, op),
+                w.t.shared_access(&manager, SharedCell::in_test(other, 0), op),
                 Ok(()),
                 "another storage"
             );
@@ -5041,18 +5370,24 @@ mod tests {
             .install(&holder7, vec![cells(LeaseKind::ReadOnly, 8, false)], 1)
             .unwrap()[0];
         let holder8 = holder(8, &w, &[sub]);
-        assert_eq!(w.t.shared_access(&holder8, storage, Access::Read), Ok(()));
         assert_eq!(
-            w.t.shared_access(&holder8, storage, Access::Write),
+            w.t.shared_access(&holder8, SharedCell::in_test(storage, 0), Access::Read),
+            Ok(())
+        );
+        assert_eq!(
+            w.t.shared_access(&holder8, SharedCell::in_test(storage, 0), Access::Write),
             Err(crate::AccessFault::Suspended),
             "a reference writes unless a grant suspends it: no grant is write authority here"
         );
         assert_eq!(
-            w.t.shared_access(&holder7, storage, Access::Write),
+            w.t.shared_access(&holder7, SharedCell::in_test(storage, 0), Access::Write),
             Err(crate::AccessFault::Suspended),
             "lent read-only: its holder's writes are suspended"
         );
-        assert_eq!(w.t.shared_access(&holder7, storage, Access::Read), Ok(()));
+        assert_eq!(
+            w.t.shared_access(&holder7, SharedCell::in_test(storage, 0), Access::Read),
+            Ok(())
+        );
         w.t.remove_grant(sub);
         w.t.remove_grant(exclusive);
         // Read-only grants coexist; every writer stops, every reader reads.
@@ -5067,22 +5402,23 @@ mod tests {
             )
             .unwrap();
         for ctx in [&manager, &holder(7, &w, &readers)] {
-            assert_eq!(w.t.shared_access(ctx, storage, Access::Read), Ok(()));
             assert_eq!(
-                w.t.shared_access(ctx, storage, Access::Write),
+                w.t.shared_access(ctx, SharedCell::in_test(storage, 0), Access::Read),
+                Ok(())
+            );
+            assert_eq!(
+                w.t.shared_access(ctx, SharedCell::in_test(storage, 0), Access::Write),
                 Err(crate::AccessFault::Suspended)
             );
         }
-        w.t.set_saved_version(readers[0], 9);
-        assert_eq!(w.t.grant(readers[0]).unwrap().saved_version, 9);
         // ADR-019 I.2: what suspends a writer under read-only grants is every one of them.
         assert_eq!(
-            w.t.suspending_grants(&manager, storage, Access::Write)
+            w.t.suspending_grants(&manager, SharedCell::in_test(storage, 0), Access::Write)
                 .len(),
             2
         );
         assert!(
-            w.t.suspending_grants(&manager, storage, Access::Read)
+            w.t.suspending_grants(&manager, SharedCell::in_test(storage, 0), Access::Read)
                 .is_empty()
         );
         let mut seen = 0;
@@ -5725,7 +6061,7 @@ mod tests {
             let mut w = world();
             let storage = Oop::small_integer(504).unwrap();
             let manager = w.owner.clone();
-            let cells = Coverage::SharedCells { storage };
+            let cells = Coverage::storage_in_test(storage);
             let mut grants = Vec::new();
             for (n, age) in [50, 60].into_iter().enumerate() {
                 let mut requests =
@@ -5733,7 +6069,14 @@ mod tests {
                 requests[0].class = GrantClass::TransactionLocal(mt_core::AttemptId(age));
                 grants.push(w.install(&manager, requests, n as u32).unwrap()[0]);
             }
-            let (queue, ticket) = w.t.enqueue_access(storage, Pid(20), Access::Write, true);
+            let (queue, ticket) =
+                w.t.enqueue_access(
+                    SharedCell::in_test(storage, 0),
+                    Pid(20),
+                    Access::Write,
+                    true,
+                )
+                .unwrap();
             let regrant = |w: &World| w.t.pending_regrant(&cells, mt_core::AttemptId(50));
             let _zone = mt_core::NoAllocZone::enter();
             assert_eq!(regrant(&w), PendingRegrant::Proceed, "both keep it waiting");
@@ -5926,14 +6269,23 @@ mod tests {
             }
             w.install(&manager, requests, n).unwrap()[0]
         };
-        let turn = |w: &World| w.t.next_access_to_wake(storage).map(|t| t.pid.0);
+        let turn = |w: &World| {
+            w.t.next_access_to_wake(SharedCell::in_test(storage, 0))
+                .map(|t| t.pid.0)
+        };
         let pending = |w: &World| w.t.access_queues().pending_external(storage);
         let write = Access::Write;
         let local = lend(&mut w, Some(30), 7, 0);
-        let (queue, refused) = w.t.enqueue_access(storage, Pid(20), write, true);
-        let (_, waiting) = w.t.enqueue_access(storage, Pid(21), write, true);
+        let (queue, refused) =
+            w.t.enqueue_access(SharedCell::in_test(storage, 0), Pid(20), write, true)
+                .unwrap();
+        let (_, waiting) =
+            w.t.enqueue_access(SharedCell::in_test(storage, 0), Pid(21), write, true)
+                .unwrap();
         let ordinary = lend(&mut w, None, 8, 1);
-        let (_, third) = w.t.enqueue_access(storage, Pid(22), write, false);
+        let (_, third) =
+            w.t.enqueue_access(SharedCell::in_test(storage, 0), Pid(22), write, false)
+                .unwrap();
         assert_eq!(turn(&w), None, "an acceptance ends no wait");
         let zone = mt_core::NoAllocZone::enter();
         w.t.remove_grant(local).unwrap();
@@ -5991,32 +6343,42 @@ mod tests {
         let reader = holder(9, &w, &[]);
         for op in [Access::Read, Access::Write] {
             assert_eq!(
-                w.t.shared_verdict(&reader, storage, op),
+                w.t.shared_verdict(&reader, SharedCell::in_test(storage, 0), op),
                 Decided::new(SharedVerdict::Coordinate(tl), Decider::External)
             );
             assert_eq!(
-                w.t.shared_access(&reader, storage, op),
+                w.t.shared_access(&reader, SharedCell::in_test(storage, 0), op),
                 Err(crate::AccessFault::Suspended),
                 "shared_access refuses any suspension, as the retry point asks"
             );
             assert_eq!(
-                w.t.shared_verdict(&member(9, &w, &[], 30), storage, op),
+                w.t.shared_verdict(&member(9, &w, &[], 30), SharedCell::in_test(storage, 0), op),
                 Decided::new(SharedVerdict::Family(tl), Decider::Parent),
                 "a sibling"
             );
             assert_eq!(
-                w.t.shared_verdict(&member(7, &w, &[tl], 30), storage, op),
+                w.t.shared_verdict(
+                    &member(7, &w, &[tl], 30),
+                    SharedCell::in_test(storage, 0),
+                    op
+                ),
                 Decided::new(SharedVerdict::Admitted, Decider::Own),
                 "the holder, its lease in its context"
             );
         }
         assert_eq!(
-            w.t.shared_verdict(&holder(7, &w, &[]), storage, Access::Read)
-                .verdict,
+            w.t.shared_verdict(
+                &holder(7, &w, &[]),
+                SharedCell::in_test(storage, 0),
+                Access::Read
+            )
+            .verdict,
             SharedVerdict::Family(tl),
             "the grant API's holder without the lease in its context: its family's grant"
         );
-        let (queue, ticket) = w.t.enqueue_access(storage, Pid(9), Access::Write, true);
+        let (queue, ticket) =
+            w.t.enqueue_access(SharedCell::in_test(storage, 0), Pid(9), Access::Write, true)
+                .unwrap();
         assert!(w.t.access_queues().pending_external(storage));
         assert_eq!(
             w.t.access_dependency(queue, Pid(9)),
@@ -6060,24 +6422,28 @@ mod tests {
         );
         let ro = w.install(&manager, requests, 1).unwrap()[0];
         assert_eq!(
-            w.t.shared_verdict(&reader, storage, Access::Read).verdict,
+            w.t.shared_verdict(&reader, SharedCell::in_test(storage, 0), Access::Read)
+                .verdict,
             SharedVerdict::Admitted
         );
         assert_eq!(
-            w.t.shared_verdict(&reader, storage, Access::Write).verdict,
+            w.t.shared_verdict(&reader, SharedCell::in_test(storage, 0), Access::Write)
+                .verdict,
             SharedVerdict::Coordinate(ro)
         );
         let requests = cells_request(&mut w, storage, LeaseKind::ReadOnly, 8);
         let ordinary = w.install(&manager, requests, 2).unwrap()[0];
         assert_eq!(
-            w.t.shared_verdict(&reader, storage, Access::Write).verdict,
+            w.t.shared_verdict(&reader, SharedCell::in_test(storage, 0), Access::Write)
+                .verdict,
             SharedVerdict::Suspended,
             "an ordinary read-only grant beside it"
         );
         w.t.remove_grant(ordinary);
         w.t.remove_grant(ro);
         assert_eq!(
-            w.t.shared_verdict(&reader, storage, Access::Write).verdict,
+            w.t.shared_verdict(&reader, SharedCell::in_test(storage, 0), Access::Write)
+                .verdict,
             SharedVerdict::Admitted
         );
     }

@@ -7,7 +7,8 @@ A9.1): the runtime checks it when it is evaluated, before its body begins.
   body begins, wherever the ^ lies; a mutable cell is OwnershipError first.
 - F-34.3-521: another process reads and writes no mutable cell of it, by reflection either.
 - F-34.3-522: it stays what it was at a boundary: no argument, capture or message; a safe callable is
-  made from it by §6.9's validation, and never from another process's mutable cell.
+  made from it by §6.9's validation, and never from another process's mutable cell. Nothing is made of
+  one in the storage of a lease that the process has returned.
 
 The blocks are those of a settled structured child, kept in its default storage and read by the
 invoking execution after the join, and those of a lender, read by a borrower while the lender
@@ -188,6 +189,67 @@ ConformanceForeignBlockTest >> testABlockInAReturnedLeasesStorageIsRefused [
 			under: (AllocationRequest into: region named: #growth).
 		scope join ].
 	self assert: #(#body #ran #OwnershipError #OwnershipError) asArray equals: (self entriesOf: log)
+]
+
+{ #category : #holders }
+ConformanceForeignBlockTest class >> blocksAfter: aNumber [
+	"A block without an argument and one with one, over an immutable binding."
+	^ { [ aNumber ]. [ :x | x + aNumber ] }
+]
+
+{ #category : #holders }
+ConformanceForeignBlockTest class >> outcomesOfMaking: block with: one [
+	"What each construct answers that runs block, or one with an argument, by something made of it."
+	^ {
+		self outcomeOf: [ block asSafeCallable value ].
+		self outcomeOf: [ (block asSafeCallableUnder: #()) value ].
+		self outcomeOf: [ block future value ].
+		self outcomeOf: [ (Task execute: block) value ].
+		TaskScope run: [ :scope | self outcomeOf: [ | child |
+			child := scope fork: block.
+			scope join.
+			child value ] ].
+		self outcomeOf: [ (#(1 2) parallelCollect: one) last ].
+		self outcomeOf: [ one asSafeCallable value: 2 ] }
+]
+
+{ #category : #holders }
+ConformanceForeignBlockTest class >> makeAfterTheReturnOf: growth log: aLog [
+	"What is made of a settled descendant's blocks before and after the return of growth, in whose
+	storage they lie; last, a safe callable that was made before, and evaluated after."
+	| left block one kept |
+	left := growth allocateDuring: [
+		TaskScope run: [ :scope |
+			| child |
+			child := scope fork: [ ConformanceForeignBlockTest blocksAfter: 5 ].
+			scope join.
+			child value ] ].
+	block := left at: 1.
+	one := left at: 2.
+	kept := block asSafeCallable.
+	(self outcomesOfMaking: block with: one) do: [ :each | self logEntry: each in: aLog ].
+	growth return.
+	(self outcomesOfMaking: block with: one) do: [ :each | self logEntry: each in: aLog ].
+	self logEntry: kept value in: aLog.
+	^ #done
+]
+
+{ #category : #tests }
+ConformanceForeignBlockTest >> testNothingIsMadeOfABlockInAReturnedLeasesStorage [
+	"§4.21.9 ('An access by the child fails with OwnershipError'), §6.8.11, §6.9: a safe callable, a
+	future, a task, a fork and a callback read the block that they are made of. After the return of the
+	lease they are refused as the block's evaluation is. A safe callable made before is the maker's own."
+	| region log |
+	log := self newLog.
+	region := OwnedRegion create.
+	TaskScope run: [ :scope |
+		scope
+			fork: [ :authority | ConformanceForeignBlockTest makeAfterTheReturnOf: (authority allocationNamed: #growth) log: log ]
+			under: (AllocationRequest into: region named: #growth).
+		scope join ].
+	self assert: #(5 5 5 5 5 7 7) asArray equals: ((self entriesOf: log) copyFrom: 1 to: 7).
+	self assert: (Array new: 7 withAll: #OwnershipError) equals: ((self entriesOf: log) copyFrom: 8 to: 14).
+	self assert: 5 equals: (self entriesOf: log) last
 ]
 
 { #category : #tests }

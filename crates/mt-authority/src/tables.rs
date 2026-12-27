@@ -60,7 +60,7 @@
 //! sealed ones too, since only their owner could unseal them, and with them every managed discard,
 //! which nobody can ever hold again (WS-A7, slice A7.4).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -95,6 +95,28 @@ pub enum Domain {
     Discarded,
     /// Runtime-protected: only declared runtime protocols.
     Runtime,
+}
+
+impl Domain {
+    /// The SmallInteger that names this domain as the manager of a shared storage in the slots of the
+    /// storage and of its control (§4.14.4: "The creating process or actor domain owns the
+    /// management capability"): a process by its pid, an actor by its packed id `p` as `-1 - p`.
+    /// `None` for a domain that manages none.
+    pub fn manager_payload(self) -> Option<i64> {
+        match self {
+            Domain::Process(pid) => i64::try_from(pid).ok(),
+            Domain::Actor(actor) => actor.pack().map(|packed| -1 - packed),
+            _ => None,
+        }
+    }
+
+    /// The domain that [`manager_payload`](Self::manager_payload) wrote.
+    pub fn from_manager_payload(payload: i64) -> Option<Domain> {
+        match u64::try_from(payload) {
+            Ok(pid) => Some(Domain::Process(pid)),
+            Err(_) => ActorId::unpack(-1 - payload).map(Domain::Actor),
+        }
+    }
 }
 
 /// Who exercises authority in a structural operation (seal, registration, escrow publication;
@@ -450,13 +472,61 @@ pub enum FootprintKind {
     /// in no registration list, cannot be unregistered and stays valid while the region lives.
     WholeRegion(SubdivisionId),
     /// Every cell of a `SharedStorage` (`SharedStorageControl >> footprint`; ADR-018 B.5), by
-    /// the storage object's identity hash; the descriptor holds a read-only reference to it. A
+    /// the storage object's identity hash; the descriptor names the storage. A
     /// shared storage has no region record: the record names the shared region. Not a
     /// registration either.
     SharedStorage {
         /// Identity hash of the storage object.
         storage_hash: u32,
+        /// The process or the actor that manages the storage: the record goes when it has ended.
+        manager: Domain,
     },
+    /// Cells `first..first + len` (0-based) of a `SharedStorage`: a registration by the storage's
+    /// manager (§4.14.1; `SharedStorageControl >> registerRangeFrom:length:`), whose record names
+    /// the shared region as [`SharedStorage`](Self::SharedStorage)'s does. A storage never changes
+    /// its size, so nothing but the unregistration ends it.
+    StorageRange {
+        /// Identity hash of the storage object.
+        storage_hash: u32,
+        /// First cell (0-based).
+        first: u32,
+        /// Number of cells (0 permitted).
+        len: u32,
+        /// The process or the actor that manages the storage: it unregisters the range, and the
+        /// record goes when it has ended.
+        manager: Domain,
+    },
+}
+
+impl FootprintKind {
+    /// Who manages the shared storage that this footprint covers, whole or a range of it.
+    pub fn storage_manager(&self) -> Option<Domain> {
+        match self {
+            FootprintKind::SharedStorage { manager, .. }
+            | FootprintKind::StorageRange { manager, .. } => Some(*manager),
+            _ => None,
+        }
+    }
+
+    /// Where the sorted index of the valid ranges has this one: the identity hash of the object,
+    /// the first slot and the length.
+    fn indexed(&self) -> Option<(u32, u32, u32)> {
+        match *self {
+            FootprintKind::Range {
+                object_hash,
+                first,
+                len,
+                ..
+            }
+            | FootprintKind::StorageRange {
+                storage_hash: object_hash,
+                first,
+                len,
+                ..
+            } => Some((object_hash, first, len)),
+            _ => None,
+        }
+    }
 }
 
 /// A registration record.
@@ -704,6 +774,10 @@ pub struct AuthorityTables {
     /// footprint id in the key keeps two objects whose identity hashes collide apart: the caller
     /// confirms a hit against the descriptor's target before it refuses.
     ranges: IdMap<RangeIndex>,
+    /// The footprints of shared storages, whole or a range, by the manager of the storage, whose
+    /// records go when it has ended ([`retire_storage_footprints`](Self::retire_storage_footprints)):
+    /// no region's retirement frees them.
+    storage_footprints: HashMap<Domain, BTreeSet<u32>>,
     /// One past the highest footprint id issued; ids are never reissued.
     next_footprint: u32,
     /// The freed footprint ids that were valid when their record was freed (G.3).
@@ -748,7 +822,7 @@ pub struct AuthorityTables {
     pub(crate) grants: crate::grants::GrantTable,
     /// The allocation leases (ADR-018 C; WS-A8): one record per live lease, beside its grant.
     pub(crate) fresh: crate::fresh::FreshTable,
-    /// The FIFO queues of the waiting shared-storage accesses (ADR-019 I.2; WS-A9.2), behind the
+    /// The queues of the waiting shared-storage accesses (ADR-019 I.2; WS-A9.2), behind the
     /// tables' lock so that a waiter's check and enqueueing and a return's wake exclude each
     /// other.
     pub(crate) access_queues: crate::grants::AccessQueues,
@@ -837,6 +911,7 @@ impl AuthorityTables {
             sealed_tags: Bits::default(),
             sealed_regions: Bits::default(),
             footprints: IdMap::default(),
+            storage_footprints: HashMap::new(),
             ranges: IdMap::default(),
             next_footprint: 0,
             valid_freed: Bits::default(),
@@ -1864,9 +1939,50 @@ impl AuthorityTables {
         }
         let valid = self.footprint_is_valid(id);
         self.unindex_range(id);
-        self.footprints.remove(&id.0);
+        let record = self.footprints.remove(&id.0);
+        if let Some(manager) = record.and_then(|r| r.kind.storage_manager())
+            && let Some(managed) = self.storage_footprints.get_mut(&manager)
+        {
+            managed.remove(&id.0);
+            if managed.is_empty() {
+                self.storage_footprints.remove(&manager);
+            }
+        }
         self.valid_freed.set(id.0, valid);
         true
+    }
+
+    /// Who manages a shared storage and may have ended (ADR-018 G.3), for a retirement batch: the
+    /// processes among `pids` with a footprint in the tables and, with `actors`, every actor with
+    /// one, for the caller to keep those that are gone.
+    pub fn storage_managers(&self, pids: &[u64], actors: bool) -> Vec<Domain> {
+        if self.storage_footprints.is_empty() {
+            return Vec::new();
+        }
+        let processes = pids.iter().map(|&pid| Domain::Process(pid));
+        let all = actors.then(|| self.storage_footprints.keys().copied());
+        processes
+            .filter(|domain| self.storage_footprints.contains_key(domain))
+            .chain((all.into_iter().flatten()).filter(|d| matches!(d, Domain::Actor(_))))
+            .collect()
+    }
+
+    /// Frees the footprints of the shared storages that `manager` managed, which has ended (ADR-018
+    /// G.3): nobody can lend or unregister them any more. Each id answers from now on what it
+    /// answers now ([`free_footprint`](Self::free_footprint)). Answers how many went. Outside every
+    /// settlement, as the regions' retirement.
+    pub fn retire_storage_footprints(&mut self, manager: Domain) -> usize {
+        let ids = (self.storage_footprints.remove(&manager)).unwrap_or_default();
+        for &id in &ids {
+            self.free_footprint(FootprintId(id));
+        }
+        ids.len()
+    }
+
+    /// Retires the footprint ids of a saved image (ADR-017 H): every id below `next` that this
+    /// session has not issued is invalid for ever, since no registration lives on in an image.
+    pub fn retire_footprints(&mut self, next: u32) {
+        self.next_footprint = self.next_footprint.max(next);
     }
 
     /// Takes a valid range registration out of its region's sorted index (E.4 e): what
@@ -1876,9 +1992,7 @@ impl AuthorityTables {
         let Some(record) = self.footprints.get(&id.0) else {
             return;
         };
-        if let FootprintKind::Range {
-            object_hash, first, ..
-        } = record.kind
+        if let Some((object_hash, first, _)) = record.kind.indexed()
             && record.valid
             && let Some(index) = self.ranges.get_mut(&record.region.0)
         {
@@ -2365,11 +2479,56 @@ impl AuthorityTables {
     }
 
     /// A footprint of every cell of the shared storage whose storage object has identity hash
-    /// `storage_hash` (ADR-018 B.5): the manager's check is the caller's, who holds the
-    /// storage's control. Not a registration.
-    pub fn shared_storage_footprint(&mut self, storage_hash: u32) -> FootprintId {
+    /// `storage_hash` and whose manager is `manager` (ADR-018 B.5): the manager's check is the
+    /// caller's, who holds the storage's control. Not a registration.
+    pub fn shared_storage_footprint(&mut self, storage_hash: u32, manager: Domain) -> FootprintId {
         let region = self.shared_region();
-        self.add_footprint(region, FootprintKind::SharedStorage { storage_hash })
+        let kind = FootprintKind::SharedStorage {
+            storage_hash,
+            manager,
+        };
+        self.add_footprint(region, kind)
+    }
+
+    /// Registers `ranges`, each `(first, len)` in cells from 0, of the shared storage whose storage
+    /// object has identity hash `storage_hash`, for its manager `manager` (§4.13.3, §4.14.1): all of
+    /// them or none, in one step. Answers the first id; the others follow in the order of `ranges`.
+    ///
+    /// The manager's check, the bounds and that the ranges have no common cell are the caller's; so
+    /// is the overlap with what is registered already, which it asks
+    /// [`storage_range_conflict`](Self::storage_range_conflict).
+    pub fn register_storage_ranges(
+        &mut self,
+        storage_hash: u32,
+        manager: Domain,
+        ranges: &[(u32, u32)],
+    ) -> FootprintId {
+        let region = self.shared_region();
+        let id = FootprintId(self.next_footprint);
+        self.footprints.reserve(ranges.len());
+        for &(first, len) in ranges {
+            let kind = FootprintKind::StorageRange {
+                storage_hash,
+                first,
+                len,
+                manager,
+            };
+            self.add_footprint(region, kind);
+        }
+        id
+    }
+
+    /// The valid registration that has a cell in common with `first..first + len` (0-based) of the
+    /// shared storage whose object has identity hash `storage_hash`, if any
+    /// ([`range_conflict`](Self::range_conflict)). `same_storage` answers whether a registration is
+    /// of this storage and not of another one with the same hash.
+    pub fn storage_range_conflict(
+        &self,
+        storage_hash: u32,
+        (first, len): (u32, u32),
+        same_storage: &mut dyn FnMut(FootprintId) -> bool,
+    ) -> Option<FootprintId> {
+        self.range_conflict(self.shared_region(), storage_hash, first, len, same_storage)
     }
 
     fn structural_check(
@@ -2390,13 +2549,10 @@ impl AuthorityTables {
     pub(crate) fn add_footprint(&mut self, region: RegionId, kind: FootprintKind) -> FootprintId {
         let id = FootprintId(self.next_footprint);
         self.next_footprint += 1;
-        if let FootprintKind::Range {
-            object_hash,
-            first,
-            len,
-            ..
-        } = kind
-        {
+        if let Some(manager) = kind.storage_manager() {
+            (self.storage_footprints.entry(manager).or_default()).insert(id.0);
+        }
+        if let Some((object_hash, first, len)) = kind.indexed() {
             // The region's sorted index of valid ranges (ADR-021 E.4 e).
             self.ranges
                 .entry(region.0)
@@ -2600,6 +2756,19 @@ impl AuthorityTables {
         Ok(self.add_footprint(region, FootprintKind::Union(parts.to_vec())))
     }
 
+    /// [`create_union`](Self::create_union) of footprints of one shared storage, managed by `manager`:
+    /// the record goes with those of the parts when the manager has ended
+    /// ([`retire_storage_footprints`](Self::retire_storage_footprints)).
+    pub fn create_storage_union(
+        &mut self,
+        manager: Domain,
+        parts: &[FootprintId],
+    ) -> Result<FootprintId, ErrorCategory> {
+        let id = self.create_union(self.shared_region(), parts)?;
+        (self.storage_footprints.entry(manager).or_default()).insert(id.0);
+        Ok(id)
+    }
+
     /// The footprint record of `id` (`None` for a freed or never-issued id).
     pub fn footprint(&self, id: FootprintId) -> Option<&FootprintRecord> {
         self.footprints.get(&id.0)
@@ -2656,7 +2825,8 @@ impl AuthorityTables {
         }
     }
 
-    /// Unregisters `id` on behalf of `principal` (§4.13.5): `OwnershipError` for a non-owner,
+    /// Unregisters `id` on behalf of `principal` (§4.13.5): `OwnershipError` for a non-owner, or for
+    /// a range of a shared storage for anyone but the storage's manager (§4.14.1),
     /// `InvalidFootprint` for an unknown, already invalid, union or whole-region footprint,
     /// `BorrowConflict` while a live lease depends on it (§4.13.5: unregistration does not revoke
     /// an accepted borrow; ADR-018 C.8). The record is freed at once (ADR-018 G.3): its id answers
@@ -2671,8 +2841,11 @@ impl AuthorityTables {
         let Some(record) = self.footprint(id) else {
             return Err(ErrorCategory::InvalidFootprint);
         };
-        let region = record.region;
-        if !self.manages(principal, region) {
+        let permitted = match record.kind {
+            FootprintKind::StorageRange { manager, .. } => principal.holds(manager),
+            _ => self.manages(principal, record.region),
+        };
+        if !permitted {
             return Err(ErrorCategory::OwnershipError);
         }
         if !record.valid
@@ -3430,6 +3603,129 @@ mod tests {
             Err(ErrorCategory::InvalidFootprint)
         );
         assert!(t.next_footprint_id() > union.0, "never reissued");
+    }
+
+    #[test]
+    fn the_ranges_of_a_storage_are_its_managers() {
+        // §4.13.3 to §4.13.5, §4.14.1, §4.14.4: a batch takes ids that follow one another; a common
+        // cell is a conflict, an empty range has none, and another storage with the same hash is
+        // no conflict; any turn of the managing actor unregisters, and nobody else.
+        let mut t = AuthorityTables::new();
+        let manager = Domain::Actor(actor(3));
+        let turn = |pid| Principal {
+            pid,
+            actor: Some(actor(3)),
+        };
+        let ids = [(0, 2), (4, 0), (2, 3)];
+        let first = t.register_storage_ranges(0x50, manager, &ids);
+        let [a, empty, c] = [0, 1, 2].map(|i| FootprintId(first.0 + i));
+        assert_eq!(t.next_footprint_id(), first.0 + 3);
+        assert!([a, empty, c].iter().all(|&id| t.footprint_is_valid(id)));
+        let conflict =
+            |t: &AuthorityTables, range| t.storage_range_conflict(0x50, range, &mut |_| true);
+        assert_eq!(conflict(&t, (1, 1)), Some(a));
+        assert_eq!(conflict(&t, (4, 6)), Some(c));
+        assert_eq!(conflict(&t, (5, 1)), None);
+        assert_eq!(conflict(&t, (3, 0)), None);
+        assert_eq!(t.storage_range_conflict(0x50, (0, 9), &mut |_| false), None);
+        assert_eq!(t.storage_range_conflict(0x51, (0, 9), &mut |_| true), None);
+        for stranger in [
+            Principal::process(7),
+            Principal {
+                pid: 7,
+                actor: Some(actor(4)),
+            },
+        ] {
+            assert_eq!(
+                t.unregister(stranger, a),
+                Err(ErrorCategory::OwnershipError)
+            );
+        }
+        assert!(t.footprint_is_valid(a));
+        assert_eq!(t.unregister(turn(8), a), Ok(()));
+        assert!(!t.footprint_is_valid(a) && t.footprint_is_valid(c));
+        assert_eq!(conflict(&t, (1, 1)), None);
+        assert!(t.footprint(a).is_none(), "the record is freed");
+        assert_eq!(
+            t.unregister(turn(9), a),
+            Err(ErrorCategory::InvalidFootprint)
+        );
+    }
+
+    #[test]
+    fn the_footprints_of_a_storage_go_with_its_manager() {
+        // ADR-018 G.3: no region retires with them. Each id keeps its answer, and what another
+        // process manages stays.
+        let mut t = AuthorityTables::new();
+        let (ended, other) = (Domain::Process(7), Domain::Process(8));
+        let whole = t.shared_storage_footprint(0x50, ended);
+        let range = t.register_storage_ranges(0x50, ended, &[(0, 1), (1, 1)]);
+        let unregistered = FootprintId(range.0 + 1);
+        t.unregister(7, unregistered).unwrap();
+        // A union goes with its parts, one of an unregistered range is none.
+        let union = t.create_storage_union(ended, &[range]).unwrap();
+        assert_eq!(
+            t.create_storage_union(ended, &[range, unregistered]),
+            Err(ErrorCategory::InvalidFootprint)
+        );
+        let kept = t.register_storage_ranges(0x50, other, &[(0, 1)]);
+        let by_actor = t.shared_storage_footprint(0x51, Domain::Actor(actor(1)));
+        assert_eq!(t.storage_managers(&[5, 7], false), [ended]);
+        assert_eq!(
+            t.storage_managers(&[], true),
+            [Domain::Actor(actor(1))],
+            "the caller judges the actors"
+        );
+        assert_eq!(
+            t.retire_storage_footprints(ended),
+            3,
+            "one was freed before"
+        );
+        assert!(
+            [whole, range, union]
+                .iter()
+                .all(|&id| t.footprint(id).is_none())
+        );
+        assert_eq!(
+            [whole, range, union, unregistered].map(|id| t.footprint_is_valid(id)),
+            [true, true, true, false]
+        );
+        assert_eq!(
+            t.storage_range_conflict(0x50, (0, 2), &mut |_| true),
+            Some(kept)
+        );
+        assert!(t.footprint(by_actor).is_some());
+        assert_eq!(t.retire_storage_footprints(ended), 0);
+        assert!(t.storage_managers(&[7], false).is_empty());
+    }
+
+    #[test]
+    fn the_footprints_of_a_saved_image_are_never_issued_again() {
+        // ADR-017 H, §4.13.4: no registration lives on in an image, so that every id the saving
+        // session issued is invalid, whatever is registered later.
+        let mut t = AuthorityTables::new();
+        t.retire_footprints(3);
+        assert!((0..4).all(|id| !t.footprint_is_valid(FootprintId(id))));
+        let id = t.register_storage_ranges(0x50, Domain::Process(1), &[(0, 1)]);
+        assert_eq!(id, FootprintId(3));
+        t.retire_footprints(2);
+        assert_eq!(t.next_footprint_id(), 4, "the mark never falls");
+    }
+
+    #[test]
+    fn a_manager_is_named_by_one_integer() {
+        // §4.14.4: the slots of a storage and of its control name a process or an actor.
+        let actors = [ActorId::new(0, 0), ActorId::new(9, 4)].map(Domain::Actor);
+        for domain in [Domain::Process(1), Domain::Process(1 << 40)]
+            .into_iter()
+            .chain(actors)
+        {
+            let payload = domain.manager_payload().expect("a payload");
+            assert_eq!(Domain::from_manager_payload(payload), Some(domain));
+            assert!(Oop::small_integer(payload).is_some());
+            assert_eq!(payload < 0, matches!(domain, Domain::Actor(_)));
+        }
+        assert_eq!(Domain::Shared.manager_payload(), None);
     }
 
     #[test]

@@ -125,7 +125,7 @@ fn compute(
     epoch: u64,
     table: usize,
 ) -> Result<Option<ClassOrder>, VmError> {
-    let Some(object) = interp.global(heap, "Object") else {
+    let Some(object) = interp.global_class_object(heap, "Object") else {
         return Ok(None);
     };
     if !object.is_reference() || heap.tag(object) != Tag::RUNTIME {
@@ -144,7 +144,7 @@ fn compute(
             return Ok(None);
         }
         // A class is runtime-protected: checked before any of its slots is read by trusted
-        // access (`primitives::speculative`), `Object` rebound to a look-alike among them.
+        // access (`primitives::speculative`).
         if !class.is_reference() || heap.tag(class) != Tag::RUNTIME {
             return Ok(None);
         }

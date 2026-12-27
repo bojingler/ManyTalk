@@ -467,17 +467,18 @@ impl OfferIdx {
     }
 }
 
-/// Index of an access queue (ADR-019 A.1, I.2; §4.14.2): the FIFO of the waiting accesses
+/// Index of an access queue (ADR-019 A.1, I.2; §4.14.2): the waiting accesses
 /// (`SharedReference >> awaitAt:`, `awaitAt:put:`) to one `SharedStorage` that a live ordinary
-/// grant suspends — a slot of the authority tables' queues plus the slot's generation, with the
-/// shape and packing of [`LeaseIdx`]. `WaitReason::Access` and a queued access's `AccessWait`
-/// frame carry it; a queue whose last waiter left is freed and its slot reused under the next
-/// generation, so a stale index names no queue (WS-A9.2 builds the queues).
+/// grant suspends, in an order for each slot of the storage — an entry of the authority tables'
+/// queues plus the entry's generation, with the shape and packing of [`LeaseIdx`].
+/// `WaitReason::Access` and a queued access's `AccessWait` frame carry it; a queue whose last
+/// waiter left is freed and its entry reused under the next generation, so a stale index names no
+/// queue (WS-A9.2 builds the queues).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AccessWaitIdx {
-    /// The queue's slot.
+    /// The queue's entry.
     pub slot: u32,
-    /// The slot's generation when the queue was created.
+    /// The entry's generation when the queue was created.
     pub generation: u32,
 }
 

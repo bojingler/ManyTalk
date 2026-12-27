@@ -1,59 +1,64 @@
 //! The access queues of waiting shared-storage accesses (ADR-019 I.2, slice WS-A9.2; Foundation
-//! §4.14.2): one FIFO per `SharedStorage` with waiters, keyed by the storage — whose oop is a
-//! root of the authority tables while its queue lives — and named by an [`AccessWaitIdx`], the
-//! slot of the queue and the slot's generation. Tickets are issued in arrival order; an access no
-//! grant suspends never queues, so the order is among waiters only.
+//! §4.14.2): one queue per object that accesses wait for, a `SharedStorage`, and in it the order of
+//! each slot. A queue is found by the object — whose oop is a root of the authority tables while it
+//! lives — and named by an [`AccessWaitIdx`], its entry in the table and the entry's generation.
+//! Tickets are issued in arrival order and kept by slot; an access no grant suspends never queues,
+//! so the order is among waiters only.
 //!
 //! **Whose turn it is.** "An access waits for grants, never for another access" (§4.14.2, "Waiting
-//! order"), so it holds up nobody while a grant suspends it. The turn is the first ticket's whose
-//! wait has ended: no grant of the kind it waits for suspends it any more
-//! ([`AuthorityTables::next_access_to_wake`]). It then looks again, and performs, fails for an
-//! independent reason, or waits on for a grant of the other kind. Only an access that the live
-//! grants admit waits behind an earlier admitted one. The grants over a storage may nest, so
-//! an earlier access may have to wait longer than a later one: a stranger waits for the outermost
-//! grant, the holder of that grant only for what it lent on. Were the turn the head's alone, the
-//! holder would wait for the stranger, and the stranger for the holder's return. The text keeps the
-//! order for each slot of the storage; the queue keeps it for all of them together.
+//! order"), so it holds up nobody while a grant suspends it. Each slot has a turn of its own: that
+//! of the first of its tickets whose wait has ended, no grant of the kind it waits for suspending
+//! it any more ([`AuthorityTables::next_access_to_wake`]). It then looks again, and performs, fails
+//! for an independent reason, or waits on for a grant of the other kind. An access that the live
+//! grants admit waits for an earlier one to the same slot that they admit too, and for no other:
+//! "accesses to different slots are not ordered against each other". The grants over a storage may
+//! nest, so an earlier access may have to wait longer than a later one: a stranger waits for the
+//! outermost grant, the holder of that grant only for what it lent on. Were the turn the head's
+//! alone, the holder would wait for the stranger, and the stranger for the holder's return.
 //!
 //! **The lock a return takes to wake.** The queues live in the [`AuthorityTables`], behind their
 //! lock: a waiting access checks the grants and enqueues under the write lock, and a return
-//! removes the grant and finds the access whose turn it is under it too
-//! ([`AuthorityTables::next_access_to_wake`]), so a return either finds the waiter queued and
+//! removes the grant and finds the accesses whose turn it is, one for each slot, under it too
+//! ([`AuthorityTables::turns`]), so a return either finds the waiter queued and
 //! wakes it — the scheduler remembers a wake that reaches a process still running toward its
-//! park — or the waiter finds the grant gone.
+//! park — or the waiter finds the grant gone. A return may not allocate, so it finds as many as
+//! [`Turns`] holds under that lock and the others, slot by slot, under a new one
+//! ([`AuthorityTables::further_turns`]).
 //!
 //! **The baton.** A ticket leaves its queue only with the `AccessWait` frame of its access:
 //! whatever ends a queued access pops the frame, whose drop hook calls
 //! [`AuthorityTables::leave_access_queue`] — the access performed, a revalidation that failed for
 //! an independent reason, a cancellation delivered at the frame's `Resend`, the process's fatal
-//! end — and the access whose turn it is then is answered, to be woken. A woken access that a
-//! grant accepted meanwhile suspends again keeps its ticket and passes the turn on too, before it
-//! parks. Leaving allocates nothing (the ticket was secured when it queued) and is idempotent: a
-//! ticket leaves once, and a stale index names no queue. No queue keeps a ticket whose access has
-//! ended, so the waker never needs to skip one: it wakes the process whatever that is doing, and
-//! one held at a checkpoint or still running re-validates when it next runs (ADR-019 I.2 reads
-//! "skips a ticket whose process no longer waits on the queue"; with tickets leaving only with
-//! their frames there is none).
+//! end — and the access to the same slot whose turn it is then is answered, to be woken. A woken
+//! access that a grant accepted meanwhile suspends again keeps its ticket and passes the turn of
+//! its slot on too, before it parks. Neither changes anything for another slot. Leaving allocates
+//! nothing (the ticket was secured when it queued; one whose room is denied never queues) and is
+//! idempotent: a ticket leaves once, and a stale index names no queue. No queue keeps a ticket
+//! whose access has ended, so the waker never needs to skip one: it wakes the process whatever that
+//! is doing, and one held at a checkpoint or still running re-validates when it next runs (ADR-019
+//! I.2 reads "skips a ticket whose process no longer waits on the queue"; with tickets leaving only
+//! with their frames there is none).
 //!
 //! **The retry waiters** (ADR-019 I.3, slice WS-A9.2b; §4.14.2: "Inside a transaction, a waiting
 //! access follows the transaction's coordination and recovery rules"). Inside an attempt a waiting
 //! access never queues: the attempt is rolled back and retries, and its boundary frame waits at
 //! the retry point, outside any attempt, for the grants that suspended the access. That wait is
-//! registered here too, in the storage's queue but beside its FIFO — [`RetryWaiters`], the
-//! processes that wait to read and to write, with no ticket and no place in the order: the FIFO's
-//! head never waits for them nor they for it, and a retried attempt, which may not repeat its
-//! access at all, strands no queue. The process checks the grants and registers under the tables'
-//! write lock ([`AuthorityTables::register_retry_wait`]), and a return removes the grant and takes
-//! the storage's retry waiters under the same lock, as it finds whose turn it is in the FIFO
-//! ([`AuthorityTables::take_retry_waiters`]): a return either finds the registration and wakes the
-//! process, or the process finds the grant gone — no wake is lost, and a wake that reaches the
-//! process still running toward its park is remembered by the scheduler for that park. Taking
-//! them allocates nothing (§27.6.8: a holder's return runs in its settlement): the lists move out
-//! of the table whole, and the returner wakes them after the lock. Every other end of the wait
-//! leaves the registration ([`AuthorityTables::leave_retry_wait`]): the retry point's hook once
-//! nothing suspends the access any more, and the boundary frame's drop hook — the cancellation the
-//! retry point delivers, the fatal end —, so no registration outlives its wait to wake the
-//! process later for another one. A queue lives while it holds a ticket or a retry waiter.
+//! registered here too, in the storage's queue but beside its tickets — [`RetryWaiters`], the
+//! processes that wait, each with the slot and the operation, with no ticket and no place in the
+//! order of a slot: no queued access waits for them nor they for one, and a retried attempt, which
+//! may not repeat its access at all, strands no queue. The process checks the grants and registers
+//! under the tables' write lock ([`AuthorityTables::register_retry_wait`]), and a return removes
+//! the grant and takes the storage's retry waiters under the same lock, as it finds whose turn it
+//! is among the tickets ([`AuthorityTables::take_retry_waiters`]): a return either finds the
+//! registration and wakes the process, or the process finds the grant gone — no wake is lost, and a
+//! wake that reaches the process still running toward its park is remembered by the scheduler for
+//! that park. Taking them allocates nothing (§27.6.8: a holder's return runs in its settlement):
+//! the list moves out of the table whole, whatever the slots, and the returner wakes them after the
+//! lock. Every other end of the wait leaves the registration
+//! ([`AuthorityTables::leave_retry_wait`]): the retry point's hook once nothing suspends the access
+//! any more, and the boundary frame's drop hook — the cancellation the retry point delivers, the
+//! fatal end —, so no registration outlives its wait to wake the process later for another one. A
+//! queue lives while it holds a ticket or a retry waiter.
 //!
 //! I.3 words the wait as one "on the suspending leases themselves (their `waiters`)". The
 //! registration lives here instead because a return removes the grant under the tables' lock but
@@ -67,7 +72,7 @@
 //! **Transaction-local grants** (ADR-019 F.3; §4.16.6; slice WS-A9.3). An external access to a
 //! storage that only transaction-local grants of other transactions exclude — `at:` and `at:put:`
 //! as well as the waiting forms, which §4.16.6 makes coordinate transparently — takes a ticket of
-//! the storage's FIFO as a waiting form does, marked [`AccessTicket::local`], and keeps the baton
+//! the storage's queue as a waiting form does, marked [`AccessTicket::local`], and keeps the baton
 //! rule. Every other wait for a transaction-local grant — a bytecode's (`ReExecute`), a
 //! primitive's or an establishment's (`Resend`), an attempt's at its retry point — waits for that
 //! grant's return in a **lease queue**, keyed by the grant's lease instead of a storage, with no
@@ -86,7 +91,7 @@
 //! footprint), a queue of its own in the slot table whose registrations ([`PendingRegistration`])
 //! carry the waiter's kind ([`PendingWaiter`]):
 //!
-//! - an **ordinary** waiter — a local ticket of a storage's FIFO, registered with its ticket and
+//! - an **ordinary** waiter — a local ticket of a storage, registered with its slot and
 //!   released when the ticket leaves or waits on for an ordinary grant; a parked bytecode,
 //!   primitive, establishment or structural
 //!   operation, registered with the lease-queue wait and released by the re-executed operation
@@ -117,7 +122,9 @@
 //! ([`AccessQueues::pending_external`]), mirrored in its `PENDING_EXTERNAL` bit
 //! ([`mark_pending_external`]) by the callers under the same lock.
 
-use std::collections::VecDeque;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, TryReserveError, VecDeque};
+use std::hash::BuildHasherDefault;
 use std::sync::Arc;
 
 use mt_core::layout::shared_storage_object as so;
@@ -125,8 +132,9 @@ use mt_core::{AccessWaitIdx, AttemptId, AttemptIds, LeaseIdx, Oop, Pid};
 use mt_heap::SharedHeap;
 use mt_ledger::WaitList;
 
-use super::{Coverage, Grant};
+use super::{Coverage, Grant, SharedCell};
 use crate::context::Access;
+use crate::shared::CellRange;
 use crate::tables::{AuthorityTables, FootprintId};
 
 /// What a pending count is kept for (ADR-020 I.5): a `SharedStorage` — whose oop is a root of
@@ -191,6 +199,9 @@ impl PendingWaiter {
 pub struct PendingRegistration {
     /// The waiting process.
     pub pid: Pid,
+    /// The slot of the storage that a queued access waits for ([`AccessTicket::slot`]); `None` for
+    /// whoever waits for the return of one grant, whose footprint the count covers.
+    pub slot: Option<u32>,
     /// Its kind: ordinary, or a transaction with its age.
     pub waiter: PendingWaiter,
     /// When the process began to wait, in the clock of the ages: every transaction whose first
@@ -288,8 +299,11 @@ pub fn mark_pending_external(heap: &SharedHeap, storage: Oop, on: bool) {
 /// One queued waiting access (ADR-019 I.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AccessTicket {
-    /// Its place in its queue's arrival order (from 1).
+    /// Its number in its queue (from 1), a smaller one than that of whoever began to wait after it.
     pub ticket: u64,
+    /// The slot that the access is to, from 0: accesses to one slot are ordered, accesses to
+    /// different ones are not (§4.14.2).
+    pub slot: u32,
     /// The waiting process.
     pub pid: Pid,
     /// A read (`awaitAt:`) or a write (`awaitAt:put:`): which grants suspend it.
@@ -309,80 +323,149 @@ pub struct AccessTicket {
     pub local: bool,
 }
 
-/// The transactions waiting at their retry point for the grants over one storage (ADR-019
-/// I.3), beside the storage's FIFO: no ticket and no place in its order. A return of a grant over
-/// the storage takes them whole ([`AuthorityTables::take_retry_waiters`]) and wakes every one;
-/// each revalidates at its retry point and registers again while a grant still suspends it.
-#[derive(Debug, Default)]
-pub struct RetryWaiters {
-    /// The processes whose attempt's `awaitAt:` waits (a read).
-    pub reads: WaitList,
-    /// The processes whose attempt's `awaitAt:put:` waits (a write).
-    pub writes: WaitList,
+/// One transaction waiting at its retry point (ADR-019 I.3): what its waiting access was to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetryWaiter {
+    /// The waiting process.
+    pub pid: Pid,
+    /// The slot of the storage, from 0.
+    pub slot: u32,
+    /// A read (`awaitAt:`) or a write (`awaitAt:put:`): which grants suspend it.
+    pub op: Access,
 }
+
+/// The transactions waiting at their retry point for the grants over one storage (ADR-019
+/// I.3), beside the queued accesses to it: no ticket and no place in the order of any slot. A
+/// return of a grant over the storage takes them whole ([`AuthorityTables::take_retry_waiters`])
+/// and wakes every one; each revalidates at its retry point and registers again while a grant still
+/// suspends it.
+#[derive(Debug, Default)]
+pub struct RetryWaiters(Vec<RetryWaiter>);
 
 impl RetryWaiters {
     /// Whether nobody waits.
     pub fn is_empty(&self) -> bool {
-        self.reads.is_empty() && self.writes.is_empty()
+        self.0.is_empty()
     }
 
     /// How many processes wait.
     pub fn len(&self) -> usize {
-        self.reads.len() + self.writes.len()
+        self.0.len()
     }
 
-    /// The operation `pid` waits for, if it waits.
-    pub fn op_of(&self, pid: Pid) -> Option<Access> {
-        if self.reads.as_slice().contains(&pid) {
-            Some(Access::Read)
-        } else if self.writes.as_slice().contains(&pid) {
-            Some(Access::Write)
-        } else {
-            None
-        }
+    /// The waiting transactions, in the order in which they registered.
+    pub fn as_slice(&self) -> &[RetryWaiter] {
+        &self.0
     }
 
-    /// The waiting processes with their operations, reads first (diagnostics and tests).
-    pub fn entries(&self) -> Vec<(Pid, Access)> {
-        let reads = self.reads.as_slice().iter().map(|&p| (p, Access::Read));
-        let writes = self.writes.as_slice().iter().map(|&p| (p, Access::Write));
-        reads.chain(writes).collect()
+    /// The same, for the scheduler to wake them in an order of its own.
+    pub fn as_mut_slice(&mut self) -> &mut [RetryWaiter] {
+        &mut self.0
     }
 
-    /// Registers `pid` as waiting for `op`, once: a process registered already keeps its place
-    /// (a spurious wake re-registers it), `op` replacing its operation. May allocate.
-    fn register(&mut self, pid: Pid, op: Access) {
-        match self.op_of(pid) {
-            Some(registered) if registered == op => {}
-            Some(_) => {
-                self.remove(pid);
-                self.list_mut(op).push(pid);
-            }
-            None => self.list_mut(op).push(pid),
+    /// What `pid` waits for, if it waits.
+    pub fn of(&self, pid: Pid) -> Option<RetryWaiter> {
+        self.0.iter().find(|w| w.pid == pid).copied()
+    }
+
+    /// Registers `waiter`, once: a process registered already (a spurious wake registers it again)
+    /// keeps its place, what it waits for replaced. May allocate.
+    fn register(&mut self, waiter: RetryWaiter) {
+        match self.0.iter_mut().find(|w| w.pid == waiter.pid) {
+            Some(registered) => *registered = waiter,
+            None => self.0.push(waiter),
         }
     }
 
     /// Removes `pid`; answers whether it waited. Allocates nothing.
     fn remove(&mut self, pid: Pid) -> bool {
-        let read = self.reads.remove(pid);
-        let write = self.writes.remove(pid);
-        read || write
+        let at = self.0.iter().position(|w| w.pid == pid);
+        at.map(|at| self.0.remove(at)).is_some()
     }
+}
 
-    fn list_mut(&mut self, op: Access) -> &mut WaitList {
-        match op {
-            Access::Read => &mut self.reads,
-            Access::Write => &mut self.writes,
+/// The accesses that one return wakes ([`AuthorityTables::turns`]): for each slot the one whose
+/// turn it is. A return may not allocate (§27.6.8) and wakes after the tables' lock is released, so
+/// it takes as many as fit here and asks for the others under a new lock.
+#[derive(Debug)]
+pub struct Turns {
+    pids: [Pid; Turns::ROOM],
+    count: usize,
+    /// The queue, the first slot that this did not come to, and where the slots end.
+    rest: Option<(AccessWaitIdx, u64, u64)>,
+}
+
+impl Default for Turns {
+    /// Nobody to wake.
+    fn default() -> Turns {
+        Turns {
+            pids: [Pid(0); Turns::ROOM],
+            count: 0,
+            rest: None,
         }
     }
 }
 
+impl Turns {
+    /// How many accesses are woken under one lock; few in this crate's tests, whose random runs come
+    /// to the next lock so.
+    pub const ROOM: usize = if cfg!(test) { 2 } else { 32 };
+
+    /// The processes to wake, by slot.
+    pub fn as_slice(&self) -> &[Pid] {
+        &self.pids[..self.count]
+    }
+
+    /// The same, for the scheduler to wake them in an order of its own.
+    pub fn as_mut_slice(&mut self) -> &mut [Pid] {
+        &mut self.pids[..self.count]
+    }
+}
+
+/// `None` when `reserve` is denied its allocation.
+fn room(reserve: impl FnOnce() -> Result<(), TryReserveError>) -> Option<()> {
+    #[cfg(debug_assertions)]
+    if denied() {
+        return None;
+    }
+    reserve().ok()
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static DENIED: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Debug builds, for the tests: denies this thread the `nth` allocation from now on (from 0) of
+/// those that queue an access, once; `None` for none.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn deny_access_room(nth: Option<u32>) {
+    DENIED.set(nth);
+}
+
+/// Whether the allocation that is about to be made is the one to deny.
+#[cfg(debug_assertions)]
+fn denied() -> bool {
+    match DENIED.get() {
+        Some(0) => {
+            DENIED.set(None);
+            true
+        }
+        Some(n) => {
+            DENIED.set(Some(n - 1));
+            false
+        }
+        None => false,
+    }
+}
+
 /// What a queue serves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum QueueKey {
-    /// A `SharedStorage`, whose oop is a root of the tables (I.2).
-    Storage(Oop),
+    /// An object whose slots accesses wait for: a `SharedStorage`, whose oop is a root of the
+    /// tables (I.2).
+    Object(Oop),
     /// A transaction-local grant (ADR-019 F.3): the processes waiting for its return.
     Lease(LeaseIdx),
     /// A pending count (ADR-020 I.5): its registrations, and the transactions whose
@@ -394,7 +477,7 @@ enum QueueKey {
 /// ([`AuthorityTables::leave_access_queue`]; ADR-019 I.2, F.3; ADR-020 I.5).
 #[derive(Debug, Default)]
 pub struct Left {
-    /// The access whose turn it is once the ticket has left, to wake
+    /// The access to the same slot whose turn it is once the ticket has left, to wake
     /// ([`AuthorityTables::next_access_to_wake`]).
     pub next: Option<Pid>,
     /// When the leaving ticket was a local one: its release from the storage's pending count —
@@ -403,17 +486,30 @@ pub struct Left {
     pub released: Option<Released>,
 }
 
-/// The queue of one storage, of one transaction-local grant's return, or one pending count.
+/// What a storage's pending count covers: the storage, whatever the slot that is waited for.
+fn whole_of(storage: Oop, hash: u32) -> Coverage {
+    Coverage::SharedCells {
+        storage,
+        hash,
+        cells: CellRange::EVERY,
+    }
+}
+
+/// The queue of one object, of one transaction-local grant's return, or one pending count.
 #[derive(Debug)]
 struct AccessQueue {
     /// What the queue serves.
     key: QueueKey,
+    /// The identity hash of the object whose accesses wait here, by which the grants over a slot are
+    /// found; 0 for every other queue.
+    hash: u32,
     /// The next ticket to issue.
     next_ticket: u64,
-    /// The queued accesses, head first (a storage's).
+    /// An object's queued accesses, by slot and, for one slot, in the order in which they began to
+    /// wait: the order of a slot is the run of its tickets.
     tickets: VecDeque<AccessTicket>,
     /// The transactions waiting at their retry point for the storage's grants (I.3), beside the
-    /// FIFO.
+    /// tickets.
     retrying: RetryWaiters,
     /// The processes waiting for a transaction-local grant's return (a lease queue's, F.3), taken
     /// whole by the return; for a pending count, the transactions waiting at their retry point
@@ -436,12 +532,33 @@ impl AccessQueue {
             && self.registrations.is_empty()
     }
 
-    /// The storage the queue serves, if it serves one.
-    fn storage(&self) -> Option<Oop> {
+    /// The object whose accesses the queue orders, if it orders any.
+    fn object(&self) -> Option<Oop> {
         match self.key {
-            QueueKey::Storage(storage) => Some(storage),
+            QueueKey::Object(object) => Some(object),
             QueueKey::Lease(_) | QueueKey::Count(_) => None,
         }
+    }
+
+    /// The slot `slot` of that object, as the grants are asked about it.
+    fn cell(&self, slot: u32) -> Option<SharedCell> {
+        self.object().map(|storage| SharedCell {
+            storage,
+            hash: self.hash,
+            slot,
+        })
+    }
+
+    /// The accesses that wait for `slot`, in the order in which they began to wait (§4.14.2).
+    fn waiting_at(&self, slot: u32) -> impl Iterator<Item = &AccessTicket> {
+        let first = self.tickets.partition_point(|t| t.slot < slot);
+        (self.tickets.range(first..)).take_while(move |t| t.slot == slot)
+    }
+
+    /// Queues `ticket` behind the ones for its slot. Allocates nothing within the room secured.
+    fn queue(&mut self, ticket: AccessTicket) {
+        let behind = self.tickets.partition_point(|t| t.slot <= ticket.slot);
+        self.tickets.insert(behind, ticket);
     }
 
     /// Whether a count's registrations hold back an establishment by the transaction aged `age`
@@ -458,23 +575,27 @@ impl AccessQueue {
     }
 }
 
-/// One slot of the queue table.
+/// One entry of the queue table.
 #[derive(Debug, Default)]
-struct QueueSlot {
-    /// Advanced each time the slot's queue is freed, so a stale index names nothing.
+struct QueueEntry {
+    /// Advanced each time the entry's queue is freed, so a stale index names nothing.
     generation: u32,
-    /// The queue, while one lives in the slot.
+    /// The queue, while one lives in the entry.
     queue: Option<AccessQueue>,
+    /// While none lives in it, the entry freed before it and not used again yet.
+    next_free: Option<u32>,
 }
 
-/// The FIFO access queues of the storages with waiting accesses (ADR-019 I.2), the lease queues
-/// of the waits for transaction-local grants (F.3) and the pending counts (ADR-020 I.5): a slot
-/// table whose live queues are found by what they serve. Behind the authority tables' lock.
+/// The access queues of the objects with waiting accesses (ADR-019 I.2), the lease queues
+/// of the waits for transaction-local grants (F.3) and the pending counts (ADR-020 I.5): a table
+/// whose live queues are found by what they serve. Behind the authority tables' lock.
 #[derive(Debug, Default)]
 pub struct AccessQueues {
-    slots: Vec<QueueSlot>,
-    /// How many queues live (so a return over an unqueued storage looks no further).
-    live: usize,
+    entries: Vec<QueueEntry>,
+    /// The entry of every live queue, by what the queue serves.
+    by_key: HashMap<QueueKey, u32, BuildHasherDefault<DefaultHasher>>,
+    /// The entry freed last and not used again yet.
+    free: Option<u32>,
     /// How many pending counts live (so an establishment looks for none while nobody waits).
     counts: usize,
     /// The session's attempt counter, the clock of [`PendingRegistration::since`].
@@ -482,59 +603,52 @@ pub struct AccessQueues {
 }
 
 impl AccessQueues {
-    /// The slot of the live queue of `storage`, if one lives.
-    fn slot_of(&self, storage: Oop) -> Option<usize> {
-        self.slot_of_key(QueueKey::Storage(storage))
+    /// The entry of the live queue serving `key`, if one lives; one load while none does.
+    fn index_of(&self, key: QueueKey) -> Option<usize> {
+        self.by_key.get(&key).map(|&index| index as usize)
     }
 
-    /// The slot of the live queue serving `key`, if one lives.
-    fn slot_of_key(&self, key: QueueKey) -> Option<usize> {
-        if self.live == 0 {
-            return None;
-        }
-        self.slots
-            .iter()
-            .position(|s| s.queue.as_ref().is_some_and(|q| q.key == key))
+    /// The live queue of `object`'s accesses, if one lives.
+    fn of_object(&self, object: Oop) -> Option<&AccessQueue> {
+        self.index_of(QueueKey::Object(object))
+            .and_then(|index| self.entries[index].queue.as_ref())
     }
 
     /// The live queue `queue` names (its generation current).
     fn get(&self, queue: AccessWaitIdx) -> Option<&AccessQueue> {
-        let slot = self.slots.get(queue.slot as usize)?;
-        if slot.generation != queue.generation {
+        let entry = self.entries.get(queue.slot as usize)?;
+        if entry.generation != queue.generation {
             return None;
         }
-        slot.queue.as_ref()
+        entry.queue.as_ref()
     }
 
     /// The live queue `queue` names, mutably.
     fn get_mut(&mut self, queue: AccessWaitIdx) -> Option<&mut AccessQueue> {
-        let slot = self.slots.get_mut(queue.slot as usize)?;
-        if slot.generation != queue.generation {
+        let entry = self.entries.get_mut(queue.slot as usize)?;
+        if entry.generation != queue.generation {
             return None;
         }
-        slot.queue.as_mut()
+        entry.queue.as_mut()
     }
 
-    /// The slot of `storage`'s queue, created in a free slot when it has none. May allocate.
-    fn queue_for(&mut self, storage: Oop) -> usize {
-        self.queue_for_key(QueueKey::Storage(storage))
-    }
-
-    /// The slot of the queue serving `key`, created in a free slot when it has none. May
+    /// The entry of the queue serving `key`, created in a free entry when it has none. May
     /// allocate.
-    fn queue_for_key(&mut self, key: QueueKey) -> usize {
-        if let Some(slot) = self.slot_of_key(key) {
-            return slot;
+    fn queue_for(&mut self, key: QueueKey) -> usize {
+        if let Some(index) = self.index_of(key) {
+            return index;
         }
-        let slot = match self.slots.iter().position(|s| s.queue.is_none()) {
-            Some(free) => free,
+        let index = match self.free {
+            Some(free) => free as usize,
             None => {
-                self.slots.push(QueueSlot::default());
-                self.slots.len() - 1
+                self.entries.push(QueueEntry::default());
+                self.entries.len() - 1
             }
         };
-        self.slots[slot].queue = Some(AccessQueue {
+        self.free = self.entries[index].next_free.take();
+        self.entries[index].queue = Some(AccessQueue {
             key,
+            hash: 0,
             next_ticket: 1,
             tickets: VecDeque::new(),
             retrying: RetryWaiters::default(),
@@ -542,71 +656,104 @@ impl AccessQueues {
             registrations: Vec::new(),
             coverage: None,
         });
-        self.live += 1;
+        self.by_key.insert(key, index as u32);
         if matches!(key, QueueKey::Count(_)) {
             self.counts += 1;
         }
-        slot
+        index
     }
 
-    /// Frees the queue of `slot` once it holds no ticket, no retry waiter, no waiter and no
-    /// registration, advancing the slot's generation so that its index goes stale. Allocates
+    /// Frees the queue of the entry `index` once it holds no ticket, no retry waiter, no waiter and
+    /// no registration, advancing the entry's generation so that its index goes stale. Allocates
     /// nothing.
-    fn free_if_idle(&mut self, slot: usize) {
-        let entry = &mut self.slots[slot];
-        if entry.queue.as_ref().is_some_and(AccessQueue::is_idle) {
-            let count = entry
-                .queue
-                .as_ref()
-                .is_some_and(|q| matches!(q.key, QueueKey::Count(_)));
-            entry.queue = None;
-            entry.generation = entry.generation.wrapping_add(1);
-            self.live -= 1;
-            if count {
-                self.counts -= 1;
-            }
+    fn free_if_idle(&mut self, index: usize) {
+        let entry = &mut self.entries[index];
+        let Some(queue) = entry.queue.take_if(|q| q.is_idle()) else {
+            return;
+        };
+        entry.generation = entry.generation.wrapping_add(1);
+        entry.next_free = self.free.replace(index as u32);
+        self.by_key.remove(&queue.key);
+        if matches!(queue.key, QueueKey::Count(_)) {
+            self.counts -= 1;
         }
     }
 
-    /// Queues a waiting access of `pid` to `storage` behind every earlier one and answers its
-    /// queue and ticket: the storage's queue, created in a free slot when it has none. `local`
-    /// marks an access that waits for a transaction-local grant (ADR-019 F.3), which registers as
-    /// an ordinary waiter in the storage's pending count (ADR-020 I.5) until it leaves. May
-    /// allocate — the ticket and the registration are secured here, so that leaving never does.
+    /// Queues a waiting access of `pid` to `cell` behind every earlier one to that slot, and answers
+    /// its queue and ticket: the storage's queue, created when it has none.
+    /// `local` marks an access that waits for a transaction-local grant (ADR-019 F.3), which
+    /// registers as an ordinary waiter in the storage's pending count (ADR-020 I.5) until it
+    /// leaves.
+    ///
+    /// Allocates the room of the ticket and of the registration, so that leaving never does. `None`
+    /// when the room is denied, and then nothing is queued, registered or created.
     pub fn enqueue(
         &mut self,
-        storage: Oop,
+        cell: SharedCell,
         pid: Pid,
         op: Access,
         local: bool,
-    ) -> (AccessWaitIdx, u64) {
-        let slot = self.queue_for(storage);
+    ) -> Option<(AccessWaitIdx, u64)> {
+        let SharedCell { storage, slot, .. } = cell;
+        let index = self.secure(storage, local)?;
         let since = self.attempts.upcoming();
-        let entry = &mut self.slots[slot];
-        let queue = entry.queue.as_mut().expect("the slot's queue lives");
+        let entry = &mut self.entries[index];
+        let queue = entry.queue.as_mut().expect("the entry's queue lives");
+        queue.hash = cell.hash;
+        let hash = cell.hash;
         let ticket = queue.next_ticket;
         queue.next_ticket += 1;
-        queue.tickets.push_back(AccessTicket {
+        queue.queue(AccessTicket {
             ticket,
+            slot,
             pid,
             op,
             held: false,
             since,
             local,
         });
-        let index = AccessWaitIdx::new(slot as u32, entry.generation);
+        let index = AccessWaitIdx::new(index as u32, entry.generation);
         if local {
             self.register(
                 PendingKey::Storage(storage),
-                &Coverage::SharedCells { storage },
+                &whole_of(storage, hash),
                 PendingRegistration {
                     pid,
+                    slot: Some(slot),
                     waiter: PendingWaiter::Ordinary,
                     since,
                 },
             );
         }
-        (index, ticket)
+        Some((index, ticket))
+    }
+
+    /// The entry of `storage`'s queue with room for one more ticket and, for a `local` one, room
+    /// for its registration in the storage's pending count; `None` when an allocation is denied, no
+    /// queue left that was not there before.
+    fn secure(&mut self, storage: Oop, local: bool) -> Option<usize> {
+        // The table's own room first: as many queues as may be created here.
+        room(|| self.entries.try_reserve(2))?;
+        room(|| self.by_key.try_reserve(2))?;
+        let index = self.queue_for(QueueKey::Object(storage));
+        let count = local.then(|| self.queue_for(QueueKey::Count(PendingKey::Storage(storage))));
+        let secured = (|| {
+            let queue = self.entries[index].queue.as_mut()?;
+            room(|| queue.tickets.try_reserve(1))?;
+            if let Some(count) = count {
+                let count = self.entries[count].queue.as_mut()?;
+                room(|| count.registrations.try_reserve(1))?;
+            }
+            Some(index)
+        })();
+        if secured.is_none() {
+            // Whichever was there before holds somebody, and stays.
+            self.free_if_idle(index);
+            if let Some(count) = count {
+                self.free_if_idle(count);
+            }
+        }
+        secured
     }
 
     /// Records what the queued `ticket` of `queue` waits on for: a transaction-local grant
@@ -623,23 +770,24 @@ impl AccessQueues {
         local: bool,
     ) -> Option<Released> {
         let q = self.get_mut(queue)?;
-        let storage = q.storage()?;
+        let (storage, hash) = (q.object()?, q.hash);
         let t = q.tickets.iter_mut().find(|t| t.ticket == ticket)?;
         if t.local == local {
             return None;
         }
         t.local = local;
-        let (pid, since) = (t.pid, t.since);
+        let (pid, slot, since) = (t.pid, t.slot, t.since);
         let key = PendingKey::Storage(storage);
         if !local {
             return self.release_count(key, pid);
         }
         let registration = PendingRegistration {
             pid,
+            slot: Some(slot),
             waiter: PendingWaiter::Ordinary,
             since,
         };
-        self.register(key, &Coverage::SharedCells { storage }, registration);
+        self.register(key, &whole_of(storage, hash), registration);
         None
     }
 
@@ -656,13 +804,14 @@ impl AccessQueues {
         if self.counts == 0 {
             return None;
         }
-        self.slot_of_key(QueueKey::Count(key))
-            .and_then(|slot| self.slots[slot].queue.as_ref())
+        self.index_of(QueueKey::Count(key))
+            .and_then(|index| self.entries[index].queue.as_ref())
     }
 
     /// Registers `pid`, which begins to wait now, as `waiter` in the pending count of `key`, which
     /// covers `coverage` — created when it has none (ADR-020 I.5). A process registered already
-    /// keeps its registration, its kind replaced. Answers the count's queue. May allocate: the
+    /// keeps its registration and its moment; the kind and the slot are those of the wait that
+    /// begins. Answers the count's queue. May allocate: the
     /// registration is the waiting side's.
     pub fn register_count(
         &mut self,
@@ -672,7 +821,13 @@ impl AccessQueues {
         waiter: PendingWaiter,
     ) -> AccessWaitIdx {
         let since = self.attempts.upcoming();
-        self.register(key, coverage, PendingRegistration { pid, waiter, since })
+        let registration = PendingRegistration {
+            pid,
+            slot: None,
+            waiter,
+            since,
+        };
+        self.register(key, coverage, registration)
     }
 
     /// [`register_count`](Self::register_count) for a process that began to wait at
@@ -683,18 +838,21 @@ impl AccessQueues {
         coverage: &Coverage,
         registration: PendingRegistration,
     ) -> AccessWaitIdx {
-        let slot = self.queue_for_key(QueueKey::Count(key));
-        let entry = &mut self.slots[slot];
-        let queue = entry.queue.as_mut().expect("the slot's queue lives");
+        let index = self.queue_for(QueueKey::Count(key));
+        let entry = &mut self.entries[index];
+        let queue = entry.queue.as_mut().expect("the entry's queue lives");
         if queue.coverage.is_none() {
             queue.coverage = Some(coverage.clone());
         }
         let registrations = &mut queue.registrations;
         match registrations.iter_mut().find(|r| r.pid == registration.pid) {
-            Some(registered) => registered.waiter = registration.waiter,
+            Some(registered) => {
+                registered.waiter = registration.waiter;
+                registered.slot = registration.slot;
+            }
             None => registrations.push(registration),
         }
-        AccessWaitIdx::new(slot as u32, entry.generation)
+        AccessWaitIdx::new(index as u32, entry.generation)
     }
 
     /// Releases the registration of `pid` in the pending count of `key`, if it has one (ADR-020
@@ -702,9 +860,9 @@ impl AccessQueues {
     /// storage left with no ordinary waiter is answered for its bit. A count left idle is freed.
     /// Idempotent; allocates nothing (a settlement runs it).
     pub fn release_count(&mut self, key: PendingKey, pid: Pid) -> Option<Released> {
-        let slot = self.slot_of_key(QueueKey::Count(key))?;
+        let index = self.index_of(QueueKey::Count(key))?;
         let released = {
-            let queue = self.slots[slot].queue.as_mut()?;
+            let queue = self.entries[index].queue.as_mut()?;
             let at = queue.registrations.iter().position(|r| r.pid == pid)?;
             queue.registrations.remove(at);
             Released {
@@ -713,7 +871,7 @@ impl AccessQueues {
                 cleared: key.storage().filter(|_| !queue.has_ordinary()),
             }
         };
-        self.free_if_idle(slot);
+        self.free_if_idle(index);
         Some(released)
     }
 
@@ -723,7 +881,7 @@ impl AccessQueues {
         if self.counts == 0 {
             return None;
         }
-        self.slots
+        self.entries
             .iter()
             .filter_map(|s| s.queue.as_ref())
             .find_map(|q| match q.key {
@@ -737,13 +895,13 @@ impl AccessQueues {
     /// wakes it. Answers the count's queue, which the process parks on; `None` when no such count
     /// lives. Registered already, it keeps its place. May allocate.
     pub fn register_count_wait(&mut self, key: PendingKey, pid: Pid) -> Option<AccessWaitIdx> {
-        let slot = self.slot_of_key(QueueKey::Count(key))?;
-        let entry = &mut self.slots[slot];
+        let index = self.index_of(QueueKey::Count(key))?;
+        let entry = &mut self.entries[index];
         let queue = entry.queue.as_mut()?;
         if !queue.waiters.as_slice().contains(&pid) {
             queue.waiters.push(pid);
         }
-        Some(AccessWaitIdx::new(slot as u32, entry.generation))
+        Some(AccessWaitIdx::new(index as u32, entry.generation))
     }
 
     /// Removes `pid` from the waiters of the pending count of `key`, if it is one (its wait
@@ -751,14 +909,14 @@ impl AccessQueues {
     /// fatal end); answers whether it was. A count left idle is freed. Idempotent; allocates
     /// nothing.
     pub fn leave_count_wait(&mut self, key: PendingKey, pid: Pid) -> bool {
-        let Some(slot) = self.slot_of_key(QueueKey::Count(key)) else {
+        let Some(index) = self.index_of(QueueKey::Count(key)) else {
             return false;
         };
-        let left = self.slots[slot]
+        let left = self.entries[index]
             .queue
             .as_mut()
             .is_some_and(|q| q.waiters.remove(pid));
-        self.free_if_idle(slot);
+        self.free_if_idle(index);
         left
     }
 
@@ -769,7 +927,7 @@ impl AccessQueues {
         if self.counts == 0 {
             return taken;
         }
-        for queue in self.slots.iter_mut().filter_map(|s| s.queue.as_mut()) {
+        for queue in self.entries.iter_mut().filter_map(|s| s.queue.as_mut()) {
             if queue.registrations.iter().any(|r| r.pid == pid) {
                 for waiter in queue.waiters.drain() {
                     taken.push(waiter);
@@ -788,7 +946,7 @@ impl AccessQueues {
     /// Every live pending count with its key, coverage and registrations (the establishments'
     /// overlap test, diagnostics).
     fn counts(&self) -> impl Iterator<Item = (PendingKey, &Coverage, &[PendingRegistration])> {
-        self.slots
+        self.entries
             .iter()
             .filter_map(|s| s.queue.as_ref())
             .filter_map(|q| match (q.key, &q.coverage) {
@@ -831,40 +989,40 @@ impl AccessQueues {
     /// process parks on; registered already, it keeps its place. The caller checked under this
     /// same write lock that the grant lives. May allocate.
     pub fn register_lease(&mut self, lease: LeaseIdx, pid: Pid) -> AccessWaitIdx {
-        let slot = self.queue_for_key(QueueKey::Lease(lease));
-        let entry = &mut self.slots[slot];
-        let queue = entry.queue.as_mut().expect("the slot's queue lives");
+        let index = self.queue_for(QueueKey::Lease(lease));
+        let entry = &mut self.entries[index];
+        let queue = entry.queue.as_mut().expect("the entry's queue lives");
         if !queue.waiters.as_slice().contains(&pid) {
             queue.waiters.push(pid);
         }
-        AccessWaitIdx::new(slot as u32, entry.generation)
+        AccessWaitIdx::new(index as u32, entry.generation)
     }
 
     /// Removes the registration of `pid` in `lease`'s queue, if one is left (the wait ended
     /// otherwise than by the return: a cancellation, a fatal end, a spurious wake); answers
     /// whether there was one. A queue left idle is freed. Idempotent; allocates nothing.
     pub fn leave_lease(&mut self, lease: LeaseIdx, pid: Pid) -> bool {
-        let Some(slot) = self.slot_of_key(QueueKey::Lease(lease)) else {
+        let Some(index) = self.index_of(QueueKey::Lease(lease)) else {
             return false;
         };
-        let left = self.slots[slot]
+        let left = self.entries[index]
             .queue
             .as_mut()
             .is_some_and(|q| q.waiters.remove(pid));
-        self.free_if_idle(slot);
+        self.free_if_idle(index);
         left
     }
 
     /// Removes `pid` from every lease queue, freeing those left idle: its wait has ended, and no
     /// grant keeps it waiting any more. Allocates nothing.
     fn leave_leases(&mut self, pid: Pid) {
-        for slot in 0..self.slots.len() {
-            let left = match self.slots[slot].queue.as_mut() {
+        for index in 0..self.entries.len() {
+            let left = match self.entries[index].queue.as_mut() {
                 Some(q) if matches!(q.key, QueueKey::Lease(_)) => q.waiters.remove(pid),
                 _ => false,
             };
             if left {
-                self.free_if_idle(slot);
+                self.free_if_idle(index);
             }
         }
     }
@@ -873,7 +1031,7 @@ impl AccessQueues {
     /// one at a time, and its registration goes with the wait
     /// ([`release_pending_of`](AuthorityTables::release_pending_of)).
     fn leases_awaited_by(&self, pid: Pid) -> impl Iterator<Item = LeaseIdx> {
-        self.slots
+        self.entries
             .iter()
             .filter_map(|s| s.queue.as_ref())
             .filter_map(move |q| match q.key {
@@ -886,15 +1044,15 @@ impl AccessQueues {
     /// none and freeing the queue. One load while no queue lives; allocates nothing: the list
     /// moves out whole, and the caller wakes and drops it.
     pub fn take_lease(&mut self, lease: LeaseIdx) -> WaitList {
-        let Some(slot) = self.slot_of_key(QueueKey::Lease(lease)) else {
+        let Some(index) = self.index_of(QueueKey::Lease(lease)) else {
             return WaitList::new();
         };
-        let taken = self.slots[slot]
+        let taken = self.entries[index]
             .queue
             .as_mut()
             .map(|q| std::mem::take(&mut q.waiters))
             .unwrap_or_default();
-        self.free_if_idle(slot);
+        self.free_if_idle(index);
         taken
     }
 
@@ -902,7 +1060,7 @@ impl AccessQueues {
     pub fn lease(&self, queue: AccessWaitIdx) -> Option<LeaseIdx> {
         self.get(queue).and_then(|q| match q.key {
             QueueKey::Lease(lease) => Some(lease),
-            QueueKey::Storage(_) | QueueKey::Count(_) => None,
+            QueueKey::Object(_) | QueueKey::Count(_) => None,
         })
     }
 
@@ -917,7 +1075,7 @@ impl AccessQueues {
 
     /// How many processes wait for transaction-local grants' returns, over every lease queue.
     pub fn lease_waiting(&self) -> usize {
-        self.slots
+        self.entries
             .iter()
             .filter_map(|s| s.queue.as_ref())
             .filter(|q| matches!(q.key, QueueKey::Lease(_)))
@@ -928,7 +1086,7 @@ impl AccessQueues {
     /// How many transactions wait for pending counts at their retry point, over every count
     /// (ADR-020 I.5).
     pub fn count_waiting(&self) -> usize {
-        self.slots
+        self.entries
             .iter()
             .filter_map(|s| s.queue.as_ref())
             .filter(|q| matches!(q.key, QueueKey::Count(_)))
@@ -938,7 +1096,7 @@ impl AccessQueues {
 
     /// How many registrations the pending counts hold, over every count (ADR-020 I.5).
     pub fn registered(&self) -> usize {
-        self.slots
+        self.entries
             .iter()
             .filter_map(|s| s.queue.as_ref())
             .map(|q| q.registrations.len())
@@ -948,7 +1106,7 @@ impl AccessQueues {
     /// Removes `ticket` from `queue` — its access ended (the baton, ADR-019 I.2) — and answers it,
     /// so that a local one's registration in the storage's pending count goes with it; whose turn
     /// it is then is the grants' to say ([`AuthorityTables::leave_access_queue`]). A queue that
-    /// holds no ticket and no retry waiter any more is freed, its slot's generation advanced.
+    /// holds no ticket and no retry waiter any more is freed, its entry's generation advanced.
     /// Idempotent; allocates nothing.
     pub fn leave(&mut self, queue: AccessWaitIdx, ticket: u64) -> Option<AccessTicket> {
         let index = queue.slot as usize;
@@ -959,77 +1117,76 @@ impl AccessQueues {
         left
     }
 
-    /// Registers `pid`, whose transaction waits at its retry point for the grants that suspend
-    /// `op` on `storage` (ADR-019 I.3), among the retry waiters of the storage's queue — created
-    /// when it has none —, beside the FIFO and with no ticket; registered already, it keeps its
-    /// place. Answers the queue, which the process parks on (`WaitReason::Access`). May
+    /// Registers the process `pid`, whose transaction waits at its retry point for the grants that
+    /// suspend its `op` on `cell` (ADR-019 I.3), among the retry waiters of the storage's queue —
+    /// created when it has none —, beside the tickets and with none itself; registered already, it
+    /// keeps its place. Answers the queue, which the process parks on (`WaitReason::Access`). May
     /// allocate: the registration is the waiting side's.
-    pub fn register_retry(&mut self, storage: Oop, pid: Pid, op: Access) -> AccessWaitIdx {
-        let slot = self.queue_for(storage);
-        let entry = &mut self.slots[slot];
-        entry
-            .queue
-            .as_mut()
-            .expect("the slot's queue lives")
-            .retrying
-            .register(pid, op);
-        AccessWaitIdx::new(slot as u32, entry.generation)
+    pub fn register_retry(&mut self, cell: SharedCell, pid: Pid, op: Access) -> AccessWaitIdx {
+        let index = self.queue_for(QueueKey::Object(cell.storage));
+        let entry = &mut self.entries[index];
+        let queue = entry.queue.as_mut().expect("the entry's queue lives");
+        queue.hash = cell.hash;
+        queue.retrying.register(RetryWaiter {
+            pid,
+            slot: cell.slot,
+            op,
+        });
+        AccessWaitIdx::new(index as u32, entry.generation)
     }
 
     /// Removes the registration of `pid` among `storage`'s retry waiters, if one is left (I.3:
     /// the wait ended otherwise than by a return); answers whether there was one. A queue left
     /// idle is freed. Idempotent; allocates nothing.
     pub fn leave_retry(&mut self, storage: Oop, pid: Pid) -> bool {
-        let Some(slot) = self.slot_of(storage) else {
+        let Some(index) = self.index_of(QueueKey::Object(storage)) else {
             return false;
         };
-        let left = self.slots[slot]
+        let left = self.entries[index]
             .queue
             .as_mut()
             .is_some_and(|q| q.retrying.remove(pid));
-        self.free_if_idle(slot);
+        self.free_if_idle(index);
         left
     }
 
     /// Takes every retry waiter of `storage` out of its queue (I.3: a return of a grant over the
     /// storage wakes them all), leaving none registered; a queue left idle is freed. Allocates
-    /// nothing: the lists move out whole, and the caller wakes and drops them.
+    /// nothing: the list moves out whole, and the caller wakes and drops it.
     pub fn take_retry(&mut self, storage: Oop) -> RetryWaiters {
-        let Some(slot) = self.slot_of(storage) else {
+        let Some(index) = self.index_of(QueueKey::Object(storage)) else {
             return RetryWaiters::default();
         };
-        let taken = self.slots[slot]
+        let taken = self.entries[index]
             .queue
             .as_mut()
-            .map(|q| RetryWaiters {
-                reads: std::mem::take(&mut q.retrying.reads),
-                writes: std::mem::take(&mut q.retrying.writes),
-            })
+            .map(|q| std::mem::take(&mut q.retrying))
             .unwrap_or_default();
-        self.free_if_idle(slot);
+        self.free_if_idle(index);
         taken
     }
 
-    /// The operation `pid` waits for at its retry point in `queue`, if it is registered there
-    /// (diagnostics, I.4).
-    pub fn retry_op(&self, queue: AccessWaitIdx, pid: Pid) -> Option<Access> {
-        self.get(queue).and_then(|q| q.retrying.op_of(pid))
+    /// What `pid` waits for at its retry point in `queue`, if it is registered there (diagnostics,
+    /// I.4).
+    pub fn retry_waiter(&self, queue: AccessWaitIdx, pid: Pid) -> Option<RetryWaiter> {
+        self.get(queue).and_then(|q| q.retrying.of(pid))
     }
 
-    /// The retry waiters of `queue` with their operations, reads first (diagnostics and tests).
-    pub fn retry_waiters(&self, queue: AccessWaitIdx) -> Vec<(Pid, Access)> {
-        self.get(queue)
-            .map(|q| q.retrying.entries())
-            .unwrap_or_default()
+    /// The retry waiters of `queue`, in the order in which they registered (diagnostics and tests).
+    pub fn retry_waiters(&self, queue: AccessWaitIdx) -> &[RetryWaiter] {
+        self.get(queue).map_or(&[], |q| q.retrying.as_slice())
     }
 
-    /// The accesses queued for `storage`, in the order in which they began waiting (§4.14.2).
-    /// Allocates nothing.
+    /// The accesses queued for the slots of `storage`, by slot and, for one slot, in the order in
+    /// which they began waiting (§4.14.2). Allocates nothing.
     pub fn waiting_for(&self, storage: Oop) -> impl Iterator<Item = &AccessTicket> {
-        self.slot_of(storage)
-            .and_then(|slot| self.slots[slot].queue.as_ref())
-            .into_iter()
-            .flat_map(|queue| queue.tickets.iter())
+        (self.of_object(storage).into_iter()).flat_map(|queue| queue.tickets.iter())
+    }
+
+    /// The accesses queued for the slot `slot` of `storage`, in the order in which they began
+    /// waiting: the one order there is (§4.14.2). Allocates nothing.
+    pub fn waiting_at(&self, storage: Oop, slot: u32) -> impl Iterator<Item = &AccessTicket> {
+        (self.of_object(storage).into_iter()).flat_map(move |queue| queue.waiting_at(slot))
     }
 
     /// The ticket `ticket` of `queue`, while it is queued.
@@ -1059,13 +1216,18 @@ impl AccessQueues {
         }
     }
 
-    /// The storage `queue` serves (`None` for a lease queue, ADR-019 F.3, and a pending count,
-    /// ADR-020 I.5).
-    pub fn storage(&self, queue: AccessWaitIdx) -> Option<Oop> {
-        self.get(queue).and_then(AccessQueue::storage)
+    /// The object whose accesses `queue` orders (`None` for a lease queue, ADR-019 F.3, and a
+    /// pending count, ADR-020 I.5).
+    pub fn object(&self, queue: AccessWaitIdx) -> Option<Oop> {
+        self.get(queue).and_then(AccessQueue::object)
     }
 
-    /// The tickets of `queue`, head first.
+    /// The slot `slot` of that object, as the grants are asked about it.
+    pub fn cell(&self, queue: AccessWaitIdx, slot: u32) -> Option<SharedCell> {
+        self.get(queue).and_then(|queue| queue.cell(slot))
+    }
+
+    /// The tickets of `queue`, by slot and, for one slot, in the order in which they began waiting.
     pub fn tickets(&self, queue: AccessWaitIdx) -> Vec<AccessTicket> {
         self.get(queue)
             .map(|q| q.tickets.iter().copied().collect())
@@ -1074,12 +1236,12 @@ impl AccessQueues {
 
     /// How many queues live, the pending counts among them.
     pub fn queue_count(&self) -> usize {
-        self.live
+        self.by_key.len()
     }
 
-    /// How many accesses wait, over every queue: their tickets (the FIFOs).
+    /// How many accesses wait, over every queue: their tickets.
     pub fn waiting(&self) -> usize {
-        self.slots
+        self.entries
             .iter()
             .filter_map(|s| s.queue.as_ref())
             .map(|q| q.tickets.len())
@@ -1089,7 +1251,7 @@ impl AccessQueues {
     /// How many transactions wait at their retry point for a storage's grants, over every queue
     /// (I.3).
     pub fn retrying(&self) -> usize {
-        self.slots
+        self.entries
             .iter()
             .filter_map(|s| s.queue.as_ref())
             .map(|q| q.retrying.len())
@@ -1110,15 +1272,29 @@ impl AccessQueues {
     /// Visits the storages of the live queues and the oops of the pending counts — a storage's
     /// key, the coverage's storage or range targets (roots of the tables); a lease queue and a
     /// footprint's key hold none.
+    ///
+    /// The queues are found by these oops, so they are entered again once one of them has moved: no
+    /// more than there were, in the room there is.
     pub(crate) fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
-        for queue in self.slots.iter_mut().filter_map(|s| s.queue.as_mut()) {
+        let mut moved = false;
+        for queue in self.entries.iter_mut().filter_map(|s| s.queue.as_mut()) {
+            let before = queue.key;
             match &mut queue.key {
-                QueueKey::Storage(storage) => visitor(storage),
+                QueueKey::Object(object) => visitor(object),
                 QueueKey::Count(key) => key.trace(visitor),
                 QueueKey::Lease(_) => {}
             }
+            moved |= queue.key != before;
             if let Some(coverage) = &mut queue.coverage {
                 coverage.trace(visitor);
+            }
+        }
+        if moved {
+            self.by_key.clear();
+            for (index, entry) in self.entries.iter().enumerate() {
+                if let Some(queue) = &entry.queue {
+                    self.by_key.insert(queue.key, index as u32);
+                }
             }
         }
     }
@@ -1130,31 +1306,34 @@ impl AuthorityTables {
         &self.access_queues
     }
 
-    /// Queues a waiting access ([`AccessQueues::enqueue`]); the caller checked under this same
-    /// write lock that a live grant suspends it, so no return can slip between the check and
-    /// the queueing (I.2: "under the lock a return takes to wake"). A `local` ticket (ADR-019
-    /// F.3: the access waits for a transaction-local grant) registers in the storage's pending
-    /// count (ADR-020 I.5), making the storage pending external; the caller then sets its
-    /// `PENDING_EXTERNAL` bit under this lock ([`mark_pending_external`]).
+    /// Queues a waiting access to `cell` ([`AccessQueues::enqueue`]); the
+    /// caller checked under this same write lock that a live grant suspends it, so no return can
+    /// slip between the check and the queueing (I.2: "under the lock a return takes to wake"). A
+    /// `local` ticket (ADR-019 F.3: the access waits for a transaction-local grant) registers in
+    /// the storage's pending count (ADR-020 I.5), making the storage pending external; the caller
+    /// then sets its `PENDING_EXTERNAL` bit under this lock ([`mark_pending_external`]). `None`
+    /// when its room is denied: nothing has changed then.
     pub fn enqueue_access(
         &mut self,
-        storage: Oop,
+        cell: SharedCell,
         pid: Pid,
         op: Access,
         local: bool,
-    ) -> (AccessWaitIdx, u64) {
-        self.access_queues.enqueue(storage, pid, op, local)
+    ) -> Option<(AccessWaitIdx, u64)> {
+        self.access_queues.enqueue(cell, pid, op, local)
     }
 
     /// The baton of a queued access that ends ([`AccessQueues::leave`]): its ticket leaves, and
-    /// the process to wake — the access whose turn it is then
+    /// the process to wake — the access to the same slot whose turn it is then
     /// ([`next_access_to_wake`](Self::next_access_to_wake)) — is answered, with the release of a
     /// local ticket's registration from the storage's pending count (ADR-020 I.5): the count's
     /// waiters, to wake, and the storage when no ordinary waiter is left — the caller clears its
     /// `PENDING_EXTERNAL` bit under this lock and wakes after it. Allocates nothing.
     pub fn leave_access_queue(&mut self, queue: AccessWaitIdx, ticket: u64) -> Left {
-        let storage = self.access_queues.storage(queue);
-        let (Some(storage), Some(left)) = (storage, self.access_queues.leave(queue, ticket)) else {
+        // The queue may go with its last ticket, so what names the slot is taken first.
+        let named = (self.access_queues.get(queue)).and_then(|q| Some((q.object()?, q.hash)));
+        let (Some((storage, hash)), Some(left)) = (named, self.access_queues.leave(queue, ticket))
+        else {
             return Left::default();
         };
         let released = match left.local {
@@ -1163,8 +1342,76 @@ impl AuthorityTables {
                 .release_count(PendingKey::Storage(storage), left.pid),
             false => None,
         };
-        let next = self.next_access_to_wake(storage).map(|t| t.pid);
+        let cell = SharedCell {
+            storage,
+            hash,
+            slot: left.slot,
+        };
+        let next = self.next_access_to_wake(cell).map(|t| t.pid);
         Left { next, released }
+    }
+
+    /// The accesses that the return of a grant of `coverage`, over cells of a shared storage, wakes:
+    /// for each slot it covered that accesses wait for, the one whose turn it is
+    /// ([`next_access_to_wake`](Self::next_access_to_wake)), once; for no other slot has anything
+    /// changed. The caller has removed the grant under this same write lock and wakes them after it.
+    /// As many as [`Turns`] holds; it asks for the others with
+    /// [`further_turns`](Self::further_turns). Allocates nothing.
+    ///
+    /// Of a union the slots between its parts are asked for as well, which changes no answer: a wait
+    /// that has ended there has had its turn answered before, and to be woken twice does no harm.
+    pub fn turns(&self, coverage: &Coverage) -> Turns {
+        let queues = &self.access_queues;
+        let queue = (coverage.storage()).and_then(|s| queues.index_of(QueueKey::Object(s)));
+        let Some(index) = queue else {
+            return Turns::default();
+        };
+        let (mut first, mut end) = (u64::MAX, 0);
+        super::for_each_slots(coverage, &mut |slots| {
+            if slots.len > 0 {
+                first = first.min(u64::from(slots.first));
+                end = end.max(u64::from(slots.first) + u64::from(slots.len));
+            }
+        });
+        let queue = AccessWaitIdx::new(index as u32, queues.entries[index].generation);
+        self.turns_from(queue, first, end)
+    }
+
+    /// The accesses to wake for the slots that `turns` did not come to, `None` when it came to all.
+    /// The caller may have released the lock in between. Whoever waits for one of them and began
+    /// before the return is still queued there, or has left and passed the turn on; whoever began
+    /// after it has judged itself without the grant.
+    pub fn further_turns(&self, turns: &Turns) -> Option<Turns> {
+        let (queue, first, end) = turns.rest?;
+        Some(self.turns_from(queue, first, end))
+    }
+
+    /// [`turns`](Self::turns) for the slots of `queue`'s object from `first` on, up to `end`. Asks the
+    /// grants once for each access up to the one it answers for its slot, and goes from there to the
+    /// next slot.
+    fn turns_from(&self, queue: AccessWaitIdx, first: u64, end: u64) -> Turns {
+        let mut turns = Turns::default();
+        let Some(q) = self.access_queues.get(queue) else {
+            return turns;
+        };
+        let mut from = q.tickets.partition_point(|t| u64::from(t.slot) < first);
+        while let Some(waiting) = q.tickets.get(from).filter(|t| u64::from(t.slot) < end) {
+            let slot = waiting.slot;
+            let Some(cell) = q.cell(slot) else {
+                return turns;
+            };
+            if turns.count == Turns::ROOM {
+                turns.rest = Some((queue, u64::from(slot), end));
+                break;
+            }
+            let mut waiting = q.tickets.range(from..).take_while(|t| t.slot == slot);
+            if let Some(turn) = waiting.find(|t| self.wait_has_ended(cell, t)) {
+                turns.pids[turns.count] = turn.pid;
+                turns.count += 1;
+            }
+            from = q.tickets.partition_point(|t| t.slot <= slot);
+        }
+        turns
     }
 
     /// Registers the process `pid` waiting for the return of the transaction-local grant `lease`
@@ -1304,17 +1551,19 @@ impl AuthorityTables {
 
     /// Whether a live transaction-local grant, whoever's it is, keeps the ordinary waiter `pid`
     /// waiting that is registered in the count of `key`. A queued access is judged by every grant
-    /// over its storage, any other waiter by the grant whose return it registered for; one that was
+    /// over its slot, any other waiter by the grant whose return it registered for; one that was
     /// woken and has not looked again yet counts as able to go on, and says so if it is not
     /// ([`take_waiters_behind`](Self::take_waiters_behind)). Allocates nothing.
     fn is_held_up(&self, key: PendingKey, pid: Pid) -> bool {
         let local = |g: &Grant| g.is_external_local(pid.0, None);
-        let queued = key.storage().and_then(|storage| {
-            let ticket = (self.access_queues.waiting_for(storage)).find(|t| t.pid == pid)?;
-            Some((storage, ticket))
-        });
+        let queued = (key.storage())
+            .and_then(|storage| self.access_queues.of_object(storage))
+            .and_then(|queue| {
+                let ticket = queue.tickets.iter().find(|t| t.pid == pid)?;
+                Some((queue.cell(ticket.slot)?, ticket))
+            });
         match queued {
-            Some((storage, ticket)) => self.suspending_waiting(storage, ticket).any(local),
+            Some((cell, ticket)) => self.is_kept_waiting(cell, ticket, local),
             None => (self.access_queues.leases_awaited_by(pid))
                 .any(|lease| self.grants.get(lease).is_some_and(local)),
         }
@@ -1363,13 +1612,13 @@ impl AuthorityTables {
         self.access_queues.set_local(queue, ticket, local)
     }
 
-    /// Registers the transaction of `pid` waiting at its retry point for the grants that suspend
-    /// `op` on `storage` (ADR-019 I.3; [`AccessQueues::register_retry`]); the caller checked under
-    /// this same write lock that a live grant suspends the access, so no return can slip between
-    /// the check and the registration ("under the lock a return takes to wake"). Answers the
-    /// queue the process parks on.
-    pub fn register_retry_wait(&mut self, storage: Oop, pid: Pid, op: Access) -> AccessWaitIdx {
-        self.access_queues.register_retry(storage, pid, op)
+    /// Registers the transaction of `pid` waiting at its retry point for the grants that suspend its
+    /// `op` on `cell` (ADR-019 I.3; [`AccessQueues::register_retry`]); the caller checked
+    /// under this same write lock that a live grant suspends the access, so no return can slip
+    /// between the check and the registration ("under the lock a return takes to wake"). Answers
+    /// the queue the process parks on.
+    pub fn register_retry_wait(&mut self, cell: SharedCell, pid: Pid, op: Access) -> AccessWaitIdx {
+        self.access_queues.register_retry(cell, pid, op)
     }
 
     /// Leaves the registration of `pid` among `storage`'s retry waiters, if one is left (I.3;
@@ -1394,19 +1643,35 @@ mod tests {
         Oop::small_integer(n).unwrap()
     }
 
+    /// The transaction of process `pid`, which waits at its retry point for slot 0.
+    fn retrying(pid: u64, op: Access) -> RetryWaiter {
+        RetryWaiter {
+            pid: Pid(pid),
+            slot: 0,
+            op,
+        }
+    }
+
     /// The processes queued for `storage`, in their order.
     fn waiting(q: &AccessQueues, storage: Oop) -> Vec<Pid> {
         q.waiting_for(storage).map(|t| t.pid).collect()
     }
 
     #[test]
-    fn waiting_accesses_queue_in_arrival_order_per_storage() {
-        // I.2, §4.14.2: tickets in arrival order; one queue per storage.
+    fn the_accesses_to_a_slot_queue_in_the_order_in_which_they_began_to_wait() {
+        // I.2, §4.14.2: one queue per storage; tickets in arrival order for each slot, whatever slots
+        // the others are to.
         let mut q = AccessQueues::default();
         let (a, s) = (storage(1), storage(2));
-        let (qa, t1) = q.enqueue(a, Pid(10), Access::Write, false);
-        let (qa2, t2) = q.enqueue(a, Pid(11), Access::Read, false);
-        let (qs, t3) = q.enqueue(s, Pid(12), Access::Write, false);
+        let (qa, t1) = q
+            .enqueue(SharedCell::in_test(a, 0), Pid(10), Access::Write, false)
+            .unwrap();
+        let (qa2, t2) = q
+            .enqueue(SharedCell::in_test(a, 0), Pid(11), Access::Read, false)
+            .unwrap();
+        let (qs, t3) = q
+            .enqueue(SharedCell::in_test(s, 0), Pid(12), Access::Write, false)
+            .unwrap();
         assert_eq!(qa, qa2, "one queue per storage");
         assert_ne!(qa, qs);
         assert!(t1 < t2);
@@ -1414,9 +1679,24 @@ mod tests {
         assert_eq!(waiting(&q, a), [Pid(10), Pid(11)]);
         assert_eq!(waiting(&q, s), [Pid(12)]);
         assert_eq!(waiting(&q, storage(3)), []);
-        assert_eq!(q.storage(qa), Some(a));
+        assert_eq!(q.object(qa), Some(a));
         assert_eq!(q.ticket_of(qa, Pid(11)).map(|t| t.op), Some(Access::Read));
         assert_eq!((q.queue_count(), q.waiting()), (2, 3));
+        for (slot, pid) in [(7, 20), (3, 21), (7, 22), (0, 23), (3, 24)] {
+            let (queue, ticket) = q
+                .enqueue(SharedCell::in_test(a, slot), Pid(pid), Access::Read, false)
+                .unwrap();
+            assert_eq!(queue, qa);
+            assert_eq!(q.ticket(queue, ticket).map(|t| t.slot), Some(slot));
+        }
+        let at = |slot| q.waiting_at(a, slot).map(|t| t.pid.0).collect::<Vec<_>>();
+        assert_eq!(
+            [at(0), at(3), at(7)],
+            [vec![10, 11, 23], vec![21, 24], vec![20, 22]]
+        );
+        assert_eq!([at(1), at(8)], [vec![], vec![]]);
+        assert_eq!(q.waiting_at(s, 7).count(), 0, "another storage's");
+        assert_eq!(waiting(&q, a), [10, 11, 23, 21, 24, 20, 22].map(Pid));
     }
 
     #[test]
@@ -1429,9 +1709,15 @@ mod tests {
         // the hook).
         let mut q = AccessQueues::default();
         let a = storage(1);
-        let (queue, t1) = q.enqueue(a, Pid(10), Access::Write, false);
-        let (_, t2) = q.enqueue(a, Pid(11), Access::Write, false);
-        let (_, t3) = q.enqueue(a, Pid(12), Access::Write, false);
+        let (queue, t1) = q
+            .enqueue(SharedCell::in_test(a, 0), Pid(10), Access::Write, false)
+            .unwrap();
+        let (_, t2) = q
+            .enqueue(SharedCell::in_test(a, 0), Pid(11), Access::Write, false)
+            .unwrap();
+        let (_, t3) = q
+            .enqueue(SharedCell::in_test(a, 0), Pid(12), Access::Write, false)
+            .unwrap();
         let _zone = mt_core::NoAllocZone::enter();
         assert_eq!(q.leave(queue, t2).map(|t| t.pid), Some(Pid(11)));
         assert_eq!(q.leave(queue, t2), None, "once");
@@ -1444,7 +1730,9 @@ mod tests {
         assert!(!q.set_held(queue, t3, true));
         drop(_zone);
         // The slot is reused under its next generation; the old index names nothing there.
-        let (again, t) = q.enqueue(a, Pid(13), Access::Read, false);
+        let (again, t) = q
+            .enqueue(SharedCell::in_test(a, 0), Pid(13), Access::Read, false)
+            .unwrap();
         assert_eq!(again.slot, queue.slot);
         assert_ne!(again.generation, queue.generation);
         assert_eq!(t, 1);
@@ -1455,7 +1743,14 @@ mod tests {
     #[test]
     fn a_held_arrival_is_recorded_per_ticket() {
         let mut q = AccessQueues::default();
-        let (queue, t) = q.enqueue(storage(1), Pid(10), Access::Write, false);
+        let (queue, t) = q
+            .enqueue(
+                SharedCell::in_test(storage(1), 0),
+                Pid(10),
+                Access::Write,
+                false,
+            )
+            .unwrap();
         assert!(!q.ticket(queue, t).unwrap().held);
         assert!(q.set_held(queue, t, true));
         assert!(q.ticket(queue, t).unwrap().held);
@@ -1471,13 +1766,21 @@ mod tests {
         // ticket's leaving keeps a queue its retry waiters still hold.
         let mut q = AccessQueues::default();
         let (a, b) = (storage(1), storage(2));
-        let queue = q.register_retry(a, Pid(20), Access::Read);
-        assert_eq!(q.register_retry(a, Pid(20), Access::Write), queue);
-        assert_eq!(q.retry_waiters(queue), [(Pid(20), Access::Write)]);
-        assert_eq!(q.retry_op(queue, Pid(20)), Some(Access::Write));
-        let (fifo, ticket) = q.enqueue(a, Pid(10), Access::Read, false);
+        let queue = q.register_retry(SharedCell::in_test(a, 0), Pid(20), Access::Read);
+        assert_eq!(
+            q.register_retry(SharedCell::in_test(a, 0), Pid(20), Access::Write),
+            queue
+        );
+        assert_eq!(q.retry_waiters(queue), [retrying(20, Access::Write)]);
+        assert_eq!(
+            q.retry_waiter(queue, Pid(20)),
+            Some(retrying(20, Access::Write))
+        );
+        let (fifo, ticket) = q
+            .enqueue(SharedCell::in_test(a, 0), Pid(10), Access::Read, false)
+            .unwrap();
         assert_eq!(fifo, queue, "one queue per storage");
-        q.register_retry(b, Pid(21), Access::Read);
+        q.register_retry(SharedCell::in_test(b, 0), Pid(21), Access::Read);
         assert_eq!((q.queue_count(), q.waiting(), q.retrying()), (2, 1, 2));
         let _zone = mt_core::NoAllocZone::enter();
         assert!(q.leave(queue, ticket).is_some());
@@ -1486,7 +1789,7 @@ mod tests {
         assert!(!q.leave_retry(a, Pid(20)), "once");
         assert_eq!(q.queue_count(), 1, "freed when idle");
         assert_eq!(
-            q.retry_op(queue, Pid(20)),
+            q.retry_waiter(queue, Pid(20)),
             None,
             "a stale index names nothing"
         );
@@ -1497,13 +1800,8 @@ mod tests {
         assert_eq!((q.queue_count(), q.retrying()), (0, 0));
         drop(taken);
         drop(_zone);
-        assert_eq!(taken_entries(&mut q, a), [(Pid(22), Access::Read)]);
-    }
-
-    /// Registers pid 22 reading `storage` and answers what a return takes.
-    fn taken_entries(q: &mut AccessQueues, storage: Oop) -> Vec<(Pid, Access)> {
-        q.register_retry(storage, Pid(22), Access::Read);
-        q.take_retry(storage).entries()
+        q.register_retry(SharedCell::in_test(a, 0), Pid(22), Access::Read);
+        assert_eq!(q.take_retry(a).as_slice(), [retrying(22, Access::Read)]);
     }
 
     #[test]
@@ -1511,9 +1809,11 @@ mod tests {
         let mut tables = AuthorityTables::new();
         let (a, moved) = (storage(1), storage(9));
         let (c, moved_c) = (storage(3), storage(8));
-        tables.enqueue_access(a, Pid(10), Access::Read, false);
+        tables
+            .enqueue_access(SharedCell::in_test(a, 0), Pid(10), Access::Read, false)
+            .unwrap();
         // A queue that only retry waiters hold (I.3) is a root as well.
-        tables.register_retry_wait(c, Pid(11), Access::Write);
+        tables.register_retry_wait(SharedCell::in_test(c, 0), Pid(11), Access::Write);
         mt_heap::Roots::trace(&mut tables, mt_heap::Visit::Copy, &mut |oop| {
             if *oop == a {
                 *oop = moved;
@@ -1521,13 +1821,17 @@ mod tests {
                 *oop = moved_c;
             }
         });
-        let next = |storage| tables.next_access_to_wake(storage).map(|t| t.pid);
+        let next = |storage| {
+            tables
+                .next_access_to_wake(SharedCell::in_test(storage, 0))
+                .map(|t| t.pid)
+        };
         assert_eq!(next(moved), Some(Pid(10)));
         assert_eq!(next(a), None);
         assert_eq!(tables.take_retry_waiters(c).len(), 0);
         assert_eq!(
-            tables.take_retry_waiters(moved_c).entries(),
-            [(Pid(11), Access::Write)]
+            tables.take_retry_waiters(moved_c).as_slice(),
+            [retrying(11, Access::Write)]
         );
     }
 
@@ -1540,7 +1844,14 @@ mod tests {
         let storage = storage(1);
         let key = PendingKey::Storage(storage);
         for local in [true, false] {
-            let (queue, ticket) = t.enqueue_access(storage, Pid(10), Access::Write, local);
+            let (queue, ticket) = t
+                .enqueue_access(
+                    SharedCell::in_test(storage, 0),
+                    Pid(10),
+                    Access::Write,
+                    local,
+                )
+                .unwrap();
             let later = t.access_queues.attempts.draw().expect("ids are left");
             if local {
                 assert!(t.set_access_local(queue, ticket, false).is_some());
@@ -1564,12 +1875,16 @@ mod tests {
         // Leaving and releasing allocate nothing; the queues are freed when idle.
         let mut t = AuthorityTables::new();
         let a = storage(1);
-        let (queue, t1) = t.enqueue_access(a, Pid(10), Access::Write, false);
+        let (queue, t1) = t
+            .enqueue_access(SharedCell::in_test(a, 0), Pid(10), Access::Write, false)
+            .unwrap();
         assert!(
             !t.access_queues().pending_external(a),
             "an ordinary grant's waiter pends nothing"
         );
-        let (_, t2) = t.enqueue_access(a, Pid(11), Access::Write, true);
+        let (_, t2) = t
+            .enqueue_access(SharedCell::in_test(a, 0), Pid(11), Access::Write, true)
+            .unwrap();
         assert!(t.access_queues().pending_external(a));
         assert!(t.set_access_local(queue, t1, true).is_none());
         let key = PendingKey::Storage(a);
@@ -1631,6 +1946,32 @@ mod tests {
     }
 
     #[test]
+    fn a_registration_names_the_slot_of_the_wait_that_began_last() {
+        // ADR-020 I.5: a process has one registration in a count. One that registers again keeps
+        // its place and its moment, and the slot is the new wait's, or none for a wait that has no
+        // ticket.
+        let mut t = AuthorityTables::new();
+        let (a, pid) = (storage(1), Pid(10));
+        let key = PendingKey::Storage(a);
+        let registered = |t: &AuthorityTables| {
+            let one = t.access_queues().pending_registrations(key);
+            assert_eq!(one.len(), 1);
+            (one[0].slot, one[0].waiter, one[0].since)
+        };
+        t.enqueue_access(SharedCell::in_test(a, 2), pid, Access::Write, true)
+            .unwrap();
+        let (slot, waiter, since) = registered(&t);
+        assert_eq!((slot, waiter), (Some(2), PendingWaiter::Ordinary));
+        t.enqueue_access(SharedCell::in_test(a, 5), pid, Access::Read, true)
+            .unwrap();
+        assert_eq!(registered(&t), (Some(5), PendingWaiter::Ordinary, since));
+        let cells = Coverage::storage_in_test(a);
+        let age = PendingWaiter::Transaction { age: AttemptId(3) };
+        t.access_queues.register_count(key, &cells, pid, age);
+        assert_eq!(registered(&t), (None, age, since));
+    }
+
+    #[test]
     fn a_lease_queue_holds_the_waiters_of_one_grant_and_is_taken_whole() {
         // ADR-019 F.3 (WS-A9.3): the processes waiting for a transaction-local grant's return
         // register once each in the grant's lease queue — no ticket, no storage —, leave it on
@@ -1647,7 +1988,7 @@ mod tests {
             "one queue per grant"
         );
         assert_eq!(q.lease(queue), Some(lease));
-        assert_eq!(q.storage(queue), None);
+        assert_eq!(q.object(queue), None);
         assert_eq!(q.lease_waiters(queue), [Pid(10), Pid(11)]);
         assert_eq!(q.lease_waiting(), 3);
         let _zone = mt_core::NoAllocZone::enter();

@@ -44,6 +44,26 @@ ownership and registers a range of it as of any member of its region.
 #(#ok true)    "the node installed · the child had a default lease"
 ```
 
+## Lending on what the children built
+
+What a child has allocated in the region is a member of it like the owner's own objects (§4.13.2). So
+the owner can register the parts of a graph that its children built, and lend each part to another
+child:
+
+```smalltalk
+nodes := region allocateDuring: [ #(1 2 3 4) parallelCollect: [ :i | Array with: i ] ].
+first := nodes at: 1.
+left := region registerSubregionContaining: { first. nodes at: 2 }.
+right := region registerSubregionContaining: { nodes at: 3. nodes at: 4 }.
+TaskScope run: [ :scope |
+    scope fork: [ first at: 1 put: #seen ] under: (BorrowRequest exclusive: left).
+    scope join ]
+```
+
+One registration may name objects of several children and of the owner. While a child still holds the
+lease under which one of them was allocated, it is `BorrowConflict` and nothing changes: register after
+the join, or after the child's `lease return` (example 2). `ConformanceBuiltPartsTest` shows both.
+
 ## The destination follows the selection
 
 The second test leaves out `region allocateDuring:`. The child's default lease then lies in the

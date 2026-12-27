@@ -92,12 +92,13 @@ fn build_inspect_verify_the_corpus() {
     // version 14, with image format 3 (ADR-042 B): LiteralArray, the class of array literals, and
     // the three classes of the restart offers (ADR-041 M);
     // version 15, with image format 4 (ADR-T01 D.1, slice tessera-hood-standin): H0.6 marks a
-    // stand-in, and the well-known classes 80-81 are RemoteObject and RemoteStandIn.
+    // stand-in, and the well-known classes 80-81 are RemoteObject and RemoteStandIn;
+    // version 16 (§4.14.1): slots for the registered ranges of a shared storage.
     assert!(
         out.contains("well-known classes: 82 of 82 present"),
         "{out}"
     );
-    assert!(out.contains("layout version:   15"), "{out}");
+    assert!(out.contains("layout version:   16"), "{out}");
     assert!(out.contains("format version:   4"), "{out}");
     assert!(out.contains("of the ASCII kind (ADR-021 E.4 b)"), "{out}");
     assert!(out.contains("segment 2 (heap)"), "{out}");
@@ -212,14 +213,14 @@ fn build_inspect_verify_the_corpus() {
     let mut bytes = std::fs::read(&image).unwrap();
     let flags_at = 8 + 8 + 8 + 8 + 32;
     let flags = u64::from_le_bytes(bytes[flags_at..flags_at + 8].try_into().unwrap());
-    assert_eq!(flags & 0xFFFF, 15, "the image records runtime layout 15");
-    bytes[flags_at..flags_at + 8].copy_from_slice(&((flags & !0xFFFF) | 14).to_le_bytes());
+    assert_eq!(flags & 0xFFFF, 16, "the image records runtime layout 16");
+    bytes[flags_at..flags_at + 8].copy_from_slice(&((flags & !0xFFFF) | 11).to_le_bytes());
     std::fs::write(&old, &bytes).unwrap();
     let verified = manytalk(&["verify", corpus_text, old.to_str().unwrap()]);
     assert_eq!(verified.status.code(), Some(1));
     let out = stdout(&verified);
     assert!(
-        out.contains("layout version:   image 14, this build 15"),
+        out.contains("layout version:   image 11, this build 16"),
         "{out}"
     );
     assert!(out.contains("mismatch: runtime layout version"), "{out}");
@@ -229,7 +230,7 @@ fn build_inspect_verify_the_corpus() {
     let out = stdout(&inspected);
     assert!(out.contains("layout version:   14"), "{out}");
     assert!(
-        out.contains("note: this build expects bytecode version 2 and layout version 15"),
+        out.contains("note: this build expects bytecode version 2 and layout version 16"),
         "{out}"
     );
     std::fs::remove_file(&old).unwrap();
@@ -333,7 +334,7 @@ fn usage_and_unimplemented_commands() {
     assert!(version.status.success());
     assert_eq!(
         stdout(&version),
-        "manytalk 0.10.0 (image format 4, bytecode 2, runtime layout 15)\n"
+        "manytalk 0.10.0 (image format 4, bytecode 2, runtime layout 16)\n"
     );
     let flag = manytalk(&["--version"]);
     assert!(flag.status.success());

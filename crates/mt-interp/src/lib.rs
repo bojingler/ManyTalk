@@ -183,6 +183,7 @@ mod fetch;
 pub mod interp_stats;
 mod invocations;
 pub mod jit;
+mod kernel_classes;
 pub mod level0;
 #[cfg(feature = "level0-bound")]
 pub mod level0_bound;
@@ -1171,6 +1172,8 @@ pub struct Interpreter {
     /// that a collection visits every shared location exactly once (the first interpreter is a
     /// root of every collection: its worker is the host's, which parks or idles with it lent).
     traces_shared: bool,
+    /// The kernel's classes that the runtime knows by name, as the session found them.
+    kernel_classes: kernel_classes::KernelClasses,
 }
 
 impl Interpreter {
@@ -1215,9 +1218,11 @@ impl Interpreter {
             bigints,
             host,
         );
+        interp.kernel_classes = kernel_classes::KernelClasses::resolve(&interp, heap);
         // The class table of the boundary engine (ADR-011 D.2, C.5): the well-known classes plus
-        // the owner-bound `RegionControl` and the plan class `CapturePlan`, which are not well
-        // known (a refused store of a plan under a lease says what to do instead; WS-C5).
+        // the owner-bound `RegionControl`, the plan class `CapturePlan` and `FootprintDescriptor`,
+        // which are not well known (a refused store of a plan under a lease says what to do
+        // instead; WS-C5).
         let mut kinds = mt_authority::BoundaryKinds::from_well_known(&|position| {
             interp.well_known_class(position)
         });
@@ -1226,6 +1231,9 @@ impl Interpreter {
         }
         if let Some(plan) = interp.global_class(heap, "CapturePlan") {
             kinds.add_plan_element(plan);
+        }
+        if let Some(descriptor) = interp.global_class(heap, "FootprintDescriptor") {
+            kinds.set_descriptor(descriptor);
         }
         interp.authority.set_boundary_kinds(kinds);
         interp.traces_shared = true;
@@ -1260,6 +1268,7 @@ impl Interpreter {
             host,
         );
         sibling.retry_wait = self.retry_wait;
+        sibling.kernel_classes = self.kernel_classes;
         sibling
     }
 
@@ -1327,6 +1336,7 @@ impl Interpreter {
             #[cfg(feature = "level0-stats")]
             level0_stats: level0_stats::Local::default(),
             traces_shared: false,
+            kernel_classes: kernel_classes::KernelClasses::NONE,
         };
         interp.selectors = KnownSelectors::resolve(heap, &interp);
         interp.well_known = runtime::resolve_well_known(heap, &interp);
@@ -2612,17 +2622,14 @@ impl Interpreter {
         self.world.load_step.load(Ordering::Acquire)
     }
 
-    /// The class indices of the kernel's code-modifying classes, read from the globals once per
-    /// run, at its first code-modification primitive ([`primitives::code_change_permitted`]).
+    /// The class indices of the kernel's code-modifying classes
+    /// ([`primitives::code_change_permitted`]), put together at the run's first code-modification
+    /// primitive.
     pub(crate) fn code_modifying_indices(&self, heap: &Heap) -> &[i64] {
         self.world.code_modifying_indices.get_or_init(|| {
             primitives::CODE_MODIFYING_CLASSES
                 .iter()
-                .filter_map(|name| {
-                    let class = self.global(heap, name)?;
-                    crate::runtime::rt_int(heap, class, mt_core::layout::class_object::CLASS_INDEX)
-                        .ok()
-                })
+                .filter_map(|name| Some(i64::from(self.global_class(heap, name)?.get())))
                 .collect()
         })
     }

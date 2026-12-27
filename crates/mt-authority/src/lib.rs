@@ -120,12 +120,13 @@
 //! has none — and [`AuthorityTables::shared_access`] answers the suspension for every refusal,
 //! the `SharedReference` being the authority to a storage's cells (the [`grants`] module
 //! documentation states the rule). WS-A9.2 (I.2, I.4; §4.14.2) keeps the waiting forms' queues
-//! here, behind the tables' lock: [`AccessQueues`], one FIFO of [`AccessTicket`]s per storage, the
-//! at-once comparison [`AuthorityTables::suspended_by_ancestry`] and the diagnostics' edge
-//! [`AuthorityTables::access_dependency`]. WS-A9.2b (I.3) adds beside each FIFO the transactions
+//! here, behind the tables' lock: [`AccessQueues`], one queue of [`AccessTicket`]s per storage that
+//! orders the accesses to each slot, the at-once comparison
+//! [`AuthorityTables::suspended_by_ancestry`] and the diagnostics' edge
+//! [`AuthorityTables::access_dependency`]. WS-A9.2b (I.3) adds beside each queue the transactions
 //! that wait at their retry point for the storage's grants ([`RetryWaiters`]: registered under the
-//! write lock with the grant check, taken whole by a grant's return under the lock that removes
-//! it, allocation-free), which hold no ticket.
+//! write lock with the grant check, taken whole by a grant's return under the lock that removes it,
+//! allocation-free), which hold no ticket.
 //!
 //! Slice WS-T2.1 (ADR-019 D.2–D.6, B.9, A.1; §3.3–3.4, §16.3, §16.5) builds [`tm`]'s bodies over
 //! `SharedStorage` cells: [`tm::Tx`], which borrows an attempt record's age, read version, read
@@ -157,7 +158,7 @@
 //! transaction-local grant refuses is otherwise authorized and answers `Coordinate(lease)`
 //! ([`AccessFault::Coordinate`], [`Denied::Wait`] to a bytecode, [`SharedVerdict::Coordinate`],
 //! [`GrantRefusal::local`], [`Lent::Local`]) instead of `OwnershipError`, `AccessSuspended` or
-//! `BorrowConflict`; the waits for such a grant's return queue here — a storage's in its FIFO as
+//! `BorrowConflict`; the waits for such a grant's return queue here — a storage's in its queue as
 //! local tickets, every other one in the grant's lease queue — and F.3's fairness flags (a region
 //! grant entry's `pending_external`, a storage's `PENDING_EXTERNAL`, [`mark_pending_external`])
 //! stopped a conflicting transaction-local re-grant while an external waiter waited — since
@@ -297,11 +298,14 @@ pub use fresh::{
     DefaultLeaseRecord, FreshHolder, NAMED_SLOTS, NO_FOOTPRINT,
 };
 pub use grant_versions::{GrantSubject, Ground};
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub use grants::deny_access_room;
 pub use grants::{
     AccessDependency, AccessQueues, AccessTicket, Coverage, Delegation, Grant, GrantRefusal,
     GrantRequest, Left, Lent, LocalConflict, Locality, PendingKey, PendingRegistration,
-    PendingRegrant, PendingWaiter, Released, RetryWaiters, SharedVerdict, SlotProbe, Verdict,
-    mark_pending_external,
+    PendingRegrant, PendingWaiter, Released, RetryWaiter, RetryWaiters, SharedCell, SharedVerdict,
+    SlotProbe, Turns, Verdict, mark_pending_external,
 };
 pub use mode::{AccessMode, ModeFault, Plain};
 pub use mt_ledger::GrantClass;

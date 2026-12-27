@@ -1346,7 +1346,7 @@ const ACCESS_QUEUE: &str = "| cells ref | cells := SharedStorage size: 6 initial
      cells";
 
 /// Opens a session, runs [`ACCESS_QUEUE`] and pins its cells (`s.interp.pinned().last()`);
-/// answers the one queue the writers wait in and its waiters, head first (FIFO: W1, W2).
+/// answers the one queue the writers wait in and its waiters, in their order (W1, W2).
 fn queued_writers(seed: u64) -> (Session, mt_core::AccessWaitIdx, Vec<mt_core::Pid>) {
     let mut s = Session::open(seed);
     let cells = match s.eval(ACCESS_QUEUE) {
@@ -1673,4 +1673,135 @@ fn an_actor_gets_what_was_judged_of_its_specification() {
             "{thing} into {field}: late, {outcomes:?}"
         );
     }
+}
+
+/// Three writers waiting under one read-only borrow of a storage of two cells, in this order: `W1`
+/// and `W2` for slot 1, `W3` for slot 2. Cell 1 of the answered cells has the reference, cell 2
+/// releases the borrower when it holds true, cells 3 to 5 get what the writers answer.
+const TWO_SLOTS: &str = "| cells ref | cells := SharedStorage size: 5 initial: nil. \
+     Task execute: [ \
+        TaskScope run: [ :scope | | control | \
+            control := SharedStorage managedSize: 2 initial: 0. \
+            scope \
+                fork: [ cells at: 1 put: false. \
+                    [ (cells at: 2) == true ] whileFalse: [ Processor yield ]. #held ] \
+                under: (BorrowRequest readOnly: control footprint). \
+            [ (cells at: 1) isNil ] whileTrue: [ Processor yield ]. \
+            cells at: 1 put: control readWrite ] ]. \
+     [ (cells at: 1) isNil or: [ (cells at: 1) == false ] ] whileTrue: [ Processor yield ]. \
+     ref := cells at: 1. \
+     #(1 1 2) doWithIndex: [ :slot :k | \
+        Task execute: [ Processor activeProcess name: 'W' , k printString. \
+            cells at: k + 2 put: (ref awaitAt: slot put: k) ]. \
+        [ RuntimeDiagnostics processes anySatisfy: [ :row | \
+            (row at: 2) = ('W' , k printString) and: [ (row at: 5) == #access ] ] ] \
+                whileFalse: [ Processor yield ] ]. \
+     cells";
+
+#[test]
+fn a_write_that_a_mark_holds_back_keeps_the_turn_of_its_own_slot_and_of_no_other() {
+    // §4.14.2, "Waiting order"; §16.8.2; ADR-019's amendments on the turn and on a transaction's
+    // discards: the borrow has returned, and a transaction that conflicts keep discarding holds
+    // back the first write, to slot 1. The write keeps its turn: the second one, to slot 1 too,
+    // waits behind it. The third, to slot 2, is made meanwhile. When the pause ends, the first is
+    // made and then the second. The transaction is the test's own, so its pause ends when the test
+    // says so.
+    use mt_authority::precedence::{Answer, HOLD_AFTER, Mark};
+    use mt_core::layout::shared_reference as sr;
+    let mut s = Session::open(5);
+    let cells = match s.eval(TWO_SLOTS) {
+        Run::Done(cells) => cells,
+        other => panic!("the writers queue: {other:?}"),
+    };
+    s.interp.pinned().push(cells);
+    let reference = match eval_on(&mut s, cells, "self at: 1") {
+        Run::Done(reference) => reference,
+        other => panic!("the reference: {other:?}"),
+    };
+    let storage = s.heap.slot(reference, sr::STORAGE);
+    let precedence = Arc::clone(s.interp.authority.precedence());
+    let age = mt_core::AttemptId(1 << 40);
+    let nobody = mt_core::Pid(u64::MAX);
+    assert_eq!(precedence.ask(age, nobody, HOLD_AFTER), Answer::Holds);
+    let slot_one = mt_authority::tm::Location::Cell { storage, index: 0 };
+    let mark = Mark::of_location(&s.interp.authority, s.heap.shared(), slot_one);
+    precedence.blame(age, Some(mark));
+    assert!(precedence.pauses().holds(), "the mark stands");
+    let cells = *s.interp.pinned().last().expect("the cells are pinned");
+    let waits = "[ :name :kind | RuntimeDiagnostics processes anySatisfy: [ :row | \
+        (row at: 2) = name and: [ (row at: 5) == kind ] ] ]";
+    assert_eq!(
+        eval_on(
+            &mut s,
+            cells,
+            &format!(
+                "| waits | waits := {waits}. self at: 2 put: true. \
+                 [ (self at: 5) isNil or: [ (waits value: 'W1' value: #precedence) not ] ] \
+                    whileTrue: [ Processor yield ]. \
+                 ((self at: 5) = 3 and: [ ((self at: 1) at: 2) = 3 and: [ ((self at: 1) at: 1) = 0 \
+                    and: [ waits value: 'W2' value: #access ] ] ]) ifTrue: [ 1 ] ifFalse: [ 0 ]"
+            )
+        ),
+        Run::Done(Oop::small_integer(1).unwrap()),
+        "slot 2 is written; slot 1 is not, and its second writer waits for the first"
+    );
+    let mut ended = precedence.end(age).expect("the pause ends");
+    s.sched.wake_all(&mut ended.held);
+    let cells = *s.interp.pinned().last().expect("the cells are pinned");
+    assert_eq!(
+        eval_on(
+            &mut s,
+            cells,
+            "[ (self at: 3) isNil or: [ (self at: 4) isNil ] ] whileTrue: [ Processor yield ]. \
+             (self at: 3) * 100 + ((self at: 4) * 10) + ((self at: 1) at: 1)"
+        ),
+        Run::Done(Oop::small_integer(122).unwrap()),
+        "the first, then the second"
+    );
+    assert_eq!(s.interp.authority.read().access_queues().queue_count(), 0);
+    s.interp.pinned().pop();
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn an_access_whose_wait_cannot_be_recorded_is_resource_exhausted_and_leaves_nothing() {
+    // §27.6.2, §4.14.2: a write that would wait under a borrow, its ticket denied at each
+    // allocation it takes. The program gets `ResourceExhausted`, nothing is written, no queue is
+    // left, and the borrow and later accesses go on as if it had not been made.
+    let mut s = Session::open(6);
+    let source = "| control ref flag answer | \
+         control := SharedStorage managedSize: 1 initial: 0. \
+         ref := control readWrite. \
+         flag := SharedStorage size: 2 initial: false. \
+         answer := SharedStorage size: 1 initial: 0. \
+         TaskScope run: [ :scope | \
+            scope \
+                fork: [ flag at: 2 put: true. \
+                    [ flag at: 1 ] whileFalse: [ Processor yield ]. #held ] \
+                under: (BorrowRequest readOnly: control footprint). \
+            [ flag at: 2 ] whileFalse: [ Processor yield ]. \
+            Task execute: [ Processor activeProcess name: 'denied'. \
+                answer at: 1 put: ([ ref awaitAt: 1 put: 5. 1 ] \
+                    on: ResourceExhausted do: [ :e | e return: 2 ]) ]. \
+            [ (answer at: 1) = 2 or: [ RuntimeDiagnostics processes anySatisfy: [ :row | \
+                (row at: 2) = 'denied' and: [ (row at: 5) == #access ] ] ] ] \
+                    whileFalse: [ Processor yield ]. \
+            flag at: 1 put: true. \
+            scope join. \
+            [ (answer at: 1) = 0 ] whileTrue: [ Processor yield ] ]. \
+         (answer at: 1) * 100 + ((ref at: 1) * 10) + (ref awaitAt: 1 put: 7)";
+    let mut denied = 0;
+    loop {
+        mt_authority::deny_access_room(Some(denied));
+        let answer = s.int(source);
+        mt_authority::deny_access_room(None);
+        let queues = s.interp.authority.read().access_queues().queue_count();
+        assert_eq!(queues, 0, "allocation {denied}");
+        if answer == 157 {
+            break;
+        }
+        assert_eq!(answer, 207, "allocation {denied}");
+        denied += 1;
+    }
+    assert_eq!(denied, 3, "each allocation was denied once");
 }

@@ -1239,7 +1239,7 @@ pub fn child_create(
                     heap,
                     process,
                     call,
-                    well_known_classes::INVALID_CAPTURE,
+                    error.signals(),
                     &text,
                 );
             }

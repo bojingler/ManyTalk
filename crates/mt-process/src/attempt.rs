@@ -339,10 +339,10 @@ pub enum RetryWait {
     /// Nothing beyond the backoff (B.9): a failed commit, a read whose extension failed, a
     /// changed code epoch.
     None,
-    /// A waiting access inside the attempt (`awaitAt:`, `awaitAt:put:`) met an ordinary grant
-    /// over `storage` that suspends it (I.3; §4.14.2: "Inside a transaction, a waiting access
+    /// A waiting access inside the attempt (`awaitAt:`, `awaitAt:put:`) to `slot` met an ordinary
+    /// grant over `storage` that suspends it (I.3; §4.14.2: "Inside a transaction, a waiting access
     /// follows the transaction's coordination and recovery rules"): the rolled-back attempt waits
-    /// at its retry point until no grant suspends `op` any more, outside the storage's FIFO —
+    /// at its retry point until no grant suspends the access any more, with no ticket —
     /// registered among the storage's retry waiters in the authority tables, which a grant's
     /// return over the storage wakes (WS-A9.2b; `mt_authority::RetryWaiters`) —, and re-executes
     /// from its start when woken. The boundary frame performs the wait after the backoff, through
@@ -353,6 +353,8 @@ pub enum RetryWait {
     Grants {
         /// The storage object: a root while the frame waits.
         storage: Oop,
+        /// The slot of the storage that the access is to, from 0.
+        slot: u32,
         /// A read (`awaitAt:`) or a write (`awaitAt:put:`): which grants suspend it — a
         /// read-only grant suspends a write and no read (ADR-018 B.5,
         /// `mt_authority::AuthorityTables::suspending_grants`).
@@ -2212,6 +2214,7 @@ mod tests {
         assert_eq!(log.len(), 0);
         let mut wait = RetryWait::Grants {
             storage: int(5),
+            slot: 4,
             op: Access::Write,
         };
         seen.clear();

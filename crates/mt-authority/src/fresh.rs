@@ -398,9 +398,38 @@ impl AuthorityTables {
         false
     }
 
-    /// Whether a live ordinary allocation lease covers an object tagged `tag`, so that a structural
-    /// operation by the execution of `ctx`, which manages the region, is refused (ADR-018 C.8;
-    /// §4.21.5: until the grant returns, conflicting access through other aliases is excluded). The
+    /// Whether an object tagged `tag` is a direct member of the root subdivision of `region`, the
+    /// leaf in which its owner's own allocations are placed, as a subregion's registration requires
+    /// of each of its members (§4.13.2). An object that was allocated under a lease into the region
+    /// is one from its allocation onward: the fresh subdivision whose tag it carries, of an explicit
+    /// or of a default lease, live or ended, is bookkeeping of the runtime (§4.13.4), and so are
+    /// those it lies beneath. Whether a lease still covers the object is another question
+    /// ([`ordinary_lease_over`](Self::ordinary_lease_over)). A member of a registered subregion is
+    /// none, one whose registration has ended included: it keeps that subdivision (§4.13.5).
+    pub fn is_direct_member(&self, region: RegionId, tag: Tag) -> bool {
+        let Some(root) = self.region(region).map(|r| r.root_sub) else {
+            return false;
+        };
+        let mut at = SubdivisionId(tag.0);
+        while at != root {
+            let Some(record) = self.subdivision(at.tag()) else {
+                return false;
+            };
+            match (record.kind, record.parent) {
+                (SubdivisionKind::Fresh(_) | SubdivisionKind::Default(_), Some(parent))
+                    if record.region == region =>
+                {
+                    at = parent;
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// Whether a live ordinary allocation lease covers an object tagged `tag`, so that a registration by
+    /// the execution of `ctx`, which manages the region, is refused (ADR-018 C.8; §4.13.2: until the
+    /// outermost lease that covers the object has returned). The
     /// leases of the object's fresh subdivision and of those it lies beneath cover it: a
     /// descendant's that has ended has passed it to its issuer's (§4.22.6). A default allocation
     /// lease has no grant entry, so [`storage_lent_by`](Self::storage_lent_by) does not find it.
@@ -1319,7 +1348,6 @@ impl AuthorityTables {
                 footprint: NO_FOOTPRINT,
                 saved_version: 0,
                 returned: crate::tables::ReturnPositions::default(),
-                storage_hash: None,
                 held_for: None,
             });
             request.fresh = Some(fresh);
@@ -3176,6 +3204,52 @@ mod tests {
             assert_eq!(w.t.verdict(&parent, fresh.tag(), op), Ok(Verdict::Owner));
             assert_eq!(w.t.verdict(&parent, sub.tag(), op), Ok(Verdict::Owner));
         }
+    }
+
+    #[test]
+    fn what_a_lease_allocated_is_a_direct_member_of_its_destination() {
+        // §4.13.2, §4.13.4, §4.21.5: an object that carries the fresh subdivision of an explicit or
+        // of a default lease is a direct member of the destination's root subdivision all along,
+        // while the lease lives and after it, a descendant's beneath it as well. A member of a
+        // registered subregion is none, one whose registration has ended included (§4.13.5), nor
+        // is another region's object.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let root = w.root;
+        let first = AllocationGrantRequest::into(Pid(7), w.region);
+        let (l1, f1) = w.accept(&owner, vec![first], 0).unwrap()[0];
+        let inner = AllocationGrantRequest::from_lease(Pid(8), l1);
+        let (l2, f2) = w.accept(&holder(7, &[l1]), vec![inner], 1).unwrap()[0];
+        let beneath = default_sub(&mut w, 9, f2);
+        let beside = default_sub(&mut w, 10, root);
+        let (part, _) = w.t.register_subregion(&owner, root).unwrap();
+        let (gone, id) = w.t.register_subregion(&owner, root).unwrap();
+        w.t.unregister(&owner, id).unwrap();
+        let elsewhere = w.t.create_region(Domain::Process(1));
+        let other = SubdivisionId(w.t.root_tag(elsewhere).0);
+        let members = |w: &World| {
+            [root, f1, f2, beneath, beside].map(|s| w.t.is_direct_member(w.region, s.tag()))
+        };
+        let none = |w: &World| {
+            [
+                part,
+                gone,
+                other,
+                crate::tables::SubdivisionId(Tag::RUNTIME.0),
+            ]
+            .map(|s| w.t.is_direct_member(w.region, s.tag()))
+        };
+        assert_eq!((members(&w), none(&w)), ([true; 5], [false; 4]));
+        assert!(!w.t.is_direct_member(elsewhere, f1.tag()));
+        assert!(w.t.end_default(Pid(9)) && w.t.end_default(Pid(10)));
+        w.t.remove_grant(l2).unwrap();
+        w.t.remove_grant(l1).unwrap();
+        assert_eq!((members(&w), none(&w)), ([true; 5], [false; 4]));
+        // What escaped keeps its place when the child is forgotten.
+        w.t.note_escape(beside.tag(), None);
+        w.t.retire_defaults(&[9, 10]);
+        assert!(w.t.is_direct_member(w.region, beside.tag()));
+        assert!(!w.t.is_direct_member(w.region, beneath.tag()), "retired");
     }
 
     #[test]

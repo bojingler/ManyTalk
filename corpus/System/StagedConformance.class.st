@@ -133,7 +133,6 @@ StagedConformance class >> initialize [
 			#'validation of the whole transfer unit'
 			#'direct shared allocation by children'
 			#'lending a part of a shared storage'
-			#'waiting order for each slot'
 			#'waiting-access selection'
 			#'transfer arguments'
 			#'actor creation by transfer'

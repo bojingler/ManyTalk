@@ -633,7 +633,7 @@ fn resolve_requests_with(
 /// Step 4 of a plan's acceptance (ADR-018 B.3, B.5): WS-A8's `Interpreter::install_plan` — the
 /// plan's grants and allocation leases under one write lock of the tables, all or none — and,
 /// when a grant covers shared storage, inside a world stop, where the storage's marks are set
-/// (`grant_read_only`; `grant_exclusive` with the saved version its return resumes from), as
+/// (`AuthorityTables::mark_cells`, with the saved version its return resumes from), as
 /// WS-A6's `install_borrows` does for borrows alone: any holder of a `SharedReference` may be
 /// writing a cell, so no `shared*` primitive may be in flight while the marks change. The world
 /// stop is a GC point: the requests' oops are rooted across it.
@@ -645,7 +645,7 @@ fn resolve_requests_with(
 /// stop the way a cell's `Granted` orec stops a write.
 ///
 /// Inside a transaction (ADR-020 H.2, I.3, I.7; slice WS-A10.2) the grants are transaction-local:
-/// a storage takes its local mark (`set_storage_marks`: its orecs left alone), a shared region's
+/// a storage takes its local mark (`mark_cells`: its orecs left alone), a shared region's
 /// grants are installed in the same round as outside, so they have the flush by construction.
 /// `frozen` is the parent's view the admission froze before the acceptance (C.1), which no root
 /// holds before the family is founded: its oops ride in the scratch holder across the world stop
@@ -661,7 +661,7 @@ pub(crate) fn install_requests(
     let shared = requests
         .borrows
         .iter()
-        .any(|r| matches!(r.coverage, Coverage::SharedCells { .. }));
+        .any(|r| r.coverage.storage().is_some());
     let region = interp.authority.has_shared_regions() && {
         let tables = interp.authority.read();
         requests.borrows.iter().any(|r| {
@@ -701,10 +701,10 @@ pub(crate) fn install_requests(
     if installed.is_ok() {
         let leases = &reservation.lease_indices()[..requests.borrows.len()];
         let mut tables = interp.authority.write();
-        for (request, &lease) in requests.borrows.iter().zip(leases) {
+        for &lease in leases {
             // ADR-020 I.3: a transaction-local exclusive grant (WS-A10.2's plans inside attempts)
-            // takes the storage's local form, which leaves its orecs alone.
-            crate::primitives::set_storage_marks(&mut tables, &stop, request, lease);
+            // takes the storage's local form, which leaves its orecs their versions.
+            tables.mark_cells(&stop, lease);
         }
     }
     if region && installed.is_ok() {

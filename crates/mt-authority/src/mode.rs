@@ -287,7 +287,7 @@ pub trait AccessMode {
 
     /// An access under a grant over a shared storage, whose cells came back from what was lent on
     /// over them at the clock position `position`
-    /// ([`AuthorityTables::storage_returned_since`](crate::AuthorityTables::storage_returned_since);
+    /// ([`AuthorityTables::cell_returned_since`](crate::AuthorityTables::cell_returned_since);
     /// §3.4.1): [`takes_authority`](Self::takes_authority)'s rule for cells that are `Granted` and
     /// carry no version. [`Plain`] answers `Ok` — this default.
     #[inline(always)]

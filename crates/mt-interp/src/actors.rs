@@ -2476,11 +2476,11 @@ pub fn prim_current_control(
 }
 
 /// Whether the method sending `Actor class >> privateSpawn:spec:` is one of `Actor`'s own, either
-/// side, the class compared by identity with the global `Actor` (slice WS-MV6, [`prim_spawn`]).
+/// side, the class compared by identity with the kernel's `Actor` (slice WS-MV6, [`prim_spawn`]).
 fn spawn_permitted(interp: &Interpreter, heap: &Heap, process: &Process) -> bool {
     match (
         crate::primitives::caller_instance_class(interp, heap, process),
-        interp.global(heap, "Actor"),
+        interp.global_class_object(heap, "Actor"),
     ) {
         (Some(caller), Some(actor)) => caller == actor,
         _ => false,

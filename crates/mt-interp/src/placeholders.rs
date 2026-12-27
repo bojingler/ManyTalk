@@ -87,9 +87,10 @@ pub mod region_control_object {
 }
 
 /// `FootprintDescriptor` instances (`corpus/Kernel-Ownership/FootprintDescriptor.class.st`:
-/// `#instVars : [ 'kind', 'region', 'target', 'first', 'length', 'parts' ]`), plus two hidden
-/// indexed slots: the footprint id and, since layout version 5, the issuing allocation lease of
-/// a temporary footprint (ADR-018 A.2). **Interface request.**
+/// `#instVars : [ 'kind', 'region', 'target', 'first', 'length', 'parts' ]`), plus three hidden
+/// indexed slots: the footprint id, since layout version 5 the issuing allocation lease of
+/// a temporary footprint (ADR-018 A.2), and since 16 the shared storage of a footprint of one.
+/// **Interface request.**
 pub mod footprint_descriptor_object {
     /// Symbol `#range`, `#subregion` or `#union`.
     pub const PLACEHOLDER_KIND: usize = super::layout::footprint_descriptor_object::KIND;
@@ -111,6 +112,8 @@ pub mod footprint_descriptor_object {
         super::layout::footprint_descriptor_object::FOOTPRINT_ID;
     /// Indexed slot 1: the packed `LeaseIdx` of a temporary footprint's issuing lease, or `nil`.
     pub const PLACEHOLDER_LEASE: usize = super::layout::footprint_descriptor_object::LEASE;
+    /// Indexed slot 2, which reflection does not show: the shared storage's object, or `nil`.
+    pub const PLACEHOLDER_STORAGE: usize = super::layout::footprint_descriptor_object::STORAGE;
     /// Number of slots the runtime gives a descriptor.
     pub const PLACEHOLDER_SLOT_COUNT: usize =
         super::layout::footprint_descriptor_object::SLOT_COUNT;
@@ -211,8 +214,6 @@ pub mod global_names {
     pub const ERROR: &str = "Error";
     /// Signalled before effect by primitives forbidden in a transaction (ADR-006 hook 9).
     pub const TRANSACTION_EFFECT_ERROR: &str = "TransactionEffectError";
-    /// The class whose class side runs `atomic:` (ADR-019 A.2, B.1; never instantiated).
-    pub const TRANSACTION: &str = "Transaction";
     /// Signalled by resuming an exception reconstructed at an abort boundary (ADR-019 A.2, L.5;
     /// §18.3).
     pub const TRANSACTION_BOUNDARY_ERROR: &str = "TransactionBoundaryError";

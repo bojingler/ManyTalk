@@ -245,7 +245,7 @@ impl Session {
             .interp
             .persist_actors(&mut self.heap)
             .expect("every actor is idle")
-            .expect("the session has actors");
+            .expect("the session has actors, or has issued footprints");
         self.save_roots(&roots)
     }
 
@@ -1829,6 +1829,178 @@ fn idle_actors_travel_in_the_image() {
     );
 }
 
+/// §4.13.4, §4.14.4; ADR-017 H, ADR-018's amendment on the ranges of a shared storage: no
+/// registration lives on in an image, and what is registered in the restored session takes no number
+/// of a saved descriptor, which stays invalid. An actor that managed a storage manages it there.
+#[test]
+fn registrations_end_with_the_image() {
+    let mut s = Session::open(1, None);
+    assert_eq!(
+        s.int(
+            "| actor | actor := (Actor spawn: SharedStorageManagerFixture) reference. \
+             (actor request: #makeStorage) value. (actor request: #registerTwo) value"
+        ),
+        12
+    );
+    s.drain();
+    let ids = s.interp.ledger.actor_ids();
+    let [keeper] = ids[..] else {
+        panic!("one actor: {ids:?}")
+    };
+    let issued = s.interp.authority.next_footprint_id();
+    assert!(issued >= 2);
+    let bytes = s.save();
+
+    let mut s = Session::open_bytes(&bytes, 1, None);
+    assert_eq!(s.interp.authority.next_footprint_id(), issued);
+    let ask = |s: &mut Session, source: &str| {
+        let method = s.compile(source);
+        let actor = s.interp.ledger.with_actor(keeper, |r| r.reference).unwrap();
+        let process = s.interp.spawn(&mut s.heap, actor, method, &[]).unwrap();
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        let pid = executor.admit(process).expect("admitted");
+        match executor.run_until(pid, Some(50_000_000), None) {
+            Run::Done(v) => v.small_integer_value().expect("a SmallInteger"),
+            other => panic!("{source}: {other:?}"),
+        }
+    };
+    let valid = "(self request: #firstIsValid) value ifTrue: [ 1 ] ifFalse: [ 0 ]";
+    let registered = "(self request: #registeredCount) value";
+    assert_eq!([ask(&mut s, valid), ask(&mut s, registered)], [0, 0]);
+    let others = "| control | control := SharedStorage managedSize: 4 initial: 0. \
+         (control registerDisjointRanges: #( #(1 1) #(2 1) #(3 1) )) size";
+    assert_eq!(s.int(others), 3);
+    assert_eq!([ask(&mut s, valid), ask(&mut s, registered)], [0, 0]);
+    assert_eq!(ask(&mut s, "(self request: #registerTwo) value"), 12);
+    assert_eq!([ask(&mut s, valid), ask(&mut s, registered)], [1, 2]);
+
+    // A session without an actor keeps the number too, and one that has issued none saves nothing.
+    let mut s = Session::open(1, None);
+    assert_eq!(s.interp.persist_actors(&mut s.heap), Ok(None));
+    assert_eq!(s.int(others), 3);
+    let bytes = s.save();
+    let s = Session::open_bytes(&bytes, 1, None);
+    assert_eq!(s.interp.authority.next_footprint_id(), 3);
+    assert_eq!(s.interp.ledger.actor_count(), 0);
+}
+
+/// ADR-018 G.3, §4.14.4: the records of a shared storage's footprints, whole and ranges, go with the
+/// process that managed it, and `isValid` answers as before.
+#[test]
+fn the_footprints_of_a_storage_retire_with_its_manager() {
+    let mut s = Session::open(1, None);
+    let valid = s.int(
+        "| ended | ended := (1 to: 20) inject: 0 into: [ :sum :i | sum + [ | control range |
+             control := SharedStorage managedSize: 2 initial: 0.
+             range := control registerRangeFrom: 1 length: 1.
+             control unregister: (control registerRangeFrom: 2 length: 1).
+             (control footprint isValid and: [ range isValid ]) ifTrue: [ 1 ] ifFalse: [ 0 ] ] future value ].
+         ended",
+    );
+    assert_eq!(valid, 20);
+    let issued = s.interp.authority.next_footprint_id();
+    assert!(issued >= 60);
+    s.interp.retire_settled(true);
+    let ids = || (0..issued).map(mt_authority::FootprintId);
+    let recorded = ids().filter(|&id| s.interp.authority.footprint(id).is_some());
+    assert_eq!(recorded.count(), 0);
+    let valid = ids().filter(|&id| s.interp.authority.footprint_is_valid(id));
+    assert_eq!(valid.count(), 40, "a whole footprint and a range of each");
+}
+
+/// ADR-014's amendment on the runtime's own names: an image keeps what a name is bound to, and the
+/// session that begins with it finds the kernel's class all the same.
+#[test]
+fn an_image_in_which_a_name_of_the_runtimes_was_changed_has_the_kernels_class() {
+    let mut s = Session::open(1, None);
+    let kernels = s.interp.global_class(&s.heap, "RegionDescriptor");
+    let create = "(OwnedRegion create allocateDuring: [ Array new: 2 ]) size";
+    let source = format!("Smalltalk at: #RegionDescriptor put: Object. {create}");
+    assert_eq!(s.int(&source), 2);
+    let bytes = s.save_roots(&[]);
+    let mut s = Session::open_bytes(&bytes, 1, None);
+    let bound = s.interp.global(&s.heap, "RegionDescriptor");
+    assert_eq!(bound, s.interp.global_class_object(&s.heap, "Object"));
+    let found = s.interp.global_class(&s.heap, "RegionDescriptor");
+    assert!(found.is_some() && found == kernels);
+    assert_eq!(s.int(create), 2);
+}
+
+/// ADR-005's note "runtime layout version 16": what an image of layout 14 has is read. A control of
+/// two slots gives its references and has no room for registrations; a descriptor of eight slots is
+/// invalid, whatever is registered under its number; marks without the number of footprints restore.
+#[test]
+fn what_an_image_of_layout_14_holds_is_read() {
+    use mt_core::layout::{
+        footprint_descriptor_object as fd, session_marks, shared_storage_control as sc,
+    };
+    let mut s = Session::open(1, None);
+    let small = |n: i64| Oop::small_integer(n).unwrap();
+    // Nothing here collects: the heap is far from full.
+    let object = |s: &mut Session, class: &str, tag: mt_core::Tag, slots: &[Oop]| {
+        let class = s.interp.global(&s.heap, class).expect("the class");
+        let class = s.interp.class_index_of_class(&s.heap, class).unwrap();
+        let request = mt_heap::AllocRequest::pointers(class, slots.len()).with_tag(tag);
+        let worker = mt_core::WorkerId(0);
+        let oop = s.heap.alloc(worker, &mut s.interp, request).expect("room");
+        for (i, &value) in slots.iter().enumerate() {
+            s.heap.set_slot(oop, i, value);
+        }
+        oop
+    };
+    let send = |s: &mut Session, receiver: Oop, source: &str| {
+        s.interp.pinned().push(receiver);
+        let method = s.compile(source);
+        let receiver = s.interp.pinned().pop().expect("pushed above");
+        let process = s.interp.spawn(&mut s.heap, receiver, method, &[]).unwrap();
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        let pid = executor.admit(process).expect("admitted");
+        match executor.run_until(pid, Some(50_000_000), None) {
+            Run::Done(v) => v.small_integer_value().expect("a SmallInteger"),
+            other => panic!("{source}: {other:?}"),
+        }
+    };
+    let (run, pid) = s.eval("SharedStorage managedSize: 3 initial: 0");
+    let Run::Done(control) = run else {
+        panic!("{run:?}")
+    };
+    let next = small(pid.0 as i64 + 1);
+    let fields = [s.heap.slot(control, sc::STORAGE), next];
+    let old = object(
+        &mut s,
+        "SharedStorageControl",
+        mt_core::Tag::RUNTIME,
+        &fields,
+    );
+    let answers = "| refused | refused := [ self registerRangeFrom: 1 length: 1. 0 ]
+             on: InvalidFootprint do: [ :e | e return: 1 ].
+         refused * 100 + (self registeredFootprints size * 10) + self readOnly size";
+    assert_eq!(send(&mut s, old, answers), 103);
+
+    let registered = "(SharedStorage managedSize: 1 initial: 0) registerRangeFrom: 1 length: 1";
+    let Run::Done(valid) = s.eval(registered).0 else {
+        panic!("registered")
+    };
+    let asks = "self isValid ifTrue: [ 1 ] ifFalse: [ 0 ]";
+    let fields: Vec<Oop> = (0..fd::STORAGE).map(|i| s.heap.slot(valid, i)).collect();
+    let old = object(&mut s, "FootprintDescriptor", mt_core::Tag::VALUE, &fields);
+    s.interp.pinned().push(valid);
+    assert_eq!(send(&mut s, old, asks), 0);
+    let valid = s.interp.pinned().pop().expect("pushed above");
+    assert_eq!(send(&mut s, valid, asks), 1);
+
+    let [table, marks] = s.interp.persist_actors(&mut s.heap).unwrap().unwrap();
+    s.interp.pinned().push(table);
+    let fields: Vec<Oop> = (0..session_marks::EARLIER_SLOT_COUNT)
+        .map(|i| s.heap.slot(marks, i))
+        .collect();
+    let earlier = object(&mut s, "Array", mt_core::Tag::RUNTIME, &fields);
+    let table = s.interp.pinned().pop().expect("pushed above");
+    let bytes = s.save_roots(&[table, earlier]);
+    let s = Session::open_bytes(&bytes, 1, None);
+    assert_eq!(s.interp.authority.next_footprint_id(), 0);
+}
+
 /// ADR-017 amendment "M4 slice 0": a terminated actor's record is reclaimed once its last turn
 /// is done with, and the next spawn reuses its slot under the next generation. The unit an
 /// envelope moved into the reclaimed actor keeps that actor's id as its domain, so a turn of the
@@ -2108,7 +2280,8 @@ fn lease_to_a_spawned_process(stress: Option<u32>) {
 /// checkpoint. The owner then reaches the Array's other slots and its other objects but not the
 /// lent ones, a bulk copy over them faults, and every structural operation on the lent storage —
 /// `basicResize:`, `unregister:`, a new registration over it, moving it into a subregion,
-/// `TransferUnit define:` — answers `BorrowConflict`; the holder reaches only the lent slots,
+/// `TransferUnit define:` — answers `BorrowConflict`, while a range of the other slots is registered
+/// (§4.13.3); the holder reaches only the lent slots,
 /// cannot resize and cannot store its own private Array. Its settlement returns the lease and
 /// the owner reads its write.
 #[test]
@@ -2146,7 +2319,8 @@ fn lent_range(stress: Option<u32>) {
            ([ b copy. #copied ] on: OwnershipError do: [ :e | e return: #fault ]) == #copied. \
            ([ a basicResize: 1. #resized ] on: BorrowConflict do: [ :e | e return: #conflict ]) == #conflict. \
            ([ r unregister: fp. #gone ] on: BorrowConflict do: [ :e | e return: #conflict ]) == #conflict. \
-           ([ r registerRangeOf: a from: 1 length: 1. #registered ] on: BorrowConflict do: [ :e | e return: #conflict ]) == #conflict. \
+           ([ r registerRangeOf: a from: 1 length: 2. #registered ] on: BorrowConflict do: [ :e | e return: #conflict ]) == #conflict. \
+           ([ r registerRangeOf: a from: 1 length: 1. #registered ] on: BorrowConflict do: [ :e | e return: #conflict ]) == #registered. \
            ([ r registerSubregionContaining: { a }. #moved ] on: BorrowConflict do: [ :e | e return: #conflict ]) == #conflict. \
            ([ TransferUnit define: r. #sealed ] on: BorrowConflict do: [ :e | e return: #conflict ]) == #conflict. \
            ([ r registerRangeOf: b from: 1 length: 1. #registered ] on: BorrowConflict do: [ :e | e return: #conflict ]) == #registered }. \
@@ -2240,8 +2414,8 @@ fn lent_range(stress: Option<u32>) {
     let mut executor = Executor::new(&mut s.interp, &mut s.heap);
     assert_eq!(
         executor.run_until(owner_pid, Some(50_000_000), None),
-        Run::Done(Oop::small_integer(0b111_1111_1111).unwrap()),
-        "every owner check (bit 10 first)"
+        Run::Done(Oop::small_integer(0b1111_1111_1111).unwrap()),
+        "every owner check (bit 11 first)"
     );
     // The holder.
     let mut child = s.interp.unpark(child_pid.0).unwrap();
@@ -2352,7 +2526,10 @@ fn shared_storage_lent(stress: Option<u32>) {
     s.interp.park(child);
     let descriptor = find(&s, "FootprintDescriptor");
     let resolved = s.interp.footprint_coverage(&s.heap, descriptor).unwrap();
-    assert_eq!(resolved.manager, Some(owner_pid.0));
+    assert_eq!(
+        resolved.manager,
+        Some(mt_authority::Domain::Process(owner_pid.0))
+    );
     assert_eq!(resolved.region, None);
     let mut requests = vec![GrantRequest {
         kind: LeaseKind::Exclusive,
@@ -2363,7 +2540,7 @@ fn shared_storage_lent(stress: Option<u32>) {
         coverage: resolved.coverage.clone(),
         holder: child_pid,
         parent: None,
-        manager: resolved.manager == Some(owner_pid.0),
+        manager: resolved.manager.is_some(),
     }];
     let issuer = s
         .sched

@@ -72,7 +72,7 @@ queued in order under one, revalidated when woken, AccessSuspended at once for t
 its fork, a cancelled waiter passing the turn, the #access wait kind and waitChains); WS-A9.2b
 adds their in-attempt form (I.3: at: and at:put: AccessSuspended inside a transaction, the
 waiting forms performed in the attempt, AccessSuspended at once, or the attempt rolled back to
-wait at its retry point outside the FIFO and re-executed at the return; cancellation there, a
+wait at its retry point outside the queue and re-executed at the return; cancellation there, a
 retry that no longer awaits, the diagnostics). WS-T2.2 replaces TransactionTest's refusal of
 region-0 writes with their commit and abort, their invisibility to another process before the
 commit and a conflict's retry, and adds to TransactionLitmusTest isolation, opacity, SB, MP and
@@ -260,6 +260,9 @@ nest 30000 deep, in children and as the keys of collections too.
 SequentialRegrantTest holds for whom a lending in input order inside a transaction waits before it
 grants its next member the footprint (ADR-020's amendment on whom a regrant waits for).
 CopyRangeTest copies ranges at the edges of every kind of sequence and far beyond them.
+SharedStorageRangeTest registers ranges of a shared storage's slots (§4.14.1), with
+SharedStorageManagerFixture, an actor that manages a storage from turn to turn (§4.14.4).
+SharedStorageLoanTest lends them: which loans go together and who then reaches which slot.
 LargeCommitTest has a
 small transaction beside a large commit (ADR-019 B.9), apart from ConformanceRetryTest because of its
 many allocations. Kernel packages never require SUnit; this

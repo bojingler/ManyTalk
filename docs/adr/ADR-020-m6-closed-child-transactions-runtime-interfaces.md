@@ -2828,7 +2828,9 @@ TL2. `tx_grants.rs` moved to the local forms.
 - **Registration.**
   - A parked bytecode, primitive, establishment or structural operation registers `Ordinary` with
     its lease-queue wait (`register_local_wait`), and names the count in `Process.pending`.
-  - A storage's local ticket registers with the ticket.
+  - A storage's local ticket registers with the ticket, since 2026-12-26 with its slot
+    (`PendingRegistration::slot`; ADR-019's amendment on a turn for each slot). The count stays one
+    for the storage.
   - A doomed transaction registers `Transaction { age }` at its retry point.
 - **Release.**
   - An ordinary waiter's registration is released by the re-executed access: `step_re_execute`

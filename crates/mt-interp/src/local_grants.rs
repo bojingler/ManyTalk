@@ -39,7 +39,7 @@
 //!   frame (`Interpreter::wait_for_local_grant`, `Interpreter::step_re_execute`), a primitive and
 //!   an establishment through their `Resend` frame (`Interpreter::park_on_local_grant`) — each on
 //!   the grant's lease queue (`WaitReason::Access`, a managed wait and a cancellation point) —,
-//!   and a `SharedStorage` access in the storage's FIFO (`mt_facilities::shared`), whose baton
+//!   and a `SharedStorage` access in the storage's queue (`mt_facilities::shared`), whose baton
 //!   rule applies. A woken operation executes again from its start, so nothing validated before
 //!   the suspension is reused ("Revalidation after suspension").
 //! - **Another transaction** that meets a transaction-local grant retries through its own
@@ -79,11 +79,10 @@
 
 use std::sync::Arc;
 
-use mt_authority::shared as cells;
 use mt_authority::tm::{VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
 use mt_authority::{
-    AuthorityContext, Coverage, GrantRefusal, GrantRequest, LocalConflict, PendingKey,
-    PendingRegrant, PendingWaiter, Released, SharedTables, mark_pending_external,
+    AuthorityContext, GrantRefusal, GrantRequest, LocalConflict, PendingKey, PendingRegrant,
+    PendingWaiter, Released, SharedTables, mark_pending_external,
 };
 use mt_core::{AccessWaitIdx, AttemptId, LeaseIdx, Oop, Pid};
 use mt_heap::{Heap, SharedHeap};
@@ -263,7 +262,8 @@ pub(crate) fn place(
 pub enum LocalGrantRefusal {
     /// The holder runs in no attempt: a transaction-local grant belongs to one.
     NotInAttempt,
-    /// The footprint argument is no `FootprintDescriptor`.
+    /// The footprint argument is no `FootprintDescriptor`, or a part of a shared storage, which a
+    /// transaction does not lend yet.
     NotAFootprint,
     /// The ledger has no lease record left (`--ledger-leases`).
     Exhausted,
@@ -391,6 +391,9 @@ impl Interpreter {
         let Some(coverage) = self.footprint_coverage(heap, footprint) else {
             return Err(LocalGrantRefusal::NotAFootprint);
         };
+        if coverage.coverage.has_part_of_storage() {
+            return Err(LocalGrantRefusal::NotAFootprint);
+        }
         let issuer = issuer.cloned().unwrap_or_else(|| holder.authority.clone());
         let class = GrantClass::TransactionLocal(age);
         let mut requests = [GrantRequest {
@@ -399,10 +402,10 @@ impl Interpreter {
             delegation: mt_authority::Delegation::None,
             footprint: coverage.footprint,
             region: coverage.region,
+            manager: coverage.managed_by(&issuer),
             coverage: coverage.coverage,
             holder: Pid(holder.pid),
             parent: None,
-            manager: coverage.manager == Some(issuer.pid),
         }];
         self.validate_borrows_recorded(holder, &issuer, &mut requests)
             .map_err(LocalGrantRefusal::Refused)?;
@@ -439,15 +442,9 @@ impl Interpreter {
         let installed = {
             let mut tables = self.authority.write();
             let installed = tables.install_grants(&issuer, &mut requests, leases);
-            if installed.is_ok()
-                && let Coverage::SharedCells { storage } = requests[0].coverage
-            {
+            if installed.is_ok() {
                 // I.3: the transaction-local forms — a storage keeps its class.
-                if kind == LeaseKind::Exclusive {
-                    cells::grant_exclusive_local(&stop, storage);
-                } else {
-                    cells::grant_read_only(&stop, storage);
-                }
+                tables.mark_cells(&stop, lease);
             }
             installed
         };
@@ -640,7 +637,7 @@ impl Interpreter {
         let (lease, shared, region) = self.world.with_sequential(scope, |lending| {
             (
                 lending.lease,
-                matches!(lending.request.coverage, Coverage::SharedCells { .. }),
+                lending.request.coverage.storage().is_some(),
                 lending.request.region,
             )
         })?;
@@ -687,12 +684,7 @@ impl Interpreter {
                     let mut tables = self.authority.write();
                     tables.set_grant_position(lending.lease, scope, position);
                     if let Some(stop) = &stop {
-                        crate::primitives::set_storage_marks(
-                            &mut tables,
-                            stop,
-                            &lending.request,
-                            lending.lease,
-                        );
+                        tables.mark_cells(stop, lending.lease);
                     }
                 }
                 installed
@@ -1159,8 +1151,8 @@ impl mt_process::AccessExit for SessionQueues {
     /// The ticket leaves under the tables' write lock — a local ticket's registration in the
     /// storage's pending count with it, and when it was the storage's last ordinary waiter the
     /// storage's `PENDING_EXTERNAL` bit clears in the same step (ADR-020 I.5) —, and the
-    /// access whose turn it is then and the transactions waiting for the count are woken after the
-    /// lock is released. Allocation-free: a settlement runs it.
+    /// access to its slot whose turn it is then and the transactions waiting for the count are
+    /// woken after the lock is released. Allocation-free: a settlement runs it.
     fn leave(&self, queue: AccessWaitIdx, ticket: u64) {
         let _zone = mt_core::NoAllocZone::enter();
         let left = {

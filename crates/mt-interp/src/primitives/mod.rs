@@ -69,14 +69,16 @@ pub use ownership::lease_temporary_footprints_in_attempt;
 /// The read-only record of the diagnostics primitives (tag 1, immediates and Symbols), shared
 /// with restricted Level 0's `level0Stats` (`crate::level0`, ADR-022 N.1).
 pub(crate) use ownership::read_only_record;
-/// The marks a grant's acceptance sets on the `SharedStorage` it covers, in its ordinary or its
-/// transaction-local form (ADR-018 B.5; ADR-020 I.3), shared with `plans`' installation.
-pub(crate) use ownership::set_storage_marks;
 /// The acceptance and return of grants (ADR-018 B.3, B.6; WS-A6): what a compound acceptance
 /// answers and how a return step ends.
 pub use ownership::{
     BorrowAssignment, BorrowPlan, BorrowRefusal, FootprintCoverage, GrantSet, LeaseReturn,
     PlanVerdict, SequentialLending,
+};
+/// The management of a shared storage (§4.14.1, §4.14.4), registered by `mt_facilities`.
+pub use ownership::{
+    StorageControl, shared_storage_register_disjoint_ranges, shared_storage_register_range,
+    shared_storage_registered_footprints, shared_storage_unregister,
 };
 /// The lease, footprint and grant primitives of structured execution (ADR-018 J), implemented
 /// beside the ownership primitives and registered by `mt_facilities::structured`; each fails

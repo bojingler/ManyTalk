@@ -622,7 +622,7 @@ pub fn safe_callable_create(
         return Ok(PrimResult::Fail);
     }
     // Every rejection is `InvalidCapture` (§6.9.9), its text naming the capture and the fix
-    // (slice A13).
+    // (slice A13), but that of a block the process may not read any more (§4.21.9).
     let site = CaptureSite::SafeCallable;
     let plan = match capture::resolve_plan(interp, heap, process, closure, plan, site)? {
         Ok(plan) => plan,
@@ -632,7 +632,7 @@ pub fn safe_callable_create(
                 heap,
                 process,
                 call,
-                well_known_classes::INVALID_CAPTURE,
+                error.signals(),
                 &text,
             );
         }

@@ -11,15 +11,16 @@
 //!   (layout version 4): a reference to one that the image keeps restores as the reference of a
 //!   terminated actor, because its id names nobody in the restored table.
 //! - **root 2**, the session's high-water marks ([`session_marks`]) `{ regionCount. nextTag.
-//!   actorSlots }`: every region id and tag the saving session issued, so that the restore
-//!   retires them all — an id or a tag a saved object may carry (a stale descriptor, a retained
-//!   alias) is never issued again — and, per slot of the actor table, the generation its next
+//!   actorSlots. footprintCount }`: every region id and tag the saving session issued, so that the
+//!   restore retires them all — an id or a tag a saved object may carry (a stale descriptor, a
+//!   retained alias) is never issued again —; per slot of the actor table the generation its next
 //!   actor takes (`nil` for a retired slot), so that an actor id a saved reference or control
-//!   carries never names a later actor.
+//!   carries never names a later actor; and the number of footprints it issued, so that a saved
+//!   `FootprintDescriptor` stays invalid: no registration travels.
 //!
-//! The roots exist whenever the session ever had an actor; an image of a session without one
-//! carries root 0 only. Objects keep their region's subdivision tag in H1 across the save, so
-//! [`Interpreter::restore_actors`] recreates each actor region with its root tag
+//! The roots exist whenever the session ever had an actor or issued a footprint; an image of
+//! another session carries root 0 only. Objects keep their region's subdivision tag in H1 across
+//! the save, so [`Interpreter::restore_actors`] recreates each actor region with its root tag
 //! (`AuthorityTables::restore_region`) after retiring the saved ids, and rebuilds the actor
 //! table (`Ledger::restore_actors`) with every actor at its saved id. M3 persists plain regions
 //! only: a save refuses an actor region that is sealed or in escrow, was made by `OwnedRegion
@@ -44,7 +45,7 @@ use crate::{Interpreter, VmError};
 
 /// Index of the actor table among the persisted roots (root 0 is the value-domain state).
 pub const ACTOR_TABLE_ROOT: usize = 1;
-/// Index of the session marks `{ regionCount. nextTag. actorSlots }`.
+/// Index of the session marks `{ regionCount. nextTag. actorSlots. footprintCount }`.
 pub const AUTHORITY_MARKS_ROOT: usize = 2;
 
 /// What one travelling actor carries into the image, decided before anything is allocated.
@@ -76,15 +77,15 @@ impl Interpreter {
     }
 
     /// Builds persisted roots 1 and 2 of an image save (see the module documentation), or
-    /// answers `None` when the session never had an actor — the image then carries root 0 only,
-    /// as before M3. Refuses, before allocating anything, an actor that is not idle ("actor 'X'
+    /// answers `None` when the session never had an actor and never issued a footprint — the image
+    /// then carries root 0 only, as before M3. Refuses, before allocating anything, an actor that is not idle ("actor 'X'
     /// is not idle") or holds a region the image cannot carry; a terminated actor does not
     /// travel. Allocates with the interpreter as its roots (no process runs any more); the
     /// answered oops are valid until the next allocation, which the caller makes with them
     /// rooted (`mt_boot::save_heap`).
     pub fn persist_actors(&mut self, heap: &mut Heap) -> Result<Option<[Oop; 2]>, String> {
         let marks = self.ledger.actor_slot_marks();
-        if marks.is_empty() {
+        if marks.is_empty() && self.authority.next_footprint_id() == 0 {
             return Ok(None);
         }
         // The session marks record the tag high-water mark: the workers' batches of reserved
@@ -215,6 +216,12 @@ impl Interpreter {
             small(i64::from(self.authority.next_tag())),
         )?;
         rt_set_slot(heap, session, session_marks::ACTOR_SLOTS, slots)?;
+        rt_set_slot(
+            heap,
+            session,
+            session_marks::FOOTPRINT_COUNT,
+            small(i64::from(self.authority.next_footprint_id())),
+        )?;
         self.scratch.push(session);
         Ok(())
     }
@@ -237,7 +244,7 @@ impl Interpreter {
         }
         if !table.is_reference()
             || !marks.is_reference()
-            || heap.len(marks) < session_marks::SLOT_COUNT
+            || heap.len(marks) < session_marks::EARLIER_SLOT_COUNT
         {
             return Err(bad("roots 1 and 2"));
         }
@@ -251,6 +258,14 @@ impl Interpreter {
         if !slots.is_reference() {
             return Err(bad("the actor slots"));
         }
+        // An image of an earlier layout has no such mark, and its descriptors are known by their
+        // size.
+        let footprints = if heap.len(marks) < session_marks::SLOT_COUNT {
+            0
+        } else {
+            u32::try_from(int(marks, session_marks::FOOTPRINT_COUNT)?)
+                .map_err(|_| bad("the footprint count"))?
+        };
         let mut slot_marks = Vec::with_capacity(heap.len(slots));
         for k in 0..heap.len(slots) {
             let mark = rt_slot(heap, slots, k).map_err(|_| bad("an actor slot"))?;
@@ -288,6 +303,7 @@ impl Interpreter {
             entries.push((entry, reference, aid));
         }
         self.authority.retire_regions(regions);
+        self.authority.retire_footprints(footprints);
         by_tag.sort_unstable();
         let mut restored: Vec<Vec<(u32, u32)>> = vec![Vec::new(); count];
         for (tag, i) in by_tag {

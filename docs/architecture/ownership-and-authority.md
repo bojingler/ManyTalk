@@ -22,7 +22,9 @@ Runtime-protected structures reference each other by id, never by address:
 - `Subdivision { region, parent, children, kind: Registered | Fresh(LeaseIdx) | Default(Pid),
   returned }`; `returned` holds the clock positions at which reading and writing its storage last
   came back (below)
-- `Footprint = Sub(id) | Range { obj, first, len, layout_ver } | Union(..)`
+- `Footprint = Sub(id) | Range { obj, first, len, layout_ver } | Union(..) | SharedStorage { storage,
+  manager } | StorageRange { storage, first, len, manager }`; the last two cover cells of one storage
+  (`Coverage::SharedCells`), and so does a union of them
 - `Lease { kind: Exclusive | ReadOnly | Alloc { dest, delegable, quota, fresh_sub }, footprint,
   principal, issuer, lifetime, state, grant_class: Ordinary | TransactionLocal(age),
   ledger links, wait_queue }`
@@ -35,24 +37,40 @@ parented under the issuing lease's subdivision at creation, so a return consolid
 (ADR-018 C.4). A `Default` subdivision is a structured child's default allocation lease, created
 at its first allocation (ADR-018 A9.1). It has no entry in the grant table, so a check that asks who
 may touch an object's storage asks for it apart: the barrier by the walk over the subdivisions
-(`live_fresh_holder`), the registration of a range by `ordinary_lease_over`, and what concerns the
-whole region by the count of the region's default leases (`default_lease_count`).
+(`live_fresh_holder`), a registration by `ordinary_lease_over`, and what concerns the whole region by
+the count of the region's default leases (`default_lease_count`). Both kinds are bookkeeping of the
+runtime. To a program an object that a lease allocated is a direct member of the root subdivision from
+its allocation onward (§4.13.2), and the registration of a subregion asks
+`AuthorityTables::is_direct_member`, which walks past them, and not for the root's tag. The new
+subregion's tag then takes the place of the fresh one.
 
 **An Array as an argument.** Another process may write it while a primitive runs: the borrower of a slot,
-or anyone where it lies in a shared region. A registration therefore reads its Array once, through the
-barrier with the caller's authority (`primitives::read_arguments`), and checks, registers and retags
-from that copy, which is rooted in `Interpreter::scratch` (ADR-018's amendment to B.3 and C.8).
+or anyone where it lies in a shared region. A registration, of a region's storage or of a shared
+storage's slots, and `unionOf:` therefore read their Array once, through the barrier with the caller's
+authority (`argument_elements` in `ownership.rs`), and check, register and retag from that copy, which
+is rooted in `Interpreter::scratch` (ADR-018's amendment to B.3 and C.8).
 
 **What a union is.** Its record names the ids of its parts, and the descriptor's `PARTS` holds their
 descriptors, since the tables hold no objects. Whoever walks over the parts goes through `union_parts`, which
 compares the two. Unions nest as deep as a program makes them, so a walk over one that is not lent keeps
 its own list; one that is lent is at most eight deep (ADR-018's amendment to A.2, B.3 and G.3).
 
+**Registered ranges.** A range is registered by whoever has structural authority over its storage:
+the owner of the region, the manager of a shared region, or the manager of a shared storage, for whose
+slots the storage's control registers them (§4.14.1; ADR-018's amendment on the ranges of a shared
+storage). It is refused while a live allocation lease covers the object, or a live borrow one of the
+range's own slots; what is lent beside them is no obstacle (§4.13.3). A manager is a process or, for what a turn has made, the actor in all its turns
+(§4.14.4). A shared storage belongs to no region that could retire, so the records of its footprints go
+when its manager has ended. No registration lives on in an image, and a restored session never issues the
+number of a saved footprint again.
+
 **Another process's block.** A block reached through storage is checked at its activation, and only
 where the process of its outer context is another (`Interpreter::admit_foreign`, §6.8.11): refused
 with `OwnershipError` when it lies in the storage of an allocation lease the process has returned or
 its environment holds a mutable cell, with `CannotReturn` when its code contains a `^`; otherwise it
-runs with the evaluating process's authority.
+runs with the evaluating process's authority. What is made of a block — a safe callable, a future or
+task, a fork, a callback — goes through `capture::resolve_plan`, which asks for the returned lease in the
+same way (`Interpreter::in_returned_storage`).
 
 **Regions.** A region is a logical ownership domain, never a root set (ADR-002 amendment):
 
@@ -117,7 +135,7 @@ slow path asks the access mode before it admits owner-only storage (`AccessMode:
 ordinary execution goes on without a look, and a transaction's attempt extends its view past the
 position or retries ([part 6](transactions.md#what-needs-conflict-detection)). A hit asks nothing,
 because no cache keeps a tag from before the event.
-The return of an exclusive grant over a `SharedStorage` releases its cells with a version above the
+The return of an exclusive grant over cells of a `SharedStorage` releases them with a version above the
 clock, which is what everybody else meets. The cells of an exclusive holder are `Granted` and carry
 no version. So the return of what that holder lent on records its position in the holder's grant
 (`Grant::returned`; ADR-018's amendment on sub-leases of a storage), and the access mode is asked
@@ -149,7 +167,16 @@ execution takes neither.
 - A subdivision with a live range grant is decided per access. That decision reads the grant
   table's range index — the range parts of the live grants per target identity hash, ordered by
   first slot, apart from a region's subtree grants — and finds the grants over the slots it
-  touches in O(log n) (ADR-022 J row 4; WS-A12.2; measured by `family_costs`' `parks`).
+  touches in O(log n) (ADR-022 J row 4; WS-A12.2; measured by `family_costs`' `parks`). The
+  grants over cells of a `SharedStorage` lie in the same index, by the storage's hash.
+
+**A shared storage is lent whole or in parts** (§4.14.1; ADR-018 B.5 and its amendment on the loans of a
+part). Whether an access has to ask the grant tables stands in the storage itself, and
+`AuthorityTables::mark_cells` and `unmark_cells` keep it so in the locked step that installs or removes a
+grant: a loan of the whole marks the `STATE` word, a loan of a part its cells' orecs and one bit of `STATE`.
+An access to a cell that carries no mark takes no lock ([part 6](transactions.md#shared-locations)). The
+verdict is the cell's (`SharedCell`): only the grants that cover it count, so the holder of one part
+is a stranger to the others.
 
 ## What primitives may read and write
 

@@ -1586,7 +1586,8 @@ primitives `sharedAwaitAt`, `sharedAwaitAtPut`):
   frame (A.4) below the `Resend` frame of ADR-011 B.2 and parks on `WaitReason::Access` — a
   managed wait and a cancellation point — after arriving at `#awaitParked`; the check of the
   grants and the enqueueing happen under the lock a return takes to wake, so no wake is lost;
-- (whom a return wakes, and who waits behind whom: as amended below, the waiting accesses' turn)
+- (whom a return wakes, and who waits behind whom: as amended below, the waiting accesses' turn and a
+  turn for each slot)
   the return of a grant over the storage wakes the queue's head only, allocation-free (the entry
   was secured when it queued). The head re-executes its send and revalidates capability, bounds,
   the value's admissibility and the live grants (§4.16.6's list); still suspended, it stays head
@@ -5478,7 +5479,8 @@ live grants admit the order is kept: one of them parks only behind an earlier on
 tickets and their order stay, one queue for each storage. The text orders the accesses to
 one slot and leaves those to different slots unordered. The queue still orders them all: two accesses
 to different slots that no grant suspends any more proceed one after the other. Neither waits for a
-grant of the other's, so this delays the second and holds up nobody.
+grant of the other's, so this delays the second and holds up nobody. (*Amended 2026-12-26:* a turn for
+each slot, at the end.)
 
 **What a ticket waits for.** One of two kinds of grant, recorded at each look (`AccessTicket::local`):
 
@@ -6306,3 +6308,81 @@ Tests: `one_hold_costs_a_transaction_one_attempt_however_long_it_lasts` and
 `testASmallTransactionLosesFewAttemptsToALargeCommit` in the corpus's `LargeCommitTest`, and
 `testACancelledProcessThatWaitsForALargeCommitEnds` there for the cancellation. The release gate's runs over
 many seeds leave that class out for its many allocations.
+
+## Amendment (a turn for each slot, 2026-12-26)
+
+I.2 kept one order for all waiting accesses to a storage, and the amendment on the waiting accesses'
+turn left it so. §4.14.2, "Waiting order", keeps the order "for each slot, not for the storage", and
+"accesses to different slots are not ordered against each other". The difference shows where an access
+has its turn and does not proceed yet: a script holds it at `#awaitBeforeAccess`, or its write waits
+until the pause of a transaction ends that conflicts keep discarding (§16.8.2). It then kept the
+accesses to every other slot waiting, although nothing suspended them.
+
+**The rule.** Each slot has a turn of its own. It is the first access's to that slot whose wait has
+ended (`AuthorityTables::next_access_to_wake`), and an access that the grants admit waits behind an
+earlier admitted one to the same slot only (`waits_its_turn`). What "its wait has ended" means is
+unchanged, and so is everything else of that amendment, read for one slot.
+
+**The queue.** One for each object that accesses wait for, a storage today. A ticket names its slot
+(`AccessTicket::slot`), and the tickets are kept by slot and, for one slot, in the order in which they
+came: the order of a slot is the run of its tickets. A queue, a transaction-local grant's lease queue
+and a pending count are found by what they serve in a hash map, no longer by a search over all of them.
+A storage's key is its oop. A collection that moves it rewrites the key, and the map is entered again in
+place at the end of that visit; its order shows nowhere. An access's `AccessWait` frame is what it was:
+the ticket's number is unique in its queue.
+
+**A return** finds, under the lock that removes the grant, one access for each slot that has a waiter
+whose wait it ended, and wakes each once after the lock (`AuthorityTables::turns`,
+`Scheduler::wake_each`). It may not allocate, so `Turns` has room for 32 in itself. The slots beyond
+them it asks for under a new lock, 32 at a time (`further_turns`), by the queue and the next slot. No
+wake is lost in between. Whoever waited for such a slot at the return is still queued, or has left and
+passed the turn on; whoever began to wait after it has judged itself without the grant; and a queue that
+was freed meanwhile is not found again, since its entry's generation has moved on. An access that was
+woken by somebody else in between is woken once more, which is harmless.
+
+**An access that leaves, or was woken and waits on,** gives the turn to the next one of its own slot
+and does nothing for another: no wait for another slot ends by it, and whoever has the turn there has
+been woken since it last looked, or one before it to that slot has.
+
+**A transaction at its retry point** names its slot too (`RetryWait::Grants { storage, slot, op }`),
+and so does its registration (`RetryWaiter`), one list with the operation in place of two. It is in no
+slot's order. A return over the storage wakes them all, whatever their slots, and each judges itself
+again.
+
+**The pending count** (ADR-020 I.5) stays one for each storage. A ticket's registration names its slot
+(`PendingRegistration::slot`). As long as a storage is lent as a whole, a transaction-local grant covers
+the slot of every waiter, and the count holds back what it held back before.
+
+**A denied allocation.** The room for a ticket, for its queue, and for its registration in the pending
+count is secured before anything is entered (§27.6.2). When it is denied the access signals
+`ResourceExhausted`: nothing is queued or registered, the slot is unchanged, and no other access is
+affected. Until now such a denial ended the runtime. One registration is made without room secured for
+it, as before: that of an access which is queued already and begins to wait for a transaction-local
+grant (`AccessQueues::set_local`). Whoever secures it as well must let the refused access leave its
+queue (`Decision::NoRoom` in mt-facilities' `shared.rs` does not, since nobody who meets it today is
+queued), or the turn of its slot stays with it.
+
+**What it does not do.** A grant covers a whole storage still, so the verdict on an access does not
+depend on its slot. The row F-34.3-434 needs a part that is lent while another has come back. It waits
+for the lending of a part, and passes through this order then.
+
+**Cost.** Counted in accesses that are judged, each of which goes through the shared-storage grants of
+the session: a return judges each waiting access at most once, for each slot those up to the first whose
+wait has ended. For one slot that is what it was. For several it is more where the one order found an
+access early, and never more than all of them, which it was before when no wait had ended. An access
+that leaves or waits on judges the ones to its slot up to the next that may go on, no longer those to
+the others. Finding a queue does not look at the others any more. Finding a ticket in its queue by its
+number reads the ones before it, and removing it moves at most half of them all, as before; so does
+entering one now, where for one slot nothing is moved. An access to a storage that is not lent pays
+nothing. Not measured.
+
+*Layout.* `RetryWait::Grants` gains the slot; `NativeKind` stays 48 bytes.
+
+Tests: in `mt-authority`, `grants::waiting_order`: a return over 100 slots, a queue that is freed
+between two batches, every allocation of a queueing access denied in turn, the judgements counted, and
+random runs against a model, with accesses that are cancelled, wait on or are slow to proceed at any
+point. In `mt-facilities`,
+`a_write_that_a_mark_holds_back_keeps_the_turn_of_its_own_slot_and_of_no_other` and
+`an_access_whose_wait_cannot_be_recorded_is_resource_exhausted_and_leaves_nothing`. In the corpus's
+`AwaitAccessTest`, `testAnAccessToAnotherSlotDoesNotWaitForOneWhoseTurnHasCome`, which ends in a
+deadlock without the change, and `testOneReturnEndsTheWaitsForManySlots`.

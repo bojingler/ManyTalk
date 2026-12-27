@@ -408,16 +408,27 @@ impl SharedTables {
                 self.write().retire_defaults(pids);
             }
         }
-        let candidates = self
-            .read()
-            .retirement_candidates(pids, actor_gone.is_some());
+        let (candidates, managers) = {
+            let tables = self.read();
+            let actors = actor_gone.is_some();
+            (
+                tables.retirement_candidates(pids, actors),
+                tables.storage_managers(pids, actors),
+            )
+        };
+        let ended = |domain: Domain| match domain {
+            Domain::Process(_) | Domain::Discarded => true,
+            Domain::Actor(actor) => actor_gone.is_some_and(|gone| gone(actor)),
+            _ => false,
+        };
+        // The footprints of the shared storages that the owners managed (§4.14.4), which are in no
+        // region that could retire.
+        for manager in managers.into_iter().filter(|&manager| ended(manager)) {
+            self.write().retire_storage_footprints(manager);
+        }
         let confirmed: Vec<RegionId> = candidates
             .into_iter()
-            .filter(|&(_, domain)| match domain {
-                Domain::Process(_) | Domain::Discarded => true,
-                Domain::Actor(actor) => actor_gone.is_some_and(|gone| gone(actor)),
-                _ => false,
-            })
+            .filter(|&(_, domain)| ended(domain))
             .map(|(region, _)| region)
             .collect();
         if confirmed.is_empty() {
@@ -576,8 +587,18 @@ impl SharedTables {
     }
 
     /// [`AuthorityTables::shared_storage_footprint`].
-    pub fn shared_storage_footprint(&self, storage_hash: u32) -> FootprintId {
-        self.write().shared_storage_footprint(storage_hash)
+    pub fn shared_storage_footprint(&self, storage_hash: u32, manager: Domain) -> FootprintId {
+        self.write().shared_storage_footprint(storage_hash, manager)
+    }
+
+    /// [`AuthorityTables::retire_footprints`].
+    pub fn retire_footprints(&self, next: u32) {
+        self.write().retire_footprints(next);
+    }
+
+    /// [`AuthorityTables::next_footprint_id`].
+    pub fn next_footprint_id(&self) -> u32 {
+        self.read().next_footprint_id()
     }
 
     /// [`AuthorityTables::footprint`] (a copy).
@@ -1006,6 +1027,21 @@ mod tests {
         assert_eq!(t.retire_owners(&[], Some(&judge)), 1);
         assert!(t.region(g).is_none() && t.region(l).is_some());
         assert_eq!(t.retire_owners(&[7, 9], Some(&judge)), 0, "nothing left");
+        // The footprints of shared storages, by their managers in the same way (§4.14.4).
+        let of = |manager| t.shared_storage_footprint(0x50, manager);
+        let managed = [
+            Domain::Process(7),
+            Domain::Process(8),
+            Domain::Actor(gone),
+            Domain::Actor(live),
+        ]
+        .map(of);
+        let there = || managed.map(|id| t.footprint(id).is_some());
+        t.retire_owners(&[7], None);
+        assert_eq!(there(), [false, true, true, true]);
+        t.retire_owners(&[], Some(&judge));
+        assert_eq!(there(), [false, true, false, true]);
+        assert!(managed.iter().all(|&id| t.footprint_is_valid(id)));
         assert_eq!(t.region_count(), 3, "shared, q, l");
         // WS-A7, slice A7.4: a forgotten owner's sealed region retires with it, and every
         // managed discard with any batch; an escrowed unit stays.

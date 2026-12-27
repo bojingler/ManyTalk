@@ -52,8 +52,8 @@ OwnedRegion >> allocateDuring: aBlock [
 
 { #category : #registering }
 OwnedRegion >> registerSubregionContaining: members [
-	"Move the listed direct members of my current leaf subdivision into a fresh child
-	subregion; answer its FootprintDescriptor (§4.13.2)."
+	"Move the listed objects, allocated in me by their owner or by structured children whose leases
+	have returned, into a fresh child subregion; answer its FootprintDescriptor (§4.13.2)."
 	^ control registerSubregionContaining: members
 ]
 

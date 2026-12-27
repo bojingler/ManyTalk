@@ -679,8 +679,9 @@ impl Interpreter {
             .ok_or(VmError::MissingClass(well_known_classes::NAMES[position]))
     }
 
-    /// The value of the global `name` (`Smalltalk at: #name`), if bound. The runtime reads by
-    /// name the classes and system globals it needs — bindings the boot phase seals (ADR-014),
+    /// The value of the global `name` (`Smalltalk at: #name`), if bound. The runtime asks here once
+    /// a session for the classes it needs by name ([`global_class`](Self::global_class)), and for the
+    /// system globals each time — bindings the boot phase seals (ADR-014),
     /// immutable and untracked (ADR-019 C.9), whose rebinding is code modification that B.10's
     /// epoch compare covers inside an attempt. An unsealed binding (the boot phase's, a hand-built
     /// image's) is a shared location under its own orec, read with `Plain`'s versioned protocol,
@@ -706,12 +707,6 @@ impl Interpreter {
             .ok()?
             .ok()?;
         rt_slot(heap, bindings, i).ok()
-    }
-
-    /// The class index of the global class `name`, if bound to a class object.
-    pub fn global_class(&self, heap: &Heap, name: &str) -> Option<ClassIndex> {
-        let class = self.global(heap, name)?;
-        self.class_index_of_class(heap, class).ok()
     }
 
     /// The tag fresh application allocations of `process` receive right now (ADR-018 A.7): a

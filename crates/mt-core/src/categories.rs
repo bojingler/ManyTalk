@@ -373,13 +373,17 @@ pub enum FaultOperation {
     /// `(BeforeCompoundAcceptance, Reporting, OfferPost)` (§19.12.8; ADR-041 I.2). The offer lapses
     /// then, and the failure says that one was omitted.
     OfferPost,
+    /// The registration of ranges of a shared storage's slots, one or a batch, before anything is
+    /// established: `(BeforeCompoundAcceptance, Admission, RangeRegister)` (§4.13.3, §4.14.1; ADR-018's
+    /// amendment on the ranges of a shared storage).
+    RangeRegister,
     /// Every operation (filter), or no specific operation (call site).
     Any,
 }
 
 impl FaultOperation {
     /// Every operation, `Any` last.
-    pub const ALL: [FaultOperation; 30] = [
+    pub const ALL: [FaultOperation; 31] = [
         FaultOperation::ChildCreate,
         FaultOperation::EndpointCreate,
         FaultOperation::EscrowPublish,
@@ -409,6 +413,7 @@ impl FaultOperation {
         FaultOperation::TransferPerform,
         FaultOperation::RestartDeclare,
         FaultOperation::OfferPost,
+        FaultOperation::RangeRegister,
         FaultOperation::Any,
     ];
 
@@ -445,6 +450,7 @@ impl FaultOperation {
             FaultOperation::TransferPerform => "transferPerform",
             FaultOperation::RestartDeclare => "restartDeclare",
             FaultOperation::OfferPost => "offerPost",
+            FaultOperation::RangeRegister => "rangeRegister",
             FaultOperation::Any => "any",
         }
     }
@@ -573,9 +579,9 @@ mod tests {
         assert!(!FaultOperation::EscrowPublish.matches(FaultOperation::ChildCreate));
         // ADR-018 A.3: the nine operations of structured execution, by their corpus symbols,
         // ADR-019 A.3's three of transactions, ADR-020 A.4's nested entry (slice M6.0) and
-        // ADR-040 F's two of a transfer out of a transaction, and ADR-041's of a declaration (D) and of
-        // an offer's posting (I.2).
-        assert_eq!(FaultOperation::ALL.len(), 30);
+        // ADR-040 F's two of a transfer out of a transaction, ADR-041's of a declaration (D) and of
+        // an offer's posting (I.2), and the registration of a shared storage's ranges (§4.14.1).
+        assert_eq!(FaultOperation::ALL.len(), 31);
         for (symbol, operation) in [
             ("#attemptEntry", FaultOperation::AttemptEntry),
             ("#failureReconstruct", FaultOperation::FailureReconstruct),
@@ -585,6 +591,7 @@ mod tests {
             ("#transferPerform", FaultOperation::TransferPerform),
             ("#restartDeclare", FaultOperation::RestartDeclare),
             ("#offerPost", FaultOperation::OfferPost),
+            ("#rangeRegister", FaultOperation::RangeRegister),
         ] {
             assert_eq!(symbol.parse::<FaultOperation>(), Ok(operation));
         }

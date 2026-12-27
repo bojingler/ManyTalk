@@ -44,11 +44,13 @@ RegionControl >> registeredFootprints [
 { #category : #registering }
 RegionControl >> registerSubregionContaining: members [
 	"Atomically reassign the distinct members (an Array) to a fresh child subregion and answer
-	its FootprintDescriptor. Fails with OwnershipError (not the owner), InvalidFootprint (a
-	member outside the leaf subdivision, or repeated), BorrowConflict (incompatible live
-	grant), RegionSealed, TransactionEffectError (§4.13.2). members is read once, as at: reads
-	it: AccessSuspended while it is lent exclusively, OwnershipError where it is another
-	process's."
+	its FootprintDescriptor. What my children have allocated in the region, by default or under an
+	explicit allocation lease, is a member like my own allocations, and one Array may name objects of
+	several children. Fails with OwnershipError (not the owner), InvalidFootprint (a member of
+	another subregion or region, or repeated), BorrowConflict (incompatible live grant, or a child
+	that allocated a member still holds its lease: register after the join or the lease's return),
+	RegionSealed, TransactionEffectError (§4.13.2). members is read once, as at: reads it:
+	AccessSuspended while it is lent exclusively, OwnershipError where it is another process's."
 	<primitive: #regionRegisterSubregion>
 	^ InvalidFootprint signal: 'cannot register the subregion: it takes an Array of distinct members of the region that are in no subregion yet'
 ]
@@ -58,8 +60,9 @@ RegionControl >> registerRangeOf: indexedObject from: first length: count [
 	"Atomically register a range of logical slots within indexedObject, recording the layout
 	version it depends on; a zero-length range is permitted and overlaps nothing, not even a
 	range around it (§4.13.4 'Empty footprints'). Fails with OwnershipError,
-	InvalidFootprint (out of bounds, split access unit, not a member), BorrowConflict (a live grant
-	covers the object, or a child that has allocated it still runs, §4.21.5), RegionSealed,
+	InvalidFootprint (out of bounds, split access unit, not a member), BorrowConflict (a live
+	borrow covers one of the slots — one beside them is no obstacle —, or a child that has
+	allocated the object still runs, §4.21.5), RegionSealed,
 	TransactionEffectError (§4.13.3)."
 	<primitive: #regionRegisterRange>
 	^ InvalidFootprint signal: 'cannot register the range ', first printString, '/', count printString

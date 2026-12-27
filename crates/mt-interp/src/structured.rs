@@ -106,8 +106,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use mt_authority::boundary::{Violation, validate_result, validate_structured};
-use mt_authority::shared as cells;
-use mt_authority::{Coverage, Principal, RegionId, UnitId};
+use mt_authority::{Principal, RegionId, UnitId};
 use mt_core::layout::{
     cancellation_description, child_authority, failure_description, scoped_result,
     structured_failure, task_scope, well_known_classes as w,
@@ -118,7 +117,7 @@ use mt_core::{
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_ledger::{
     CancelSource, ChildInit, EndpointInit, EndpointState, FailureEntry, Holder, Issuer, LEAF,
-    LeaseInit, LeaseKind, MinimalFailure, NO_POSITION, Plan, PlanLease, PositionState, Reason,
+    LeaseInit, MinimalFailure, NO_POSITION, Plan, PlanLease, PositionState, Reason,
     Recipient as EndpointRecipient, RecordedOutcome, ResultMode, ScopeInit, ScopeKind, ScopeState,
     Settled, Topology, flags,
 };
@@ -908,7 +907,7 @@ fn fork_blocks(
                     heap,
                     process,
                     call,
-                    w::INVALID_CAPTURE,
+                    error.signals(),
                     &text,
                 );
             }
@@ -1656,22 +1655,7 @@ impl Interpreter {
     /// that runs no application method, `isResumable` included: also what decides a
     /// `TransactionFailure`'s `origin` at an abort boundary (ADR-019 L.6; §19.11.5).
     pub fn is_error(&self, heap: &Heap, exception: Oop) -> bool {
-        let Some(error) = self.global_class(heap, "Error") else {
-            return false;
-        };
-        let Ok(mut class) = self.class_of(heap, exception) else {
-            return false;
-        };
-        while !class.is_null() && class != self.nil {
-            if self.class_index_of_class(heap, class).ok() == Some(error) {
-                return true;
-            }
-            match rt_slot(heap, class, mt_core::layout::class_object::SUPERCLASS) {
-                Ok(superclass) => class = superclass,
-                Err(_) => return false,
-            }
-        }
-        false
+        self.is_kind_of_global(heap, exception, "Error")
     }
 
     /// Steps a scope's exit frame (E.6): while the body ran, its return begins the exit; during
@@ -3192,7 +3176,7 @@ fn judge_operation(
     .map_err(Err)?
     .map_err(|error| {
         let text = capture::plan_failure_text(heap, CaptureSite::Callback, error);
-        interp.signal_well_known_from_primitive(heap, process, call, w::INVALID_CAPTURE, &text)
+        interp.signal_well_known_from_primitive(heap, process, call, error.signals(), &text)
     })?;
     let closure = call.arg(process, 0);
     requests.refresh(interp, roots);
@@ -3977,7 +3961,7 @@ impl Interpreter {
                 .world
                 .with_sequential(scope, |lending| {
                     (
-                        matches!(lending.request.coverage, Coverage::SharedCells { .. }),
+                        lending.request.coverage.storage().is_some(),
                         lending
                             .request
                             .region
@@ -4003,15 +3987,8 @@ impl Interpreter {
                 } else {
                     self.grant_sequential(lending, holder, pid)
                 };
-                if let (Ok(lease), Some(stop), Coverage::SharedCells { storage }) =
-                    (&granted, &stop, &lending.request.coverage)
-                {
-                    if kind == LeaseKind::Exclusive {
-                        let saved = cells::grant_exclusive(stop, *storage, lease.slot);
-                        self.authority.write().set_saved_version(*lease, saved);
-                    } else {
-                        cells::grant_read_only(stop, *storage);
-                    }
+                if let (Ok(lease), Some(stop)) = (&granted, &stop) {
+                    self.authority.write().mark_cells(stop, *lease);
                 }
                 granted.map(|lease| (lease, kind))
             });

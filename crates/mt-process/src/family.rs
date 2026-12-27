@@ -765,6 +765,7 @@ mod tests {
         let root = Arc::new(TxRoot::new(AttemptId(5)));
         *root.wait.lock().unwrap() = Some(RetryWait::Grants {
             storage: int(90),
+            slot: 4,
             op: mt_authority::Access::Write,
         });
         let family = Arc::new(TxFamily::new(
