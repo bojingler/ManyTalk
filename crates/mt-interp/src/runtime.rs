@@ -1054,6 +1054,16 @@ impl Interpreter {
         interned_equal(heap, name).unwrap_or(name)
     }
 
+    /// Whether `a` and `b` are the same name (§1.1): one object, or two completed Symbols of the same
+    /// characters, for names of which neither need be interned.
+    pub(crate) fn same_name(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
+        let symbol = |oop| {
+            self.is_instance_of_well_known(heap, oop, well_known_classes::SYMBOL)
+                && heap.is_completed(oop)
+        };
+        a == b || (symbol(a) && symbol(b) && heap.bytes(a) == heap.bytes(b))
+    }
+
     /// A completed Symbol spelled `name`, whose hash is `hash`, not interned: outside every
     /// attempt, as [`new_byte_value_for`](Self::new_byte_value_for) allocates it, and completed
     /// with the hash the caller's probe took (ADR-038 A: one hash a new Symbol).

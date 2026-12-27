@@ -4393,8 +4393,9 @@ pub fn prim_child_authority_at(
     if call.arity == 1 {
         let wanted = call.arg(process, 0);
         let names = rt_slot(heap, authority, child_authority::NAMES)?;
-        let found = (0..array_len(heap, child_authority::NAMES))
-            .find(|&i| rt_slot(heap, names, i).ok() == Some(wanted));
+        let found = (0..array_len(heap, child_authority::NAMES)).find(|&i| {
+            rt_slot(heap, names, i).is_ok_and(|name| interp.same_name(heap, name, wanted))
+        });
         return match found {
             Some(i) => {
                 let allocations = rt_slot(heap, authority, child_authority::ALLOCATIONS)?;

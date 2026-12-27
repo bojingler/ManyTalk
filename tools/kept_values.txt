@@ -87,6 +87,7 @@ crates/mt-interp/src/runtime.rs | known_classes | BYTE_ARRAY LARGE_INTEGER STRIN
 crates/mt-interp/src/runtime.rs | name_to_compare | SYMBOL | compared | the way itself for a name that is looked for
 crates/mt-interp/src/runtime.rs | new_string | STRING | made | a fresh String
 crates/mt-interp/src/runtime.rs | new_symbol | SYMBOL | made | a fresh Symbol, which `intern` puts into the table
+crates/mt-interp/src/runtime.rs | same_name | SYMBOL | compared | two names with one another, once completed
 crates/mt-interp/src/transactions.rs | diagnostic_name_copy | STRING | read | the bytes are copied into a String of the row
 crates/mt-interp/src/transactions.rs | prim_attempts_snapshot | STRING | made | the copy of a name for a diagnostic row
 crates/mt-interp/src/transactions.rs | prim_transaction_keep | BYTE_ARRAY | completed | the function asks, and keeps a copy of the bytes outside the heap

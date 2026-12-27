@@ -1554,16 +1554,16 @@ fn a_method_installed_under_a_made_selector_is_found_by_the_literals_symbol() {
         .collect();
     assert_eq!(entries.len(), size + 1);
     assert!(entries.contains(&at(&s, interned)) && !entries.contains(&at(&s, made)));
-    // The method is Object's `yourself`: a send of the literal's Symbol, and reflection by either.
+    // The method is Object's `yourself`: performed and found by reflection under either.
     let receiver = at(&s, class);
     let instance = s.eval(receiver, "basicNew", &[]);
     let instance = pin(&mut s, instance);
-    let (receiver, selector) = (at(&s, instance), at(&s, interned));
-    let answer = s.eval(receiver, "perform:", &[selector]);
-    assert_eq!(answer, at(&s, instance));
     for selector in [interned, made] {
-        let (receiver, selector) = (at(&s, class), at(&s, selector));
-        let found = s.eval(receiver, "primMethodAt:", &[selector]);
+        let (receiver, name) = (at(&s, instance), at(&s, selector));
+        let answer = s.eval(receiver, "perform:", &[name]);
+        assert_eq!(answer, at(&s, instance));
+        let (receiver, name) = (at(&s, class), at(&s, selector));
+        let found = s.eval(receiver, "primMethodAt:", &[name]);
         assert_eq!(found, at(&s, method));
     }
     // Replaced and removed under either too: one entry throughout.

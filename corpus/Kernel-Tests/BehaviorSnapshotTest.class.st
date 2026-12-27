@@ -299,3 +299,27 @@ BehaviorSnapshotTest >> testASelectorIsTheInternedSymbol [
 	class removeSelector: (made value: 'm1') complete.
 	self deny: (class includesSelector: #m1)
 ]
+
+{ #category : #tests }
+BehaviorSnapshotTest >> testAMadeSelectorIsPerformed [
+	"§1.1: a completed Symbol that the program has built is == to the literal, so perform: finds the method, with
+	arguments, by super's way, for a protected selector and inside a transaction too. What nobody understands
+	names the selector as before."
+	| made message |
+	made := [ :text | | bytes |
+		bytes := Symbol basicNew: text size.
+		text asByteArray doWithIndex: [ :byte :index | bytes basicAt: index put: byte ].
+		bytes complete ].
+	self assert: -7 equals: (7 perform: (made value: 'negated')).
+	self assert: 9 equals: (7 perform: (made value: '+') with: 2).
+	self assert: 9 equals: (7 perform: (made value: '+') withArguments: #(2)).
+	self assert: (7 perform: (made value: '==') with: 7).
+	self deny: ('a' perform: (made value: '~=') with: 'a').
+	self assert: #abc hash equals: (#abc perform: (made value: 'hash')).
+	self assert: -7 equals: (Transaction atomic: [ 7 perform: (made value: 'negated') ]).
+	message := [ 7 perform: (made value: 'nobodyHasThis:') with: 1 ]
+		on: MessageNotUnderstood
+		do: [ :e | e return: e message ].
+	self assert: message selector == #nobodyHasThis:.
+	self assert: #(1) asArray equals: message arguments
+]

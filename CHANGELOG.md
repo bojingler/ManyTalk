@@ -546,6 +546,9 @@ with one of these names is refused when its image is built: give it another name
 - **A method is installed under the Symbol that sends use** (§1.1, §28.3; ADR-039). `addSelector:withMethod:` with a
   completed Symbol that the program has built itself installed a method that no send found. Installing, looking up
   and removing go by the characters now.
+- **`perform:` and `ChildAuthority >> allocationNamed:` go by the characters of a Symbol** (§1.1). With a completed
+  Symbol that the program has built, one signalled `MessageNotUnderstood` and the other `KeyNotFound`, although it
+  is `==` to the literal.
 
 ### Known limits
 

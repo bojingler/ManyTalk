@@ -2016,6 +2016,13 @@ impl Interpreter {
         if M::SPECULATIVE {
             return self.level0_drop(heap, process, mt_process::DropCause::Exception);
         }
+        // §1.1: `perform:` may bring a completed Symbol that the program has built, which is `==` to the
+        // interned one by which every method is found. Asked here alone, where nothing was found, so that
+        // no other send pays for it.
+        let interned = self.name_to_compare(heap, selector);
+        if interned != selector {
+            return self.send_at::<M>(heap, process, interned, arity, None, None);
+        }
         // ADR-029 A.2 (`level0-bound`): a signal.
         #[cfg(feature = "level0-bound")]
         crate::level0_bound::guard_event();

@@ -278,3 +278,27 @@ PrimitiveBarrierTest >> testRangeSpecificationsRefuseForeignArrays [
 				under: (AllocationRequest into: region named: #growth)) value ].
 		self assert: #(#OwnershipError #OwnershipError #InvalidFootprint #InvalidFootprint) asArray equals: seen ]
 ]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testAnAllocationIsFoundByTheCharactersOfItsName [
+	"§1.1, §4.21.2: ChildAuthority >> allocationNamed: finds the lease under a completed Symbol that the program has
+	built, in the request, in the question, or in both; no literal of this name exists."
+	| region found |
+	region := OwnedRegion create.
+	found := #(#(true true) #(true false) #(false true)) collect: [ :which |
+		TaskScope run: [ :scope |
+			(scope
+				fork: [ :authority | (authority allocationNamed: (PrimitiveBarrierTest nameMade: (which at: 2))) class name ]
+				under: (AllocationRequest into: region named: (PrimitiveBarrierTest nameMade: (which at: 1)))) value ] ].
+	self assert: { #AllocationLease. #AllocationLease. #AllocationLease } equals: found asArray
+]
+
+{ #category : #fixtures }
+PrimitiveBarrierTest class >> nameMade: aBoolean [
+	"A name of an allocation, built byte by byte, or the image's Symbol."
+	| made |
+	aBoolean ifFalse: [ ^ ('grow' , 'thOfItsOwn') asSymbol ].
+	made := Symbol basicNew: 14.
+	'growthOfItsOwn' asByteArray doWithIndex: [ :byte :index | made basicAt: index put: byte ].
+	^ made complete
+]
