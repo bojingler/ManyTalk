@@ -223,7 +223,7 @@ sorted place, boundClasses the walk of Smalltalk keys, allClasses and linkedClas
 hierarchy's walks — inside a transaction too — and again after a class's declaration, binding,
 new version and removal, a global rebound to another class and a refused rename.
 For TESSERA, slice tessera-hood-standin (ADR-T01 D.1-D.4, the decision T10) adds
-RemoteStandInTest with the fixtures RemoteStandInFixture and RemoteStandInUnroutedFixture: a
+RemoteStandInTest with the fixtures RemoteStandInFixture, RemoteStandInUnroutedFixture and RemoteAgreeingFixture: a
 stand-in's own protocol, its forwards to remoteForward:arguments:to:, its identity by OID and
 timeline, its crossings, the maker's refusals and basicNew's ordinary resident; slices
 tessera-hood-deepcopy and tessera-hood-copy (D174 (3); ADR-T01 D.11, the decisions T53 to T57)

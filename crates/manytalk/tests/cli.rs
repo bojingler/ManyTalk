@@ -545,7 +545,7 @@ fn a_send_to_a_stand_in_survives_a_collection_at_every_allocation() {
             .expect("the manytalk binary runs");
         let out = stdout(&run);
         assert!(run.status.success(), "{executor:?}: {out}{}", stderr(&run));
-        assert!(out.contains("21 tests: 21 passed"), "{executor:?}: {out}");
+        assert!(out.contains("22 tests: 22 passed"), "{executor:?}: {out}");
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

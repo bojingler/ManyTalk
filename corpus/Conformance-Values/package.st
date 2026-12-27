@@ -9,7 +9,7 @@ with its value class ConformanceAmount and its actor ConformanceLiteralActor. Va
 covers values whose components are shared, too (F-34.3-358, F-34.3-359, F-34.3-367), and value
 classes that inherit representation fields (§1.7.1): ConformanceQuantity, ConformanceBareQuantity,
 ConformanceCount and ConformanceNotedCount;
-ConformanceCoreValuesTest covers the core values under max: and min:, at the boundaries and copied
-(F-34.3-368 to F-34.3-370, F-34.3-379, F-34.3-605), with the exception ConformanceCoreFailure. A test
+ConformanceCoreValuesTest covers the core values under max: and min:, with an exponent, at the boundaries and
+copied (F-34.3-368 to F-34.3-370, F-34.3-379, F-34.3-605, F-34.3-888), with the exception ConformanceCoreFailure. A test
 method that shows a whole row carries its <conforms: 'ID'> pragma (docs/conformance.md)."
 Package { #name : #'Conformance-Values', #requires : [ #SUnit, #System, #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transactions', #'Kernel-Actors', #'Kernel-Ownership', #'Kernel-Transfer', #'Kernel-Structured' ] }

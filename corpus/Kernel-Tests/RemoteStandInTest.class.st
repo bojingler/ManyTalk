@@ -193,6 +193,24 @@ RemoteStandInTest >> testAResidentsEqualityIsItsIdentity [
 ]
 
 { #category : #tests }
+RemoteStandInTest >> testAResidentsOwnEqualityIsNotAskedAboutAValue [
+	"§1, §1.7.4: it counts as an identity object. Its class's = decides against another object, and against a value
+	nobody's does: false on either side."
+	| one |
+	one := RemoteAgreeingFixture basicNew.
+	self assert: one = RemoteAgreeingFixture basicNew.
+	self assert: one = IdentityObject new.
+	self deny: IdentityObject new = one.
+	self deny: one == RemoteAgreeingFixture basicNew.
+	#(3 'text' nil #(1)) do: [ :value |
+		self deny: one = value.
+		self deny: value = one.
+		self deny: (one perform: #= with: value).
+		self assert: one ~= value.
+		self assert: value ~= one ]
+]
+
+{ #category : #tests }
 RemoteStandInTest >> testIdentityIsTheOidAndTheTimeline [
 	| a b other elsewhere set |
 	a := self standIn.

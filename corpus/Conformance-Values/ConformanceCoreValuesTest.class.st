@@ -1,5 +1,5 @@
-"The core values (§1.1, §1.8.4, §1.11, §28.2; rows F-34.3-368 to F-34.3-370, F-34.3-379 and F-34.3-605):
-numbers under max: and min:, the kinds of §1.11's table as values that are == to whatever has the same
+"The core values (§1.1, §1.8.4, §1.11, §28.2; rows F-34.3-368 to F-34.3-370, F-34.3-379, F-34.3-605 and
+F-34.3-888): numbers under max: and min:, integer literals with an exponent, the kinds of §1.11's table as values that are == to whatever has the same
 representation, however and wherever each was made, and at every boundary; and a copy of a value.
 ArrayLiteralTest and IdentityEqualityTest have the rows between, F-34.3-371 to F-34.3-378."
 Class {
@@ -98,6 +98,21 @@ ConformanceCoreValuesTest >> testValuesMadeAtRunTimeAreTheLiterals [
 			self assert: pair key == pair value.
 			self assert: pair key hash = pair value hash.
 			self assert: pair key identityHash = pair value identityHash ]
+]
+
+{ #category : #tests }
+ConformanceCoreValuesTest >> testIntegerLiteralsWithAnExponent [
+	<conforms: 'F-34.3-888'>
+	"§1.11: a negative exponent leaves an integer where the digits end in as many zeros, and otherwise the nearest
+	Float, whose exponent has no bound. ManyTalk's bound for an integer is 10000, whatever the radix."
+	self assert: 1e3 == 1000.
+	self assert: 100e-2 == 1.
+	self assert: 25e-1 == 2.5.
+	self assert: 1e-10001 == 0.0.
+	self assert: 0e-5 == 0.0.
+	self assert: 1e1000 equals: (10 raisedTo: 1000).
+	#('1e10001' '2r1e10001' '0e10001') do: [ :text |
+		self should: [ Compiler evaluate: text ] raise: CompilationError ]
 ]
 
 { #category : #tests }

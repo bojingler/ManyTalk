@@ -133,6 +133,8 @@ Object
 
 `Object` is abstract. Its only direct subclasses are `ValueObject`, `IdentityObject` and `RemoteObject`. Every application-visible object belongs to exactly one of the three. An instance of a subclass of `RemoteObject` has identity, as an identity object has (§1.1, §2), whose object ID is its home's (TESSERA §1.1.1) rather than the image's; outside its home it is represented by a stand-in.
 
+For the rules of §§1.1 and 1.7.4, an instance of a subclass of `RemoteObject` counts as an identity object, and its class as an identity class.
+
 Ordinary subclass creation and reflective modification must preserve this division.
 
 The core classes are assigned to their branches in §1.11.
@@ -470,7 +472,7 @@ A protected operation runs no application method. Ordinary code modification can
 
 > `a ~~ b` is the negation of `a == b`, and `a ~= b` is the negation of `a = b`, for every receiver and every argument.
 
-- No class defines either selector, in the value branch or in the identity branch. An identity class changes what `~=` answers only by defining `=`.
+- No class defines either selector, in any branch. An identity class changes what `~=` answers only by defining `=`.
 - `a ~= b` decides `a = b` as an ordinary send of `=` to `a` does, with the branch check below for an identity receiver, and answers the opposite truth value. It activates the `=` method of an identity class when that send would, and once.
 - The runtime makes the negation. It sends no `not`, and no definition of that selector affects it.
 - Where the `=` method of an identity class answers neither `true` nor `false`, `a ~= b` fails in its sender with an error and answers nothing. The class of the error is a corpus choice, as in §4.11.4.
@@ -787,7 +789,7 @@ The branch of a class is fixed when the class is established, and no instance ch
 | Immutable byte sequences | The byte-sequence domain | A sequence of bytes |
 | Numbers | The baseline numeric domain (§1.8.4) | As defined there |
 
-A literal for a number, a character, a symbol, a string, or a byte sequence denotes a value of this table, and so do `nil`, `true`, and `false`. An array literal denotes a value as well, of a domain of its own (“Array literals”, below). An integer literal may carry an exponent, a power of its radix. The exponent’s magnitude is at most an implementation-defined bound of at least 1000; a literal with a greater one is refused.
+A literal for a number, a character, a symbol, a string, or a byte sequence denotes a value of this table, and so do `nil`, `true`, and `false`. An array literal denotes a value as well, of a domain of its own (“Array literals”, below). An integer literal may carry an exponent, a power of its radix. Where the exponent is negative, the literal denotes an integer only if its digits end in at least as many zeros as the exponent’s magnitude, and otherwise the floating-point value nearest to its exact value. Where the literal denotes an integer, the exponent’s magnitude is at most an implementation-defined bound of at least 1000; a literal with a greater one is rejected when it is compiled.
 
 The runtime establishes the value descriptors of these classes (§1.2). They are not declared through §1.7, and an application can neither redeclare them nor add fields to them or members to their domains (§1.8.1, §1.10).
 
@@ -856,7 +858,7 @@ The corpus assigns its remaining classes. An immutable collection other than an 
 
 A class is an identity object whichever branch its instances belong to: `3 class` and `nil class` are identity objects. The branch of an object is a property of its class and is the same for every instance.
 
-The two branches share no class below `Object`. An exception class is therefore never a value class, the built-in exception classes included.
+The branches share no class below `Object`. An exception class is therefore never a value class, the built-in exception classes included.
 
 ---
 
@@ -9990,7 +9992,7 @@ A reconstructed transaction outcome cannot resume the aborted signal point.
 
 Attempted resumption signals `TransactionBoundaryError`. The signal of a reconstructed exception is recorded as non-resumable, whatever its class answers (§5.5.5).
 
-The same holds for the aborted scope’s restarts. They ended with the scope, and an attempt to invoke one, or to answer its lapsed offer, signals `TransactionBoundaryError` (§18.5).
+The same holds for the restarts that the aborted scope offered. They ended with the scope, and an attempt to invoke one, or to answer its lapsed offer, signals `TransactionBoundaryError` (§18.5).
 
 Causal snapshots are descriptions, not executable contexts.
 
@@ -14878,6 +14880,7 @@ Conformance testing must cover combinations, including:
 - **B** scaled decimals in the total numeric order against integers, fractions, floating-point values, the infinities, and NaN, exactly one of `a < b`, `a = b`, and `b < a` holding across kinds;
 - **B** `nil`, `true`, `false`, a character, a symbol, an immutable string, and an immutable byte sequence each behaving as a value: `identityHash = hash`, and a reflective write rejected before effect;
 - **B** a string assembled at run time being `=` and `==` to a literal with the same characters, a symbol created at run time `==` to the literal symbol, and two byte sequences with the same bytes `==`, each pair with equal hashes;
+- **B** integer literals with an exponent: `1e3 == 1000`, `100e-2 == 1`, `25e-1 == 2.5`, and `1e-10001 == 0.0` true, `1e1000` accepted, and a literal that denotes an integer and whose exponent exceeds the stated bound rejected when it is compiled;
 - **B** two array literals with the same elements being `=` and `==` with equal hashes, wherever each is written and however often each is evaluated; `#(1) = #(1.0)` true and `#(1) == #(1.0)` false; `#(x y)` being `==` to `#(#x #y)`; and a store into an array literal rejected without effect;
 - **B** an array literal and a mutable array with the same elements being neither `=` nor `==`, in either direction, and the result collection of `parallelCollect:` not being `=` to an array literal of its elements while each element is `=` to the corresponding one;
 - **B** an array literal passing a process boundary and an actor boundary as data admissible for repeated sharing and arriving `==` to the literal, and an instance enumeration yielding no array literal;
