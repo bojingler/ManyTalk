@@ -19,8 +19,8 @@ to F-34.3-729) and what outer meets on its way out, §18.5 (F-34.3-400 to F-34.3
 ConformanceResumableSignal, which offers #resume, and ConformancePassingWarning, whose default action
 passes it; ConformanceResignalTest a Warning or Notification that
 a handler signals again with signal, which stays in the transaction (§18.1, F-34.3-829), with the fixtures
-ConformanceAnsweringWarning, ConformanceSelectingBlock and ConformanceGuardedSignal, whose signal has a
-handler of its own; ConformanceFailureExitTest what a cleanup block cannot do while a failure ends its
+ConformanceAnsweringWarning, ConformanceSelectingBlock, and ConformanceGuardedSignal and
+ConformanceInsistingSignal, whose signal has a handler of its own; ConformanceFailureExitTest what a cleanup block cannot do while a failure ends its
 process or the body of its task scope (§5.4, §10.8); ConformanceTransactionEffectTest the
 rejection of observations of terminal
 producers (F-34.3-111). ConformanceTransactionCase is the shared harness, ConformanceTransactionalPair
