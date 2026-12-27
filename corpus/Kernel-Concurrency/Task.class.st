@@ -75,7 +75,8 @@ Task class >> execute: aBlock answering: anAnswerPlan [
 { #category : #'instance creation' }
 Task class >> executeSupervised: aBlock [
 	"As execute:, supervised by the current process (§19.12.8): when nobody handles an exception in the
-	child and restarts are on offer, the child waits, and my observations here signal RestartOffered."
+	child and restarts are on offer, the child waits, and my observations here signal RestartOffered.
+	Whoever creates it must wait on it (BlockClosure >> futureSupervised)."
 	<boundaryBlock: 1 kind: #independent>
 	^ self execute: aBlock under: CapturePlan supervised
 ]

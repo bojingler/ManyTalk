@@ -74,6 +74,21 @@ ConformanceLiveOfferExhaustionTest >> testAnOfferThatCannotBePostedLapses [
 ]
 
 { #category : #tests }
+ConformanceLiveOfferExhaustionTest >> testADivisionByZeroWhoseOfferCannotBePostedFails [
+	"The #resume of a ZeroDivide is an offer like any other: the child fails and does not wait."
+	| before |
+	before := self records.
+	self failThePostingDuring: [
+		| outcome |
+		outcome := [ 1 / 0 ] futureSupervised awaitOutcomeOrOffer.
+		self assert: outcome isFailed.
+		self assert: #ZeroDivide equals: outcome failureDescription className.
+		self assert: outcome failureDescription lapsedOffer isNil.
+		self assert: outcome failureDescription isOfferOmitted ].
+	self assert: before equals: self records
+]
+
+{ #category : #tests }
 ConformanceLiveOfferExhaustionTest >> testTheNextOfferOfTheSameChildIsPosted [
 	"The failure whose offer was omitted unwinds the child. A second signal on the way,
 	in a cleanup block, makes an offer of its own, and it is posted."

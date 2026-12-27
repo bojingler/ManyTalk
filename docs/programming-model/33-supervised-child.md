@@ -46,5 +46,15 @@ The same works for a child of its own: `futureSupervised` and `Task executeSuper
 `value`, `join` or `awaitOutcome`. `awaitOutcomeOrOffer` answers the offer as an object, without a
 condition. For the callbacks of a parallel operation it is `parallelCollectSupervised:`.
 
+Whoever creates a supervised child must wait on it, since it may wait for them. A division by zero offers
+`#resume` without any restart around it, so this never ends:
+
+```smalltalk
+child := [ 1 / 0 ] futureSupervised.
+[ child isPending ] whileTrue: [ Processor yield ]
+```
+
+`child awaitOutcome` in the place of the loop asks the creator, and without an answer the child fails.
+
 A child that hands its result over (`futureTransferTo:under: CapturePlan supervised`) is asked for at the
 `claim` of its receiver. The answer brings data, and the child builds the unit from it.

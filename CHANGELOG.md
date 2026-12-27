@@ -7,6 +7,33 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- **A division by zero can be resumed from outside its process, and a supervised child waits at it** (§19.12.2,
+  §19.12.3; ADR-041 C; D244). The escape schema of `ZeroDivide` declares the kind of its resumption value, `#scalar`: a
+  number, a character, `nil`, `true` or `false`. An answer plan gives the division its value, and no restart is needed
+  around it: `[ 1 / 0 + 1 ] futureAnswering: (AnswerPlan on: ZeroDivide choose: #resume with: { 41 })` answers 42, where it
+  failed. A supervised child in which nobody handles the error now waits for the process that created it, and
+  `offered answer: #resume with: 41` lets it go on. It failed by itself before, so this program ended and
+  doesn't any more:
+
+  ```smalltalk
+  child := [ 1 / 0 ] futureSupervised.
+  [ child isPending ] whileTrue: [ Processor yield ]
+  ```
+
+  Whoever creates a supervised child must wait on it, since it may wait for them. Write `child value`,
+  `child awaitOutcome` or `child awaitOutcomeOrOffer`, or handle the `ZeroDivide` inside the child. Without an answer
+  `value` and `awaitOutcome` let it fail as before. If only another process waits for the child, the program ends with a
+  deadlock report that names the child. Nor may the creator wait for something that a cleanup block of the child
+  does: the block runs only once the child has been answered or has failed. `#resume` comes first
+  among the restarts of such an offer, and the failure of a division by zero has a `lapsedOffer` even if the program
+  offers no restart. A subclass of `ZeroDivide` offers `#resume` only if it declares a kind itself.
+- **An answer plan that chooses `#resume` for every exception applies to a division by zero too** (§19.12.6; D244). With
+  the plan `(AnswerPlan onEveryExceptionChoose: #resume with: { 41 }) , (AnswerPlan on: ZeroDivide choose: #useValue
+  with: { 7 })` the first entry never fitted a `ZeroDivide`, and the second gave 7. Now the first applies, and
+  `1 / 0 + 1` is 42. Put the entry for `ZeroDivide` first to keep the 7.
+
 ### Fixed
 
 - **A `Fraction` divided by zero can be resumed with any value** (§5.5.5). `[ (1/2) / 0 ] on: ZeroDivide do: [ :e | e

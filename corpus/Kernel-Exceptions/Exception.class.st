@@ -22,7 +22,9 @@ invokeRestart:, invokeRestart:with: and invokeRestart:withArguments: choose one:
 to the withRestart:do: expression, whose value the restart's block then answers. A resumable
 exception has a restart of its own, #resume, which is what resume: does. All of them serve the
 process that signals the exception, while the signal lasts; elsewhere they signal CannotReturn
-(§5.5.6).
+(§5.5.6). An answer plan and a supervising process find #resume on offer where my signal can be
+resumed and the escape schema of my very class names the kind of the value, #resumption : #scalar
+for instance (§19.12.3; ExceptionEscapeSchema). Of the kernel's classes ZeroDivide alone names one.
 
 A handler that has entered a transaction and sends one of these to its exception inside the block
 leaves the transaction, and what the block did is discarded; so does a handler in a transaction that

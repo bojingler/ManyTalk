@@ -498,26 +498,26 @@ ConformanceAnswerPlanTest >> testAPlanFindsARestartThatTheDescriptionLeavesOut [
 	offered one of its name further out, and of two on offer the inner one runs. Where no entry applies the
 	description lists the 32 innermost, as without a plan."
 	| choosing |
-	choosing := [ :aName | AnswerPlan on: ZeroDivide choose: aName with: #() ].
+	choosing := [ :aName | AnswerPlan on: InvalidArgument choose: aName with: #() ].
 	#(#r1 #r40) do: [ :name |
 		self
 			assert: name
-			equals: (self resultOf: ([ ConformanceAnswerPlanTest beneath: 40 evaluate: [ ZeroDivide signal ] ]
+			equals: (self resultOf: ([ ConformanceAnswerPlanTest beneath: 40 evaluate: [ InvalidArgument signal ] ]
 				futureAnswering: (choosing value: name))) ].
 	self
 		assert: #unanswered
 		equals: (self resultOf: ([
-			[ [ ConformanceAnswerPlanTest beneath: 40 evaluate: [ ZeroDivide signal ] ]
+			[ [ ConformanceAnswerPlanTest beneath: 40 evaluate: [ InvalidArgument signal ] ]
 				withRestart: #use do: [ #local ] ]
 					withRestart: #use offering: #() do: [ #offered ] ] futureAnswering: (choosing value: #use))).
 	self
 		assert: #inner
 		equals: (self resultOf: ([
-			[ [ ConformanceAnswerPlanTest beneath: 40 evaluate: [ ZeroDivide signal ] ]
+			[ [ ConformanceAnswerPlanTest beneath: 40 evaluate: [ InvalidArgument signal ] ]
 				withRestart: #use offering: #() do: [ #inner ] ]
 					withRestart: #use offering: #() do: [ #outer ] ] futureAnswering: (choosing value: #use))).
-	{ [ ConformanceAnswerPlanTest beneath: 40 evaluate: [ ZeroDivide signal ] ] future.
-		[ ConformanceAnswerPlanTest beneath: 40 evaluate: [ ZeroDivide signal ] ]
+	{ [ ConformanceAnswerPlanTest beneath: 40 evaluate: [ InvalidArgument signal ] ] future.
+		[ ConformanceAnswerPlanTest beneath: 40 evaluate: [ InvalidArgument signal ] ]
 			futureAnswering: (choosing value: #other) } do: [ :future | | offer |
 				offer := future awaitOutcome failureDescription lapsedOffer.
 				self assert: offer isTruncated.
@@ -648,25 +648,25 @@ ConformanceAnswerPlanTest >> testOneNameForAnOfferedAndALocalRestart [
 	ended the outer one is offered (692), an offered one inside is listed once, whatever lies outside,
 	and is the one that runs (693, 694)."
 	| plan var failure |
-	plan := AnswerPlan on: ZeroDivide choose: #use with: #().
-	failure := ([ [ [ ZeroDivide signal ] withRestart: #use do: [ Checkpoint reach: #blockRan ] ]
+	plan := AnswerPlan on: InvalidArgument choose: #use with: #().
+	failure := ([ [ [ InvalidArgument signal ] withRestart: #use do: [ Checkpoint reach: #blockRan ] ]
 			withRestart: #use offering: #() do: [ Checkpoint reach: #blockRan ] ]
 				futureAnswering: plan) awaitOutcome failureDescription.
 	self assert: failure lapsedOffer isNil.
-	failure := ([ [ [ [ ZeroDivide signal ] withRestart: #use do: [ Checkpoint reach: #blockRan ] ]
+	failure := ([ [ [ [ InvalidArgument signal ] withRestart: #use do: [ Checkpoint reach: #blockRan ] ]
 			withRestart: #use offering: #() do: [ Checkpoint reach: #blockRan ] ]
 				withRestart: #other offering: #() do: [ Checkpoint reach: #blockRan ] ]
 					futureAnswering: plan) awaitOutcome failureDescription.
 	self assert: #(#other) asArray equals: (failure lapsedOffer restarts collect: [ :each | each name ]).
 	self assert: 0 equals: (RuntimeDiagnostics checkpointTrace count: [ :each | each == #blockRan ]).
 	self assert: #outer equals: ([ [ [ #ended ] withRestart: #use do: [ #inner ].
-			ZeroDivide signal ]
+			InvalidArgument signal ]
 				withRestart: #use offering: #() do: [ #outer ] ] futureAnswering: plan) value.
-	self assert: #inner equals: ([ [ [ ZeroDivide signal ] withRestart: #use offering: #() do: [ #inner ] ]
+	self assert: #inner equals: ([ [ [ InvalidArgument signal ] withRestart: #use offering: #() do: [ #inner ] ]
 			withRestart: #use do: [ #outer ] ] futureAnswering: plan) value.
-	self assert: #inner equals: ([ [ [ ZeroDivide signal ] withRestart: #use offering: #() do: [ #inner ] ]
+	self assert: #inner equals: ([ [ [ InvalidArgument signal ] withRestart: #use offering: #() do: [ #inner ] ]
 			withRestart: #use offering: #() do: [ #outer ] ] futureAnswering: plan) value.
-	failure := [ [ [ ZeroDivide signal ] withRestart: #use offering: #() do: [ #inner ] ]
+	failure := [ [ [ InvalidArgument signal ] withRestart: #use offering: #() do: [ #inner ] ]
 			withRestart: #use do: [ #outer ] ] future awaitOutcome failureDescription.
 	self assert: 1 equals: failure lapsedOffer restarts size
 ]
@@ -682,11 +682,11 @@ ConformanceAnswerPlanTest >> testAPlanInACancellationsCleanup [
 		task := Task
 			execute: [ [ [ ready at: 1 put: 1. ConformanceStructuredCase spinUntilCancelled ]
 				ensure: [
-					[ [ ZeroDivide signal ] withRestart: #inside offering: #() do: [ #answered ] ]
+					[ [ InvalidArgument signal ] withRestart: #inside offering: #() do: [ #answered ] ]
 						ensure: [ ConformanceStructuredCase logEntry: #left in: log ].
 					ConformanceStructuredCase logEntry: #answered in: log ] ]
 						withRestart: #outside offering: #() do: [ ConformanceStructuredCase logEntry: #outside in: log ] ]
-			answering: (AnswerPlan on: ZeroDivide choose: (row at: 1) with: #()).
+			answering: (AnswerPlan on: InvalidArgument choose: (row at: 1) with: #()).
 		self waitUntil: [ (ready at: 1) = 1 ].
 		task cancel.
 		self settle: task observation.

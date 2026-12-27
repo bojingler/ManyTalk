@@ -174,10 +174,10 @@ ConformanceRestartOfferTest >> testWhenResumeIsOffered [
 
 { #category : #'tests - what is offered' }
 ConformanceRestartOfferTest >> testTheKernelsResumableExceptionsOfferTheirResume [
-	"§19.12.2, §5.5.5: these four answer themselves that their signal can be resumed, so a subclass whose
-	schema names a kind offers #resume. Nothing resumes its reconstruction (§18.3): signalled again, that
-	one offers what the code around it has established, and no #resume."
-	{ ConformanceOfferedWarning. ConformanceOfferedNotification. ConformanceOfferedZeroDivide.
+	"§19.12.2, §5.5.5: these four answer themselves that their signal can be resumed, so with a schema that
+	names a kind they offer #resume: ZeroDivide itself, of the other three a subclass. Nothing resumes a
+	reconstruction (§18.3): signalled again, it offers what the code around it has established, and no #resume."
+	{ ConformanceOfferedWarning. ConformanceOfferedNotification. ZeroDivide.
 		ConformanceOfferedNotUnderstood } do: [ :type |
 		#(#transaction #child) do: [ :way | | failing failure |
 			failing := [ :exception | [ exception signal ] on: type do: [ :e | e pass ] ].

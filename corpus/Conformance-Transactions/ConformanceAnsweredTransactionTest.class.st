@@ -161,7 +161,7 @@ ConformanceAnsweredTransactionTest >> testAPlanWithoutAnApplicableEntryChangesNo
 		pair := self pair.
 		body := [
 			[ pair left: #tentative.
-				[ [ ZeroDivide new signal: 'the reason' ] ensure: [ self class note: #cleanup ] ]
+				[ [ InvalidArgument new signal: 'the reason' ] ensure: [ self class note: #cleanup ] ]
 					withRestart: #skip offering: #() do: [ self class note: #blockRan ] ]
 						withRestart: #local do: [ self class note: #blockRan ] ].
 		failure := self failureOf: [ self enter: body by: plan in: way ] in: way.
@@ -172,11 +172,11 @@ ConformanceAnsweredTransactionTest >> testAPlanWithoutAnApplicableEntryChangesNo
 			pair left } ].
 	#(#transaction #child) do: [ :way | | plain |
 		plain := crossing value: nil value: way.
-		self assert: { ZeroDivide. 'the reason'. { #skip }. #unanswered. #entry } equals: plain.
+		self assert: { InvalidArgument. 'the reason'. { #skip }. #unanswered. #entry } equals: plain.
 		{ self planSkipping: KeyNotFound.
-			AnswerPlan on: ZeroDivide choose: #other with: #().
-			AnswerPlan on: ZeroDivide choose: #local with: #().
-			AnswerPlan on: ZeroDivide choose: #skip with: { 1 } } do: [ :plan |
+			AnswerPlan on: InvalidArgument choose: #other with: #().
+			AnswerPlan on: InvalidArgument choose: #local with: #().
+			AnswerPlan on: InvalidArgument choose: #skip with: { 1 } } do: [ :plan |
 				self assert: plain equals: (crossing value: plan value: way) ] ].
 	self assert: 10 equals: (self arrivalsAt: #cleanup).
 	self assert: 0 equals: (self arrivalsAt: #blockRan)
@@ -295,7 +295,7 @@ ConformanceAnsweredTransactionTest >> testAFlattenedBlockWithoutAnApplicableEntr
 					atomic: [
 						pair left: #tentative.
 						[ signalled signal ] withRestart: #skip offering: #() do: [ #skipped ] ]
-					answering: (self planSkipping: ZeroDivide) ]
+					answering: (self planSkipping: InvalidArgument) ]
 				on: ConformanceResumableSignal
 				do: [ :e |
 					seen add: e == signalled; add: e lapsedOffer isNil; add: e isResumable.
@@ -304,10 +304,10 @@ ConformanceAnsweredTransactionTest >> testAFlattenedBlockWithoutAnApplicableEntr
 	self assert: #tentative equals: pair left.
 	failure := [ Transaction atomic: [
 			[ Transaction
-				atomic: [ [ ZeroDivide signal ] withRestart: #inner offering: #() do: [ #inner ] ]
-				answering: (self planSkipping: ZeroDivide) ]
+				atomic: [ [ InvalidArgument signal ] withRestart: #inner offering: #() do: [ #inner ] ]
+				answering: (self planSkipping: InvalidArgument) ]
 					withRestart: #outer offering: #() do: [ #outer ] ] ]
-		on: ZeroDivide
+		on: InvalidArgument
 		do: [ :e | e return: e ].
 	self
 		assert: #(#inner #outer) asArray

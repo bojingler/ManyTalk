@@ -391,6 +391,21 @@ fn futures_run_under_the_reference_executor_and_deadlocks_are_reported() {
         "{}",
         stderr(&output)
     );
+    // §19.12.8: a supervised child waits at a division by zero for its creator, who waits for somebody
+    // else here. The report names the child.
+    let output = eval(
+        &image,
+        "| child | child := [ 1 / 0 ] futureSupervised. [ child awaitOutcome isFailed ] future value",
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains(
+            "deadlock: process 1 waiting on a future; process 2 waiting on a offer; \
+             process 3 waiting on a future (seed 1)"
+        ),
+        "{}",
+        stderr(&output)
+    );
     let seeded = manytalk(&[
         "run",
         "--seed",

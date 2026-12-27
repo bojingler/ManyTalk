@@ -46,7 +46,9 @@ BlockClosure >> futureAnswering: anAnswerPlan [
 BlockClosure >> futureSupervised [
 	"As future, supervised by the current process (§19.12.8): when nobody handles an exception in the
 	child and restarts are on offer, the child waits, and an observation here signals RestartOffered,
-	whose handler chooses."
+	whose handler chooses. Whoever creates a supervised child must wait on it, with value, join,
+	awaitOutcome or awaitOutcomeOrOffer, since it may wait for them: at every division by zero, for
+	one. isPending asks nobody, and no other process's wait does."
 	<boundaryBlock: 0 kind: #independent>
 	^ self futureUnder: CapturePlan supervised
 ]

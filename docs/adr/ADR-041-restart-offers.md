@@ -119,6 +119,18 @@ answered `isResumable` as the signal began, and the frame of the signal has the 
 | Cannot | There is none; an application's `#resume` is a restart like others |
 | Is that of a reconstruction | There is none |
 
+**Of the kernel's classes `ZeroDivide` alone declares a kind, `#scalar`** (D244; *in 0.11.0 and before, none
+did*). The kind takes a number of every representation, a character, `nil`, `true` and `false`; text and references
+do not fit, and no kind for numbers alone is added, so that §19.12.2 stands as it is. `MessageNotUnderstood`
+can be resumed too and declares none: it is nearly always a mistake in the program. A `Warning` or a
+`Notification` goes on by its default action, before an offer point. What follows for `ZeroDivide`:
+
+- Its offers list `#resume` first, and there is one wherever nobody handles a division by zero, also
+  where the program has established no restart.
+- A supervised child waits at the division, where it failed before. So its creator has to wait on it: a
+  loop over `isPending` asks nobody, and neither does the wait of another process.
+- An entry of a plan that chooses `#resume` for every exception applies to it.
+
 The class comment of `Exception` says how a class gets `#resume` offered: a resumption kind in its
 schema, and an `isResumable` that answers true. An answer to `#resume` is `resume: value` (ADR-040 B).
 
