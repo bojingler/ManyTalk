@@ -1509,8 +1509,9 @@ impl AuthorityTables {
             || self.default_lease_count(region) > 0
     }
 
-    /// Whether a live grant's footprint is `footprint` or a union containing it (§4.13.5:
-    /// unregistration of a registration a live lease depends on is `BorrowConflict`).
+    /// Whether a live grant's footprint is `footprint` or a union containing it, however deep in unions
+    /// of unions (§4.13.5: unregistration of a registration a live lease depends on is
+    /// `BorrowConflict`).
     pub fn footprint_is_lent(&self, footprint: FootprintId) -> bool {
         let Some(record) = self.footprint(footprint) else {
             return false;
@@ -1518,17 +1519,14 @@ impl AuthorityTables {
         self.lenders_of(footprint, record.region).next().is_some()
     }
 
-    /// The live grants of `region` whose footprint is `footprint` or a union containing it: the
-    /// region's list, the grants over shared storages, whose footprints name the shared region, and
-    /// while the region has grants of ranges only a walk over every grant for them (ADR-022 J row 4;
-    /// an unregistration and a release are structural operations, not the access path).
+    /// The live grants of `region` whose footprint is `footprint` or a union containing it at any depth
+    /// ([`registrations`](Self::registrations)): the region's list, the grants over shared storages, whose
+    /// footprints name the shared region, and while the region has grants of ranges only a walk over
+    /// every grant for them (ADR-022 J row 4; an unregistration and a release are structural
+    /// operations, not the access path).
     fn lenders_of(&self, footprint: FootprintId, region: RegionId) -> impl Iterator<Item = &Grant> {
         let names = move |g: &&Grant| {
-            g.footprint == footprint
-                || self.footprint(g.footprint).is_some_and(|f| match &f.kind {
-                    FootprintKind::Union(parts) => parts.contains(&footprint),
-                    _ => false,
-                })
+            g.footprint == footprint || self.registrations(&g.footprint).contains(&footprint)
         };
         let listed = (self.grants.subtrees_of(region).iter())
             .chain(self.grants.of_shared())
@@ -1692,23 +1690,20 @@ impl AuthorityTables {
         }
     }
 
-    /// [`for_each_empty`](Self::for_each_empty) from the footprint `id` down.
+    /// [`for_each_empty`](Self::for_each_empty) of the footprint `id`.
     fn empty_registrations(&self, id: FootprintId, f: &mut dyn FnMut(FootprintId)) {
-        match self.footprint(id).map(|record| &record.kind) {
-            // A whole storage does not say here whether it is empty; one that is not, named twice,
-            // overlaps itself.
-            Some(
-                FootprintKind::Range { len: 0, .. }
-                | FootprintKind::StorageRange { len: 0, .. }
-                | FootprintKind::SharedStorage { .. },
-            ) => f(id),
-            Some(FootprintKind::Subregion(sub)) if self.is_memberless(*sub) => f(id),
-            Some(FootprintKind::Union(parts)) => {
-                for &part in parts {
-                    self.empty_registrations(part, f);
-                }
+        for &id in self.registrations(&id) {
+            match self.footprint(id).map(|record| &record.kind) {
+                // A whole storage does not say here whether it is empty; one that is not, named
+                // twice, overlaps itself.
+                Some(
+                    FootprintKind::Range { len: 0, .. }
+                    | FootprintKind::StorageRange { len: 0, .. }
+                    | FootprintKind::SharedStorage { .. },
+                ) => f(id),
+                Some(FootprintKind::Subregion(sub)) if self.is_memberless(*sub) => f(id),
+                _ => {}
             }
-            _ => {}
         }
     }
 
@@ -3668,6 +3663,59 @@ mod tests {
     }
 
     #[test]
+    fn a_loan_of_unions_within_unions_is_accepted_without_an_allocation() {
+        // B.3 step 4, §27.6: `install` holds the acceptance to it, in a debug build.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let mut union = w.a.1;
+        for depth in 1..=20 {
+            union = w.t.create_union(w.region, &[union]).unwrap();
+            let loan = request(&w, LeaseKind::Exclusive, (w.a.0, union), 7);
+            let lease = w.install(&owner, vec![loan], 0).unwrap()[0];
+            assert!(w.t.remove_grant(lease).is_some(), "{depth} deep");
+        }
+        let with_b = w.t.create_union(w.region, &[w.b.1, union]).unwrap();
+        w.t.unregister(1, w.a.1).unwrap();
+        let valid = [union, with_b, w.b.1].map(|id| w.t.footprint_is_valid(id));
+        assert_eq!(valid, [false, false, true]);
+    }
+
+    #[test]
+    fn a_union_asks_each_registration_once_however_often_it_is_named() {
+        // §4.13.4 "Empty footprints": a union may name an empty registration, or a union of these, as
+        // often as a program likes, twice at each of forty levels here. What is counted is what every
+        // walk over the union goes through, and what a plan asks of the empty ones.
+        let mut w = world();
+        let (array, hash) = (Oop::small_integer(321).unwrap(), 0x5A);
+        let empty = w.t.register_range(1, w.region, hash, 8, 5, 0).unwrap();
+        let mut union = w.t.create_union(w.region, &[empty, empty]).unwrap();
+        for _ in 0..39 {
+            union = w.t.create_union(w.region, &[union, union]).unwrap();
+        }
+        let both = w.t.create_union(w.region, &[union, w.b.1, empty]).unwrap();
+        assert_eq!(w.t.registrations(&union), [empty]);
+        assert_eq!(w.t.registrations(&both), [w.b.1, empty]);
+        assert_eq!(w.t.registrations(&empty), [empty]);
+        let loan = GrantRequest {
+            footprint: both,
+            ..range_request(
+                &w,
+                LeaseKind::Exclusive,
+                empty,
+                (array, hash, 5, 0),
+                w.a.0,
+                7,
+            )
+        };
+        let mut asked = Vec::new();
+        w.t.for_each_empty(&loan, &mut |id| asked.push(id));
+        assert_eq!(asked, [empty]);
+        assert!(w.t.footprint_is_valid(both));
+        w.t.unregister(1, empty).unwrap();
+        assert!(!w.t.footprint_is_valid(union) && !w.t.footprint_is_valid(both));
+    }
+
+    #[test]
     fn an_empty_registration_overlaps_nothing_and_is_a_duplicate_of_itself() {
         // §4.13.4 "Empty footprints", §4.16.3: a zero-length range and a subregion without a
         // member are lent beside the whole region, and two of them at one position beside each
@@ -3684,7 +3732,7 @@ mod tests {
         let (first, second) = (range(5, 0), range(5, 0));
         let filler: Vec<FootprintId> = (0..20).map(|j| range(20 + 2 * j, 1)).collect();
         let (hollow, hollow_footprint) = w.t.register_subregion(1, w.root).unwrap();
-        w.t.note_memberless(hollow);
+        w.t.note_members(hollow, 0);
         let union = w.t.create_union(w.region, &[w.b.1, first]).unwrap();
         let empty = |w: &World, kind, footprint, holder| {
             range_request(w, kind, footprint, (array, hash, 5, 0), w.a.0, holder)
@@ -3931,8 +3979,8 @@ mod tests {
             let at = moved(&mut w.t, cells, |t| drop(t.remove_grant(lease(1))));
             assert_eq!(at, [event, NONE], "{kind:?} {class:?}");
         }
-        // A shared region, and the registration of a subregion there: its members were in the
-        // parent.
+        // A shared region, and the registration of a subregion there: the members leave the
+        // parent, which without one keeps its state.
         let region = w.t.try_create_shared_region(Principal::process(1)).unwrap();
         let root = SubdivisionId(w.t.root_tag(region).0);
         let a = w.t.register_subregion(1, root).unwrap();
@@ -3941,7 +3989,11 @@ mod tests {
         let at = moved(&mut w.t, [outer, part(a)], |t| {
             within = Some(t.register_subregion(1, a.0).unwrap());
         });
-        assert_eq!(at, [NONE, BOTH], "a registration");
+        assert_eq!(at, [NONE; 2], "a registration without a member");
+        let at = moved(&mut w.t, [outer, part(a)], |t| {
+            t.members_leave(a.0.tag(), 1)
+        });
+        assert_eq!(at, [NONE, BOTH], "a member registered anew");
         let subjects = [outer, part(a), part(within.unwrap())];
         for (kind, class, event) in [
             (Exclusive, GrantClass::Ordinary, BOTH),
@@ -6292,6 +6344,69 @@ mod tests {
             w.t.storage_lent_by(w.a1.0.tag(), target, 3, Some(&owner)),
             Lent::No
         );
+    }
+
+    /// ADR-018's amendment on the members of an ended registration: the loan of an empty range hinders
+    /// neither the end of the subregion nor the next registration of its object (§4.13.4), and names the
+    /// subdivision until it is returned. So that one stays, though its last member has left: the loan's
+    /// return looks for it, and no census may give its tag away meanwhile.
+    #[test]
+    fn an_ended_subregion_stays_while_the_loan_of_an_empty_range_names_it() {
+        let mut w = world();
+        let owner = w.owner.clone();
+        let (array, hash) = (Oop::small_integer(321).unwrap(), 0x5A);
+        let (sub, id) = w.t.register_subregion(1, w.root).unwrap();
+        w.t.note_members(sub, 1);
+        let empty = w.t.register_range(1, w.region, hash, 8, 5, 0).unwrap();
+        let loan = range_request(&w, LeaseKind::Exclusive, empty, (array, hash, 5, 0), sub, 7);
+        let lease = w.install(&owner, vec![loan], 0).unwrap()[0];
+        w.t.unregister(1, id).unwrap();
+        w.t.members_leave(sub.tag(), 1);
+        assert_eq!(w.t.subdivision(sub.tag()).unwrap().range_grants, 1);
+        w.t.reissue_absent(&|_| u64::MAX);
+        w.t.remove_grant(lease).unwrap();
+        assert_eq!(w.t.subdivision(sub.tag()).unwrap().range_grants, 0);
+    }
+
+    /// §4.13.5: a registration is lent by a grant of a union that contains it in a union of unions, and is
+    /// not unregistered before the grant has gone. A union that nobody lends, over the same
+    /// registration, lends nothing.
+    #[test]
+    fn a_registration_is_lent_through_unions_of_unions() {
+        for depth in 1..=8 {
+            for transactional in [false, true] {
+                let mut w = world();
+                let owner = w.owner.clone();
+                let mut union = w.t.create_union(w.region, &[w.a.1]).unwrap();
+                for _ in 1..depth {
+                    union = w.t.create_union(w.region, &[union]).unwrap();
+                }
+                w.t.create_union(w.region, &[union, w.b.1]).unwrap();
+                let (at, what) = ((w.a.0, union), format!("{depth} deep, {transactional}"));
+                let lent = if transactional {
+                    local(&w, LeaseKind::Exclusive, at, 7, 30)
+                } else {
+                    request(&w, LeaseKind::Exclusive, at, 7)
+                };
+                let lease = w.install(&owner, vec![lent], 0).unwrap()[0];
+                let expected = if transactional {
+                    Lent::Local(lease)
+                } else {
+                    Lent::Ordinary
+                };
+                let by = |id| w.t.footprint_lent_by(id, Some(&owner));
+                assert_eq!((by(w.a.1), by(w.b.1)), (expected, Lent::No), "{what}");
+                assert_eq!(
+                    w.t.unregister(1, w.a.1),
+                    Err(ErrorCategory::BorrowConflict),
+                    "{what}"
+                );
+                assert!(w.t.footprint_is_valid(union), "{what}");
+                w.t.remove_grant(lease).unwrap();
+                assert_eq!(w.t.unregister(1, w.a.1), Ok(()), "{what}");
+                assert!(!w.t.footprint_is_valid(union), "{what}");
+            }
+        }
     }
 
     #[test]

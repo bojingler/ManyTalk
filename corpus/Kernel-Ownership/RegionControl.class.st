@@ -46,13 +46,14 @@ RegionControl >> registerSubregionContaining: members [
 	"Atomically reassign the distinct members (an Array) to a fresh child subregion and answer
 	its FootprintDescriptor. What my children have allocated in the region, by default or under an
 	explicit allocation lease, is a member like my own allocations, and one Array may name objects of
-	several children. Fails with OwnershipError (not the owner), InvalidFootprint (a member of
-	another subregion or region, or repeated), BorrowConflict (incompatible live grant, or a child
+	several children. So are the members of a subregion that has been unregistered. Fails with
+	OwnershipError (not the owner), InvalidFootprint (a member of
+	a subregion that is registered or of another region, or repeated), BorrowConflict (incompatible live grant, or a child
 	that allocated a member still holds its lease: register after the join or the lease's return),
 	RegionSealed, TransactionEffectError (§4.13.2). members is read once, as at: reads it:
 	AccessSuspended while it is lent exclusively, OwnershipError where it is another process's."
 	<primitive: #regionRegisterSubregion>
-	^ InvalidFootprint signal: 'cannot register the subregion: it takes an Array of distinct members of the region that are in no subregion yet'
+	^ InvalidFootprint signal: 'cannot register the subregion: it takes an Array of distinct members of the region that are in no registered subregion'
 ]
 
 { #category : #registering }
@@ -80,8 +81,14 @@ RegionControl >> registerDisjointRanges: specifications [
 
 { #category : #registering }
 RegionControl >> unregister: aFootprintDescriptor [
-	"Invalidate a registration without changing ownership or contents (§4.13.5). Fails with
-	BorrowConflict when a live lease depends on it, TransactionEffectError in a transaction."
+	"Invalidate a registration without changing ownership or contents (§4.13.5). The members of a
+	subregion can be registered anew, together or apart, and a range registered within one of them stays
+	registered. aFootprintDescriptor itself stays invalid for good. Fails with
+	BorrowConflict when a live lease depends on it, TransactionEffectError in a transaction.
+	A program that divides its data anew for each phase:
+
+		parts do: [ :each | control unregister: each ].
+		parts := pairs collect: [ :each | control registerSubregionContaining: each ]"
 	<primitive: #regionUnregister>
 	^ InvalidFootprint signal: 'cannot unregister ', aFootprintDescriptor printString
 ]

@@ -34,15 +34,19 @@ Runtime-protected structures reference each other by id, never by address:
 **Subdivisions.** A fresh-storage footprint is one subdivision per allocation lease. Allocating
 under the lease writes its id into H1, so the footprint grows only by fresh allocation. It is
 parented under the issuing lease's subdivision at creation, so a return consolidates by ending
-(ADR-018 C.4). A `Default` subdivision is a structured child's default allocation lease, created
-at its first allocation (ADR-018 A9.1). It has no entry in the grant table, so a check that asks who
+(ADR-018 C.4). A `Default` subdivision is a structured child's default allocation lease, created at
+its first allocation (ADR-018 A9.1). It has no entry in the grant table, so a check that asks who
 may touch an object's storage asks for it apart: the barrier by the walk over the subdivisions
-(`live_fresh_holder`), a registration by `ordinary_lease_over`, and what concerns the whole region by
-the count of the region's default leases (`default_lease_count`). Both kinds are bookkeeping of the
-runtime. To a program an object that a lease allocated is a direct member of the root subdivision from
-its allocation onward (§4.13.2), and the registration of a subregion asks
+(`live_fresh_holder`), a registration by `ordinary_lease_over`, and what concerns the whole region
+by the count of the region's default leases (`default_lease_count`). Both kinds are bookkeeping of
+the runtime. To a program an object that a lease allocated is a direct member of the root
+subdivision from its allocation onward (§4.13.2), and the registration of a subregion asks
 `AuthorityTables::is_direct_member`, which walks past them, and not for the root's tag. The new
-subregion's tag then takes the place of the fresh one.
+subregion's tag then takes the place of the fresh one. The subdivision of a subregion that has been
+unregistered is bookkeeping from then on, too: its members keep the tag and can be registered anew
+(§4.13.5). It counts them, and its record goes with the last one that leaves. In a shared region the
+registration then changes the state of the grants under each tag that an object leaves
+(`members_leave`), since attempts have recorded their reads under it.
 
 **An Array as an argument.** Another process may write it while a primitive runs: the borrower of a slot,
 or anyone where it lies in a shared region. A registration, of a region's storage or of a shared
@@ -52,8 +56,11 @@ is rooted in `Interpreter::scratch` (ADR-018's amendment to B.3 and C.8).
 
 **What a union is.** Its record names the ids of its parts, and the descriptor's `PARTS` holds their
 descriptors, since the tables hold no objects. Whoever walks over the parts goes through `union_parts`, which
-compares the two. Unions nest as deep as a program makes them, so a walk over one that is not lent keeps
-its own list; one that is lent is at most eight deep (ADR-018's amendment to A.2, B.3 and G.3).
+compares the two, and looks at each part once, however often it is named. The record also keeps the
+registrations that the union is made of, through all unions within it, each once. The tables ask these
+(`AuthorityTables::registrations`), so no question to them recurses or allocates; `lenders_of` finds
+by them who has borrowed a registration in whatever union. Unions nest as deep as a
+program makes them; one that is lent is at most eight deep (ADR-018's amendments to B.3 and G.3).
 
 **Registered ranges.** A range is registered by whoever has structural authority over its storage:
 the owner of the region, the manager of a shared region, or the manager of a shared storage, for

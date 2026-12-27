@@ -23,6 +23,9 @@
 //! - `a_cancelled_retry_wait_leaves_nothing_registered`: a transaction cancelled while it waits
 //!   at its retry point leaves no registration behind, while the borrow it waited for still
 //!   lives;
+//! - `what_was_allowed_under_an_ended_subregion_says_nothing_of_new_objects`: a verdict on the tag of a
+//!   subregion that has ended, still in its owner's cache, meets no object of anybody else's after a
+//!   collection (§4.13.5, §16.3);
 //! - `an_attempt_waits_beside_the_queue_with_no_ticket`: between two queued writers, a
 //!   transaction waits at its retry point registered beside the queue — the tickets are the
 //!   writers' alone, its wait-chain dependency is the borrower —, and at the return the writers
@@ -214,6 +217,52 @@ fn retry_waits_lose_no_wake_under_either_executor() {
             (0, 0, 0),
             "{executors:?}: no queue, ticket or retry waiter is left"
         );
+    }
+}
+
+/// The owner of a region writes the members of five subregions, which have ended, registers the members
+/// anew and collects. Then it makes eight shared objects, reads each in a transaction, waits until
+/// another process has written 5 there, and keeps what it has read. Answers the sum: 40, since the
+/// transaction notices.
+const VERDICTS_OF_ENDED_SUBREGIONS: &str = "| objects seen region members writer sum |
+    objects := SharedStorage size: 8 initial: nil.
+    seen := SharedStorage size: 8 initial: 0.
+    writer := [
+        1 to: 8 do: [ :i |
+            Checkpoint await: ('read' , i printString) asSymbol.
+            (objects at: i) at: 1 put: 5.
+            Checkpoint reach: ('written' , i printString) asSymbol ].
+        0 ] future.
+    region := OwnedRegion create.
+    members := (1 to: 5) collect: [ :i | region allocateDuring: [ Array with: 0 ] ].
+    members do: [ :each |
+        region control unregister: (region control registerSubregionContaining: { each }) ].
+    members do: [ :each | each at: 1 put: (each at: 1) + 1 ].
+    members do: [ :each | region control registerSubregionContaining: { each } ].
+    2 timesRepeat: [ RuntimeDiagnostics collectGarbage ].
+    1 to: 8 do: [ :i |
+        objects at: i put: (SharedRegion create allocateDuring: [ Array with: 0 ]) ].
+    1 to: 8 do: [ :i | | object |
+        object := objects at: i.
+        Transaction atomic: [ | read |
+            read := object at: 1.
+            Checkpoint reach: ('read' , i printString) asSymbol.
+            Checkpoint await: ('written' , i printString) asSymbol.
+            seen at: i put: read ] ].
+    sum := writer value.
+    ^ (1 to: 8) inject: sum into: [ :all :i | all + (seen at: i) ]";
+
+#[test]
+fn what_was_allowed_under_an_ended_subregion_says_nothing_of_new_objects() {
+    // §4.12.1, §16.3; ADR-018's amendment on the members of an ended registration: the tag of an ended
+    // subregion retires while its owner lives, whose cache still admits a write under it. Had the
+    // collection given the tag to one of the new regions, the owner's transaction would have read there
+    // without the shared protocol and kept a 0. A session of its own each time: in one that has free
+    // tags already these go first.
+    for executors in [Executors::Reference(1), Executors::Parallel(4)] {
+        let mut s = ExecSession::open(executors);
+        let sum = s.eval(VERDICTS_OF_ENDED_SUBREGIONS);
+        assert_eq!(small(sum), 40, "{executors:?}");
     }
 }
 

@@ -1922,6 +1922,93 @@ fn a_descriptor_holds_nothing_in_an_image() {
     }
 }
 
+/// §4.13.5, ADR-017 H: an image that is saved between the unregistration of a subregion and the next
+/// registration of its members. No region with a control lives on in an image, so the opened session
+/// refuses the registration, as it does for any object of such a region, and the old descriptor is no
+/// valid one there either, whatever has been registered since.
+#[test]
+fn an_image_saved_before_former_members_are_registered_anew() {
+    let mut s = Session::open(1, None);
+    let make =
+        "((Actor spawn: SharedStorageManagerFixture) reference request: #endASubregion) value";
+    assert_eq!(s.int(make), 1);
+    s.drain();
+    let keeper = s.interp.ledger.actor_ids()[0];
+    let bytes = s.save();
+    let ask = |s: &mut Session| {
+        let method = s.compile("(self request: #registerTheFormerMembers) value");
+        let actor = s.interp.ledger.with_actor(keeper, |r| r.reference).unwrap();
+        let process = s.interp.spawn(&mut s.heap, actor, method, &[]).unwrap();
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        let pid = executor.admit(process).expect("admitted");
+        match executor.run_until(pid, Some(50_000_000), None) {
+            Run::Done(v) => v.small_integer_value().expect("a SmallInteger"),
+            other => panic!("{other:?}"),
+        }
+    };
+    let mut s = Session::open_bytes(&bytes, 1, None);
+    let other = "| r | r := SharedRegion create.
+        (r control registerSubregionContaining: { r allocateDuring: [ Array new: 1 ] }) isValid ifTrue: [ 1 ] ifFalse: [ 0 ]";
+    assert_eq!(s.int(other), 1);
+    assert_eq!(ask(&mut s), 0);
+    // Not saved, the same actor registers them in its next turn.
+    let mut s = Session::open(1, None);
+    assert_eq!(s.int(make), 1);
+    s.drain();
+    assert_eq!(ask(&mut s), 1);
+}
+
+/// §4.13.1, §4.13.5: the list of registrations in a region's control has room for what is registered at
+/// once, however many registrations have ended: here two stay, and a thousand come and go.
+#[test]
+fn a_controls_list_does_not_grow_with_what_has_ended() {
+    use mt_authority::RegionId;
+    use mt_interp::placeholders::region_control_object as rc;
+    let mut s = Session::open(1, None);
+    let source = "| r a one | r := SharedRegion create. a := r allocateDuring: [ Array new: 3 ].
+         one := r allocateDuring: [ Array new: 1 ].
+         r control registerRangeOf: a from: 1 length: 1.
+         1 to: 500 do: [ :i |
+             r control unregister: (r control registerRangeOf: a from: 2 length: 1).
+             r control unregister: (r control registerSubregionContaining: { one }) ].
+         r control registerRangeOf: a from: 3 length: 1.
+         r control registeredFootprints size";
+    assert_eq!(s.int(source), 2);
+    let controls: Vec<Oop> = (0..s.interp.authority.next_region_id())
+        .map(|r| s.interp.authority.region_control(RegionId(r)))
+        .filter(|control| !control.is_null())
+        .collect();
+    let [control] = controls[..] else {
+        panic!("one region with a control: {controls:?}")
+    };
+    let t = mt_authority::Trusted::primitive();
+    let slot = |object, i| mt_authority::read_slot_trusted(&s.heap, object, i, t).unwrap();
+    let list = slot(control, rc::PLACEHOLDER_FOOTPRINTS);
+    let count = slot(control, rc::PLACEHOLDER_FOOTPRINT_COUNT);
+    assert!(count.small_integer_value().unwrap() <= 6, "{count:?}");
+    assert!(s.heap.len(list) <= 6, "{}", s.heap.len(list));
+}
+
+/// §4.13.5, ADR-018 G.3 and its amendment on the members of an ended registration: a subregion that has
+/// ended goes with its last member, and its tag stays taken as long as the region's owner lives. With the
+/// region it comes back like the region's own.
+#[test]
+fn an_owners_end_gives_back_the_tags_of_its_ended_subregions() {
+    let mut s = Session::open(1, None);
+    let phases = "[ | r a | r := OwnedRegion create. a := r allocateDuring: [ Array new: 1 ].
+         1 to: 1000 do: [ :i |
+             r control unregister: (r control registerSubregionContaining: { a }) ].
+         2 timesRepeat: [ RuntimeDiagnostics collectGarbage ]. 1 ] future value";
+    let before = s.interp.authority.tag_budget().held;
+    assert_eq!(s.int(phases), 1);
+    let taken = s.interp.authority.tag_budget().held - before;
+    assert!(taken >= 1000, "{taken}");
+    s.interp.retire_settled(true);
+    assert_eq!(s.int("RuntimeDiagnostics collectGarbage. 1"), 1);
+    let left = s.interp.authority.tag_budget().held - before;
+    assert!(left <= 10, "{left}");
+}
+
 /// ADR-018 G.3, §4.14.4: the records of a shared storage's footprints, whole and ranges, go with the
 /// process that managed it, and `isValid` answers as before.
 #[test]
@@ -1944,6 +2031,29 @@ fn the_footprints_of_a_storage_retire_with_its_manager() {
     assert_eq!(recorded.count(), 0);
     let valid = ids().filter(|&id| s.interp.authority.footprint_is_valid(id));
     assert_eq!(valid.count(), 40, "a whole footprint and a range of each");
+}
+
+/// §4.13.4 "Empty footprints", §4.16.3: a union may name an empty registration, or a union of these, as
+/// often as a program likes. The coverage of a loan has each once, here through eight unions that name
+/// the one within them twice.
+#[test]
+fn a_loan_covers_what_a_union_names_again_once() {
+    let mut s = Session::open(1, None);
+    let (run, _) = s.eval(
+        "| r a none one var u | r := OwnedRegion create. a := r allocateDuring: [ Array new: 2 ].
+         none := r registerRangeOf: a from: 1 length: 0. one := r registerRangeOf: a from: 1 length: 1.
+         u := FootprintDescriptor unionOf: { none. none }.
+         1 to: 7 do: [ :i | u := FootprintDescriptor unionOf: { u. u } ].
+         ^ FootprintDescriptor unionOf: { u. one. none }",
+    );
+    let Run::Done(union) = run else {
+        panic!("{run:?}")
+    };
+    let resolved = s.interp.footprint_coverage(&s.heap, union).unwrap();
+    let mt_authority::Coverage::Union(parts) = resolved.coverage else {
+        panic!("a union: {:?}", resolved.coverage)
+    };
+    assert_eq!(parts.len(), 2, "{parts:?}");
 }
 
 /// ADR-014's amendment on the runtime's own names: an image keeps what a name is bound to, and the

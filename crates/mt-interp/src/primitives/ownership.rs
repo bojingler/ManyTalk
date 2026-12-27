@@ -31,6 +31,8 @@
 //! execution and a cached shared verdict must not outlive the install; `basicResize:` refuses a
 //! shared region's object, and `transferUnitDefine` (`mt-facilities`) the region itself.
 
+use std::collections::HashSet;
+
 use mt_authority::precedence::Mark;
 use mt_authority::shared::{self as cells, CellRange};
 use mt_authority::tm::Decided;
@@ -851,8 +853,9 @@ fn ranges_overlap(first_a: i64, len_a: i64, first_b: i64, len_b: i64) -> bool {
     len_a > 0 && len_b > 0 && first_a < first_b + len_b && first_b < first_a + len_a
 }
 
-/// The descriptors registered in `control`'s region or shared storage, in registration order (valid
-/// or not).
+/// The descriptors in the list of `control`, a region's or a shared storage's, in registration order:
+/// every valid registration, and of those that have ended the ones since the list was last full
+/// ([`make_registration_room`]).
 fn registrations(heap: &Heap, control: Oop) -> Result<Vec<Oop>, VmError> {
     let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS)?;
     let count = rt_int(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT)? as usize;
@@ -861,8 +864,9 @@ fn registrations(heap: &Heap, control: Oop) -> Result<Vec<Oop>, VmError> {
 
 /// The descriptor registered in `control`'s region under the footprint `id`, if any: a binary
 /// search over the control's registration list, whose footprint ids increase in registration
-/// order (every registration appends the descriptor of the id it has just been issued, and
-/// nothing is ever removed from the list — an unregistered descriptor stays, invalid).
+/// order: every registration appends the descriptor of the id it has just been issued, and a list
+/// that was full has the others in their order without the ended ones
+/// ([`make_registration_room`]).
 /// `descriptor_class` is the `FootprintDescriptor` class's index, looked up once by the caller
 /// ([`descriptor_footprint`]).
 fn registration_with_id(
@@ -1059,34 +1063,62 @@ fn union_parts(
         .collect()
 }
 
-/// Appends `descriptor` to `control`'s registration list.
+/// Appends `descriptor` to the list of registrations of the receiver, a region's control.
 fn append_registration(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
-    control: Oop,
+    call: &PrimCall,
     descriptor: Oop,
 ) -> Result<(), VmError> {
-    let mark = interp.scratch.len();
-    interp.scratch.extend([control, descriptor]);
+    interp.scratch.push(descriptor);
+    let room = make_registration_room(interp, heap, process, call, 1);
+    let descriptor = interp.scratch.pop().expect("pushed above");
+    room?;
+    let control = call.receiver(process);
     let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS)?;
-    let count = rt_int(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT)? as usize;
-    if count >= heap.len(list) {
-        let grown = interp.grow_array(heap, process, list, (count * 2).max(4))?;
-        let control = interp.scratch[mark];
-        rt_set_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS, grown)?;
-    }
-    let (control, descriptor) = (interp.scratch[mark], interp.scratch[mark + 1]);
-    interp.scratch.truncate(mark);
-    let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS)?;
-    rt_set_slot(heap, list, count, descriptor)?;
+    let count = rt_int(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT)?;
+    rt_set_slot(heap, list, count as usize, descriptor)?;
     rt_set_slot(
         heap,
         control,
         rc::PLACEHOLDER_FOOTPRINT_COUNT,
-        small(count as i64 + 1),
-    )?;
-    Ok(())
+        small(count + 1),
+    )
+}
+
+/// Makes room for `more` registrations in the list of the receiver, a region's or a shared storage's
+/// control. A list that is full leaves out the registrations that have ended, so that it grows with
+/// what is registered at once and not with what ever was. The others keep their order, by which
+/// [`registration_with_id`] searches. A registration whose end the list does not tell any more has given
+/// up what it covered when it ended ([`release_covered`]).
+fn make_registration_room(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    more: usize,
+) -> Result<(), VmError> {
+    let control = call.receiver(process);
+    let count = rt_int(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT)? as usize;
+    let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS)?;
+    // A storage's control begins without a list.
+    if list != interp.nil && count + more <= heap.len(list) {
+        return Ok(());
+    }
+    let valid = valid_registrations(interp, heap, control)?;
+    let array = interp.require_class(well_known_classes::ARRAY)?;
+    let room = ((valid.len() + more) * 2).max(4);
+    let request = AllocRequest::pointers(array, room).with_tag(Tag::RUNTIME);
+    let roomy = interp.alloc(heap, process, request)?;
+    let control = call.receiver(process);
+    let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS)?;
+    for (to, &from) in valid.iter().enumerate() {
+        rt_set_slot(heap, roomy, to, rt_slot(heap, list, from)?)?;
+    }
+    rt_set_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS, roomy)?;
+    let count = small(valid.len() as i64);
+    rt_set_slot(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT, count)
 }
 
 /// Why a range specification is rejected (all map to `InvalidFootprint` in the body).
@@ -1167,7 +1199,7 @@ pub fn region_register_range(
     )?;
     let mark = interp.scratch.len();
     interp.scratch.push(descriptor);
-    append_registration(interp, heap, process, call.receiver(process), descriptor)?;
+    append_registration(interp, heap, process, call, descriptor)?;
     let descriptor = interp.scratch[mark];
     interp.scratch.truncate(mark);
     Ok(PrimResult::Return(descriptor))
@@ -1291,7 +1323,7 @@ fn register_ranges(
             },
         )?;
         interp.scratch.push(descriptor);
-        append_registration(interp, heap, process, call.receiver(process), descriptor)?;
+        append_registration(interp, heap, process, call, descriptor)?;
         let descriptor = interp.scratch.pop().expect("pushed above");
         let results = interp.scratch[mark];
         rt_set_slot(heap, results, i, descriptor)?;
@@ -1302,9 +1334,9 @@ fn register_ranges(
 /// `RegionControl >> registerSubregionContaining:` (§4.13.2): distinct direct members of the
 /// region's root subdivision move to a fresh child subdivision (their H1 tag is rewritten under
 /// the quiescence handshake, a no-op with one worker). What was allocated under an allocation lease
-/// into the region is such a member too, whichever fresh subdivision it carries
-/// (`AuthorityTables::is_direct_member`), and is refused only while a lease covers it
-/// ([`registration_conflict`]).
+/// into the region is such a member too, whichever fresh subdivision it carries, and so is a member of
+/// a subregion that has been unregistered (`AuthorityTables::is_direct_member`). Either is refused only
+/// while a lease or a loan covers it ([`registration_conflict`]).
 ///
 /// The argument is read once, by the caller's authority, as in
 /// [`region_register_disjoint_ranges`]; the members that were checked are the ones that move, across
@@ -1422,7 +1454,7 @@ fn register_subregion(
     )?;
     let mark = interp.scratch.len();
     interp.scratch.push(descriptor);
-    append_registration(interp, heap, process, call.receiver(process), descriptor)?;
+    append_registration(interp, heap, process, call, descriptor)?;
     let descriptor = interp.scratch[mark];
     interp.scratch.truncate(mark);
     Ok(PrimResult::Return(descriptor))
@@ -1455,11 +1487,18 @@ fn register_members(
         .authority
         .register_subregion(&process.authority, SubdivisionId(root.0));
     if let Ok((subdivision, _)) = registered {
-        if members.is_empty() {
-            interp.authority.note_memberless(subdivision);
-        }
+        interp
+            .authority
+            .note_members(subdivision, members.len() as u32);
+        let mut left: Vec<u32> = members.iter().map(|&member| heap.tag(member).0).collect();
         for &member in members {
             heap.set_tag(member, subdivision.tag());
+        }
+        left.sort_unstable();
+        for same in left.chunk_by(|a, b| a == b) {
+            interp
+                .authority
+                .members_leave(Tag(same[0]), same.len() as u32);
         }
     }
     Some(registered)
@@ -1553,26 +1592,35 @@ pub fn region_registered_footprints(
     if !interp.authority.manages(&process.authority, region) {
         return Ok(PrimResult::Fail);
     }
-    valid_registrations(interp, heap, process, call)
+    answer_registrations(interp, heap, process, call)
+}
+
+/// Where the list of `control`, a region's or a shared storage's, has the valid registrations, in
+/// registration order.
+fn valid_registrations(
+    interp: &Interpreter,
+    heap: &Heap,
+    control: Oop,
+) -> Result<Vec<usize>, VmError> {
+    let valid = |d: Oop| {
+        footprint_of(interp, heap, d).is_some_and(|id| interp.authority.footprint_is_valid(id))
+    };
+    Ok(registrations(heap, control)?
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, d)| valid(d).then_some(i))
+        .collect())
 }
 
 /// A new Array of the valid registrations of the receiver, a region's or a shared storage's
 /// control, in registration order.
-fn valid_registrations(
+fn answer_registrations(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let valid: Vec<usize> = registrations(heap, call.receiver(process))?
-        .iter()
-        .enumerate()
-        .filter(|(_, d)| {
-            footprint_of(interp, heap, **d)
-                .is_some_and(|id| interp.authority.footprint_is_valid(id))
-        })
-        .map(|(i, _)| i)
-        .collect();
+    let valid = valid_registrations(interp, heap, call.receiver(process))?;
     // Descriptors of the owner's own storage: in the home region (ADR-018 C.2).
     let result = interp.new_runtime_array(heap, process, valid.len())?;
     let control = call.receiver(process);
@@ -1826,18 +1874,24 @@ fn descriptor_storage(heap: &Heap, descriptor: Oop) -> Option<Oop> {
 /// The leaves of `descriptor`, a union's by the parts its record names ([`union_parts`]), into `out`;
 /// `false` for anything that is no footprint. A union may lie within unions as deep as a program
 /// has nested them, one more with each footprint it collects, so the walk keeps the parts it has still
-/// to look at in a list of its own.
+/// to look at in a list of its own. It looks at each once: what a union names twice are empty
+/// registrations or unions of these, and following each path to them would take twice as long with
+/// every union around it.
 fn leaves(
     interp: &Interpreter,
     heap: &Heap,
     descriptor: Oop,
     out: &mut Vec<Leaf>,
 ) -> Result<bool, VmError> {
+    let mut seen = HashSet::new();
     let mut pending = vec![descriptor];
     while let Some(descriptor) = pending.pop() {
         let Some(id) = footprint_of(interp, heap, descriptor) else {
             return Ok(false);
         };
+        if !seen.insert(id) {
+            continue;
+        }
         let Some(record) = interp.authority.footprint(id) else {
             return Ok(false);
         };
@@ -2217,7 +2271,16 @@ impl Interpreter {
             .and_then(|r| rt_int(heap, r, region_descriptor_object::PLACEHOLDER_REGION_ID).ok())
             .and_then(|id| u32::try_from(id).ok())
             .map(RegionId);
-        let coverage = self.descriptor_coverage(heap, descriptor, 0)?;
+        let mut parts = Vec::new();
+        self.collect_coverage(heap, descriptor, 0, &mut HashSet::new(), &mut parts)?;
+        let coverage = match self
+            .authority
+            .footprint(footprint)
+            .map(|record| record.kind)
+        {
+            Some(FootprintKind::Union(_)) => Coverage::Union(parts),
+            _ => parts.pop()?,
+        };
         let manager = descriptor_storage(heap, descriptor).and_then(|s| storage_manager(heap, s));
         if region.is_none() && manager.is_none() {
             return None;
@@ -2230,13 +2293,26 @@ impl Interpreter {
         })
     }
 
-    /// The coverage of one descriptor (a union's parts recursively, to a bounded depth).
-    fn descriptor_coverage(&self, heap: &Heap, descriptor: Oop, depth: usize) -> Option<Coverage> {
+    /// Adds to `out` what `descriptor` covers, a union's parts through the unions among them, to a
+    /// bounded depth. What `seen` has already is passed over: no two parts of a union overlap, so a
+    /// footprint named again covers nothing.
+    fn collect_coverage(
+        &self,
+        heap: &Heap,
+        descriptor: Oop,
+        depth: usize,
+        seen: &mut HashSet<FootprintId>,
+        out: &mut Vec<Coverage>,
+    ) -> Option<()> {
         let id = footprint_of(self, heap, descriptor)?;
+        if !seen.insert(id) {
+            return Some(());
+        }
         let Some(record) = self.authority.footprint(id) else {
-            return Some(Coverage::ENDED);
+            out.push(Coverage::ENDED);
+            return Some(());
         };
-        Some(match record.kind {
+        out.push(match record.kind {
             FootprintKind::Subregion(sub) | FootprintKind::WholeRegion(sub) => {
                 Coverage::Subtree(sub)
             }
@@ -2245,19 +2321,17 @@ impl Interpreter {
                 len,
                 layout_ver,
                 ..
-            } => {
-                let Some(target) = range_target(heap, descriptor) else {
-                    return Some(Coverage::ENDED);
-                };
-                Coverage::Range {
+            } => match range_target(heap, descriptor) {
+                Some(target) => Coverage::Range {
                     target,
                     hash: heap.ident_hash(target),
                     first,
                     len,
                     layout: layout_ver,
                     sub: SubdivisionId(heap.tag(target).0),
-                }
-            }
+                },
+                None => Coverage::ENDED,
+            },
             FootprintKind::StorageRange { .. } | FootprintKind::SharedStorage { .. } => {
                 match storage_cells(heap, descriptor, &record.kind) {
                     Some((storage, cells)) => Coverage::SharedCells {
@@ -2272,14 +2346,13 @@ impl Interpreter {
                 if depth > 8 {
                     return None;
                 }
-                let parts = union_parts(self, heap, descriptor, &ids)?;
-                let mut coverages = Vec::with_capacity(parts.len());
-                for part in parts {
-                    coverages.push(self.descriptor_coverage(heap, part, depth + 1)?);
+                for part in union_parts(self, heap, descriptor, &ids)? {
+                    self.collect_coverage(heap, part, depth + 1, seen, out)?;
                 }
-                Coverage::Union(coverages)
+                return Some(());
             }
-        })
+        });
+        Some(())
     }
 
     /// Step 1 of a compound acceptance (ADR-018 B.3): validates a plan's resolved borrow
@@ -3510,7 +3583,8 @@ pub fn footprint_release(
 /// `RegionControl >> wholeRegionFootprint` (`regionWholeFootprint`, ADR-018 B.3; §4.13.4
 /// whole-region grants): a fresh read-only `FootprintDescriptor` of kind `#region` covering the
 /// region's root subdivision and everything beneath it, for the owner only (`OwnershipError`).
-/// It grants nothing (§4.11.2); it is not a registration.
+/// It grants nothing (§4.11.2); it is not a registration. Every descriptor of a region names the one
+/// record of its whole.
 pub fn region_whole_footprint(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -3848,8 +3922,7 @@ fn register_storage_ranges(
 
 /// The allocations of [`register_storage_ranges`], left on the scratch holder: the answer's Array,
 /// then a descriptor for each range, complete but for its id and still the runtime's. The
-/// control's list has room for them afterwards; one that is full leaves out the registrations that
-/// have ended, so that it stays as long as what is registered at once.
+/// control's list has room for them afterwards ([`make_registration_room`]).
 fn make_storage_ranges(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -3892,40 +3965,7 @@ fn make_storage_ranges(
         interp.scratch.push(descriptor);
     }
     interp.scratch.drain(base..base + 2);
-    let control = call.receiver(process);
-    let count = rt_int(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT)? as usize;
-    let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS)?;
-    let room = if list == interp.nil {
-        0
-    } else {
-        heap.len(list)
-    };
-    if count + ranges.len() <= room {
-        return Ok(());
-    }
-    let live: Vec<usize> = registrations(heap, control)?
-        .iter()
-        .enumerate()
-        .filter(|(_, d)| {
-            descriptor_footprint(heap, **d, class)
-                .is_some_and(|id| interp.authority.footprint_is_valid(id))
-        })
-        .map(|(i, _)| i)
-        .collect();
-    let array = interp.require_class(well_known_classes::ARRAY)?;
-    let room = ((live.len() + ranges.len()) * 2).max(4);
-    let request = AllocRequest::pointers(array, room).with_tag(Tag::RUNTIME);
-    let grown = interp.alloc(heap, process, request)?;
-    let control = call.receiver(process);
-    let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS)?;
-    for (to, &from) in live.iter().enumerate() {
-        let descriptor = rt_slot(heap, list, from)?;
-        rt_set_slot(heap, grown, to, descriptor)?;
-    }
-    rt_set_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS, grown)?;
-    let count = small(live.len() as i64);
-    rt_set_slot(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT, count)?;
-    Ok(())
+    make_registration_room(interp, heap, process, call, ranges.len())
 }
 
 /// `SharedStorageControl >> unregister:` (`sharedStorageUnregister`; §4.14.1, §4.13.5): the manager's
@@ -3966,7 +4006,7 @@ pub fn shared_storage_registered_footprints(
 ) -> Out {
     match interp.storage_control(heap, call.receiver(process)) {
         Some(control) if control.managed_by(&process.authority) => {
-            valid_registrations(interp, heap, process, call)
+            answer_registrations(interp, heap, process, call)
         }
         _ => Ok(PrimResult::Fail),
     }

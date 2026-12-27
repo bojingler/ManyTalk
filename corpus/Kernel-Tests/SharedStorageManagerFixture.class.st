@@ -1,6 +1,6 @@
 "Fixture of SharedStorageRangeTest and FootprintDescriptorTest: an actor behaviour that makes a shared
 storage in one turn and manages it in the turns after (§4.14.4), or registers any footprint and keeps the
-descriptor."
+descriptor. For mt-interp's executor.rs it keeps the members of a subregion that has ended, too."
 Class {
 	#name : #SharedStorageManagerFixture,
 	#superclass : #IdentityObject,
@@ -73,6 +73,34 @@ SharedStorageManagerFixture >> keepOnlyTheDescriptorOf: aKind by: aSymbol [
 	weakMark := WeakArray with: (cells at: 2).
 	lookAlike := FootprintDescriptor basicNew.
 	^ 1
+]
+
+{ #category : #turns }
+SharedStorageManagerFixture >> endASubregion [
+	"Register two objects of a region that I manage in a subregion, end that, and keep the control, the
+	objects and the descriptor."
+	| region first second old |
+	region := SharedRegion create.
+	control := region control.
+	first := region allocateDuring: [ Array with: 1 ].
+	second := region allocateDuring: [ Array with: 2 ].
+	old := control registerSubregionContaining: { first. second }.
+	control unregister: old.
+	ranges := { first. second. old }.
+	^ 1
+]
+
+{ #category : #turns }
+SharedStorageManagerFixture >> registerTheFormerMembers [
+	"1 where they are registered anew and a child has written one of them, 0 where that is refused, and 10
+	more if the old descriptor were valid."
+	| answer first |
+	first := ranges at: 1.
+	answer := [ | new |
+		new := control registerSubregionContaining: { first. ranges at: 2 }.
+		TaskScope run: [ :scope | (scope fork: [ first at: 1 put: 3 ] under: (BorrowRequest exclusive: new)) value ].
+		(first at: 1) = 3 ifTrue: [ 1 ] ifFalse: [ 2 ] ] on: Error do: [ :e | e return: 0 ].
+	^ (ranges at: 3) isValid ifTrue: [ answer + 10 ] ifFalse: [ answer ]
 ]
 
 { #category : #turns }

@@ -4,7 +4,10 @@ the owner or manager and whoever has a live loan of the footprint, and a descrip
 holds nothing of what it described once the registration or its owner has ended.
 
 The tests of the last kind put an object of a shared region, the mark, into the storage that a registration
-covers, keep the mark weakly, and collect. A task of its own is the owner that ends."
+covers, keep the mark weakly, and collect. A task of its own is the owner that ends.
+
+A registration doesn't end while it is lent, however deep in unions of unions (§4.13.5). A control keeps no
+list of those that have ended."
 Class {
 	#name : #FootprintDescriptorTest,
 	#superclass : #TestCase,
@@ -330,6 +333,78 @@ FootprintDescriptorTest >> testABorrowerLendsOnTheUnionItWasLent [
 	self assert: #(0 0 3 0) asArray equals: buffer
 ]
 
+{ #category : #lending }
+FootprintDescriptorTest class >> hold: someFlags [
+	"A borrower's body: says that it has begun, and goes on until it is let go."
+	someFlags at: 1 put: true.
+	[ someFlags at: 2 ] whileFalse: [ Processor yield ]
+]
+
+{ #category : #lending }
+FootprintDescriptorTest class >> while: aFootprint isLentFrom: aWholeOrNil do: aBlock [
+	"What aBlock answers while a child has borrowed aFootprint exclusively. With aWholeOrNil, a child has
+	borrowed that, and has lent aFootprint on to a child of its own."
+	| flags |
+	flags := SharedStorage size: 2 initial: false.
+	^ TaskScope run: [ :scope |
+		aWholeOrNil isNil
+			ifTrue: [ scope fork: [ FootprintDescriptorTest hold: flags ] under: (BorrowRequest exclusive: aFootprint) ]
+			ifFalse: [
+				scope
+					fork: [
+						TaskScope run: [ :inner |
+							inner fork: [ FootprintDescriptorTest hold: flags ] under: (BorrowRequest exclusive: aFootprint).
+							inner join.
+							#returned ] ]
+					under: (BorrowRequest exclusive: aWholeOrNil delegation: #partition) ].
+		[ flags at: 1 ] whileFalse: [ Processor yield ].
+		aBlock ensure: [ flags at: 2 put: true ] ]
+]
+
+{ #category : #lending }
+FootprintDescriptorTest class >> registrationsOf: aKind [
+	"{ the control. the footprint of the whole. a registration of aKind. an empty one beside it }"
+	| region control object |
+	aKind == #slots ifTrue: [ | cells |
+		cells := SharedStorage managedSize: 4 initial: 0.
+		^ { cells. cells footprint. cells registerRangeFrom: 2 length: 2. cells registerRangeFrom: 1 length: 0 } ].
+	region := (aKind == #range or: [ aKind == #subregion ]) ifTrue: [ OwnedRegion create ] ifFalse: [ SharedRegion create ].
+	control := region control.
+	object := region allocateDuring: [ Array new: 4 ].
+	^ (aKind == #range or: [ aKind == #sharedRange ])
+		ifTrue: [ { control. control wholeRegionFootprint. control registerRangeOf: object from: 2 length: 2. control registerRangeOf: object from: 1 length: 0 } ]
+		ifFalse: [ { control. control wholeRegionFootprint. control registerSubregionContaining: { object }. control registerSubregionContaining: #() } ]
+]
+
+{ #category : #tests }
+FootprintDescriptorTest >> testWhatIsLentInAUnionOfUnionsStaysRegistered [
+	"§4.13.5, §4.13.4: unregister: ends no registration that a live loan depends on, through one to four
+	unions, one in the other, and neither one that is empty. The same when the loan is a child's own to a
+	child of its own. After the return both registrations are ended by the same messages."
+	#(range subregion sharedRange sharedSubregion slots) do: [ :kind |
+		1 to: 4 do: [ :depth |
+			#(false true) do: [ :lentOn | | made control lent union attempts |
+				made := FootprintDescriptorTest registrationsOf: kind.
+				control := made at: 1.
+				lent := { made at: 3. made at: 4 }.
+				union := (2 to: depth)
+					inject: (FootprintDescriptor unionOf: lent)
+					into: [ :inner :each | FootprintDescriptor unionOf: { inner } ].
+				attempts := FootprintDescriptorTest
+					while: union
+					isLentFrom: (lentOn ifTrue: [ made at: 2 ] ifFalse: [ nil ])
+					do: [
+						lent collect: [ :each |
+							[ control unregister: each. #ended ] on: Error do: [ :e | e return: e class name ] ] ].
+				self
+					assert: #(BorrowConflict BorrowConflict) asArray = attempts asArray
+					description: kind , ' in ' , depth printString , ' unions, lent on ' , lentOn printString , ': ' , attempts printString.
+				self assert: union isValid.
+				lent do: [ :each | control unregister: each ].
+				self deny: (lent anySatisfy: [ :each | each isValid ]).
+				self deny: union isValid ] ] ]
+]
+
 { #category : #tests }
 FootprintDescriptorTest >> testTheEndOfARegistrationTakesItsTarget [
 	"§4.13.4, §4.13.5: after unregister: a descriptor names nothing more, to its owner either. A shrink ends
@@ -390,6 +465,68 @@ FootprintDescriptorTest >> registerAndUnregister: anInteger holding: anObject [
 		ifFalse: [ region control registerRangeOf: holder from: 1 length: 1 ].
 	region control unregister: descriptor.
 	^ { descriptor }
+]
+
+{ #category : #owning }
+FootprintDescriptorTest class >> registerAndUnregister: aKind times: anInteger on: aControl over: anObject noting: aWeakArray [
+	"Register a footprint of aKind over anObject, or in the storage of aControl, and end it, anInteger
+	times. aWeakArray gets the descriptors."
+	1 to: anInteger do: [ :i | | each |
+		each := aKind == #slots
+			ifTrue: [ aControl registerRangeFrom: 4 length: 1 ]
+			ifFalse: [
+				aKind == #range
+					ifTrue: [ aControl registerRangeOf: anObject from: 1 length: 1 ]
+					ifFalse: [ aControl registerSubregionContaining: { anObject } ] ].
+		aControl unregister: each.
+		aWeakArray at: i put: each ]
+]
+
+{ #category : #'tests - what is held' }
+FootprintDescriptorTest >> testAControlForgetsTheRegistrationsThatHaveEnded [
+	"§4.13.1, §4.13.5: a control has a list of its registrations. After a thousand that have ended it holds
+	a handful of those, whatever they were of, and a collection takes the rest. What is valid stays, in the
+	order in which it was registered. A union keeps its parts, one that has ended too."
+	#(range subregion slots) do: [ :kind |
+		(kind == #slots
+			ifTrue: [ { SharedStorage managedSize: 4 initial: 0 } ]
+			ifFalse: [ { OwnedRegion create. SharedRegion create } ]) do: [ :made |
+				self controlOf: made forgets: kind ] ]
+]
+
+{ #category : #running }
+FootprintDescriptorTest >> controlOf: aRegionOrStorage forgets: aKind [
+	| control object first second third union ended descriptors held |
+	control := aKind == #slots ifTrue: [ aRegionOrStorage ] ifFalse: [ aRegionOrStorage control ].
+	object := aKind == #slots ifFalse: [ aRegionOrStorage allocateDuring: [ Array new: 2 ] ].
+	first := self rangeIn: aRegionOrStorage at: 1.
+	ended := self rangeIn: aRegionOrStorage at: 2.
+	union := FootprintDescriptor unionOf: { first. ended }.
+	control unregister: ended.
+	second := self rangeIn: aRegionOrStorage at: 2.
+	descriptors := WeakArray new: 1000.
+	FootprintDescriptorTest registerAndUnregister: aKind times: 500 on: control over: object noting: descriptors.
+	third := self rangeIn: aRegionOrStorage at: 3.
+	FootprintDescriptorTest registerAndUnregister: aKind times: 1000 on: control over: object noting: descriptors.
+	3 timesRepeat: [ RuntimeDiagnostics collectGarbage. Processor yield ].
+	held := (1 to: 1000) count: [ :i | (descriptors at: i) notNil ].
+	self assert: held <= 10.
+	self assert: { first. second. third } equals: control registeredFootprints.
+	self assert: (union parts at: 2) == ended.
+	self deny: union isValid.
+	self should: [ control unregister: ended ] raise: InvalidFootprint.
+	{ second. first. third } do: [ :each | control unregister: each ].
+	self assert: control registeredFootprints isEmpty
+]
+
+{ #category : #running }
+FootprintDescriptorTest >> rangeIn: aRegionOrStorage at: anInteger [
+	"A new range of one slot: slot anInteger of a storage, or the first one of a new Array in a region."
+	(aRegionOrStorage isKindOf: SharedStorageControl) ifTrue: [ ^ aRegionOrStorage registerRangeFrom: anInteger length: 1 ].
+	^ aRegionOrStorage control
+		registerRangeOf: (aRegionOrStorage allocateDuring: [ Array new: 1 ])
+		from: 1
+		length: 1
 ]
 
 { #category : #'tests - what is held' }

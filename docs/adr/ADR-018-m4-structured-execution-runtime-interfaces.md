@@ -2286,7 +2286,9 @@ departures are listed per slice.
   answers `OwnershipError` for a write under a lease, which it cannot validate. A6.2 moves the
   primitives' call sites to `resolve_object` with ranges.
 - *Whole-region footprints are a footprint kind* (`FootprintKind::WholeRegion`), not a
-  registration: in no registration list, never unregistered, valid while the region lives.
+  registration: in no registration list, never unregistered, valid while the region lives. (Since
+  2026-12-27 a region has one record of it. Each `wholeRegionFootprint` makes a descriptor of its own, and
+  made a record of its own before, which stayed as long as the region.)
 - *The issuer's authority* is the owner's, the active turn's, or a lease of the issuer's context
   that contains the request and whose delegation permits it (B.8: `#readOnly` lends read-only,
   `#partition` lends disjoint exclusive parts of an exclusive lease or read-only ones); the
@@ -5492,9 +5494,8 @@ nobody lost any; the foreign owner went on reading, writing, lending and registe
    (`InvalidFootprint`). A part's record is older than the union's, so the walk ends.
 3. **Nesting has no bound when a union is formed**, since a program that collects footprints one by one,
    `unionOf: { union. next }`, nests one with each. `leaves` and `AuthorityTables::footprint_is_valid`
-   recursed, one stack frame for each level; they keep a list now. Lending goes eight deep, as it
-   did (`descriptor_coverage`), and the walks that only a lent union meets (`footprint_holds`,
-   `empty_registrations`) no deeper.
+   recursed, one stack frame for each level. `leaves` keeps a list now, and the tables ask what the
+   union is made of (the amendment on this below). Lending goes eight deep, as it did (`collect_coverage`).
 4. **`unionOf:` reads its Array once**, as the registrations do (the amendment before this one), and
    `BorrowRequest exclusiveEach:` keeps a copy of its sequence, of which `footprint` answers a copy, since
    `fill_child_authority` reads it when a child begins, long after the plan was judged.
@@ -5554,8 +5555,8 @@ mutable cell and without a `^`, with its own authority alone. It gains access to
 answer is ever wanted, a member that is a block can move into a fresh subdivision of the same ended
 lease beneath the subregion.
 
-**After `unregister:`** the members keep the subdivision of the former registration, as an owner's own
-objects always did (§4.13.5 says nothing of it), and cannot be registered in another. Their ranges can.
+**After `unregister:`** the members can be registered in other subregions (the amendment on the members of an
+ended registration).
 
 **Tests.** `ConformanceBuiltPartsTest` (F-34.3-863, F-34.3-864); `mt-authority`'s
 `what_a_lease_allocated_is_a_direct_member_of_its_destination`; `mt-conformance`'s
@@ -5638,7 +5639,8 @@ whole storage still answers its read-only reference.
 
 **The control's list** is a region's (slots 2 and 3), so both share the code that reads it. It begins
 with the first registration. When it is full, the ranges that were unregistered are left out of the new
-one, so a storage whose ranges come and go does not grow.
+one, so a storage whose ranges come and go does not grow. (A region's does the same since the amendment on
+the members of an ended registration.)
 
 **In an image** no registration lives on (ADR-017 H). The session marks carry the number of footprints
 issued, and the restore issues none below it. They are saved by a session that had an actor or had
@@ -5773,8 +5775,11 @@ at `unregister:`, at a `basicResize:` that cuts the range, and when the owner ha
 registration stands, the list in the region's control holds the descriptor and with it the storage, and the
 control is a root while the region has not retired. So a program that keeps nothing but a descriptor goes on
 working, and somebody else's descriptor keeps nothing alive that the owner's list does not. A live loan
-prevents the unregistration, so a borrower's `target` stays. After the end `target` answers nil at once and to
-everybody. A weak slot would have answered the object until some collection, and the heap knows weakness
+prevents the unregistration, so a borrower's `target` stays. That holds however deep the registration lies in
+unions of unions: `AuthorityTables::lenders_of` looked one union deep, and `unregister:` ended a registration
+that was lent in a union within a union. The loan itself went on, since its coverage decides about access, but
+the descriptor would have been emptied under it. It asks what the union is made of now (the amendment on
+that). After the end `target` answers nil at once and to everybody. A weak slot would have answered the object until some collection, and the heap knows weakness
 only as the format of a whole object.
 
 *The owner's end.* The regions of ended processes and actors retire in batches (G.3). `AuthorityTables::retire`
@@ -5811,7 +5816,124 @@ costs an opening has not been measured.
 borrow of it is `InvalidFootprint` for whoever asks, and no longer `OwnershipError` for a stranger.
 
 **Tests.** `FootprintDescriptorTest`: who is told what, also while the registration ends on another worker,
-every kind across a boundary, a union that its borrower lends on, a transfer beside a kept descriptor, the end of a registration, and what is held, by an
-object that is held weakly and lies in the described storage. `ConformanceRestartOfferTest` has the
+every kind across a boundary, a union that its borrower lends on, a transfer beside a kept descriptor, the
+end of a registration, none while it is lent in one to four unions, and what is held, by an object that is held
+weakly and lies in the described storage. `ConformanceRestartOfferTest` has the
 summary's descriptors, and `executor.rs` in mt-interp an image
 (`a_descriptor_holds_nothing_in_an_image`).
+
+## Amendment (B.3, G.3: what a union is made of, 2026-12-27)
+
+The parts of a union may not overlap, and an empty registration overlaps nothing, itself included (§4.13.4).
+So a union may name an empty range twice, a further union that one twice, and so on. Every walk went from
+part to part and came to each once for every path to it: the validity, the disjointness that `unionOf:`
+checks, the coverage of a loan, the empty registrations that a plan names, and what the boundary engine and a
+waiting access ask. Each level doubles that. Forty lines of a program were enough to occupy the runtime for
+hours, under the lock of the tables, and nine levels with a wide Array for a loan. And the walk for the
+validity kept a list since the amendment on the parts of a descriptor, though the acceptance of a loan
+asks it (`install_grants`), which allocates nothing after the reservation (B.3 step 4, §27.6).
+
+**The record keeps what a union is made of** (`FootprintRecord::registrations`): the ranges, subregions and
+storages it comes to through its parts, each once, in the order of their ids. `add_footprint` puts it together
+from its parts' lists, when a union is formed, where allocating is allowed. The tables' questions go through
+`AuthorityTables::registrations` and have neither a recursion nor a list of their own:
+`footprint_is_valid`, `empty_registrations`, `footprint_names_slot` and `footprint_holds`. `parts` stays, for
+`union_parts` pairs its ids with the descriptor's Array. The two walks over the descriptors, `leaves` and
+`collect_coverage`, need the objects; they pass over a footprint they have seen. Nothing is lost by it: what
+is not empty can be named only once in a union, or it would overlap itself. A loan's coverage is one list
+of these now, where it repeated the unions' nesting.
+
+A registration keeps its id for good, and once it has ended the id answers invalid (G.3), so the list never
+has to change. No image has records of footprints (ADR-017 H), so none has these lists.
+
+> **Known cost.** A union's list is as long as the registrations it is made of, and it stays as long as the
+> records of its region: for an owned region until its owner has ended, and for a shared region, which never
+> retires, until the program ends. The list over a shared storage goes with the storage's manager. A program
+> that collects n footprints one by one keeps n unions and about n²/2 ids of four bytes in all: 2 MB for a
+> thousand, 200 MB for ten thousand. One union of all of them costs n. It took n² steps before as well.
+
+**Tests:** `mt-authority`'s `a_union_asks_each_registration_once_however_often_it_is_named` and
+`a_loan_of_unions_within_unions_is_accepted_without_an_allocation` (a debug build); `executor.rs`'s
+`a_loan_covers_what_a_union_names_again_once`; `ConformanceOwnershipTest >>
+testAnEmptyFootprintIsNamedInAUnionAgainAndAgain`, with forty levels. The first and the third count.
+
+## Amendment: the members of an ended registration (2026-12-27)
+
+A member of a subregion kept the subdivision of the registration after `unregister:`, and no other subregion
+took it: `registerSubregionContaining:` was `InvalidFootprint` for it for good, while a range of it could be
+registered. A program that divides its data anew for each phase met that in the second one. §4.13.5 says now
+that the members belong from the same acceptance to the subdivision that then encloses the ended one, and
+that they may be registered anew, together or apart.
+
+**Nothing moves at `unregister:`.** The members keep the tag of the ended subregion, and that subdivision, which
+is no longer valid, counts as bookkeeping of the runtime from then on, as a lease's fresh one does (C.4, C.8):
+`AuthorityTables::is_direct_member` passes over it. So the acceptance stays the one step in the tables that ends
+the registration. There is no list of members to walk, which the descriptor has given up by then, no write to
+an object, and no round for a shared region. The next registration writes the tags, as every one does. It
+checks each member's live leases and loans as before, so a member whose range is lent is `BorrowConflict`
+until the loan has returned. A range is found by its object and not by the tag, and stays registered through
+both.
+
+**What an attempt has read.** A transaction records what it read of a shared region's object under the object's
+tag, with the state of the grants over that subdivision (ADR-019's amendment on refusals and grants in an
+attempt's view). The next registration takes the object out of the ended subdivision, which no later grant
+concerns, so a loan in the new subregion would not have reached the record: the transaction could commit
+with a read of the slot and a read of something the borrower wrote under the loan. The registration
+therefore changes the state of every subdivision that its members leave (`AuthorityTables::members_leave`),
+in the round that writes the tags. `register_subregion` had done that for the root, and at every registration,
+which threw away the work of attempts that had read any object in no subregion. A registration of former
+members leaves those alone now. An owned region needs none: nobody but the owner reads its objects, and it
+registers nothing inside a transaction.
+
+**The old descriptor** stays invalid. Its footprint id is never issued again (G.3), whatever is registered since.
+
+**Nested subregions** are an optional capability (§4.13.1) that ManyTalk leaves out: the corpus registers under
+the root alone, and no operation names another parent. The tables take one, and the rule holds there: an
+inner subregion stays registered when the outer one ends, and its members belong to the region once it has
+ended as well.
+
+**The control's list** held the descriptor of every registration there had ever been: each collection
+marked them all, and `registeredFootprints` looked at each, so phases became slower the more there had been.
+A list that is full leaves out the ended ones now, as a shared storage's already did
+(`make_registration_room`, which both use). It has room for twice what is registered then. The others
+keep their order, by which `registration_with_id` searches. Every end of a registration takes from the
+descriptor what it covered (the amendment on what a descriptor holds), so nothing is left to do for one
+that the list no longer has when the region retires.
+
+**An ended subdivision goes with its last member.** Objects carry its tag, so it cannot go at the end of the
+registration. But a loan of a whole shared region changes the state of every subdivision in the region, when
+it begins and when it is returned (`grants_change_beneath`), so with one left by each registration the work of
+a phase grew with the number of phases before it. A subregion's record therefore counts its members
+(`Subdivision::members`, in place of the mark that it has none). The count is exact: a subregion never gains
+a member, and an object leaves its tag only in the registration of another subregion, which writes the new
+tags, then changes the state of the grants under the old ones, and takes the members off the ended
+subregion's count last. At zero the record goes and leaves its parent's list. A subregion without a member
+goes when it ends. An attempt that has read under the old tag notices all the same, since the state it compares
+with lies in the stripes, by the tag, and not in the record. The loan of an empty range hinders no
+registration (§4.13.4) and may still name the subdivision, which then stays (`range_grants`).
+
+**The tag stays taken.** A census gives a tag away without a look at the caches of a running process, because
+these name only tags over which the process has authority, and none of those retires while it lives (ADR-022 J
+row 5). An ended subregion's would. Had it been given away, the owner's cached verdict would have admitted an
+access to somebody else's object: with a shared region's, a transaction of the owner missed what another
+process had written. So the region keeps the tag (`RegionEntry::left`, as runs), and it awaits a census with
+the region's own, once the owner has ended: it may be given away with its region only. Until then nobody can
+meet it again, and what a cache, a transaction's reads or a parked process say about it is about nothing. To
+flush the owner's caches at the registration would do as well, but it would be right only as long as every
+place that keeps a verdict is known.
+
+> **Known cost.** Each registration of a subregion takes one of 2³² tags. It comes back once the region's owner
+> has ended, from a shared region, which never retires, not before the program ends: a thousand registrations
+> a second there use them up in about fifty days. In 0.10.0 it was the same, and the record stayed with the
+> tag. It still does where a member dies in an ended subregion, since that one is not counted off.
+
+**Tests.** `ConformanceFormerMemberTest` (F-34.3-867, F-34.3-868, many rounds, and a stranger's transactions
+meanwhile); `ConformanceAuthorityViewTest >> testAReadGivesWayToALoanInANewSubregion`; `mt-authority`'s
+`the_members_of_an_ended_subregion_belong_to_the_one_around_it`, with nested ones; `executor.rs`'s
+`an_image_saved_before_former_members_are_registered_anew` and `a_controls_list_does_not_grow_with_what_has_ended`;
+`FootprintDescriptorTest >> testAControlForgetsTheRegistrationsThatHaveEnded`. The last two count. For the
+subdivisions `ConformanceFormerMemberTest >> testEndedSubregionsLeaveNothingBehind`, which counts them after
+five hundred rounds, and `mt-authority`'s `an_ended_subregion_goes_with_its_last_member` and
+`an_ended_subregion_stays_while_the_loan_of_an_empty_range_names_it`. For the tag `mt-conformance`'s
+`what_was_allowed_under_an_ended_subregion_says_nothing_of_new_objects` (`tx_grants.rs`) and `executor.rs`'s
+`an_owners_end_gives_back_the_tags_of_its_ended_subregions`.

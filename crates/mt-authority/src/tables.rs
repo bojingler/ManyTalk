@@ -291,16 +291,20 @@ pub struct Subdivision {
     /// Live range *grants* (borrows of ranges, M4) over members of this subdivision; while
     /// non-zero the subdivision leaves the cached fast path. Registrations never touch it.
     pub range_grants: u32,
-    /// Whether the registration is still valid (an unregistered subdivision keeps its tag but
-    /// grants nothing narrower than its parent).
+    /// Whether the registration is still valid. An unregistered subregion's members keep its tag, but it
+    /// grants nothing narrower than its parent, whose direct members they are (§4.13.5).
     pub valid: bool,
     /// How many of `children` retired since the list was last compacted (ADR-018 A9.1: a
     /// retired default subdivision leaves its parent's list lazily, so retiring stays O(1)
     /// amortised).
     pub retired_children: u32,
-    /// Whether it is a subregion registered without a member (§4.13.2), an empty footprint, which
-    /// overlaps nothing (§4.13.4): membership is decided at the registration, so it stays one.
-    pub memberless: bool,
+    /// How many objects carry the tag of a registered subregion: as many as it was registered with
+    /// ([`note_members`](AuthorityTables::note_members)), and once it has ended one fewer for each that is
+    /// registered anew ([`members_leave`](AuthorityTables::members_leave)). Exact but for members
+    /// that have died, which still count: a subregion never gains one, and an object leaves its tag
+    /// nowhere else. None before, and for a subdivision of any other kind. A valid one without a member is an
+    /// empty footprint, which overlaps nothing (§4.13.4).
+    pub members: Option<u32>,
     /// Where on the global version clock authority over its storage last came back by an event of
     /// another execution (§3.4.1; ADR-019 C.2).
     pub returned: ReturnPositions,
@@ -538,6 +542,12 @@ pub struct FootprintRecord {
     pub kind: FootprintKind,
     /// Whether the registration is still established (§4.13.4–4.13.5).
     pub valid: bool,
+    /// What a union is made of: the ranges, subregions and storages among its parts and in the unions
+    /// among them, each once and in the order of their ids. A union may name an empty registration, or a
+    /// union of these, as often as a program likes, since it overlaps nothing (§4.13.4), so a walk from part
+    /// to part may take twice as long with each union around it. Whoever asks something of a
+    /// union asks these ([`AuthorityTables::registrations`]). Empty for any other footprint.
+    pub registrations: Arc<[FootprintId]>,
 }
 
 /// Read-write or read-only sharing (§4.14).
@@ -731,6 +741,13 @@ struct RegionEntry {
     default_leases: AtomicU32,
     local_default_leases: AtomicU32,
     manager: Option<Principal>,
+    /// The tags of the subregions that have ended and lost their last member
+    /// ([`AuthorityTables::members_leave`]), as runs: they retire with the region. Empty for a shared
+    /// region, which never does.
+    left: Vec<(u32, u32)>,
+    /// The footprint of the whole region, once somebody has asked for it
+    /// ([`AuthorityTables::whole_region_footprint`]).
+    whole: Option<FootprintId>,
 }
 
 /// The authority tables: regions, subdivisions and footprints, held by id in maps (ADR-018
@@ -849,8 +866,9 @@ pub struct AuthorityTables {
     /// capacity for all of `shared_subdivisions` and a root, so that a grant's return allocates
     /// nothing.
     pub(crate) shared_walk: Vec<SubdivisionId>,
-    /// How many subdivisions were ever registered in shared regions of ordinary objects, which
-    /// never retire.
+    /// How many subdivisions the lists of children in shared regions of ordinary objects name, those
+    /// included that have retired since a list was last compacted
+    /// ([`compact_children`](Self::compact_children)).
     shared_subdivisions: usize,
 }
 
@@ -861,7 +879,7 @@ const SHARED_TAG_FILTER_WORDS: usize = 256;
 /// WS-A9.4): one bit per `tag mod 16384`, set under the tables' write lock when a subdivision of
 /// such a region takes its tag — before any object can carry it — and never cleared, since shared
 /// regions never retire, so their tags never return to a census (ADR-022 J row 5; a reissued
-/// tag a shared region takes is set like any other). A clear bit says that no shared region
+/// tag a shared region takes is set like any other), nor does an ended subregion's. A clear bit says that no shared region
 /// carries the tag, which the trusted accessors and an attempt's owned writes ask on their paths
 /// (one atomic load); a set bit only that one may, which the tables then decide under the lock.
 /// Empty while no shared region lives, region 0 never in it.
@@ -991,6 +1009,8 @@ impl AuthorityTables {
                 default_leases: AtomicU32::new(0),
                 local_default_leases: AtomicU32::new(0),
                 manager: None,
+                left: Vec::new(),
+                whole: None,
             },
         );
         region
@@ -1184,7 +1204,7 @@ impl AuthorityTables {
                 range_grants: 0,
                 valid: true,
                 retired_children: 0,
-                memberless: false,
+                members: None,
                 returned: ReturnPositions::default(),
             },
         );
@@ -1293,25 +1313,45 @@ impl AuthorityTables {
             }
         }
         if let Some(p) = parent {
-            let mut lazy = false;
-            let compact = self.subdivisions.get_mut(&p.0).and_then(|record| {
-                record.retired_children += 1;
-                lazy = record.retired_children == 1;
-                (record.retired_children as usize * 2 > record.children.len())
-                    .then(|| std::mem::take(&mut record.children))
-            });
-            if lazy {
-                self.lazy_parents.push(p.0);
-            }
-            if let Some(mut children) = compact {
-                children.retain(|c| self.subdivisions.contains_key(&c.0));
-                if let Some(record) = self.subdivisions.get_mut(&p.0) {
-                    record.children = children;
-                    record.retired_children = 0;
-                }
-            }
+            self.child_retired(p);
         }
         retired
+    }
+
+    /// The record of a child of `parent` has gone: the list of children is compacted in place once half of it
+    /// has retired.
+    fn child_retired(&mut self, parent: SubdivisionId) {
+        let Some(record) = self.subdivisions.get_mut(&parent.0) else {
+            return;
+        };
+        record.retired_children += 1;
+        let compact = record.retired_children as usize * 2 > record.children.len();
+        if record.retired_children == 1 {
+            self.lazy_parents.push(parent.0);
+        }
+        if compact {
+            self.compact_children(parent);
+        }
+    }
+
+    /// Takes the retired children out of the list of `parent`, if it may name one.
+    fn compact_children(&mut self, parent: SubdivisionId) {
+        let Some(record) =
+            (self.subdivisions.get_mut(&parent.0)).filter(|record| record.retired_children > 0)
+        else {
+            return;
+        };
+        let region = record.region;
+        let mut children = std::mem::take(&mut record.children);
+        let named = children.len();
+        children.retain(|c| self.subdivisions.contains_key(&c.0));
+        if self.is_shared_region(region) {
+            self.shared_subdivisions -= named - children.len();
+        }
+        if let Some(record) = self.subdivisions.get_mut(&parent.0) {
+            record.children = children;
+            record.retired_children = 0;
+        }
     }
 
     /// The region record.
@@ -1910,6 +1950,14 @@ impl AuthorityTables {
             if !entry.control.is_null() {
                 controls.push(entry.control);
             }
+            for &(first, end) in &entry.left {
+                for tag in first..end {
+                    self.actor_tags.set(tag, kind == RetiredKind::Actor);
+                    self.discarded_tags.set(tag, kind == RetiredKind::Discarded);
+                    self.sealed_tags.set(tag, sealed);
+                }
+                push_run(&mut self.awaiting, first, end);
+            }
             stack.push(entry.region.root_sub);
             while let Some(sub) = stack.pop() {
                 if self
@@ -2196,16 +2244,7 @@ impl AuthorityTables {
     /// (ADR-022 J row 5).
     fn compact_lazy_parents(&mut self) {
         for p in std::mem::take(&mut self.lazy_parents) {
-            let Some(mut children) = self.subdivisions.get_mut(&p).and_then(|record| {
-                (record.retired_children > 0).then(|| std::mem::take(&mut record.children))
-            }) else {
-                continue;
-            };
-            children.retain(|c| self.subdivisions.contains_key(&c.0));
-            if let Some(record) = self.subdivisions.get_mut(&p) {
-                record.children = children;
-                record.retired_children = 0;
-            }
+            self.compact_children(SubdivisionId(p));
         }
     }
 
@@ -2370,6 +2409,8 @@ impl AuthorityTables {
                     default_leases: AtomicU32::new(0),
                     local_default_leases: AtomicU32::new(0),
                     manager: None,
+                    left: Vec::new(),
+                    whole: None,
                 },
             );
             self.next_region += 1;
@@ -2471,7 +2512,8 @@ impl AuthorityTables {
 
     /// A footprint of the whole of `region` for its owner `principal` (§4.13.4 whole-region
     /// grants; ADR-018 B.3, `RegionControl >> wholeRegionFootprint`): `OwnershipError` for a
-    /// non-owner. Not a registration; answered afresh at every request.
+    /// non-owner. Not a registration. A region has one, which stands for the region however often it is
+    /// asked for; the descriptors that tell of it are the caller's to make.
     pub fn whole_region_footprint(
         &mut self,
         principal: impl Into<Principal>,
@@ -2481,8 +2523,15 @@ impl AuthorityTables {
         if !self.manages(principal, region) {
             return Err(ErrorCategory::OwnershipError);
         }
-        let root = self.regions[&region.0].region.root_sub;
-        Ok(self.add_footprint(region, FootprintKind::WholeRegion(root)))
+        let entry = &self.regions[&region.0];
+        if let Some(whole) = entry.whole {
+            return Ok(whole);
+        }
+        let whole = self.add_footprint(region, FootprintKind::WholeRegion(entry.region.root_sub));
+        if let Some(entry) = self.regions.get_mut(&region.0) {
+            entry.whole = Some(whole);
+        }
+        Ok(whole)
     }
 
     /// A footprint of every cell of the shared storage whose storage object has identity hash
@@ -2553,6 +2602,20 @@ impl AuthorityTables {
         Ok(())
     }
 
+    /// What a union of `parts` is made of ([`FootprintRecord::registrations`]).
+    fn registrations_among(&self, parts: &[FootprintId]) -> Arc<[FootprintId]> {
+        let mut parts = parts.to_vec();
+        parts.sort_unstable();
+        parts.dedup();
+        let mut all: Vec<FootprintId> = (parts.iter())
+            .flat_map(|part| self.registrations(part))
+            .copied()
+            .collect();
+        all.sort();
+        all.dedup();
+        all.into()
+    }
+
     pub(crate) fn add_footprint(&mut self, region: RegionId, kind: FootprintKind) -> FootprintId {
         let id = FootprintId(self.next_footprint);
         self.next_footprint += 1;
@@ -2566,12 +2629,17 @@ impl AuthorityTables {
                 .or_default()
                 .insert((object_hash, first, id.0), len);
         }
+        let registrations = match &kind {
+            FootprintKind::Union(parts) => self.registrations_among(parts),
+            _ => Arc::default(),
+        };
         self.footprints.insert(
             id.0,
             FootprintRecord {
                 region,
                 kind,
                 valid: true,
+                registrations,
             },
         );
         id
@@ -2599,26 +2667,72 @@ impl AuthorityTables {
         // failure before any effect (`ResourceExhausted` to the program).
         self.take_tag()
             .map_err(|_| ErrorCategory::ResourceFailure)?;
-        // §3.4.1, §4.14.2: the members of a shared region's subregion get its tag, so what an
-        // attempt read of the grants over them under the parent's stands for them no longer.
-        if self.is_shared_region(region) {
-            self.grants_change(GrantSubject::Subdivision(parent.tag()), false);
-        }
         let sub = self.new_subdivision(region, Some(parent), SubdivisionKind::Registered);
         let id = self.add_footprint(region, FootprintKind::Subregion(sub));
         Ok((sub, id))
     }
 
-    /// Marks the subregion `sub`, just registered, as one without a member
-    /// ([`Subdivision::memberless`]): its caller, which moves the members, has none to move, and
-    /// a registered subregion never gains one (§4.13.2). Before anyone can lend it.
-    pub fn note_memberless(&mut self, sub: SubdivisionId) {
-        self.subdivision_mut(sub).memberless = true;
+    /// Objects tagged `tag` leave their subdivision for a subregion just registered, in the round that
+    /// registers it, `count` of them, once their new tags are written. What an attempt read of the grants
+    /// over them in a shared region, it read under this tag (§3.4.1, §4.14.2): the root's, or for a
+    /// former member that of the subregion that has ended, which no later grant concerns. It stands for them
+    /// no longer, so the state of the grants under the tag changes, and the attempt looks again, whether or not
+    /// the subregion still has a record then. Nobody else's reads are touched by a registration.
+    pub fn members_leave(&mut self, tag: Tag, count: u32) {
+        if self.shared_region_of_tag(tag).is_some() {
+            self.grants_change(GrantSubject::Subdivision(tag), false);
+        }
+        let sub = SubdivisionId(tag.0);
+        if let Some(record) = self.subdivisions.get_mut(&sub.0)
+            && !record.valid
+            && let Some(members) = &mut record.members
+        {
+            *members = members.saturating_sub(count);
+            self.remove_if_left(sub);
+        }
     }
 
-    /// Whether `sub` is a subregion registered without a member ([`Subdivision::memberless`]).
+    /// Removes the record of a subregion that has ended and whose last member has left it (§4.13.5;
+    /// ADR-018's amendment on the members of an ended registration): no object carries its tag.
+    ///
+    /// The tag stays taken and awaits no census as long as the region is there. Those live on who had
+    /// authority under it, so their caches and the reads of a transaction may still name it, which says
+    /// nothing about anything while nobody can meet the tag again. A census gives away only tags on which
+    /// nobody has a verdict any more ([`crate::TagReissue`]): this one's turn comes with the region's own, for
+    /// a shared region never.
+    ///
+    /// One that a live loan of an empty range names keeps its record, since the loan's return looks for it,
+    /// and so does one with subdivisions beneath it.
+    fn remove_if_left(&mut self, sub: SubdivisionId) {
+        let left = self.subdivisions.get(&sub.0).is_some_and(|record| {
+            record.kind == SubdivisionKind::Registered
+                && !record.valid
+                && record.members == Some(0)
+                && record.range_grants == 0
+                && record.children.is_empty()
+        });
+        let Some(record) = left.then(|| self.subdivisions.remove(&sub.0)).flatten() else {
+            return;
+        };
+        if let Some(parent) = record.parent {
+            self.child_retired(parent);
+        }
+        if !self.is_shared_region(record.region)
+            && let Some(entry) = self.regions.get_mut(&record.region.0)
+        {
+            push_run(&mut entry.left, sub.0, sub.0 + 1);
+        }
+    }
+
+    /// Notes how many members the subregion `sub`, just registered, has ([`Subdivision::members`]): its
+    /// caller moves them. Before anyone can lend it.
+    pub fn note_members(&mut self, sub: SubdivisionId, count: u32) {
+        self.subdivision_mut(sub).members = Some(count);
+    }
+
+    /// Whether `sub` is a subregion registered without a member ([`Subdivision::members`]).
     pub fn is_memberless(&self, sub: SubdivisionId) -> bool {
-        self.subdivision(sub.tag()).is_some_and(|s| s.memberless)
+        (self.subdivision(sub.tag())).is_some_and(|s| s.valid && s.members == Some(0))
     }
 
     /// Registers a range footprint over `len` logical slots from `first` (0-based) of a member
@@ -2786,34 +2900,24 @@ impl AuthorityTables {
         self.next_footprint
     }
 
-    /// Whether the registration `id` is established: its record is valid and, for a union,
-    /// every part is (§4.13.4). A freed record answers the validity it had when it was freed
-    /// (ADR-018 G.3); an id never issued is invalid.
+    /// Whether the registration `id` is established: its record is valid and, for a union, every
+    /// registration it is made of is (§4.13.4). A freed record answers the validity it had when it was
+    /// freed (ADR-018 G.3); an id never issued is invalid. Allocates nothing: the acceptance of a loan asks
+    /// it ([`install_grants`](Self::install_grants)).
     pub fn footprint_is_valid(&self, id: FootprintId) -> bool {
-        // Unions may lie within unions as deep as a program has nested them: the parts still to look at
-        // are kept in a list, which only a union within a union needs.
-        let mut pending: Vec<&[FootprintId]> = Vec::new();
-        let mut looked_at = std::slice::from_ref(&id);
-        loop {
-            for &id in looked_at {
-                match self.footprint(id) {
-                    Some(record) if !record.valid => return false,
-                    Some(record) => {
-                        if let FootprintKind::Union(parts) = &record.kind {
-                            pending.push(parts);
-                        }
-                    }
-                    None => {
-                        if id.0 >= self.next_footprint || !self.valid_freed.get(id.0) {
-                            return false;
-                        }
-                    }
-                }
-            }
-            match pending.pop() {
-                Some(parts) => looked_at = parts,
-                None => return true,
-            }
+        let established = |id: &FootprintId| match self.footprint(*id) {
+            Some(record) => record.valid,
+            None => id.0 < self.next_footprint && self.valid_freed.get(id.0),
+        };
+        established(&id) && self.registrations(&id).iter().all(established)
+    }
+
+    /// The registrations that the footprint `id` is made of: those of a union however deep the unions
+    /// within it lie, each once ([`FootprintRecord::registrations`]), and any other footprint itself.
+    pub fn registrations<'a>(&'a self, id: &'a FootprintId) -> &'a [FootprintId] {
+        match self.footprint(*id) {
+            Some(record) if matches!(record.kind, FootprintKind::Union(_)) => &record.registrations,
+            _ => std::slice::from_ref(id),
         }
     }
 
@@ -2837,8 +2941,10 @@ impl AuthorityTables {
     /// `InvalidFootprint` for an unknown, already invalid, union or whole-region footprint,
     /// `BorrowConflict` while a live lease depends on it (§4.13.5: unregistration does not revoke
     /// an accepted borrow; ADR-018 C.8). The record is freed at once (ADR-018 G.3): its id answers
-    /// invalid from then on and is never issued again; a subregion's subdivision stays, its
-    /// members keep its tag.
+    /// invalid from then on and is never issued again. The members of a subregion keep its tag, and
+    /// its subdivision stays for that, ended, until the last of them has been registered anew
+    /// ([`members_leave`](Self::members_leave)): they are direct members of the one around it again
+    /// ([`is_direct_member`](Self::is_direct_member)), without a write to any of them.
     pub fn unregister(
         &mut self,
         principal: impl Into<Principal>,
@@ -2870,8 +2976,16 @@ impl AuthorityTables {
         if self.footprint_is_lent(id) {
             return Err(ErrorCategory::BorrowConflict);
         }
+        let subregion = match record.kind {
+            FootprintKind::Subregion(sub) => Some(sub),
+            _ => None,
+        };
         self.invalidate(id);
         self.free_footprint(id);
+        if let Some(sub) = subregion {
+            // One without a member: nobody will leave it.
+            self.remove_if_left(sub);
+        }
         Ok(())
     }
 
@@ -4013,7 +4127,10 @@ mod tests {
             t.whole_region_footprint(4, region),
             Err(ErrorCategory::OwnershipError)
         );
-        assert!(t.whole_region_footprint(3, region).is_ok());
+        // One record for the region, however often its manager asks (§4.13.4).
+        let whole = t.whole_region_footprint(3, region).unwrap();
+        assert_eq!(t.whole_region_footprint(3, region), Ok(whole));
+        assert_ne!(t.whole_region_footprint(3, owned), Ok(whole));
         // Never a transfer unit, never retired, never in an image (J.6, J.8).
         assert_eq!(t.seal(3, region), Err(ErrorCategory::OwnershipError));
         assert!(!t.retire_region(region));
@@ -4286,7 +4403,7 @@ mod reissue_tests {
                 range_grants: 0,
                 valid: true,
                 retired_children: 0,
-                memberless: false,
+                members: None,
                 returned: ReturnPositions::default(),
             }),
             "a fresh record"
@@ -4322,6 +4439,68 @@ mod reissue_tests {
         assert_eq!(t.tag_budget().reissued, 2);
         let last = t.create_region(Domain::Process(9));
         assert_eq!(t.root_tag(last), alias, "issued again, after its proof");
+    }
+
+    #[test]
+    fn an_ended_subregion_goes_with_its_last_member() {
+        // §4.13.5, ADR-018's amendment on the members of an ended registration: once the last member has
+        // been registered anew no object carries the tag, so the record goes. The tag is never issued
+        // again, whatever a census says, for who had authority under it lives on. A thousand phases of two subregions leave no more to a loan of the whole region, which
+        // goes through every subdivision beneath the root, than one.
+        let mut t = AuthorityTables::new();
+        let shared = t.try_create_shared_region(Principal::process(3)).unwrap();
+        let owned = t.create_region(Domain::Process(3));
+        for region in [shared, owned] {
+            let root = SubdivisionId(t.root_tag(region).0);
+            let before = t.subdivision_count();
+            let register = |t: &mut AuthorityTables, members| {
+                let (sub, id) = t.register_subregion(3, root).unwrap();
+                t.note_members(sub, members);
+                (sub, id)
+            };
+            let (old, id) = register(&mut t, 3);
+            t.unregister(3, id).unwrap();
+            t.members_leave(old.tag(), 1);
+            t.members_leave(root.tag(), 1);
+            assert!(
+                t.is_direct_member(region, old.tag()),
+                "two members carry it"
+            );
+            t.members_leave(old.tag(), 2);
+            assert!(t.subdivision(old.tag()).is_none());
+            // One without a member goes when it ends.
+            let (hollow, id) = register(&mut t, 0);
+            assert!(t.is_memberless(hollow));
+            t.unregister(3, id).unwrap();
+            assert!(t.subdivision(hollow.tag()).is_none());
+
+            let mut phase = [register(&mut t, 2), register(&mut t, 2)];
+            for _ in 0..1000 {
+                for (_, id) in phase {
+                    t.unregister(3, id).unwrap();
+                }
+                let next = [register(&mut t, 2), register(&mut t, 2)];
+                // Each takes a member of either.
+                for (sub, _) in [phase, phase].concat() {
+                    t.members_leave(sub.tag(), 1);
+                }
+                phase = next;
+                let beneath = &t.subdivision(root.tag()).unwrap().children;
+                assert!(beneath.len() <= 5, "{beneath:?}");
+            }
+            assert_eq!(t.subdivision_count(), before + 2);
+        }
+        assert_eq!(t.census_limit(), None, "no tag awaits a census");
+        let (mark, held) = (t.next_tag(), t.tag_budget().held);
+        assert_eq!(t.reissue_absent(&census(mark, &[])), 0);
+        assert!(held >= 4000 && t.tag_budget().held == held);
+        let next = t.create_region(Domain::Process(4));
+        assert_eq!(t.root_tag(next).0, mark, "a new tag");
+        assert!(t.shared_subdivisions <= 4, "{}", t.shared_subdivisions);
+        // The owned region's go with it: those two thousand, the three before them and what it has.
+        assert_eq!(t.retire(&[owned], &mut Vec::new()), 1);
+        let mark = t.next_tag();
+        assert_eq!(t.reissue_absent(&census(mark, &[])), 2000 + 2 + 3);
     }
 
     #[test]

@@ -7,6 +7,8 @@ establishment that fails without a child or a lease (F-34.3-021) and the mandato
 cancellation and cleanup failure (F-34.3-022); ConformanceDisjointPlanTest covers disjoint plans
 refused before any callback (F-34.3-023) and sequential lending without overlapping grants
 (F-34.3-024), and an empty range that overlaps nothing (F-34.3-235, F-34.3-236);
+ConformanceFormerMemberTest covers the members of a subregion once it has been unregistered
+(F-34.3-867, F-34.3-868);
 ConformanceSelectedRegionTest covers a region that is selected as an allocation domain while it is
 sealed, transferred or lent, what is never its member, and what a settled child may leave in it that
 cannot be transferred (F-34.3-255 to F-34.3-266, F-34.3-459,

@@ -405,7 +405,8 @@ impl AuthorityTables {
     /// or of a default lease, live or ended, is bookkeeping of the runtime (§4.13.4), and so are
     /// those it lies beneath. Whether a lease still covers the object is another question
     /// ([`ordinary_lease_over`](Self::ordinary_lease_over)). A member of a registered subregion is
-    /// none, one whose registration has ended included: it keeps that subdivision (§4.13.5).
+    /// none. Once the registration has ended it is one again (§4.13.5): it keeps the tag of the ended
+    /// subdivision, which is bookkeeping from then on as well, until it is registered anew.
     pub fn is_direct_member(&self, region: RegionId, tag: Tag) -> bool {
         let Some(root) = self.region(region).map(|r| r.root_sub) else {
             return false;
@@ -418,6 +419,11 @@ impl AuthorityTables {
             match (record.kind, record.parent) {
                 (SubdivisionKind::Fresh(_) | SubdivisionKind::Default(_), Some(parent))
                     if record.region == region =>
+                {
+                    at = parent;
+                }
+                (SubdivisionKind::Registered, Some(parent))
+                    if record.region == region && !record.valid =>
                 {
                     at = parent;
                 }
@@ -3211,8 +3217,7 @@ mod tests {
         // §4.13.2, §4.13.4, §4.21.5: an object that carries the fresh subdivision of an explicit or
         // of a default lease is a direct member of the destination's root subdivision all along,
         // while the lease lives and after it, a descendant's beneath it as well. A member of a
-        // registered subregion is none, one whose registration has ended included (§4.13.5), nor
-        // is another region's object.
+        // registered subregion is none, nor is another region's object.
         let mut w = world();
         let owner = w.owner.clone();
         let root = w.root;
@@ -3223,33 +3228,57 @@ mod tests {
         let beneath = default_sub(&mut w, 9, f2);
         let beside = default_sub(&mut w, 10, root);
         let (part, _) = w.t.register_subregion(&owner, root).unwrap();
-        let (gone, id) = w.t.register_subregion(&owner, root).unwrap();
-        w.t.unregister(&owner, id).unwrap();
         let elsewhere = w.t.create_region(Domain::Process(1));
         let other = SubdivisionId(w.t.root_tag(elsewhere).0);
         let members = |w: &World| {
             [root, f1, f2, beneath, beside].map(|s| w.t.is_direct_member(w.region, s.tag()))
         };
         let none = |w: &World| {
-            [
-                part,
-                gone,
-                other,
-                crate::tables::SubdivisionId(Tag::RUNTIME.0),
-            ]
-            .map(|s| w.t.is_direct_member(w.region, s.tag()))
+            [part, other, crate::tables::SubdivisionId(Tag::RUNTIME.0)]
+                .map(|s| w.t.is_direct_member(w.region, s.tag()))
         };
-        assert_eq!((members(&w), none(&w)), ([true; 5], [false; 4]));
+        assert_eq!((members(&w), none(&w)), ([true; 5], [false; 3]));
         assert!(!w.t.is_direct_member(elsewhere, f1.tag()));
         assert!(w.t.end_default(Pid(9)) && w.t.end_default(Pid(10)));
         w.t.remove_grant(l2).unwrap();
         w.t.remove_grant(l1).unwrap();
-        assert_eq!((members(&w), none(&w)), ([true; 5], [false; 4]));
+        assert_eq!((members(&w), none(&w)), ([true; 5], [false; 3]));
         // What escaped keeps its place when the child is forgotten.
         w.t.note_escape(beside.tag(), None);
         w.t.retire_defaults(&[9, 10]);
         assert!(w.t.is_direct_member(w.region, beside.tag()));
         assert!(!w.t.is_direct_member(w.region, beneath.tag()), "retired");
+    }
+
+    #[test]
+    fn the_members_of_an_ended_subregion_belong_to_the_one_around_it() {
+        // §4.13.5: an unregistered subregion's members are direct members of the subdivision around it
+        // again, without a new tag. The tables nest subregions, though no operation of the corpus does
+        // (§4.13.1): the inner one stays registered when the outer one ends, and its members are the
+        // region's once it has ended too. An ended subregion takes no new one within it.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let (outer, outer_id) = w.t.register_subregion(&owner, w.root).unwrap();
+        let (inner, inner_id) = w.t.register_subregion(&owner, outer).unwrap();
+        let direct = |w: &World| [outer, inner].map(|s| w.t.is_direct_member(w.region, s.tag()));
+        assert_eq!(direct(&w), [false, false]);
+        w.t.unregister(&owner, outer_id).unwrap();
+        assert_eq!(direct(&w), [true, false]);
+        assert!(!w.t.footprint_is_valid(outer_id) && w.t.footprint_is_valid(inner_id));
+        assert_eq!(
+            w.t.register_subregion(&owner, outer),
+            Err(ErrorCategory::InvalidFootprint)
+        );
+        w.t.unregister(&owner, inner_id).unwrap();
+        assert_eq!(direct(&w), [true, true]);
+        let elsewhere = w.t.create_region(Domain::Process(1));
+        assert!(!w.t.is_direct_member(elsewhere, outer.tag()));
+        // What is registered next ends nothing of this: neither old descriptor becomes valid.
+        w.t.register_subregion(&owner, w.root).unwrap();
+        assert_eq!(
+            [outer_id, inner_id].map(|id| w.t.footprint_is_valid(id)),
+            [false; 2]
+        );
     }
 
     #[test]
