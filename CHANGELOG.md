@@ -42,6 +42,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `<primitive: #basicAtPut>`, for example, has at least two arguments; otherwise the primitive does not run.
   The compilers accept such a method and say nothing. In 0.10.0 and before the primitive ran without its
   arguments. The library has no such method.
+- **The verifier checks the number of arguments of every send** (ADR-005). A method that a program assembles
+  from a `MethodModel` is refused with a `CompilationError` when a send in it, to `super` as well, has another
+  number of arguments than its selector takes, or when it makes a block with copied values. Nothing that a
+  compiler makes is refused. In 0.10.0 and before such a model was accepted.
 
 ## [0.10.0] - 2026-12-27
 

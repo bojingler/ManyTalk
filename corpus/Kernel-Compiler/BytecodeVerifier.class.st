@@ -8,7 +8,8 @@ decoding (every byte an instruction, ext prefixes well formed); the operands (li
 range and of the right kind — a selector Symbol for a send, a BindingReference for the global
 instructions, a BlockModel for createBlock, neither for pushLiteral —, temporary indices below
 numTemps, outer accesses naming an existing enclosing scope and slot, receiver-variable indices
-below the instance size when the caller knows it); control flow (jump targets on instruction
+below the instance size when the caller knows it); the counts (a send, to super too, has the
+arguments that its selector takes, createBlock copies no value); control flow (jump targets on instruction
 boundaries inside the code, no reachable path falling off the end, returnMethod only in method code,
 returnBlock and returnNonLocal only in block code); the stack (on every reachable path the depth
 never negative or above maxStack, every join point reached with one depth); the immutable bindings of
@@ -208,6 +209,18 @@ BytecodeVerifier >> checkMutable: aTempDecl pc: pc what: aString [
 ]
 
 { #category : #checks }
+BytecodeVerifier >> checkSend: aUnit pc: pc decoded: decoded [
+	"A send, whose selector literal is a Symbol that takes as many arguments as the send has
+	(Verifier::check_send); numArgs answers -1 for the empty Symbol, which takes none."
+	| literal takes |
+	self checkLiteral: aUnit pc: pc index: (decoded at: 2) accept: [ :each | each isSymbol ] expected: 'a selector symbol'.
+	literal := aUnit literals at: (decoded at: 2) + 1.
+	takes := literal numArgs max: 0.
+	takes = (decoded at: 3) ifFalse: [
+		^ self fail: #Count pc: pc problem: (self textOf: decoded) , ' has ' , (decoded at: 3) printString , ' arguments but ' , (self literalTextOf: literal) , ' takes ' , takes printString ]
+]
+
+{ #category : #checks }
 BytecodeVerifier >> checkOperands: aUnit enclosing: aChain pc: pc decoded: decoded deps: deps isBlock: isBlock [
 	"The operands of one instruction, recording the dependencies it adds (Verifier::check_operands)."
 	| mnemonic a b |
@@ -244,13 +257,14 @@ BytecodeVerifier >> checkOperands: aUnit enclosing: aChain pc: pc decoded: decod
 			expected: 'a plain literal (blocks use createBlock, bindings use pushGlobal)' ].
 	(mnemonic == #pushGlobal or: [ mnemonic == #storeGlobal or: [ mnemonic == #popStoreGlobal ] ]) ifTrue: [
 		^ self checkLiteral: aUnit pc: pc index: a accept: [ :literal | literal isKindOf: BindingReference ] expected: 'a binding literal' ].
-	mnemonic == #send ifTrue: [
-		^ self checkLiteral: aUnit pc: pc index: a accept: [ :literal | literal isSymbol ] expected: 'a selector symbol' ].
+	mnemonic == #send ifTrue: [ ^ self checkSend: aUnit pc: pc decoded: decoded ].
 	mnemonic == #superSend ifTrue: [
-		self checkLiteral: aUnit pc: pc index: a accept: [ :literal | literal isSymbol ] expected: 'a selector symbol'.
+		self checkSend: aUnit pc: pc decoded: decoded.
 		^ deps at: 2 put: true ].
 	mnemonic == #createBlock ifTrue: [
-		^ self checkLiteral: aUnit pc: pc index: a accept: [ :literal | literal isKindOf: BlockModel ] expected: 'a compiled block' ].
+		self checkLiteral: aUnit pc: pc index: a accept: [ :literal | literal isKindOf: BlockModel ] expected: 'a compiled block'.
+		b = 0 ifFalse: [ ^ self fail: #Count pc: pc problem: (self textOf: decoded) , ' copies ' , b printString , ' values but a block copies none' ].
+		^ self ].
 	mnemonic == #returnMethod ifTrue: [
 		isBlock ifTrue: [ ^ self fail: #InvalidReturn pc: pc problem: 'returnMethod inside a block (use returnBlock or returnNonLocal)' ].
 		^ self ].

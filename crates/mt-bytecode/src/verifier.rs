@@ -12,6 +12,8 @@
 //!   `pushLiteral`); temporary indices are below `num_temps`; outer accesses name an
 //!   existing enclosing scope and slot; receiver-variable indices are below the instance
 //!   size when the caller knows it.
+//! - **Counts**: a send, to `super` too, has the arguments that its selector takes
+//!   ([`selector_arity`]); `createBlock` copies no value.
 //! - **Control flow**: jump targets are instruction boundaries inside the code; no
 //!   reachable path falls off the end; `returnMethod` only in method code,
 //!   `returnBlock`/`returnNonLocal` only in block code.
@@ -31,6 +33,7 @@ use std::fmt;
 
 use crate::model::{
     CaptureEntry, CaptureKind, CompiledBlock, CompiledMethod, Literal, TempDecl, TempKind,
+    selector_arity,
 };
 use crate::opcode::Instruction;
 
@@ -53,6 +56,9 @@ pub enum VerifyErrorKind {
     LiteralIndex,
     /// A literal of the wrong kind for the instruction.
     LiteralKind,
+    /// A count that is not that of what the instruction names: the arguments of a send, the
+    /// copied values of a block.
+    Count,
     /// A temporary index out of range.
     TemporaryIndex,
     /// A receiver-variable index out of range.
@@ -437,6 +443,36 @@ impl Verifier<'_> {
         Ok(())
     }
 
+    /// A send, whose selector literal is a symbol that takes as many arguments as the send has.
+    fn check_send(
+        &self,
+        unit: &Unit<'_>,
+        pc: usize,
+        instruction: Instruction,
+        selector: u16,
+        arity: u16,
+    ) -> Result<(), VerifyError> {
+        self.check_literal(
+            unit,
+            pc,
+            selector,
+            |l| matches!(l, Literal::Symbol(_)),
+            "a selector symbol",
+        )?;
+        let literal = &unit.literals[usize::from(selector)];
+        if let Literal::Symbol(name) = literal {
+            let takes = selector_arity(name.as_bytes());
+            if takes != usize::from(arity) {
+                return self.fail(
+                    VerifyErrorKind::Count,
+                    Some(pc),
+                    format!("{instruction} has {arity} arguments but {literal} takes {takes}"),
+                );
+            }
+        }
+        Ok(())
+    }
+
     fn check_operands(
         &self,
         unit: &Unit<'_>,
@@ -500,30 +536,29 @@ impl Verifier<'_> {
             I::PushGlobal(i) | I::StoreGlobal(i) | I::PopStoreGlobal(i) => {
                 self.check_literal(unit, pc, i, Literal::is_binding, "a binding literal")?;
             }
-            I::Send { selector, .. } => self.check_literal(
-                unit,
-                pc,
-                selector,
-                |l| matches!(l, Literal::Symbol(_)),
-                "a selector symbol",
-            )?,
-            I::SuperSend { selector, .. } => {
+            I::Send { selector, arity } => {
+                self.check_send(unit, pc, instruction, selector, arity)?;
+            }
+            I::SuperSend { selector, arity } => {
+                self.check_send(unit, pc, instruction, selector, arity)?;
+                deps.references_self = true;
+            }
+            I::CreateBlock { block, copied } => {
                 self.check_literal(
                     unit,
                     pc,
-                    selector,
-                    |l| matches!(l, Literal::Symbol(_)),
-                    "a selector symbol",
+                    block,
+                    |l| matches!(l, Literal::Block(_)),
+                    "a compiled block",
                 )?;
-                deps.references_self = true;
+                if copied != 0 {
+                    return self.fail(
+                        VerifyErrorKind::Count,
+                        Some(pc),
+                        format!("{instruction} copies {copied} values but a block copies none"),
+                    );
+                }
             }
-            I::CreateBlock { block, .. } => self.check_literal(
-                unit,
-                pc,
-                block,
-                |l| matches!(l, Literal::Block(_)),
-                "a compiled block",
-            )?,
             I::ReturnMethod if in_block => {
                 return self.fail(
                     VerifyErrorKind::InvalidReturn,
@@ -1034,7 +1069,7 @@ mod tests {
         let check = |instructions: &[Instruction], max_stack, expected| {
             let m = method(
                 temps(&[("t", TempKind::Temporary)]),
-                vec![SYM()],
+                vec![Literal::Symbol("bar:".into())],
                 instructions,
                 max_stack,
             );
@@ -1481,7 +1516,7 @@ mod tests {
             1,
         );
         verify_method(&m).unwrap();
-        // createBlock pops its copied values.
+        // createBlock copies no value.
         let b = block(
             temps(&[]),
             vec![],
@@ -1503,7 +1538,68 @@ mod tests {
             ],
             1,
         );
-        assert_eq!(kind_of(verify_method(&m)), VerifyErrorKind::StackUnderflow);
+        assert_eq!(kind_of(verify_method(&m)), VerifyErrorKind::Count);
+    }
+
+    #[test]
+    fn a_send_has_its_selectors_arguments() {
+        for (selector, takes) in [
+            ("bar", 0),
+            ("+", 1),
+            ("bar:", 1),
+            ("bar:baz:", 2),
+            ("änder", 0),
+            ("ändere:", 1),
+            ("ändere:zu:", 2),
+            ("_x", 0),
+            ("×", 1),
+            ("a b", 0),
+            ("", 0),
+        ] {
+            for arity in 0..4 {
+                for send in [
+                    I::Send { selector: 0, arity },
+                    I::SuperSend { selector: 0, arity },
+                ] {
+                    // Enough values for any of the counts, and more than some of them need.
+                    let mut instructions = vec![I::PushSelf; 4];
+                    instructions.extend([send, I::ReturnMethod]);
+                    let m = method(
+                        temps(&[]),
+                        vec![Literal::Symbol(selector.into())],
+                        &instructions,
+                        4,
+                    );
+                    let verdict = verify_method(&m);
+                    if arity == takes {
+                        verdict.unwrap();
+                    } else {
+                        assert_eq!(
+                            kind_of(verdict),
+                            VerifyErrorKind::Count,
+                            "{selector} {arity}"
+                        );
+                    }
+                }
+            }
+        }
+        let m = method(
+            temps(&[]),
+            vec![Literal::Nil, Literal::Symbol("at:put:".into())],
+            &[
+                I::PushSelf,
+                I::Send {
+                    selector: 1,
+                    arity: 0,
+                },
+                I::ReturnMethod,
+            ],
+            1,
+        );
+        assert_eq!(
+            verify_method(&m).unwrap_err().to_string(),
+            "Count at pc 1: send 1 0 has 0 arguments but #at:put: takes 2"
+        );
     }
 
     #[test]

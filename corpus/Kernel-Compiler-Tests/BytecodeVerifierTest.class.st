@@ -186,7 +186,7 @@ BytecodeVerifierTest >> testRejectsBadDecodingAndOperands [
 BytecodeVerifierTest >> testRejectsStackMisuse [
 	| check |
 	check := [ :instructions :maxStack :expected |
-		self assert: (self kindOf: (self method: #(#(#t #temporary)) literals: #(#bar) code: instructions maxStack: maxStack)) equals: expected ].
+		self assert: (self kindOf: (self method: #(#(#t #temporary)) literals: #(#bar:) code: instructions maxStack: maxStack)) equals: expected ].
 	check value: #(#(#returnMethod)) value: 1 value: #StackUnderflow.
 	check value: #(#(#pop) #(#pushSelf) #(#returnMethod)) value: 1 value: #StackUnderflow.
 	check value: #(#(#pushSelf) #(#send 0 1) #(#returnMethod)) value: 2 value: #StackUnderflow.
@@ -299,9 +299,64 @@ BytecodeVerifierTest >> testChecksBlockHeadersAndNonLocalReturnFlags [
 	self assert: (self kindOf: (makeWith value: outerWrong)) equals: #NonLocalReturnFlag.
 	outerRight := self block: #() literals: { inner } code: #(#(#createBlock 0 0) #(#returnBlock)) maxStack: 1 entries: #() depth: 1 nlr: true.
 	self assertAccepted: (makeWith value: outerRight).
-	"createBlock pops its copied values."
+	"createBlock copies no value."
 	block := self block: #() literals: #() code: #(#(#pushNil) #(#returnBlock)) maxStack: 1 entries: #() depth: 1 nlr: false.
-	self assert: (self kindOf: (self method: #() literals: { block } code: #(#(#createBlock 0 1) #(#returnMethod)) maxStack: 1)) equals: #StackUnderflow
+	self assert: (self kindOf: (self method: #() literals: { block } code: #(#(#createBlock 0 1) #(#returnMethod)) maxStack: 1)) equals: #Count.
+	self assert: (self kindOf: (self method: #() literals: { block } code: #(#(#pushSelf) #(#createBlock 0 1) #(#returnMethod)) maxStack: 1)) equals: #Count
+]
+
+{ #category : #tests }
+BytecodeVerifierTest >> testASendHasItsSelectorsArguments [
+	"To super as well; any Symbol has a count, also one that no source can send."
+	{ #bar -> 0. #+ -> 1. #bar: -> 1. #bar:baz: -> 2. #änder -> 0. #ändere: -> 1. #ändere:zu: -> 2. #_x -> 0. #× -> 1. #'a b' -> 0. #'' -> 0 } do: [ :each |
+		0 to: 3 do: [ :count |
+			#(#send #superSend) do: [ :send | | model |
+				model := self method: #() literals: { each key }
+					code: { #(#pushSelf). #(#pushSelf). #(#pushSelf). #(#pushSelf). { send. 0. count }. #(#returnMethod) }
+					maxStack: 4.
+				count = each value
+					ifTrue: [ self assertAccepted: model ]
+					ifFalse: [ self assert: (self kindOf: model) equals: #Count ] ] ] ].
+	self
+		assert: 'Count at pc 1: send 1 0 has 0 arguments but #at:put: takes 2'
+		equals: (BytecodeVerifier verify: (self method: #() literals: #(nil #at:put:) code: #(#(#pushSelf) #(#send 1 0) #(#returnMethod)) maxStack: 1)) messageText
+]
+
+{ #category : #tests }
+BytecodeVerifierTest >> testAModelWithAnotherCountIsNotAssembled [
+	"One byte of a compiled method's model changed, the count of a send's arguments: the assembly refuses
+	it, in the process and in a future."
+	#('counted ^ (Array new: 5) basicAt: 1 put: 2' 'counted ^ super basicAt: 1 put: 2' 'counted ^ [ 3 ] on: Error do: [ :e | e ]' 'counted ^ 3 max: 4') do: [ :source |
+		| model own |
+		model := MethodCompiler modelFor: source in: self class.
+		own := model bytecodes at: model bytecodes size - 1.
+		self assert: (self assemblyVerdictOf: model) isNil.
+		(0 to: 3) do: [ :count |
+			count = own ifFalse: [ | changed here there |
+				changed := self model: model lastSendWith: count.
+				here := self assemblyVerdictOf: changed.
+				self assert: (here beginsWith: 'generated code failed verification: Count at pc ').
+				there := [ [ changed privateAssembleIn: BytecodeVerifierTest source: nil category: nil. nil ]
+					on: CompilationError do: [ :error | error return: error messageText ] ] future value.
+				self assert: here equals: there ] ] ]
+]
+
+{ #category : #helpers }
+BytecodeVerifierTest >> model: aModel lastSendWith: aCount [
+	"aModel with aCount for the arguments of the send before its returnMethod."
+	^ MethodModel
+		selector: aModel selector
+		className: aModel className
+		numArgs: aModel numArgs
+		numTemps: aModel numTemps
+		maxStack: aModel maxStack
+		temps: aModel temps
+		literals: aModel literals
+		bytecodes: ((aModel bytecodes copyFrom: 1 to: aModel bytecodes size - 2) , (ByteArray withAll: { aCount. aModel bytecodes last }))
+		primitive: aModel primitive
+		pragmas: aModel pragmas
+		sourceStart: 0
+		sourceEnd: 0
 ]
 
 { #category : #tests }
@@ -322,6 +377,6 @@ BytecodeVerifierTest >> testErrorsReadAsTheRustVerifierDisplaysThem [
 	self assert: error path isEmpty.
 	self assert: error messageText equals: 'FallsOffEnd at pc 0: ' , error problem.
 	self assert: error description equals: error messageText.
-	self assert: VerifyError kinds size equals: 17.
+	self assert: VerifyError kinds size equals: 18.
 	self assert: (VerifyError kinds includes: #Manifest)
 ]
