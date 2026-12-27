@@ -34,8 +34,20 @@ around an error offers ways to go on, and stricter rules hold for transactions, 
 - **MCP:** `manytalk mcp`, `serve --mcp`, application projects and the Claude Code plugin
   `manytalk` with its guide ([ADR-035](adr/ADR-035-claude-code-mcp.md)).
 
-**On main since 0.10.0:** TESSERA, the extension with remote objects, and what it needs in the kernel, the
-runtime and the command line (D256; the CHANGELOG's `[Unreleased]`, ADR-T01).
+**On main since 0.10.0** (the CHANGELOG's `[Unreleased]` has each):
+- **TESSERA**, the extension with remote objects, and what it needs in the kernel, the runtime and the command
+  line (D256; ADR-T01);
+- **a large project's first start** under `serve` and `mcp`, which the supervisor took for a hang (ADR-035 J.6);
+- **the first part of what 0.10.0 left to 0.11** (D258):
+  - ranges of a shared storage that are registered and lent (§4.14.1, D247), a waiting order for each slot, a
+    control that an actor uses in all its turns (§4.14.4), and members of an ended subregion registered anew;
+  - footprint descriptors that name what they cover and grant nothing of it (§7.5, D248), and a graph lent in
+    parts that children have built (D250);
+  - no handler in between for what a handler's block signals (§5.5.5, D249), a `TransactionFailure` for an
+    exception that left a transaction and that nobody handles (D228), and the first exit of a handler that counts
+    in a failing scope (§10.8, D251);
+  - collected actors as the specification has them, and finalizers as an optional facility (D252);
+  - a runtime layout that every command compares before it opens an image or a kernel.
 
 **Released in 0.10.0** (the CHANGELOG's `[0.10.0]` has each): the Foundation and the Companion of
 2026-12-24, as drafts (D227), and what 0.10.0 takes from them (D221):
@@ -97,17 +109,15 @@ The [README](../README.md) gives the status in short, a line per release.
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
 What is released from `main` from now on is **0.11**: `main` holds TESSERA and writes image format 4 (D256).
-A repair of the 0.10 series is cut from a branch at the tag `v0.10.0`.
+The 0.10 series is repaired from a branch at the tag `v0.10.0`: **0.10.1** comes next, with the faults of isolation
+that 0.11's review has found in 0.10.0 and with a large project's first start (D258).
 
-**0.11** takes up what 0.10.0 leaves:
-- a part of a shared storage that can be lent, first of all (§4.14.1, D247), with the waiting order for each slot
-  and the waiting accesses of the ten cases below; with it, a storage's footprint descriptor that no longer lets
-  its holder read (§7.5), and a control that an actor can use in its later turns (§4.14.4);
-- the other answers of 2026-12-26: footprint descriptors that name what they cover and hold nothing of it, for a
-  failure summary (D248); no handler in between for an error inside a handler's block (D249); parts of a graph that
-  children built (D250); finalizers as an optional facility (D252);
-- `TransactionFailure` for an exception that left a transaction and that nobody handles (D228);
-- the ten cases that D221 puts off, the known deviations of stage 10 among them;
+**0.11** goes on in this order (D258): what is on `main` already; the checks that see more, next below; the rest of
+what 0.10.0 leaves; and the extensions last.
+- **Checks that see a stale reference:** the verifying binary of `scripts/check.sh` and of the release gate is built
+  with debug assertions, without which a reference below the end of the allocated part is read in silence, and one leg
+  collects at a small stress number with the code region off;
+- what is left of the ten cases that D221 puts off, the known deviations of stage 10 among them;
 - an evaluation, in the workspace or over MCP, that waits at its error on request until somebody chooses how it goes
   on: a restart, a value, the message sent again after its method is defined, or giving up (D243);
 - `#resume` on offer for a `ZeroDivide` outside its process, to answer plans and supervised children (D244);
@@ -121,9 +131,14 @@ A repair of the 0.10 series is cut from a branch at the tag `v0.10.0`.
 - **before the next archive:** the paths of the machine that builds it go from the binary, which the trust layer's
   crates bring in (`--remap-path-prefix`), and `scripts/package.sh` refuses one that has any; a timed reading of what
   a program without TESSERA pays, about 1 % more instructions by count, the sends and the comparison of two objects
-  first; and the loader compares the runtime layout too, where `verify` alone does today;
-- a `^` in a cleanup of a scope that is failing, which never overrides the handler or the restart that is leaving it
-  (§10.8, D251): the runtime drops it in one of the two cases, and the other is repaired;
+  first;
+- **the first start of a large project:** the snapshot of its sources leaves the slice of the image, which answers
+  nobody meanwhile, and which the supervisor still ends after 120 s;
+- **a stop of the world with many processes:** `flush_parked_caches` costs about 400 instructions for every live
+  process, 4 million at 10,000;
+- **TESSERA after its merge:** a loop that turns without a rest while something stands unread on a connection, a
+  shorter bound for a process that goes on under an old floor when the authority vanishes without a word, and cases
+  across processes that run on Windows too;
 - a faster multiplication of large Integers, quadratic today, which also shortens the time in which one
   product holds its worker;
 - for the readings: nested blocks whose answer plans do not apply walk the frames again for each plan,
