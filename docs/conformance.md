@@ -3679,7 +3679,7 @@ What the specification leaves to an implementation and ManyTalk does not provide
 rows that wait for it. `docs/coverage.md` lists the rows.
 
 - **condition waits** (§16.9): 64 rows — a transaction that waits until what it read has changed
-- **image save and restore** (§28.7): 20 rows — a save that a running program asks for; `manytalk
+- **image save and restore** (§28.7): 21 rows — a save that a running program asks for; `manytalk
   build` writes the only images (`R-21.1-06`)
 - **finalizers** (§28.4): 26 rows — a callable that runs after an object was reclaimed; the registration
   is refused (`R-21.1-11`)
@@ -3696,10 +3696,11 @@ rows that wait for it. `docs/coverage.md` lists the rows.
 - **nested subregions** (§4.13.1): 1 row — a subregion registered within another; there is no operation
   for it, and `registerSubregionContaining:` refuses a member of a registered subregion with
   `InvalidFootprint`
-- **homes of remote objects** (§1.12): 2 rows — the kernel image has `RemoteObject` and the stand-ins, with
-  what these answer themselves (`F-34.3-889`), and no home: a message that a stand-in passes on signals
-  `RemoteRouteMissing`. TESSERA (`tessera/`) brings the homes, and its suite, which `scripts/check.sh` runs,
-  has the tests of these rows; the matrix names them
+- **homes of remote objects** (§1.12, §15.13): 6 rows — the kernel image has `RemoteObject` and the
+  stand-ins, with what these answer themselves (`F-34.3-889`), and no home: a message that a stand-in passes
+  on signals `RemoteRouteMissing`. TESSERA (`tessera/`) brings the homes. Its suite, which `scripts/check.sh`
+  runs, has the tests of `F-34.3-890` and `F-34.3-891`; what the other four ask for is not met yet. The matrix
+  says for each row what shows it or what is missing
 - **kept waiting attempt** (§4.14.2, §34.3): 2 rows — a variant of the internal retry that ManyTalk
   does not use
 - **transactional clearing** (§28.4, §34.3): 2 rows — a variant of the collection's timing that

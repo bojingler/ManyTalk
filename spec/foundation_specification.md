@@ -870,6 +870,14 @@ Outside a transaction, a message so passed is a strict query (TESSERA §1.1.4). 
 
 Inside a transaction nothing is sent to a home. A message that the stand-in does not answer itself fails before effect, notwithstanding §16.6 with the error that the corpus names for an undeclared read. A keyed request signals `TransactionEffectError` before effect. In the turn of a home, a deeply immutable object of another home that the request declared for reading is read from what was staged (TESSERA §1.2).
 
+For a stand-in, `a = b` answers `a == b`, and `hash` answers `identityHash`. The `=` and `hash` methods of its class are not activated, and nothing is sent. They decide only within the home, so two objects can be `=` there while their stand-ins are not. A class whose objects are to be compared by content from outside offers a selector of its own.
+
+### 1.13 Deeply immutable remote objects
+
+For the primitives of TESSERA §1.1.3, a value counts as deeply immutable only if every identity reference that it embeds, directly or through its components (§1.4), leads to a deeply immutable remote object. Any other value is treated as the mutable object that it reaches: `isDeeplyImmutable` answers `false` for it, and a graph that reaches it is not frozen.
+
+A store into a frozen temporary, or into a deeply immutable object of the home, is not refused at the store. It is found when the evaluation ends, from what the turn would publish, and the turn is then recorded as `Rejected(ImmutabilityViolation)`. TESSERA §1.1.3 refuses at the store. The two differ where the turn restores the content before it ends, which is not found, and where the turn ends in another way first, which then decides its outcome.
+
 ---
 
 ## 2. Identity objects and hashing
@@ -910,6 +918,10 @@ A definitive identity hash:
 An implementation must not return a temporary hash and repair its consequences at publication.
 
 For an identity receiver, `identityHash` answers this hash. It is a protected operation, and no class defines it (§1.7.4).
+
+A remote object that a turn creates and publishes is one object before and after the turn. The allocation of the evaluation is discarded with its transaction (§19.5). The object that its home then holds has the same OID, and with it the same identity and the same `identityHash` (§2.2).
+
+This holds for remote objects alone. An identity object of another class that a remote object holds is private to its home, and it has identity within one evaluation only. Its `identityHash` and its object ID may differ from one turn to the next and from one replica of the home to another, and a program does not keep either in the state of a home.
 
 ### 2.3 Hash finalization is not publication
 
@@ -8391,6 +8403,12 @@ The handle does not answer the same in every order. A program that terminates an
 
 A program that must know whether its initializer began lets the initializer say so, through storage that the program can read. An initializer that should stop when its actor is terminated reaches a cancellation point, as any code does that is to be cancelled (§8.2). An initializer that names no such point is not thereby certain to complete. A VM scheduling safe point may deliver the request wherever the implementation permits delivery, so the same initializer can be cancelled after its start or can complete, on different implementations or in different runs: the second and the third order of events above. Only a cleanup block defers the request on every implementation (§8.4).
 
+### 15.13 The turn of a home
+
+In the turn of a home, a rejection that TESSERA records for the turn is decided where its condition arises (TESSERA §1.1.4). A handler in the code of the turn may run for its signal. Whatever that handler does, the turn ends as rejected, and nothing that the code did afterwards is recorded.
+
+The operations by which the code of a turn addresses its own turn are not signals for the handlers of that code: the outbox, the three primitives of TESSERA §1.1.3, and the read of a staged object. No handler in the code of the turn accepts or resumes one.
+
 ---
 
 # Part V — Transactions
@@ -13837,6 +13855,8 @@ Each external interface declares in its contract what its handles are in a resto
 
 A stand-in is saved as its class, its OID, and its timeline. In a restoration it denotes the same object, and it is `==` to every other stand-in for that object.
 
+**Homes:** A home is not continued by a restoration. An actor that served a home at the cut serves nothing in a restoration: it allocates no OID and no effect ID, admits no request, answers no query, and proposes nothing, until the home has been recovered from its own log (TESSERA §5.1) or activated as a new recovery lineage (TESSERA §6.4.3). The same holds for an actor that serves the identity authority, the directory, or the journal: in a restoration it gives out nothing and records nothing until it has been recovered by its own protocol. The saving system is not affected. A stand-in in the saving system and one in a restoration denote one object, at its home, and what one of the systems does to it the other observes. A remote object is the one exception to the rule that an object of one system is not an object of another (§28.7.5).
+
 **Operations in progress:** An execution that is inside an external operation at the cut is saved at the call. In the saving system the operation completes as if no save had occurred. In a restoration it ends at the call with the failure that its contract names for a restoration, or it is performed again where the contract declares repetition safe (§30.3). What it effected before the cut has happened once, outside both systems.
 
 **Finalizers:** A registration is saved with its state (§28.7.2). A finalizer that releases an external resource can therefore run in the saving system and in each restoration. In a restoration it finds a stale handle and releases nothing. A finalizer runs at most once in each system (§28.4).
@@ -14943,6 +14963,11 @@ Conformance testing must cover combinations, including:
 - **F** (remote objects) inside a transaction, a message that a stand-in passes on and a keyed request each failing before anything is sent, and `==`, `class`, and a comparison with a value answering;
 - **F** (remote objects) a query that would change its receiver being refused, with the object unchanged;
 - **F** (remote objects; image save and restore) a stand-in saved and restored being `==` to a new one for the same object;
+- **F** (remote objects) an undeclared read, an outbox instruction, and a freezing primitive in a turn, each within a handler for `Exception` of the turn's own code: the turn recorded as rejected for the first, the instruction recorded and the graph frozen for the others;
+- **F** (remote objects) the `identityHash` of a remote object being the same in the turn that creates it, in its home afterwards and after a recovery from the log, and through a stand-in;
+- **F** (remote objects) two objects that their class makes `=` by content: `=` in their home, not `=` through their stand-ins, and a `Set` of the stand-ins holding both;
+- **F** (remote objects) a store into a frozen `Array` that is not undone in the same turn: the turn recorded as rejected;
+- **F** (remote objects; image save and restore) two systems started from an image that holds a home: neither serving the home or giving out an OID before it has been recovered;
 - **F** (live shared lexical bindings) transactional captured cell written by another process between snapshot and abort (§17.2’s no-physical-snapshot rule);
 - **F** (replay) replay divergence handling and cancellation-observation-point fidelity;
 - **B** an allocation whose weak references a collection has cleared being yielded by no later weak-reference read or instance enumeration.

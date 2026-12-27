@@ -753,6 +753,11 @@ D-numbers at the merge):
   object ID is its OID, two references to it are `==` exactly when the OIDs are the same, and a stand-in is no
   object of its own. The Foundation cites TESSERA under "Status and purpose". Its §1.12 has the rules of stand-ins,
   as D.3 to D.5 have them, and §28.7.4 what an image holds of one.
+  *Decided 2026-12-28* (the administrator), **not built yet**: `=` on a stand-in compares identity, and `hash` answers
+  `identityHash` (§1.12; D.3 passes `=` on). In the turn of a home no handler of the turn's own code takes a rejection,
+  an instruction for the outbox or a freezing (§15.13; C.8, C.9, D.9). The hash of a remote object is its OID's from the
+  first question on (§2.2; B.4). An `Array` that a turn has frozen and changes is found (§1.13; C.9). An image does not
+  continue a home (§28.7.4; D.6).
 - **T11, the write set:** `Transaction class >> writtenObjects` in TM1 (H2).
 - **T12, the float type:** CBOR's binary64 item (E.2).
 - **T18, blocks (2026-11-25):** "Hood item now, in TM1": H10 (F), the block form D.10.

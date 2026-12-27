@@ -9683,5 +9683,6 @@ The Foundation names remote objects among its features (§1.12, §34.3). The ker
 class `RemoteObject` and the stand-ins, and TESSERA the other, the homes. So the statement of A.2 lists **homes
 of remote objects** among what is left out, and the kernel's tests show what a stand-in answers without a home
 (`F-34.3-889`, stage 1). The rows that need a home (`F-34.3-890`, `F-34.3-891`) wait at stage 9: a stage gate runs
-the corpus, and their tests are in TESSERA's suite, which `scripts/check.sh` runs. Their notes name them. An image
+the corpus, and their tests are in TESSERA's suite, which `scripts/check.sh` runs. Their notes name them. So do
+`F-34.3-893` to `F-34.3-896`, of which the notes say what is not met yet. An image
 that is built with TESSERA has the homes, and its statement is still the kernel's.
