@@ -1982,10 +1982,6 @@ impl Interpreter {
         if M::SPECULATIVE {
             return self.level0_drop(heap, process, mt_process::DropCause::Guard);
         }
-        let forward = match require(self.selectors.remote_forward, "remoteForward:arguments:to:") {
-            Ok(s) => s,
-            Err(e) => return Step::Error(e),
-        };
         let mark = self.scratch.len();
         self.scratch.push(selector);
         // The Array is an object the runtime creates for the execution itself (ADR-018 C.2), as
@@ -2010,6 +2006,12 @@ impl Interpreter {
         let stand_in = process.stack[base - 1];
         let class = match self.class_of(heap, stand_in) {
             Ok(c) => c,
+            Err(e) => return Step::Error(e),
+        };
+        // Read after the Array's allocation, a collection point that moves the symbol where the
+        // kernel's objects are not frozen (`--gc-frozen-code off`).
+        let forward = match require(self.selectors.remote_forward, "remoteForward:arguments:to:") {
+            Ok(s) => s,
             Err(e) => return Step::Error(e),
         };
         process.stack.truncate(base - 1);

@@ -48,7 +48,7 @@ TesseraConnectionsTest >> setUp [
 
 { #category : #helpers }
 TesseraConnectionsTest >> stepUntil: aBlock [
-	"Step every machine's connections in turn until aBlock holds; fails after 30 s (TesseraTestDeployment until:step:)."
+	"Step every machine's connections in turn until aBlock holds; fails after 55 s (TesseraTestDeployment until:step:)."
 	(TesseraTestDeployment until: aBlock step: [
 		TesseraConnections wait: all millis: 5.
 		all do: [ :each | each step ] ])
@@ -340,7 +340,11 @@ TesseraConnectionsTest >> testAPeerThatDoesNotReadHoldsNobodyUp [
 	self assert: got asArray equals: { #[7] }.
 	all addLast: two.
 	got := OrderedCollection new.
-	self stepUntil: [ got addAll: (self framesOf: two). got size = 8 ].
+	"node-1 reads its links, as every loop does: while something stands unread on one, no wait rests."
+	self stepUntil: [
+		one read: { slow. quick } do: [ :link :payload | self fail: 'nobody writes to node-1' ].
+		got addAll: (self framesOf: two).
+		got size = 8 ].
 	1 to: 8 do: [ :i |
 		self assert: (got at: i) size equals: 1048577.
 		self assert: (got at: i) last equals: i ].

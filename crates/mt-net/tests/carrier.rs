@@ -742,6 +742,59 @@ fn a_record_sent_in_part_is_finished_before_the_next() {
     assert_eq!(&read[written..], b"after");
 }
 
+/// What a write sealed and the socket did not take goes out with the next wait, also where the
+/// connection is ready all the time, since something stands on it that nobody reads.
+#[test]
+fn what_was_sealed_goes_out_though_something_stands_unread() {
+    let (pool, veils) = pool(2);
+    let (own, mut stream, mut veil) = with_secured_stranger(&pool, &veils);
+    let text = pattern(1 << 20, 5);
+    let mut count = 0;
+    // Until the socket takes no more: the last record sealed is in the carrier, whole or in part.
+    loop {
+        let Ok(Outcome::Written(written)) = run(&pool, write_op(own, &text, NOW)) else {
+            panic!("a write fails");
+        };
+        count += written;
+        if written < text.len() {
+            break;
+        }
+        if count >= 256 << 20 {
+            eprintln!("skipped: this system's loopback takes 256 MiB that nobody reads");
+            return;
+        }
+    }
+    veil.seal(b"!").unwrap();
+    stream.write_all(&sent(&mut veil)).unwrap();
+    assert_eq!(ready(&pool, &[own], PATIENT), [0]);
+    let read = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            let mut bytes = vec![0; 1 << 16];
+            while read.load(Ordering::Acquire) < count {
+                let Ok(taken) = stream.read(&mut bytes) else {
+                    return;
+                };
+                let mut from = &bytes[..taken];
+                while !from.is_empty() {
+                    veil.take(&mut from).unwrap().unwrap();
+                    read.fetch_add(veil.plain.len(), Ordering::AcqRel);
+                    veil.plain.clear();
+                }
+            }
+        });
+        // Nobody reads the byte nor writes; the wait alone is asked.
+        let started = Instant::now();
+        while read.load(Ordering::Acquire) < count && started.elapsed() < Duration::from_secs(5) {
+            assert_eq!(ready(&pool, &[own], NOW), [0]);
+        }
+    });
+    assert_eq!(read.into_inner(), count);
+}
+
 #[test]
 fn keys_are_not_changed_without_end_while_nothing_is_written() {
     let (pool, veils) = pool(1);

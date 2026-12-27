@@ -858,7 +858,9 @@ the stand-in's runtime layout version record the header and the layout.
   (the home region), the stack's receiver and arguments replaced by the stand-in's class, the
   selector, the Array and the stand-in, and `remoteForward:arguments:to:` sent to the class in the
   send's own mode — ordinary execution, a transaction's attempt, the `Level0` continuation, the
-  chain. A speculative attempt is dropped at the forward (`DropCause::Guard`), its inline send
+  chain. The selector `remoteForward:arguments:to:` is read after the `Array` is made, which may
+  collect and move it (`--gc-frozen-code off`, a re-formed code region, a build's boot phase; *amended
+  2026-12-27*). A speculative attempt is dropped at the forward (`DropCause::Guard`), its inline send
   forwarding in the continuation. **A departure from D.2's text**, as the slice's brief settled
   it: the miss goes to the class side's `remoteForward:arguments:to:` with the stand-in, not to a
   protocol method `forward:arguments:`; so the protocol holds only what a stand-in answers itself,
@@ -5993,7 +5995,11 @@ The node loops, `TesseraChannelLink` among them, do not use it yet: that is slic
 - **What a write counts.** `netWrite` answers how many bytes it sealed. At its deadline the socket may
   not have taken the last of them; they leave with the next operation on the connection, and
   `netReady` asks the system for room while some wait. They cannot be taken back: a record sealed is
-  a record the peer counts.
+  a record the peer counts. *Amended 2026-12-27:* `netReady` also sends itself what waits, on every
+  connection it is given, ready or not. It asked the system nothing about a connection that was
+  ready, so that where something stood unread on one and nobody read or wrote there any more, the
+  last bytes sealed stayed for good, while the peer waited for the end of its message (found on
+  Windows under load; `what_was_sealed_goes_out_though_something_stands_unread`).
 - **Failure and cut.** After a failure of the carrier the alert is sent, every later operation fails,
   and plain bytes that had arrived and were not read are dropped. A connection that ends without its
   peer's `close_notify` first gives what came before, then fails; it never answers an end of file.

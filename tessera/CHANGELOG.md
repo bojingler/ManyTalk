@@ -24,6 +24,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - The checker takes a nested value of any depth on Windows too.
 - **A node's loop closes its connections before it says that it has ended**, and not after: who reads that end may end the
   loop's process, and a listener stayed open then. A listener that is refused its rule on pending connections is closed.
+- **The end of a message is sent also where something stands unread on its connection.** The last 64 KB at most could
+  stay behind in the runtime for good, and the peer waited for them, if nobody read or wrote on that connection any more
+  while a message of the peer stood there. A node, its server and the authority read all their connections in each round.
+- **A message forwarded by a stand-in survives a collection at any moment.** The runtime held the forward's selector
+  across an allocation; where the kernel's symbols may move (`--gc-frozen-code off`), the program could end there.
 - The tests of nodes wait by time and not by rounds, and turn a key epoch once the authority's clock has moved on, which
   on Windows takes up to 15.6 ms.
 

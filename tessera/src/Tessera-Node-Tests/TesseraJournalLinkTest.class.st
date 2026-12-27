@@ -42,7 +42,7 @@ TesseraJournalLinkTest >> linkTo: aRole port: aPort over: someConnections [
 
 { #category : #helpers }
 TesseraJournalLinkTest >> passes: aLoop links: someLinks over: someConnections probe: aProbe until: aBlock [
-	"The journal's loop and node-1's links take their passes until aBlock holds, for 30 s; whether it did (TesseraTestDeployment until:step:)."
+	"The journal's loop and node-1's links take their passes until aBlock holds, for 55 s; whether it did (TesseraTestDeployment until:step:)."
 	^ TesseraTestDeployment until: aBlock step: [
 		TesseraConnections wait: (aLoop isStopped ifTrue: [ { someConnections } ] ifFalse: [ { someConnections. aLoop connections } ]) millis: 5.
 		aLoop isStopped ifFalse: [ aLoop pass ].

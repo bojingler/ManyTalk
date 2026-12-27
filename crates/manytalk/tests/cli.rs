@@ -440,6 +440,63 @@ fn usage_and_unimplemented_commands() {
 
 /// Runs `manytalk args` with its standard output a pipe whose read end is closed after the first
 /// line, as `| head -1` closes it: the first line, the exit status and standard error.
+/// Every allocation is followed by a collection that moves what may move, the kernel's symbols too
+/// (`--gc-frozen-code off`), so that a reference the runtime holds across an allocation without a
+/// root points nowhere: under both executors, the tests of the stand-ins that take a second or two
+/// so. `remote_forward` had taken its selector before it made the Array of the arguments.
+#[test]
+fn a_send_to_a_stand_in_survives_a_collection_at_every_allocation() {
+    let corpus = corpus_dir();
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let dir = temp_dir("collections");
+    let image = dir.join("kernel.mtimage");
+    let image = image.to_str().unwrap();
+    let built = manytalk(&["build", corpus.to_str().unwrap(), "-o", image]);
+    assert!(built.status.success(), "{}", stderr(&built));
+    let tests = [
+        "testAForward",
+        "testALevel1Copy",
+        "testAResident",
+        "testAStandIn",
+        "testAWeak",
+        "testACopyOfAStandIn",
+        "testAnUnknown",
+        "testAnUnroutedClass",
+        "testAnother",
+        "testBasicNew",
+        "testClassAndReflection",
+        "testEquality",
+        "testIdentity",
+        "testInlinedControl",
+        "testPerform",
+        "testReflection",
+        "testTheHeader",
+        "testTheMaker",
+        "testTheProtocol",
+    ]
+    .map(|name| format!("RemoteStandInTest>>{name}"));
+    let mut args = vec!["test", "--image", image, "--gc-frozen-code", "off"];
+    args.extend(["--timeout", "120", "--jobs", "4"]);
+    for name in &tests {
+        args.extend(["--filter", name]);
+    }
+    for executor in [&[][..], &["--parallel", "--workers", "2"]] {
+        let run = common::manytalk_command()
+            .env("MANYTALK_GC_STRESS", "1")
+            .args(&args)
+            .args(executor)
+            .output()
+            .expect("the manytalk binary runs");
+        let out = stdout(&run);
+        assert!(run.status.success(), "{executor:?}: {out}{}", stderr(&run));
+        assert!(out.contains("21 tests: 21 passed"), "{executor:?}: {out}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 fn first_line_then_close(args: &[&str]) -> (String, ExitStatus, String) {
     let mut child = common::manytalk_command()
         .args(args)

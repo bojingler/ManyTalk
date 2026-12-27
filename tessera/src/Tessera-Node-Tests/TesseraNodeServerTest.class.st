@@ -62,7 +62,7 @@ TesseraNodeServerTest >> next: aLink of: someConnections [
 
 { #category : #helpers }
 TesseraNodeServerTest >> passUntil: aBlock [
-	"The server and the callers take their passes until aBlock holds; fails after 30 s (TesseraTestDeployment until:step:)."
+	"The server and the callers take their passes until aBlock holds; fails after 55 s (TesseraTestDeployment until:step:)."
 	(TesseraTestDeployment until: aBlock step: [
 		TesseraConnections wait: { server connections } , callers asArray millis: 5.
 		server pass.

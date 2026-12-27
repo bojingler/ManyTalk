@@ -366,11 +366,16 @@ impl Secured {
     }
 
     /// For `netReady`: `None` when the connection is ready, else what to ask the socket for. With
-    /// `moved`, the socket was reported and is taken as far as it goes first.
+    /// `moved`, the socket was reported and is taken as far as it goes first. What waits to be sent
+    /// goes out in either case: a connection that is ready is asked nothing of its socket, and as
+    /// long as nobody reads what stands on it no other operation may come, while the peer waits for
+    /// the end of what was sealed.
     pub(super) fn look(&self, stream: &TcpStream, moved: bool) -> Option<Interest> {
         let mut state = lock(&self.state);
         if moved {
             state.turn(stream);
+        } else {
+            state.flush(stream);
         }
         (!state.is_ready()).then(|| state.interest())
     }

@@ -72,7 +72,7 @@ TesseraIssuerTestCase >> connectionsOf: aStore [
 
 { #category : #helpers }
 TesseraIssuerTestCase >> stepUntil: aBlock [
-	"The authority's loop and every machine's connections in turn until aBlock holds; fails after 30 s (TesseraTestDeployment until:step:)."
+	"The authority's loop and every machine's connections in turn until aBlock holds; fails after 55 s (TesseraTestDeployment until:step:)."
 	(TesseraTestDeployment until: aBlock step: [
 		TesseraConnections wait: { loop connections } , all asArray millis: 5.
 		loop pass.
