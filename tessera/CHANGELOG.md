@@ -11,6 +11,18 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### With the merge into main (2026-12-27)
+
+- **A default action that leaves its handler is a rejection.** An application's Warning whose default action ends with
+  `return:` or `retryUsing:`, handed on by one of its handlers, put a value of its own in the place of the turn's
+  outcome: the caller got an internal error in place of an answer. The home went on, and nothing wrong was recorded.
+- **What a turn refuses is signalled where the application asked**, and a default action runs where its Warning was
+  signalled, so that the application's handlers see what they see outside a turn, also under the handler search of
+  ManyTalk 0.11. [docs/guide.md](docs/guide.md) names what stays different once a handler has handed a Warning on.
+- `TesseraExampleDeployment walk`, the example that the README begins with, reads the entries of version 7 and runs to
+  its end again.
+- The checker takes a nested value of any depth on Windows too.
+
 ### TESSERA v1.6's thirteenth and fourteenth draft (2026-12-26)
 
 The thirteenth draft answers the two findings of the review before the merge, with edition 18 of the reproducibility

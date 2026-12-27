@@ -1198,6 +1198,54 @@ TesseraHomeTest >> testWhatADefaultActionSignalsIsTheTurns [
 	self assert: refused text equals: #'LimitExceeded(instructionSet)'
 ]
 
+{ #category : #tests }
+TesseraHomeTest >> testWhatTheTurnRefusesIsSignalledWhereItWasAsked [
+	"A handler of the application around its question to the turn is asked before the turn's own: it sees the violation of §1.1.3 — its own refusal, a read of the clock, then ends the attempt, where the violation alone is recorded as a rejection —, and it may take the refusal of an effect in a query."
+	| refused |
+	self assert: (self submit: #stock:count: with: { 'widget'. 1 } token: 't1') isCommitted.
+	self assert: (self submit: #publishItem: with: { 'widget' } token: 't2') isRejected.
+	refused := self submit: #readingTheClockAfter:with: with: { #publishItem:. { 'widget' } } token: 't3'.
+	self assert: refused kind equals: #notAdmitted.
+	self assert: refused text equals: #'LimitExceeded(instructionSet)'.
+	self assert: (self query: #tell: with: { 'few left' }) kind equals: #mutationRequiresRequest.
+	self assert: (self query: #catching:with: with: { #tell:. { 'few left' } }) result equals: #caught
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testADefaultActionAfterAHandlerHandedItsWarningOn [
+	"As testWhatADefaultActionSignalsIsTheTurns, with a handler of the application that hands the Warning on by pass or outer first."
+	#(#pass #outer) do: [ :way | | failed |
+		{ 'answer' -> #answered. 'warn and answer' -> #answered. 'resume' -> 5. 'choose' -> 6. 'enqueue' -> 1 } do: [ :each |
+			self assert: (self submit: #pass:warn: with: { way. each key } token: way , each key) result equals: each value ].
+		failed := self submit: #pass:warn: with: { way. 'fail' } token: way , 'fail'.
+		self assert: failed isRejected.
+		self assert: failed detail equals: #(#signal #Error 'the default action failed') asArray.
+		#('fail' 'warn') do: [ :each |
+			self assert: (self submit: #catching:with: with: { #pass:warn:. { way. each } } token: 'c' , way , each) result equals: #caught ] ]
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testADefaultActionThatLeavesTheTurnIsTheApplicationsFailure [
+	"A default action that returns or retries as only a handler may: no value of its own takes the place of the turn's outcome. The request is recorded as rejected, a query answers the failure, and the home goes on; so too where a handler handed the Warning on."
+	#('return' 'retry using') do: [ :each |
+		{ #warn:handling: -> { each. false }. #pass:warn: -> { #pass. each }. #pass:warn: -> { #outer. each } } doWithIndex: [ :send :i | | rejected |
+			rejected := self submit: send key with: send value token: each , i printString.
+			self assert: rejected isRejected description: each , i printString.
+			self assert: (rejected detail first: 2) equals: #(#signal #CannotReturn) asArray.
+			self assert: (self submit: #stock:count: with: { 'widget'. i } token: 's' , each , i printString) isCommitted ] ].
+	self assert: (self query: #sold with: #()) result equals: 0
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAnExceptionThatIsNoErrorOfADefaultActionFindsTheApplicationsHandler [
+	"One that is neither an Error nor a Warning, as testADefaultActionAfterAHandlerHandedItsWarningOn has an Error."
+	#(#pass #outer) do: [ :way | | rejected |
+		self assert: (self submit: #catchingAny:with: with: { #pass:warn:. { way. 'signal no error' } } token: 'c' , way) result equals: #caught.
+		rejected := self submit: #pass:warn: with: { way. 'signal no error' } token: 'n' , way.
+		self assert: rejected isRejected.
+		self assert: rejected detail equals: #(#signal #Exception 'no carrier') asArray ]
+]
+
 { #category : #'tests - nesting' }
 TesseraHomeTest >> testABindingNestedToTheBoundIsAcceptedAndOneDeeperIsMalformed [
 	"§7.2 L2195, 'Too deep a value' (TESSERA v1.6's fourteenth draft): a request whose binding nests 4,096 levels by itself, one more than its records allow (§1.3 L578), is malformed and creates no request record, as a status lookup with it is; one of 4,095 commits, and a replica rebuilt from the log answers its retry."

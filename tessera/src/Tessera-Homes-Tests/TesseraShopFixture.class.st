@@ -579,6 +579,31 @@ TesseraShopFixture >> signalPlain [
 	^ Exception new signal: 'no carrier'
 ]
 
+{ #category : #refused }
+TesseraShopFixture >> readingTheClockAfter: aSelector with: someArguments [
+	"A send of this object's own under a handler of errors that reads the clock, which no turn may: so a test sees by the refusal that the handler ran."
+	^ [ self perform: aSelector withArguments: someArguments ] on: Error do: [ :e | e return: SystemClock monotonicMillis ]
+]
+
+{ #category : #refused }
+TesseraShopFixture >> catching: aSelector with: someArguments [
+	"A send of this object's own under a handler of errors."
+	^ [ self perform: aSelector withArguments: someArguments ] on: Error do: [ :e | e return: #caught ]
+]
+
+{ #category : #refused }
+TesseraShopFixture >> catchingAny: aSelector with: someArguments [
+	"A send of this object's own under a handler of every exception but a Warning."
+	^ [ self perform: aSelector withArguments: someArguments ] on: Exception do: [ :e | (e isKindOf: Warning) ifTrue: [ e pass ] ifFalse: [ e return: #caught ] ]
+]
+
+{ #category : #requests }
+TesseraShopFixture >> pass: aSelector warn: aText [
+	"A Warning with a default action of its own (TesseraFussyWarning) that a handler here hands on, by pass or by outer."
+	sold := sold + 1.
+	^ [ TesseraFussyWarning signal: aText ] on: Warning do: [ :w | w perform: aSelector ]
+]
+
 { #category : #requests }
 TesseraShopFixture >> passWarning: aSelector [
 	"A Warning that a handler here hands on, by pass or by outer; then the turn goes on."

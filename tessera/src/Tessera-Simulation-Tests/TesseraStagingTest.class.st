@@ -339,6 +339,19 @@ TesseraStagingTest >> testReadingAnObjectDeclaredForTestingAloneIsUndeclaredRead
 ]
 
 { #category : #tests }
+TesseraStagingTest >> testAReadThatTheTurnRefusesIsSignalledWhereItWasSent [
+	"§1.2 rule 7: a handler of the application around a send to an object of another home is asked before the turn's own, for a declared mutable object as for one that nothing declares. Its own refusal, a read of the clock, then ends the attempt, where the read alone is recorded as a rejection."
+	| catalogue crossHome undeclared |
+	catalogue := self publishCatalogue.
+	crossHome := self submitToSecond: (self atSecond: #readingTheClockAfter:with: with: { #countAt:of:. { target. 'widget' } } reading: { target } testing: #() token: 'm1').
+	self assert: crossHome kind equals: #notAdmitted.
+	self assert: crossHome text equals: #'LimitExceeded(instructionSet)'.
+	undeclared := self submitToSecond: (self atSecond: #readingTheClockAfter:with: with: { #labelOf:. { catalogue } } reading: #() testing: #() token: 't1').
+	self assert: undeclared kind equals: #notAdmitted.
+	self assert: undeclared text equals: #'LimitExceeded(instructionSet)'
+]
+
+{ #category : #tests }
 TesseraStagingTest >> testAFlagTestIsAnsweredFromWhatWasStaged [
 	"§1.1.3, 'The flag test reads no state' (TM5's slice 5b4): a turn's isDeeplyImmutable of an object of another home is answered from what staging found — true for the catalogue declared for testing alone, false for the first home's mutable root declared for testing, the turn going on —; of an object that nothing declared, it is Rejected(UndeclaredRead)."
 	| catalogue immutable mutable undeclared |
