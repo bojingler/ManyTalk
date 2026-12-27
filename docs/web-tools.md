@@ -854,8 +854,10 @@ workers; the operation answers counts).
 
 Under the parallel executor a process another worker runs is listed with its name and steps — before
 the slice its worker held the process and the row showed neither —: each worker publishes the
-process it runs, and the snapshot is read while the world is stopped for a moment. Under the
-reference executor the one worker runs the asking session's process, so nothing else counts a worker
+process it runs, and the snapshot is read while the world is stopped for a moment. Now and then such a
+row still shows neither: for a moment, while a worker takes the process up or waits to stop the others,
+and for as long as the process waits in the operating system, such as for output that nobody reads.
+Under the reference executor the one worker runs the asking session's process, so nothing else counts a worker
 at the moment of the snapshot.
 
 #### Cancelling a session or an evaluation
@@ -1719,7 +1721,8 @@ And under the parallel executor a process another worker runs carries its name a
 runtime reads the snapshot while the world is stopped for a moment whenever another worker runs
 anything; each worker publishes the process it runs, a relaxed word the diagnostics alone read, and
 its process's object and steps as it parks), where before the slice such a row's name was `null` and
-its steps 0.
+its steps 0. They still are for a moment, while a worker takes the process up or waits to stop the
+others, and for as long as the process waits in the operating system.
 
 #### The workers and the session's actors
 

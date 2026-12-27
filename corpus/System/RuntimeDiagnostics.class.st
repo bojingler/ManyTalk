@@ -142,6 +142,7 @@ an evaluation running a parallelCollect: over fifteen workers counts fifteen; an
 parallel executor a process another worker runs, which its worker holds, is listed with its name
 and steps (the snapshot is read inside a world stop whenever another worker runs anything, each
 worker publishing its process's object and steps as it parks), where before it showed neither.
+Now and then it still shows neither: the comment of processes says when.
 
 Weak references (ADR-023 D.5; slice WS-W2.1): weakReferences answers the session's record
 { cleared. ephemeronsCleared. symbolsDropped. actorsCollected } — the weak slots the collections
@@ -271,7 +272,10 @@ RuntimeDiagnostics class >> processes [
 	the read-only { running. attempts. members } it is the sum of; and a process another worker
 	runs under the parallel executor is listed with its name and steps (the class comment). Since
 	slice WS-Y4 (ADR-037) two more: localWords and localFreezes, the process's local domain's
-	chunk words and freezes under manytalk --low-latency (nil without it, 0 without a domain)."
+	chunk words and freezes under manytalk --low-latency (nil without it, 0 without a domain).
+	Under the parallel executor a running process can be listed without its name and its steps, as nil
+	and 0: for a moment, while a worker takes it up or waits to stop the others, and for as long as
+	it waits in the operating system, such as for output that nobody reads. Its pid is always there."
 	<primitive: #processesSnapshot>
 	self primitiveFailed
 ]

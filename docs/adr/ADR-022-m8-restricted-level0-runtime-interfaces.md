@@ -5182,7 +5182,9 @@ What landed, with the exact names:
 3. **`processesSnapshot` stops the world** under the parallel executor whenever another worker
    runs anything (once per Processes view refresh, as `waitChainsSnapshot` already did); a quiet
    image takes no stop. A process another worker holds at another kind of safepoint (one waiting
-   to lead a round of its own) keeps its row without name or steps, as before.
+   to lead a round of its own) keeps its row without name or steps, as before. So does one that waits in
+   the operating system, for as long as it waits, and one that is between two runs when the primitive
+   looks for others that run, and is taken up before its row is read (2026-12-28).
 4. **The count is inclusive**: an evaluation's row counts its members' workers and each member's row
    its own, so the column answers D43's question per process; the line above the table counts the
    busy workers once.

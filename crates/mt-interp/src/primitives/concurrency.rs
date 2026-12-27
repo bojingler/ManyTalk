@@ -506,7 +506,10 @@ pub fn process_check_cancellation(
 /// `Interpreter::stop_world`: nothing moves, and every worker running a process publishes its
 /// object and steps before it parks, `Scheduler::publish_parked`). The reference executor's one
 /// running process is the caller. A process another worker holds while it waits to lead a round
-/// of its own keeps its row without them, as before. The calling process's own row comes first.
+/// of its own keeps its row without them, as before. So does one that waits in the operating system
+/// (`Interpreter::in_host`), for as long as it waits, and one that no worker ran when the snapshot
+/// looked for others, so that it did not stop them, and that a worker has taken up before its row is
+/// read. The calling process's own row comes first.
 ///
 /// Since slice WS-Y4 (ADR-037; the Processes view's local space) two more elements:
 /// `localWords`, the process's local domain's chunk words as its last slow path published them,
