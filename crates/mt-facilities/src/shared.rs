@@ -414,11 +414,12 @@ fn ordinary_in_attempt<M: transactions::Mode>(
 ) -> Out {
     if cells::cell_is_lent(heap, storage, i) {
         let cell = SharedCell::of(heap, storage, i);
-        let (decided, position, ground) = {
+        let (decided, subject, position, ground) = {
             let tables = interp.authority.read();
             let decided = tables.shared_verdict(&process.authority, cell, op);
             (
                 decided,
+                verdict_subject(heap, cell),
                 tables.cell_returned_since(&process.authority, cell, op),
                 ground_of_suspension(interp, &tables, heap, (storage, op), decided.verdict),
             )
@@ -426,7 +427,7 @@ fn ordinary_in_attempt<M: transactions::Mode>(
         if mt_interp::local_grants::process_awaits_turn(process, decided.decider) {
             return Ok(interp.park_for_turn(process));
         }
-        record_shared_verdict(heap, process, cell, op, decided);
+        record_shared_verdict(process, subject, op, decided);
         match decided.verdict {
             SharedVerdict::Admitted => {
                 if let Some(out) = take_cells_back::<M>(interp, heap, process, position) {
@@ -504,18 +505,33 @@ fn take_cells_back<M: transactions::Mode>(
 /// excludes (ADR-020 I.1).
 const FAMILY: &str = "a transaction-local grant of the same transaction excludes this access: within a transaction the accepted plan rules (§20.13)";
 
+/// What a verdict on `cell` is about. While a part of the storage is lent one slot's verdict says
+/// nothing of another's, so it is the slot; else one entry stands for all of them. Asked under the lock
+/// under which the verdict is made: the return of the last part clears the mark under it, and a verdict on
+/// one slot would pass for one on the whole storage.
+fn verdict_subject(heap: &Heap, cell: SharedCell) -> mt_authority::tm::VerdictSubject {
+    use mt_authority::tm::VerdictSubject;
+    match cells::has_parts_lent(heap, cell.storage) {
+        true => VerdictSubject::Slots {
+            object: cell.storage,
+            first: cell.slot,
+            len: 1,
+        },
+        false => VerdictSubject::Storage(cell.storage),
+    }
+}
+
 /// Records a `SharedStorage` verdict in the witness of the attempt `process` runs, when it is a
-/// closed child's (ADR-020 D.3; `mt_interp::local_grants::record_verdict`): the storage, the
-/// operation, the verdict and its decider. While a part of the storage is lent one slot's verdict
-/// says nothing of another's, so the entry names the slot; else one entry stands for all of them.
+/// closed child's (ADR-020 D.3; `mt_interp::local_grants::record_verdict`): what it is about
+/// ([`verdict_subject`]), the operation, the verdict and its decider. The access goes by the verdict
+/// itself and never by the entry.
 fn record_shared_verdict(
-    heap: &Heap,
     process: &mut Process,
-    cell: SharedCell,
+    subject: mt_authority::tm::VerdictSubject,
     op: Access,
     decided: mt_authority::tm::Decided<SharedVerdict>,
 ) {
-    use mt_authority::tm::{VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
+    use mt_authority::tm::{VerdictEntry, VerdictOp, VerdictOutcome};
     if process.attempt.is_none() {
         return;
     }
@@ -530,14 +546,7 @@ fn record_shared_verdict(
     mt_interp::local_grants::record_verdict_of(
         process,
         VerdictEntry {
-            subject: match cells::has_parts_lent(heap, cell.storage) {
-                true => VerdictSubject::Slots {
-                    object: cell.storage,
-                    first: cell.slot,
-                    len: 1,
-                },
-                false => VerdictSubject::Storage(cell.storage),
-            },
+            subject,
             op: match op {
                 Access::Read => VerdictOp::Read,
                 Access::Write => VerdictOp::Write,
@@ -978,7 +987,7 @@ fn await_in_attempt<M: transactions::Mode>(
         // The ancestry first: the ledger's lock and the tables' never nest.
         let ancestry = interp.ledger.structured_ancestry(Pid(process.pid));
         let scheduled = is_scheduled(interp, process);
-        let (decided, at_once, position, ground) = {
+        let (decided, subject, at_once, position, ground) = {
             let tables = interp.authority.read();
             let decided = tables.shared_verdict(&process.authority, cell, op);
             let at_once = decided.verdict == SharedVerdict::Suspended
@@ -987,13 +996,14 @@ fn await_in_attempt<M: transactions::Mode>(
             let position = tables.cell_returned_since(&process.authority, cell, op);
             let ground =
                 ground_of_suspension(interp, &tables, heap, (storage, op), decided.verdict);
-            (decided, at_once, position, ground)
+            let subject = verdict_subject(heap, cell);
+            (decided, subject, at_once, position, ground)
         };
         // ADR-020 J.3 (slice WS-F4.2): a candidate's verdict decided by a preceding position.
         if mt_interp::local_grants::process_awaits_turn(process, decided.decider) {
             return Ok(interp.park_for_turn(process));
         }
-        record_shared_verdict(heap, process, cell, op, decided);
+        record_shared_verdict(process, subject, op, decided);
         let suspended = match decided.verdict {
             SharedVerdict::Admitted => None,
             SharedVerdict::Coordinate(lease) => {

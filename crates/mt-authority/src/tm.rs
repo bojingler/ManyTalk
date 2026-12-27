@@ -2902,6 +2902,9 @@ pub enum VerdictOutcome {
 /// refill and for every verdict it never caches; every `SharedStorage` verdict; a nested
 /// admission's plan checks and establishments; the boundary checks — and
 /// checked once, at the member's establishment (D.2 item 3). Recorded from WS-A10.1.
+///
+/// It admits and refuses nothing. The check asks for the `decider` alone ([`verdicts_hold`]); the other
+/// fields say to a reader what the verdict was, and to the log's filter which entries are the same.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VerdictEntry {
     /// What the verdict was about.
