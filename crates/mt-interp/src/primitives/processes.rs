@@ -1,10 +1,12 @@
 //! Processes, contexts, dynamic bindings and process-local state (`corpus/PRIMITIVES.md`
 //! "Processes, contexts, dynamic bindings, process-local state").
 
+use std::sync::atomic::{Ordering, fence};
+
 use mt_authority::AccessFault;
 use mt_bytecode::layout::block;
 use mt_core::layout::{context, process_object, well_known_classes};
-use mt_core::{Oop, Tag};
+use mt_core::{AllocationClass, Oop, Tag};
 use mt_heap::Heap;
 use mt_process::Process;
 
@@ -52,7 +54,8 @@ fn is_process(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
         && heap.tag(oop) == Tag::RUNTIME
 }
 
-/// `Process >> name`.
+/// `Process >> name`: the copy that [`process_set_name`] stored, or an actor's name in its turn's
+/// process. Another worker may have stored it a moment ago: the fence is the other half of the one there.
 pub fn process_name(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -63,7 +66,9 @@ pub fn process_name(
     if !is_process(interp, heap, receiver) {
         return Ok(PrimResult::Fail);
     }
-    ret(rt_slot(heap, receiver, process_object::NAME)?)
+    let name = rt_slot(heap, receiver, process_object::NAME)?;
+    fence(Ordering::Acquire);
+    ret(name)
 }
 
 /// Inside a transaction's attempt (ADR-019 H.1, open question 10; WS-T1.3): `Some` when the
@@ -151,7 +156,12 @@ pub fn process_is_terminated_in_attempt(
     process_is_terminated(interp, heap, process, call)
 }
 
-/// `Process >> name:` (the receiver itself only).
+/// `Process >> name:` (the receiver itself only). The name is a completed String, whose bytes are
+/// UTF-8 and stay as they are (§1.8). Its process keeps a copy, allocated outside the running
+/// attempt as an interned Symbol is (ADR-019 C.6): any process may read a name at any time
+/// (§8.11.7), also while the attempt that set it runs, and what it has read outlasts the attempt.
+/// Anything else as the name fails before any effect, and a copy that the heap refuses is
+/// `ResourceExhausted`, the old name kept.
 pub fn process_set_name(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -162,12 +172,38 @@ pub fn process_set_name(
     if receiver != process.object
         || !is_process(interp, heap, receiver)
         || !interp.is_instance_of_well_known(heap, name, well_known_classes::STRING)
+        || !heap.is_completed(name)
     {
         return Ok(PrimResult::Fail);
     }
+    let bytes = heap.bytes(name).to_vec();
+    let copy = match interp.new_byte_value_for(
+        heap,
+        process,
+        well_known_classes::STRING,
+        &bytes,
+        AllocationClass::Application,
+        true,
+    ) {
+        Ok(copy) => copy,
+        Err(VmError::Allocation(_)) => {
+            return interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                well_known_classes::RESOURCE_EXHAUSTED,
+                "the heap refused the copy of a process's name",
+            );
+        }
+        Err(e) => return Err(e),
+    };
+    // The allocation was a GC point: the receiver is read again.
+    let receiver = call.receiver(process);
+    // Another worker reads the name without a lock: it finds the copy's bytes behind the slot.
+    fence(Ordering::Release);
     // C.11 bookkeeping: the running process's own name, per-process state that the entry
     // checkpoint copies and a retry or an abort restores wholesale (ADR-019 C.4), never undo-logged.
-    rt_set_bookkeeping_slot(heap, receiver, process_object::NAME, name)?;
+    rt_set_bookkeeping_slot(heap, receiver, process_object::NAME, copy)?;
     ret(receiver)
 }
 

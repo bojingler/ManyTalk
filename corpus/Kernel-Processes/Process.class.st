@@ -24,15 +24,18 @@ Process class >> new [
 
 { #category : #accessing }
 Process >> name [
-	"The label given at creation, a String; identity-only observation, open to every holder."
+	"The label that the process gave itself (name:), or the name of the actor whose turn it runs; nil without one.
+	Identity-only observation, open to every holder."
 	<primitive: #processName>
 	self primitiveFailed
 ]
 
 { #category : #accessing }
 Process >> name: aString [
-	"Relabel the receiver; permitted to the receiver itself only."
+	"Relabel the receiver; permitted to the receiver itself only. aString is a completed String, of which I keep a
+	copy: InvalidArgument for anything else, ResourceExhausted where the heap refuses the copy."
 	<primitive: #processSetName>
+	self isActiveProcess ifTrue: [ ^ InvalidArgument signal: 'the name of a process is a completed String' ].
 	^ OwnershipError signal: 'only a process may rename itself'
 ]
 

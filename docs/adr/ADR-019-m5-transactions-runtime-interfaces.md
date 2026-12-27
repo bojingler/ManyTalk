@@ -677,7 +677,9 @@ for the attempt: region creation, conversion and transfer are refused inside it 
   (`Interpreter::intern`: an interned Symbol is runtime metadata and survives an abort
   harmlessly), the contexts of older frames (C.3), the reserved `TransactionFailure` (L.7), the
   export's description and the reconstruction (L). `AllocRequest` gains `outside_attempt`, which
-  allocates in the worker's committed frame.
+  allocates in the worker's committed frame. So does the copy that a process keeps of the name it
+  gives itself (amendment of 2026-12-27): another process may read the name before the commit and keep
+  it. The abort restores the old name (C.4), and the copy is garbage once nobody holds it.
 - Allocation-lease quota charges are refunded at a discard: the record keeps what its allocations
   charged, per lease (`Attempt.quota`), and a retry or an abort credits it back without
   allocating. A quota's exhaustion is application-visible (`ResourceExhausted`), and a discarded

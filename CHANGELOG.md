@@ -22,6 +22,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   bound that is still under construction is `InvalidArgument` where the plan is made.
 - **A message to an actor has a completed Symbol as its selector** (§15.1; ADR-017 B.2). A send or a request
   with one that is still under construction is `InvalidArgument`, and nothing is accepted.
+- **A process keeps a copy of the name that it gives itself** (`Process >> name:`; §1.8, §8.11.7; ADR-019 C.6). The
+  name is a completed String, as every literal is and what `,`, `printString` and a stream answer. Anything else
+  is `InvalidArgument`, a String still under construction too, and the process keeps the name it had; it was
+  `OwnershipError`, or taken. The copy is made outside the running transaction, and an abort gives the process its
+  old name back as before. Where the heap has no room for the copy, the process gets `ResourceExhausted`.
 
 ## [0.10.0] - 2026-12-27
 

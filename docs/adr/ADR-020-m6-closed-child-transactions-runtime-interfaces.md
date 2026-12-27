@@ -3593,7 +3593,10 @@ Departures from N:
    collector cleared it, and B.7's debug check failed. Both selectors now answer a `String` name
    as a completed copy of their own (`transactions::diagnostic_name_copy`). A `Symbol` is answered
    as it is, being interned outside every attempt. `processesSnapshot` is in WS-F4's
-   `primitives/concurrency.rs`; the change there is that one read.
+   `primitives/concurrency.rs`; the change there is that one read. *Since 2026-12-27* `Process >> name:`
+   stores a completed copy that lies outside every attempt, a member's too (ADR-019 C.6), so a name
+   itself no longer points into one. The snapshots copy all the same, and show U+FFFD for bytes that
+   are no UTF-8, so that they answer whatever the slot holds.
 
 **For round 3's browser checks.** Every member is the head until WS-F4.2 (M6b), so the live family
 leg checks `#head` only, and the candidate's marking is left to round 3. The synthetic family

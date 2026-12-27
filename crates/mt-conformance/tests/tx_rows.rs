@@ -526,6 +526,50 @@ fn mixed_versions(executors: Executors, seed: u64) {
     }
 }
 
+/// The lists of the processes and of the transactions' attempts answer whatever stands in a process's
+/// `NAME` slot (ADR-019 N, ADR-020 N.1). `Process >> name:` stores completed text alone, so the
+/// test puts a String under construction there itself, whose bytes are no UTF-8 (§1.8): both lists
+/// have U+FFFD in place of what is no character. It records no result.
+#[test]
+fn a_name_that_is_no_text_is_listed_with_replacement_characters() {
+    let mut s = Session::open(Executors::Reference, 1);
+    s.admit(
+        "Processor activeProcess name: 'held'. \
+         Transaction atomic: [ \
+             Checkpoint reach: #heldInAttempt. \
+             [ true ] whileTrue: [ Processor yield ] ]",
+    );
+    let reached = s.admit("Checkpoint await: #heldInAttempt. 0");
+    assert_eq!(
+        s.run_until(reached),
+        Run::Done(Oop::small_integer(0).unwrap())
+    );
+    let raw = s.admit("(String basicNew: 2) basicAt: 1 put: 255; basicAt: 2 put: 97; yourself");
+    let Run::Done(raw) = s.run_until(raw) else {
+        panic!("no String under construction");
+    };
+    let held = s.pid_named("held");
+    let object = s
+        .sched
+        .snapshot()
+        .into_iter()
+        .find(|info| info.pid == held)
+        .expect("the held process")
+        .object;
+    s.heap
+        .set_slot(object, mt_core::layout::process_object::NAME, raw);
+    let listed = s.admit(
+        "| name | name := String with: (Character value: 65533) with: $a. \
+         ((RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = name ]) and: [ \
+             RuntimeDiagnostics attempts anySatisfy: [ :row | (row at: 2) = name ] ]) \
+                 ifTrue: [ 1 ] ifFalse: [ 0 ]",
+    );
+    assert_eq!(
+        s.run_until(listed),
+        Run::Done(Oop::small_integer(1).unwrap())
+    );
+}
+
 // conforms: F-34.3-059
 /// §34.3 "rejection of mixed-version observations lacking one coherent base view" (ADR-020 C.3–C.5,
 /// R.1), the Rust companion of `ConformanceWitnessTest >> testMixedVersionsAreRejected`: over 64
