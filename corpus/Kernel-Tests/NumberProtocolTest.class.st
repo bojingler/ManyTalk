@@ -106,6 +106,39 @@ NumberProtocolTest >> testPowersAndReciprocals [
 ]
 
 { #category : #tests }
+NumberProtocolTest >> testADivisionByZeroHasTheValueItIsResumedWith [
+	"§5.5.5, ANSI §5.6.2: resume: gives the value to the expression that divides, as it is, whatever it is. That is so
+	for every receiver and every zero, a Fraction among them, and the dividend is the receiver."
+	| zeros values |
+	zeros := { 0. 0s2. Fraction numerator: 0 denominator: 1 }.
+	values := { 5. 2 raisedTo: 100. 3/4. 2.5. 1.25s2. nil. 'text' }.
+	{ 7. 2 raisedTo: 100. 1/2. 3.14s2 } do: [ :dividend | zeros do: [ :zero |
+		#(#/ #// #\\ #quo: #rem:) do: [ :selector | values do: [ :value | | answer |
+			answer := [ dividend perform: selector with: zero ]
+				on: ZeroDivide
+				do: [ :e | self assert: dividend equals: e dividend. e resume: value ].
+			self assert: { value class. value } equals: { answer class. answer } ] ] ] ].
+	zeros do: [ :zero | values do: [ :value | | answer |
+		answer := [ zero reciprocal ] on: ZeroDivide do: [ :e | self assert: 1 equals: e dividend. e resume: value ].
+		self assert: { value class. value } equals: { answer class. answer } ] ].
+	self assert: 1/2 equals: ([ 1/2 / 0 ] on: ZeroDivide do: [ :e | e dividend ]).
+	"A power goes on with the reciprocal. That of a ScaledDecimal has its scale, where it is a number."
+	self assert: '5.00s2' equals: ([ 0s2 raisedTo: -1 ] on: ZeroDivide do: [ :e | e resume: 5 ]) printString.
+	self assert: nil equals: ([ 0s2 raisedTo: -1 ] on: ZeroDivide do: [ :e | e resume: nil ])
+]
+
+{ #category : #tests }
+NumberProtocolTest >> testADivisionByZeroIsRetried [
+	"The handler has put the divisor right."
+	{ 7 -> (7/4). 1/2 -> (1/8). 3s2 -> 0.75s2 } do: [ :each |
+		{ 0. 0s2. Fraction numerator: 0 denominator: 1 } do: [ :zero | | var divisor |
+			divisor := zero.
+			self assert: each value equals: ([ each key / divisor ]
+				on: ZeroDivide
+				do: [ :e | divisor := 4. e retry ]) ] ]
+]
+
+{ #category : #tests }
 NumberProtocolTest >> testRoundingToAMultiple [
 	self assert: 15 equals: (17 roundTo: 5).
 	self assert: 20 equals: (18 roundTo: 5).
