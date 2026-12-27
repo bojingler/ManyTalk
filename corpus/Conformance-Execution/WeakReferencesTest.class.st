@@ -38,6 +38,8 @@ And rows of §34.3, stage 1, of the Foundation's 0.10.0:
 - F-34.3-335: a referent that a transaction read and did not deliver is cleared afterwards.
 - F-34.3-328: a shared object that only a safe callable's template or an answer plan's argument
   reaches is kept with the callable or the plan, and cleared after it.
+- F-34.3-900, with R-28.4-03, and F-34.3-901: a weak reference to a value and one to a stand-in of a
+  remote object are refused.
 
 The referents are made by class-side helpers whose frames have returned (C.5: a frame's
 temporaries hold their objects), the collections forced with RuntimeDiagnostics collectGarbage;
@@ -429,6 +431,26 @@ WeakReferencesTest >> testAStoreIntoAnEphemeronsKeyRefusesAValue [
 	self assert: (ephemeron instVarAt: 1 put: readOnly) == readOnly.
 	self assert: (ephemeron instVarAt: 1 put: key) == key.
 	self deny: ephemeron isCleared
+]
+
+{ #category : #tests }
+WeakReferencesTest >> testAWeakReferenceRefusesAStandIn [
+	<conforms: 'F-34.3-901'>
+	"§28.4: a stand-in of a remote object has no lifetime of its own, since another one of the same object is ==
+	to it. So each weak structure refuses it before effect, as it refuses a value. RemoteStandInTest has more."
+	| standIn array set dictionary |
+	standIn := RemoteStandIn for: RemoteStandInUnroutedFixture oid: (ByteArray new: 16) timeline: 1.
+	array := WeakArray new: 1.
+	set := WeakIdentitySet new.
+	dictionary := WeakIdentityKeyDictionary new.
+	self should: [ WeakArray with: standIn ] raise: InvalidArgument.
+	self should: [ array at: 1 put: standIn ] raise: InvalidArgument.
+	self should: [ set add: standIn ] raise: InvalidArgument.
+	self should: [ dictionary at: standIn put: 1 ] raise: InvalidArgument.
+	self should: [ Ephemeron key: standIn value: 1 ] raise: InvalidArgument.
+	self assert: (array at: 1) isNil.
+	self assert: set isEmpty.
+	self assert: dictionary isEmpty
 ]
 
 { #category : #tests }

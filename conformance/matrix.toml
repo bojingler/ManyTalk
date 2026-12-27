@@ -2932,7 +2932,7 @@ source = "spec/foundation_specification.md:15004"
 class = "F"
 applies_to = "remote objects"
 stage = 1
-tests = ["Kernel-Tests.RemoteStandInTest>>testTwoStandInsOfOneObjectAreTheObjectWithoutItsHome"]
+tests = ["Conformance-Values.IdentityEqualityTest>>testTwoStandInsOfOneObjectAreTheObjectWithoutItsHome"]
 status = "planned"
 
 [[requirement]]
@@ -3081,7 +3081,7 @@ source = "spec/foundation_specification.md:15016"
 class = "F"
 applies_to = "remote objects"
 stage = 1
-tests = ["Kernel-Tests.RemoteStandInTest>>testAWeakStructureRefusesAStandIn"]
+tests = ["Conformance-Execution.WeakReferencesTest>>testAWeakReferenceRefusesAStandIn"]
 status = "planned"
 
 [[requirement]]

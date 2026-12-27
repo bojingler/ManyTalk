@@ -9,8 +9,8 @@ and timeline, the header queries basicIsInRegion and basicIsShared, false wherev
 what it forwards (an unknown selector with its arguments, instVarAt:, basicAt:, basicSize,
 also inside Transaction atomic:), what its five perform: forms send again (#== and #~~ answered by
 the runtime, D190; its own protocol; any other selector forwarded as itself; a wrong count refused
-here), its identity by OID and timeline (==, =, hash, an IdentitySet and a Set), also where no home can be
-reached (§1.12, F-34.3-889), its crossing of an actor request, a future and a shared cell, the maker's refusals,
+here), its identity by OID and timeline (==, =, hash, an IdentitySet and a Set), its crossing of an actor
+request, a future and a shared cell, the maker's refusals,
 that basicNew of a remote class makes an ordinary resident while the two kernel classes are
 abstract, and the copies (ADR-T01 D.11, the decisions T53 to T57; D174 (3) as amended): a stand-in's
 deepCopy, level1Copy and a local deep copy meeting it go to its class's remoteCopyOf:mode:in: in
@@ -267,24 +267,6 @@ RemoteStandInTest >> testIdentityIsTheOidAndTheTimeline [
 	self assert: set size equals: 2.
 	self assert: (set includes: self standIn).
 	self deny: (set includes: elsewhere)
-]
-
-{ #category : #tests }
-RemoteStandInTest >> testTwoStandInsOfOneObjectAreTheObjectWithoutItsHome [
-	<conforms: 'F-34.3-889'>
-	"§1.12: what a stand-in answers itself needs no home. The unrouted class has none that could be reached."
-	{ RemoteStandInFixture. RemoteStandInUnroutedFixture } do: [ :class |
-		| one another |
-		one := RemoteStandIn for: class oid: self oid timeline: 7.
-		another := RemoteStandIn for: class oid: self oid copy timeline: 7.
-		self assert: one == another.
-		self deny: one ~~ another.
-		self assert: one identityHash equals: another identityHash.
-		self assert: (IdentitySet new add: one; add: another; yourself) size equals: 1.
-		self assert: one class == class.
-		self deny: one = 3.
-		self deny: 3 = one ].
-	self should: [ (RemoteStandIn for: RemoteStandInUnroutedFixture oid: self oid timeline: 7) balance ] raise: RemoteRouteMissing
 ]
 
 { #category : #tests }
@@ -700,7 +682,6 @@ RemoteStandInTest >> testInlinedControlRefusesAStandIn [
 
 { #category : #tests }
 RemoteStandInTest >> testAWeakStructureRefusesAStandIn [
-	<conforms: 'F-34.3-901'>
 	"§28.4: two stand-ins of one object are ==, so the lifetime of one says nothing of the other: a weak slot
 	and an ephemeron's key refuse a stand-in as they refuse a value (ADR-023 A.3, D47), and the
 	structure stays as it was."

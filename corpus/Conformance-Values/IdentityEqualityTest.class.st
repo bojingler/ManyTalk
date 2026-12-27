@@ -3,7 +3,8 @@ rows F-34.3-347 to F-34.3-357, F-34.3-377 and F-34.3-378): the runtime decides =
 either side, so that an = method of an identity class runs between two identity objects alone; ~=
 negates the answer of the receiver's own =; ==, ~~, ~= and identityHash are methods of no class,
 nor are = and hash of a value; what super sends, perform: and the reflective queries answer for
-them; a class is an identity object; an exception class has no value class beneath it. The
+them; a class is an identity object; an exception class has no value class beneath it; and stand-ins
+of remote objects, which compare by identity on either side (§1.12; F-34.3-889, F-34.3-898). The
 fixtures count the activations of their =. The suite runs me under the reference executor and
 under --parallel --jit on, where the loops repeat each send with its caches warm. A test that shows
 all of a row names it with a <conforms: 'ID'> pragma; the four without one show §1.7.4 where the
@@ -70,6 +71,25 @@ IdentityEqualityTest >> testAnIdentityObjectEqualsNoValue [
 		"A class is an identity object, a value's class too (§1.11)."
 		self assert: a = SmallInteger.
 		self assert: 2 equals: a activations ]
+]
+
+{ #category : #tests }
+IdentityEqualityTest >> testTwoStandInsOfOneObjectAreTheObjectWithoutItsHome [
+	<conforms: 'F-34.3-889'>
+	"§1.12: what a stand-in answers itself needs no home. The unrouted class has none that could be reached."
+	{ RemoteStandInFixture. RemoteStandInUnroutedFixture } do: [ :class |
+		| oid one another |
+		oid := #[0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15].
+		one := RemoteStandIn for: class oid: oid timeline: 7.
+		another := RemoteStandIn for: class oid: oid copy timeline: 7.
+		self assert: one == another.
+		self deny: one ~~ another.
+		self assert: one identityHash equals: another identityHash.
+		self assert: (IdentitySet new add: one; add: another; yourself) size equals: 1.
+		self assert: one class == class.
+		self deny: one = 3.
+		self deny: 3 = one ].
+	self should: [ (RemoteStandIn for: RemoteStandInUnroutedFixture oid: (ByteArray new: 16) timeline: 7) balance ] raise: RemoteRouteMissing
 ]
 
 { #category : #tests }
