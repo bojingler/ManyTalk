@@ -378,6 +378,7 @@ TesseraConnectionsTest >> testAPeerThatAsksAndDoesNotReadIsNotHeard [
 			asked addLast: payload.
 			two write: large to: from ] ].
 	self assert: asked size < 12.
+	self assert: two accepted size = 1 description: 'the link ended meanwhile: ' , reports asArray printString.
 	self assert: two accepted first isCrowded.
 	began := SystemClock monotonicMillis.
 	TesseraConnections wait: { two } millis: 100.
