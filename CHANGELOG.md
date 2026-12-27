@@ -670,6 +670,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   that has been changed by reflection is `InvalidFootprint`. Like a registration, `unionOf:` reads its
   Array once, as `at:` does. `BorrowRequest exclusiveEach:` keeps a copy: storing into the Array afterwards
   made the leases of later children name the wrong footprint. In 0.9.3 and before too.
+- **A union that names an empty footprint again and again costs no more than one that names it once**
+  (§4.13.4; ADR-018's amendment on what a union is made of). An empty range overlaps nothing, so
+  `union := FootprintDescriptor unionOf: { union. union }` is allowed over one, and forty of these occupied the
+  system for hours. Whatever asks a union something looks at each of its registrations once now. A loan of a
+  union no longer needs memory at the moment it is accepted, either. The first in 0.10.0 and before too.
 - **What a registration has checked is what it registers** (§4.13.2, §4.13.3, §4.15.6; ADR-018's amendment).
   `registerSubregionContaining:` and `registerDisjointRanges:` read the Array they are given several times
   and did not ask whether the owner may read it. A child that has borrowed the Array, or anyone if it lies

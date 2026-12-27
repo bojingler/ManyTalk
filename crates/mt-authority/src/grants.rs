@@ -1692,23 +1692,20 @@ impl AuthorityTables {
         }
     }
 
-    /// [`for_each_empty`](Self::for_each_empty) from the footprint `id` down.
+    /// [`for_each_empty`](Self::for_each_empty) of the footprint `id`.
     fn empty_registrations(&self, id: FootprintId, f: &mut dyn FnMut(FootprintId)) {
-        match self.footprint(id).map(|record| &record.kind) {
-            // A whole storage does not say here whether it is empty; one that is not, named twice,
-            // overlaps itself.
-            Some(
-                FootprintKind::Range { len: 0, .. }
-                | FootprintKind::StorageRange { len: 0, .. }
-                | FootprintKind::SharedStorage { .. },
-            ) => f(id),
-            Some(FootprintKind::Subregion(sub)) if self.is_memberless(*sub) => f(id),
-            Some(FootprintKind::Union(parts)) => {
-                for &part in parts {
-                    self.empty_registrations(part, f);
-                }
+        for &id in self.registrations(&id) {
+            match self.footprint(id).map(|record| &record.kind) {
+                // A whole storage does not say here whether it is empty; one that is not, named
+                // twice, overlaps itself.
+                Some(
+                    FootprintKind::Range { len: 0, .. }
+                    | FootprintKind::StorageRange { len: 0, .. }
+                    | FootprintKind::SharedStorage { .. },
+                ) => f(id),
+                Some(FootprintKind::Subregion(sub)) if self.is_memberless(*sub) => f(id),
+                _ => {}
             }
-            _ => {}
         }
     }
 
@@ -3665,6 +3662,59 @@ mod tests {
             w.t.growth_verdict(&outside, w.region).verdict,
             Err(Suspended)
         );
+    }
+
+    #[test]
+    fn a_loan_of_unions_within_unions_is_accepted_without_an_allocation() {
+        // B.3 step 4, §27.6: `install` holds the acceptance to it, in a debug build.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let mut union = w.a.1;
+        for depth in 1..=20 {
+            union = w.t.create_union(w.region, &[union]).unwrap();
+            let loan = request(&w, LeaseKind::Exclusive, (w.a.0, union), 7);
+            let lease = w.install(&owner, vec![loan], 0).unwrap()[0];
+            assert!(w.t.remove_grant(lease).is_some(), "{depth} deep");
+        }
+        let with_b = w.t.create_union(w.region, &[w.b.1, union]).unwrap();
+        w.t.unregister(1, w.a.1).unwrap();
+        let valid = [union, with_b, w.b.1].map(|id| w.t.footprint_is_valid(id));
+        assert_eq!(valid, [false, false, true]);
+    }
+
+    #[test]
+    fn a_union_asks_each_registration_once_however_often_it_is_named() {
+        // §4.13.4 "Empty footprints": a union may name an empty registration, or a union of these, as
+        // often as a program likes, twice at each of forty levels here. What is counted is what every
+        // walk over the union goes through, and what a plan asks of the empty ones.
+        let mut w = world();
+        let (array, hash) = (Oop::small_integer(321).unwrap(), 0x5A);
+        let empty = w.t.register_range(1, w.region, hash, 8, 5, 0).unwrap();
+        let mut union = w.t.create_union(w.region, &[empty, empty]).unwrap();
+        for _ in 0..39 {
+            union = w.t.create_union(w.region, &[union, union]).unwrap();
+        }
+        let both = w.t.create_union(w.region, &[union, w.b.1, empty]).unwrap();
+        assert_eq!(w.t.registrations(&union), [empty]);
+        assert_eq!(w.t.registrations(&both), [w.b.1, empty]);
+        assert_eq!(w.t.registrations(&empty), [empty]);
+        let loan = GrantRequest {
+            footprint: both,
+            ..range_request(
+                &w,
+                LeaseKind::Exclusive,
+                empty,
+                (array, hash, 5, 0),
+                w.a.0,
+                7,
+            )
+        };
+        let mut asked = Vec::new();
+        w.t.for_each_empty(&loan, &mut |id| asked.push(id));
+        assert_eq!(asked, [empty]);
+        assert!(w.t.footprint_is_valid(both));
+        w.t.unregister(1, empty).unwrap();
+        assert!(!w.t.footprint_is_valid(union) && !w.t.footprint_is_valid(both));
     }
 
     #[test]

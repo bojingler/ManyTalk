@@ -1928,6 +1928,29 @@ fn the_footprints_of_a_storage_retire_with_its_manager() {
     assert_eq!(valid.count(), 40, "a whole footprint and a range of each");
 }
 
+/// §4.13.4 "Empty footprints", §4.16.3: a union may name an empty registration, or a union of these, as
+/// often as a program likes. The coverage of a loan has each once, here through eight unions that name
+/// the one within them twice.
+#[test]
+fn a_loan_covers_what_a_union_names_again_once() {
+    let mut s = Session::open(1, None);
+    let (run, _) = s.eval(
+        "| r a none one var u | r := OwnedRegion create. a := r allocateDuring: [ Array new: 2 ].
+         none := r registerRangeOf: a from: 1 length: 0. one := r registerRangeOf: a from: 1 length: 1.
+         u := FootprintDescriptor unionOf: { none. none }.
+         1 to: 7 do: [ :i | u := FootprintDescriptor unionOf: { u. u } ].
+         ^ FootprintDescriptor unionOf: { u. one. none }",
+    );
+    let Run::Done(union) = run else {
+        panic!("{run:?}")
+    };
+    let resolved = s.interp.footprint_coverage(&s.heap, union).unwrap();
+    let mt_authority::Coverage::Union(parts) = resolved.coverage else {
+        panic!("a union: {:?}", resolved.coverage)
+    };
+    assert_eq!(parts.len(), 2, "{parts:?}");
+}
+
 /// ADR-005's note "runtime layout version 16": what an image of layout 14 has is read. A control of
 /// two slots gives its references and has no room for registrations; a descriptor of eight slots is
 /// invalid, whatever is registered under its number; marks without the number of footprints restore.

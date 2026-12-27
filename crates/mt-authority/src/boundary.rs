@@ -622,21 +622,18 @@ fn footprint_holds(
     oop: Oop,
     tag: Tag,
 ) -> bool {
-    let Some(record) = tables.footprint(id) else {
-        return false;
-    };
     let sub = crate::tables::SubdivisionId(tag.0);
-    match &record.kind {
-        FootprintKind::Subregion(s) | FootprintKind::WholeRegion(s) => tables.sub_within(sub, *s),
-        FootprintKind::Range { object_hash, .. } => {
+    let holds = |id: &FootprintId| match tables.footprint(*id).map(|record| &record.kind) {
+        Some(FootprintKind::Subregion(s) | FootprintKind::WholeRegion(s)) => {
+            tables.sub_within(sub, *s)
+        }
+        Some(FootprintKind::Range { object_hash, .. }) => {
             oop == target && heap.ident_hash(oop) == *object_hash
         }
-        FootprintKind::Union(parts) => parts
-            .iter()
-            .any(|&part| footprint_holds(heap, tables, part, target, oop, tag)),
         // A shared storage's cells are no identity object's storage.
-        FootprintKind::SharedStorage { .. } | FootprintKind::StorageRange { .. } => false,
-    }
+        _ => false,
+    };
+    tables.registrations(&id).iter().any(holds)
 }
 
 /// What the classification of one reference tells the walk to do next.

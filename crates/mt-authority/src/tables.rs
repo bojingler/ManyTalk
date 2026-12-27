@@ -538,6 +538,12 @@ pub struct FootprintRecord {
     pub kind: FootprintKind,
     /// Whether the registration is still established (§4.13.4–4.13.5).
     pub valid: bool,
+    /// What a union is made of: the ranges, subregions and storages among its parts and in the unions
+    /// among them, each once and in the order of their ids. A union may name an empty registration, or a
+    /// union of these, as often as a program likes, since it overlaps nothing (§4.13.4), so a walk from part
+    /// to part may take twice as long with each union around it. Whoever asks something of a
+    /// union asks these ([`AuthorityTables::registrations`]). Empty for any other footprint.
+    pub registrations: Arc<[FootprintId]>,
 }
 
 /// Read-write or read-only sharing (§4.14).
@@ -2553,6 +2559,20 @@ impl AuthorityTables {
         Ok(())
     }
 
+    /// What a union of `parts` is made of ([`FootprintRecord::registrations`]).
+    fn registrations_among(&self, parts: &[FootprintId]) -> Arc<[FootprintId]> {
+        let mut parts = parts.to_vec();
+        parts.sort_unstable();
+        parts.dedup();
+        let mut all: Vec<FootprintId> = (parts.iter())
+            .flat_map(|part| self.registrations(part))
+            .copied()
+            .collect();
+        all.sort();
+        all.dedup();
+        all.into()
+    }
+
     pub(crate) fn add_footprint(&mut self, region: RegionId, kind: FootprintKind) -> FootprintId {
         let id = FootprintId(self.next_footprint);
         self.next_footprint += 1;
@@ -2566,12 +2586,17 @@ impl AuthorityTables {
                 .or_default()
                 .insert((object_hash, first, id.0), len);
         }
+        let registrations = match &kind {
+            FootprintKind::Union(parts) => self.registrations_among(parts),
+            _ => Arc::default(),
+        };
         self.footprints.insert(
             id.0,
             FootprintRecord {
                 region,
                 kind,
                 valid: true,
+                registrations,
             },
         );
         id
@@ -2786,34 +2811,24 @@ impl AuthorityTables {
         self.next_footprint
     }
 
-    /// Whether the registration `id` is established: its record is valid and, for a union,
-    /// every part is (§4.13.4). A freed record answers the validity it had when it was freed
-    /// (ADR-018 G.3); an id never issued is invalid.
+    /// Whether the registration `id` is established: its record is valid and, for a union, every
+    /// registration it is made of is (§4.13.4). A freed record answers the validity it had when it was
+    /// freed (ADR-018 G.3); an id never issued is invalid. Allocates nothing: the acceptance of a loan asks
+    /// it ([`install_grants`](Self::install_grants)).
     pub fn footprint_is_valid(&self, id: FootprintId) -> bool {
-        // Unions may lie within unions as deep as a program has nested them: the parts still to look at
-        // are kept in a list, which only a union within a union needs.
-        let mut pending: Vec<&[FootprintId]> = Vec::new();
-        let mut looked_at = std::slice::from_ref(&id);
-        loop {
-            for &id in looked_at {
-                match self.footprint(id) {
-                    Some(record) if !record.valid => return false,
-                    Some(record) => {
-                        if let FootprintKind::Union(parts) = &record.kind {
-                            pending.push(parts);
-                        }
-                    }
-                    None => {
-                        if id.0 >= self.next_footprint || !self.valid_freed.get(id.0) {
-                            return false;
-                        }
-                    }
-                }
-            }
-            match pending.pop() {
-                Some(parts) => looked_at = parts,
-                None => return true,
-            }
+        let established = |id: &FootprintId| match self.footprint(*id) {
+            Some(record) => record.valid,
+            None => id.0 < self.next_footprint && self.valid_freed.get(id.0),
+        };
+        established(&id) && self.registrations(&id).iter().all(established)
+    }
+
+    /// The registrations that the footprint `id` is made of: those of a union however deep the unions
+    /// within it lie, each once ([`FootprintRecord::registrations`]), and any other footprint itself.
+    pub fn registrations<'a>(&'a self, id: &'a FootprintId) -> &'a [FootprintId] {
+        match self.footprint(*id) {
+            Some(record) if matches!(record.kind, FootprintKind::Union(_)) => &record.registrations,
+            _ => std::slice::from_ref(id),
         }
     }
 

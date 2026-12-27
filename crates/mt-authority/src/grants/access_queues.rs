@@ -1554,16 +1554,14 @@ impl AuthorityTables {
     /// Whether `footprint`, a shared storage's, a range's of it or a union's of these, has the slot
     /// `slot`; `false` for one whose record is gone.
     fn footprint_names_slot(&self, footprint: FootprintId, slot: u32) -> bool {
-        match self.footprint(footprint).map(|record| &record.kind) {
+        let names = |id: &FootprintId| match self.footprint(*id).map(|record| &record.kind) {
             Some(FootprintKind::SharedStorage { .. }) => true,
             Some(&FootprintKind::StorageRange { first, len, .. }) => {
                 CellRange::part(first, len).contains(CellRange::part(slot, 1))
             }
-            Some(FootprintKind::Union(parts)) => {
-                (parts.iter()).any(|&part| self.footprint_names_slot(part, slot))
-            }
             _ => false,
-        }
+        };
+        self.registrations(&footprint).iter().any(names)
     }
 
     /// The rule of a sequential regrant of a transaction-local grant over `coverage` by the
