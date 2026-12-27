@@ -23,8 +23,8 @@
 //! `ExceptionSet` they were written with: a class that is bound to another name, or a set that is
 //! changed later, leaves the plan as it is.
 
-use mt_authority::AccessFault;
 use mt_authority::boundary::Recipient;
+use mt_authority::{Access, AccessFault, Resolution};
 use mt_bytecode::layout::method;
 use mt_core::layout::{
     answer_plan, answer_plan_row, class_object, failure_description, offer_description,
@@ -40,7 +40,7 @@ use crate::offers::Offered;
 use crate::primitives::{PrimCall, PrimResult, symbol_arg};
 use crate::runtime::{rt_bytes, rt_int, rt_set_owned_slot, rt_set_slot, rt_slot, small};
 use crate::transactions::{InAttempt, Mode};
-use crate::{Interpreter, Step, VmError};
+use crate::{Interpreter, Step, VmError, local_grants};
 
 type Out = Result<PrimResult, VmError>;
 
@@ -509,11 +509,7 @@ impl Interpreter {
         if offered.frames.is_empty() {
             return Ok(None);
         }
-        let parameters = rt_int(heap, process.frames[governed].code, method::NUM_ARGS)?;
-        let plan = self.read_temp(heap, process, governed, 0)?;
-        // `nil` until the block begins.
-        let counts = self.read_temp(heap, process, governed, parameters as usize)?;
-        let Some(rows) = rows(self, heap, plan).filter(|_| self.is_array(heap, counts)) else {
+        let Some((rows, counts)) = self.governing_plan(heap, process, governed)? else {
             return Ok(None);
         };
         let class = self.class_of(heap, exception)?;
@@ -555,6 +551,43 @@ impl Interpreter {
             return Ok(Some(self.unwind(heap, process, pending)));
         }
         Ok(None)
+    }
+
+    /// The rows of the plan that the activation `governed` carries, and the Array of its counts; `None`
+    /// before the block begins. Any method may name the marker's primitive, so nothing is taken for granted:
+    /// an activation governs only with a plan as its first argument and, in the temporary after its
+    /// arguments, an Array that the process can write, with a number for each entry
+    /// (`AnswerPlan >> privateCounts`).
+    fn governing_plan(
+        &self,
+        heap: &Heap,
+        process: &mut Process,
+        governed: usize,
+    ) -> Result<Option<(Oop, Oop)>, VmError> {
+        let code = process.frames[governed].code;
+        let parameters = rt_int(heap, code, method::NUM_ARGS)?;
+        if parameters == 0 || rt_int(heap, code, method::NUM_TEMPS)? <= parameters {
+            return Ok(None);
+        }
+        let plan = self.read_temp(heap, process, governed, 0)?;
+        let counts = self.read_temp(heap, process, governed, parameters as usize)?;
+        let Some(rows) = rows(self, heap, plan) else {
+            return Ok(None);
+        };
+        let counted = self.is_instance_of_well_known(heap, counts, well_known_classes::ARRAY)
+            && heap.tag(counts) != Tag::VALUE
+            && heap.len(counts) >= heap.len(rows)
+            && (0..heap.len(rows)).all(|entry| {
+                let applied = heap.slot(counts, entry).small_integer_value();
+                applied.is_some_and(|applied| Oop::small_integer(applied + 1).is_some())
+            });
+        // A count that cannot be written would be asked for again by the error that says so.
+        let writable = counted
+            && matches!(
+                local_grants::resolve_object_of(self, heap, process, counts, Access::Write),
+                Ok(Resolution::Plain | Resolution::ValidateStores(_))
+            );
+        Ok(writable.then_some((rows, counts)))
     }
 
     /// The offered restart that the entry `row` answers with: the one of its name, if the arguments are

@@ -789,3 +789,32 @@ ConformanceAnswerPlanTest >> testAPlanKeepsOnlyWhatIsCompleted [
 		atomic: [ ConformanceAnswerPlanTest skip: ZeroDivide ]
 		answering: (AnswerPlan on: ZeroDivide choose: (made value: 'skip') complete with: #()))
 ]
+
+{ #category : #tests }
+ConformanceAnswerPlanTest >> testAMethodThatNamesTheMarkerGovernsWithAPlanAndItsCountsAlone [
+	"§19.12.6: any method may name the primitive of a governing activation. Without a plan, or without an Array of its
+	own with a number for each entry, it governs nothing: the error goes on as it does without it, and no signal
+	of it reaches a limit."
+	| body plan foreign |
+	body := '[ [ ZeroDivide new signal: ''x''. 0 ] withRestart: #use offering: #() do: [ 1 ] ] value'.
+	plan := AnswerPlan onEveryExceptionChoose: #use with: #().
+	foreign := [ { 0 } asReadOnlyCopy ] future value.
+	[ #('' '| counts | counts := c.') with: #('probePlan: a' 'probePlan: a counts: c') do: [ :temporaries :pattern |
+		ConformancePlanFailure
+			addSelector: (temporaries isEmpty ifTrue: [ #probePlan: ] ifFalse: [ #probePlan:counts: ])
+			withMethod: (Compiler
+				compile: pattern , ' <primitive: #planMarker> ' , temporaries , ' ^ ' , body
+				in: ConformancePlanFailure
+				classified: #probes) ].
+	self assert: #outside equals: ([ ConformancePlanFailure new probePlan: plan ]
+		on: ZeroDivide do: [ :e | e return: #outside ]).
+	{ nil. 7. Array new: 0. { nil }. { 'a' }. { SmallInteger maxVal }. #(0). { 0 } asReadOnlyCopy. foreign. OrderedCollection with: 0 }
+		doWithIndex: [ :counts :index |
+			self assert: index -> #outside equals: index -> ([ ConformancePlanFailure new probePlan: plan counts: counts ]
+				on: ZeroDivide do: [ :e | e return: #outside ]) ].
+	self assert: #outside equals: ([ ConformancePlanFailure new probePlan: 7 counts: { 0 } ]
+		on: ZeroDivide do: [ :e | e return: #outside ]).
+	self assert: 1 equals: (ConformancePlanFailure new probePlan: plan counts: { 0 }) ]
+		ensure: [ #(#probePlan: #probePlan:counts:) do: [ :each |
+			(ConformancePlanFailure includesSelector: each) ifTrue: [ ConformancePlanFailure removeSelector: each ] ] ]
+]

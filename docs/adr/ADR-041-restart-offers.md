@@ -190,6 +190,11 @@ privateGovernedBy: aPlan [
 plan is the argument, `counts` an Array of small integers, one for each entry, made on entry in the
 process's default allocation domain.
 
+Any method may name the primitive, so the reader asks for both (amended 2026-12-27;
+`Interpreter::governing_plan`): an activation governs only with a plan that the runtime made as its first
+argument, and with an Array that its process can write, with a small integer for each entry, in the first
+temporary after the arguments. Any other one is passed over, as before its block begins.
+
 - **The counts live and die with the activation.** A retry, a rollback and a second evaluation
   begin with new ones (§16.2, F-34.3-711, F-34.3-723). Neither checkpoint changes. The array exists
   before it is needed, so applying an entry allocates nothing for it.
