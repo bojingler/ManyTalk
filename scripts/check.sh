@@ -473,6 +473,12 @@ lane_p() {
     step "the architecture's parts follow the modules (tools/architecture_check.py; D194)"
     python3 -I tools/architecture_check.py
 
+    # §1.3, §19.4: every function that asks an object's class for a Symbol, a String, a ByteArray or a
+    # large integer has a line that says what becomes of the object, for the class says nothing about
+    # its completion.
+    step "what the runtime keeps is completed (tools/kept_values_check.py against tools/kept_values.txt)"
+    python3 -I tools/kept_values_check.py
+
     # ADR-036 A.2 (slice WS-J1a): the JIT's encoder's golden encodings against the system's
     # assembler for arm64, where one is installed (a skip line where none is).
     step "the JIT's golden encodings against the system's assembler (tools/a64_golden_check.py)"

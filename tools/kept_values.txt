@@ -1,0 +1,93 @@
+# What becomes of a Symbol, a String, a ByteArray or a large integer that the runtime has asked for by its class.
+# tools/kept_values_check.py says what the words mean and compares this table with the code.
+
+crates/manytalk/src/test.rs | ask_class | SYMBOL | read | the text of a test's name goes into a set
+crates/mt-facilities/src/carry.rs | copy_out | SYMBOL | interned | a completed value of the payload, whose copy outside the attempt is the interned Symbol
+crates/mt-facilities/src/failure.rs | encode_text | STRING | made | the String that a long text is cut to
+crates/mt-facilities/src/failure.rs | tag_of | SYMBOL | completed | the class or its schema has it, and the host has interned it from the text of the definition
+crates/mt-facilities/src/offers.rs | restart | SYMBOL | completed | the kind of a resumption value, which the class's schema has
+crates/mt-facilities/src/projection.rs | again | SYMBOL | compared | why a description was cut, which becomes one of four words of the runtime
+crates/mt-facilities/src/projection.rs | class_name_again | SYMBOL | interned | the table has it already, or it is interned once it has been counted
+crates/mt-facilities/src/projection.rs | fields_again | BYTE_ARRAY STRING | made | the class of the copy, once `is_text` or `is_bytes` has asked for completion
+crates/mt-facilities/src/projection.rs | is_symbol | SYMBOL | completed | the question itself, with completion
+crates/mt-facilities/src/projection.rs | kernel_fields | BYTE_ARRAY STRING | made | the class that `contents` gives its copy of the bytes
+crates/mt-facilities/src/projection.rs | listed_fields | SYMBOL | compared | the name of a field: the projection's own or the kernel's goes into the description
+crates/mt-facilities/src/projection.rs | prefix | STRING | compared | which of the two classes a prefix is cut for
+crates/mt-facilities/src/projection.rs | project_field | BYTE_ARRAY STRING | made | the class of the copy, once `is_text` or `is_bytes` has asked for completion
+crates/mt-heap/src/frozen.rs | rule_classes | SYMBOL | made | the class table of a collection's rules
+crates/mt-heap/src/image.rs | validate | SYMBOL | completed | an image is refused whose table holds anything but completed Symbols
+crates/mt-heap/src/method_dictionary.rs | validate_loaded | SYMBOL | completed | an image is refused whose selectors are no completed Symbols
+crates/mt-interp/src/actors.rs | actor_spec_fields | STRING SYMBOL | completed | the name lies in a completed ActorSpec, and the caller asks the boundary for it
+crates/mt-interp/src/actors.rs | ensure_actor_symbols | SYMBOL | made | whether the image has the class
+crates/mt-interp/src/allocation.rs | resolve_allocation_request | SYMBOL | completed | the request is a completed value, or its plan is refused, and so is its name
+crates/mt-interp/src/answer_plans.rs | is_bound | LARGE_INTEGER | completed | a plan keeps the bound, and the function asks
+crates/mt-interp/src/class_order.rs | first_named | SYMBOL | compared | names of classes, each asked for completion
+crates/mt-interp/src/compiled_code.rs | bytes_from_model | BYTE_ARRAY | read | the bytes are copied into the compiler's own form
+crates/mt-interp/src/compiled_code.rs | literal_from_heap | BYTE_ARRAY LARGE_INTEGER STRING SYMBOL | read | copied into the compiler's own form
+crates/mt-interp/src/compiled_code.rs | literal_from_model | BYTE_ARRAY LARGE_INTEGER STRING SYMBOL | read | copied into the compiler's own form
+crates/mt-interp/src/compiled_code.rs | symbol | SYMBOL | read | the text alone goes on
+crates/mt-interp/src/compiled_code.rs | text | STRING SYMBOL | read | the text alone goes on
+crates/mt-interp/src/declarations.rs | is_bytes | BYTE_ARRAY | completed | the question itself, with completion
+crates/mt-interp/src/declarations.rs | is_report | STRING | completed | the question itself, with completion and UTF-8
+crates/mt-interp/src/declarations.rs | is_supported | SYMBOL | completed | the names in an array literal, which completes with completed elements alone
+crates/mt-interp/src/declarations.rs | is_text | STRING SYMBOL | completed | the question itself, with completion
+crates/mt-interp/src/declarations.rs | of | SYMBOL | read | the name of a kind, compared with the kinds there are
+crates/mt-interp/src/lib.rs | ensure_outcome_symbols | SYMBOL | made | whether the image has the class
+crates/mt-interp/src/local_route.rs | local_route | SYMBOL | compared | the class of an allocation
+crates/mt-interp/src/local_route.rs | local_route_holds | SYMBOL | compared | the class of an allocation
+crates/mt-interp/src/primitives/bytes.rs | byte_array_copy_from | BYTE_ARRAY | read | copied into a fresh ByteArray, once completed
+crates/mt-interp/src/primitives/bytes.rs | byte_buffer_replace_from | BYTE_ARRAY | read | the bytes are copied, once completed
+crates/mt-interp/src/primitives/concurrency.rs | build_process_rows | STRING | made | the copy of a name for a diagnostic row
+crates/mt-interp/src/primitives/numbers.rs | float_from_ieee_bytes | BYTE_ARRAY | read | eight bytes, once completed
+crates/mt-interp/src/primitives/numbers.rs | float_ieee_bytes | BYTE_ARRAY | made | a fresh ByteArray
+crates/mt-interp/src/primitives/numbers.rs | is_integer | LARGE_INTEGER | read | operands of arithmetic, whose result is a fresh number
+crates/mt-interp/src/primitives/objects.rs | behavior_method_at | SYMBOL | compared | looked up by `name_to_compare`
+crates/mt-interp/src/primitives/objects.rs | behavior_text | SYMBOL | read | for the text of a refusal
+crates/mt-interp/src/primitives/objects.rs | compiled_method_assemble | STRING SYMBOL | read | source and category go on as text
+crates/mt-interp/src/primitives/objects.rs | method_bytecodes | BYTE_ARRAY | made | a fresh ByteArray
+crates/mt-interp/src/primitives/objects.rs | methods_holding_bindings_named | SYMBOL | compared | with the keys of bindings
+crates/mt-interp/src/primitives/objects.rs | perform_with_arguments | SYMBOL | read | the selector of one send, in this process; a method cache takes a selector only from a dictionary
+crates/mt-interp/src/primitives/objects.rs | primitive_effect | SYMBOL | read | looked up by its text
+crates/mt-interp/src/primitives/objects.rs | value_class_declare | SYMBOL | read | the host takes the text of the name and interns that
+crates/mt-interp/src/primitives/ownership.rs | resolve_borrows_decided | SYMBOL | read | a Symbol here is refused, for a cell cannot be borrowed
+crates/mt-interp/src/primitives/processes.rs | process_set_name | STRING | completed | others read the name of a process: the function asks, and keeps a copy made outside every attempt
+crates/mt-interp/src/primitives/remote.rs | oid_bytes | BYTE_ARRAY | completed | sixteen bytes, copied
+crates/mt-interp/src/primitives/remote.rs | stand_in_oid | BYTE_ARRAY | made | a fresh ByteArray
+crates/mt-interp/src/primitives/sha384.rs | sha384_digest | BYTE_ARRAY | read | the digest of completed bytes, and the ByteArray it is answered in
+crates/mt-interp/src/primitives/system.rs | class_bind | SYMBOL | completed | the name of a class, which is refused unless it is the table's own Symbol
+crates/mt-interp/src/primitives/system.rs | code_modification_state | SYMBOL | compared | with the names of globals
+crates/mt-interp/src/primitives/system.rs | compaction_set | SYMBOL | read | the name of a setting
+crates/mt-interp/src/primitives/system.rs | compiler_compile | STRING SYMBOL | read | source and category go on as text
+crates/mt-interp/src/primitives/system.rs | compiler_evaluate | STRING | read | the source goes on as text
+crates/mt-interp/src/primitives/system.rs | compiler_warnings | STRING | read | the source goes on as text
+crates/mt-interp/src/primitives/system.rs | declaration_of | STRING SYMBOL | read | the form and the rule go on as text
+crates/mt-interp/src/primitives/system.rs | escape_schema_of | SYMBOL | read | the parts of a schema go on as text, which the host interns
+crates/mt-interp/src/primitives/system.rs | global_at | SYMBOL | compared | with the names of globals
+crates/mt-interp/src/primitives/system.rs | global_binding | SYMBOL | compared | with the names of globals and class variables
+crates/mt-interp/src/primitives/system.rs | global_includes_key | SYMBOL | compared | with the names of globals
+crates/mt-interp/src/primitives/system.rs | global_remove | SYMBOL | compared | with the names of globals
+crates/mt-interp/src/primitives/system.rs | is_completed_symbol | SYMBOL | completed | the question itself, with completion
+crates/mt-interp/src/primitives/system.rs | is_published | SYMBOL | compared | the name of a class with the names of globals
+crates/mt-interp/src/primitives/system.rs | is_symbol | SYMBOL | read | the question itself, for the functions of this file, each of which has its line
+crates/mt-interp/src/primitives/system.rs | pairs_of | SYMBOL | read | the keys of a definition go on as text
+crates/mt-interp/src/primitives/system.rs | parse_definition | STRING SYMBOL | read | the parts of a definition go on as text
+crates/mt-interp/src/primitives/system.rs | parse_update | STRING | completed | a class keeps the comment, which `class_update` asks the boundary for
+crates/mt-interp/src/primitives/system.rs | schema_default | SYMBOL | read | the default goes on as text
+crates/mt-interp/src/primitives/system.rs | superclass_of | SYMBOL | read | the name of a class, looked up by its text
+crates/mt-interp/src/primitives/system.rs | symbol_pairs | SYMBOL | read | the pairs go on as text
+crates/mt-interp/src/primitives/system.rs | text_of | STRING SYMBOL | read | the text alone goes on
+crates/mt-interp/src/primitives/system.rs | transcript_write | STRING SYMBOL | read | the bytes go to the host
+crates/mt-interp/src/primitives/text.rs | byte_buffer_as_byte_array | BYTE_ARRAY | made | a fresh ByteArray
+crates/mt-interp/src/primitives/text.rs | string_builder_next_put_all | STRING SYMBOL | read | the bytes are copied into the builder
+crates/mt-interp/src/primitives/text.rs | string_encode_utf8 | BYTE_ARRAY | made | a fresh ByteArray
+crates/mt-interp/src/primitives/text.rs | symbol_as_string | STRING | made | a fresh String
+crates/mt-interp/src/primitives/trust.rs | trust_verify | BYTE_ARRAY | read | completed bytes, for one call of the host
+crates/mt-interp/src/runtime.rs | interned_symbol | SYMBOL | interned | the way itself for a name that is kept
+crates/mt-interp/src/runtime.rs | known_classes | BYTE_ARRAY LARGE_INTEGER STRING SYMBOL | made | the table of the privileged classes
+crates/mt-interp/src/runtime.rs | name_to_compare | SYMBOL | compared | the way itself for a name that is looked for
+crates/mt-interp/src/runtime.rs | new_string | STRING | made | a fresh String
+crates/mt-interp/src/runtime.rs | new_symbol | SYMBOL | made | a fresh Symbol, which `intern` puts into the table
+crates/mt-interp/src/transactions.rs | diagnostic_name_copy | STRING | read | the bytes are copied into a String of the row
+crates/mt-interp/src/transactions.rs | prim_attempts_snapshot | STRING | made | the copy of a name for a diagnostic row
+crates/mt-interp/src/transactions.rs | prim_transaction_keep | BYTE_ARRAY | completed | the function asks, and keeps a copy of the bytes outside the heap
+crates/mt-interp/src/transactions.rs | prim_transaction_kept | BYTE_ARRAY | made | the ByteArray that is made of the bytes kept
