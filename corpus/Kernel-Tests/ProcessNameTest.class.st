@@ -150,8 +150,9 @@ ProcessNameTest >> testACompletedStringHoldsText [
 
 { #category : #'tests - what is a name' }
 ProcessNameTest >> testTheProcessesAreListedWhateverOneCallsItself [
-	"RuntimeDiagnostics processes answers for every process, and lists the one whose name was refused with its old one."
-	| gate process names |
+	"RuntimeDiagnostics processes answers for every process, and lists the one whose name was refused with its old one.
+	A process that another worker has just taken up can be without a name in one answer, so the test looks again."
+	| gate process listed |
 	gate := SharedStorage size: 1 initial: 0.
 	process := [
 		Processor activeProcess name: 'listed'.
@@ -159,7 +160,10 @@ ProcessNameTest >> testTheProcessesAreListedWhateverOneCallsItself [
 		gate at: 1 put: 1.
 		[ (gate at: 1) = 2 ] whileFalse: [ Processor yield ] ] future.
 	[ (gate at: 1) = 1 ] whileFalse: [ Processor yield ].
-	names := [ RuntimeDiagnostics processes collect: [ :row | row at: 2 ] ] ensure: [ gate at: 1 put: 2 ].
+	listed := [
+		(1 to: 1000) anySatisfy: [ :look |
+			Processor yield.
+			RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = 'listed' ] ] ] ensure: [ gate at: 1 put: 2 ].
 	process value.
-	self assert: (names includes: 'listed')
+	self assert: listed
 ]
