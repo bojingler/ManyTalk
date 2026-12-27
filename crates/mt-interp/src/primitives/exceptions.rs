@@ -207,9 +207,8 @@ fn refuse(
 }
 
 /// The unwind to the receiver's signal (§5.5.5, `Process::signal_of`), whose expression has the
-/// first argument as its value, or with `evaluate` what that block answers there: a re-signal, which is
-/// that of the handler which performs it (`Process::signal_handled`). Fails while the receiver is not
-/// signalled in this process.
+/// first argument as its value, or with `evaluate` what that block answers there. Fails while the
+/// receiver is not signalled in this process.
 fn answer_signal(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -217,13 +216,8 @@ fn answer_signal(
     call: &PrimCall,
     evaluate: bool,
 ) -> Out {
-    let (value, exception) = (call.arg(process, 0), call.receiver(process));
-    let signal = if evaluate {
-        process.signal_handled(exception)
-    } else {
-        process.signal_of(exception)
-    };
-    let Some(signal) = signal else {
+    let value = call.arg(process, 0);
+    let Some(signal) = process.signal_of(call.receiver(process)) else {
         return Ok(PrimResult::Fail);
     };
     let signal = process.frame_ref(signal);
