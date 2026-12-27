@@ -548,7 +548,16 @@ impl Ledger {
 
 `Slab` is a fixed-capacity vector with an intrusive free list and a generation per slot;
 `reserve` takes the slab mutex (admission is never on the hot path), settlement touches atomics
-only. Capacities are VM flags with ADR-003's defaults (`--ledger-children 65536`,
+only. *Amended on 2026-12-27:* an index carries 31 bits of the generation, and the free list hands out
+the slot that was freed last. So a program that makes one task scope after another uses one slot for all
+of them, and one slot in each shard for children. After 2³¹ uses the index no longer packed, and the
+process ended with a fatal error after the record was in the ledger. A slot retires now after 2³⁰ uses:
+it leaves the capacity with its last record, so a reservation keeps its slots, and the next reservation
+makes a new one. The other half of the range is for a sequential lending, whose one record advances the
+generation with each grant (ADR-018 B.7); a grant beyond it is refused as one for which there is no
+memory. That costs the memory of one empty slot in about a thousand million uses.
+
+Capacities are VM flags with ADR-003's defaults (`--ledger-children 65536`,
 `--ledger-endpoints 16384`; leases and aggregates arrive in M4). `AdmissionExhausted` is
 reported through the facility's pre-acceptance path: the creating primitive fails and the body
 signals `ResourceExhausted`; no child, endpoint or authority change exists (X-27.6.10-01).

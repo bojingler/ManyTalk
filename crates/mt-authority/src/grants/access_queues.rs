@@ -461,7 +461,8 @@ impl AccessQueue {
 /// One slot of the queue table.
 #[derive(Debug, Default)]
 struct QueueSlot {
-    /// Advanced each time the slot's queue is freed, so a stale index names nothing.
+    /// Advanced each time the slot's queue is freed, so a stale index names nothing. A slot whose
+    /// generations are spent, at `u32::MAX`, takes no queue again.
     generation: u32,
     /// The queue, while one lives in the slot.
     queue: Option<AccessQueue>,
@@ -526,7 +527,8 @@ impl AccessQueues {
         if let Some(slot) = self.slot_of_key(key) {
             return slot;
         }
-        let slot = match self.slots.iter().position(|s| s.queue.is_none()) {
+        let free = |s: &QueueSlot| s.queue.is_none() && s.generation < u32::MAX;
+        let slot = match self.slots.iter().position(free) {
             Some(free) => free,
             None => {
                 self.slots.push(QueueSlot::default());
@@ -560,7 +562,7 @@ impl AccessQueues {
                 .as_ref()
                 .is_some_and(|q| matches!(q.key, QueueKey::Count(_)));
             entry.queue = None;
-            entry.generation = entry.generation.wrapping_add(1);
+            entry.generation += 1;
             self.live -= 1;
             if count {
                 self.counts -= 1;
@@ -1397,6 +1399,22 @@ mod tests {
     /// The processes queued for `storage`, in their order.
     fn waiting(q: &AccessQueues, storage: Oop) -> Vec<Pid> {
         q.waiting_for(storage).map(|t| t.pid).collect()
+    }
+
+    #[test]
+    fn a_slot_with_no_generation_left_takes_no_queue() {
+        // A stale index names nothing, whatever else has waited since.
+        let mut q = AccessQueues::default();
+        let (first, ticket) = q.enqueue(storage(1), Pid(10), Access::Write, false);
+        q.leave(first, ticket).unwrap();
+        q.slots[first.slot as usize].generation = u32::MAX - 1;
+        let (last, ticket) = q.enqueue(storage(1), Pid(11), Access::Write, false);
+        assert_eq!((last.slot, last.generation), (first.slot, u32::MAX - 1));
+        q.leave(last, ticket).unwrap();
+        let (next, ticket) = q.enqueue(storage(1), Pid(12), Access::Write, false);
+        assert_ne!(next.slot, first.slot);
+        assert_eq!(q.ticket(last, ticket), None);
+        assert_eq!(q.ticket(next, ticket).map(|t| t.pid), Some(Pid(12)));
     }
 
     #[test]

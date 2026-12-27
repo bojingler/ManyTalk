@@ -54,6 +54,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   storage each time it is asked for, and a temporary one. At 100,000 a second they last twelve hours. In 0.10.0 the
   numbers began again at 0: the region of everything shared then belonged to one process, and an old descriptor
   could be valid again. Start the session again before that.
+- **A session no longer fails at its 2,147,483,649th task scope** (ADR-011 C.3). Every task scope, future, task,
+  lease, transfer endpoint and offer has a slot in the runtime's ledger, and a program that makes one after the other
+  uses the same slot again and again, or up to sixteen in turn for futures and tasks. After 2,147,483,648 uses, 25
+  days at a thousand a second, the next one ended its process with a fatal error such as "scope index does not
+  pack". In 0.10.0 and before. A slot is replaced now long before that.
 
 ## [0.10.0] - 2026-12-27
 
