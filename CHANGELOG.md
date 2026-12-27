@@ -7,6 +7,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### What to change in a program of 0.11
+
+1. **A supervised child waits at a division by zero.** *Without an error:* `child := [ 1 / 0 ] futureSupervised. [
+   child isPending ] whileTrue: [ Processor yield ]` ended, and now it doesn't: the child waits for the process that
+   created it. Wait on the child, with `value`, `awaitOutcome` or `awaitOutcomeOrOffer`, or handle the `ZeroDivide`
+   inside it. An `on: Exception do:` around that wait gets `RestartOffered`. An answer plan that chooses `#resume` for
+   every exception now applies to a `ZeroDivide` too; put the entry for `ZeroDivide` first. *With an error:* if only
+   another process waits for the child, the program ends with a deadlock report.
+
+`manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
+them now: rename yours.
+
 ### Added
 
 - **The owner of a task scope waits for whichever child settles next** (§10.3, §10.5; F-34.3-871 to
@@ -65,6 +77,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   resume: 5 ]` signalled `MessageNotUnderstood: reduced`, in 0.11.0 and before, and `e dividend` was 1. The
   expression answers 5 now, and the dividend is `(1/2)`. The same goes for a division by a `Fraction` that is zero and
   for its `reciprocal`, and `0s2 raisedTo: -1` can be resumed with a value that is no number.
+
+### Known limits
+
+The limits of 0.11.0 below hold here too, but for these two:
+
+- **An answer plan can resume a `ZeroDivide`** (see "Changed"). It cannot resume a `MessageNotUnderstood`: a plan and a
+  supervised child see `#resume` only where the class's escape schema declares a resumption value, and of ManyTalk's own
+  classes `ZeroDivide` alone does. `AnswerPlan on: MessageNotUnderstood choose: #resume with: { 0 }` is accepted and never
+  applies. Offer a restart around the expression, `[ item price ] withRestart: #useValue offering: { #value -> #scalar }
+  do: [ :value | value ]`, and choose that. A handler in the process itself resumes it as before.
+- **A `Fraction` divided by zero can be resumed** (see "Fixed").
 
 ## [0.11.0] - 2026-12-31
 
