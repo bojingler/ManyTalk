@@ -42,7 +42,32 @@ TesseraRequestsTest >> setUp [
 ]
 
 { #category : #tests }
+TesseraRequestsTest >> testInsideATransactionNothingIsSentToAHome [
+	"Foundation §1.12, F-34.3-890: a message that the stand-in passes on fails as an undeclared read, also where no home could be reached, and a keyed request before its effect. The home has not seen the request: its id serves another one afterwards."
+	| nowhere twin id |
+	nowhere := RemoteStandIn for: TesseraShopFixture oid: #[9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9] timeline: timeline.
+	twin := RemoteStandIn for: TesseraShopFixture oid: root oid timeline: timeline.
+	id := session requestId: 'r1'.
+	self should: [ nowhere sold ] raise: TesseraUnavailable.
+	{ root. nowhere } do: [ :each |
+		self assert: (Transaction atomic: [ [ each sold. #sent ] on: TesseraUndeclaredRead do: [ :e | e return: #refused ] ]) equals: #refused.
+		self assert: (Transaction atomic: [ [ each bump. #sent ] on: TesseraUndeclaredRead do: [ :e | e return: #refused ] ]) equals: #refused ].
+	self
+		assert: (Transaction atomic: [
+			[ Tessera atomicOn: root requestId: id send: #stock:count: withArguments: { 'widget'. 6 }. #sent ]
+				on: TransactionEffectError
+				do: [ :e | e return: #refused ] ])
+		equals: #refused.
+	self
+		assert: (Transaction atomic: [ { root == twin. root ~~ twin. root class == TesseraShopFixture. root = 3. 3 = root. root identityHash = twin identityHash } ]) asArray
+		equals: { true. false. true. false. false. true }.
+	self assert: (Tessera atomicOn: root requestId: id send: #stock:count: withArguments: { 'widget'. 5 }) equals: 5.
+	self assert: root sold equals: 0
+]
+
+{ #category : #tests }
 TesseraRequestsTest >> testAMutatingSendOutsideARequestIsRefused [
+	"Foundation §1.12, F-34.3-891; TESSERA §1.1.4: bump adds one to the count sold."
 	self should: [ root bump ] raise: TesseraMutationRequiresRequest.
 	self assert: root sold equals: 0
 ]

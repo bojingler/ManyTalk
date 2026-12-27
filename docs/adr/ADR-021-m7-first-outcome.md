@@ -9676,3 +9676,12 @@ A test of §34.3 may name several conditions since this revision. The matrix kee
 separated by semicolons, and such a row applies only where all are met, so `tools/spec_matrix.py --check`
 keeps it at stage 9 while one of them is left out. A row that waits for two things counts for each of
 them in the statement's lists.
+
+## Amendment (remote objects are an optional capability, 2026-12-28)
+
+The Foundation names remote objects among its features (§1.12, §34.3). The kernel image has one half of them, the
+class `RemoteObject` and the stand-ins, and TESSERA the other, the homes. So the statement of A.2 lists **homes
+of remote objects** among what is left out, and the kernel's tests show what a stand-in answers without a home
+(`F-34.3-889`, stage 1). The rows that need a home (`F-34.3-890`, `F-34.3-891`) wait at stage 9: a stage gate runs
+the corpus, and their tests are in TESSERA's suite, which `scripts/check.sh` runs. Their notes name them. An image
+that is built with TESSERA has the homes, and its statement is still the kernel's.

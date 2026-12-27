@@ -124,6 +124,7 @@ StagedConformance class >> initialize [
 			#'borrowed lexical bindings'
 			#'cancellation of a scope child'
 			#'nested subregions'
+			#'homes of remote objects'
 			#'kept waiting attempt'
 			#'transactional clearing'
 			#'provisional execution: nested operations in a candidate')

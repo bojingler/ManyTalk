@@ -862,6 +862,14 @@ A class is an identity object whichever branch its instances belong to: `3 class
 
 The branches share no class below `Object`. An exception class is therefore never a value class, the built-in exception classes included.
 
+### 1.12 Stand-ins
+
+A stand-in answers some messages itself, and nothing is sent for them: `==`, `~~`, `identityHash`, a comparison with a value, `class`, and those that the corpus names. It passes every other message to the home of its object.
+
+Outside a transaction, a message so passed is a strict query (TESSERA §1.1.4). It changes no object: one that would is refused, and nothing has changed. Only a keyed request changes an object of a home.
+
+Inside a transaction nothing is sent to a home. A message that the stand-in does not answer itself fails before effect, notwithstanding §16.6 with the error that the corpus names for an undeclared read. A keyed request signals `TransactionEffectError` before effect. In the turn of a home, a deeply immutable object of another home that the request declared for reading is read from what was staged (TESSERA §1.2).
+
 ---
 
 ## 2. Identity objects and hashing
@@ -13827,6 +13835,8 @@ Each external interface declares in its contract what its handles are in a resto
 - A stale handle never operates on another resource. A saved descriptor number, address, or token must not come to designate whatever the restoring environment has given the same number.
 - The handles of the saving system are unaffected by the save.
 
+A stand-in is saved as its class, its OID, and its timeline. In a restoration it denotes the same object, and it is `==` to every other stand-in for that object.
+
 **Operations in progress:** An execution that is inside an external operation at the cut is saved at the call. In the saving system the operation completes as if no save had occurred. In a restoration it ends at the call with the failure that its contract names for a restoration, or it is performed again where the contract declares repetition safe (§30.3). What it effected before the cut has happened once, outside both systems.
 
 **Finalizers:** A registration is saved with its state (§28.7.2). A finalizer that releases an external resource can therefore run in the saving system and in each restoration. In a restoration it finds a stale handle and releases nothing. A finalizer runs at most once in each system (§28.4).
@@ -14562,6 +14572,7 @@ An **F** test applies to an implementation that provides the capability or exten
 | Finalizers | Optional capability | §28.4 |
 | Nested subregions | Optional capability | §4.13.1 |
 | Cancellation capability for one child of a task scope | Optional capability | §§8.11.4, 8.11.5, 10.5 |
+| Remote objects | Optional capability | §1.12 |
 | Live shared lexical bindings | Extension | §6.8.5, §17.2 |
 | Borrowed lexical bindings | Extension | §6.8.5 |
 | Quota protocol | Applies only where a supported protocol is selected | §4.21.2, §4.22.2, §27.6.3 |
@@ -14928,6 +14939,10 @@ Conformance testing must cover combinations, including:
 - **B** `outer` for a resumable exception performed inside a governed transaction whose plan has no entry that applies, with an offerable restart established in the transaction around the `outer` expression: the transaction discarded, `outer` not returning, and the reconstruction carrying that restart in a lapsed offer;
 - **B** a handler established in a transaction that enters a synchronous `atomicNested:` block and performs `return:` inside it: the child abandoned, and the enclosing transaction continuing and publishing its own writes;
 - **B** actor termination with pending transfers and children holding borrows of actor storage;
+- **F** (remote objects) two stand-ins for one object being `==` with the same `identityHash`, also while its home cannot be reached;
+- **F** (remote objects) inside a transaction, a message that a stand-in passes on and a keyed request each failing before anything is sent, and `==`, `class`, and a comparison with a value answering;
+- **F** (remote objects) a query that would change its receiver being refused, with the object unchanged;
+- **F** (remote objects; image save and restore) a stand-in saved and restored being `==` to a new one for the same object;
 - **F** (live shared lexical bindings) transactional captured cell written by another process between snapshot and abort (§17.2’s no-physical-snapshot rule);
 - **F** (replay) replay divergence handling and cancellation-observation-point fidelity;
 - **B** an allocation whose weak references a collection has cleared being yielded by no later weak-reference read or instance enumeration.
