@@ -1177,9 +1177,16 @@ not tags. Every allocating child or invocation (its lazy home region), every act
 region), every allocation lease (its fresh subdivision), every `OwnedRegion create`, registered
 subregion and `TransferResult build:` takes one for good. At 10⁵ to 10⁶ allocating children per
 second the space lasts between about twelve hours and a little over one hour of sustained bulk
-work: hours, not years. Region ids and footprint ids are 32-bit and never reissued too, but every
-region also takes a tag, and footprints partition objects rather than follow the number of
-children, so the tag space runs out first.
+work: hours, not years. *Amended on 2026-12-27:* **the region ids run out first.** Since M8 a full
+collection brings back the tags that no live object carries (ADR-022 J row 5), and nothing brings back
+a region id, which has 32 bits too. A session has 4,294,967,295 of them, less those its image has
+taken; at 10⁵ regions a second they last about twelve hours. In the release profile the id after the
+last was 0, that of the shared region, which then belonged to a process. Now the process ends at once
+with a message (`take_number`), and so it does after as many transfer units. A session that is
+started again begins with its image's count, which is low, since `manytalk build` alone writes images
+and makes each from the sources. An image that leaves no id is refused when it is opened. Whoever lets
+a running session save itself has to widen the ids first. Footprint ids are 32-bit and never reissued
+too, but footprints partition objects rather than follow the number of children.
 
 Exhausting the tag space never ends a process through D.6. Admission secures a tag credit for
 every child and invocation and a tag for every lease (D.2), as a spawn's reservation does for the

@@ -1918,6 +1918,31 @@ fn a_reclaimed_actors_unit_stays_out_of_reach_of_the_slots_next_actor() {
     );
 }
 
+/// ADR-018 G.3: a session goes on from its image's count of regions, so an image that leaves it no
+/// number is refused before anything is made of the count.
+#[test]
+fn an_image_without_a_number_for_a_region_is_refused() {
+    use mt_core::layout::session_marks;
+    let mut s = Session::open(1, None);
+    s.int("(Actor spawn: ActorTestRecorder) reference send: #note: with: 1. 1");
+    s.drain();
+    let roots = s.interp.persist_actors(&mut s.heap).unwrap().unwrap();
+    let roots = [s.interp.nil(), roots[0], roots[1]];
+    for (count, refused) in [
+        (i64::from(u32::MAX), "no number left for a region"),
+        (1 << 40, "no number left for a region"),
+        (-1, "the region count"),
+    ] {
+        let count = Oop::small_integer(count).unwrap();
+        s.heap
+            .set_slot(roots[2], session_marks::REGION_COUNT, count);
+        let mut opened = Interpreter::new(&s.heap);
+        let said = opened.restore_actors(&s.heap, &roots).unwrap_err();
+        assert!(said.contains(refused), "{said}");
+        assert_eq!(opened.authority.next_region_id(), 1, "nothing was made");
+    }
+}
+
 /// ADR-017 H (slice A4.6): a save refuses an actor that is not idle and one holding a region the
 /// image cannot carry (here the sealed unit a turn built and kept), naming the actor.
 #[test]

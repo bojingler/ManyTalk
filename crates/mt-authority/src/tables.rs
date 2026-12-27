@@ -608,6 +608,26 @@ fn bit_span(lo: u32, hi: u32) -> u64 {
     ones << lo
 }
 
+/// The next number of `whose`, raised in the same step, under the tables' write lock as every change
+/// of them. No number is given twice: what still has the old one would name the new record, and
+/// region 0 is the shared one. So the process ends when they are used up, before anything has the
+/// number, whatever the profile (ADR-018 G.3). `u32::MAX` is none ([`NO_REGION`]).
+fn take_number(next: &mut u32, whose: &str) -> u32 {
+    let number = *next;
+    let Some(after) = number.checked_add(1) else {
+        use std::io::Write;
+        // A write that cannot panic, as `mt-heap`'s abort inside a stop makes it.
+        let _ = writeln!(
+            std::io::stderr(),
+            "manytalk: the numbers of the {whose} are used up, so the session ends: start it again \
+             (ADR-018 G.3)"
+        );
+        std::process::abort();
+    };
+    *next = after;
+    number
+}
+
 /// Appends the run of tags `start..end` to `runs`, joining it to the last run when they meet: the
 /// lists of runs of the census and the reissue (ADR-022 J row 5).
 fn push_run(runs: &mut Vec<(u32, u32)>, start: u32, end: u32) {
@@ -905,8 +925,7 @@ impl AuthorityTables {
     /// A region of `domain` whose root subdivision takes the tag `root` (the caller took it from
     /// the free tags or the high-water mark).
     fn create_region_rooted(&mut self, domain: Domain, root: SubdivisionId) -> RegionId {
-        let region = RegionId(self.next_region);
-        self.next_region += 1;
+        let region = RegionId(take_number(&mut self.next_region, "regions"));
         let sub = self.install_subdivision(root, region, None, SubdivisionKind::Registered);
         self.regions.insert(
             region.0,
@@ -2733,8 +2752,7 @@ impl AuthorityTables {
         if r.sealed.is_some() {
             return Err(ErrorCategory::RegionSealed);
         }
-        let unit = UnitId(self.next_unit);
-        self.next_unit += 1;
+        let unit = UnitId(take_number(&mut self.next_unit, "transfer units"));
         r.sealed = Some(unit);
         Ok(unit)
     }
@@ -2904,6 +2922,54 @@ mod tests {
         assert_eq!(t.subdivision(Tag(99)), None);
         assert_eq!(t.region_count(), 1);
         assert_eq!(t.region_control(RegionId(0)), Oop::NULL);
+    }
+
+    /// Set in the child processes of the next test: whose numbers end.
+    const NUMBERS_PROBE: &str = "MT_AUTHORITY_NUMBERS_PROBE";
+
+    #[test]
+    fn a_session_ends_when_it_has_no_number_left() {
+        // ADR-018 G.3: the last number is given out, and the process ends instead of beginning
+        // again at 0. Child processes show it.
+        if let Ok(whose) = std::env::var(NUMBERS_PROBE) {
+            let mut t = AuthorityTables::new();
+            let region = t.create_region(Domain::Process(1));
+            (t.next_region, t.next_unit) = (u32::MAX - 1, u32::MAX - 1);
+            for _ in 0..2 {
+                let number = if whose == "regions" {
+                    t.create_region(Domain::Process(2)).0
+                } else {
+                    let unit = t.seal(1, region).unwrap();
+                    t.unseal(region, unit).unwrap();
+                    unit.0
+                };
+                println!("given: {number}");
+            }
+            return;
+        }
+        for whose in ["regions", "transfer units"] {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "tables::tests::a_session_ends_when_it_has_no_number_left",
+                    "--exact",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(NUMBERS_PROBE, whose)
+                .output()
+                .unwrap();
+            let (out, said) = (
+                String::from_utf8_lossy(&child.stdout),
+                String::from_utf8_lossy(&child.stderr),
+            );
+            assert!(!child.status.success(), "{whose}: {out}{said}");
+            assert_eq!(out.matches("given: ").count(), 1, "{whose}: {out}");
+            assert!(out.contains("given: 4294967294"), "{whose}: {out}");
+            assert!(
+                said.contains(&format!("the numbers of the {whose} are used up")),
+                "{said}"
+            );
+        }
     }
 
     #[test]

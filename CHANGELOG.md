@@ -46,6 +46,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   from a `MethodModel` is refused with a `CompilationError` when a send in it, to `super` as well, has another
   number of arguments than its selector takes, or when it makes a block with copied values. Nothing that a
   compiler makes is refused. In 0.10.0 and before such a model was accepted.
+- **A session that has used up its region numbers ends with a message** (ADR-018 G.3). It has 4,294,967,295 of
+  them, less the few of its image. Each actor takes one, and so does each future and each task that allocates;
+  the children of a task scope and of a parallel operation take none. At 100,000 a second they last twelve hours.
+  In 0.10.0 the numbers began again at 0, and the region of everything shared then belonged to one process. Start
+  the session again before that; every session begins with the number of its image.
 
 ## [0.10.0] - 2026-12-27
 
