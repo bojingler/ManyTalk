@@ -5708,6 +5708,23 @@ another part covers them. The cells of all its parts come first and `STATE` afte
 allocated. A return finds the turns of the slots that the loan covered; those of other slots it can't have
 changed. The transactions waiting at their retry point are woken whatever their slot, and look again.
 
+> **Known cost.** Where two children read the same union of n ranges, the first return asks for every range,
+> and then for every cell, whether the other loan covers it. The index finds that loan at once, but the range
+> that it has hit is known by its number alone and is looked for in the loan's list (`nth_slots`), and the
+> list is walked again for the answer (`any_grant_over_cells`). So the return grows with n², under the write
+> lock of the tables. Counted on 2026-12-27 for ranges of one cell each:
+>
+> | Ranges | Looks for the answers | Looks for the numbers |
+> |---|---|---|
+> | 100 | 20,300 | 10,101 |
+> | 1,000 | 2,003,000 | 1,001,001 |
+> | 3,000 | 18,009,000 | 9,003,001 |
+>
+> A union beside another of n ranges that shares no cell with it takes 3 · n looks, the last return 2 · n. One
+> range of n cells asks once for each cell, and each answer is found at once. The way out is a flat list of the
+> parts of each live loan, in which the number of a range is its place. It is on the path of every access to a
+> lent range.
+
 **What a loan costs a transaction.** The versions of the grants stay one pair for each storage (ADR-019's
 amendment "Refusals and grants in an attempt's view"). An attempt that has written slot 5 is discarded when
 slot 1 is lent or comes back, once for each such event. Reads aren't affected. This holds for ordinary loans
