@@ -5924,6 +5924,17 @@ The answer is the same, the first request that clashes with an earlier one. `mt-
 `a_small_plan_of_large_unions_is_refused_where_the_pairwise_loop_refuses_it` compares the two on random
 plans of every kind of footprint, and `two_large_unions_are_checked_without_a_look_at_every_pair` counts.
 
+**Lending on** (B.3 step 1, §4.15.2). Whoever has borrowed a footprint may lend on what lies within it. Each
+part of the request was compared with the parts of the loan until one contained it, twice again: 5,150
+comparisons for a union of 100 that is lent on whole, 501,500 for one of 1,000 and 4,504,500 for one of 3,000. For
+a plan that names more than 16 parts, what the issuer's loans cover is sorted once (`HeldParts`), and each part
+is looked up in it: 100, 1,000 and 3,000 lookups. A range lies within a loan if one range of the loan contains
+it, as before; two that adjoin do not do together. `reserve_grants_of` makes the room, which is why
+`reserve_borrows` is told the issuer. Then the request is compared with the live loans of the region. The loans
+that it is delegated from are left out before that comparison now and not after it.
+`what_a_holder_of_many_parts_may_lend_on_is_found_as_by_a_comparison_with_each` compares the two ways on random
+loans.
+
 ## Amendment: what a verdict rests on once the lock is released (2026-12-27)
 
 A verdict is made under the lock of the tables, and what it allows happens after the lock has been released.

@@ -2380,8 +2380,8 @@ impl Interpreter {
     /// The tables' part of step 2 (ADR-018 B.3): secures their capacity for `requests`, so that
     /// the acceptance allocates nothing. The ledger's part is the caller's `ledger.reserve(plan)`
     /// with one lease per request (`Plan::leases`), whose pre-assigned indices the grants take.
-    pub fn reserve_borrows(&self, requests: &[GrantRequest]) {
-        self.authority.write().reserve_grants(requests);
+    pub fn reserve_borrows(&self, issuer: &AuthorityContext, requests: &[GrantRequest]) {
+        self.authority.write().reserve_grants_of(issuer, requests);
     }
 
     /// Step 4, the acceptance point (ADR-018 B.3): under the tables' write lock the requests
@@ -4878,7 +4878,7 @@ mod tests {
                 ..mt_ledger::Plan::default()
             })
             .expect("a lease record");
-        interp.reserve_borrows(&requests);
+        interp.reserve_borrows(&manager.authority, &requests);
         interp
             .install_borrows(&mut heap, &mut manager, &mut requests, &reservation)
             .expect("the borrow is accepted");
@@ -4917,7 +4917,7 @@ mod tests {
                 ..mt_ledger::Plan::default()
             })
             .expect("a lease record");
-        interp.reserve_borrows(&requests);
+        interp.reserve_borrows(&owner.authority, &requests);
         interp
             .install_borrows(&mut heap, &mut owner, &mut requests, &reservation)
             .expect("the borrow is accepted");

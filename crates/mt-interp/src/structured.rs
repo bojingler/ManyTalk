@@ -1000,7 +1000,7 @@ fn fork_blocks(
     let release = |interp: &Interpreter, credits: u32| interp.authority.return_tag_credits(credits);
     requests.refresh(interp, roots);
     if !requests.borrows.is_empty() {
-        interp.reserve_borrows(&requests.borrows);
+        interp.reserve_borrows(&process.authority, &requests.borrows);
     }
     if interp.reserve_allocations(&requests.allocations).is_err() {
         drop(reservation);
@@ -3402,10 +3402,10 @@ fn admit_positions(
     }
     requests.refresh(interp, roots);
     if !requests.borrows.is_empty() {
-        interp.reserve_borrows(&requests.borrows);
+        interp.reserve_borrows(&process.authority, &requests.borrows);
     }
     if let Some(request) = &requests.sequential {
-        interp.reserve_borrows(std::slice::from_ref(request));
+        interp.reserve_borrows(&process.authority, std::slice::from_ref(request));
     }
     if interp.reserve_allocations(&requests.allocations).is_err() {
         drop(reservation);

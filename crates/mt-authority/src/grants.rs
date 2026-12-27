@@ -640,8 +640,100 @@ pub(crate) struct PlanScratch {
     empty: Vec<(FootprintId, u32, bool)>,
     /// The subtrees the plan names, but for those without a member, which have no location either.
     subtrees: Vec<PlanSubtree>,
+    /// What the issuer's loans cover, for a plan that lends many parts on.
+    held_parts: HeldParts,
     /// The pids of the grants a plan installs, one per grant, sorted to count them.
     holders: Vec<u64>,
+}
+
+/// The parts of the loans that a plan's issuer holds, sorted, so that a footprint it lends on is looked
+/// up among them and not compared with each ([`AuthorityTables::may_lend_on`]). Every entry begins with
+/// the place of its loan among the issuer's.
+#[derive(Debug, Default)]
+struct HeldParts {
+    /// Whether it has been filled for the plan.
+    filled: bool,
+    /// The subtrees.
+    subtrees: Vec<(u32, SubdivisionId)>,
+    /// The slots: the object, the first slot, and one past the last slot that this loan covers of the
+    /// object with the parts that begin there or before.
+    slots: Vec<(u32, Oop, u32, u64)>,
+}
+
+impl HeldParts {
+    /// Forgets what the last plan's issuer held.
+    fn clear(&mut self) {
+        self.filled = false;
+        self.subtrees.clear();
+        self.slots.clear();
+    }
+
+    /// Makes room for loans of `parts` parts.
+    fn reserve(&mut self, parts: usize) {
+        self.clear();
+        self.subtrees.reserve(parts);
+        self.slots.reserve(parts);
+    }
+
+    /// What `loans` cover, each with its place among the issuer's. Allocates nothing in the room that
+    /// [`reserve`](Self::reserve) made for them.
+    fn fill<'c>(&mut self, loans: impl Iterator<Item = (u32, &'c Coverage)>) {
+        self.clear();
+        self.filled = true;
+        for (loan, coverage) in loans {
+            for_each_part(coverage, &mut |part| match (Slots::of(part), part) {
+                (Some(slots), _) => {
+                    let end = u64::from(slots.first) + u64::from(slots.len);
+                    self.slots.push((loan, slots.object, slots.first, end));
+                }
+                (None, Coverage::Subtree(sub) | Coverage::Fresh(sub)) => {
+                    self.subtrees.push((loan, *sub));
+                }
+                (None, _) => {}
+            });
+        }
+        self.subtrees.sort_unstable();
+        self.slots.sort_unstable();
+        let mut furthest: Option<(u32, Oop, u64)> = None;
+        for (loan, object, _, end) in &mut self.slots {
+            if let Some((_, _, before)) = furthest.filter(|f| (f.0, f.1) == (*loan, *object)) {
+                *end = before.max(*end);
+            }
+            furthest = Some((*loan, *object, *end));
+        }
+    }
+
+    /// Whether `part`, which is no union, lies inside one part of the loan at `loan`, as
+    /// [`AuthorityTables::coverage_contains`] says of the two.
+    fn contains(&self, tables: &AuthorityTables, loan: u32, part: &Coverage) -> bool {
+        if let Some(slots) = Slots::of(part) {
+            #[cfg(test)]
+            looked();
+            let after = (self.slots)
+                .partition_point(|s| (s.0, s.1, s.2) <= (loan, slots.object, slots.first));
+            let end = u64::from(slots.first) + u64::from(slots.len);
+            if (self.slots[..after].last())
+                .is_some_and(|s| (s.0, s.1) == (loan, slots.object) && end <= s.3)
+            {
+                return true;
+            }
+        }
+        let mut at = match part {
+            Coverage::Subtree(sub) | Coverage::Fresh(sub) | Coverage::Range { sub, .. } => {
+                Some(*sub)
+            }
+            Coverage::SharedCells { .. } | Coverage::Union(_) => None,
+        };
+        while let Some(sub) = at {
+            #[cfg(test)]
+            looked();
+            if self.subtrees.binary_search(&(loan, sub)).is_ok() {
+                return true;
+            }
+            at = tables.subdivision(sub.tag()).and_then(|r| r.parent);
+        }
+        false
+    }
 }
 
 impl PlanScratch {
@@ -1694,13 +1786,18 @@ impl AuthorityTables {
         // §4.16.3's pairwise restrictions for the whole plan: the first request that overlaps an
         // earlier one, one of the two exclusive — where the loop below would meet it.
         let overlapping = self.first_plan_overlap(requests, scratch);
+        // Many parts lent on from loans are looked up in these.
+        let mut held = (!few_parts(requests)).then_some(&mut scratch.held_parts);
+        if let Some(held) = &mut held {
+            held.clear();
+        }
         for (i, request) in requests.iter_mut().enumerate() {
             // A dead temporary descriptor is `InvalidFootprint` before the issuer's authority
             // (§4.23.6–4.23.7; WS-A8, slice A8.5): its death is fixed at its lease's return.
             self.temporary_alive_for(request, i)
                 .map_err(|refusal| (refusal, Decider::External))?;
             let parent = self
-                .issuer_authority(issuer, principal, request, i)
+                .issuer_authority(issuer, principal, request, i, held.as_deref_mut())
                 .map_err(|refusal| {
                     let decider = match refusal.category {
                         ErrorCategory::BorrowConflict => Decider::External,
@@ -1963,6 +2060,7 @@ impl AuthorityTables {
         principal: Principal,
         request: &GrantRequest,
         i: usize,
+        mut held: Option<&mut HeldParts>,
     ) -> Result<Option<LeaseIdx>, GrantRefusal> {
         let refused = GrantRefusal::new(
             ErrorCategory::OwnershipError,
@@ -2018,7 +2116,7 @@ impl AuthorityTables {
                 }
             }
         }
-        for &lease in &issuer.leases {
+        for (loan, &lease) in issuer.leases.iter().enumerate() {
             let Some(g) = self.grants.get(lease) else {
                 continue;
             };
@@ -2036,7 +2134,11 @@ impl AuthorityTables {
                 (Delegation::Partition, LeaseKind::Exclusive, LeaseKind::Exclusive) => true,
                 _ => false,
             };
-            if permitted && self.may_lend_on(&g.coverage, &request.coverage) {
+            let mut contained = || match held.as_deref_mut() {
+                Some(held) => self.may_lend_on_looked_up(issuer, loan as u32, request, held),
+                None => self.may_lend_on(&g.coverage, &request.coverage),
+            };
+            if permitted && contained() {
                 return Ok(Some(lease));
             }
         }
@@ -2052,6 +2154,28 @@ impl AuthorityTables {
             Coverage::Union(parts) => parts.iter().all(|p| self.may_lend_on(outer, p)),
             _ => self.coverage_contains(outer, inner),
         }
+    }
+
+    /// [`may_lend_on`](Self::may_lend_on) of the loan at `loan` among the issuer's for a plan of many
+    /// parts: `held` has what all of its loans cover, from the first question on.
+    fn may_lend_on_looked_up(
+        &self,
+        issuer: &AuthorityContext,
+        loan: u32,
+        request: &GrantRequest,
+        held: &mut HeldParts,
+    ) -> bool {
+        if !held.filled {
+            let grants = issuer.leases.iter().enumerate();
+            held.fill(
+                grants.filter_map(|(loan, &l)| Some((loan as u32, &self.grants.get(l)?.coverage))),
+            );
+        }
+        let mut contained = true;
+        for_each_part(&request.coverage, &mut |part| {
+            contained = contained && held.contains(self, loan, part);
+        });
+        contained
     }
 
     /// The footprint of request `i` is a valid registration of its region (B.3 step 1).
@@ -2120,12 +2244,12 @@ impl AuthorityTables {
         let family = request.class.age().or(issuer.family);
         // Every live grant that overlaps the request, at least once (ADR-022 J row 4: a grant met
         // twice changes nothing, the first conflict of each kind kept).
-        let met_live = self.visit_overlapping_live(request.region, &request.coverage, &mut |g| {
-            if self.is_lease_ancestor(g.lease, request.parent)
-                || (g.kind == LeaseKind::ReadOnly && request.kind == LeaseKind::ReadOnly)
-            {
-                return ControlFlow::Continue(());
-            }
+        let may_exclude = |g: &Grant| {
+            !(self.is_lease_ancestor(g.lease, request.parent)
+                || (g.kind == LeaseKind::ReadOnly && request.kind == LeaseKind::ReadOnly))
+        };
+        let covered = (request.region, &request.coverage);
+        let met_live = self.visit_overlapping_live(covered, &may_exclude, &mut |g| {
             match g.locality(request.holder.0, family) {
                 // §4.16.6: another transaction's exclusion is coordinated with, never a conflict.
                 Locality::External => {
@@ -2168,21 +2292,23 @@ impl AuthorityTables {
         Ok(())
     }
 
-    /// Visits every live grant whose coverage overlaps `coverage` (§4.13.4) — `region`'s, or the
-    /// shared storages' for `None` —, at least once each, until `f` breaks (ADR-022 J row 4): the
-    /// region's list by the overlap rule; the grants over the coverage's slots through the range
-    /// index, the parts of positive length meeting them, which is all for a shared storage; and for
-    /// a coverage with a part that is not a range, while the region has grants of ranges only,
-    /// those by the rule too — a walk over every grant, for a subtree lent beside lent ranges,
-    /// which the access path never takes.
+    /// Visits every live grant that `concerns` picks and whose coverage overlaps `coverage`
+    /// (§4.13.4) — `region`'s, or the shared storages' for `None` —, at least once each, until `f`
+    /// breaks (ADR-022 J row 4): the region's list by the overlap rule; the grants over the
+    /// coverage's slots through the range index, the parts of positive length meeting them, which is
+    /// all for a shared storage; and for a coverage with a part that is not a range, while the region
+    /// has grants of ranges only, those by the rule too — a walk over every grant, for a subtree lent
+    /// beside lent ranges, which the access path never takes. `concerns` is asked first: a loan of
+    /// many parts that is lent on would else be compared with itself, each part with each.
     fn visit_overlapping_live<'a, B>(
         &'a self,
-        region: Option<RegionId>,
-        coverage: &Coverage,
+        (region, coverage): (Option<RegionId>, &Coverage),
+        concerns: &impl Fn(&Grant) -> bool,
         f: &mut impl FnMut(&'a Grant) -> ControlFlow<B>,
     ) -> ControlFlow<B> {
         for &lease in region.map_or(&[][..], |region| self.grants.subtrees_of(region)) {
             if let Some(g) = self.grants.get(lease)
+                && concerns(g)
                 && self.coverages_overlap(&g.coverage, coverage)
             {
                 f(g)?;
@@ -2191,7 +2317,10 @@ impl AuthorityTables {
         let mut met = ControlFlow::Continue(());
         for_each_slots(coverage, &mut |slots| {
             if met.is_continue() {
-                met = self.grants.visit_ranges_over(&slots.probe(), &mut *f);
+                met = (self.grants).visit_ranges_over(&slots.probe(), &mut |g| match concerns(g) {
+                    true => f(g),
+                    false => ControlFlow::Continue(()),
+                });
             }
         });
         met?;
@@ -2200,7 +2329,7 @@ impl AuthorityTables {
         };
         if !coverage.only_ranges() && self.grants.ranged_in(region) > 0 {
             for g in self.grants.ranged_of(region) {
-                if self.coverages_overlap(&g.coverage, coverage) {
+                if concerns(g) && self.coverages_overlap(&g.coverage, coverage) {
                     f(g)?;
                 }
             }
@@ -2263,6 +2392,25 @@ impl AuthorityTables {
             .reserve_holders(requests.iter().map(|r| r.holder.0));
         self.grants.ranges.reserve(parts);
         self.grants.scratch.reserve(parts, widest, subtrees, empty);
+    }
+
+    /// [`reserve_grants`](Self::reserve_grants) for requests of `issuer`, which may lend on what it has
+    /// borrowed: the room for its loans' parts too, so that the acceptance can look the requests up in
+    /// them.
+    pub fn reserve_grants_of(&mut self, issuer: &AuthorityContext, requests: &[GrantRequest]) {
+        self.reserve_grants(requests);
+        if !issuer.leases.is_empty() && !few_parts(requests) {
+            self.reserve_held_parts(issuer);
+        }
+    }
+
+    /// Room for the parts of the loans that `issuer` holds.
+    fn reserve_held_parts(&mut self, issuer: &AuthorityContext) {
+        let mut parts = 0;
+        for g in issuer.leases.iter().filter_map(|&l| self.grants.get(l)) {
+            for_each_part(&g.coverage, &mut |_| parts += 1);
+        }
+        self.grants.scratch.held_parts.reserve(parts);
     }
 
     /// Step 4 of B.3, the acceptance point: validates `requests` once more — another holder may
@@ -7130,6 +7278,138 @@ mod tests {
             assert_eq!(found, None, "kind {kind}");
             let looks = LOOKED.get();
             assert!(looks < 20 * COUNT as usize, "kind {kind}: {looks} looks");
+            // §4.15.2: and whoever holds them all lends them on.
+            let (ids, coverage) = (
+                plan.clone().map(|r| r.footprint),
+                plan.clone().map(|r| r.coverage),
+            );
+            let lent = GrantRequest {
+                delegation: Delegation::Partition,
+                footprint: w.t.create_union(w.region, &ids).unwrap(),
+                coverage: Coverage::Union(coverage.to_vec()),
+                holder: Pid(50),
+                ..plan[0].clone()
+            };
+            let loan = lease(kind as u32);
+            w.t.reserve_grants(std::slice::from_ref(&lent));
+            (w.t.install_grants(&w.owner, &mut [lent], &[loan])).unwrap();
+            let fifty = holder(50, &w, &[loan]);
+            let mut plan = plan;
+            LOOKED.set(0);
+            assert_eq!(w.t.validate_grants(&fifty, &mut plan).verdict, Ok(()));
+            let looks = LOOKED.get();
+            assert_eq!(plan.map(|r| r.parent), [Some(loan); 2], "kind {kind}");
+            w.t.remove_grant(loan).unwrap();
+            assert!(looks < 40 * COUNT as usize, "kind {kind}: {looks} looks");
+        }
+    }
+
+    #[test]
+    fn what_a_holder_of_many_parts_may_lend_on_is_found_as_by_a_comparison_with_each() {
+        // §4.15.2: over random loans of one holder, one of them returned, and random requests for parts
+        // of them, narrower ranges, other footprints and ended ones, the loan that the lookup finds is
+        // the one that the comparison of every part with every part finds, or both find none. In the
+        // room that the reservation has made the lookup allocates nothing.
+        const LOANS: usize = 120;
+        let mut w = world();
+        let owner = w.owner.clone();
+        let [subregions, ranges, empty, cells] = pool(&mut w);
+        let mixed = [&subregions[..], &ranges, &empty].concat();
+        let mut draws = Draws(0x4152_5F0E);
+        let mut next = 0;
+        for (kind, pool) in [&mixed, &ranges, &cells].into_iter().enumerate() {
+            let (mut found, mut refused) = ([0; 4], 0);
+            for _ in 0..LOANS {
+                let loans: Vec<GrantRequest> = (0..2 + draws.below(3))
+                    .map(|_| {
+                        let parts: Vec<(FootprintId, Coverage)> = (0..1 + draws.below(12))
+                            .map(|_| pool[draws.below(pool.len() as u64) as usize].clone())
+                            .collect();
+                        let (ids, coverage): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+                        let region = w.t.footprint(ids[0]).unwrap().region;
+                        GrantRequest {
+                            delegation: Delegation::Partition,
+                            coverage: Coverage::Union(coverage),
+                            region: (region == w.region).then_some(region),
+                            manager: region != w.region,
+                            ..request(&w, LeaseKind::ReadOnly, (w.root, ids[0]), 50)
+                        }
+                    })
+                    .collect();
+                let leases: Vec<LeaseIdx> =
+                    (0..loans.len() as u32).map(|i| lease(next + i)).collect();
+                next += loans.len() as u32;
+                w.t.reserve_grants(&loans);
+                (w.t.install_grants(&owner, &mut loans.clone(), &leases)).unwrap();
+                let returned = draws.below(2 * leases.len() as u64) as usize;
+                if returned < leases.len() {
+                    w.t.remove_grant(leases[returned]).unwrap();
+                }
+                let fifty = holder(50, &w, &leases);
+                for _ in 0..12 {
+                    // Mostly parts of one loan, so that some requests lie within it.
+                    let within = &loans[draws.below(loans.len() as u64) as usize];
+                    let Coverage::Union(parts) = &within.coverage else {
+                        unreachable!()
+                    };
+                    let mut asked: Vec<Coverage> = (0..1 + draws.below(5))
+                        .map(|_| match draws.below(12) {
+                            0 => pool[draws.below(pool.len() as u64) as usize].1.clone(),
+                            1 => Coverage::ENDED,
+                            _ => {
+                                let mut part =
+                                    parts[draws.below(parts.len() as u64) as usize].clone();
+                                let cut = draws.below(3) as u32;
+                                if let Coverage::Range { first, len, .. }
+                                | Coverage::SharedCells {
+                                    cells: CellRange { first, len, .. },
+                                    ..
+                                } = &mut part
+                                    && cut <= *len
+                                {
+                                    (*first, *len) = (*first + cut, *len - cut);
+                                }
+                                part
+                            }
+                        })
+                        .collect();
+                    if draws.below(2) == 0 {
+                        let inner = asked.split_off(asked.len() / 2);
+                        asked.push(Coverage::Union(inner));
+                    }
+                    let request = GrantRequest {
+                        coverage: Coverage::Union(asked),
+                        manager: false,
+                        ..within.clone()
+                    };
+                    let compared =
+                        w.t.issuer_authority(&fifty, Principal::of(&fifty), &request, 0, None);
+                    // As for a plan with many parts, though this one has few.
+                    w.t.reserve_held_parts(&fifty);
+                    let mut scratch = std::mem::take(&mut w.t.grants.scratch);
+                    let looked_up = {
+                        let _zone = mt_core::NoAllocZone::enter();
+                        let held = Some(&mut scratch.held_parts);
+                        w.t.issuer_authority(&fifty, Principal::of(&fifty), &request, 0, held)
+                    };
+                    w.t.grants.scratch = scratch;
+                    assert_eq!(looked_up, compared, "kind {kind}: {request:?} of {loans:?}");
+                    match compared {
+                        Ok(parent) => {
+                            let place = leases.iter().position(|&l| Some(l) == parent);
+                            found[place.unwrap()] += 1;
+                        }
+                        Err(_) => refused += 1,
+                    }
+                }
+                for &lease in &leases {
+                    w.t.remove_grant(lease);
+                }
+            }
+            assert!(
+                refused > 200 && found.iter().all(|&n| n > 20),
+                "kind {kind}: {refused} refused, found at {found:?}"
+            );
         }
     }
 

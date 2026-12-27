@@ -221,7 +221,7 @@ fn nested_return_allocates_nothing() {
                 ..Plan::default()
             })
             .unwrap();
-        interp.reserve_borrows(&borrows);
+        interp.reserve_borrows(&b, &borrows);
         interp
             .install_plan(&mut b, &mut borrows, &mut [], &reservation)
             .unwrap();

@@ -389,7 +389,7 @@ impl Interpreter {
         }) else {
             return Err(LocalGrantRefusal::Exhausted);
         };
-        self.reserve_borrows(&requests);
+        self.reserve_borrows(&issuer, &requests);
         let leases = &reservation.lease_indices()[..1];
         let lease = leases[0];
         // I.7: a footprint of a shared region of ordinary objects is installed with the shared

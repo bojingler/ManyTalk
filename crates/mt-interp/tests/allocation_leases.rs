@@ -302,7 +302,7 @@ fn grant_and_admit(
             ..Plan::default()
         })
         .unwrap();
-    s.interp.reserve_borrows(&borrows);
+    s.interp.reserve_borrows(&issuer, &borrows);
     s.interp.reserve_allocations(&allocations).unwrap();
     s.interp
         .install_plan(&mut issuer, &mut borrows, &mut allocations, &reservation)

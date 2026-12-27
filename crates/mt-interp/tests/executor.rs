@@ -2419,7 +2419,7 @@ fn lease_to_a_spawned_process(stress: Option<u32>) {
             ..Plan::default()
         })
         .unwrap();
-    s.interp.reserve_borrows(&requests);
+    s.interp.reserve_borrows(&owner.authority, &requests);
     s.interp
         .install_borrows(&mut s.heap, &mut owner, &mut requests, &reservation)
         .unwrap();
@@ -2622,7 +2622,7 @@ fn lent_range(stress: Option<u32>) {
             ..Plan::default()
         })
         .unwrap();
-    s.interp.reserve_borrows(&requests);
+    s.interp.reserve_borrows(&issuer, &requests);
     let (interp, heap) = (&mut s.interp, &mut s.heap);
     s.sched
         .with_process(owner_pid, |p| {
@@ -2779,7 +2779,7 @@ fn shared_storage_lent(stress: Option<u32>) {
             ..Plan::default()
         })
         .unwrap();
-    s.interp.reserve_borrows(&requests);
+    s.interp.reserve_borrows(&issuer, &requests);
     let (interp, heap) = (&mut s.interp, &mut s.heap);
     s.sched
         .with_process(owner_pid, |p| {
@@ -3113,7 +3113,11 @@ fn an_explicit_return_waits_for_the_leases_beneath_it() {
         manager: false,
     };
     let mut requests = vec![request(pid_h, Delegation::Partition)];
-    s.interp.reserve_borrows(&requests);
+    s.sched
+        .with_process(owner_pid, |p| {
+            s.interp.reserve_borrows(&p.authority, &requests)
+        })
+        .unwrap();
     let (interp, heap) = (&mut s.interp, &mut s.heap);
     s.sched
         .with_process(owner_pid, |p| {
@@ -3148,7 +3152,11 @@ fn an_explicit_return_waits_for_the_leases_beneath_it() {
             ..Plan::default()
         })
         .unwrap();
-    s.interp.reserve_borrows(&requests_g);
+    s.sched
+        .with_process(pid_h, |p| {
+            s.interp.reserve_borrows(&p.authority, &requests_g)
+        })
+        .unwrap();
     let (interp, heap) = (&mut s.interp, &mut s.heap);
     s.sched
         .with_process(pid_h, |p| {
@@ -3423,7 +3431,7 @@ fn lent_across_workers(stress: Option<u32>) {
             ..Plan::default()
         })
         .unwrap();
-    s.interp.reserve_borrows(&requests);
+    s.interp.reserve_borrows(&issuer, &requests);
     let (interp, heap) = (&mut s.interp, &mut s.heap);
     s.sched
         .with_process(owner_pid, |p| {

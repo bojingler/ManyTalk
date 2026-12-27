@@ -518,8 +518,8 @@ with one of these names is refused when its image is built: give it another name
   along now what is folded within it, however deep. In 0.10.1 and before.
 - **Lending large unions no longer holds up every other process** (§4.16.3; ADR-018's amendment on what a large union
   costs). A plan that lent two unions of n footprints compared each with each, twice, while others that registered, lent or
-  returned waited: nine million comparisons for two unions of 3,000, three times as many for empty footprints. It looks each
-  footprint up now. In 0.10.0 and before.
+  returned waited: nine million comparisons for two unions of 3,000, three times as many for empty footprints. Whoever had
+  borrowed a union and lent it on made half as many. Each footprint is looked up now. In 0.10.0 and before.
 
 ### Known limits
 
