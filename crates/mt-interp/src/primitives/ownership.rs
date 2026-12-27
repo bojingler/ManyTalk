@@ -1350,16 +1350,11 @@ pub fn region_register_subregion(
         Err(out) => return Ok(out),
     };
     let count = members.len();
+    if !members.iter().all(|member| member.is_reference())
+        || named_twice(&members)
+        || !are_direct_members(interp, heap, region, &members)
     {
-        let tables = interp.authority.read();
-        for (i, &member) in members.iter().enumerate() {
-            if !member.is_reference()
-                || !tables.is_direct_member(region, heap.tag(member))
-                || members[..i].contains(&member)
-            {
-                return Ok(PrimResult::Fail);
-            }
-        }
+        return Ok(PrimResult::Fail);
     }
     // Moving members into a subregion relocates their logical membership (§4.13.2, §4.13.4).
     for &member in &members {
@@ -1372,6 +1367,36 @@ pub fn region_register_subregion(
     let out = register_subregion(interp, heap, process, call, region, mark, count);
     interp.scratch.truncate(mark);
     out
+}
+
+/// Whether `members` name an object more than once. A program may register any number of them, so they are
+/// sorted and not compared each with each. No collection may move them meanwhile: it allocates nothing in
+/// the heap.
+fn named_twice(members: &[Oop]) -> bool {
+    let mut sorted = members.to_vec();
+    sorted.sort_unstable();
+    sorted.windows(2).any(|pair| pair[0] == pair[1])
+}
+
+/// The tags of `members`, sorted.
+fn sorted_tags(heap: &Heap, members: &[Oop]) -> Vec<u32> {
+    let mut tags: Vec<u32> = members.iter().map(|&member| heap.tag(member).0).collect();
+    tags.sort_unstable();
+    tags
+}
+
+/// Whether all of `members` are direct members of `region` (`AuthorityTables::is_direct_member`). The
+/// tables are asked for each tag once, since every other process waits for them meanwhile.
+fn are_direct_members(
+    interp: &Interpreter,
+    heap: &Heap,
+    region: RegionId,
+    members: &[Oop],
+) -> bool {
+    let mut tags = sorted_tags(heap, members);
+    tags.dedup();
+    let tables = interp.authority.read();
+    (tags.iter()).all(|&tag| tables.is_direct_member(region, Tag(tag)))
 }
 
 /// The registration of the validated members of [`region_register_subregion`], rooted at
@@ -1463,13 +1488,10 @@ fn register_members(
     region: RegionId,
     process: &Process,
 ) -> Option<Registration> {
-    let root = {
-        let tables = interp.authority.read();
-        if (members.iter()).any(|&member| !tables.is_direct_member(region, heap.tag(member))) {
-            return None;
-        }
-        tables.root_tag(region)
-    };
+    if !are_direct_members(interp, heap, region, members) {
+        return None;
+    }
+    let root = interp.authority.root_tag(region);
     let registered = interp
         .authority
         .register_subregion(&process.authority, SubdivisionId(root.0));
@@ -1477,11 +1499,10 @@ fn register_members(
         interp
             .authority
             .note_members(subdivision, members.len() as u32);
-        let mut left: Vec<u32> = members.iter().map(|&member| heap.tag(member).0).collect();
+        let left = sorted_tags(heap, members);
         for &member in members {
             heap.set_tag(member, subdivision.tag());
         }
-        left.sort_unstable();
         for same in left.chunk_by(|a, b| a == b) {
             interp
                 .authority

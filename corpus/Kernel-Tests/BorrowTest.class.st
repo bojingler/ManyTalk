@@ -37,6 +37,44 @@ BorrowTest >> testWholeRegionFootprintCoversTheRegionAndIsNoRegistration [
 ]
 
 { #category : #tests }
+BorrowTest >> testASubregionsMembersAreDistinctDirectMembers [
+	"§4.13.2: the members of a subregion are distinct direct members of the region, however many they are.
+	A list that names one twice, a member of another subregion, an object from elsewhere or an integer is
+	InvalidFootprint, a lent object among them or not, and changes nothing."
+	{ OwnedRegion create. SharedRegion create } with: #(askedOwned askedShared) do: [ :region :asked |
+		| control objects first held lists lent faultOf |
+		control := region control.
+		faultOf := [ :members |
+			[ control registerSubregionContaining: members. #ok ] on: Error do: [ :e | e return: e class name asSymbol ] ].
+		objects := region allocateDuring: [ ((1 to: 200) collect: [ :i | Array new: 1 ]) asArray ].
+		first := objects at: 1.
+		held := region allocateDuring: [ Array new: 1 ].
+		control registerSubregionContaining: { held }.
+		lists := {
+			objects , { first }.
+			{ first. first }.
+			objects , { held }.
+			{ held. held }.
+			objects , { Array new: 1 }.
+			objects , { 3 }.
+			{ 3. 3 } }.
+		self
+			assert: (lists collect: [ :each | #InvalidFootprint ])
+			equals: (lists collect: faultOf).
+		lent := TaskScope run: [ :scope |
+			| child faults |
+			child := scope
+				fork: [ Checkpoint await: asked ]
+				under: (BorrowRequest exclusive: (control registerRangeOf: first from: 1 length: 1)).
+			faults := { objects. objects , { first }. { held. first } } collect: faultOf.
+			Checkpoint reach: asked.
+			child value.
+			faults ].
+		self assert: #(BorrowConflict InvalidFootprint InvalidFootprint) asArray equals: lent asArray.
+		self assert: 200 equals: (control registerSubregionContaining: objects) parts size ]
+]
+
+{ #category : #tests }
 BorrowTest >> testSharedStorageFootprintIsTheManagersOverEveryCell [
 	"ADR-018 B.5: the manager's footprint of every cell; its target is a read-only reference,
 	which reads and refuses writes like any other; its region is nil."
