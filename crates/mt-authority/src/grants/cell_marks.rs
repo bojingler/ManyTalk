@@ -157,15 +157,11 @@ impl AuthorityTables {
             named: false,
         };
         self.grants
-            .visit_ranges_over(&probe, &mut |g| {
-                let mut found = false;
-                for_each_cells(&g.coverage, &mut |s, _, other| {
-                    found |= s == storage && other.overlaps(cells) && pred(g, other);
-                });
-                match found {
-                    true => ControlFlow::Break(()),
-                    false => ControlFlow::Continue(()),
+            .visit_parts_over(&probe, &mut |g, part| match part {
+                Coverage::SharedCells { cells: other, .. } if pred(g, *other) => {
+                    ControlFlow::Break(())
                 }
+                _ => ControlFlow::Continue(()),
             })
             .is_break()
     }

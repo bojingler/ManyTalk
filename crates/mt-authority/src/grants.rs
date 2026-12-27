@@ -273,6 +273,27 @@ impl Coverage {
     /// empty range is not this: it has its place in an object.
     pub const ENDED: Coverage = Coverage::Union(Vec::new());
 
+    /// The same coverage with no union within a union: what a live grant has, so that the number of a
+    /// part, which the range index keeps, is its place ([`Coverage::flat_parts`]).
+    fn flattened(&self) -> Coverage {
+        if !matches!(self, Coverage::Union(_)) {
+            return self.clone();
+        }
+        let mut count = 0;
+        for_each_part(self, &mut |_| count += 1);
+        let mut parts = Vec::with_capacity(count);
+        for_each_part(self, &mut |part| parts.push(part.clone()));
+        Coverage::Union(parts)
+    }
+
+    /// The parts of a live grant's coverage, each at its number.
+    fn flat_parts(&self) -> &[Coverage] {
+        match self {
+            Coverage::Union(parts) => parts,
+            part => std::slice::from_ref(part),
+        }
+    }
+
     /// Visits the oops the coverage holds.
     fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         match self {
@@ -348,7 +369,7 @@ pub struct Grant {
     pub span: u32,
     /// What the holder may lend on.
     pub delegation: Delegation,
-    /// What it covers.
+    /// What it covers: one part, or a union of parts that are no unions.
     pub coverage: Coverage,
     /// The lease it is delegated from, if any.
     pub parent: Option<LeaseIdx>,
@@ -1090,11 +1111,22 @@ impl GrantTable {
         probe: &SlotProbe,
         f: &mut impl FnMut(&'a Grant) -> ControlFlow<B>,
     ) -> ControlFlow<B> {
+        self.visit_parts_over(probe, &mut |g, _| f(g))
+    }
+
+    /// [`visit_ranges_over`](Self::visit_ranges_over) with the part that lies over the slots.
+    fn visit_parts_over<'a, B>(
+        &'a self,
+        probe: &SlotProbe,
+        f: &mut impl FnMut(&'a Grant, &'a Coverage) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
         let by_lease: &'a GrantMap<LeaseIdx, Grant> = &self.by_lease;
-        let target = probe.target;
-        let mut each = |node: &RangeNode| match by_lease.get(&node.lease) {
-            Some(g) if part_targets(&g.coverage, node.part, target) => f(g),
-            _ => ControlFlow::Continue(()),
+        let mut each = |node: &RangeNode| {
+            let grant = by_lease.get(&node.lease);
+            match grant.and_then(|g| Some((g, part_over(&g.coverage, node.part, probe.target)?))) {
+                Some((g, part)) => f(g, part),
+                None => ControlFlow::Continue(()),
+            }
         };
         if probe.len > 0 {
             let first = u64::from(probe.first);
@@ -1161,7 +1193,7 @@ impl GrantTable {
                 0,
                 u64::MAX,
                 &mut |node| match self.by_lease.get(&node.lease) {
-                    Some(g) if part_targets(&g.coverage, node.part, target) => {
+                    Some(g) if part_over(&g.coverage, node.part, target).is_some() => {
                         ControlFlow::Break(())
                     }
                     _ => ControlFlow::Continue(()),
@@ -1313,8 +1345,7 @@ impl Slots {
     }
 }
 
-/// Calls `f` for every part of `coverage` that names slots, in the order the range index numbers a
-/// grant's parts ([`nth_slots`]).
+/// Calls `f` for every part of `coverage` that names slots.
 fn for_each_slots(coverage: &Coverage, f: &mut dyn FnMut(Slots)) {
     for_each_part(coverage, &mut |part| {
         if let Some(slots) = Slots::of(part) {
@@ -1335,28 +1366,26 @@ pub(crate) fn for_each_part(coverage: &Coverage, f: &mut dyn FnMut(&Coverage)) {
     }
 }
 
-/// The part `n` of `coverage` that names slots, counted in [`for_each_slots`]'s order: what a node of
-/// the range index names (ADR-022 J row 4).
-fn nth_slots(coverage: &Coverage, n: u32) -> Option<Slots> {
-    fn walk(coverage: &Coverage, n: &mut u32) -> Option<Slots> {
-        if let Coverage::Union(parts) = coverage {
-            return parts.iter().find_map(|p| walk(p, n));
+/// Calls `f` for every part of a live grant's `coverage` that names slots, with its number in the range
+/// index.
+fn for_each_numbered(coverage: &Coverage, f: &mut dyn FnMut(u32, Slots)) {
+    for (n, part) in coverage.flat_parts().iter().enumerate() {
+        #[cfg(test)]
+        looked();
+        if let Some(slots) = Slots::of(part) {
+            f(n as u32, slots);
         }
-        let slots = Slots::of(coverage)?;
-        if *n == 0 {
-            return Some(slots);
-        }
-        *n -= 1;
-        None
     }
-    let mut remaining = n;
-    walk(coverage, &mut remaining)
 }
 
-/// Whether the part `n` of `coverage` is over `target` (identity-confirmed, B.2): the check
-/// that a node of the range index, found by its target's identity hash, names this object.
-fn part_targets(coverage: &Coverage, n: u32, target: Oop) -> bool {
-    nth_slots(coverage, n).is_some_and(|slots| slots.object == target)
+/// The part `n` of a live grant's `coverage`, which a node of the range index names (ADR-022 J row 4),
+/// if it is over `target`: the node was found by its target's identity hash, which another object may
+/// share (B.2).
+fn part_over(coverage: &Coverage, n: u32, target: Oop) -> Option<&Coverage> {
+    #[cfg(test)]
+    looked();
+    let part = coverage.flat_parts().get(n as usize)?;
+    (Slots::of(part)?.object == target).then_some(part)
 }
 
 /// Whether a range part of `coverage` contains every slot `probe` touches (none of them named).
@@ -2484,7 +2513,7 @@ impl AuthorityTables {
                 holder: request.holder,
                 span: 1,
                 delegation: request.delegation,
-                coverage: request.coverage.clone(),
+                coverage: request.coverage.flattened(),
                 parent: request.parent,
                 region: request.region,
                 footprint: request.footprint,
@@ -2515,14 +2544,12 @@ impl AuthorityTables {
                 .or_default()
                 .push(lease);
             // A range takes its object's subdivision off the cached path (B.4 step 4), and every
-            // part that names slots enters the range index, numbered in `for_each_slots`' order.
-            let mut part_no = 0;
-            for_each_slots(&request.coverage, &mut |slots| {
+            // part that names slots enters the range index.
+            for_each_numbered(&grant.coverage, &mut |part_no, slots| {
                 let Slots {
                     hash, first, len, ..
                 } = slots;
                 self.grants.ranges.insert(hash, first, len, lease, part_no);
-                part_no += 1;
                 if let Some(s) = slots.sub.and_then(|sub| self.subdivision_entry(sub)) {
                     s.range_grants += 1;
                 }
@@ -2598,10 +2625,8 @@ impl AuthorityTables {
                 outer.returned.record(grant.kind == LeaseKind::ReadOnly);
             }
         }
-        let mut part_no = 0;
-        for_each_slots(&grant.coverage, &mut |slots| {
+        for_each_numbered(&grant.coverage, &mut |part_no, slots| {
             (self.grants.ranges).remove(slots.hash, slots.first, lease, part_no);
-            part_no += 1;
             if let Some(s) = slots.sub.and_then(|sub| self.subdivision_entry(sub)) {
                 s.range_grants = s.range_grants.saturating_sub(1);
             }

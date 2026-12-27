@@ -3287,7 +3287,8 @@ the call sites in `fresh.rs`:
 
 - **The range index** (`grants::range_index::RangeIndex`). One treap per identity hash of a range's
   target, keyed by `(first slot, lease, part)` — `part` the range's ordinal among its grant's range
-  parts, in `for_each_range`'s order —, each node's priority a hash of its key (splitmix64's
+  parts, in `for_each_range`'s order (since 2026-12-27 its place among all the grant's parts, which
+  are one flat list; ADR-018's amendment on what a large union costs) —, each node's priority a hash of its key (splitmix64's
   finaliser: a tree's shape depends on its keys alone, so every run builds the same trees) and each
   node keeping its subtree's greatest end, which makes it an interval tree. The live ranges of one
   object overlap where read-only grants do and where a sub-lease lies inside the lease it is
@@ -3300,7 +3301,7 @@ the call sites in `fresh.rs`:
   node chained through its `left` link: `reserve_tree(hash)` and `reserve(parts)` at step 2 make
   `insert` at the acceptance allocation-free, and `remove` at a return never allocates. A node
   names its grant by lease and part and holds no oop — the grant table confirms its target against
-  the grant's coverage (`part_targets`) —, so the index is no root, adds nothing to a collection's
+  the grant's coverage (`part_over`) —, so the index is no root, adds nothing to a collection's
   root count and needs no tracing.
 - **The grant table** (`GrantTable`). `by_region` keeps only the grants with a part that is not a
   range (`Coverage::only_ranges`: a range, or a non-empty union of ranges only, is in no list),

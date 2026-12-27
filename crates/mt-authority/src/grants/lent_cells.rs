@@ -15,7 +15,7 @@ use mt_ledger::{GrantClass, LeaseKind};
 
 use super::cell_marks::ASKED;
 use super::waiting_order::Draw;
-use super::{Coverage, Delegation, GrantRequest, SharedCell};
+use super::{Coverage, Delegation, GrantRequest, LOOKED, SharedCell};
 use crate::context::{Access, AuthorityContext};
 use crate::shared::{self, CellRange, GVC, Orec};
 use crate::tables::{AuthorityTables, Domain, SubdivisionId};
@@ -71,20 +71,26 @@ struct Run {
     answers: [usize; 2],
 }
 
+/// A heap with one storage of `cells` cells.
+fn a_storage(cells: u32) -> (Heap, RootSet, Oop) {
+    let mut heap = Heap::new(HeapConfig::default());
+    let mut roots = RootSet::new();
+    let request = AllocRequest::new(
+        ClassIndex::new(1).expect("a class index"),
+        Format::Pointers,
+        so::slot_count(cells as usize),
+    )
+    .with_tag(Tag::RUNTIME);
+    let storage = heap.alloc(WorkerId(0), &mut roots, request).unwrap();
+    let zero = Oop::small_integer(0).unwrap();
+    shared::initialise(&heap, storage, cells as usize, zero, Oop::NULL);
+    roots.push(storage);
+    (heap, roots, storage)
+}
+
 impl Run {
     fn new() -> Run {
-        let mut heap = Heap::new(HeapConfig::default());
-        let mut roots = RootSet::new();
-        let request = AllocRequest::new(
-            ClassIndex::new(1).expect("a class index"),
-            Format::Pointers,
-            so::slot_count(CELLS as usize),
-        )
-        .with_tag(Tag::RUNTIME);
-        let storage = heap.alloc(WorkerId(0), &mut roots, request).unwrap();
-        let zero = Oop::small_integer(0).unwrap();
-        shared::initialise(&heap, storage, CELLS as usize, zero, Oop::NULL);
-        roots.push(storage);
+        let (heap, roots, storage) = a_storage(CELLS);
         let mut t = AuthorityTables::new();
         let region = t.create_region(Domain::Process(MANAGER));
         let root = SubdivisionId(t.root_tag(region).0);
@@ -201,7 +207,19 @@ impl Run {
         let mut parts: Vec<Coverage> = loan.parts.iter().map(cells).collect();
         let coverage = match parts.len() {
             1 => parts.remove(0),
-            _ => Coverage::Union(parts),
+            // A union may name another one, at any place.
+            n => {
+                let rest = parts.split_off(n / 2);
+                match loan.lease.slot % 3 {
+                    0 => parts.extend(rest),
+                    1 => parts = vec![Coverage::Union(parts), Coverage::Union(rest)],
+                    _ => {
+                        parts = vec![Coverage::Union(parts)];
+                        parts.extend(rest);
+                    }
+                }
+                Coverage::Union(parts)
+            }
         };
         let mut plan = [GrantRequest {
             kind: match loan.exclusive {
@@ -410,6 +428,61 @@ fn a_returned_union_asks_once_whether_parts_are_lent() {
         run.give_back(0);
         assert_eq!((run.loans.len(), ASKED.get()), (left, 1));
         run.check();
+    }
+}
+
+#[test]
+fn a_union_that_two_read_is_looked_at_once_a_part() {
+    // §4.15.5: what the index finds of a loan is one part, known by its place. Looked for among all the
+    // parts, and the loan gone through again for the answer, lending and returning took the square.
+    const COUNT: u32 = 1_000;
+    let _clock = shared::clock_lock();
+    let (heap, _roots, storage) = a_storage(COUNT);
+    let mut t = AuthorityTables::new();
+    let region = t.create_region(Domain::Process(MANAGER));
+    let root = SubdivisionId(t.root_tag(region).0);
+    let manager = AuthorityContext::new(MANAGER, region, root);
+    let hash = SharedCell::of(&heap, storage, 0).hash;
+    let footprint = t.shared_storage_footprint(hash, Domain::Process(MANAGER));
+    let part = |slot| Coverage::SharedCells {
+        storage,
+        hash,
+        cells: CellRange::part(slot, 1),
+    };
+    let mut plan = [7, 8].map(|holder| GrantRequest {
+        kind: LeaseKind::ReadOnly,
+        class: GrantClass::Ordinary,
+        delegation: Delegation::None,
+        footprint,
+        region: None,
+        coverage: Coverage::Union((0..COUNT).map(part).collect()),
+        holder: Pid(holder),
+        parent: None,
+        manager: true,
+    });
+    let leases = [0, 1].map(|n| LeaseIdx::new(n, 0));
+    let looks = |what: &mut dyn FnMut()| {
+        LOOKED.set(0);
+        what();
+        LOOKED.get() / COUNT as usize
+    };
+    for n in 0..2 {
+        let plan = std::slice::from_mut(&mut plan[n]);
+        t.reserve_grants(plan);
+        let looks = looks(&mut || {
+            t.install_grants(&manager, plan, &leases[n..=n]).unwrap();
+            t.mark_cells(&heap, leases[n]);
+        });
+        assert!(looks < 20, "lent to {n}: {looks} for each part");
+    }
+    for (n, &lease) in leases.iter().enumerate() {
+        let looks = looks(&mut || {
+            let grant = t.remove_grant(lease).unwrap();
+            t.unmark_cells(&heap, &grant);
+        });
+        assert!(looks < 20, "returned by {n}: {looks} for each part");
+        let lent = (0..COUNT as usize).all(|i| shared::cell_is_lent(&heap, storage, i));
+        assert_eq!(lent, n == 0, "one still reads until the other returns");
     }
 }
 

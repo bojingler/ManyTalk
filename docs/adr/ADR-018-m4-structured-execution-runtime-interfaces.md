@@ -5722,22 +5722,9 @@ another part covers them. The cells of all its parts come first and `STATE` afte
 allocated. A return finds the turns of the slots that the loan covered; those of other slots it can't have
 changed. The transactions waiting at their retry point are woken whatever their slot, and look again.
 
-> **Known cost.** Where two children read the same union of n ranges, the first return asks for every range,
-> and then for every cell, whether the other loan covers it. The index finds that loan at once, but the range
-> that it has hit is known by its number alone and is looked for in the loan's list (`nth_slots`), and the
-> list is walked again for the answer (`any_grant_over_cells`). So the return grows with n², under the write
-> lock of the tables. Counted on 2026-12-27 for ranges of one cell each:
->
-> | Ranges | Looks for the answers | Looks for the numbers |
-> |---|---|---|
-> | 100 | 20,300 | 10,101 |
-> | 1,000 | 2,003,000 | 1,001,001 |
-> | 3,000 | 18,009,000 | 9,003,001 |
->
-> A union beside another of n ranges that shares no cell with it takes 3 · n looks, the last return 2 · n. One
-> range of n cells asks once for each cell, and each answer is found at once. The way out is a flat list of the
-> parts of each live loan, in which the number of a range is its place. It is on the path of every access to a
-> lent range.
+Where two children read the same union of n ranges, the first return asks for every cell whether the other
+loan covers it. The index finds the other loan and its range (the amendment on what a large union costs says
+how), so the return takes time in proportion to n.
 
 **What a loan costs a transaction.** The versions of the grants stay one pair for each storage (ADR-019's
 amendment "Refusals and grants in an attempt's view"). An attempt that has written slot 5 is discarded when
@@ -5934,6 +5921,19 @@ it, as before; two that adjoin do not do together. `reserve_grants_of` makes the
 that it is delegated from are left out before that comparison now and not after it.
 `what_a_holder_of_many_parts_may_lend_on_is_found_as_by_a_comparison_with_each` compares the two ways on random
 loans.
+
+**A part and its number** (B.2, B.4 step 4; ADR-022 J row 4). A node of the range index names its part by a
+number. That was counted by going through the loan's unions (`nth_slots`), at each hit, and who needed the
+part went through the loan once more. So whatever met n parts of a loan of n parts took n² steps: lending on a union
+of ranges, borrowing for reading what another reads, and the first return of the two. A live grant's coverage has no
+union within a union now (`Coverage::flattened`), a part's number is its place, and the index hands over the part
+itself (`visit_parts_over`). Steps for a union of n ranges of one cell each:
+
+| n | One acceptance beside the same loan or beneath it, before | after | The first return, before | after |
+|---|---|---|---|---|
+| 100 | 5,050 | 100 | 30,401 | 401 |
+| 1,000 | 500,500 | 1,000 | 3,004,001 | 4,001 |
+| 3,000 | 4,501,500 | 3,000 | 27,012,001 | 12,001 |
 
 ## Amendment: what a verdict rests on once the lock is released (2026-12-27)
 

@@ -9,7 +9,7 @@
 //! slices P1.1 and P1.2, which located the walk).
 //!
 //! **The shape.** A treap per identity hash: a binary search tree keyed by `(first slot, lease,
-//! part)` — `part` the ordinal of the range among the grant's range parts, so that a union of
+//! part)` — `part` the place of the range among the grant's parts, so that a union of
 //! ranges over one object keeps one node per part — whose priorities are a hash of the key, so a
 //! tree's shape depends on its keys alone and every run builds the same trees. Each node also
 //! keeps the greatest end (`first + len`) in its subtree, which makes the tree an interval tree:
@@ -44,8 +44,7 @@ use crate::tables::IdHasher;
 /// No node: an empty subtree, the end of the free list.
 const NIL: u32 = u32::MAX;
 
-/// A node's key: the part's first slot, its grant's lease and its ordinal among the grant's range
-/// parts.
+/// A node's key: the part's first slot, its grant's lease and its place among the grant's parts.
 type Key = (u32, LeaseIdx, u32);
 
 /// One range part of a live grant (see the module documentation).
@@ -58,8 +57,7 @@ pub(crate) struct RangeNode {
     pub(crate) len: u32,
     /// The grant's lease.
     pub(crate) lease: LeaseIdx,
-    /// Which range part of the grant's coverage this is, counted in the order the grant table
-    /// walks a coverage's ranges.
+    /// The place of this part in the grant's coverage.
     pub(crate) part: u32,
     /// The treap priority, a hash of the key.
     prio: u32,

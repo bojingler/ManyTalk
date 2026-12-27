@@ -519,7 +519,8 @@ with one of these names is refused when its image is built: give it another name
 - **Lending large unions no longer holds up every other process** (§4.16.3; ADR-018's amendment on what a large union
   costs). A plan that lent two unions of n footprints compared each with each, twice, while others that registered, lent or
   returned waited: nine million comparisons for two unions of 3,000, three times as many for empty footprints. Whoever had
-  borrowed a union and lent it on made half as many. Each footprint is looked up now. In 0.10.0 and before.
+  borrowed a union and lent it on made half as many, and so did whoever borrowed a union of ranges for reading while another
+  read it. Each footprint is looked up now. In 0.10.0 and before.
 
 ### Known limits
 
@@ -531,9 +532,6 @@ with one of these names is refused when its image is built: give it another name
 - **An object that dies as a member of a subregion that has ended keeps the runtime's record of that subregion** for as long as the
   region is there (ADR-018's amendment on the members of an ended registration). It is small, and it goes when every member has
   been registered anew. In 0.10.0 the record of every ended subregion stayed.
-- **Two children that borrow the same union of many ranges of a shared storage for reading**: the return of the first takes time
-  in proportion to the square of the ranges, and others that register, lend or return wait for it. Lend one longer range, or the
-  whole storage, where that will do (ADR-018's amendment on the loans of a part).
 - **The new specification is not met as a whole**: the 95 known deviations and the facilities left out are in
   [the staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-010).
 - **An answer plan cannot resume an error or a warning of ManyTalk's own classes**, such as `ZeroDivide`: a plan and a
