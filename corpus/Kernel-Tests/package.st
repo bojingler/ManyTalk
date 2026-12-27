@@ -19,7 +19,7 @@ TestRunnerScopeFixture covers failures and skips inside scopes and a test that e
 since slice WS-MC2, ADR-035 E.3, TestRunnerLimitFixture the runner's selection, limit, hooks and
 hygiene, a cancelled run and a served image's skip of schedule scripts)
 and AssertionOperandFixture (assert:equals: describes only a failure)
-and ContextReflectionTest (tempNames, §28.1); CapturePlanTest covers the
+and ContextReflectionTest (tempNames and what identifies an activation, §28.1); CapturePlanTest covers the
 plan value of ADR-013 and the rule that the under: façades of independent operations take
 snapshot entries only. The memory-model tests of ADR-015 §6 run in the parallel soak:
 HandOverTest checks owned words and bytes after each hand-over between workers (migration, a

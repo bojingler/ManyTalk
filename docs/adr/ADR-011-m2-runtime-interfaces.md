@@ -5095,3 +5095,25 @@ when it does not ask, and until the test has been told how many arguments its bl
 
 Test: `BlockForAnotherProcessTest`, which tries each of them with blocks of 0 to 4 arguments, and also the
 operations that keep their block in the calling process.
+
+## Amendment (what identifies an activation, 2026-12-28)
+
+§28.1 has the identification of an activation answered, "its process, its method or block, its selector, and a
+source position", for a live and a dead context of the own process, and for another process as far as the home
+descriptor permits. `Context >> selector` sent `selector` to a `CompiledBlock`, which has none, so a block's
+context did not understand it and did not print.
+
+- **`selector`** of a block's activation is that of the method the block is written in, however deep it is
+  nested. The table names `nil` where an operation may answer it, and not here. The block's capture manifest
+  holds that selector in its home descriptor (§6.8.8), so nothing is granted. `TestRunner` and `ToolSession`
+  name a block's activation by the same method.
+- **`printOn:`** writes `[] in Class>>selector` for a block, once, as a test's stack does. The class is that of
+  the receiver, as for a method. The body of a child or of a safe callable has no home (amendment of
+  2026-12-24), and its receiver is `nil` unless the block uses `self`: there it is the class that the method
+  was compiled for.
+- **The other accessors** do not take the code of a block for a method. `tempNames` asks which it is.
+- **Not changed:** the receiver of a dead context, or of another process's, is still answered, and printing reads
+  its class. That belongs to the deviation "contexts of live activations only".
+
+Test: `ContextReflectionTest`, in every kind of process, after the exit, and by another process while the
+activation runs and when it has ended.

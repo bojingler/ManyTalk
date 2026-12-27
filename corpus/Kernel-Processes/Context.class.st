@@ -87,7 +87,19 @@ Context >> tempNames [
 
 { #category : #accessing }
 Context >> selector [
-	^ self method selector
+	"The selector of the method being executed; for the activation of a block that of the method the block
+	is written in, since a block has none of its own. It is part of what identifies an activation, so it is
+	answered after the exit too, and to another process than the activation's (§28.1)."
+	^ self homeMethod selector
+]
+
+{ #category : #private }
+Context >> homeMethod [
+	"The CompiledMethod being executed, for a block the one it is written in: code, which says nothing
+	about the activation that made the block (home)."
+	| code |
+	code := self method.
+	^ (code isKindOf: CompiledBlock) ifTrue: [ code method ] ifFalse: [ code ]
 ]
 
 { #category : #accessing }
@@ -108,7 +120,13 @@ Context >> isBlockContext [
 
 { #category : #printing }
 Context >> printOn: aStream [
-	aStream print: self receiver class; nextPutAll: '>>'; nextPutAll: self selector
+	"The class of the receiver and the selector, as Array>>do:, after [] in for a block, however deep it is
+	nested. The body of a child or of a safe callable has no home, and no receiver either unless the block
+	uses self: the class is that of its method then."
+	| class |
+	(self method isKindOf: CompiledBlock) ifTrue: [ aStream nextPutAll: '[] in ' ].
+	class := self home isNil ifTrue: [ self homeMethod methodClass ] ifFalse: [ self receiver class ].
+	aStream print: class; nextPutAll: '>>'; nextPutAll: self selector
 ]
 
 { #category : #copying }

@@ -495,6 +495,11 @@ with one of these names is refused when its image is built: give it another name
   block ran. `parallelSort:` refuses a block that does not take two arguments in the same way, however many
   elements there are. It failed with a `CollectionFailure`, or not at all where there was nothing to compare.
   Forks, scopes, transactions and the other parallel operations asked already.
+- **The context of a block has a selector and prints** (§28.1; ADR-011's amendment on what identifies an
+  activation). `thisContext printString` inside a block, and `selector` of such a context, ended in "Message
+  not understood: selector". `selector` answers that of the method the block is written in now, and the context
+  prints as `[] in OrderedCollection>>collect:`, in a future, a fork and a parallel callback too. The context of
+  a method prints as before. In 0.10.1 and before.
 
 ### Known limits
 
