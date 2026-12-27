@@ -521,6 +521,9 @@ with one of these names is refused when its image is built: give it another name
   returned waited: nine million comparisons for two unions of 3,000, three times as many for empty footprints. Whoever had
   borrowed a union and lent it on made half as many, and so did whoever borrowed a union of ranges for reading while another
   read it. Each footprint is looked up now. In 0.10.0 and before.
+- **The return of a loan does not search the others** (§4.16.1; the same amendment). It went through all the loans of its
+  region, or all those over shared storages, so 3,000 that lived at once took two million steps to return. In 0.10.0 and
+  before.
 - **`FootprintDescriptor unionOf:` takes time in proportion to what it names** (§4.13.1; the same amendment). It compared each
   footprint with each, four and a half million times for 3,000, and went through a union anew for every part that names it. It
   is one step for the rest of the program, which waits for it when memory is collected. In 0.10.0 and before.

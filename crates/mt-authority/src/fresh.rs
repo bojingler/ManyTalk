@@ -1352,6 +1352,7 @@ impl AuthorityTables {
                 parent: request.source,
                 region: Some(region),
                 footprint: NO_FOOTPRINT,
+                place: 0,
                 saved_version: 0,
                 returned: crate::tables::ReturnPositions::default(),
                 held_for: None,

@@ -5964,6 +5964,11 @@ lookups after, for one check of the second loan, each a union of n:
 | 1,000 | 1,001,001 | 5,000 | 4,000 |
 | 3,000 | 9,003,001 | 15,000 | 12,000 |
 
+**The return of one loan among many** (B.6). `remove_grant` looked for the loan in the list of its region, or
+of all loans over shared storages, so n loans that lived at once took n² steps to return: 249,496 for
+1,000 and 2,248,490 for 3,000. A grant knows its place in that list now (`Grant::place`), and the last one takes it:
+one step for each.
+
 **A part and its number** (B.2, B.4 step 4; ADR-022 J row 4). A node of the range index names its part by a
 number. That was counted by going through the loan's unions (`nth_slots`), at each hit, and who needed the
 part went through the loan once more. So whatever met n parts of a loan of n parts took n² steps: lending on a union

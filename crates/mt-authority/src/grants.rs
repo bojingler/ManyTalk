@@ -387,6 +387,9 @@ pub struct Grant {
     pub region: Option<RegionId>,
     /// The borrowed footprint.
     pub footprint: FootprintId,
+    /// Its place in the list it is in, the one of its region or the one of the shared storages, so that a
+    /// return does not look for it there; none for a grant of ranges only, which is in no list.
+    pub(crate) place: u32,
     /// The highest version an exclusive shared-storage grant replaced in its cells' orecs, which
     /// its return resumes from (B.5); 0 otherwise — a transaction-local exclusive grant over a
     /// storage leaves its orecs alone (ADR-020 I.3).
@@ -1306,22 +1309,48 @@ impl GrantTable {
     /// Installs a grant that covers no range (an allocation lease's fresh storage, ADR-018 C.1;
     /// WS-A8) under its lease, region and holder. Allocates nothing after
     /// [`reserve_entries`](Self::reserve_entries).
-    pub(crate) fn insert(&mut self, grant: Grant) {
+    pub(crate) fn insert(&mut self, mut grant: Grant) {
         debug_assert!(!grant.coverage.has_ranges(), "ranges are install_grants'");
         if matches!(grant.class, GrantClass::TransactionLocal(_)) {
             self.local += 1;
         }
-        if let Some(region) = grant.region {
-            self.by_region
-                .entry(region.0)
-                .or_default()
-                .push(grant.lease);
+        if grant.region.is_some() {
+            self.list(&mut grant);
         }
         self.by_holder
             .entry(grant.holder.0)
             .or_default()
             .push(grant.lease);
         self.by_lease.insert(grant.lease, grant);
+    }
+
+    /// Enters `grant` in the list of its region or of the shared storages.
+    fn list(&mut self, grant: &mut Grant) {
+        let list = match grant.region {
+            Some(region) => self.by_region.entry(region.0).or_default(),
+            None => &mut self.shared,
+        };
+        grant.place = list.len() as u32;
+        list.push(grant.lease);
+    }
+
+    /// Takes `grant` out of that list, where the last one takes its place. Allocates nothing.
+    fn unlist(&mut self, grant: &Grant) {
+        let list = match grant.region {
+            Some(region) => self.by_region.get_mut(&region.0),
+            None => Some(&mut self.shared),
+        };
+        let Some(list) = list else {
+            return;
+        };
+        let at = grant.place as usize;
+        debug_assert_eq!(list.get(at), Some(&grant.lease), "a grant knows its place");
+        list.swap_remove(at);
+        if let Some(moved) = list.get(at)
+            && let Some(moved) = self.by_lease.get_mut(moved)
+        {
+            moved.place = grant.place;
+        }
     }
 
     /// Visits every oop the grants hold.
@@ -2604,7 +2633,7 @@ impl AuthorityTables {
                 let writes_only = request.kind == LeaseKind::ReadOnly;
                 self.shared_grant_changes(&request.coverage, writes_only);
             }
-            let grant = Grant {
+            let mut grant = Grant {
                 lease,
                 kind: request.kind,
                 class: request.class,
@@ -2615,6 +2644,7 @@ impl AuthorityTables {
                 parent: request.parent,
                 region: request.region,
                 footprint: request.footprint,
+                place: 0,
                 saved_version: 0,
                 returned: ReturnPositions::default(),
                 held_for: None,
@@ -2625,16 +2655,10 @@ impl AuthorityTables {
             self.count_whole_region(request.region, &request.coverage, true);
             // A grant of ranges only is in no region's list (ADR-022 J row 4): counted.
             match request.region {
-                Some(region) if request.coverage.only_ranges() => {
+                Some(region) if grant.coverage.only_ranges() => {
                     *self.grants.ranged.entry(region.0).or_insert(0) += 1;
                 }
-                Some(region) => self
-                    .grants
-                    .by_region
-                    .entry(region.0)
-                    .or_default()
-                    .push(lease),
-                None => self.grants.shared.push(lease),
+                _ => self.grants.list(&mut grant),
             }
             self.grants
                 .by_holder
@@ -2675,16 +2699,8 @@ impl AuthorityTables {
             if let Some(count) = self.grants.ranged.get_mut(&region.0) {
                 *count = count.saturating_sub(1);
             }
-        } else if let Some(region) = grant.region
-            && let Some(list) = self.grants.by_region.get_mut(&region.0)
-            && let Some(at) = list.iter().position(|&l| l == lease)
-        {
-            list.swap_remove(at);
-        }
-        if grant.region.is_none()
-            && let Some(at) = self.grants.shared.iter().position(|&l| l == lease)
-        {
-            self.grants.shared.swap_remove(at);
+        } else {
+            self.grants.unlist(&grant);
         }
         if let Some(list) = self.grants.by_holder.get_mut(&grant.holder.0)
             && let Some(at) = list.iter().position(|&l| l == lease)
@@ -5421,6 +5437,53 @@ mod tests {
     }
 
     #[test]
+    fn a_returning_grant_leaves_its_list_without_a_look_at_the_others() {
+        // B.6: loans of subregions and of storages return in any order, and each list keeps the others,
+        // every one at the place that it knows.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let mut draws = Draws(0x9A6E);
+        let mut live: Vec<LeaseIdx> = vec![];
+        for i in 0..400 {
+            let mut plan = match i % 2 {
+                0 => {
+                    let (sub, id) = w.t.register_subregion(1, w.root).unwrap();
+                    vec![request(&w, LeaseKind::Exclusive, (sub, id), 7)]
+                }
+                _ => {
+                    let storage = Oop::small_integer(1_000 + i).unwrap();
+                    let manager = Domain::Process(1);
+                    let footprint = w.t.shared_storage_footprint(i as u32, manager);
+                    vec![GrantRequest {
+                        region: None,
+                        coverage: Coverage::storage_in_test(storage),
+                        manager: true,
+                        ..request(&w, LeaseKind::Exclusive, (w.root, footprint), 7)
+                    }]
+                }
+            };
+            w.t.reserve_grants(&plan);
+            live.push(lease(i as u32));
+            (w.t.install_grants(&owner, &mut plan, &[lease(i as u32)])).unwrap();
+            while draws.below(5) < 2 && !live.is_empty() {
+                let returning = live.swap_remove(draws.below(live.len() as u64) as usize);
+                assert!(w.t.remove_grant(returning).is_some());
+            }
+            let (region, shared) = (w.t.grants.subtrees_of(w.region), w.t.grants.of_shared());
+            assert_eq!(region.len() + shared.len(), live.len());
+            for list in [region, shared] {
+                for (place, &listed) in list.iter().enumerate() {
+                    let grant = w.t.grants.get(listed).expect("it lives");
+                    assert_eq!(
+                        (grant.place as usize, live.contains(&listed)),
+                        (place, true)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn grants_hold_their_oops_as_roots() {
         let mut t = AuthorityTables::new();
         let target = Oop::small_integer(41).unwrap();
@@ -5448,6 +5511,7 @@ mod tests {
                 parent: None,
                 region: None,
                 footprint: FootprintId(0),
+                place: 0,
                 saved_version: 0,
                 returned: ReturnPositions::default(),
                 held_for: None,
