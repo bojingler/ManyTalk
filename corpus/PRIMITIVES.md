@@ -21,6 +21,9 @@ Conventions:
   its method, which either coerces, signals the documented exception or calls `primitiveFailed`.
   "Fails" below always means that fall-through; "signals" means the primitive itself raises the
   exception before any effect.
+- A method has at least as many arguments as its primitive takes
+  (`crates/mt-interp/src/primitives/arguments.rs`). With fewer the primitive does not run, and the
+  body does (ADR-011's amendment on a primitive's arguments).
 - Several methods may share one primitive. The primitive then dispatches on the sending method's
   selector (`integerArithmetic` performs `+`, `-`, `*`, `//`, ...) or arity (`blockValue` evaluates
   with as many arguments as the method has). The receiver and arguments are those of the method.

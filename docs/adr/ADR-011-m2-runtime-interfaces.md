@@ -5011,3 +5011,32 @@ reference: one in storage that is lent, or that of a running sibling in a slot w
 
 Tests: `ConformanceWithheldCauseTest`; `TransactionalCollectionTest >>
 testACandidateDescribesWhatAPrecedingPositionHoldsAtItsTurn`.
+
+## Amendment (a primitive's arguments, 2026-12-27)
+
+A primitive takes a certain number of arguments, and `<primitive:>` is open to any method. Nothing compared
+that number with the number of arguments that the method has. The exception markers have the same need: the
+search for a handler, the unwinder, a restart and an answer plan take the arguments of the activation that
+the marker names.
+
+**The rule:** a method that has fewer arguments than its primitive takes has no primitive. Its body runs, as
+after a primitive that fails.
+
+- **Where it is asked:** in `Interpreter::resolve_primitive`, which every send's primitive comes through, and
+  which runs on a miss of the method cache alone. The resolution is what the cache keeps, so a hit costs
+  nothing new; compiled code sends through the same cache, and its inline caches hold methods that resolve to
+  their body. A method that is replaced is resolved again with the next epoch, as before.
+- **The numbers:** `mt_interp::primitives::ARGUMENTS`, one for each row of the registry's three tables. Where
+  methods with different numbers share a primitive, such as `blockValue`, it is the least, and the primitive
+  looks at the number of the send itself. A test holds the table against the registry in both directions and
+  against the corpus: a row without a number, or with another than its methods have, fails it.
+- **More arguments** than the primitive takes stay allowed. It does not read them.
+- **Nobody is told.** The method is compiled and installed as before, and its body runs in silence. Both
+  compilers know the primitives' names already; to refuse such a method where it is compiled is noted for
+  0.11.
+- **The markers are for the corpus's own methods.** Of any other method that has one, this rule asks only the
+  number of its arguments. What they have to be is a matter of whoever reads the marker: ADR-040 for a
+  restart's, ADR-041 for an answer plan's.
+
+Tests: `every_primitive_has_its_number_of_arguments` in `manytalk`'s `tests/compile.rs`,
+`PrimitiveArgumentsTest`.

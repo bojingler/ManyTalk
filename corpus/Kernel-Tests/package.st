@@ -245,6 +245,7 @@ SequentialRegrantTest holds for whom a lending in input order inside a transacti
 grants its next member the footprint (ADR-020's amendment on whom a regrant waits for).
 SelectorNameTest holds that a selector may begin with any letter: what counts its arguments, and what
 asks for them.
+PrimitiveArgumentsTest holds that a method with fewer arguments than its primitive takes runs its body.
 CopyRangeTest copies ranges at the edges of every kind of sequence and far beyond them.
 LargeCommitTest has a
 small transaction beside a large commit (ADR-019 B.9), apart from ConformanceRetryTest because of its

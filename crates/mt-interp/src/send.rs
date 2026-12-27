@@ -841,7 +841,10 @@ impl Interpreter {
         (self.registry.lookup(b"exceptionIsResumable")).map_or(Resolved::Body, Resolved::Primitive)
     }
 
-    /// Resolves the `PRIMITIVE` header of `method` against the primitive table.
+    /// Resolves the `PRIMITIVE` header of `method` against the primitive table. A method with fewer
+    /// arguments than its primitive takes has none: the primitive, or for a marker the search for a
+    /// handler and the unwinder, would read beyond them (ADR-011's amendment on a primitive's
+    /// arguments).
     pub fn resolve_primitive(&self, heap: &Heap, method: Oop) -> Result<Resolved, VmError> {
         let declaration = rt_slot(heap, method, method::PRIMITIVE)?;
         if declaration.is_null() || declaration == self.nil {
@@ -849,6 +852,9 @@ impl Interpreter {
         }
         let name = rt_slot(heap, declaration, primitive_declaration::PLACEHOLDER_NAME)?;
         let bytes = rt_bytes(heap, name)?;
+        if rt_int(heap, method, method::NUM_ARGS)? < i64::from(self.registry.arguments(bytes)) {
+            return Ok(Resolved::Body);
+        }
         Ok(match bytes {
             b"unwindMarker" => Resolved::Marker(Marker::Unwind { done: false }),
             b"handlerMarker" => Resolved::Marker(Marker::Handler { active: false }),

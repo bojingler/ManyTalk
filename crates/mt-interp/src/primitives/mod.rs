@@ -26,6 +26,7 @@
 //! it would have done; `send_in::<Plain>` reads no class at all, so ordinary execution pays
 //! nothing for the classification.
 
+mod arguments;
 mod blocks;
 pub mod concurrency;
 mod exceptions;
@@ -56,6 +57,8 @@ use mt_process::{FaultCompletion, Process, WaitReason};
 use crate::transactions::{InAttempt, PlainLowLatency, Speculative};
 use crate::{Interpreter, Step, VmError};
 
+/// Each primitive's number of arguments, which a method that declares it has at least.
+pub use arguments::ARGUMENTS;
 /// The attempt function of `leaseTemporaryFootprints` (ADR-020 H.5, O; slice WS-A10.2): temporary
 /// footprints over the transaction's own leases.
 pub use ownership::lease_temporary_footprints_in_attempt;
@@ -1723,7 +1726,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
 #[derive(Clone)]
 pub struct PrimitiveRegistry {
     entries: Vec<&'static PrimitiveEntry>,
-    index: HashMap<&'static [u8], u16>,
+    index: HashMap<&'static [u8], (u16, u8)>,
 }
 
 /// `Plain`'s on twin's functions of the rows whose stores take their mode's form (ADR-037 F.3;
@@ -1815,7 +1818,8 @@ impl PrimitiveRegistry {
         for table in tables {
             for entry in table.iter() {
                 let id = entries.len() as u16;
-                let previous = index.insert(entry.name.as_bytes(), id);
+                let arguments = arguments::arguments_of(entry.name);
+                let previous = index.insert(entry.name.as_bytes(), (id, arguments));
                 debug_assert!(
                     previous.is_none(),
                     "primitive {} is defined by two tables",
@@ -1842,7 +1846,12 @@ impl PrimitiveRegistry {
 
     /// The registry index of the primitive named `name`.
     pub fn lookup(&self, name: &[u8]) -> Option<u16> {
-        self.index.get(name).copied()
+        self.index.get(name).map(|&(id, _)| id)
+    }
+
+    /// The least number of arguments that the primitive named `name` takes ([`ARGUMENTS`]).
+    pub fn arguments(&self, name: &[u8]) -> u8 {
+        self.index.get(name).map_or(0, |&(_, arguments)| arguments)
     }
 
     /// The entry at `id` (an index [`lookup`](Self::lookup) answered).
