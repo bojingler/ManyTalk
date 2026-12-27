@@ -3843,6 +3843,7 @@ alone where the chain teaches (item 2). With the flag off nothing of it runs but
   lowered, and teaches the method (`level0_count_drop`) before the recovery frees it, as the
   resolution does. The unit test
   `a_dropped_slot_at_the_frontier_is_counted_when_a_barrier_recovers_it` fails without the count.
+  (Since 2026-12-27 `level0_chain_recover` counts it, where it frees the slot: the last amendment.)
 
 **Finding 8's decision: a lesson learns from a stripe collision** (the integrator's ruling 3). A
 release that fails because another process wrote another location under the same stripe recovers
@@ -4714,3 +4715,25 @@ A fatal error of the continuation while a chain is open recovers the frontier's 
 inside a primitive does (cause `Barrier`, counted in `recovered` alone) and imposes F.2's
 suppression until the frame that issued the frontier's slot returns. The error stands when it is met
 with no attempt live. ADR-022's amendment of C.8 has the rule, the reasons and the tests.
+
+## Amendment (D.4: who counts the frontier's attempt, 2026-12-27)
+
+A resolution recovers a segment once its callee has an outcome. The recovery from the frontier
+(cause `Barrier` or `Exhausted`) doesn't wait for one, so a worker may still run the frontier's
+attempt, and end it, while the owner recovers.
+
+The owner looked at the slot twice. `level0_chain_recover_from_frontier` counted the attempt when it
+found it `Dropped`, and `level0_chain_recover` freed it when it did, or else abandoned it, which
+counts too. An attempt dropped between the two looks was freed by the second and counted by neither:
+`liveAttempts` stayed one too high for the rest of the session, the drop and its cause were missing,
+and the predictor learnt nothing. The slot itself was free. A send that signals just as its owner
+meets an error beside it, which goes back to that send (the amendment before this one), makes the
+two coincide.
+
+**The rule.** One look decides. Under these two causes `level0_chain_recover` counts the attempt
+where it frees the slot: as a drop with its own cause and its lesson if it is `Dropped`, else as
+abandoned. A worker that drops the attempt after that look finds it counted. Under every other cause
+the caller has counted it.
+
+**Tests.** `mt-interp`'s `level0_chain.rs`: a drop that the recovery finds, its count and its
+lesson, and a drop that comes after the recovery has begun, before its look.
