@@ -180,7 +180,7 @@ impl From<&AuthorityContext> for Principal {
 
 /// Identifier of a region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct RegionId(pub u32);
+pub struct RegionId(pub u64);
 
 /// Identifier of a subdivision; numerically equal to the H1 tag of its members.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -195,7 +195,7 @@ impl SubdivisionId {
 
 /// Identifier of a transfer unit (seals a region, §4.17).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct UnitId(pub u32);
+pub struct UnitId(pub u64);
 
 /// Identifier of a transfer endpoint (§4.18).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -203,7 +203,7 @@ pub struct EndpointId(pub u32);
 
 /// Identifier of a registered footprint (§4.13); a `FootprintDescriptor` object carries it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct FootprintId(pub u32);
+pub struct FootprintId(pub u64);
 
 /// How a subdivision came to exist.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -315,7 +315,7 @@ pub struct Subdivision {
 /// fails with `OwnershipError`. Since M4.0 a retired tag has no subdivision record at all (it is
 /// a tag below [`AuthorityTables::next_tag`] that the map does not hold, ADR-018 A.7); the
 /// constant names the meaning, and no region ever takes its id.
-pub const NO_REGION: RegionId = RegionId(u32::MAX);
+pub const NO_REGION: RegionId = RegionId(u64::MAX);
 
 /// The kind of the region a retired tag belonged to (ADR-018 G.3): two bits per retired tag, so
 /// that retirement changes no verdict — the boundary engine classifies an object carrying a
@@ -603,7 +603,7 @@ pub struct Endpoint {
     pub unit: UnitId,
 }
 
-/// A hasher for the dense `u32` ids of the tables (the multiplicative hash of a counter; std
+/// A hasher for the dense ids of the tables (the multiplicative hash of a counter; std
 /// only, ADR-007): the barrier's slow path looks a tag up on every cache miss.
 #[derive(Default)]
 pub(crate) struct IdHasher(u64);
@@ -620,18 +620,62 @@ impl Hasher for IdHasher {
     }
 
     fn write_u32(&mut self, n: u32) {
-        self.0 = (u64::from(n) ^ self.0).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        self.write_u64(u64::from(n));
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (n ^ self.0).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     }
 }
 
-/// A map keyed by a table id.
-type IdMap<V> = HashMap<u32, V, BuildHasherDefault<IdHasher>>;
+/// A map keyed by a table id: a tag of 32 bits, or the number of a region or a footprint of 64.
+type IdMap<K, V> = HashMap<K, V, BuildHasherDefault<IdHasher>>;
 
 /// A region's sorted index of valid range registrations (ADR-021 E.4 (e)): `(identity hash of
 /// the target, first slot, footprint id)` → length. See [`AuthorityTables::range_conflict`].
-type RangeIndex = BTreeMap<(u32, u32, u32), u32>;
+type RangeIndex = BTreeMap<(u32, u32, u64), u32>;
 
-/// One bit per id, growing on demand: an id beyond the words reads as clear.
+/// One bit per number of a region or a footprint, in pages that exist where a bit has been set. The
+/// numbers of a session begin where those of its image end, so a vector from 0 on would hold words for
+/// all that the image has given out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PagedBits(IdMap<u64, Box<[u64; PAGE_WORDS]>>);
+
+/// The words of a page of [`PagedBits`]: 4,096 numbers in half a kibibyte.
+const PAGE_WORDS: usize = 64;
+
+impl PagedBits {
+    /// The page of `number`, the word in it and the bit in that.
+    fn place(number: u64) -> (u64, usize, u64) {
+        let (page, word) = (
+            number / 64 / PAGE_WORDS as u64,
+            number / 64 % PAGE_WORDS as u64,
+        );
+        (page, word as usize, 1 << (number % 64))
+    }
+
+    pub(crate) fn get(&self, number: u64) -> bool {
+        let (page, word, bit) = PagedBits::place(number);
+        self.0
+            .get(&page)
+            .is_some_and(|words| words[word] & bit != 0)
+    }
+
+    pub(crate) fn set(&mut self, number: u64, value: bool) {
+        let (page, word, bit) = PagedBits::place(number);
+        if value {
+            let words = self
+                .0
+                .entry(page)
+                .or_insert_with(|| Box::new([0; PAGE_WORDS]));
+            words[word] |= bit;
+        } else if let Some(words) = self.0.get_mut(&page) {
+            words[word] &= !bit;
+        }
+    }
+}
+
+/// One bit per tag, growing on demand: a tag beyond the words reads as clear.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Bits(Vec<u64>);
 
@@ -682,24 +726,20 @@ fn bit_span(lo: u32, hi: u32) -> u64 {
     ones << lo
 }
 
-/// The next number of `whose`, raised in the same step, under the tables' write lock as every change
-/// of them. No number is given twice: what still has the old one would name the new record, as the
-/// descriptor of a registration that has ended, and region 0 is the shared one. So the process ends
-/// when they are used up, before anything has the number, whatever the profile (ADR-018 G.3).
-/// `u32::MAX` is none ([`NO_REGION`]).
-fn take_number(next: &mut u32, whose: &str) -> u32 {
+/// The numbers that regions, footprints and transfer units have are below this: 2⁶², since a descriptor
+/// holds its number as a SmallInteger. At a million a second they last more than a hundred thousand years.
+pub const NUMBER_LIMIT: u64 = 1 << 62;
+
+/// The next number of a region, a footprint or a transfer unit, raised in the same step, under the
+/// tables' write lock as every change of them. No number is given twice (ADR-018 G.3): what still has
+/// the old one would name the new record, and region 0 is the shared one.
+fn take_number(next: &mut u64) -> u64 {
     let number = *next;
-    let Some(after) = number.checked_add(1) else {
-        use std::io::Write;
-        // A write that cannot panic, as `mt-heap`'s abort inside a stop makes it.
-        let _ = writeln!(
-            std::io::stderr(),
-            "manytalk: the numbers of the {whose} are used up, so the session ends: start it again \
-             (ADR-018 G.3)"
-        );
-        std::process::abort();
-    };
-    *next = after;
+    assert!(
+        number < NUMBER_LIMIT,
+        "the numbers are used up (ADR-018 G.3)"
+    );
+    *next += 1;
     number
 }
 
@@ -780,11 +820,11 @@ struct RegionEntry {
 #[derive(Debug)]
 pub struct AuthorityTables {
     /// The live regions by id, each with its control.
-    regions: IdMap<RegionEntry>,
+    regions: IdMap<u64, RegionEntry>,
     /// One past the highest region id issued; ids are never reissued.
-    next_region: u32,
+    next_region: u64,
     /// The live subdivisions by tag.
-    subdivisions: IdMap<Subdivision>,
+    subdivisions: IdMap<u32, Subdivision>,
     /// One past the highest tag issued (the high-water mark an image save records, ADR-017 H);
     /// a tag below it without a record is retired.
     next_tag: u32,
@@ -797,9 +837,9 @@ pub struct AuthorityTables {
     sealed_tags: Bits,
     /// The retired region ids of regions that were sealed when they retired (A7.4): a
     /// `RegionDescriptor`'s `isSealed`.
-    sealed_regions: Bits,
+    sealed_regions: PagedBits,
     /// The live footprint records by id.
-    footprints: IdMap<FootprintRecord>,
+    footprints: IdMap<u64, FootprintRecord>,
     /// The **valid range registrations of each region, sorted** (ADR-021 E.4 (e), slice A11.1):
     /// one map per region id, keyed by `(the target's identity hash, first slot, footprint id)`
     /// and holding the range's length, so that §4.13.4's disjointness test of a new range costs
@@ -811,18 +851,18 @@ pub struct AuthorityTables {
     /// inside another overlaps it (`RegionControl >> registerRangeOf:from:length:`'s rule). The
     /// footprint id in the key keeps two objects whose identity hashes collide apart: the caller
     /// confirms a hit against the descriptor's target before it refuses.
-    ranges: IdMap<RangeIndex>,
+    ranges: IdMap<u64, RangeIndex>,
     /// The footprints of shared storages, whole or a range, by the manager of the storage, whose
     /// records go when it has ended ([`retire_storage_footprints`](Self::retire_storage_footprints)):
     /// no region's retirement frees them.
-    storage_footprints: HashMap<Domain, BTreeSet<u32>>,
+    storage_footprints: HashMap<Domain, BTreeSet<u64>>,
     /// The footprint that stands for a whole storage, by its manager and its identity hash
     /// ([`keep_whole_storage`](Self::keep_whole_storage)).
     whole_storages: HashMap<(Domain, u32), FootprintId>,
     /// One past the highest footprint id issued; ids are never reissued.
-    next_footprint: u32,
+    next_footprint: u64,
     /// The freed footprint ids that were valid when their record was freed (G.3).
-    valid_freed: Bits,
+    valid_freed: PagedBits,
     /// Tag credits held by admissions (D.2, G.3), shared with the workers' batches, which spend a
     /// child's credit without the lock (ADR-021 E.4 f).
     tag_credits: Arc<AtomicU32>,
@@ -871,7 +911,7 @@ pub struct AuthorityTables {
     /// [`crate::SharedTables`] holds too: its holder passes the accesses that began to wait after it
     /// began ([`PendingRegistration::holds_back`](crate::PendingRegistration::holds_back)).
     pub(crate) precedence: Arc<crate::precedence::Precedence>,
-    next_unit: u32,
+    next_unit: u64,
     /// The class table of the boundary engine (ADR-011 D.2), installed at start-up from the
     /// well-known classes; the barrier's shared branch (E.3) validates every region-0 store
     /// with it. Empty until installed, which admits immediates, values and shared objects only.
@@ -951,13 +991,13 @@ impl AuthorityTables {
             actor_tags: Bits::default(),
             discarded_tags: Bits::default(),
             sealed_tags: Bits::default(),
-            sealed_regions: Bits::default(),
+            sealed_regions: PagedBits::default(),
             footprints: IdMap::default(),
             storage_footprints: HashMap::new(),
             whole_storages: HashMap::new(),
             ranges: IdMap::default(),
             next_footprint: 0,
-            valid_freed: Bits::default(),
+            valid_freed: PagedBits::default(),
             tag_credits: Arc::new(AtomicU32::new(0)),
             batches: Vec::new(),
             batch_tags: 0,
@@ -1017,7 +1057,7 @@ impl AuthorityTables {
     /// A region of `domain` whose root subdivision takes the tag `root` (the caller took it from
     /// the free tags or the high-water mark).
     fn create_region_rooted(&mut self, domain: Domain, root: SubdivisionId) -> RegionId {
-        let region = RegionId(take_number(&mut self.next_region, "regions"));
+        let region = RegionId(take_number(&mut self.next_region));
         let sub = self.install_subdivision(root, region, None, SubdivisionKind::Registered);
         self.regions.insert(
             region.0,
@@ -1404,7 +1444,7 @@ impl AuthorityTables {
 
     /// One past the highest region id issued (the region high-water mark an image save
     /// records, ADR-017 H); ids are never reissued.
-    pub fn next_region_id(&self) -> u32 {
+    pub fn next_region_id(&self) -> u64 {
         self.next_region
     }
 
@@ -1727,7 +1767,7 @@ impl AuthorityTables {
     /// regions just retired), else its parent's retired kind. Answers how many retired.
     pub(crate) fn retire_orphaned_batched(
         &mut self,
-        regions: &IdMap<(RetiredKind, bool)>,
+        regions: &IdMap<u64, (RetiredKind, bool)>,
     ) -> usize {
         let mut retired = 0;
         for batch in &self.batches {
@@ -1935,15 +1975,14 @@ impl AuthorityTables {
     /// all of them are freed in one pass over the footprints, each keeping its validity bit,
     /// then each region's subdivision tree goes, each tag keeping its kind and sealed bits, then
     /// the region records, each id keeping its sealed bit (ADR-018 G.3, a retirement batch). Ids
-    /// that are not live, or not retirable, are skipped. A region retired by a restore
-    /// ([`retire_regions`](Self::retire_regions)) owns no subdivision; only subdivisions of the
-    /// region itself go.
+    /// that are not live, or not retirable, are skipped, those of a saved image among them
+    /// ([`retire_regions`](Self::retire_regions)). Only subdivisions of the region itself go.
     ///
     /// The controls of those that had one are added to `controls`: their descriptors still hold what
     /// the registrations covered, which nobody but the caller reaches the heap to take from them.
     /// No root holds the controls any more, so the caller does it before its next safepoint.
     pub fn retire(&mut self, regions: &[RegionId], controls: &mut Vec<Oop>) -> usize {
-        let retiring: IdMap<(RetiredKind, bool)> = regions
+        let retiring: IdMap<u64, (RetiredKind, bool)> = regions
             .iter()
             .filter_map(|&r| self.retirable(r).map(|bits| (r.0, bits)))
             .collect();
@@ -1952,7 +1991,7 @@ impl AuthorityTables {
         }
         // The footprints first: a union's validity reads its parts (of its own region), so every
         // answer is taken before any record goes.
-        let freed: Vec<(u32, bool)> = self
+        let freed: Vec<(u64, bool)> = self
             .footprints
             .iter()
             .filter(|(_, f)| retiring.contains_key(&f.region.0))
@@ -2068,8 +2107,16 @@ impl AuthorityTables {
 
     /// Retires the footprint ids of a saved image (ADR-017 H): every id below `next` that this
     /// session has not issued is invalid for ever, since no registration lives on in an image.
-    pub fn retire_footprints(&mut self, next: u32) {
+    pub fn retire_footprints(&mut self, next: u64) {
         self.next_footprint = self.next_footprint.max(next);
+    }
+
+    /// Lets the transfer units go on from `next`, whose numbers begin anew in each session, for a test
+    /// with great numbers. In debug builds only.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn retire_units(&mut self, next: u64) {
+        self.next_unit = self.next_unit.max(next);
     }
 
     /// Takes a valid range registration out of its region's sorted index (E.4 e): what
@@ -2418,35 +2465,13 @@ impl AuthorityTables {
         Ok(r.root_sub.tag())
     }
 
-    /// Retires the region ids of a saved image (ADR-017 H): the region table grows to
-    /// `regions` with regions in [`Domain::Discarded`] that grant nothing, so an id a saved
-    /// object names (a descriptor, a control, a transfer unit) is never issued again. Called
-    /// before [`restore_region`](Self::restore_region); a retired region has no subdivision of
-    /// its own (its root is the runtime tag, which no allocation selects). The first retirement
-    /// batch takes them out of the table (ADR-018 G.3; WS-A7, slice A7.4): their ids stay
-    /// issued, and a descriptor naming one answers `isSealed` false, as before.
-    pub fn retire_regions(&mut self, regions: u32) {
-        while self.next_region < regions {
-            self.regions.insert(
-                self.next_region,
-                RegionEntry {
-                    region: Region {
-                        domain: Domain::Discarded,
-                        root_sub: SubdivisionId(0),
-                        sealed: None,
-                        escrow: None,
-                        lent_whole: 0,
-                    },
-                    control: Oop::NULL,
-                    default_leases: AtomicU32::new(0),
-                    local_default_leases: AtomicU32::new(0),
-                    manager: None,
-                    left: Vec::new(),
-                    whole: None,
-                },
-            );
-            self.next_region += 1;
-        }
+    /// Retires the region ids of a saved image (ADR-017 H): every id below `next` is one that this
+    /// session has not issued and never does, so an id a saved object names (a descriptor, a control, a
+    /// transfer unit) names no later region. Called before [`restore_region`](Self::restore_region). Such
+    /// a region is in no table, as after a retirement batch (ADR-018 G.3): it grants nothing, and a
+    /// descriptor naming it answers `isSealed` false.
+    pub fn retire_regions(&mut self, next: u64) {
+        self.next_region = self.next_region.max(next);
     }
 
     /// Retires every tag below `next` the tables have not issued (ADR-017 H): the high-water
@@ -2670,7 +2695,7 @@ impl AuthorityTables {
     }
 
     pub(crate) fn add_footprint(&mut self, region: RegionId, kind: FootprintKind) -> FootprintId {
-        let id = FootprintId(take_number(&mut self.next_footprint, "footprints"));
+        let id = FootprintId(take_number(&mut self.next_footprint));
         if let Some(manager) = kind.storage_manager() {
             (self.storage_footprints.entry(manager).or_default()).insert(id.0);
         }
@@ -2891,7 +2916,7 @@ impl AuthorityTables {
     ) -> Vec<(FootprintId, u32, u32)> {
         self.ranges.get(&region.0).map_or_else(Vec::new, |index| {
             index
-                .range((object_hash, 0, 0)..=(object_hash, u32::MAX, u32::MAX))
+                .range((object_hash, 0, 0)..=(object_hash, u32::MAX, u64::MAX))
                 .map(|(&(_, first, id), &len)| (FootprintId(id), first, len))
                 .collect()
         })
@@ -2948,7 +2973,7 @@ impl AuthorityTables {
     }
 
     /// One past the highest footprint id issued; ids are never reissued (ADR-018 G.3).
-    pub fn next_footprint_id(&self) -> u32 {
+    pub fn next_footprint_id(&self) -> u64 {
         self.next_footprint
     }
 
@@ -3064,7 +3089,7 @@ impl AuthorityTables {
         if r.sealed.is_some() {
             return Err(ErrorCategory::RegionSealed);
         }
-        let unit = UnitId(take_number(&mut self.next_unit, "transfer units"));
+        let unit = UnitId(take_number(&mut self.next_unit));
         r.sealed = Some(unit);
         Ok(unit)
     }
@@ -3236,55 +3261,50 @@ mod tests {
         assert_eq!(t.region_control(RegionId(0)), Oop::NULL);
     }
 
-    /// Set in the child processes of the next test: whose numbers end.
-    const NUMBERS_PROBE: &str = "MT_AUTHORITY_NUMBERS_PROBE";
+    #[test]
+    fn the_numbers_go_on_beyond_32_bits() {
+        // ADR-018 G.3: no number is given twice, and region 0 stays the shared one.
+        let mut t = AuthorityTables::new();
+        let mine = t.create_region(Domain::Process(1));
+        let old = t.register_range(1, mine, 0x50, 9, 0, 1).unwrap();
+        t.unregister(1, old).unwrap();
+        let last = u64::from(u32::MAX);
+        (t.next_region, t.next_footprint, t.next_unit) = (last, last, last);
+        for number in [last, last + 1, last + 2] {
+            let region = t.create_region(Domain::Process(2));
+            let first = 2 * (number - last) as u32;
+            let footprint = t.register_range(1, mine, 0x50, 9, first, 1).unwrap();
+            let unit = t.seal(2, region).unwrap();
+            assert_eq!((region.0, footprint.0, unit.0), (number, number, number));
+            assert!(t.footprint_is_valid(footprint));
+            assert_eq!(t.discard(region, unit), Ok(()));
+        }
+        assert_eq!(t.region(RegionId(0)).unwrap().domain, Domain::Shared);
+        assert_eq!(t.region(mine).unwrap().domain, Domain::Process(1));
+        assert!(!t.footprint_is_valid(old), "it has ended");
+        // The end of the numbers is an assertion's.
+        t.next_region = NUMBER_LIMIT - 1;
+        assert_eq!(t.create_region(Domain::Process(3)).0, NUMBER_LIMIT - 1);
+        let beyond = std::panic::AssertUnwindSafe(|| t.create_region(Domain::Process(3)));
+        assert!(std::panic::catch_unwind(beyond).is_err());
+    }
 
     #[test]
-    fn a_session_ends_when_it_has_no_number_left() {
-        // ADR-018 G.3: the last number is given out, and the process ends instead of beginning
-        // again at 0. Child processes show it.
-        if let Ok(whose) = std::env::var(NUMBERS_PROBE) {
-            let mut t = AuthorityTables::new();
-            let region = t.create_region(Domain::Process(1));
-            (t.next_region, t.next_unit) = (u32::MAX - 1, u32::MAX - 1);
-            t.retire_footprints(u32::MAX - 1);
-            for _ in 0..2 {
-                let number = match whose.as_str() {
-                    "regions" => t.create_region(Domain::Process(2)).0,
-                    "footprints" => t.shared_storage_footprint(0x50, Domain::Process(1)).0,
-                    _ => {
-                        let unit = t.seal(1, region).unwrap();
-                        t.unseal(region, unit).unwrap();
-                        unit.0
-                    }
-                };
-                println!("given: {number}");
-            }
-            return;
+    fn the_bits_of_the_numbers_take_the_pages_that_have_one() {
+        // A session on an image that has given out a million million footprints.
+        let mut bits = PagedBits::default();
+        let first = 1_000_000_000_000;
+        for number in [first, first + 1, first + 4096, 3] {
+            assert!(!bits.get(number));
+            bits.set(number, true);
+            assert!(bits.get(number));
         }
-        for whose in ["regions", "transfer units", "footprints"] {
-            let child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "tables::tests::a_session_ends_when_it_has_no_number_left",
-                    "--exact",
-                    "--nocapture",
-                    "--test-threads=1",
-                ])
-                .env(NUMBERS_PROBE, whose)
-                .output()
-                .unwrap();
-            let (out, said) = (
-                String::from_utf8_lossy(&child.stdout),
-                String::from_utf8_lossy(&child.stderr),
-            );
-            assert!(!child.status.success(), "{whose}: {out}{said}");
-            assert_eq!(out.matches("given: ").count(), 1, "{whose}: {out}");
-            assert!(out.contains("given: 4294967294"), "{whose}: {out}");
-            assert!(
-                said.contains(&format!("the numbers of the {whose} are used up")),
-                "{said}"
-            );
-        }
+        assert_eq!(bits.0.len(), 3, "pages");
+        assert!(!bits.get(first - 1) && !bits.get(first + 2) && !bits.get(first + 4095));
+        bits.set(first, false);
+        bits.set(7 * first, false);
+        assert_eq!((bits.get(first), bits.get(first + 1)), (false, true));
+        assert_eq!(bits.0.len(), 3, "a cleared bit takes none");
     }
 
     #[test]
@@ -3295,7 +3315,7 @@ mod tests {
         let process = saved.create_region(Domain::Process(3));
         let home = saved.create_region(Domain::Actor(actor(0)));
         let (process_tag, home_tag) = (saved.root_tag(process), saved.root_tag(home));
-        let (regions, next) = (saved.region_count() as u32, saved.next_tag());
+        let (regions, next) = (saved.next_region_id(), saved.next_tag());
         assert_eq!(saved.persistable_region(home), Ok(home_tag));
         let mut t = AuthorityTables::new();
         t.retire_regions(regions);
@@ -3303,7 +3323,8 @@ mod tests {
         t.retire_tags(next);
         assert_eq!(t.root_tag(restored), home_tag);
         assert!(restored.0 >= regions, "restored regions take fresh ids");
-        assert_eq!(t.region(process).unwrap().domain, Domain::Discarded);
+        assert_eq!(t.region(process), None);
+        assert_eq!(t.region_count(), 2, "the shared one and the restored one");
         assert_eq!(t.region_of_tag(process_tag), None);
         let turn = AuthorityContext::for_turn(9, restored, SubdivisionId(home_tag.0), actor(0));
         assert_eq!(t.check(&turn, home_tag, Access::Write), Ok(()));
@@ -4186,23 +4207,16 @@ mod tests {
             Ok(()),
             "a discard of a retired discard is a no-op, as it was"
         );
-        // A restore's retired ids are discards owning no subdivision: retiring them leaves every
-        // other subdivision alone.
+        // A restore's retired ids are in no table: each is an issued one of a region that is not sealed.
         let mut u = AuthorityTables::new();
-        u.retire_regions(4);
+        u.retire_regions(1 << 40);
         let live = u.create_region(Domain::Process(1));
-        let live_tag = u.root_tag(live);
-        let placeholders: Vec<RegionId> = (0..4)
-            .map(RegionId)
-            .filter(|&r| r != u.shared_region())
-            .collect();
-        assert_eq!(u.retire(&placeholders, &mut Vec::new()), placeholders.len());
-        assert_eq!(u.region_of_tag(live_tag), Some(live));
-        assert_eq!(
-            u.region_of_tag(Tag(IMAGE_SHARED_TAG)),
-            Some(u.shared_region())
-        );
-        assert_eq!(u.region_is_sealed(placeholders[0]), Some(false));
+        assert_eq!((live.0, u.region_count()), (1 << 40, 2));
+        let retired = RegionId(3);
+        assert_eq!(u.region(retired), None);
+        assert_eq!(u.retire(&[retired], &mut Vec::new()), 0);
+        assert_eq!(u.region_of_tag(u.root_tag(live)), Some(live));
+        assert_eq!(u.region_is_sealed(retired), Some(false));
     }
 
     #[test]

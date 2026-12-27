@@ -276,7 +276,7 @@ impl Session {
     }
 
     /// The `(state, regions, turns)` of actor `aid`.
-    fn actor(&self, aid: mt_core::ActorId) -> (mt_ledger::ActorState, Vec<u32>, u64) {
+    fn actor(&self, aid: mt_core::ActorId) -> (mt_ledger::ActorState, Vec<u64>, u64) {
         self.interp
             .ledger
             .with_actor(aid, |r| (r.state, r.regions.clone(), r.turns))
@@ -1752,7 +1752,7 @@ fn idle_actors_travel_in_the_image() {
     let (_, kept_regions, _) = s.actor(kept);
     let home = mt_authority::RegionId(kept_regions[0]);
     let saved_tag = s.interp.authority.root_tag(home);
-    let saved_regions = s.interp.authority.region_count() as u32;
+    let saved_regions = s.interp.authority.next_region_id();
     let saved_next_tag = s.interp.authority.next_tag();
     // Layout version 4: a reference holds the actor's id and name only.
     let reference = s.interp.ledger.with_actor(kept, |r| r.reference).unwrap();
@@ -2275,36 +2275,127 @@ fn a_reclaimed_actors_unit_stays_out_of_reach_of_the_slots_next_actor() {
     );
 }
 
-/// ADR-018 G.3: a session goes on from its image's counts of regions and of footprints, so an image that
-/// leaves it no number is refused before anything is made of the count.
+/// ADR-018 G.3: a session goes on from its image's counts of regions and of footprints, however much
+/// the image has given out, and nothing is made for what it has. A count that would leave the session
+/// too few numbers is no count that a session has saved: the image is refused.
 #[test]
-fn an_image_without_a_number_for_a_region_or_a_footprint_is_refused() {
+fn a_session_goes_on_from_the_counts_of_its_image() {
     use mt_core::layout::session_marks;
     let mut s = Session::open(1, None);
     s.int("(Actor spawn: ActorTestRecorder) reference send: #note: with: 1. 1");
     s.drain();
     let roots = s.interp.persist_actors(&mut s.heap).unwrap().unwrap();
     let roots = [s.interp.nil(), roots[0], roots[1]];
+    let open = |s: &mut Session, mark: usize, count: i64| {
+        let counted = s.heap.slot(roots[2], mark);
+        (s.heap).set_slot(roots[2], mark, Oop::small_integer(count).unwrap());
+        let mut opened = Interpreter::new(&s.heap);
+        let restored = opened.restore_actors(&s.heap, &roots);
+        s.heap.set_slot(roots[2], mark, counted);
+        restored.map(|_| opened)
+    };
     for (mark, whose) in [
         (session_marks::REGION_COUNT, "region"),
         (session_marks::FOOTPRINT_COUNT, "footprint"),
     ] {
-        let none_left = format!("no number left for a {whose}");
-        let malformed = format!("the {whose} count");
-        let counted = s.heap.slot(roots[2], mark);
-        for (count, refused) in [
-            (i64::from(u32::MAX), &none_left),
-            (1 << 40, &none_left),
-            (-1, &malformed),
-        ] {
-            (s.heap).set_slot(roots[2], mark, Oop::small_integer(count).unwrap());
-            let mut opened = Interpreter::new(&s.heap);
-            let said = opened.restore_actors(&s.heap, &roots).unwrap_err();
-            assert!(said.contains(refused), "{said}");
-            let made = &opened.authority;
-            assert_eq!((made.next_region_id(), made.next_footprint_id()), (1, 0));
+        let opened = open(&mut s, mark, 1 << 40).unwrap();
+        let tables = &opened.authority;
+        assert_eq!(tables.region_count(), 1 + opened.ledger.actor_count());
+        let (regions, footprints) = (tables.next_region_id(), tables.next_footprint_id());
+        match mark {
+            session_marks::REGION_COUNT => {
+                assert_eq!(regions, (1 << 40) + opened.ledger.actor_count() as u64);
+            }
+            _ => assert_eq!(footprints, 1 << 40),
         }
-        s.heap.set_slot(roots[2], mark, counted);
+        for count in [(1 << 61) + 1, Oop::SMALL_INTEGER_MAX, -1] {
+            let refused = open(&mut s, mark, count).err().unwrap();
+            assert!(refused.contains(&format!("the {whose} count")), "{refused}");
+        }
+    }
+}
+
+/// ADR-018 G.3: a descriptor holds its number in a slot, a SmallInteger, from which every operation reads
+/// it. A program does all of them here on an image whose numbers are beyond 32 bits.
+#[cfg(debug_assertions)]
+#[test]
+fn every_operation_reads_a_number_beyond_32_bits() {
+    use mt_core::layout::{
+        region_descriptor_object, session_marks, shared_region, transfer_unit as tu,
+    };
+    const FIRST: i64 = 1 << 40;
+    let mut s = Session::open(1, None);
+    s.int("(Actor spawn: ActorTestRecorder) reference send: #note: with: 1. 1");
+    s.drain();
+    let roots = s.interp.persist_actors(&mut s.heap).unwrap().unwrap();
+    for mark in [session_marks::REGION_COUNT, session_marks::FOOTPRINT_COUNT] {
+        (s.heap).set_slot(roots[1], mark, Oop::small_integer(FIRST).unwrap());
+    }
+    let bytes = s.save_roots(&roots);
+    let mut s = Session::open_bytes(&bytes, 1, None);
+    s.interp.authority.write().retire_units(FIRST as u64);
+    let (run, _) = s.eval(
+        "| checks region array other one two sub union shared storage sealed unit receiver |
+         checks := OrderedCollection new.
+         region := OwnedRegion create.
+         array := region allocateDuring: [ Array with: 1 with: 2 with: 3 ].
+         other := region allocateDuring: [ Array with: 0 ].
+         one := region registerRangeOf: array from: 1 length: 1.
+         two := region registerRangeOf: array from: 3 length: 1.
+         sub := region registerSubregionContaining: { other }.
+         union := FootprintDescriptor unionOf: { one. two }.
+         checks add: (TaskScope run: [ :scope |
+             (scope fork: [ array at: 1 put: 5. array at: 3 put: 6. (array at: 1) + (array at: 3) ]
+                 under: (BorrowRequest exclusive: union)) value ]) = 11.
+         checks add: (TaskScope run: [ :scope |
+             (scope fork: [ other at: 1 put: 7. other at: 1 ]
+                 under: (BorrowRequest exclusive: sub)) value ]) = 7.
+         checks add: region registeredFootprints size = 3.
+         checks add: ([ region registerRangeOf: array from: 1 length: 2. false ]
+             on: InvalidFootprint do: [ :e | e return: true ]).
+         region unregister: two.
+         checks add: (two isValid not and: [ union isValid not and: [ one isValid and: [ sub isValid ] ] ]).
+         checks add: one target == array.
+         checks add: (TaskScope run: [ :scope |
+             (scope
+                 fork: [ :mine | | lease made range valid |
+                     lease := mine allocationNamed: #growth.
+                     made := lease allocateDuring: [ Array new: 4 ].
+                     range := (lease temporaryDisjointRangesOf: made specifications: { { 1. 2 } }) first.
+                     valid := range isValid.
+                     range release.
+                     valid and: [ range isValid not ] ]
+                 under: (AllocationRequest into: region named: #growth)) value ]).
+         shared := SharedRegion create.
+         checks add: ((shared allocateDuring: [ Array with: 4 ]) at: 1) = 4.
+         storage := (SharedStorage managedSize: 2 initial: 0) footprint.
+         checks add: storage isValid.
+         sealed := OwnedRegion create.
+         unit := TransferUnit define: sealed.
+         checks add: (unit isSealed and: [ sealed isSealed ]).
+         unit unseal.
+         checks add: (unit isSealed or: [ sealed isSealed ]) not.
+         receiver := TransferReceiver new.
+         [ TransferResult build: [ Array new: 3 ] ] futureTransferTo: receiver.
+         checks add: receiver claim size = 3.
+         { checks indexOf: false. region descriptor. shared. unit. one. two. sub. union. storage }",
+    );
+    let Run::Done(answer) = run else {
+        panic!("{run:?}\n{}", s.transcript.lock().unwrap())
+    };
+    let int = |oop: Oop| oop.small_integer_value().unwrap();
+    assert_eq!(
+        int(slot_of(&s, answer, 0)),
+        0,
+        "the first check that failed"
+    );
+    let region = region_descriptor_object::REGION_ID;
+    let numbers = [region, shared_region::REGION, tu::UNIT]
+        .into_iter()
+        .chain([fd::FOOTPRINT_ID; 5]);
+    for (i, slot) in (1..).zip(numbers) {
+        let number = int(slot_of(&s, slot_of(&s, answer, i), slot));
+        assert!((FIRST..FIRST + 1000).contains(&number), "{i}: {number}");
     }
 }
 

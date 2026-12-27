@@ -207,7 +207,7 @@ pub struct ActorRecord {
     pub initialized: bool,
     /// The actor's regions (raw `RegionId`s), home first (A.3); every one is
     /// `Domain::Actor(aid)`.
-    pub regions: Vec<u32>,
+    pub regions: Vec<u64>,
     /// The mailbox capacity, `None` unbounded.
     pub capacity: Option<u32>,
     /// What a full mailbox does.
@@ -742,7 +742,7 @@ impl Ledger {
     pub fn restore_actors(
         &self,
         marks: &[Option<u32>],
-        actors: Vec<(ActorId, ActorInit, Vec<u32>)>,
+        actors: Vec<(ActorId, ActorInit, Vec<u64>)>,
     ) -> Result<usize, String> {
         let mut slots = self.actors.write();
         if !slots.entries.is_empty() || slots.next_serial != 0 {
@@ -841,7 +841,7 @@ impl Ledger {
 
     /// Records `region` (a raw `RegionId` of `Domain::Actor(aid)`) as one of the actor's
     /// regions (A.3; the home region first).
-    pub fn add_actor_region(&self, aid: ActorId, region: u32) {
+    pub fn add_actor_region(&self, aid: ActorId, region: u64) {
         self.with_actor(aid, |r| {
             if !r.regions.contains(&region) {
                 r.regions.push(region);

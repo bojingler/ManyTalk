@@ -488,7 +488,7 @@ impl Interpreter {
         let descriptor = rt_slot(heap, unit, transfer_unit::REGION).ok()?;
         let region = self.region_of_descriptor(heap, descriptor)?;
         let unit_id = rt_int(heap, unit, transfer_unit::UNIT).ok()?;
-        Some((region, UnitId(u32::try_from(unit_id).ok()?)))
+        Some((region, UnitId(u64::try_from(unit_id).ok()?)))
     }
 
     /// A read-only `CancellationDescription` (`AllocationClass::Reporting`) for a cancellation

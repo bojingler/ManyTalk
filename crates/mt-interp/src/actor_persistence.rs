@@ -33,7 +33,7 @@
 //! does. The trusted stores fill the runtime-protected Arrays the save allocates; the trusted reads
 //! are of the persisted tables and of runtime-protected references.
 
-use mt_authority::{Domain, RegionId};
+use mt_authority::{Domain, NUMBER_LIMIT, RegionId};
 use mt_core::layout::{actor_reference, actor_table_entry, session_marks, well_known_classes};
 use mt_core::{ActorId, Oop, Pid, PoolId, Tag};
 use mt_heap::{AllocRequest, Heap};
@@ -208,7 +208,7 @@ impl Interpreter {
         let slots = self.scratch.pop().expect("pushed above");
         // The region high-water mark, not the live regions: ids are never reissued, and since
         // M4.0 the tables hold regions by id (ADR-018 A.7, G.3), so a retired region leaves a gap.
-        let regions = i64::from(self.authority.next_region_id());
+        let regions = self.authority.next_region_id() as i64;
         rt_set_slot(heap, session, session_marks::REGION_COUNT, small(regions))?;
         rt_set_slot(
             heap,
@@ -221,7 +221,7 @@ impl Interpreter {
             heap,
             session,
             session_marks::FOOTPRINT_COUNT,
-            small(i64::from(self.authority.next_footprint_id())),
+            small(self.authority.next_footprint_id() as i64),
         )?;
         self.scratch.push(session);
         Ok(())
@@ -261,7 +261,7 @@ impl Interpreter {
             return Ok(0);
         };
         let bad = |what: &str| format!("the persisted actor table is malformed: {what}");
-        if self.ledger.actor_count() != 0 || self.authority.region_count() != 1 {
+        if self.ledger.actor_count() != 0 || self.authority.next_region_id() != 1 {
             return Err("actors are restored into a fresh session only".to_owned());
         }
         if !table.is_reference()
@@ -273,12 +273,10 @@ impl Interpreter {
         let int = |oop: Oop, index: usize| rt_int(heap, oop, index).map_err(|_| bad("a field"));
         let count = |index: usize, whose: &str| {
             let count = int(marks, index)?;
-            if count >= i64::from(u32::MAX) {
-                return Err(format!(
-                    "the image has no number left for a {whose}: build it anew"
-                ));
-            }
-            u32::try_from(count).map_err(|_| bad(&format!("the {whose} count")))
+            u64::try_from(count)
+                .ok()
+                .filter(|&count| count <= NUMBER_LIMIT / 2)
+                .ok_or_else(|| bad(&format!("the {whose} count")))
         };
         let regions = count(session_marks::REGION_COUNT, "region")?;
         let next_tag =
@@ -331,7 +329,7 @@ impl Interpreter {
             self.release_saved_descriptors(heap);
         }
         by_tag.sort_unstable();
-        let mut restored: Vec<Vec<(u32, u32)>> = vec![Vec::new(); count];
+        let mut restored: Vec<Vec<(u32, u64)>> = vec![Vec::new(); count];
         for (tag, i) in by_tag {
             let region = self
                 .authority

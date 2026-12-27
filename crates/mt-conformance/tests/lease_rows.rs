@@ -96,7 +96,7 @@ fn accept(
 
 /// The context of the process `pid` holding `leases` (its home region elsewhere).
 fn holding(pid: u64, leases: &[LeaseIdx]) -> AuthorityContext {
-    let mut ctx = AuthorityContext::new(pid, RegionId(u32::MAX - 1), SubdivisionId(u32::MAX - 1));
+    let mut ctx = AuthorityContext::new(pid, RegionId(u64::MAX - 1), SubdivisionId(u32::MAX - 1));
     ctx.leases = leases.to_vec();
     ctx
 }

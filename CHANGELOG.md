@@ -538,6 +538,11 @@ with one of these names is refused when its image is built: give it another name
 - **A union of footprints can be lent however deep unions lie within it** (§4.13.1; ADR-018's amendment on the parts of a
   descriptor). A program that collects footprints one by one, `FootprintDescriptor unionOf: { union. next }`, had a valid
   union, and from the tenth footprint on a borrow of it was refused with `InvalidFootprint`. In 0.10.0 and before.
+- **The numbers of the regions and the footprints no longer run out** (ADR-018 G.3). A session had 4,294,967,295 of
+  each. Every actor takes a region number, and so does each future and each task that allocates, and each region that a
+  program creates; every footprint takes a number, a registered range for example. At 100,000 a second they lasted
+  twelve hours. 0.10.1 ends the session with a message then. In 0.10.0 and before the numbers began again at 0: the
+  region of everything shared then belonged to one process, and an old descriptor could be valid again.
 
 ### Known limits
 

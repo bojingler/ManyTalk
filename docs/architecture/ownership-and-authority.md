@@ -104,7 +104,10 @@ same way (`Interpreter::in_returned_storage`).
 ## The authority tables and the tag budget
 
 The tables hold regions, subdivisions and footprints by id in maps, each with a high-water mark
-(ADR-018 A.7, M4.0).
+(ADR-018 A.7, M4.0). The ids of regions, footprints and transfer units have 64 bits, of which a
+descriptor's slot holds 62, and none is given twice. What is kept for an id whose record has gone is
+one bit, in pages that exist where a bit is set, so a session on an image that has given out many ids
+starts with none of them (ADR-018 G.3).
 
 - **Retired tags.** A tag below the mark without a record is retired. It belongs to no region and
   keeps one bit, the kind of its former owner, so retirement changes no verdict. A freed

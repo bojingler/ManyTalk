@@ -316,7 +316,7 @@ fn managed_discard_revives_no_authority_through_retained_aliases() {
         let late = tables.create_region(Domain::Process(producer));
         let late_tag = tables.root_tag(late);
         assert_eq!(
-            tables.discard(late, UnitId(u32::MAX)),
+            tables.discard(late, UnitId(u64::MAX)),
             Err(ErrorCategory::TransferStateError),
             "only a sealed unit is discarded"
         );

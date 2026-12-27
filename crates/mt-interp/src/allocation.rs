@@ -261,8 +261,8 @@ impl Interpreter {
                     holder: holder(i),
                     holder_pid: request.holder,
                     issuer: issued_by,
-                    footprint: request.fresh.map_or(u32::MAX, |f| f.0),
-                    destination: request.region.map_or(u32::MAX, |r| r.0),
+                    footprint: request.fresh.map_or(u64::MAX, |f| u64::from(f.0)),
+                    destination: request.region.map_or(u64::MAX, |r| r.0),
                     delegable: request.delegable,
                     parent: request.source,
                     sequential: false,
@@ -1646,7 +1646,7 @@ pub(crate) fn temporary_footprints(
             heap,
             descriptor,
             fd::PLACEHOLDER_FOOTPRINT_ID,
-            small(i64::from(id.0)),
+            small(id.0 as i64),
         )?;
         rt_set_slot(heap, descriptor, fd::PLACEHOLDER_LEASE, packed)?;
         rt_set_slot(heap, descriptor, fd::PLACEHOLDER_COVERED, nil)?;
@@ -1685,7 +1685,7 @@ pub(crate) fn footprint_release(
     }
     let Some(id) = rt_slot(heap, descriptor, fd::PLACEHOLDER_FOOTPRINT_ID)?
         .small_integer_value()
-        .and_then(|id| u32::try_from(id).ok())
+        .and_then(|id| u64::try_from(id).ok())
         .map(mt_authority::FootprintId)
     else {
         return Ok(crate::PrimResult::Fail);

@@ -314,7 +314,7 @@ pub use quiesce::{Quiescer, SingleWorker};
 pub use shared_tables::{Retired, SessionWeakPolicy, SharedTables, TagCredit, TagReissue};
 pub use tables::{
     AuthorityTables, Domain, Endpoint, EndpointId, EndpointState, FootprintId, FootprintKind,
-    FootprintRecord, LeaseKind, NO_REGION, Principal, Region, RegionId, RestoreError, RetiredKind,
-    SharedMode, SharedRef, Subdivision, SubdivisionId, SubdivisionKind, TAG_LIMIT, TagBudget,
-    TagSpaceExhausted, TransferUnit, UnitId,
+    FootprintRecord, LeaseKind, NO_REGION, NUMBER_LIMIT, Principal, Region, RegionId, RestoreError,
+    RetiredKind, SharedMode, SharedRef, Subdivision, SubdivisionId, SubdivisionKind, TAG_LIMIT,
+    TagBudget, TagSpaceExhausted, TransferUnit, UnitId,
 };

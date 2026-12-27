@@ -146,12 +146,12 @@ pub struct LeaseRecord {
     /// The issuer.
     pub issuer: Issuer,
     /// The `FootprintId` of a borrow; the fresh `SubdivisionId` of an allocation lease.
-    pub footprint: u32,
+    pub footprint: u64,
     /// The `RegionId` of an allocation lease's destination, or of a borrow's footprint
-    /// (`u32::MAX` for a borrow of shared storage, which has no region): the lease's region,
+    /// (`u64::MAX` for a borrow of shared storage, which has no region): the lease's region,
     /// which `RuntimeDiagnostics leases` names by its kind and diagnostic id (ADR-021 D.7, slice
     /// A11.1), never by an address.
-    pub destination: u32,
+    pub destination: u64,
     /// Whether the allocation lease may be redelegated (§4.22.2; ADR-018 A9.3): `false` for one
     /// its owner restricted as nondelegable.
     pub delegable: bool,
@@ -173,7 +173,7 @@ pub struct LeaseRecord {
     /// The holder's next lease (the chain `Interpreter::return_all` walks, B.6).
     pub holder_next: Option<LeaseIdx>,
     /// The first temporary `FootprintId` the lease issued (chained in the tables, C.7).
-    pub temporaries: Option<u32>,
+    pub temporaries: Option<u64>,
     /// The highest orec version an exclusive shared-storage grant replaced (B.5).
     pub saved_version: u64,
     /// The processes waiting for this lease to return (B.6).
@@ -215,10 +215,10 @@ pub struct LeaseInit {
     /// The issuer.
     pub issuer: Issuer,
     /// The `FootprintId` of a borrow; the fresh `SubdivisionId` of an allocation lease.
-    pub footprint: u32,
+    pub footprint: u64,
     /// The `RegionId` of an allocation lease's destination, or of a borrow's footprint
-    /// (`u32::MAX` for a borrow of shared storage, which has no region).
-    pub destination: u32,
+    /// (`u64::MAX` for a borrow of shared storage, which has no region).
+    pub destination: u64,
     /// Whether an allocation lease may be redelegated (§4.22.2; ADR-018 A9.3); `true` for a
     /// borrow.
     pub delegable: bool,
@@ -245,10 +245,10 @@ pub struct LeaseInfo {
     /// The issuer.
     pub issuer: Issuer,
     /// The footprint (or fresh subdivision) id.
-    pub footprint: u32,
+    pub footprint: u64,
     /// The lease's region id — an allocation lease's destination, a borrow's footprint's region
-    /// — or `u32::MAX` for a borrow of shared storage (ADR-021 D.7: the diagnostics name it).
-    pub destination: u32,
+    /// — or `u64::MAX` for a borrow of shared storage (ADR-021 D.7: the diagnostics name it).
+    pub destination: u64,
     /// Whether the allocation lease may be redelegated.
     pub delegable: bool,
     /// The structured children's default allocation leases that live beneath it (A9.1).

@@ -977,7 +977,8 @@ Departures:
   `{ regionCount. nextTag }`; `mt_boot::save_heap` persists them after root 0. An image without
   actors is byte-for-byte what it was.
 - **`Interpreter::restore_actors`**, called by `Session::open_with` before anything allocates,
-  retires the saved region ids (`AuthorityTables::retire_regions`: `Domain::Discarded` regions),
+  retires the saved region ids (`AuthorityTables::retire_regions`: `Domain::Discarded` regions; since
+  2026-12-27 the mark alone, ADR-018 G.3),
   restores every actor region with its root tag in ascending order (`restore_region`, gaps filled
   with retired tags), retires the remaining saved tags (`retire_tags`) and rebuilds the records
   (`Ledger::restore_actor`). A retired tag belongs to no region (`NO_REGION`); `check` denies it.

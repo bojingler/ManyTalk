@@ -6649,7 +6649,7 @@ mod tests {
         let object = Oop::from_raw(0x10_0000 + 8 * next(1 << 16));
         let subject = match next(4) {
             0 => VerdictSubject::Tag(Tag(next(4096) as u32)),
-            1 => VerdictSubject::Footprint(crate::tables::FootprintId(next(4096) as u32)),
+            1 => VerdictSubject::Footprint(crate::tables::FootprintId(next(4096))),
             2 => VerdictSubject::Storage(object),
             _ => VerdictSubject::Slots {
                 object,

@@ -853,7 +853,7 @@ pub struct ScopeRecord {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DefaultAllocation {
     /// The destination's `RegionId`.
-    pub region: u32,
+    pub region: u64,
     /// The parent `SubdivisionId`: the region's root, an explicit lease's fresh subdivision or
     /// the invoker's own default subdivision.
     pub parent: u32,

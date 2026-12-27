@@ -1186,17 +1186,23 @@ not tags. Every allocating child or invocation (its lazy home region), every act
 region), every allocation lease (its fresh subdivision), every `OwnedRegion create`, registered
 subregion and `TransferResult build:` takes one for good. At 10⁵ to 10⁶ allocating children per
 second the space lasts between about twelve hours and a little over one hour of sustained bulk
-work: hours, not years. *Amended on 2026-12-27:* **the region ids run out first.** Since M8 a full
-collection brings back the tags that no live object carries (ADR-022 J row 5), and nothing brings back
-a region id, which has 32 bits too. A session has 4,294,967,295 of them, less those its image has
-taken; at 10⁵ regions a second they last about twelve hours. In the release profile the id after the
-last was 0, that of the shared region, which then belonged to a process. Now the process ends at once
-with a message (`take_number`), and so it does after as many transfer units and as many footprints,
-whose ids have 32 bits too: 1,000 ranges registered in each of 100 requests a second take them up in
-twelve hours, and the descriptor of an ended registration could be valid again then. A session that is
-started again begins with its image's counts, which are low, since `manytalk build` alone writes images
-and makes each from the sources. An image that leaves no id is refused when it is opened. Whoever lets
-a running session save itself has to widen the ids first.
+work: hours, not years. *Amended on 2026-12-27:* since M8 a full collection brings back the tags
+that no live object carries (ADR-022 J row 5). Nothing brings back the ids of the regions, the footprints
+and the transfer units. They had 32 bits, and nothing checked them: at 10⁵ regions a second they lasted
+twelve hours, and in the release profile the id after the last was 0, that of the shared region, which
+then belonged to a process, while the descriptor of an ended registration could be valid again. **These
+ids have 64 bits now**, of which a descriptor's slot, a SmallInteger, holds 62 (`NUMBER_LIMIT`): more
+than a hundred thousand years at a million a second. So an assertion guards their end (`take_number`),
+and an image whose count leaves a session less than half of them is refused as malformed. Neither the
+image format nor the layout changes, since the slots and the counts of an image were SmallIntegers
+before. The key of a region's range index has 16 bytes where it had 12: with 100,000 ranges the index
+takes 41 bytes a range instead of 34 when they are registered in order, and 33 instead of 28 when they
+are scattered. The comparisons for a registration stay the same.
+
+What is kept for each id grows with what a session has given out, not with where it began. The bits of
+the ids, such as whether a freed footprint was valid, are in pages that exist where one is set
+(`PagedBits`). And the regions that an image has given out are in no table when it is opened, as after a
+retirement batch; before, each had a record until the first batch.
 
 Exhausting the tag space never ends a process through D.6. Admission secures a tag credit for
 every child and invocation and a tag for every lease (D.2), as a spawn's reservation does for the
@@ -2146,6 +2152,7 @@ as E.2 lists them, its aggregate as D.5 (`AGGREGATE_ENTRIES` 16).
   multiplicative hasher (std only), each with its high-water mark. `retire_tags` (a restore) now
   only raises the tag mark; `retire_regions` keeps a `Discarded` record per retired region id of
   a saved image, as before, so the tables' tests are unchanged except for the lease stubs below.
+  (Since 2026-12-27 it raises the region mark alone and keeps no record: G.3 as amended.)
   `region_count` counts live regions; `next_region_id` is the mark.
 - `retire_region` and `free_footprint` are the storage operations of G.3 and C.7 — removing the
   records, setting one kind bit per tag (`RetiredKind`) and one validity bit per footprint id —
@@ -3925,8 +3932,8 @@ retired tag keeping what its answers need.
   escrow stays (its endpoint may still be claimed; an abandoned one discards it, and the discard
   retires at the next batch), and so do shared and runtime regions and every region a live grant
   names (WS-A6's guard). A restore's placeholder regions (`retire_regions`, discards owning no
-  subdivision) retire with the first batch; a region's retirement removes only the subdivisions
-  that are its own.
+  subdivision) retire with the first batch (since 2026-12-27 there are none: G.3 as amended); a
+  region's retirement removes only the subdivisions that are its own.
 - **What a retired tag keeps.** Two bits, its region's kind — a process's, an actor's or a
   discard's (`RetiredKind::Discarded`, new) — and a third, whether the region was sealed; a retired
   region id keeps one bit, sealed. So the boundary engine classifies a retired discard's objects

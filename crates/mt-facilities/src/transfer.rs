@@ -106,7 +106,7 @@ pub fn unit_define(
         return Err(mt_interp::VmError::Layout("TransferUnit slots"));
     }
     rt_set_slot(heap, unit_object, tu::REGION, descriptor)?;
-    rt_set_slot(heap, unit_object, tu::UNIT, small(i64::from(unit.0)))?;
+    rt_set_slot(heap, unit_object, tu::UNIT, small(unit.0 as i64))?;
     // A read-only identity descriptor: it grants nothing and passes every boundary.
     heap.set_tag(unit_object, Tag::VALUE);
     ret(unit_object)

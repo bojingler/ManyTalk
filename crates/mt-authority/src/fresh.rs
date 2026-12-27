@@ -53,7 +53,7 @@ use crate::tables::{
 
 /// The footprint an allocation lease's grant names: none. Footprint ids are issued from 0 and
 /// never reach it, so no registration is ever "lent" through an allocation lease.
-pub const NO_FOOTPRINT: FootprintId = FootprintId(u32::MAX);
+pub const NO_FOOTPRINT: FootprintId = FootprintId(u64::MAX);
 
 /// Where named slots begin in the slot numbers of a range coverage (ADR-018 C.7, B.4 step 4;
 /// WS-A8): a range covers logical indexed slots `0..n` of its object, and named slot `k`
@@ -150,12 +150,12 @@ pub(crate) struct FreshTable {
     /// `live_defaults`.
     local_defaults: AtomicUsize,
     /// The issuer of each live temporary footprint, by footprint id (C.7).
-    temporaries: HashMap<u32, FreshHolder, BuildHasherDefault<IdHasher>>,
+    temporaries: HashMap<u64, FreshHolder, BuildHasherDefault<IdHasher>>,
     /// Every footprint id ever established as a temporary footprint, one bit per id: set at
     /// establishment, outside every settlement, and never cleared — footprint ids are never
     /// issued again —, so a borrow of a dead temporary descriptor is told apart from one of any
     /// other footprint without allocating when its lease returns (slice A8.5).
-    issued: crate::tables::Bits,
+    issued: crate::tables::PagedBits,
 }
 
 impl FreshTable {

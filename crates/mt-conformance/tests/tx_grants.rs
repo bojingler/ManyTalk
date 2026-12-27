@@ -1597,7 +1597,7 @@ fn a_borrow_establishment_a_registration_and_an_unregistration_wait() {
             ),
         );
         let descriptor = process_local_footprint(&s, leg.owner_two);
-        let id = FootprintId(small(s.heap.slot(descriptor, fd::FOOTPRINT_ID)) as u32);
+        let id = FootprintId(small(s.heap.slot(descriptor, fd::FOOTPRINT_ID)) as u64);
         let lease = grant_local_over(
             &mut s,
             leg.holder,
@@ -3172,7 +3172,7 @@ fn transaction_local_grants_over_regions_on_reissued_tags_wait_and_return() {
         );
         let region_of = |s: &ExecSession, k: usize| {
             let footprint = cell_at(s, leg.pin, k);
-            let id = FootprintId(small(s.heap.slot(footprint, fd::FOOTPRINT_ID)) as u32);
+            let id = FootprintId(small(s.heap.slot(footprint, fd::FOOTPRINT_ID)) as u64);
             tables
                 .footprint(id)
                 .expect("a whole-region footprint")

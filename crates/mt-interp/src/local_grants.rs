@@ -446,7 +446,7 @@ impl Interpreter {
                     },
                 },
                 footprint: request.footprint.0,
-                destination: request.region.map_or(u32::MAX, |r| r.0),
+                destination: request.region.map_or(u64::MAX, |r| r.0),
                 delegable: true,
                 parent: request.parent,
                 sequential: false,

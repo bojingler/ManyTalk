@@ -1095,7 +1095,7 @@ pub(crate) struct GrantTable {
     /// path walks for a subdivision (B.4 steps 2–3). A grant of ranges only is in no list
     /// ([`Coverage::only_ranges`]; ADR-022 J row 4): a family of range grants over one object
     /// leaves the list as short as the region's subtree grants.
-    by_region: GrantMap<u32, Vec<LeaseIdx>>,
+    by_region: GrantMap<u64, Vec<LeaseIdx>>,
     /// Every range part of every live grant, a listed grant's included, by its target's identity
     /// hash and ordered by first slot (B.2, B.4 step 4; ADR-022 J row 4), and among them the cells of
     /// the grants over shared storages, by the storage's.
@@ -1104,7 +1104,7 @@ pub(crate) struct GrantTable {
     /// [`AuthorityTables::region_has_grants`] holds, and whether the rare paths that need every
     /// grant of the region — a subtree request beside lent ranges, the diagnostics, an
     /// unregistration — walk the grants by lease for them.
-    ranged: GrantMap<u32, u32>,
+    ranged: GrantMap<u64, u32>,
     /// The live grants of each holder, by pid (`validate_result`'s borrow coverage, B.4).
     by_holder: GrantMap<u64, Vec<LeaseIdx>>,
     /// The live grants over shared storages (B.5): they have no region. For the rare walks; those

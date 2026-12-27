@@ -615,12 +615,12 @@ impl SharedTables {
     }
 
     /// [`AuthorityTables::retire_footprints`].
-    pub fn retire_footprints(&self, next: u32) {
+    pub fn retire_footprints(&self, next: u64) {
         self.write().retire_footprints(next);
     }
 
     /// [`AuthorityTables::next_footprint_id`].
-    pub fn next_footprint_id(&self) -> u32 {
+    pub fn next_footprint_id(&self) -> u64 {
         self.read().next_footprint_id()
     }
 
@@ -706,7 +706,7 @@ impl SharedTables {
     }
 
     /// [`AuthorityTables::next_region_id`].
-    pub fn next_region_id(&self) -> u32 {
+    pub fn next_region_id(&self) -> u64 {
         self.read().next_region_id()
     }
 
@@ -746,8 +746,8 @@ impl SharedTables {
     }
 
     /// [`AuthorityTables::retire_regions`].
-    pub fn retire_regions(&self, regions: u32) {
-        self.write().retire_regions(regions);
+    pub fn retire_regions(&self, next: u64) {
+        self.write().retire_regions(next);
     }
 
     /// [`AuthorityTables::retire_tags`].

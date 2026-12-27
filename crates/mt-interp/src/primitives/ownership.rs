@@ -138,7 +138,7 @@ pub fn region_create(
         heap,
         descriptor,
         region_descriptor_object::PLACEHOLDER_REGION_ID,
-        small(i64::from(region.0)),
+        small(region.0 as i64),
     )?;
     // A descriptor grants nothing and never changes: a read-only identity object (tag 1), which
     // passes every boundary (ADR-011 C.5) and is immutable to every writer (§4.13.1).
@@ -159,7 +159,7 @@ pub fn region_create(
         heap,
         control,
         rc::PLACEHOLDER_REGION_ID,
-        small(i64::from(region.0)),
+        small(region.0 as i64),
     )?;
     rt_set_slot(
         heap,
@@ -214,7 +214,7 @@ fn control_region(
         return Ok(None);
     }
     let id = rt_int(heap, control, rc::PLACEHOLDER_REGION_ID)?;
-    Ok(u32::try_from(id).ok().map(RegionId))
+    Ok(u64::try_from(id).ok().map(RegionId))
 }
 
 impl Interpreter {
@@ -236,7 +236,7 @@ impl Interpreter {
             descriptor,
             region_descriptor_object::PLACEHOLDER_REGION_ID,
         );
-        u32::try_from(id.ok()?).ok().map(RegionId)
+        u64::try_from(id.ok()?).ok().map(RegionId)
     }
 
     /// The region an `OwnedRegion` stands for and its `RegionDescriptor`, both from the
@@ -383,7 +383,7 @@ pub fn allocation_domain_default_lease(
             heap,
             descriptor,
             region_descriptor_object::PLACEHOLDER_REGION_ID,
-            small(i64::from(default.region.0)),
+            small(default.region.0 as i64),
         )?;
         // A descriptor grants nothing and never changes (as `OwnedRegion create` makes it).
         heap.set_tag(descriptor, Tag::VALUE);
@@ -785,7 +785,7 @@ fn descriptor_footprint(
         return None;
     }
     let id = rt_int(heap, oop, fd::PLACEHOLDER_FOOTPRINT_ID).ok()?;
-    u32::try_from(id).ok().map(FootprintId)
+    u64::try_from(id).ok().map(FootprintId)
 }
 
 /// The object whose slots `descriptor` describes, a range: a temporary footprint's in its named slot, a
@@ -994,7 +994,7 @@ fn new_descriptor(
         heap,
         descriptor,
         fd::PLACEHOLDER_FOOTPRINT_ID,
-        small(i64::from(spec.id.0)),
+        small(spec.id.0 as i64),
     )?;
     // A registration has no issuing lease (ADR-018 A.2; temporary footprints are WS-A8's).
     rt_set_slot(heap, descriptor, fd::PLACEHOLDER_LEASE, nil)?;
@@ -2317,7 +2317,7 @@ impl Interpreter {
                 r.is_reference() && heap.len(*r) > region_descriptor_object::PLACEHOLDER_REGION_ID
             })
             .and_then(|r| rt_int(heap, r, region_descriptor_object::PLACEHOLDER_REGION_ID).ok())
-            .and_then(|id| u32::try_from(id).ok())
+            .and_then(|id| u64::try_from(id).ok())
             .map(RegionId);
         let mut parts = self.covered_parts(heap, descriptor)?;
         let coverage = match self
@@ -2545,7 +2545,7 @@ impl Interpreter {
                     holder_pid: request.holder,
                     issuer: issued_by,
                     footprint: request.footprint.0,
-                    destination: request.region.map_or(u32::MAX, |r| r.0),
+                    destination: request.region.map_or(u64::MAX, |r| r.0),
                     delegable: true,
                     parent: request.parent,
                     sequential: false,
@@ -3121,7 +3121,7 @@ impl Interpreter {
                     },
                 },
                 footprint: request.footprint.0,
-                destination: request.region.map_or(u32::MAX, |r| r.0),
+                destination: request.region.map_or(u64::MAX, |r| r.0),
                 delegable: true,
                 parent: request.parent,
                 sequential: true,
@@ -3999,7 +3999,7 @@ fn register_storage_ranges(
     let count = rt_int(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT)? as usize;
     for i in 0..ranges.len() {
         let descriptor = interp.scratch[mark + 1 + i];
-        let id = small(i64::from(first.0) + i as i64);
+        let id = small(first.0 as i64 + i as i64);
         rt_set_slot(heap, descriptor, fd::PLACEHOLDER_FOOTPRINT_ID, id)?;
         heap.set_tag(descriptor, Tag::VALUE);
         rt_set_slot(heap, results, i, descriptor)?;
@@ -4188,7 +4188,7 @@ pub fn leases_snapshot(
                 mt_ledger::LeaseState::Returned | mt_ledger::LeaseState::Reserved => b"returned",
             };
             let coverage = coverage_name(interp, tables.grant(*idx).map(|g| &g.coverage));
-            let (region_kind, region_id): (&[u8], Option<i64>) = if info.destination == u32::MAX {
+            let (region_kind, region_id): (&[u8], Option<i64>) = if info.destination == u64::MAX {
                 (b"", None)
             } else {
                 let region = RegionId(info.destination);
@@ -4205,7 +4205,7 @@ pub fn leases_snapshot(
                         None => b"retired",
                     }
                 };
-                (kind, Some(i64::from(info.destination)))
+                (kind, Some(info.destination as i64))
             };
             rows.push([
                 kind.to_vec(),
@@ -4450,7 +4450,7 @@ pub fn shared_region_create(
         heap,
         descriptor,
         region_descriptor_object::PLACEHOLDER_REGION_ID,
-        small(i64::from(region.0)),
+        small(region.0 as i64),
     )?;
     // A descriptor grants nothing and never changes (as `OwnedRegion create` makes it).
     heap.set_tag(descriptor, Tag::VALUE);
@@ -4471,7 +4471,7 @@ pub fn shared_region_create(
         heap,
         control,
         rc::PLACEHOLDER_REGION_ID,
-        small(i64::from(region.0)),
+        small(region.0 as i64),
     )?;
     rt_set_slot(heap, control, rc::PLACEHOLDER_DESCRIPTOR, descriptor)?;
     rt_set_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS, registrations)?;
@@ -4487,7 +4487,7 @@ pub fn shared_region_create(
     let (descriptor, control) = (interp.scratch[mark], interp.scratch[mark + 2]);
     interp.scratch.truncate(mark);
     for (slot, value) in [
-        (sr::REGION, small(i64::from(region.0))),
+        (sr::REGION, small(region.0 as i64)),
         (sr::DESCRIPTOR, descriptor),
         (sr::MANAGER, small(Pid(process.pid).as_small())),
         (sr::CONTROL, control),
@@ -4515,7 +4515,7 @@ pub(crate) fn shared_region_of(
         return Ok(None);
     }
     let id = rt_int(heap, shared, sr::REGION)?;
-    Ok(u32::try_from(id)
+    Ok(u64::try_from(id)
         .ok()
         .map(RegionId)
         .filter(|&region| interp.authority.is_shared_region(region)))
@@ -4734,7 +4734,7 @@ mod tests {
                         actor: None,
                     },
                     footprint: footprint.0,
-                    destination: u32::MAX,
+                    destination: u64::MAX,
                     delegable: true,
                     parent: (nested && i > 0).then(|| leases[i - 1]),
                     sequential: false,

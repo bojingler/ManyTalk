@@ -1091,9 +1091,9 @@ pub struct EndpointRecord {
     /// record may be read.
     pub channel: Option<ChannelIdx>,
     /// The transfer unit in escrow (`mt_authority::UnitId` as a raw id).
-    pub unit: Option<u32>,
+    pub unit: Option<u64>,
     /// The unit's region (`mt_authority::RegionId` as a raw id).
-    pub region: Option<u32>,
+    pub region: Option<u64>,
     /// The root of the unit while `Ready` (a ledger root).
     pub root: Oop,
     /// A `FailureDescription` or a SmallInteger `MinimalFailure`.
