@@ -51,6 +51,9 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   rejection is recorded before any code of the application can react, whatever handler or cleanup block is around it, and
   a query that takes the refusal of `enqueue:` stops with `MutationRequiresRequest` all the same. They work inside
   `Transaction atomicNested:` too, with one limit left ([docs/guide.md](docs/guide.md)).
+- **A reference in an `Array` arrives as its object.** Among a request's arguments, or in an `Array` that its block
+  captures, it arrived as a `TesseraQualifiedReference`, which understands none of the object's messages; only one that
+  was an argument by itself was the object of the turn's home, or a stand-in of another home's.
 
 ### With the merge into main (2026-12-27)
 

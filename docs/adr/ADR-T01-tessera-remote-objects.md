@@ -370,7 +370,8 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    OIDs when both have the bit; equal words stay true on the fast path; since D190 the runtime
    answers every send of `==` and `~~` with that computation, D.3), and their identity hash
    is the OID's, as their resident's is (B.4). A stand-in of the home's own resident that arrives
-   in a request's binding is resolved to the resident at admission; the reply path converts
+   in a request's binding is resolved to the resident at admission, one in a tuple too since
+   2026-12-28; the reply path converts
    residents to stand-ins; so a resident and a stand-in of it never meet inside one evaluation.
    Two stand-ins of equal bodies, OID and timeline, are `==` whatever the class their headers
    name: TESSERA's identity is the pair (timeline, OID), and a remote object's class never changes

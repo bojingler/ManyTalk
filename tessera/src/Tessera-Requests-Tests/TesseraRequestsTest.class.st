@@ -280,6 +280,23 @@ TesseraRequestsTest >> testACapturedStandInOfAnotherHomeIsAnUndeclaredRead [
 ]
 
 { #category : #tests }
+TesseraRequestsTest >> testAReferenceInAnArrayArrivesAsItsObject [
+	"§1.1.4, edition 18 R2 (kinds 5 and 7): a live reference in a tuple is one as it is by itself. In an Array among a request's arguments, however deep, or among the values that its block captures, it is the object of the turn's home, or a stand-in of another home's object; it arrived as a TesseraQualifiedReference, a value that understands none of the object's messages."
+	| widget gadget other pairs |
+	self on: root request: 's1' send: #stock:count: with: { 'widget'. 5 }.
+	self on: root request: 's2' send: #stock:count: with: { 'gadget'. 1 }.
+	widget := root item: 'widget'.
+	gadget := root item: 'gadget'.
+	other := self openShop.
+	pairs := { { widget. 2 }. { gadget. 3 } }.
+	self assert: (self on: root request: 'r1' send: #restockAll: with: { pairs }) equals: #('widget' 'gadget') asArray.
+	self assert: { widget count. gadget count } equals: #(7 4) asArray.
+	self assert: (Tessera atomicOn: root requestId: (session requestId: 'r2') do: [ (pairs at: 2) first restock: 1; count ]) equals: 5.
+	self assert: (self rejectionOf: [ self on: root request: 'r3' send: #restockAll: with: { { { other. 1 } } } ]) equals: { 9. self referenceOf: other }.
+	self assert: (self rejectionOf: [ root restockAll: { { other. 1 } } ]) equals: { 9. self referenceOf: other }
+]
+
+{ #category : #tests }
 TesseraRequestsTest >> testNoHandlerKeepsAnUndeclaredReadFromTheTurn [
 	"§1.1.4, §1.2 rule 7, §1.1.2 ('no handler in a turn catches the rejection'); F-34.3-893: a send to an object of another home that the request did not declare is recorded Rejected(UndeclaredRead) before any code of the application can react, and changes nothing, whatever the application has around it; a query fails with that reason. A handler of Exception or of Notification took the signal by which the send asked the turn before, and the turn committed with the handler's value."
 	| other undeclared |

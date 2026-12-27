@@ -619,8 +619,10 @@ TesseraShopFixture >> signalPlain [
 
 { #category : #refused }
 TesseraShopFixture >> readingTheClockAfter: aSelector with: someArguments [
-	"A send of this object's own under a handler of errors that reads the clock, which no turn may: so a test sees by the refusal that the handler ran."
-	^ [ self perform: aSelector withArguments: someArguments ] on: Error do: [ :e | e return: SystemClock monotonicMillis ]
+	"A send of this object's own under a handler of errors that reads the clock, which no turn may: so a test sees by the refusal that the handler ran. A message that is not understood is no error of the turn's, and handed on."
+	^ [ self perform: aSelector withArguments: someArguments ] on: Error do: [ :e |
+		(e isKindOf: MessageNotUnderstood) ifTrue: [ e pass ].
+		e return: SystemClock monotonicMillis ]
 ]
 
 { #category : #refused }
@@ -674,6 +676,12 @@ TesseraShopFixture >> under: aWay do: aBlock [
 	aWay = #ensure ifTrue: [ aBlock ensure: [ ^ #caught ] ].
 	aWay = #curtailed ifTrue: [ ^ aBlock ifCurtailed: [ ^ #caught ] ].
 	^ aBlock value
+]
+
+{ #category : #immutability }
+TesseraShopFixture >> restockAll: somePairs [
+	"somePairs is an Array of { an item. how many }, the item a reference: restock each, and answer their labels."
+	^ (somePairs collect: [ :pair | pair first restock: (pair at: 2). pair first label ]) asArray
 ]
 
 { #category : #handlers }

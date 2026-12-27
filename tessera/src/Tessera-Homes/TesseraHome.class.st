@@ -337,22 +337,31 @@ TesseraHome >> referencesIn: aStructure into: aCollection [
 
 { #category : #admission }
 TesseraHome >> argumentsOf: aRecord references: somePairs [
-	"The arguments of a BIND or a QUERY as objects: values as they are, a live reference to a published object of this home as that object (ADR-T01 D.4), one to another home's object or to an OID of this home that the table does not hold as a stand-in of the class somePairs names (argumentOf:references:); nil when one is no value."
+	"The arguments of a BIND or a QUERY as objects: values as they are, a live reference to a published object of this home as that object (ADR-T01 D.4), one to another home's object or to an OID of this home that the table does not hold as a stand-in of the class somePairs names, in a tuple too (argumentOf:references:); nil when one is no value."
 	^ [ ((aRecord at: 4) collect: [ :each | self argumentOf: each references: somePairs ]) asArray ] on: TesseraEncodingError do: [ :e | e return: nil ]
 ]
 
 { #category : #admission }
 TesseraHome >> argumentOf: aStructure references: somePairs [
-	"A value as it is; a live reference to a published object of this home as that object; one to another home's object, or to an OID of this home under which the table holds nothing (TM5's slice 5e2: a send to it is decided at the slot from this home's state, ownRead:in:, §1.2 rule 5), as a stand-in of the class somePairs names, if it names a remote class (no route trusts it, ADR-T01 D.4); otherwise the qualified reference."
-	| value entry class |
-	value := TesseraValues valueOf: aStructure.
-	value class == TesseraQualifiedReference ifFalse: [ ^ value ].
-	(self isOwnReference: aStructure) ifTrue: [ (table objectAt: value oid) ifNotNil: [ :resident | ^ resident ] ].
-	entry := somePairs detect: [ :each | each first = value oid ] ifNone: [ nil ].
-	entry ifNil: [ ^ value ].
+	"The object that an argument, or a block's captured value, is in the turn: a value as it is, a live reference, also one in a tuple however deep, as objectOf:references: finds it."
+	^ self objectOf: (TesseraValues valueOf: aStructure) references: somePairs
+]
+
+{ #category : #admission }
+TesseraHome >> objectOf: aValue references: somePairs [
+	"A value as it is; a live reference to a published object of this home as that object; one to another home's object, or to an OID of this home under which the table holds nothing (TM5's slice 5e2: a send to it is decided at the slot from this home's state, ownRead:in:, §1.2 rule 5), as a stand-in of the class somePairs names, if it names a remote class (no route trusts it, ADR-T01 D.4), otherwise the qualified reference; a tuple that holds one of these as a tuple of the same length, read-only as every tuple that arrives, and any other as it is."
+	| entry class |
+	aValue class == Array ifTrue: [ | objects |
+		objects := (aValue collect: [ :each | self objectOf: each references: somePairs ]) asArray.
+		1 to: objects size do: [ :i | (objects at: i) == (aValue at: i) ifFalse: [ ^ objects asReadOnlyCopy ] ].
+		^ aValue ].
+	aValue class == TesseraQualifiedReference ifFalse: [ ^ aValue ].
+	(aValue timeline = configuration timeline and: [ table isOwnOid: aValue oid ]) ifTrue: [ (table objectAt: aValue oid) ifNotNil: [ :resident | ^ resident ] ].
+	entry := somePairs detect: [ :each | each first = aValue oid ] ifNone: [ nil ].
+	entry ifNil: [ ^ aValue ].
 	class := Smalltalk at: entry last ifAbsent: [ nil ].
-	((class isKindOf: Behavior) and: [ class inheritsFrom: TesseraObject ]) ifFalse: [ ^ value ].
-	^ RemoteStandIn for: class oid: value oid timeline: value timeline
+	((class isKindOf: Behavior) and: [ class inheritsFrom: TesseraObject ]) ifFalse: [ ^ aValue ].
+	^ RemoteStandIn for: class oid: aValue oid timeline: aValue timeline
 ]
 
 { #category : #serving }
