@@ -46,14 +46,15 @@ TesseraMachineTrust >> floor [
 { #category : #'own credential' }
 TesseraMachineTrust >> installIssuer: signedIssuer credential: signedCredential key: aKeyName [
 	"Take the credential that signedCredential is as the machine's own, its private key named aKeyName and its issuer certified by signedIssuer, once it verifies as a peer's would and names this machine, and is recorded; TesseraTrustRefused otherwise, and I keep the one I hold. A channel open under the earlier one stays bound to it (§6.5.4, 'Rekeying is not renewal')."
-	| itsIssuer its |
+	| itsIssuer its itsRecord |
 	itsIssuer := self issuerFrom: signedIssuer.
 	its := self judge: signedCredential issuer: itsIssuer.
 	its machineId = machineId ifFalse: [ ^ TesseraTrustRefused new signal: 'a credential of another machine' ].
+	itsRecord := TesseraCredentialRecord of: its.
 	self record: { #credential. itsIssuer signed. its signed. aKeyName }.
 	issuer := itsIssuer.
 	credential := its.
-	credentialRecord := TesseraCredentialRecord of: its.
+	credentialRecord := itsRecord.
 	keyName := aKeyName
 ]
 
