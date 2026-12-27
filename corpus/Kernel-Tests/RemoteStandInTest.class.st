@@ -210,7 +210,7 @@ RemoteStandInTest >> testIdentityIsTheOidAndTheTimeline [
 	self deny: a == self oid.
 	self deny: self oid == a.
 	self deny: a == RemoteStandInFixture basicNew.
-	"The OID's last four bytes, big-endian, modulo 2^30 (TESSERA edition 16 R5.4)."
+	"The OID's last four bytes, big-endian, modulo 2^30 (TESSERA edition 18 R5.4)."
 	self
 		assert: (RemoteStandIn for: RemoteStandInFixture oid: #[255 255 255 255 255 255 255 255 0 0 0 0 255 255 255 255] timeline: 0) identityHash
 		equals: (2 raisedTo: 30) - 1.

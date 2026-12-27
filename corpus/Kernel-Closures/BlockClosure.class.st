@@ -25,7 +25,7 @@ blockIndex. copiedValues } — the CompiledMethod my block belongs to, my block'
 blocks (CompiledMethod >> blocks) and my captured values in my manifest's order of immutable
 bindings —, and CompiledMethod >> cleanBlockAt:copying: makes an equal closure from those parts,
 in this process or in another actor that finds the method by its class and selector. TESSERA
-ships a block request so (TESSERA §1.2, edition 16 R2's block value)."
+ships a block request so (TESSERA §1.2, edition 18 R2's block value)."
 Class {
 	#name : #BlockClosure,
 	#superclass : #IdentityObject,

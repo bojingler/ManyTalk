@@ -95,6 +95,18 @@
    "seconds": 47.62,
    "peak_bytes": 376193024
   },
+  "manytalk/test/tessera_gate": {
+   "seconds": 82.31,
+   "peak_bytes": 520093696
+  },
+  "manytalk/test/tessera_nodes": {
+   "seconds": 121.55,
+   "peak_bytes": 533020672
+  },
+  "manytalk/test/tessera_relay": {
+   "seconds": 159.62,
+   "peak_bytes": 519061504
+  },
   "manytalk/test/test_cmd": {
    "seconds": 6.04,
    "peak_bytes": 289505280
@@ -195,6 +207,34 @@
    "seconds": 2.43,
    "peak_bytes": 321208320
   },
+  "mt-conformance/test/tessera_model": {
+   "seconds": 4.31,
+   "peak_bytes": 1583316992
+  },
+  "mt-conformance/test/tessera_oracle": {
+   "seconds": 0.04,
+   "peak_bytes": 28573696
+  },
+  "mt-conformance/test/tessera_outbox_model": {
+   "seconds": 57.89,
+   "peak_bytes": 5144739840
+  },
+  "mt-conformance/test/tessera_query_model": {
+   "seconds": 2.21,
+   "peak_bytes": 77185024
+  },
+  "mt-conformance/test/tessera_reclaim_model": {
+   "seconds": 9.69,
+   "peak_bytes": 1568030720
+  },
+  "mt-conformance/test/tessera_staging_model": {
+   "seconds": 2.02,
+   "peak_bytes": 298188800
+  },
+  "mt-conformance/test/tessera_trust_model": {
+   "seconds": 2.99,
+   "peak_bytes": 1464844288
+  },
   "mt-conformance/test/tx_families": {
    "seconds": 3.89,
    "peak_bytes": 1035780096
@@ -251,6 +291,10 @@
    "seconds": 6.25,
    "peak_bytes": 822149120
   },
+  "mt-interp/test/clean_blocks": {
+   "seconds": 5.9,
+   "peak_bytes": 611729408
+  },
   "mt-interp/test/executor": {
    "seconds": 2.03,
    "peak_bytes": 2018918400
@@ -283,6 +327,10 @@
    "seconds": 0.02,
    "peak_bytes": 11567104
   },
+  "mt-interp/test/stand_in": {
+   "seconds": 0.73,
+   "peak_bytes": 582664192
+  },
   "mt-interp/test/structured": {
    "seconds": 2.23,
    "peak_bytes": 397492224
@@ -311,6 +359,18 @@
    "seconds": 0.42,
    "peak_bytes": 20054016
   },
+  "mt-net/test/address": {
+   "seconds": 0.01,
+   "peak_bytes": 3047424
+  },
+  "mt-net/test/carrier": {
+   "seconds": 0.96,
+   "peak_bytes": 119914496
+  },
+  "mt-net/test/data": {
+   "seconds": 0.09,
+   "peak_bytes": 19726336
+  },
   "mt-net/test/pool": {
    "seconds": 5.13,
    "peak_bytes": 20660224
@@ -322,6 +382,14 @@
   "mt-platform/lib/mt_platform": {
    "seconds": 0.03,
    "peak_bytes": 91897856
+  },
+  "mt-platform/test/clock": {
+   "seconds": 0.22,
+   "peak_bytes": 2506752
+  },
+  "mt-platform/test/dir": {
+   "seconds": 0.25,
+   "peak_bytes": 2703360
   },
   "mt-process/lib/mt_process": {
    "seconds": 0.14,
@@ -342,6 +410,14 @@
   "mt-syntax/test/pharo_sources": {
    "seconds": 0.01,
    "peak_bytes": 2555904
+  },
+  "mt-trust/lib/mt_trust": {
+   "seconds": 1.57,
+   "peak_bytes": 52805632
+  },
+  "mt-trust/test/keys": {
+   "seconds": 0.37,
+   "peak_bytes": 5062656
   },
   "mt-tx/lib/mt_tx": {
    "seconds": 0.01,

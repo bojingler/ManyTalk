@@ -54,7 +54,7 @@ RemoteStandIn class >> for: aClass oid: aByteArray timeline: anInteger [
 	"A fresh stand-in of the remote object aByteArray names (its 16-byte OID, TESSERA §1.1.1) on
 	timeline anInteger (0 <= t < 2^64), of class aClass, a subclass of RemoteObject other than me
 	(ADR-T01 D.1). Anyone may make one: an OID is not a capability (TESSERA §6.3), authority is
-	decided at the home. Its identity hash is the OID's (TESSERA edition 16 R5.4)."
+	decided at the home. Its identity hash is the OID's (TESSERA edition 18 R5.4)."
 	<primitive: #standInNew>
 	^ InvalidArgument signal: 'RemoteStandIn for:oid:timeline: takes a subclass of RemoteObject other than RemoteStandIn, an OID of 16 bytes as a ByteArray and an Integer timeline 0 <= t < 2^64 (ADR-T01 D.1)'
 ]
@@ -62,7 +62,7 @@ RemoteStandIn class >> for: aClass oid: aByteArray timeline: anInteger [
 { #category : #comparing }
 RemoteStandIn >> hash [
 	"The identity hash, the OID's last four bytes as a big-endian unsigned Integer, modulo 2^30
-	(TESSERA edition 16 R5.4), fixed when the stand-in was made; the resident of the OID's too
+	(TESSERA edition 18 R5.4), fixed when the stand-in was made; the resident of the OID's too
 	(ADR-T01 B.4). So two stand-ins of one remote object, which are identical, hash alike.
 	identityHash answers the same: it is the runtime's, for every receiver (§1.7.4)."
 	<primitive: #semanticHash>

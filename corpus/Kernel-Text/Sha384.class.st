@@ -6,7 +6,7 @@ hexadecimal digits. Anything but a ByteArray signals InvalidArgument; a String i
 UTF-8 bytes, Sha384 digest: aString asByteArray. One call hashes the whole message, 1 MiB in
 about 1.7 ms in a release build, and runs inside a transaction's attempt and in Level 0's
 speculative attempts as it does outside.
-I am the digest H of TESSERA's encoding (edition 16 R0; ADR-T01 F row H6), which hashes the code
+I am the digest H of TESSERA's encoding (edition 18 R0; ADR-T01 F row H6), which hashes the code
 of a block request, receipts, bindings and entries. I am a digest and nothing more, not a general
 cryptographic facility: no keyed hash (HMAC), no incremental (streaming) form, no other member of
 the SHA-2 family. I have no instances."

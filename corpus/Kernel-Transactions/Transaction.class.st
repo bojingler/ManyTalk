@@ -172,7 +172,7 @@ only the holder of aKey — a fresh object nobody else can name — can pause or
 uncounted: aBlock key: aKey runs aBlock without those limits counting its steps, and
 chargeSteps: aCount key: aKey counts aCount further steps against them, ending the transaction
 when that reaches a limit; so the owner of a turn's limit counts its own work by a table of its
-own, as TESSERA's home counts edition 16's primitives (R5.5; T47). Code inside the limit cannot
+own, as TESSERA's home counts edition 18's primitives (R5.5; T47). Code inside the limit cannot
 lift it without a reference to the key — reflection on the owner's activations and objects can
 find one, a recorded limit (ADR-019 B.12) —, and inside uncounted:key: the owner runs nothing an
 application's class can override.
@@ -494,7 +494,7 @@ Transaction class >> chargeSteps: aCount key: aKey [
 	#stepLimit, no handler, ensure: or ifCurtailed: block inside run, everything rolled back.
 	Outside a transaction, or with no live limit carrying aKey, nothing happens. The way the
 	holder of a key counts work it did uncounted, such as TESSERA's home counting a primitive of
-	TESSERA §1.1.3 by its row's extra work (edition 16, R5.5). The primitive fails into this body
+	TESSERA §1.1.3 by its row's extra work (edition 18, R5.5). The primitive fails into this body
 	for a count that is not a non-negative SmallInteger, and signals InvalidArgument itself for a
 	refused key; in a runtime without the transaction primitives this body answers nil."
 	<primitive: #transactionStepCharge>

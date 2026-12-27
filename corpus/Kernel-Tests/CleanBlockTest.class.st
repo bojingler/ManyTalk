@@ -3,7 +3,7 @@ T18; slice tessera-hood-blocks): BlockClosure >> cleanParts takes a clean closur
 into its home method, its block's index and its captured values, and CompiledMethod >>
 cleanBlockAt:copying: makes an equal closure from them — in this process, inside a transaction,
 and in another actor that finds the method by its class's name and selector, the values crossing
-as a request's arguments (TESSERA §1.2's block request, edition 16 R2's block value). Each
+as a request's arguments (TESSERA §1.2's block request, edition 18 R2's block value). Each
 refusal of cleanParts (self, super, an instance variable, a class variable, thisContext, a var
 cell of an outer scope, a non-local return) and of cleanBlockAt:copying: (no such block, an
 unclean block, not an Array, a wrong count) is a CleanBlockError naming its reason; blocks,

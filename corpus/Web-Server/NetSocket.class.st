@@ -396,7 +396,7 @@ NetSocket >> wasNotMade [
 
 { #category : #securing }
 NetSocket >> exporterFor: aContext [
-	"The connection's binding for aContext, 48 bytes for 48 bytes: the same at both its ends, at every time, and at no other connection (netExporter; TESSERA edition 16, R9.4). NetError before the handshake is over."
+	"The connection's binding for aContext, 48 bytes for 48 bytes: the same at both its ends, at every time, and at no other connection (netExporter; TESSERA edition 18, R9.4). NetError before the handshake is over."
 	open ifFalse: [ ^ NetError signal: 'the connection is closed' ].
 	^ self class primExporter: handle context: aContext
 ]

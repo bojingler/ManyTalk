@@ -123,7 +123,7 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   secrets. A context is at most 255 bytes, a message 1 MiB, an info 4096, each looked at before a
   byte is copied.
 - **Secured connections** (ADR-T01 F row H8, slice tessera-carrier; TESSERA
-  §6.5.4, edition 16's R9.4): after `netSecure` every byte of a connection goes through a TLS 1.3
+  §6.5.4, edition 18's R9.4): after `netSecure` every byte of a connection goes through a TLS 1.3
   carrier with one of everything (`mt_trust::carrier`), which proves nothing about who the peer is:
   that is the image's to establish, over the binding `netExporter` answers. No process waits for the
   handshake alone: it goes on with every primitive on the connection, `netReady` among them. Before
