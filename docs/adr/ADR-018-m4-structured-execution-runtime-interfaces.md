@@ -2285,7 +2285,9 @@ departures are listed per slice.
   answers `OwnershipError` for a write under a lease, which it cannot validate. A6.2 moves the
   primitives' call sites to `resolve_object` with ranges.
 - *Whole-region footprints are a footprint kind* (`FootprintKind::WholeRegion`), not a
-  registration: in no registration list, never unregistered, valid while the region lives.
+  registration: in no registration list, never unregistered, valid while the region lives. (Since
+  2026-12-27 a region has one record of it. Each `wholeRegionFootprint` makes a descriptor of its own, and
+  made a record of its own before, which stayed as long as the region.)
 - *The issuer's authority* is the owner's, the active turn's, or a lease of the issuer's context
   that contains the request and whose delegation permits it (B.8: `#readOnly` lends read-only,
   `#partition` lends disjoint exclusive parts of an exclusive lease or read-only ones); the

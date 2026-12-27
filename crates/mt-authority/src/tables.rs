@@ -745,6 +745,9 @@ struct RegionEntry {
     /// ([`AuthorityTables::members_leave`]), as runs: they retire with the region. Empty for a shared
     /// region, which never does.
     left: Vec<(u32, u32)>,
+    /// The footprint of the whole region, once somebody has asked for it
+    /// ([`AuthorityTables::whole_region_footprint`]).
+    whole: Option<FootprintId>,
 }
 
 /// The authority tables: regions, subdivisions and footprints, held by id in maps (ADR-018
@@ -1007,6 +1010,7 @@ impl AuthorityTables {
                 local_default_leases: AtomicU32::new(0),
                 manager: None,
                 left: Vec::new(),
+                whole: None,
             },
         );
         region
@@ -2406,6 +2410,7 @@ impl AuthorityTables {
                     local_default_leases: AtomicU32::new(0),
                     manager: None,
                     left: Vec::new(),
+                    whole: None,
                 },
             );
             self.next_region += 1;
@@ -2507,7 +2512,8 @@ impl AuthorityTables {
 
     /// A footprint of the whole of `region` for its owner `principal` (§4.13.4 whole-region
     /// grants; ADR-018 B.3, `RegionControl >> wholeRegionFootprint`): `OwnershipError` for a
-    /// non-owner. Not a registration; answered afresh at every request.
+    /// non-owner. Not a registration. A region has one, which stands for the region however often it is
+    /// asked for; the descriptors that tell of it are the caller's to make.
     pub fn whole_region_footprint(
         &mut self,
         principal: impl Into<Principal>,
@@ -2517,8 +2523,15 @@ impl AuthorityTables {
         if !self.manages(principal, region) {
             return Err(ErrorCategory::OwnershipError);
         }
-        let root = self.regions[&region.0].region.root_sub;
-        Ok(self.add_footprint(region, FootprintKind::WholeRegion(root)))
+        let entry = &self.regions[&region.0];
+        if let Some(whole) = entry.whole {
+            return Ok(whole);
+        }
+        let whole = self.add_footprint(region, FootprintKind::WholeRegion(entry.region.root_sub));
+        if let Some(entry) = self.regions.get_mut(&region.0) {
+            entry.whole = Some(whole);
+        }
+        Ok(whole)
     }
 
     /// A footprint of every cell of the shared storage whose storage object has identity hash
@@ -4114,7 +4127,10 @@ mod tests {
             t.whole_region_footprint(4, region),
             Err(ErrorCategory::OwnershipError)
         );
-        assert!(t.whole_region_footprint(3, region).is_ok());
+        // One record for the region, however often its manager asks (§4.13.4).
+        let whole = t.whole_region_footprint(3, region).unwrap();
+        assert_eq!(t.whole_region_footprint(3, region), Ok(whole));
+        assert_ne!(t.whole_region_footprint(3, owned), Ok(whole));
         // Never a transfer unit, never retired, never in an image (J.6, J.8).
         assert_eq!(t.seal(3, region), Err(ErrorCategory::OwnershipError));
         assert!(!t.retire_region(region));

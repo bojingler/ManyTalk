@@ -3586,7 +3586,8 @@ pub fn footprint_release(
 /// `RegionControl >> wholeRegionFootprint` (`regionWholeFootprint`, ADR-018 B.3; §4.13.4
 /// whole-region grants): a fresh read-only `FootprintDescriptor` of kind `#region` covering the
 /// region's root subdivision and everything beneath it, for the owner only (`OwnershipError`).
-/// It grants nothing (§4.11.2); it is not a registration.
+/// It grants nothing (§4.11.2); it is not a registration. Every descriptor of a region names the one
+/// record of its whole.
 pub fn region_whole_footprint(
     interp: &mut Interpreter,
     heap: &mut Heap,

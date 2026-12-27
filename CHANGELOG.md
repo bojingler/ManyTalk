@@ -649,6 +649,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `registeredFootprints` went through them all. Now it keeps about as many as are registered at once. A
   shared storage's control did that already. `registeredFootprints` answers what it did. In 0.10.0 and before
   too.
+- **`wholeRegionFootprint` may be asked for as often as a program likes** (§4.13.4; ADR-018 B.3). Each call
+  left a record in the runtime for as long as the region was there, for a shared region until the program's
+  end. A region has one now, and each call still answers a descriptor of its own. In 0.10.0 and before too.
 - **A registration that is lent in a union of unions is not unregistered** (§4.13.5; ADR-018's amendment on
   what a descriptor holds). `region control unregister: r` was accepted while a child had borrowed
   `FootprintDescriptor unionOf: { FootprintDescriptor unionOf: { r } }`. The loan went on and nobody else got
