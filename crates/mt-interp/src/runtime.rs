@@ -991,6 +991,33 @@ impl Interpreter {
         }
     }
 
+    /// The interned Symbol equal to `value`, for whoever takes over a Symbol that a program may have
+    /// made (`basicNew:`, its bytes, `complete`); `None` where `value` is no completed Symbol. No program
+    /// can tell such a one from the interned one (§1.1), but it lies where the program allocates: in the
+    /// chunks of a transaction's attempt, or in the storage of its process. What outlives that holds the
+    /// interned one, and `value` itself is never the answer unless it is that.
+    ///
+    /// Allocates only where the table has no Symbol of these characters, outside every attempt, as
+    /// [`intern`](Self::intern) does. That is a GC point, and a refused allocation is the error.
+    ///
+    /// It bounds neither the length nor the number of what it interns; a caller that has a limit
+    /// for its payload applies it first. A new Symbol takes the room of one that the heap holds
+    /// already, and the table drops it once nothing else reaches it (ADR-023 D.3).
+    pub fn interned_symbol(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        value: Oop,
+    ) -> Result<Option<Oop>, VmError> {
+        if !self.is_instance_of_well_known(heap, value, well_known_classes::SYMBOL)
+            || !heap.is_completed(value)
+        {
+            return Ok(None);
+        }
+        let name = heap.bytes(value).to_vec();
+        self.intern(heap, process, &name).map(Some)
+    }
+
     /// A completed Symbol spelled `name`, whose hash is `hash`, not interned: outside every
     /// attempt, as [`new_byte_value_for`](Self::new_byte_value_for) allocates it, and completed
     /// with the hash the caller's probe took (ADR-038 A: one hash a new Symbol).
