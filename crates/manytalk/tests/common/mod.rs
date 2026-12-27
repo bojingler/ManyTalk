@@ -35,6 +35,42 @@ pub fn command_at(exe: impl AsRef<OsStr>) -> Command {
     command
 }
 
+/// Held while a process starts, so that the tests of a binary start one at a time.
+///
+/// A pipe for one test's process must not pass to another's. macOS has no call that makes such a
+/// pipe in one step: the standard library makes it and then marks it, and a process that another
+/// test starts in between inherits its end and holds it open as long as it runs. A server then does
+/// not see the end of its input when its own test closes it.
+static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Starts `command`'s process, one at a time ([`STARTING`]).
+#[allow(dead_code)]
+pub fn spawned(command: &mut Command) -> std::process::Child {
+    let _one = STARTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    command.spawn().expect("the process starts")
+}
+
+/// How `command`'s process ended: `Command::status`, started as [`spawned`] does.
+#[allow(dead_code)]
+pub fn status_of(command: &mut Command) -> std::process::ExitStatus {
+    spawned(command).wait().expect("the process is waited for")
+}
+
+/// What `command`'s process wrote and how it ended: `Command::output`, started as [`spawned`] does.
+#[allow(dead_code)]
+pub fn output_of(command: &mut Command) -> std::process::Output {
+    use std::process::Stdio;
+    let piped = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    spawned(piped)
+        .wait_with_output()
+        .expect("the process's output is read")
+}
+
 /// The check's kernel image copied to `image`, answering whether it was (slice WS-K85).
 ///
 /// `MT_TEST_KERNEL_IMAGE`, a test-harness variable, names an image `scripts/check.sh` built once

@@ -14,6 +14,7 @@
 
 mod common;
 
+use common::{output_of, spawned, status_of};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
@@ -65,15 +66,12 @@ fn kernel(name: &str) -> Option<PathBuf> {
     if common::kernel_from_check(&image) {
         return Some(image);
     }
-    let built = manytalk()
-        .args([
-            "build",
-            corpus.to_str().unwrap(),
-            "-o",
-            image.to_str().unwrap(),
-        ])
-        .output()
-        .expect("the manytalk binary runs");
+    let built = output_of(manytalk().args([
+        "build",
+        corpus.to_str().unwrap(),
+        "-o",
+        image.to_str().unwrap(),
+    ]));
     assert!(
         built.status.success(),
         "{}",
@@ -160,12 +158,12 @@ impl Mcp {
     /// `manytalk mcp` with `args` over `command` (its environment set by the caller).
     fn spawn_with(mut command: Command, args: &[String]) -> Mcp {
         command.arg("mcp").args(args);
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("the manytalk binary runs");
+        let mut child = spawned(
+            command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        );
         let stdin = child.stdin.take();
         let stdout = BufReader::new(child.stdout.take().unwrap());
         let mut stderr = child.stderr.take().unwrap();
@@ -339,11 +337,11 @@ impl Drop for Mcp {
 /// Sends `signal` (`STOP`, say) to `pid` by `/bin/kill`.
 #[cfg(unix)]
 fn signal(pid: u32, signal: &str) {
-    let sent = Command::new("/bin/kill")
-        .arg(format!("-{signal}"))
-        .arg(pid.to_string())
-        .status()
-        .unwrap();
+    let sent = status_of(
+        Command::new("/bin/kill")
+            .arg(format!("-{signal}"))
+            .arg(pid.to_string()),
+    );
     assert!(sent.success(), "kill -{signal} {pid}");
 }
 
@@ -356,11 +354,11 @@ fn kill(pid: u32) {
     {
         let root = std::env::var_os("SystemRoot")
             .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-        let sent = Command::new(root.join(r"System32\taskkill.exe"))
-            .args(["/F", "/PID", &pid.to_string()])
-            .stdout(Stdio::null())
-            .status()
-            .unwrap();
+        let sent = status_of(
+            Command::new(root.join(r"System32\taskkill.exe"))
+                .args(["/F", "/PID", &pid.to_string()])
+                .stdout(Stdio::null()),
+        );
         assert!(sent.success(), "taskkill /F /PID {pid}");
     }
 }
@@ -736,11 +734,11 @@ fn a_child_that_never_begins_its_stop_is_killed_within_the_bound() {
     );
     #[cfg(unix)]
     {
-        let alive = Command::new("/bin/kill")
-            .args(["-0", &child.to_string()])
-            .stderr(Stdio::null())
-            .status()
-            .unwrap();
+        let alive = status_of(
+            Command::new("/bin/kill")
+                .args(["-0", &child.to_string()])
+                .stderr(Stdio::null()),
+        );
         assert!(!alive.success(), "the child {child} is gone");
     }
     #[cfg(not(unix))]
@@ -1198,12 +1196,13 @@ fn signal_attempt(name: &str, rate: Option<Duration>) -> Option<Attempt> {
 /// Slice WS-K63's third review: a child that makes no progress after a signal past the end of the
 /// input is stopped within the signal's limit. The child never begins its stop and takes no stop
 /// line (the debug build's `MANYTALK_SUPERVISED_IGNORES_STOP=1`), `stop` is a minute so that the
-/// idle bound stays out of it, `progress` 2 s, and `SIGTERM` comes two seconds after the end: no
-/// answer, host work or collection follows, so the parent tells the child the signal's stop once
-/// `progress` passed and kills it at the signal's limit after that; the command exits 1 within
-/// seconds, its lock released. The bound is wide, 40 s, for a loaded machine (the fourth review saw
-/// 11.1 s once under load); before the slice the command never exited. A release build reads no
-/// knob: there the test is skipped.
+/// idle bound stays out of it, `progress` 2 s, and `SIGTERM` comes once the child says that it
+/// ignores the stop line, which the parent sends when it takes the end: no answer, host work or
+/// collection follows, so the parent tells the child the signal's stop once `progress` passed and
+/// kills it at the signal's limit after that; the command exits 1 within seconds, its lock
+/// released. The bound is wide, 40 s, for a loaded machine (the fourth review saw 11.1 s once
+/// under load); before the slice the command never exited. A release build reads no knob: there
+/// the test is skipped.
 #[cfg(unix)]
 #[test]
 fn a_signal_after_the_end_of_the_input_ends_a_stuck_child_within_its_limit() {
@@ -1225,9 +1224,9 @@ fn a_signal_after_the_end_of_the_input_ends_a_stuck_child_within_its_limit() {
     assert!(info.contains("\"isError\":false"), "{info}");
     let child = mcp.child_pid(1);
     mcp.close();
-    // The parent takes the end of the input within a turn of its loop (100 ms); the signal must
-    // come after it, and nothing the test can read says when.
-    std::thread::sleep(Duration::from_secs(2));
+    // The signal must come after the parent took the end of the input. The parent then sends the
+    // child its stop line, and the child says that it ignores it.
+    mcp.stderr_until("the stop line is ignored");
     let signalled = Instant::now();
     signal(mcp.pid(), "TERM");
     let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
@@ -1252,11 +1251,11 @@ fn a_signal_after_the_end_of_the_input_ends_a_stuck_child_within_its_limit() {
         "",
         "the lock is released"
     );
-    let alive = Command::new("/bin/kill")
-        .args(["-0", &child.to_string()])
-        .stderr(Stdio::null())
-        .status()
-        .unwrap();
+    let alive = status_of(
+        Command::new("/bin/kill")
+            .args(["-0", &child.to_string()])
+            .stderr(Stdio::null()),
+    );
     assert!(!alive.success(), "the child {child} is gone");
 }
 
@@ -1685,12 +1684,7 @@ fn a_recoverys_offer_survives_until_a_reply_carries_it() {
         "the session is kept"
     );
     // A start by hand with no client (WS-CC2's case): it recovers, stops, and keeps the offer.
-    let by_hand = manytalk()
-        .arg("mcp")
-        .args(&args)
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
+    let by_hand = output_of(manytalk().arg("mcp").args(&args));
     assert!(
         by_hand.status.success(),
         "{}",
@@ -1807,14 +1801,14 @@ fn serve_project_mcp_keeps_its_port_and_both_tokens_across_a_restart() {
     } else {
         println!("--open left out: a release build reads no MANYTALK_OPEN_STUB");
     }
-    let mut child = manytalk()
-        .env("MANYTALK_OPEN_STUB", &stub)
-        .args(&args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = spawned(
+        manytalk()
+            .env("MANYTALK_OPEN_STUB", &stub)
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    );
     let mut stdin = child.stdin.take().unwrap();
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
     let stderr = Arc::new(Mutex::new(String::new()));
@@ -1999,12 +1993,12 @@ impl Served {
         if let Some(limits) = limits {
             command.env("MANYTALK_SUPERVISOR_LIMITS", limits);
         }
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut child = spawned(
+            command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        );
         let stdin = child.stdin.take();
         let mut stdout = BufReader::new(child.stdout.take().unwrap());
         let stderr = Arc::new(Mutex::new(String::new()));
@@ -2531,6 +2525,11 @@ fn silent_connections_to_the_private_port_neither_slow_nor_restart_the_server() 
     };
     let served = Served::start(&project, Some("accept=5"));
     let private = served.private_port(1);
+    // The start unit's snapshot syncs every source file to the disk within one slice of the image,
+    // which answers nobody meanwhile: on a busy disk that took over two seconds. It is taken before
+    // the first call is answered, so the requests below come after it.
+    let (status, info) = served.call(1, "image_info", "{}");
+    assert_eq!(status, 200, "{info}");
     let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flood = {
         let done = Arc::clone(&done);

@@ -532,10 +532,11 @@ pub(crate) fn child_start(feeder: Option<Feeder>) -> Result<ChildLink, String> {
 }
 
 /// A debug build's test knob (slice WS-K63's test; never read by a shipped binary): set to `1`, a
-/// supervised child takes no stop from its parent's `stop` line and no death from the end of its
-/// pipe after it — it serves on, its health lines going, an image whose stop never comes —, so
-/// that a test sees its parent stop it within [`Limits::stop`] and release the lock. Such a child
-/// ends by itself [`IGNORED_STOP_LIFE`] after its pipe ended, should nobody kill it.
+/// supervised child takes no stop from its parent's `stop` line, which it says on standard error,
+/// and no death from the end of its pipe after it — it serves on, its health lines going, an image
+/// whose stop never comes —, so that a test sees its parent stop it within [`Limits::stop`] and
+/// release the lock. Such a child ends by itself [`IGNORED_STOP_LIFE`] after its pipe ended, should
+/// nobody kill it.
 #[cfg(debug_assertions)]
 pub(crate) const IGNORES_STOP_ENV: &str = "MANYTALK_SUPERVISED_IGNORES_STOP";
 
@@ -587,6 +588,8 @@ fn demultiplex<R: Read>(
                         // of the client's input after what was queued.
                         told = true;
                         if ignores_stop() {
+                            // The test's sign that the parent took what it stops for.
+                            errln!("manytalk: the stop line is ignored");
                             continue;
                         }
                         if how.as_str() == Some("signal") {
