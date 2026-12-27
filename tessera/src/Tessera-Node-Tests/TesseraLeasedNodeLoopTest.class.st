@@ -11,21 +11,26 @@ TesseraLeasedNodeLoopTest class >> runLoopsAt: someAddresses homes: someHomes gr
 	"Run one loop per address in this process (loopsAt:homes:group:), each holding its voter's lease from the authority on aPort, until each is stopped."
 	| loops |
 	loops := self loopsAt: someAddresses homes: someHomes group: aGroup.
-	loops do: [ :each |
+	^ TesseraTestDeployment run: loops after: [ loops do: [ :each |
 		each
 			lease: (TesseraNodeMain holderFor: each id facts: someFacts suite: TesseraTestDeployment suite)
 			authority: TesseraTestDeployment authorityMachine
-			port: aPort ].
-	^ TesseraNodeLoop run: loops
+			port: aPort ] ]
 ]
 
 { #category : #helpers }
 TesseraLeasedNodeLoopTest >> askAuthority: aSelector [
-	"The authority loop's answer to a question, or nil when none comes within five seconds."
+	"The authority loop's answer to a question, or nil when none comes within the patience."
+	^ self askAuthority: aSelector within: self patience
+]
+
+{ #category : #helpers }
+TesseraLeasedNodeLoopTest >> askAuthority: aSelector within: milliseconds [
+	"The authority loop's answer to a question, or nil when none comes in time."
 	| cell |
 	cell := SharedQueue new: 1.
 	(SharedQueue on: authorityInbox) nextPut: { aSelector. #(). cell reference } asReadOnlyCopy.
-	(self waitUntil: [ cell isEmpty not ] millis: 5000) ifFalse: [ ^ nil ].
+	(self waitUntil: [ cell isEmpty not ] millis: milliseconds) ifFalse: [ ^ nil ].
 	^ cell next
 ]
 
@@ -68,7 +73,7 @@ TesseraLeasedNodeLoopTest >> setUp [
 	authorityInbox := theInbox.
 	portCell := theCell.
 	authorityTask := self startAuthority: theInbox cell: theCell.
-	self assert: (self waitUntil: [ (theCell at: 1) > 0 ] millis: 5000) description: 'the authority listens'.
+	self assert: (self waitUntil: [ (theCell at: 1) > 0 ] millis: self patience) description: 'the authority listens'.
 	thePort := theCell at: 1.
 	client := self clientAs: 'alice'.
 	facts := client facts.
@@ -98,7 +103,7 @@ TesseraLeasedNodeLoopTest >> tearDown [
 	"The node loops stopped (TesseraNodeLoopTest tearDown), then the authority's, once."
 	super tearDown.
 	authorityInbox isNil ifTrue: [ ^ self ].
-	self askAuthority: #stop.
+	self askAuthority: #stop within: TesseraTestDeployment stoppingMillis.
 	authorityInbox := nil
 ]
 
@@ -193,7 +198,7 @@ TesseraLeasedNodeLoopTest >> testAKeyRetiresOnRealLoops [
 	retired := self waitUntil: [
 			answer := self submit: #replenish: with: #(2) token: 'retire-1' as: session to: leader.
 			answer kind = #retiredRequest ]
-		millis: self patience * 2.
+		millis: self patience.
 	retired ifFalse: [ self assert: false description: 'the retry is answered retiredRequest: ' , answer printString , '; ' , self loopsReport ].
 	self assert: answer disposition = #WasCommitted description: 'with the completion''s disposition'.
 	root := ((homes at: leader) request: #rootReference) observation value.

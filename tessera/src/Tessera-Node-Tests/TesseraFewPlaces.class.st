@@ -12,13 +12,13 @@ TesseraFewPlaces class >> places [
 
 { #category : #'making and accepting' }
 TesseraFewPlaces class >> hold: aListener [
-	"Hold aListener to my places. The profile's rule may still stand from an earlier test of the process: for a connection that was accepted and never opened, until the pool closes it at its deadline, so I wait for that long; and for a listener that nobody closed, for ever, which I name."
+	"Hold aListener to my places. The profile's rule may still stand from an earlier test of the process: for a connection that was accepted and never opened, until the pool closes it at its deadline, so I wait for twice as long; and for a listener that nobody closed, for ever. Which of the two it was I cannot tell, and say so."
 	| limit |
-	limit := SystemClock monotonicMillis + (TesseraProfile openingDeadlineMicros // 1000) + 1000.
+	limit := SystemClock monotonicMillis + (TesseraProfile openingDeadlineMicros // 1000 * 2).
 	[ [ aListener pendingPlaces: self places deadlineMillis: TesseraProfile openingDeadlineMicros // 1000. true ]
 		on: NetError
 		do: [ :e |
-			SystemClock monotonicMillis > limit ifTrue: [ ^ Error signal: 'an earlier test of this process left a listener open, whose rule on pending connections stands: ' , e messageText ].
+			SystemClock monotonicMillis > limit ifTrue: [ ^ Error signal: 'another rule on pending connections has stood in this process for ' , (TesseraProfile openingDeadlineMicros // 1000 * 2) printString , ' ms, by a listener that an earlier test left open or a connection that is neither opened nor closed: ' , e messageText ].
 			e return: false ] ] whileFalse: [ SystemClock sleepMillis: 20 ]
 ]
 

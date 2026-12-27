@@ -15,6 +15,9 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 - **Images have to be built anew:** the runtime layout is 16. The stand-in is as it was in layout 15, and the bytes of
   the port's records are the same.
+- **The node tests hold on a machine that is a hundred times slower.** What is only waited for has 55 s, one bound for
+  all; a grant's time left is compared with the time that has passed; the isolated quorum begins to commit as soon as
+  the credentials are revoked. A test that is cut off while its machines set up their leases leaves no listener open.
 
 ### With the merge into main (2026-12-27)
 

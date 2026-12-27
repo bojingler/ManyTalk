@@ -75,7 +75,7 @@ TesseraNodeLoopTest >> tearDown [
 	"Stop every loop that still runs, and wait until each has (its life cell says 2)."
 	addresses isNil ifTrue: [ ^ self ].
 	addresses do: [ :each | (each life at: 1) = 2 ifFalse: [ (SharedQueue on: each inbox) nextPut: { #stop. #(). nil } asReadOnlyCopy ] ].
-	self waitUntil: [ addresses allSatisfy: [ :each | (each life at: 1) = 2 ] ] millis: self patience
+	self waitUntil: [ addresses allSatisfy: [ :each | (each life at: 1) = 2 ] ] millis: TesseraTestDeployment stoppingMillis
 ]
 
 { #category : #tests }
@@ -153,8 +153,8 @@ TesseraNodeLoopTest >> testEveryNodeBuildsTheSameConfiguration [
 
 { #category : #helpers }
 TesseraNodeLoopTest >> patience [
-	"How long a wait on the loops may take: 20 s; they elect and commit within a few seconds (elections after 2 to 4 s, TesseraNodeLoop defaultTiming) in the image and under the parallel executor, where sleeps take real time (sleepsInRealTime)."
-	^ 20000
+	"How long a wait on the loops may take (TesseraTestDeployment patienceMillis); they elect and commit within a few seconds (elections after 2 to 4 s, TesseraNodeLoop defaultTiming) in the image and under the parallel executor, where sleeps take real time (sleepsInRealTime)."
+	^ TesseraTestDeployment patienceMillis
 ]
 
 { #category : #running }
@@ -199,7 +199,7 @@ TesseraNodeLoopTest >> testTheLeadersVoterTicksWhileItsHomeWaits [
 { #category : #running }
 TesseraNodeLoopTest class >> loopsAt: someAddresses homes: someHomes group: aGroup [
 	"One loop per address, each over a file store on a memory disk and the connections of a machine of its own (TesseraTestDeployment), listening on a port the system chooses and told its peers' ports; not yet started."
-	| loops ports |
+	| loops |
 	loops := ((1 to: someAddresses size) collect: [ :i |
 		TesseraNodeLoop
 			address: (someAddresses at: i)
@@ -209,8 +209,7 @@ TesseraNodeLoopTest class >> loopsAt: someAddresses homes: someHomes group: aGro
 			home: (someHomes at: i)
 			timing: TesseraNodeLoop defaultTiming ]) asArray.
 	loops do: [ :each | TesseraTestDeployment equip: each deployment: 'tessera-node' ].
-	ports := (loops collect: [ :each | each listenOn: 0 ]) asArray.
-	loops do: [ :each | each peerPorts: ports ].
+	TesseraTestDeployment listen: loops.
 	^ loops
 ]
 

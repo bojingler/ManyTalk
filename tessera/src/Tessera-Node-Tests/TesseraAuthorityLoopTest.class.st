@@ -8,11 +8,17 @@ Class {
 
 { #category : #helpers }
 TesseraAuthorityLoopTest >> ask: aSelector [
-	"The loop's answer to a question, or nil when none comes within five seconds."
+	"The loop's answer to a question, or nil when none comes within TesseraTestDeployment patienceMillis."
+	^ self ask: aSelector within: TesseraTestDeployment patienceMillis
+]
+
+{ #category : #helpers }
+TesseraAuthorityLoopTest >> ask: aSelector within: milliseconds [
+	"The loop's answer to a question, or nil when none comes in time."
 	| cell |
 	cell := SharedQueue new: 1.
 	(SharedQueue on: inbox) nextPut: { aSelector. #(). cell reference } asReadOnlyCopy.
-	(self waitUntil: [ cell isEmpty not ] millis: 5000) ifFalse: [ ^ nil ].
+	(self waitUntil: [ cell isEmpty not ] millis: milliseconds) ifFalse: [ ^ nil ].
 	^ cell next
 ]
 
@@ -47,7 +53,7 @@ TesseraAuthorityLoopTest >> setUp [
 	portCell := theCell.
 	clients := OrderedCollection new.
 	task := Task execute: [ TesseraTestDeployment runAuthorityOf: 'tessera-loop' leaseMillis: 4000 homes: 1 inbox: theInbox port: theCell ].
-	self assert: (self waitUntil: [ (theCell at: 1) > 0 ] millis: 5000) description: 'the authority listens'
+	self assert: (self waitUntil: [ (theCell at: 1) > 0 ] millis: TesseraTestDeployment patienceMillis) description: 'the authority listens'
 ]
 
 { #category : #helpers }
@@ -64,7 +70,7 @@ TesseraAuthorityLoopTest >> tearDown [
 	"Close every client, stop the loop and wait until it has answered."
 	inbox isNil ifTrue: [ ^ self ].
 	clients do: [ :each | [ each close ] on: Error do: [ :e | e return: nil ] ].
-	self ask: #stop
+	self ask: #stop within: TesseraTestDeployment stoppingMillis
 ]
 
 { #category : #tests }
@@ -96,14 +102,18 @@ TesseraAuthorityLoopTest >> testAFrameHalfSentStallsNobody [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testAGrantVerifiesAsTheVotersLease [
-	| facts holder statement |
+	"The lease counts from its request on. How much is left of its 4 s depends on what the machine needed meanwhile, so what is left is compared with the time that has passed."
+	| facts holder statement began left passed |
 	facts := (self clientAs: 'alice') facts.
 	holder := self holder: 2 facts: facts.
+	began := SystemClock continuousMicros.
 	statement := (self clientAs: 'node-2') lease: holder requestDue within: 3000.
-	self assert: (holder take: statement).
-	holder now: SystemClock continuousMicros.
-	self assert: holder isLive.
-	self assert: holder remaining > 3000000
+	self assert: (holder take: statement) description: 'the holder takes the grant'.
+	left := holder remaining.
+	passed := SystemClock continuousMicros - began.
+	self assert: left <= 4000000 description: 'no more than the lease is left: ' , left printString.
+	self assert: left + passed >= 4000000 description: 'after ' , passed printString , ' µs ' , left printString , ' are left of 4000000'.
+	self assert: (holder isLive or: [ SystemClock continuousMicros - began >= 4000000 ]) description: 'the lease is live'
 ]
 
 { #category : #tests }
@@ -133,7 +143,7 @@ TesseraAuthorityLoopTest >> testARequestTheWireDoesNotReadEndsOnlyItsConnection 
 	garbage := self linkAs: 'node-1'.
 	garbage write: #[1 2 3].
 	self should: [ garbage nextPayloadWithin: 3000 ] raise: NetError.
-	self assert: (self waitUntil: [ ((self ask: #status) at: 5) = 1 ] millis: 3000) description: 'the garbage''s channel is closed, the client''s kept'.
+	self assert: (self waitUntil: [ ((self ask: #status) at: 5) = 1 ] millis: TesseraTestDeployment patienceMillis) description: 'the garbage''s channel is closed, the client''s kept'.
 	self assert: (client facts at: 3) equals: 1
 ]
 

@@ -81,13 +81,35 @@ TesseraTestDeployment class >> rolesOf: aMachine [
 ]
 
 { #category : #loops }
+TesseraTestDeployment class >> listen: someLoops [
+	"Have each of someLoops listen on a port the system chooses, and tell each the ports of all. Where this process is ended meanwhile, as that of a test that is cut off at its limit, nobody goes on listening."
+	[ | ports |
+	ports := (someLoops collect: [ :each | each listenOn: 0 ]) asArray.
+	someLoops do: [ :each | each peerPorts: ports ] ]
+		ifCurtailed: [ self stop: someLoops ]
+]
+
+{ #category : #loops }
+TesseraTestDeployment class >> run: someLoops after: aBlock [
+	"Run someLoops until each is stopped (TesseraNodeLoop class >> run:), after aBlock, what is left to do for them once they listen, or before. A process that is ended in aBlock, as that of a test that is cut off at its limit, stops them too: a listener that stays open holds the tests that come after it in the same process to its rule on pending connections."
+	^ [ aBlock value.
+	TesseraNodeLoop run: someLoops ]
+		ensure: [ self stop: someLoops ]
+]
+
+{ #category : #loops }
+TesseraTestDeployment class >> stop: someLoops [
+	"Stop those of someLoops that are not stopped yet."
+	someLoops do: [ :each | each isStopped ifFalse: [ each stop ] ]
+]
+
+{ #category : #loops }
 TesseraTestDeployment class >> runAuthorityOf: aDeploymentName leaseMillis: aMillis homes: aHomeCount inbox: anInbox port: aCell [
 	"Run the authority's loop in this process, listening on a port the system chooses, which goes on aCell, until it is stopped."
 	| authority loop |
 	authority := self authorityOf: aDeploymentName leaseMillis: aMillis homes: aHomeCount.
 	loop := TesseraAuthorityLoop authority: authority home: 1 inbox: anInbox connections: (TesseraConnections trust: authority trust).
-	aCell at: 1 put: (loop listenOn: 0).
-	^ TesseraNodeLoop run: { loop }
+	^ self run: { loop } after: [ aCell at: 1 put: (loop listenOn: 0) ]
 ]
 
 { #category : #machines }
@@ -115,10 +137,22 @@ TesseraTestDeployment class >> trustOf: aMachine deployment: aDeploymentName [
 ]
 
 { #category : #waiting }
+TesseraTestDeployment class >> patienceMillis [
+	"How long a test waits for what comes within a second or two on a machine that has time for it, 55 s: long enough for one that is loaded, or slowed by a collection at every few hundred allocations, and less than the minute that the checks give a test (--timeout 60), so that the test itself says what did not come."
+	^ 55000
+]
+
+{ #category : #waiting }
+TesseraTestDeployment class >> stoppingMillis [
+	"How long a tearDown waits for what it stopped, 20 s. It is less than patienceMillis: the runner gives a test that it has cut off as long again as its limit, for its tearDown, and goes on in a new process where that was not enough."
+	^ 20000
+]
+
+{ #category : #waiting }
 TesseraTestDeployment class >> until: aBlock step: anotherBlock [
-	"Value anotherBlock, a round of everybody that a test steps by hand, until aBlock holds, for 55 s; whether it came to hold. A bound in time and not in rounds: where a channel of the test holds what nobody reads, every wait ends at once (TesseraConnections class >> wait:millis:), and rounds pass faster than a refused machine's rest of 5 s; and on a busy machine a round may find nothing done since the last. It ends before the minute that the checks give a test (--timeout 60), so that what stands still is told by the test."
+	"Value anotherBlock, a round of everybody that a test steps by hand, until aBlock holds, for patienceMillis; whether it came to hold. A bound in time and not in rounds: where a channel of the test holds what nobody reads, every wait ends at once (TesseraConnections class >> wait:millis:), and rounds pass faster than a refused machine's rest of 5 s; and on a busy machine a round may find nothing done since the last."
 	| deadline |
-	deadline := SystemClock monotonicMillis + 55000.
+	deadline := SystemClock monotonicMillis + self patienceMillis.
 	[ SystemClock monotonicMillis < deadline ] whileTrue: [
 		aBlock value ifTrue: [ ^ true ].
 		anotherBlock value ].
@@ -140,8 +174,7 @@ TesseraTestDeployment class >> runAuthorityOf: aDeploymentName leaseMillis: aMil
 	authority issuer period: aPeriod * 1000 bound: TesseraProfile revocationsBound.
 	loop := TesseraAuthorityLoop authority: authority home: 1 inbox: anInbox connections: (TesseraConnections trust: authority trust).
 	loop enrollingWith: TesseraTrustSuite masterSecretName announcing: [ :line | Transcript show: line; cr ].
-	aCell at: 1 put: (loop listenOn: 0).
-	^ TesseraNodeLoop run: { loop }
+	^ self run: { loop } after: [ aCell at: 1 put: (loop listenOn: 0) ]
 ]
 
 { #category : #machines }

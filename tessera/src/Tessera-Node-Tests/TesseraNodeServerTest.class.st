@@ -21,8 +21,7 @@ TesseraNodeServerTest class >> runNode: anAddress home: aHome group: aGroup serv
 				loop stop.
 				true ]
 			ifFalse: [ false ] ].
-	aCell at: 1 put: (its listenOn: 0).
-	^ TesseraNodeLoop run: { loop. its }
+	^ TesseraTestDeployment run: { loop. its } after: [ aCell at: 1 put: (its listenOn: 0) ]
 ]
 
 { #category : #helpers }
@@ -110,8 +109,8 @@ TesseraNodeServerTest >> testACallerCommitsOnceAndReads [
 	runner := self class.
 	Task execute: [ runner runNode: address home: home group: group served: served until: stop port: cell ].
 	[ | client told statement first again read log |
-	  self assert: (TesseraNodeLoopTest new waitUntil: [ (cell at: 1) > 0 ] millis: 5000) description: 'the server listens'.
-	  self assert: (TesseraNodeLoopTest new waitUntil: [ (home request: #openIfLeading) observation value notNil ] millis: 20000) description: 'the home opened'.
+	  self assert: (TesseraNodeLoopTest new waitUntil: [ (cell at: 1) > 0 ] millis: TesseraTestDeployment patienceMillis) description: 'the server listens'.
+	  self assert: (TesseraNodeLoopTest new waitUntil: [ (home request: #openIfLeading) observation value notNil ] millis: TesseraTestDeployment patienceMillis) description: 'the home opened'.
 	  client := TesseraNodeClient
 		to: 'node-1' utf8Encoded
 		port: (cell at: 1)
@@ -135,7 +134,7 @@ TesseraNodeServerTest >> testACallerCommitsOnceAndReads [
 	  self assert: (log anySatisfy: [ :each | each type = #strictObservation ]).
 	  client close ]
 		ensure: [ stop at: 1 put: 1 ].
-	self assert: (TesseraNodeLoopTest new waitUntil: [ (address life at: 1) = 2 ] millis: 5000) description: 'the node stopped'
+	self assert: (TesseraNodeLoopTest new waitUntil: [ (address life at: 1) = 2 ] millis: TesseraTestDeployment patienceMillis) description: 'the node stopped'
 ]
 
 { #category : #tests }

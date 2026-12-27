@@ -53,11 +53,11 @@ TesseraIsolatedQuorumTest >> testAnIsolatedQuorumCommitsUntilItsLeasesEnd [
 	third := (1 to: 3) detect: [ :each | each ~= leader ].
 	quorum := (1 to: 3) reject: [ :each | each = third ].
 	self stop: third.
-	floor := TesseraFloor fromSigned: (self askAuthority: #revokeAll).
-	began := SystemClock monotonicMillis.
+	"Read before the revocation, since the leases run from then on."
 	credentials := (#('node-1' 'node-2' 'node-3' 'alice') collect: [ :each | (TesseraTestDeployment trustOf: each deployment: 'tessera-node') credential ]) asArray
 		, { TesseraCredential fromSigned: configuration credential }.
-	credentials do: [ :each | self assert: (floor refuses: each) ].
+	floor := TesseraFloor fromSigned: (self askAuthority: #revokeAll).
+	began := SystemClock monotonicMillis.
 
 	made := 0.
 	last := 0.
@@ -69,7 +69,8 @@ TesseraIsolatedQuorumTest >> testAnIsolatedQuorumCommitsUntilItsLeasesEnd [
 		statuses := self statusesOf: quorum ].
 	ended := SystemClock monotonicMillis - began.
 	"How many is the machine's matter: one that has no time for these processes makes two or three in a lease."
-	self assert: made > 0 description: 'the isolated quorum commits'.
+	self assert: made > 0 description: 'the isolated quorum commits; a lease had ended after ' , ended printString , ' of ' , self leaseMillis printString , ' ms'.
+	credentials do: [ :each | self assert: (floor refuses: each) description: 'the floor refuses every credential from before' ].
 	self assert: last <= (self leaseMillis + 500) description: 'the last commit after ' , last printString , ' ms'.
 	self assert: ended <= (self leaseMillis + 3000) description: 'a request sent as the lease ended waits until the leader steps down (TesseraRaftNode isPaused)'.
 

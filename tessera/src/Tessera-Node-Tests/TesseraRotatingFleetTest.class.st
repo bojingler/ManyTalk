@@ -50,7 +50,7 @@ TesseraRotatingFleetTest class >> keeperOf: aName at: aPort telling: aBlock [
 { #category : #running }
 TesseraRotatingFleetTest class >> runLoopsAt: someAddresses homes: someHomes group: aGroup ranges: someRanges facts: someFacts authorityPort: aPort [
 	"As my superclass's, each loop over the connections of its machine's keeper."
-	| loops ports |
+	| loops |
 	loops := ((1 to: someAddresses size) collect: [ :i | | made keeper |
 		made := TesseraNodeLoop
 			address: (someAddresses at: i)
@@ -65,14 +65,12 @@ TesseraRotatingFleetTest class >> runLoopsAt: someAddresses homes: someHomes gro
 		made keeper: keeper.
 		made firstRanges: someRanges.
 		made ]) asArray.
-	ports := (loops collect: [ :each | each listenOn: 0 ]) asArray.
-	loops do: [ :each |
-		each peerPorts: ports.
+	TesseraTestDeployment listen: loops.
+	^ TesseraTestDeployment run: loops after: [ loops do: [ :each |
 		each
 			lease: (TesseraNodeMain holderFor: each id facts: someFacts suite: TesseraTestDeployment suite)
 			authority: TesseraTestDeployment authorityMachine
-			port: aPort ].
-	^ TesseraNodeLoop run: loops
+			port: aPort ] ]
 ]
 
 { #category : #running }
@@ -87,7 +85,7 @@ TesseraRotatingFleetTest >> askAuthority: aSelector with: someArguments [
 	| cell |
 	cell := SharedQueue new: 1.
 	(SharedQueue on: authorityInbox) nextPut: { aSelector. someArguments asReadOnlyCopy. cell reference } asReadOnlyCopy.
-	self assert: (self waitUntil: [ cell isEmpty not ] millis: 5000) description: 'the authority answers'.
+	self assert: (self waitUntil: [ cell isEmpty not ] millis: self patience) description: 'the authority answers'.
 	^ cell next
 ]
 

@@ -24,7 +24,7 @@ TesseraLeasedSeveralHomesNodeLoopTest >> setUp [
 	authorityInbox := theInbox.
 	portCell := theCell.
 	authorityTask := self startAuthority: theInbox cell: theCell.
-	self assert: (self waitUntil: [ (theCell at: 1) > 0 ] millis: 5000) description: 'the authority listens'.
+	self assert: (self waitUntil: [ (theCell at: 1) > 0 ] millis: self patience) description: 'the authority listens'.
 	thePort := theCell at: 1.
 	client := TesseraTestDeployment clientAs: 'alice' deployment: 'tessera-node' port: thePort.
 	facts := client facts.
@@ -71,12 +71,11 @@ TesseraLeasedSeveralHomesNodeLoopTest class >> runLoopsAt: someAddresses homes: 
 	"Run one loop per address in this process (loopsAt:homes:group:ranges:), each holding its voter's lease from the authority on aPort, until each is stopped."
 	| loops |
 	loops := self loopsAt: someAddresses homes: someHomes group: aGroup ranges: someRanges.
-	loops do: [ :each |
+	^ TesseraTestDeployment run: loops after: [ loops do: [ :each |
 		each
 			lease: (TesseraNodeMain holderFor: each id facts: someFacts suite: TesseraTestDeployment suite)
 			authority: TesseraTestDeployment authorityMachine
-			port: aPort ].
-	^ TesseraNodeLoop run: loops
+			port: aPort ] ]
 ]
 
 { #category : #running }

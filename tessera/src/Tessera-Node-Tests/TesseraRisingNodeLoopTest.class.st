@@ -23,7 +23,7 @@ TesseraRisingNodeLoopTest class >> periodMillis [
 { #category : #running }
 TesseraRisingNodeLoopTest class >> loopsAt: someAddresses homes: someHomes group: aGroup authorityPort: aPort [
 	"TesseraNodeLoopTest's loops, each over the connections of a keeper that enrolled its machine and stays on its channel to the issuer's."
-	| loops ports |
+	| loops |
 	loops := ((1 to: someAddresses size) collect: [ :i | | made keeper |
 		made := TesseraNodeLoop
 			address: (someAddresses at: i)
@@ -41,8 +41,7 @@ TesseraRisingNodeLoopTest class >> loopsAt: someAddresses homes: someHomes group
 		made connections: keeper connections machines: TesseraTestDeployment voters group: 1.
 		made keeper: keeper.
 		made ]) asArray.
-	ports := (loops collect: [ :each | each listenOn: 0 ]) asArray.
-	loops do: [ :each | each peerPorts: ports ].
+	TesseraTestDeployment listen: loops.
 	^ loops
 ]
 
@@ -50,12 +49,11 @@ TesseraRisingNodeLoopTest class >> loopsAt: someAddresses homes: someHomes group
 TesseraRisingNodeLoopTest class >> runLoopsAt: someAddresses homes: someHomes group: aGroup facts: someFacts authorityPort: aPort [
 	| loops |
 	loops := self loopsAt: someAddresses homes: someHomes group: aGroup authorityPort: aPort.
-	loops do: [ :each |
+	^ TesseraTestDeployment run: loops after: [ loops do: [ :each |
 		each
 			lease: (TesseraNodeMain holderFor: each id facts: someFacts suite: TesseraTestDeployment suite)
 			authority: TesseraTestDeployment authorityMachine
-			port: aPort ].
-	^ TesseraNodeLoop run: loops
+			port: aPort ] ]
 ]
 
 { #category : #running }
