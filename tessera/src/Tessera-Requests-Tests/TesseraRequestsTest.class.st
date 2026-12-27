@@ -240,14 +240,13 @@ TesseraRequestsTest >> testABlockThatCannotShipIsRefusedBeforeItIsSent [
 { #category : #tests }
 TesseraRequestsTest >> testABlockWhoseCodeTheHomeCannotFindIsMalformed [
 	"Decision T22: an attempt whose block the home cannot find from its locators, or whose locator names a clean block of another identity, is malformed and creates no request record (§1.4); the same request with its locator then commits under the key."
-	| shop parts home identity missing wrong |
+	| shop parts identity missing wrong |
 	shop := root.
 	parts := Tessera blockRequestOn: shop provided: #() do: [ shop stock: 'widget' count: 3 ].
-	home := TesseraRouter homeOf: shop.
-	missing := (home request: #submit: with: (Tessera attemptOn: shop requestId: (session requestId: 'b1') request: { parts first. parts at: 2. #() } attempt: 1)) observation value.
+	missing := TesseraRouter submit: (Tessera attemptOn: shop requestId: (session requestId: 'b1') request: { parts first. parts at: 2. #() } attempt: 1) toHomeOf: shop.
 	self assert: missing kind equals: #malformed.
 	identity := (parts at: 3) first first.
-	wrong := (home request: #submit: with: (Tessera attemptOn: shop requestId: (session requestId: 'b1') request: { parts first. parts at: 2. { { identity. #TesseraRequestsTest. false. #twoBlocksCapturing:. 1 } } } attempt: 1)) observation value.
+	wrong := TesseraRouter submit: (Tessera attemptOn: shop requestId: (session requestId: 'b1') request: { parts first. parts at: 2. { { identity. #TesseraRequestsTest. false. #twoBlocksCapturing:. 1 } } } attempt: 1) toHomeOf: shop.
 	self assert: wrong kind equals: #malformed.
 	self assert: (Tessera deliver: parts on: shop requestId: (session requestId: 'b1') attempt: 1) equals: 3.
 	self assert: (root countOf: 'widget') equals: 3
@@ -344,12 +343,15 @@ TesseraRequestsTest >> testDroppingATimelinesRoutesLeavesTheOthers [
 	self assert: (TesseraRouter homesOfTimeline: timeline) size equals: 2.
 	self assert: (TesseraRouter routedTimelines includes: timeline).
 	otherTimeline := TesseraRouter reserveTimeline.
-	TesseraRouter register: (TesseraRouter homeOf: root) timeline: otherTimeline home: 7.
+	TesseraRouter register: authority timeline: otherTimeline home: 7.
 	self assert: (TesseraRouter unregisterTimeline: timeline) equals: 2.
 	self assert: (TesseraRouter homesOfTimeline: timeline) isEmpty.
 	self deny: (TesseraRouter routedTimelines includes: timeline).
 	self assert: (TesseraRouter homesOfTimeline: otherTimeline) equals: #(7) asArray.
 	self should: [ root countOf: 'widget' ] raise: TesseraUnavailable.
+	self should: [ self on: root request: 'r' send: #bump with: #() ] raise: TesseraUnavailable.
+	self should: [ Tessera closeSession: session at: root ] raise: TesseraUnavailable.
+	self should: [ root deepCopy ] raise: DeepCopyRefused.
 	self assert: (TesseraRouter unregisterTimeline: otherTimeline) equals: 1
 ]
 

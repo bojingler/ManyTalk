@@ -28,23 +28,45 @@ TesseraRouter class >> collectReferencesOf: anObject into: aCollection [
 { #category : #routing }
 TesseraRouter class >> forward: aSelector arguments: anArray to: aStandIn [
 	"A stand-in's forwarded message (ADR-T01 D.5): inside a transaction — a turn's evaluation, or a strict query's — the turn that runs it decides the send from what was staged for its attempt (TesseraStagedRead; TESSERA §1.1.4, §1.2 rule 7, TM5's slice 5b4): the staged copy of a declared object receives it here, outside the home's handler, a flag test is answered, or the turn is rejected; outside, a strict query of the stand-in's home."
-	| home response |
+	| response |
 	Transaction isActive ifTrue: [ ^ TesseraStagedRead send: aSelector arguments: anArray to: aStandIn timeline: aStandIn timeline oid: aStandIn oid ].
-	home := self homeOf: aStandIn.
-	home ifNil: [ ^ TesseraUnavailable new signal: 'no route to the home of ' , aStandIn printString ].
-	response := (home request: #query:references: with: (self queryOf: aSelector arguments: anArray to: aStandIn) with: (self referencesOf: anArray)) observation value.
+	response := self query: (self queryOf: aSelector arguments: anArray to: aStandIn) references: (self referencesOf: anArray) timeline: aStandIn timeline home: (TesseraOids homeOf: aStandIn oid).
+	response ifNil: [ ^ TesseraUnavailable new signal: 'no route to the home of ' , aStandIn printString ].
 	^ self answerOf: response
 ]
 
-{ #category : #registry }
-TesseraRouter class >> homeAtTimeline: aTimeline home: aHome [
+{ #category : #private }
+TesseraRouter class >> privateHomeAtTimeline: aTimeline home: aHome [
+	"The reference of the actor serving the home aHome of aTimeline, or nil: for my own operations alone, which are those of the request contract. A home has no mailbox that an application can send to (§1.1.5)."
 	^ (SharedDictionary on: Homes) at: (self routeOfTimeline: aTimeline home: aHome) ifAbsent: [ nil ]
 ]
 
-{ #category : #registry }
-TesseraRouter class >> homeOf: aStandIn [
-	"The reference of the actor serving the home of aStandIn's object, or nil."
-	^ self homeAtTimeline: aStandIn timeline home: (TesseraOids homeOf: aStandIn oid)
+{ #category : #operations }
+TesseraRouter class >> submit: anAttempt toHomeOf: aStandIn [
+	"The home's response to one delivery of a request on aStandIn's object (Tessera attemptOn:…), or nil where no route leads to its home."
+	^ (self privateHomeAtTimeline: aStandIn timeline home: (TesseraOids homeOf: aStandIn oid))
+		ifNotNil: [ :home | (home request: #submit: with: anAttempt) observation value ]
+]
+
+{ #category : #operations }
+TesseraRouter class >> closeSession: aClose atHomeOf: aStandIn [
+	"The response of the home of aStandIn's object to a TesseraSessionClose, or nil where no route leads there."
+	^ (self privateHomeAtTimeline: aStandIn timeline home: (TesseraOids homeOf: aStandIn oid))
+		ifNotNil: [ :home | (home request: #closeSession: with: aClose) observation value ]
+]
+
+{ #category : #operations }
+TesseraRouter class >> query: someBytes references: somePairs timeline: aTimeline home: aHome [
+	"The response to a strict query, by its canonical bytes (queryOf:arguments:to:), somePairs naming the classes of the stand-ins among its arguments; nil where no route leads to the home."
+	^ (self privateHomeAtTimeline: aTimeline home: aHome)
+		ifNotNil: [ :home | (home request: #query:references: with: someBytes with: somePairs) observation value ]
+]
+
+{ #category : #operations }
+TesseraRouter class >> fetch: aFetch timeline: aTimeline home: aHome [
+	"The bundle with which the home answers aFetch, { oid. the bytes it may have. 0 } (TesseraHome answerFetch:), or nil where no route leads to the home."
+	^ (self privateHomeAtTimeline: aTimeline home: aHome)
+		ifNotNil: [ :home | (home request: #answerFetch: with: aFetch) observation value ]
 ]
 
 { #category : #'class initialization' }

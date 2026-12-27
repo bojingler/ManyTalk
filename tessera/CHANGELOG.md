@@ -58,6 +58,9 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   application's class that holds a mutable remote object or a collection. It looks at what the value holds now, and
   `publishDeeplyImmutable` goes there ([docs/modelling.md](docs/modelling.md)). No home keeps such a value yet, so
   nothing wrong was published.
+- **The router hands out no home.** `TesseraRouter homeOf:` answered the reference of the actor that serves a home, and
+  any code could send to it past the request contract. The router offers the contract's operations in its place:
+  `submit:toHomeOf:`, `closeSession:atHomeOf:`, `query:references:timeline:home:` and `fetch:timeline:home:`.
 
 ### With the merge into main (2026-12-27)
 

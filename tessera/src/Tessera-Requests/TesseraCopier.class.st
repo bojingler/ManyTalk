@@ -77,11 +77,11 @@ TesseraCopier >> admitClassOid: aClassOid [
 ]
 
 { #category : #snapshots }
-TesseraCopier >> answerOf: aQuery at: aHomeOrNil about: aReference [
-	"The value a strict query of aHomeOrNil answers; a refusal for anything else: #tooLarge for a snapshot past the result bound, #rejected for another recorded failure, #unreachable, transient, for no route or a non-authoritative answer."
+TesseraCopier >> answerOf: aQuery about: aReference [
+	"The value that a strict query answers at the home of the object that aReference names; a refusal for anything else: #tooLarge for a snapshot past the result bound, #rejected for another recorded failure, #unreachable, transient, for no route or a non-authoritative answer."
 	| response |
-	aHomeOrNil ifNil: [ ^ self refuse: #unreachable subject: aReference transient: true text: 'no route to the home of ' , aReference printString ].
-	response := (aHomeOrNil request: #query:references: with: (TesseraTce encode: aQuery) with: #()) observation value.
+	response := TesseraRouter query: (TesseraTce encode: aQuery) references: #() timeline: aReference timeline home: (TesseraOids homeOf: aReference oid).
+	response ifNil: [ ^ self refuse: #unreachable subject: aReference transient: true text: 'no route to the home of ' , aReference printString ].
 	response kind == #read ifTrue: [ ^ response value ].
 	response kind == #queryFailed ifTrue: [ | detail |
 		detail := self failureDetailOf: response.
@@ -132,12 +132,11 @@ TesseraCopier >> failureDetailOf: aResponse [
 { #category : #fetching }
 TesseraCopier >> fetch: anOid timeline: aTimeline [
 	"A supplier's answer for anOid with the bytes this copy has left (answerFetch:, any replica of its home)."
-	| reference home |
+	| reference |
 	reference := self referenceOf: anOid timeline: aTimeline.
 	budget > 0 ifFalse: [ ^ self refuse: #tooLarge subject: TesseraProfile stagedBytes transient: false text: 'the copy passes the staged-byte bound fetching ' , reference printString ].
-	home := TesseraRouter homeAtTimeline: aTimeline home: (TesseraOids homeOf: anOid).
-	home ifNil: [ ^ self refuse: #unreachable subject: reference transient: true text: 'no route to the home of ' , reference printString ].
-	^ (home request: #answerFetch: with: { anOid. budget. 0 } asReadOnlyCopy) observation value
+	^ (TesseraRouter fetch: { anOid. budget. 0 } asReadOnlyCopy timeline: aTimeline home: (TesseraOids homeOf: anOid))
+		ifNil: [ self refuse: #unreachable subject: reference transient: true text: 'no route to the home of ' , reference printString ]
 ]
 
 { #category : #fetching }
@@ -179,7 +178,6 @@ TesseraCopier >> keepStandInsOf: someOids home: aHome timeline: aTimeline [
 	reference := self referenceOf: someOids first timeline: aTimeline.
 	names := self
 		answerOf: (TesseraRecords queryReceiver: reference operation: (TesseraRecords sendOperation: TesseraRecords classesSelector) arguments: { someOids } declared: #())
-		at: (TesseraRouter homeAtTimeline: aTimeline home: aHome)
 		about: reference.
 	kept := standIns at: aTimeline ifAbsent: [ standIns at: aTimeline put: Dictionary new ].
 	1 to: someOids size do: [ :i | | class |
@@ -260,7 +258,6 @@ TesseraCopier >> snapshotOf: aStandIn [
 	| bytes |
 	bytes := self
 		answerOf: (TesseraRecords queryReceiver: aStandIn operation: (TesseraRecords sendOperation: TesseraRecords snapshotSelector) arguments: #() declared: #())
-		at: (TesseraRouter homeOf: aStandIn)
 		about: (self referenceOf: aStandIn oid timeline: aStandIn timeline).
 	^ [ TesseraRecords checkSnapshot: (TesseraTce decode: bytes) ]
 		on: TesseraEncodingError

@@ -72,10 +72,9 @@ Tessera class >> attemptOn: aStandIn requestId: aRequestId request: someParts at
 { #category : #requests }
 Tessera class >> deliver: someParts on: aStandIn requestId: aRequestId attempt: anInteger [
 	"Deliver the request to the home of aStandIn's object, and again under the same key, a new attempt with the same binding, while the home does not admit it, up to attemptBound deliveries; answer what answerOf: makes of the home's response."
-	| home response |
-	home := TesseraRouter homeOf: aStandIn.
-	home ifNil: [ ^ TesseraUnavailable new signal: 'no route to the home of ' , aStandIn printString ].
-	response := (home request: #submit: with: (self attemptOn: aStandIn requestId: aRequestId request: someParts attempt: anInteger)) observation value.
+	| response |
+	response := TesseraRouter submit: (self attemptOn: aStandIn requestId: aRequestId request: someParts attempt: anInteger) toHomeOf: aStandIn.
+	response ifNil: [ ^ TesseraUnavailable new signal: 'no route to the home of ' , aStandIn printString ].
 	response kind == #notAdmitted ifFalse: [ ^ self answerOf: response ].
 	anInteger < self attemptBound ifTrue: [ ^ self deliver: someParts on: aStandIn requestId: aRequestId attempt: anInteger + 1 ].
 	^ TesseraUnavailable new signal: 'not admitted: ' , response text
@@ -102,10 +101,8 @@ Tessera class >> attemptOn: aStandIn requestId: aRequestId provided: somePrecond
 { #category : #sessions }
 Tessera class >> closeSession: aSession at: aStandIn [
 	"A caller's request to close aSession, a TesseraSession of its own, at the home of aStandIn's object (§1.5 'At a caller's request'), with the session's statement of issuance as its evidence where the home has recorded nothing under it. Answers the home's response: #closed with the revision of the closure there; unauthorized, or NotAdmitted(SessionUnverified), when the evidence does not serve. It closes the session at that home and nowhere else: a caller that has finished with a session closes it at the authority, which certifies the closure to every home."
-	| home |
-	home := TesseraRouter homeOf: aStandIn.
-	home ifNil: [ ^ TesseraUnavailable new signal: 'no route to the home of ' , aStandIn printString ].
-	^ (home request: #closeSession: with: aSession closeRequest) observation value
+	^ (TesseraRouter closeSession: aSession closeRequest atHomeOf: aStandIn)
+		ifNil: [ TesseraUnavailable new signal: 'no route to the home of ' , aStandIn printString ]
 ]
 
 { #category : #requests }

@@ -408,7 +408,9 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
 9. **As built in TM1** (`Tessera-Requests`; decision T19 of the TESSERA session within D,
    2026-11-25). `TesseraObject` is a subclass of the kernel's `RemoteObject`; its class side's
    `remoteForward:arguments:to:` (an extension of `Tessera-Requests`) sends a stand-in's
-   forwarded messages to `TesseraRouter`. The router's registry is D.6's, keyed by the route
+   forwarded messages to `TesseraRouter`. (*Amended 2026-12-28:* the router answers no home's actor
+   to anybody; it carries out the operations of the request contract itself, since a home has no
+   mailbox that an application can send to, TESSERA §1.1.5.) The router's registry is D.6's, keyed by the route
    timeline × 2^64 + home ID, so that deployments sharing an image keep their routes apart. D.5's
    "inside a turn" is `Transaction isActive`: a turn's evaluation runs inside `Transaction
    atomic:`, and inside any transaction no query can be sent (C.1), so a forward there signals
