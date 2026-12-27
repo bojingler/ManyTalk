@@ -10,7 +10,11 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.9.3** (2026-12-25), the 0.9 series' third patch release (D217), is the current release:
+**ManyTalk 0.10.1** (2026-12-28), the 0.10 series' first patch release (D258), is 0.10.0 with repairs, cut
+from its tag; its section of the CHANGELOG has them. 0.11 is made on `main`, whose roadmap goes on from
+here. What follows is as it stood when 0.10.0 was cut.
+
+**ManyTalk 0.9.3** (2026-12-25), the 0.9 series' third patch release (D217), was the release before 0.10:
 both release gates passed but for the full baseline D207 leaves to 0.10.0 and one test's time budget
 on a loaded machine, which passed when its stage was repeated, and the administrator accepted it
 (D218). It fixes what the comparison of the specification with the code went on to find: a `^` in a

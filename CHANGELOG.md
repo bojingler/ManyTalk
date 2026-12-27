@@ -7,7 +7,26 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
-## [0.10.1]
+## [0.10.1] - 2026-12-28
+
+ManyTalk 0.10.1, the 0.10 series' first patch release (the administrator's decision D258): 0.10.0 with
+repairs, cut from its tag. **Whoever runs 0.10.0 should update.** The review of 0.11's first part found ways
+by which something of an unfinished transaction or of another process got out, or by which one process ended
+or held up the whole program: by the name that a process gives itself in a transaction, by a restart whose
+name or report is another object than it says, by text whose bytes are none, by a method put together by
+hand, and by numbers that a long session uses up. An ordinary program meets the first and the last of them;
+the others need an object that answers for what it isn't, or that was written by reflection. Besides, a
+method's name may begin with any letter, and very large projects start.
+
+**Programs and images of 0.10.0 run as they are**: image format 3, bytecode 2 and runtime layout 14, as there;
+the repairs of the library's own methods come with a rebuilt image (`manytalk build`, or `build --project` for
+an application's). Coming from 0.9, read "What to change in a program of 0.9" under 0.10.0, below.
+
+For macOS on Apple Silicon and Windows 11 on x86_64. Built with rustc 1.100.1 (20ddd0171 2026-11-25) on both
+platforms; the archives `manytalk-0.10.1-macos-arm64.tar.gz` and `manytalk-0.10.1-windows-x86_64.zip`, which
+replace 0.10.0's as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows),
+`kernel.mtimage`, `corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents, each with
+its SHA-256 beside it.
 
 ### Fixed
 
