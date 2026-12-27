@@ -129,8 +129,8 @@ pub use offers::{
 pub use scopes::{
     AGGREGATE_ENTRIES, Aggregate, CancelInfo, CancelSource, DefaultAllocation, DerivedCancel,
     Established, Establishment, FailureEntry, LEAF, MemberSettled, MemberStates, NO_POSITION,
-    OPERATION_ENTRIES, OperationView, PlanLease, PositionState, RecordedOutcome, ScopeInfo,
-    ScopeInit, ScopeKind, ScopeRecord, ScopeState, Topology,
+    NextSettled, OPERATION_ENTRIES, OperationView, PlanLease, PositionState, RecordedOutcome,
+    ScopeInfo, ScopeInit, ScopeKind, ScopeRecord, ScopeState, Topology,
 };
 
 /// The records the termination sweep's second pass reads under one hold of the endpoint slab's
@@ -933,6 +933,9 @@ pub struct ChildRecord {
     pub scope: Option<ScopeIdx>,
     /// The fork's position in its scope (aggregation order, §27.6.6), when `scope` is set.
     pub position: u32,
+    /// Whether the fork's scope keeps its settled forks in the order of settlement
+    /// ([`Ledger::keep_settled`]), which its settlement then observes.
+    pub in_order: bool,
     /// The next record of a scope's fork chain (ADR-018 E.2).
     pub settle_next: Option<ChildIdx>,
     /// The channel on which the child may offer restarts to its supervising process (§19.12.8;
@@ -2184,6 +2187,7 @@ impl Ledger {
             parent: init.parent,
             scope: None,
             position: 0,
+            in_order: false,
             settle_next: None,
             channel: None,
             actor: init.actor,

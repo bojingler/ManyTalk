@@ -25,8 +25,8 @@ of §34.3 that a TaskScope carries.
   ScopeFailure whose cause is that error and which repeats no child failure (§10.7, §10.8).
 - F-34.3-076 ('unauthorized scope operations by a child failing before observation or effect'):
   the scope and its results cross no boundary; a child that reads the scope out of storage the
-  owner lent it gets OwnershipError from fork:, join, cancel, state, isCancelled and
-  recordedOutcome (§10.9).
+  owner lent it gets OwnershipError from fork:, join, cancel, keepSettled, nextSettled, state,
+  isCancelled and recordedOutcome (§10.9).
 - F-34.3-193 ('observing a cancelled future; observing a scope handle before join', from the
   specification's revision of 2026-10-19): a cancelled future answers its cancellation as data
   and signals ProducerCancelled in whoever asks for its value, which fails and is not cancelled
@@ -482,8 +482,8 @@ ConformanceScopeTest >> testAChildReachingTheScopeThroughLentStorageIsRefused [
 	scope state or performing effects; ADR-018 E.8): the owner stores its scope in an Array of a
 	region it created and lends the Array's subregion to its child exclusively. The child reads
 	the scope out of the borrowed slot — reading it is what the borrow authorizes — and every
-	control operation it tries, fork:, join, cancel, state, isCancelled and recordedOutcome, is
-	OwnershipError; its cancel cancels nothing. Runtime propagation and
+	control operation it tries, fork:, join, cancel, keepSettled, nextSettled, state, isCancelled and
+	recordedOutcome, is OwnershipError; its cancel cancels nothing. Runtime propagation and
 	settlement are not application calls: the owner's join answers the scope, settled with the
 	one child it forked."
 	log := self newLog.
@@ -498,6 +498,8 @@ ConformanceScopeTest >> testAChildReachingTheScopeThroughLentStorageIsRefused [
 				ConformanceStructuredCase logEntry: (ConformanceStructuredCase faultOf: [ reached fork: [ #intruder ] ]) in: log.
 				ConformanceStructuredCase logEntry: (ConformanceStructuredCase faultOf: [ reached join ]) in: log.
 				ConformanceStructuredCase logEntry: (ConformanceStructuredCase faultOf: [ reached cancel ]) in: log.
+				ConformanceStructuredCase logEntry: (ConformanceStructuredCase faultOf: [ reached keepSettled ]) in: log.
+				ConformanceStructuredCase logEntry: (ConformanceStructuredCase faultOf: [ reached nextSettled ]) in: log.
 				ConformanceStructuredCase logEntry: (ConformanceStructuredCase faultOf: [ reached state ]) in: log.
 				ConformanceStructuredCase logEntry: (ConformanceStructuredCase faultOf: [ reached isCancelled ]) in: log.
 				ConformanceStructuredCase logEntry: (ConformanceStructuredCase faultOf: [ reached recordedOutcome ]) in: log.
@@ -506,7 +508,7 @@ ConformanceScopeTest >> testAChildReachingTheScopeThroughLentStorageIsRefused [
 		self assert: scope == scope join.
 		self assert: #successful equals: scope recordedOutcome.
 		self assert: #settled equals: scope state ].
-	self assert: 6 equals: (self entriesOf: log) size.
+	self assert: 8 equals: (self entriesOf: log) size.
 	self assert: ((self entriesOf: log) allSatisfy: [ :each | each == #OwnershipError ])
 ]
 

@@ -31,6 +31,9 @@
 //! - `scopeCancel` is the owner's cancellation of the scope itself (§10.5): it establishes the
 //!   scope-cancellation condition and answers at once, the owner going on. It is contained in the
 //!   scope: a join or an exit that finds it recorded returns.
+//! - `scopeNextSettled` answers the forks one by one as they settle (§10.3), in a scope for which
+//!   `scopeKeepSettled` was called before the first. It parks on `WaitReason::Scope` like a
+//!   join, but unmasked, and closes nothing.
 //! - The exit frame (E.6): a normal return, a valid non-local exit, an accepted cancellation and
 //!   a body failure all reach it — the unwinder stops there as at an `ensure:` activation, and
 //!   handler search for an `Error` stops at the boundary — and it runs the exit protocol masked:
@@ -85,7 +88,8 @@
 //!
 //! Little here runs inside a transaction's attempt, so the trusted stores keep `rt_set_slot`,
 //! whose debug check holds them to that (§16.6, §16.7.2): `scopeRun`, `scopeFork`, `scopeJoin`,
-//! `scopeCancel` and the observations of scopes and scoped results are `Forbidden`, and the gate of
+//! `scopeCancel`, `scopeKeepSettled`, `scopeNextSettled` and the observations of scopes and
+//! scoped results are `Forbidden`, and the gate of
 //! `Interpreter::send_in::<InAttempt>` refuses them before their functions run (with §10.6's
 //! reason, ADR-020 H.7), so no scope's exit frame is pushed inside an attempt. Since slice
 //! WS-F4.1 `collectionRun` and `reductionRun` are `Transactional` (ADR-020 H.1): inside an
@@ -117,7 +121,7 @@ use mt_core::{
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_ledger::{
     CancelSource, ChildInit, EndpointInit, EndpointState, FailureEntry, Holder, Issuer, LEAF,
-    LeaseInit, MinimalFailure, NO_POSITION, Plan, PlanLease, PositionState, Reason,
+    LeaseInit, MinimalFailure, NO_POSITION, NextSettled, Plan, PlanLease, PositionState, Reason,
     Recipient as EndpointRecipient, RecordedOutcome, ResultMode, ScopeInit, ScopeKind, ScopeState,
     Settled, Topology, flags,
 };
@@ -711,7 +715,7 @@ pub fn prim_scope_run(
 /// The checks every scope control operation makes first (§10.9, F-34.3-076): a `TaskScope`, the
 /// owner only — `OwnershipError` before anything about the scope is inspected —, then a scope
 /// that has not exited (`ScopeStateError`). Answers the scope, or how the primitive ends.
-fn checked_scope(
+pub fn checked_scope(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -731,7 +735,8 @@ fn checked_scope(
     match scope_index(heap, handle) {
         Some(idx) => Ok(Ok(idx)),
         None => {
-            let message = format!("the scope has exited: it cannot {operation} any more (§10.9)");
+            let message =
+                format!("the scope has exited: nobody can {operation} it any more (§10.9)");
             interp
                 .signal_well_known_from_primitive(
                     heap,
@@ -968,6 +973,7 @@ fn fork_blocks(
             FaultOperation::ScopeFork,
         )
         .is_err()
+        || ledger.secure_forks(scope, n as u32).is_err()
     {
         return exhausted(
             interp,
@@ -1074,12 +1080,11 @@ fn fork_blocks(
         return plans::signal_refusal(interp, heap, process, call, refusal.into());
     }
     let lease_indices = reservation.lease_indices().to_vec();
-    let Some(word) = ledger.scope_word(scope) else {
+    let Some((word, band, pool)) =
+        ledger.with_scope(scope, |r| (Arc::clone(&r.cancel), r.band, r.pool))
+    else {
         return Err(VmError::Layout("a scope without its record"));
     };
-    let (band, pool) = ledger
-        .with_scope(scope, |r| (r.band, r.pool))
-        .unwrap_or((1, mt_core::PoolId::DEFAULT));
     let owner = Pid(process.pid);
     let mut accepted = Vec::with_capacity(n);
     for (i, &pid) in pids.iter().enumerate() {
@@ -1177,7 +1182,7 @@ fn fork_blocks(
     let answering = answer_plans::answering(interp, heap, plan);
     interp.scratch.extend([plan, answering]);
     let plan_slot = interp.scratch.len() - 2;
-    for (i, &(idx, position)) in accepted.iter().enumerate() {
+    for (i, &(idx, _)) in accepted.iter().enumerate() {
         let reason = if ledger
             .check(
                 InjectionPoint::AfterChildAcceptance,
@@ -1210,14 +1215,7 @@ fn fork_blocks(
             Oop::NULL,
             MinimalFailure::new(reason, pids[i].0).with_flag(flags::DETAIL_OMITTED),
         );
-        interp.settle_fork_without_running(
-            heap,
-            idx,
-            scope,
-            position,
-            failed,
-            child_default.lease(),
-        );
+        interp.settle_fork_without_running(heap, idx, failed, child_default.lease());
     }
     let answer = if all {
         interp.scratch[handles + n]
@@ -1240,16 +1238,31 @@ impl Interpreter {
         Reason::VmFault
     }
 
+    /// Settles the fork `idx`, whose leases have returned, with `outcome` (D.3;
+    /// [`mt_ledger::Ledger::settle_fork`]). `false`, and no effect, for a child that is no fork.
+    /// Allocates nothing.
+    pub(crate) fn settle_fork(&self, heap: &mut Heap, idx: ChildIdx, outcome: &Settled) -> bool {
+        let sched = &self.sched;
+        self.ledger
+            .settle_fork(
+                idx,
+                outcome,
+                |handle, outcome, origin| self.publish_outcome(heap, handle, outcome, origin),
+                |pid| {
+                    sched.wake(pid);
+                },
+                |waiters| sched.wake_all(waiters),
+            )
+            .is_some()
+    }
+
     /// Settles an accepted fork that never ran (row 2 of §27.6.10, §27.6.7) with `outcome`, a
-    /// failure: the scope's condition first, as for a fork that ran (§10.5), then its record into
-    /// its `ScopedResult`, then its membership of the scope (D.3); its default allocation lease,
+    /// failure, as one that ran ([`settle_fork`](Self::settle_fork)); its default allocation lease,
     /// never materialised, leaves its group (A9.1).
     fn settle_fork_without_running(
         &mut self,
         heap: &mut Heap,
         idx: ChildIdx,
-        scope: ScopeIdx,
-        position: u32,
         outcome: Settled,
         default: Option<mt_authority::DefaultLease>,
     ) {
@@ -1257,27 +1270,7 @@ impl Interpreter {
         if let Some(lease) = default {
             self.end_default_group(lease.region, lease.lease, false);
         }
-        let ledger = Arc::clone(&self.ledger);
-        let sched = Arc::clone(&self.sched);
-        let this: &Interpreter = self;
-        ledger.cancel_for_member(scope, position, |pid| {
-            sched.wake(pid);
-        });
-        ledger.settle_child(
-            idx,
-            outcome,
-            |handle, outcome, origin| this.publish_outcome(heap, handle, outcome, origin),
-            |waiters| sched.wake_all(waiters),
-        );
-        ledger.settle_member(
-            scope,
-            position,
-            &outcome,
-            |pid| {
-                sched.wake(pid);
-            },
-            |waiters| sched.wake_all(waiters),
-        );
+        self.settle_fork(heap, idx, &outcome);
     }
 
     /// Materialises an accepted fork (E.3, E.9): its process polls the scope's word as its own,
@@ -1424,6 +1417,78 @@ pub fn prim_scope_cancel(
     };
     interp.cancel_structured(scope, CancelSource::Scope);
     ret(call.receiver(process))
+}
+
+/// `TaskScope >> keepSettled` (`scopeKeepSettled`, §10.3): the owner only, before the scope has
+/// accepted a child. From here on it keeps the handles of its settled children, in the order of
+/// settlement, for [`prim_scope_next_settled`]. Answers the scope; `ScopeStateError` and no effect once a
+/// child has been accepted, whether or not one has settled.
+pub fn prim_scope_keep_settled(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let scope = match checked_scope(interp, heap, process, call, "send keepSettled to")? {
+        Ok(scope) => scope,
+        Err(out) => return Ok(out),
+    };
+    if interp.ledger.keep_settled(scope) {
+        return ret(call.receiver(process));
+    }
+    interp.signal_well_known_from_primitive(
+        heap,
+        process,
+        call,
+        w::SCOPE_STATE_ERROR,
+        "the scope has accepted a child: send keepSettled before the first fork (§10.3)",
+    )
+}
+
+/// `TaskScope >> nextSettled` (`scopeNextSettled`, §10.3; ADR-018's amendment "the owner waits for the
+/// next settled child"): the `ScopedResult` of the next fork that has settled, each once and in the
+/// order of settlement; `nil` when every fork so far has been answered. Where forks are unfinished and
+/// none is there to be answered the owner parks, as it does for a result: a managed wait with the mask
+/// as it is, and the send is executed again when a fork has settled. In a scope with an offer channel
+/// it fails into its method body instead, which waits for the offers too (§19.12.12).
+///
+/// Nothing follows the look that takes a fork: a wait that a cancellation or the handler of an offer
+/// ends has taken none.
+pub fn prim_scope_next_settled(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let scope = match checked_scope(
+        interp,
+        heap,
+        process,
+        call,
+        "ask for the next settled child of",
+    )? {
+        Ok(scope) => scope,
+        Err(out) => return Ok(out),
+    };
+    if interp.sched.slot(Pid(process.pid)).is_none() {
+        return Ok(PrimResult::Fail);
+    }
+    match interp.ledger.next_settled(scope) {
+        Some(NextSettled::Answered(handle)) => ret(handle),
+        Some(NextSettled::AllAnswered) => ret(interp.nil),
+        Some(NextSettled::Unfinished { offers: false }) => {
+            Ok(PrimResult::Park(WaitReason::Scope(scope)))
+        }
+        Some(NextSettled::Unfinished { offers: true }) => Ok(PrimResult::Fail),
+        Some(NextSettled::Undeclared) => interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            w::SCOPE_STATE_ERROR,
+            "the scope keeps no settled children: send keepSettled before the first fork (§10.3)",
+        ),
+        None => Err(VmError::Layout("a scope without its record")),
+    }
 }
 
 /// `TaskScope >> state`, `isCancelled` and `recordedOutcome` (`scopeState`, ADR-018 E.2, §10.9):

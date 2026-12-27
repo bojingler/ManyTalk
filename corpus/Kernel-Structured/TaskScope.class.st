@@ -64,9 +64,41 @@ Notification or a Warning passes the boundary as usual. After exit, fork:, join,
 other control operations signal ScopeStateError; state, isSettled, isCancelled and
 recordedOutcome still answer (§10.9).
 
+nextSettled answers my children one after the other as they settle, whichever is first (§10.3):
+
+	answer := TaskScope run: [ :scope | | result |
+		scope keepSettled.
+		scope fork: [ self searchQuickly ].
+		scope fork: [ self searchThoroughly ].
+		result := scope nextSettled value.
+		scope cancel.
+		scope join.
+		result ]
+
+keepSettled comes before the first fork: I keep the handle and the outcome of every settled child, whether
+or not my owner holds the handle, until nextSettled has answered it or I have exited. A join releases
+none. So I grow if my owner stops asking. An owner that forks without end asks once for every fork beyond
+the number that it wants unfinished. Without keepSettled I keep nothing, and nextSettled is a
+ScopeStateError.
+
+The first to settle need not be a successful one. If it failed, value signals NoResult, and the other
+children have been requested to cancel. An owner that wants the first success handles the error inside
+each child and asks again until one has a result:
+
+	answer := TaskScope run: [ :scope | | var child var result |
+		scope keepSettled.
+		scope fork: [ [ self searchQuickly ] on: Error do: [ :e | e return: nil ] ].
+		scope fork: [ [ self searchThoroughly ] on: Error do: [ :e | e return: nil ] ].
+		result := nil.
+		[ (child := scope nextSettled) notNil and: [ (result := child value) isNil ] ] whileTrue.
+		scope cancel.
+		scope join.
+		result ]
+
 A fork may be supervised (forkSupervised:; §19.12.8): when nobody handles an exception in it and
 restarts are on offer, it waits for my owner to choose one instead of failing. My owner is asked while
-it waits in join, or for a result: RestartOffered is signalled there, for one offer after the other.
+it waits in join, for a result or in nextSettled: RestartOffered is signalled there, for one offer after
+the other.
 The exit asks nobody: a body that ends without join leaves the pending offers unanswered, and their
 forks fail; one that fails or is cancelled cancels them.
 
@@ -235,6 +267,44 @@ TaskScope >> join [
 	the receiver, a ScopeFailure, or outcome-mediated cancellation (§10.5, §10.7, §8.8). The offers
 	of supervised children are signalled meanwhile (RestartOffered, §19.12.12)."
 	<primitive: #scopeJoin>
+	^ self primitiveFailed
+]
+
+{ #category : #joining }
+TaskScope >> keepSettled [
+	"Declare, before my first fork, that nextSettled will be asked, and answer me (§10.3). From here on I
+	keep the handle and the outcome of every settled child until nextSettled has answered it or I have
+	exited. ScopeStateError, and no effect, once I have accepted a child: it would be missing from the
+	answers. Before that a second declaration has no effect. For my owner only; refused inside a
+	transaction (§10.6)."
+	<primitive: #scopeKeepSettled>
+	^ self primitiveFailed
+]
+
+{ #category : #joining }
+TaskScope >> nextSettled [
+	"The ScopedResult of the next child that has settled, the one that its fork answered: each child
+	once, in the order in which they settled, whatever the outcome (§10.3). nil when every child so far
+	has been answered; a later fork gives me one again, so nil is final only once I am closed. Where
+	children are unfinished and none is there to be answered my owner waits, as for a result: the wait is
+	a cancellation point, closes nothing, and signals the offers of my supervised children
+	(RestartOffered, §19.12.12). A wait that a cancellation or a handler ends has used up no child. A
+	handler that asks while it holds the offer of my last unfinished child waits for that child, which
+	waits for the answer: a deadlock, as in join.
+
+	ScopeStateError unless keepSettled came before my first fork, also when I have no child, and after my
+	exit. For my owner only; refused inside a transaction, also when a child has settled (§10.6)."
+	<primitive: #scopeNextSettled>
+	| var offer |
+	[ (offer := self privateAwaitOffer: false) isNil ] whileFalse: [ offer privateDeliver ].
+	^ self nextSettled
+]
+
+{ #category : #private }
+TaskScope >> privateAwaitOffer: aBoolean [
+	"Wait for an offer of one of my supervised children or until nextSettled has an answer, and answer the
+	LiveOffer or nil; with aBoolean also an offer that is being handled further down."
+	<primitive: #offerAwait>
 	^ self primitiveFailed
 ]
 

@@ -883,10 +883,10 @@ A delivered failure names the members by 1-based position and presents a minimal
 
 **A fork's settlement.** A task scope's forks are child records that name the scope and their
 position. Each fork's settlement (`Executor::settle_from`, D.3) returns its leases, hands back an
-unspent tag credit, publishes its outcome into its `ScopedResult` and then records it in the scope.
-A failure or a cancellation sets the word before the publication (`Ledger::cancel_for_member`), so
-that an owner that has observed it forks into a cancelled scope; setting it ends the members'
-pending offers and wakes the running members.
+unspent tag credit, publishes its outcome into its `ScopedResult` and then records it in the scope
+(`Ledger::settle_fork`). A failure or a cancellation sets the word before the publication
+(`Ledger::cancel_for_member`), so that an owner that has observed it forks into a cancelled scope;
+setting it ends the members' pending offers and wakes the running members.
 
 **The owner's join.** The owner joins in a `StructuredJoin` native frame, masked from its push to
 its pop, that accepts the owner's own cancellation as C (`Cancellation::accept_in_join`) and parks
@@ -914,6 +914,15 @@ fork's `ScopedResult` answers once that fork has settled, before or after its sc
 first four slots are a future's), and the fork's settlement — authority returned first — wakes it.
 The scope stays open meanwhile, its arbitration unchanged, so an owner consumes results while
 siblings run and forks more children with them; `state` and `isSettled` answer without waiting.
+
+**The next settled fork** (§10.3; ADR-018's amendment for D246). An owner that has sent `keepSettled`
+before its first fork asks with `nextSettled` for the forks one by one, in the order in which they
+settled. The scope's record then has a queue of the handles that are not answered yet
+(`ScopeRecord::settled`), which keeps them alive, too. In such a scope a fork's settlement is one step
+under the scope slab's lock: the word, the publication, the place in the queue and the count. So nobody
+sees one fork settled and another not, and is answered the other first. The owner parks on
+`WaitReason::Scope` with the mask as it is and is woken by the next settlement. The primitive takes a fork
+off the queue as its last act, so a wait that ends otherwise has taken none.
 
 ### Offer channels
 
@@ -953,8 +962,8 @@ not offered itself. It is allocated while the frame waits, so a step keeps no re
 send of `LiveOffer >> privateDeliver`, which signals `RestartOffered`. The activation of that method is
 marked `Marker::Delivery`; while it is live its offer is not delivered again.
 
-- **A future, a task, a scoped result.** The observing primitive never parks in a process that
-  supervises. It fails into its method, which loops over the primitive `offerAwait`: an offer or the
+- **A future, a task, a scoped result, the next settled fork.** The observing primitive never parks in a
+  process that supervises. It fails into its method, which loops over the primitive `offerAwait`: an offer or the
   outcome, whichever is first. `awaitOutcomeOrOffer` answers the same as data.
 - **A claim** (§19.12.12). `TransferReceiver >> claim` does the same over `endpointAwaitOffer`, which
   parks on the endpoint. The handle names the supervising process, who must be the recipient. The

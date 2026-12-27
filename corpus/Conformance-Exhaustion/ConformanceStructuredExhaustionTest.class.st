@@ -453,3 +453,31 @@ ConformanceStructuredExhaustionTest >> testCollectionAggregateExhaustionDelivers
 	self assert: #collect equals: outcome kind.
 	self assert: outcome isTruncated
 ]
+
+{ #category : #tests }
+ConformanceStructuredExhaustionTest >> testAForkThatCannotBeginIsAnsweredAsAFailedChild [
+	<conforms: 'F-34.3-880'>
+	"§10.3, §27.6.7. A fork that memory denies before its acceptance is no child: the scope still takes the
+	declaration afterwards, and there is nothing to answer. One that was accepted and cannot begin has
+	failed, and is answered like the others."
+	self requireFaultInjection.
+	TaskScope run: [ :scope |
+		| var refused first var second |
+		self failAt: #beforeCompoundAcceptance class: #admission operation: #scopeFork during: [
+			refused := [ scope fork: [ 1 ] ] on: ResourceExhausted do: [ :e | e return: #refused ] ].
+		self assert: #refused equals: refused.
+		self assert: scope keepSettled == scope.
+		refused := nil.
+		self failAt: #beforeCompoundAcceptance class: #admission operation: #scopeFork during: [
+			refused := [ scope fork: [ 1 ] ] on: ResourceExhausted do: [ :e | e return: #refused ] ].
+		self assert: #refused equals: refused.
+		self assert: scope nextSettled isNil.
+		first := scope fork: [ 1 ].
+		self assert: scope nextSettled == first.
+		self failAt: #afterChildAcceptance class: #application operation: #scopeFork during: [
+			second := scope fork: [ 2 ] ].
+		self assert: scope nextSettled == second.
+		self assert: #failed equals: second state.
+		self assert: scope nextSettled isNil.
+		self should: [ scope join ] raise: ScopeFailure ]
+]

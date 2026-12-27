@@ -473,7 +473,8 @@ mod tests {
         // a handle's own slot, is transactional.
         // `behaviorFieldConstraintsOf` (§1.9.2), an immutable read of a class, is transactional.
         // `scopeCancel` (§10.5, §10.6), a task scope's cancellation by its owner, is forbidden as
-        // the scope's other rows are. `identityEqual` and `identityHash` are gone (§1.7.4): the send
+        // the scope's other rows are, `scopeKeepSettled` and `scopeNextSettled` (§10.3) among
+        // them. `identityEqual` and `identityHash` are gone (§1.7.4): the send
         // of `==` or `identityHash` is the runtime's own. The registration of a shared storage's
         // ranges and its end (§4.14.1, three rows) are forbidden, as every change of an authority;
         // `sharedStorageRegisteredFootprints`, `footprintTarget` and `footprintMembers`, observations,
@@ -485,7 +486,7 @@ mod tests {
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 386);
+        assert_eq!(entries.len(), 388);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -494,7 +495,7 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 50),
-                ("forbidden", 132),
+                ("forbidden", 134),
                 ("transactional", 204),
             ])
         );

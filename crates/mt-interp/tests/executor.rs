@@ -1294,6 +1294,45 @@ fn a_join_held_at_scope_join_parked_woken_before_its_release_holds_again() {
     }
 }
 
+#[test]
+fn an_owner_whose_child_cancels_it_and_settles_at_once_loses_no_child() {
+    // §10.3 (F-34.3-874; ADR-018's amendment on the next settled child): the owner waits in nextSettled.
+    // One child cancels it and settles, as a rule before the owner runs again, so that the settlement
+    // finds the owner noted as waiting and the owner finds itself cancelled. The wait has taken
+    // nothing: the cleanup block is answered both children, each once.
+    for seed in K29_SEEDS {
+        let mut s = Session::open(seed, None);
+        assert_eq!(
+            s.int("Smalltalk at: #NextLog put: (SharedStorage size: 4 initial: 0). 0"),
+            0
+        );
+        assert_eq!(
+            s.int(
+                "| t | t := Task execute: [ Processor activeProcess name: 'nextOwner'. \
+                    TaskScope run: [ :scope | | first second | scope keepSettled. \
+                      first := scope fork: [ [ true ] whileTrue: [ Processor yield ] ]. \
+                      second := scope fork: [ [ (NextLog at: 1) = 1 ] whileFalse: [ Processor yield ]. \
+                        (NextLog at: 2) cancel ]. \
+                      [ scope nextSettled. NextLog at: 3 put: 1 ] ensure: [ | one other | \
+                        one := scope nextSettled. other := scope nextSettled. \
+                        (((one == first and: [ other == second ]) or: [ \
+                          one == second and: [ other == first ] ]) and: [ scope nextSettled isNil ]) \
+                            ifTrue: [ NextLog at: 4 put: 1 ] ] ] ]. \
+                 NextLog at: 2 put: t cancellation. \
+                 [ RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = 'nextOwner' \
+                     and: [ (row at: 4) == #waiting and: [ (row at: 5) == #scope ] ] ] ] \
+                   whileFalse: [ Processor yield ]. \
+                 NextLog at: 1 put: 1. \
+                 [ t observation isPending ] whileTrue: [ Processor yield ]. \
+                 (NextLog at: 3) * 10 + (NextLog at: 4)"
+            ),
+            1,
+            "seed {seed}: {:?}",
+            s.trace()
+        );
+    }
+}
+
 /// The script of slice WS-WK's hold tests: the process `wkCloser`'s `#actorClosed` held until
 /// `#wkLate`.
 const WK_SCRIPT: &str = "Smalltalk at: #WkLog put: (SharedStorage size: 2 initial: nil). \

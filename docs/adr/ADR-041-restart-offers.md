@@ -689,7 +689,7 @@ Settled while it was built:
 | `exception` and `result` of a future | Deliver as `value` does. `watchSettlement` waits for nothing and delivers nothing, and a posting is no event for the process that watches |
 
 **J.1 Where.** The wait of a supervised child's observation: `value`, `join` and `awaitOutcome` of
-a future or task by its creator; `join` of a scope and `value` of a scoped result by the owner, for
+a future or task by its creator; `join` and `nextSettled` of a scope and `value` of a scoped result by the owner, for
 all supervised children of the scope; the settlement wait of a collection or reduction by its
 invoker; `claim` (section K). The exit of a scope without `join` delivers nothing.
 

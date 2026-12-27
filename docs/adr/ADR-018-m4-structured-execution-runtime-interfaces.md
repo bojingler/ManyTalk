@@ -1322,6 +1322,8 @@ an operation that parks its invoker `suspension`; both are Level 0 barriers.
 | `scopeFork` | `TaskScope >> privateFork: aBlock plan: aPlanOrNil` (and `privateForkAll:plan:`) | E.3, B.3 | `OwnershipError`, `ScopeStateError`, `InvalidCapture`, `BoundaryViolation`, `InvalidFootprint`, `BorrowConflict`, `RegionSealed` (an allocation request into a sealed destination, C.1; WS-F3.6), `AllocationDelegationDepthExceeded`, `InvalidArgument`, `ResourceExhausted`, `TransactionEffectError` | authority |
 | `scopeJoin` | `TaskScope >> join` | E.5 | `OwnershipError`, `ScopeStateError` | suspension |
 | `scopeCancel` (0.10.0) | `TaskScope >> cancel` | E.4 as amended | `OwnershipError`, `ScopeStateError`, `TransactionEffectError` | authority |
+| `scopeKeepSettled` (D246) | `TaskScope >> keepSettled` | The amendment "the owner waits for the next settled child" | `OwnershipError`, `ScopeStateError`, `TransactionEffectError` | authority |
+| `scopeNextSettled` (D246) | `TaskScope >> nextSettled` | The same | `OwnershipError`, `ScopeStateError`, `TransactionEffectError` | suspension |
 | `scopeState` | `TaskScope >> state`; since 0.10.0 `isCancelled` and `recordedOutcome`, told apart by the selector | E.2 | `OwnershipError` | process state |
 | `scopedResultValue`, `scopedResultOutcome` | `ScopedResult >> value`, `outcome` | E.7 | `OwnershipError`, `ScopeStateError`, `NoResult` | process state |
 | `collectionRun` | `Collection >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil` (and `ValueSequence`) | F.2–F.5 | as `scopeFork`, plus `TransferStateError` | suspension |
@@ -6236,3 +6238,96 @@ eight operations and for two parts; invocations that change the plan, or its Arr
 `mt-conformance`'s `argument_arrays.rs` another worker writes one of six kinds of things into the Array of
 the requests, or of the footprints, at the first stop inside a fork; and a transaction's operation takes a
 plan that has to be copied, which a debug build holds to the attempt's own storage.
+
+## Amendment: the owner waits for the next settled child (E.2, D.2, D.3, E.7; 2026-12-27)
+
+**Context.** An owner that cancels its scope with a first result in hand (§10.5) could not wait for the
+first result: `value` waits for one child. The administrator's decision D246 gives the owner one
+operation more: `TaskScope >> nextSettled` answers the `ScopedResult` of the next child that has
+settled, each child once and in the order in which they settled, whatever the outcome; `nil` when
+every accepted child has been answered (§10.3).
+
+**The declaration.** The handle has to be answered even if the program has dropped it, and nobody can tell
+that an owner will never ask. A scope that kept every child on that account would keep every result until
+its exit, in programs that never ask as well: 72 bytes for each settled child whose result is `nil`, 169
+with an Array of ten, counted over 100,000 children of one scope. So the owner says beforehand that it
+will ask. `keepSettled` is accepted until the scope has accepted a child, and `nextSettled` is a
+`ScopeStateError` without it.
+
+Considered and left out:
+
+- *Keeping always.* The cost above, without a word to the program that pays it.
+- *Recording from the first request on, or holding the handles weakly.* Both lose children. The example of
+  §10.5 drops its handles and asks after the forks.
+- *The owner says that it will not ask*, or *a fork whose child is not answered.* Programs that run today
+  would grow until somebody changes them.
+- *A second way to open a scope.* It could not come too late. But `run:` and `run:answering:` would each need
+  a twin, and every further form too.
+
+**The record (E.2).** `ScopeRecord::settled` is a queue of `ScopedResult`s, `None` without the declaration:
+the forks that have settled and have not been answered, in the order of settlement. It is the order and
+also the holder (§4.12.4); its entries are ledger roots. The operation takes the first entry, and from then
+on the scope holds nothing of that child but what its recorded outcome contains, the description of a
+failure. A join releases none; the record goes with the exit.
+
+The room is secured before a fork's acceptance (D.2; `Ledger::secure_forks`): for every fork that is
+unfinished or unanswered. A denial is row 1's `ResourceExhausted`, with nothing accepted. The settlement
+allocates nothing (§27.6.8). A fork that was accepted and could not begin (row 2) settles like the others
+and is answered as a failed child.
+
+**One step of settlement (D.3 as amended again).** A fork's settlement sets the scope's condition where the
+fork did not succeed, publishes the outcome and records the fork in the scope, each on its own
+(`Ledger::settle_fork`). An owner on another worker could so see one fork settled and a second one not, and
+be answered the second, whose record overtook the first one's. In a scope with the declaration all of it is
+one step under the scope slab's lock, with the place in the queue. The order of the queue is therefore the
+order in which the outcomes became visible. The fork's leases have returned before (§4.22.7). The child's
+shard is locked inside, as at a fork's acceptance; nothing takes the two the other way round (D.1). Who
+waits for the fork, for the scope or for the next fork is woken after the lock. The siblings that a failure
+cancels are woken under it, as wherever a scope is cancelled: they cannot be gathered without allocating.
+
+The place in the queue could be the settlement itself, and the lock need not be held for the publication.
+But then `state`, `value` and `outcome` of a handle would take the lock at every look, where they take none;
+the handle would need the publication all the same, for the time after the exit; and an owner that waits in
+`value` is woken by the child's record, before the place is taken, and would have to wait again.
+
+**The wait.** The primitive `scopeNextSettled` looks at the record under its lock (`Ledger::next_settled`):
+
+| The record | The primitive |
+|---|---|
+| Without the declaration | `ScopeStateError`, also without any child |
+| The queue has an entry | Takes it and answers it |
+| The queue is empty, and no fork is unfinished | Answers `nil` |
+| The queue is empty, and a fork is unfinished | Notes that the owner waits for the next one (`ScopeRecord::awaited`) and parks on `WaitReason::Scope`, with the mask as it is |
+
+The next settlement clears the note and wakes the owner, whose send is executed again. Taking an entry is
+the last thing that the primitive does. A wait that ends otherwise, by the owner's cancellation or by a
+handler that leaves from an offer, has taken nothing, and there is nothing to give back. The note that such
+a wait leaves costs one wake for nothing at the most.
+
+A child that has settled is answered before an offer is looked at, as by `value`. In a scope with an offer
+channel the primitive fails into its method where it would park, and the method loops over `offerAwait`,
+which takes a `TaskScope` too (ADR-041 J.1).
+
+The owner waits for any of its children. `RuntimeDiagnostics waitChains` names the child that it waits for
+only where one alone is unfinished: with several, a cycle through one of them is no deadlock.
+
+**Refusals.** `OwnershipError` first, then `ScopeStateError` after the exit, as for every operation of a scope
+(§10.9). Both rows are forbidden in a transaction (ADR-020 H.7), and the effect gate refuses them before
+they run, whether or not a child has settled (§10.6).
+
+**What does not change.** The operation closes nothing, marks no outcome as delivered and takes no part in
+the arbitration. The failures of a `ScopeFailure` stay in the order of the forks (D.5).
+
+**What a scope pays.**
+
+| | Without the declaration | With it |
+|---|---|---|
+| Memory of its record | 32 bytes more than before, 1,096 | The same, and 8 bytes for each fork that is unfinished or unanswered, up to twice that while the queue grows |
+| A fork's child record | 208 bytes, as before, with a flag in what was padding | The same |
+| Locks at a fork and at a settlement | As before | The scope slab's lock is held for the publication as well, and taken once also for a fork that did not succeed, where it was twice |
+| Roots at a collection | As before | One for each settled fork that has not been answered |
+
+**Tests.** `ConformanceNextSettledTest` (F-34.3-871 to F-34.3-879, F-34.3-881 to F-34.3-883),
+`ConformanceStructuredExhaustionTest` (F-34.3-880), `mt_ledger::scopes`' unit tests, among them two
+threads that settle a fork each while the owner looks, and `mt-interp`'s `tests/executor.rs`, an owner that
+is cancelled by a child that settles at once.

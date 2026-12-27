@@ -58,6 +58,7 @@
 //! results, so up to `window` members run ahead of the frontier as candidates; a window of 0 —
 //! and every operation a sequential lending chains — keeps M6a's serial readiness (J.1).
 
+use std::collections::{TryReserveError, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
@@ -813,6 +814,13 @@ pub struct ScopeRecord {
     pub bindings: Oop,
     /// The receiver of a collection operation (a ledger root), or `Oop::NULL`.
     pub receiver: Oop,
+    /// The `ScopedResult`s of a task scope's forks that have settled and that
+    /// [`next_settled`](Ledger::next_settled) has not answered, in the order of settlement (§10.3;
+    /// ledger roots: nobody else need hold them). `None` without the owner's declaration, and then nothing
+    /// is kept. The room is secured with each fork.
+    settled: Option<VecDeque<Oop>>,
+    /// Whether the owner waits for the next fork to settle: whichever does wakes it.
+    awaited: bool,
     /// The `ScopeFailure` a join delivered last (a ledger root), or `Oop::NULL`: a failure
     /// escaping the body that is this very exception is not wrapped again at exit (§10.8).
     pub delivered_failure: Oop,
@@ -919,6 +927,29 @@ impl ScopeRecord {
         (0..position.min(self.positions().len() as u32))
             .find(|&p| self.position_state(p).is_some_and(|s| !s.is_settled()))
             .map(|p| self.member_pid(p))
+    }
+
+    /// The pid of the member that the owner waits for (the known edge of a `#scope` wait, ADR-018 J):
+    /// in a join or at the exit the first one that has not settled, since it waits for all. An owner
+    /// that waits for the next settled fork waits for any: only a fork that is the last unfinished one
+    /// is an edge, and of several a cycle through one is no deadlock.
+    pub fn awaited_member(&self) -> Option<Pid> {
+        if self.awaited && self.unsettled() > 1 {
+            return None;
+        }
+        self.first_unsettled()
+    }
+
+    /// Room for `n` more forks: their pids and states, and for every fork that is unfinished then its
+    /// place among the settled ones, so that a settlement allocates nothing (§27.6.8).
+    fn secure_forks(&mut self, n: usize) -> Result<(), TryReserveError> {
+        self.members.try_reserve(n)?;
+        self.fork_positions.try_reserve(n)?;
+        let unfinished = self.unsettled() as usize;
+        match &mut self.settled {
+            Some(settled) => settled.try_reserve(unfinished + n),
+            None => Ok(()),
+        }
     }
 
     /// Whether the cancellation word is set: the scope carries the scope-cancellation condition
@@ -1046,6 +1077,88 @@ impl ScopeRecord {
         true
     }
 
+    /// Cancels the members for the one at `position`, which failed or was cancelled
+    /// (`cancel_members`): the others are woken.
+    fn cancel_others(&mut self, ledger: &Ledger, position: u32, wake: &mut dyn FnMut(Pid)) {
+        let own = self.member_pid(position);
+        self.cancel_members(ledger, &mut |pid| {
+            if pid != own {
+                wake(pid);
+            }
+        });
+    }
+
+    /// The part of a member's settlement that is its record's (ADR-018 D.3): the position's state; a
+    /// failure in the aggregate at its position, a cancellation as C; either sets the cancellation word
+    /// (`cancel_members`); a reduction's consumer made ready; the unsettled count. Nothing for a
+    /// position that has settled. The caller records the scope's outcome.
+    fn settle_position(
+        &mut self,
+        ledger: &Ledger,
+        position: u32,
+        outcome: &Settled,
+        wake: &mut dyn FnMut(Pid),
+    ) -> MemberSettled {
+        let mut done = MemberSettled::default();
+        let already = self.position_state(position).is_none_or(|s| s.is_settled());
+        if already {
+            return done;
+        }
+        match *outcome {
+            Settled::Succeeded(_) => {
+                self.set_position(position, PositionState::Succeeded);
+                let consumer = self
+                    .consumer
+                    .get(position as usize)
+                    .copied()
+                    .unwrap_or(NO_POSITION);
+                // A chained topology's successor waits for this position too (B.7), unless
+                // it consumes its result anyway.
+                let next = if self.chained && position + 1 < self.count && consumer != position + 1
+                {
+                    position + 1
+                } else {
+                    NO_POSITION
+                };
+                for waiting in [consumer, next] {
+                    if waiting == NO_POSITION {
+                        continue;
+                    }
+                    let Some(pending) = self.pending.get_mut(waiting as usize) else {
+                        continue;
+                    };
+                    *pending = pending.saturating_sub(1);
+                    if *pending == 0
+                        && !self.is_cancelled()
+                        && self.position_state(waiting) == Some(PositionState::Unstarted)
+                    {
+                        self.push_ready(waiting);
+                        done.ready = Some(waiting);
+                    }
+                }
+            }
+            Settled::Failed(description, minimal) => {
+                self.set_position(position, PositionState::Failed);
+                let minimal = MinimalFailure {
+                    position: u64::from(position),
+                    ..minimal
+                };
+                self.aggregate.record_failure(FailureEntry {
+                    minimal,
+                    description,
+                });
+                done.cancelled = self.cancel_members(ledger, wake);
+            }
+            Settled::Cancelled(_) => {
+                self.set_position(position, PositionState::Cancelled);
+                self.aggregate.cancellation.child_cancelled = true;
+                done.cancelled = self.cancel_members(ledger, wake);
+            }
+        }
+        self.states.unsettled.fetch_sub(1, Ordering::AcqRel);
+        done
+    }
+
     /// What an invocation of this operation reads of the record, none of which changes while
     /// its positions run ([`OperationView`]).
     pub fn view(&self) -> OperationView {
@@ -1091,6 +1204,9 @@ impl ScopeRecord {
         visitor(&mut self.receiver);
         visitor(&mut self.delivered_failure);
         visitor(&mut self.processes);
+        for handle in self.settled.iter_mut().flatten() {
+            visitor(handle);
+        }
         self.aggregate.trace(visitor);
     }
 }
@@ -1228,6 +1344,24 @@ pub struct MemberSettled {
     pub ready: Option<u32>,
 }
 
+/// What the owner of a task scope that asks for its next settled fork finds
+/// ([`Ledger::next_settled`]; §10.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NextSettled {
+    /// The scope keeps no settled forks ([`Ledger::keep_settled`]).
+    Undeclared,
+    /// The `ScopedResult` of a fork that has settled, not answered before and answered now.
+    Answered(Oop),
+    /// Every fork so far has been answered.
+    AllAnswered,
+    /// The rest have not settled. The owner is noted as waiting, unless the scope has an offer
+    /// channel: there it waits for the offers as well (§19.12.12).
+    Unfinished {
+        /// Whether the scope has an offer channel.
+        offers: bool,
+    },
+}
+
 /// The slab of scope records and the scopes reserved but not yet accepted.
 #[derive(Debug, Default)]
 pub(crate) struct ScopeSlab {
@@ -1322,6 +1456,8 @@ impl Ledger {
             callable: init.callable,
             bindings: init.bindings,
             receiver: init.receiver,
+            settled: None,
+            awaited: false,
             delivered_failure: Oop::NULL,
             default_allocation: None,
             transactional: false,
@@ -1372,12 +1508,16 @@ impl Ledger {
             Arc::ptr_eq(&init.requested, &record.cancel),
             "a fork's record shares its scope's cancellation word (ADR-018 E.4)"
         );
+        // Nothing is allocated here where `secure_forks` was called before the acceptance.
+        record.secure_forks(1).ok()?;
         let position = record.members.len() as u32;
         let pid = init.pid;
         let idx = self.accept_child(reservation, init);
+        let in_order = record.settled.is_some();
         self.with_child_mut(idx, |r| {
             r.scope = Some(scope);
             r.position = position;
+            r.in_order = in_order;
         });
         record.members.push(pid);
         record
@@ -1386,6 +1526,61 @@ impl Ledger {
         record.count = position + 1;
         record.states.unsettled.fetch_add(1, Ordering::AcqRel);
         Some((idx, position))
+    }
+
+    /// Secures what `n` more forks of the task scope `idx` need in its record (ADR-018 D.2), before
+    /// their acceptance: an error where memory is denied, and nothing for a stale index.
+    pub fn secure_forks(&self, idx: ScopeIdx, n: u32) -> Result<(), TryReserveError> {
+        self.with_scope_mut(idx, |r| r.secure_forks(n as usize))
+            .unwrap_or(Ok(()))
+    }
+
+    /// Declares that the task scope `idx` keeps the handles of its settled forks for
+    /// [`next_settled`](Self::next_settled) (§10.3). `false`, and no effect, once it has accepted a fork,
+    /// and for a stale index: a fork accepted before could be missing from the answers.
+    pub fn keep_settled(&self, idx: ScopeIdx) -> bool {
+        self.with_scope_mut(idx, |r| {
+            let first = r.members.is_empty();
+            if first {
+                r.settled.get_or_insert_default();
+            }
+            first
+        })
+        .unwrap_or(false)
+    }
+
+    /// The next settled fork of the task scope `idx`, for its owner (§10.3; ADR-018's amendment "the
+    /// owner waits for the next settled child"). An answered fork is not answered again, so the caller
+    /// hands the handle on and does nothing that can fail. `None` for a stale index. Allocates nothing.
+    pub fn next_settled(&self, idx: ScopeIdx) -> Option<NextSettled> {
+        let _zone = NoAllocZone::enter();
+        self.with_scope_mut(idx, |r| {
+            r.awaited = false;
+            let Some(settled) = &mut r.settled else {
+                return NextSettled::Undeclared;
+            };
+            if let Some(handle) = settled.pop_front() {
+                return NextSettled::Answered(handle);
+            }
+            if r.unsettled() == 0 {
+                return NextSettled::AllAnswered;
+            }
+            let offers = r.channel.is_some();
+            r.awaited = !offers;
+            NextSettled::Unfinished { offers }
+        })
+    }
+
+    /// Whether [`next_settled`](Self::next_settled) would wait: no fork has settled that it has not
+    /// answered, and one is unfinished. With `note` the owner waits from here on, and the next
+    /// settlement wakes it. `false` for a stale index.
+    pub fn awaits_settled(&self, idx: ScopeIdx, note: bool) -> bool {
+        self.with_scope_mut(idx, |r| {
+            let waits = r.settled.as_ref().is_some_and(VecDeque::is_empty) && r.unsettled() > 0;
+            r.awaited = waits && note;
+            waits
+        })
+        .unwrap_or(false)
     }
 
     /// The scope and position of fork `idx`, if its record lives and is a fork.
@@ -1495,6 +1690,7 @@ impl Ledger {
             if r.state() != ScopeState::Settling {
                 return false;
             }
+            r.awaited = false;
             if !r.waiters.as_slice().contains(&pid) {
                 r.waiters.push(pid);
             }
@@ -1579,14 +1775,82 @@ impl Ledger {
     /// between, this fork being unsettled. Allocation-free (a [`NoAllocZone`]).
     pub fn cancel_for_member(&self, idx: ScopeIdx, position: u32, mut wake: impl FnMut(Pid)) {
         let _zone = NoAllocZone::enter();
-        self.with_scope_mut(idx, |r| {
-            let own = r.member_pid(position);
-            r.cancel_members(self, &mut |pid| {
-                if pid != own {
-                    wake(pid);
-                }
-            });
-        });
+        self.with_scope_mut(idx, |r| r.cancel_others(self, position, &mut wake));
+    }
+
+    /// The settlement of the fork `child` of a task scope with `outcome` (ADR-018 D.3 as amended),
+    /// after its leases have returned: the scope-cancellation condition where it did not succeed
+    /// ([`cancel_for_member`](Self::cancel_for_member)), its outcome published through `publish` and its
+    /// record freed ([`settle_child`](Self::settle_child)), and its membership
+    /// ([`settle_member`](Self::settle_member)).
+    ///
+    /// Where the scope keeps its settled forks ([`keep_settled`](Self::keep_settled)) all of it is one
+    /// step under the slab's lock, with the fork's place among them. The order in which they are answered
+    /// is therefore the one in which their outcomes became visible (§10.3). In separate steps an owner
+    /// could have seen one fork settled and another not, and been answered the other first. The child's
+    /// shard is locked inside, as at the acceptance.
+    ///
+    /// A failure or a cancellation wakes the other running members through `wake`, under the lock as
+    /// wherever a scope is cancelled: they cannot be gathered, for nothing is allocated here. Everybody
+    /// else is woken after it: who waited for this fork and for the scope through `wake_all`, and the
+    /// owner that waited for the next fork through `wake`. `None` for a stale index and for a child that
+    /// is no fork.
+    pub fn settle_fork(
+        &self,
+        child: ChildIdx,
+        outcome: &Settled,
+        publish: impl FnOnce(Oop, &Settled, Pid),
+        mut wake: impl FnMut(Pid),
+        mut wake_all: impl FnMut(&mut WaitList),
+    ) -> Option<MemberSettled> {
+        let (scope, position, in_order) = self
+            .with_child(child, |r| r.scope.map(|s| (s, r.position, r.in_order)))
+            .flatten()?;
+        let succeeded = matches!(outcome, Settled::Succeeded(_));
+        if !in_order {
+            if !succeeded {
+                self.cancel_for_member(scope, position, &mut wake);
+            }
+            self.settle_child(child, *outcome, publish, &mut wake_all);
+            return self.settle_member(scope, position, outcome, wake, wake_all);
+        }
+        let _zone = NoAllocZone::enter();
+        let mut of_the_fork = WaitList::new();
+        let mut of_the_scope = None;
+        let mut awaiting = None;
+        let done = self.with_scope_mut(scope, |r| {
+            if !succeeded {
+                r.cancel_others(self, position, &mut wake);
+            }
+            let settled = &mut r.settled;
+            self.settle_child(
+                child,
+                *outcome,
+                |handle, outcome, origin| {
+                    publish(handle, outcome, origin);
+                    if let Some(settled) = settled {
+                        debug_assert!(settled.len() < settled.capacity(), "secured with the fork");
+                        settled.push_back(handle);
+                    }
+                },
+                |waiters| of_the_fork = std::mem::take(waiters),
+            );
+            awaiting = std::mem::take(&mut r.awaited).then_some(r.owner);
+            let mut done = r.settle_position(self, position, outcome, &mut wake);
+            if r.try_record() {
+                of_the_scope = Some(std::mem::take(&mut r.waiters));
+                done.settled = true;
+            }
+            done
+        })?;
+        wake_all(&mut of_the_fork);
+        if let Some(mut waiters) = of_the_scope {
+            wake_all(&mut waiters);
+        }
+        if let Some(owner) = awaiting {
+            wake(owner);
+        }
+        Some(done)
     }
 
     /// The settlement of member `position` of scope `idx` with `outcome` (ADR-018 D.3, after the
@@ -1609,62 +1873,7 @@ impl Ledger {
         let _zone = NoAllocZone::enter();
         let mut owner_waiters = None;
         let done = self.with_scope_mut(idx, |r| {
-            let mut done = MemberSettled::default();
-            let already = r.position_state(position).is_none_or(|s| s.is_settled());
-            if already {
-                return done;
-            }
-            match *outcome {
-                Settled::Succeeded(_) => {
-                    r.set_position(position, PositionState::Succeeded);
-                    let consumer = r
-                        .consumer
-                        .get(position as usize)
-                        .copied()
-                        .unwrap_or(NO_POSITION);
-                    // A chained topology's successor waits for this position too (B.7), unless
-                    // it consumes its result anyway.
-                    let next = if r.chained && position + 1 < r.count && consumer != position + 1 {
-                        position + 1
-                    } else {
-                        NO_POSITION
-                    };
-                    for waiting in [consumer, next] {
-                        if waiting == NO_POSITION {
-                            continue;
-                        }
-                        let Some(pending) = r.pending.get_mut(waiting as usize) else {
-                            continue;
-                        };
-                        *pending = pending.saturating_sub(1);
-                        if *pending == 0
-                            && !r.is_cancelled()
-                            && r.position_state(waiting) == Some(PositionState::Unstarted)
-                        {
-                            r.push_ready(waiting);
-                            done.ready = Some(waiting);
-                        }
-                    }
-                }
-                Settled::Failed(description, minimal) => {
-                    r.set_position(position, PositionState::Failed);
-                    let minimal = MinimalFailure {
-                        position: u64::from(position),
-                        ..minimal
-                    };
-                    r.aggregate.record_failure(FailureEntry {
-                        minimal,
-                        description,
-                    });
-                    done.cancelled = r.cancel_members(self, &mut wake);
-                }
-                Settled::Cancelled(_) => {
-                    r.set_position(position, PositionState::Cancelled);
-                    r.aggregate.cancellation.child_cancelled = true;
-                    done.cancelled = r.cancel_members(self, &mut wake);
-                }
-            }
-            r.states.unsettled.fetch_sub(1, Ordering::AcqRel);
+            let mut done = r.settle_position(self, position, outcome, &mut wake);
             if r.try_record() {
                 owner_waiters = Some(std::mem::take(&mut r.waiters));
                 done.settled = true;
@@ -2932,6 +3141,266 @@ mod tests {
         ledger.with_scope(scope, |r| {
             assert_eq!(r.recorded, Some(RecordedOutcome::Failed));
             assert_eq!(r.aggregate.failures().len(), 1);
+        });
+    }
+
+    /// An open task scope of process 7 with one fork per pid, whose handle is the pid as a
+    /// SmallInteger; with the declaration ([`Ledger::keep_settled`]) if `keeps`.
+    fn scope_of_forks(ledger: &Ledger, keeps: bool, pids: &[u64]) -> (ScopeIdx, Vec<ChildIdx>) {
+        let mut reservation = ledger
+            .reserve(Plan {
+                children: pids.len() as u32,
+                scopes: 1,
+                ..Plan::default()
+            })
+            .unwrap();
+        let scope = ledger.accept_scope(
+            &mut reservation,
+            init(ScopeKind::Forks, Topology::default()),
+        );
+        assert!(!keeps || ledger.keep_settled(scope));
+        ledger.secure_forks(scope, pids.len() as u32).unwrap();
+        let forks = pids.iter().map(|&pid| {
+            let child = crate::ChildInit {
+                pid: Pid(pid),
+                handle: handle(pid),
+                requested: ledger.scope_word(scope).unwrap(),
+                hash: 0,
+                id: None,
+                pool: PoolId::DEFAULT,
+                base_priority: 1,
+                control_principal: Pid(7),
+                origin: Pid(7),
+                result_mode: crate::ResultMode::Repeated,
+                parent: None,
+                actor: None,
+            };
+            let (child, _) = ledger.accept_fork(&mut reservation, scope, child).unwrap();
+            child
+        });
+        let forks = forks.collect();
+        (scope, forks)
+    }
+
+    /// Runs `body` in a thread of its own and fails once `limit` has passed. For a test whose failure
+    /// would otherwise be a wait without an end: the thread is left behind.
+    fn within(limit: std::time::Duration, body: impl FnOnce() + Send + 'static) {
+        let (ended, end) = std::sync::mpsc::channel();
+        let body = std::thread::spawn(move || {
+            body();
+            let _ = ended.send(());
+        });
+        if end.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            panic!("no end after {limit:?}");
+        }
+        if let Err(panic) = body.join() {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    /// The handle of the fork `pid` in [`scope_of_forks`].
+    fn handle(pid: u64) -> Oop {
+        Oop::small_integer(pid as i64).unwrap()
+    }
+
+    #[test]
+    fn forks_are_answered_in_the_order_of_their_settlement() {
+        // §10.3 (D246): each once, whatever the outcome; the queue is a ledger root.
+        let ledger = Ledger::new(Capacities::default());
+        let (scope, forks) = scope_of_forks(&ledger, true, &[20, 21, 22]);
+        let settle = |at: usize, outcome: Settled| {
+            let mut woken = Vec::new();
+            let done = ledger.settle_fork(
+                forks[at],
+                &outcome,
+                |_, _, _| {},
+                |pid| woken.push(pid),
+                |_| {},
+            );
+            assert!(done.is_some());
+            woken
+        };
+        let next = || ledger.next_settled(scope).unwrap();
+        let waits = NextSettled::Unfinished { offers: false };
+        // Nobody waits for the first two.
+        let ok = Settled::Succeeded(Oop::NULL);
+        assert!(settle(2, ok).is_empty());
+        assert!(settle(0, ok).is_empty());
+        let mut roots = Vec::new();
+        ledger.with_scope_mut(scope, |r| r.trace(&mut |o| roots.push(*o)));
+        assert!(roots.ends_with(&[handle(22), handle(20)]), "{roots:?}");
+        assert_eq!(next(), NextSettled::Answered(handle(22)));
+        assert_eq!(next(), NextSettled::Answered(handle(20)));
+        // The owner waits, and is woken by the next one; twice asked, once noted.
+        assert_eq!((next(), next()), (waits, waits));
+        assert_eq!(
+            ledger.with_scope(scope, ScopeRecord::awaited_member),
+            Some(Some(Pid(21))),
+            "the last unfinished one is what the owner waits for"
+        );
+        let failed = Settled::Failed(Oop::NULL, MinimalFailure::new(Reason::VmFault, 21));
+        assert_eq!(settle(1, failed), [Pid(7)]);
+        assert_eq!(next(), NextSettled::Answered(handle(21)));
+        assert_eq!(next(), NextSettled::AllAnswered);
+        // A join releases none, and there is nothing left to release.
+        assert_eq!(ledger.close_scope(scope), Some(ScopeState::Settled));
+        assert_eq!(next(), NextSettled::AllAnswered);
+        assert_eq!(
+            ledger.with_scope(scope, |r| r.recorded).flatten(),
+            Some(RecordedOutcome::Failed)
+        );
+        ledger.free_scope(scope);
+        assert_eq!(ledger.next_settled(scope), None);
+    }
+
+    #[test]
+    fn a_scope_keeps_its_settled_forks_only_by_a_declaration_before_the_first() {
+        let ledger = Ledger::new(Capacities::default());
+        let ok = Settled::Succeeded(Oop::NULL);
+        let (scope, forks) = scope_of_forks(&ledger, false, &[20, 21]);
+        assert_eq!(ledger.next_settled(scope), Some(NextSettled::Undeclared));
+        assert!(!ledger.keep_settled(scope));
+        ledger.settle_fork(
+            forks[0],
+            &ok,
+            |_, _, _| {},
+            |_| panic!("nobody waits"),
+            |_| {},
+        );
+        assert!(!ledger.keep_settled(scope));
+        assert_eq!(ledger.next_settled(scope), Some(NextSettled::Undeclared));
+        let mut roots = Vec::new();
+        ledger.with_scope_mut(scope, |r| r.trace(&mut |o| roots.push(*o)));
+        assert!(!roots.contains(&handle(20)), "{roots:?}");
+        // Without a fork: twice is as once, also in a scope that a join has closed.
+        let (scope, _) = scope_of_forks(&ledger, true, &[]);
+        assert!(ledger.keep_settled(scope));
+        ledger.close_scope(scope);
+        assert!(ledger.keep_settled(scope));
+        assert_eq!(ledger.next_settled(scope), Some(NextSettled::AllAnswered));
+        // With one it is too late, declared before or not.
+        let (scope, _) = scope_of_forks(&ledger, true, &[30]);
+        assert!(!ledger.keep_settled(scope));
+        assert!(ledger.awaits_settled(scope, false));
+    }
+
+    #[test]
+    fn an_owner_that_waits_for_any_fork_has_no_edge_to_one_of_several() {
+        // ADR-018 J: a chain through one of them is no cycle while another may settle.
+        let ledger = Ledger::new(Capacities::default());
+        let (scope, _) = scope_of_forks(&ledger, true, &[20, 21]);
+        let edge = || {
+            ledger
+                .with_scope(scope, ScopeRecord::awaited_member)
+                .flatten()
+        };
+        assert_eq!(edge(), Some(Pid(20)), "a join waits for all");
+        ledger.next_settled(scope);
+        assert_eq!(edge(), None);
+        // A wait that ended otherwise leaves the note, which the join's own wait takes away.
+        ledger.close_scope(scope);
+        assert!(ledger.push_scope_waiter(scope, Pid(7)));
+        assert_eq!(edge(), Some(Pid(20)));
+    }
+
+    #[test]
+    fn a_settling_fork_wakes_its_waiters_and_the_owner_after_the_lock() {
+        // The lock is no reentrant one: a wake under it would not come back from these looks.
+        within(std::time::Duration::from_secs(60), || {
+            for keeps in [true, false] {
+                let ledger = Ledger::new(Capacities::default());
+                let (scope, forks) = scope_of_forks(&ledger, keeps, &[20]);
+                assert!(ledger.push_waiter(forks[0], Pid(7)));
+                ledger.next_settled(scope);
+                ledger.close_scope(scope);
+                let mut lists = 0;
+                ledger.settle_fork(
+                    forks[0],
+                    &Settled::Succeeded(Oop::NULL),
+                    |_, _, _| {},
+                    |owner| {
+                        assert_eq!((keeps, owner), (true, Pid(7)));
+                        assert_eq!(ledger.scope_state(scope), Some(ScopeState::Settled));
+                    },
+                    |_| {
+                        assert!(ledger.scope_state(scope).is_some());
+                        lists += 1;
+                    },
+                );
+                assert_eq!(lists, 2, "of the fork and of the scope");
+            }
+        });
+    }
+
+    #[test]
+    fn who_saw_one_fork_settled_and_another_not_is_answered_the_first() {
+        // §10.3: the order is that in which the outcomes became visible. Two workers settle a fork each
+        // at once; the owner looks at what they publish and asks.
+        within(std::time::Duration::from_secs(60), || {
+            const ROUNDS: usize = 20_000;
+            let ledger = Ledger::new(Capacities::default());
+            let published = [const { AtomicU32::new(0) }; 2];
+            let start = std::sync::Barrier::new(3);
+            let work = std::sync::Mutex::new((ScopeIdx::new(0, 0), Vec::new()));
+            let mut seen = 0;
+            // Judged after the threads have ended: a panic between them would leave the two at the barrier.
+            let mut wrong = Vec::new();
+            std::thread::scope(|threads| {
+                for (at, published) in published.iter().enumerate() {
+                    let (ledger, start, work) = (&ledger, &start, &work);
+                    threads.spawn(move || {
+                        for round in 1..=ROUNDS as u32 {
+                            start.wait();
+                            let child = work.lock().unwrap().1[at];
+                            ledger.settle_fork(
+                                child,
+                                &Settled::Succeeded(Oop::NULL),
+                                |_, _, _| published.store(round, Ordering::SeqCst),
+                                |_| {},
+                                |_| {},
+                            );
+                            start.wait();
+                        }
+                    });
+                }
+                for round in 1..=ROUNDS as u32 {
+                    let (scope, forks) = scope_of_forks(&ledger, true, &[20, 21]);
+                    *work.lock().unwrap() = (scope, forks);
+                    start.wait();
+                    let settled = |at: usize| published[at].load(Ordering::SeqCst) == round;
+                    // The one that is seen first, if the other is not there in a look after it.
+                    let first = loop {
+                        if settled(0) {
+                            break (!settled(1)).then_some(20);
+                        }
+                        if settled(1) {
+                            break (!settled(0)).then_some(21);
+                        }
+                    };
+                    if let Some(first) = first {
+                        seen += 1;
+                        let answer = loop {
+                            match ledger.next_settled(scope) {
+                                Some(NextSettled::Unfinished { .. }) => std::hint::spin_loop(),
+                                answer => break answer,
+                            }
+                        };
+                        if answer != Some(NextSettled::Answered(handle(first))) {
+                            wrong.push((round, first, answer));
+                        }
+                    }
+                    start.wait();
+                    ledger.free_scope(scope);
+                }
+            });
+            println!("one seen before the other in {seen} of {ROUNDS} rounds");
+            assert!(
+                wrong.is_empty(),
+                "{} of {seen}, the first {:?}",
+                wrong.len(),
+                wrong.first()
+            );
+            assert!(seen > 0);
         });
     }
 

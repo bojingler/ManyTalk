@@ -127,7 +127,9 @@ TaskScope run: [ :scope |
 ```
 
 An owner that has what it needs stops the rest with `scope cancel` and goes on: the join then
-returns once they have settled, and the owner is not cancelled.
+returns once they have settled, and the owner is not cancelled. Where the first result of any child
+will do, the owner sends `scope keepSettled` before the first fork and asks `scope nextSettled`, which
+answers the `ScopedResult` of whichever child settles next.
 
 A failing child cancels its unfinished siblings (their `ensure:` blocks run) and the join signals
 a `ScopeFailure` whose `failures` describe the children's failures by position:

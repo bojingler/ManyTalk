@@ -665,13 +665,15 @@ pub(crate) fn activate_method(
     Ok(())
 }
 
-/// The rows of `TaskScope run:`, `fork:`, `forkAll:`, `join`, `cancel` and the scoped results
-/// (ADR-020 H.7): refused inside a transaction by the effect gate with §10.6's reason.
-const TASK_SCOPE_PRIMITIVES: [&str; 8] = [
+/// The rows of `TaskScope run:`, `fork:`, `forkAll:`, `join`, `cancel`, `keepSettled`, `nextSettled`
+/// and the scoped results (ADR-020 H.7): refused inside a transaction by the effect gate with §10.6's reason.
+const TASK_SCOPE_PRIMITIVES: [&str; 10] = [
     "scopeRun",
     "scopeFork",
     "scopeJoin",
     "scopeCancel",
+    "scopeKeepSettled",
+    "scopeNextSettled",
     "scopeState",
     "scopedResultValue",
     "scopedResultOutcome",

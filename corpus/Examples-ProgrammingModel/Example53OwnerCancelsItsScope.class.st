@@ -21,7 +21,10 @@ not return, because the cancellation is the owner's: its cleanup blocks run and 
 The result it held is gone with it.
 
 The far child waits at a checkpoint that nothing reaches, so it settles in neither case unless it is
-cancelled. See docs/programming-model/53-owner-cancels-its-scope.md."
+cancelled.
+
+Where the first result of any child will do, the owner sends keepSettled before the first fork and
+asks for nextSettled: testTheFirstResultOfAnyChild, where the child that was forked last is first. See docs/programming-model/53-owner-cancels-its-scope.md."
 Class {
 	#name : #Example53OwnerCancelsItsScope,
 	#superclass : #TestCase,
@@ -72,4 +75,31 @@ Example53OwnerCancelsItsScope >> testTheOwnersCancelIsContainedAndItsOwnCancella
 		outcome := owner observation awaitOutcome ].
 	self assert: outcome isCancelled.
 	self assert: { #farCleanedUp. nil. nil. #ownerCleanedUp } equals: (ExampleFault cells: ended)
+]
+
+{ #category : #owner }
+Example53OwnerCancelsItsScope class >> firstQuoteLogging: aLog [
+	"Answer the first quote, whichever child has it: here the second one, since the first is never told to
+	answer."
+	^ TaskScope run: [ :scope |
+		| result |
+		scope keepSettled.
+		scope fork: [
+			[ Checkpoint reach: #example53SlowBegan.
+			  Checkpoint await: #example53SlowNeverAnswers ]
+				ensure: [ aLog at: 1 put: #slowCleanedUp ] ].
+		scope fork: [ Checkpoint await: #example53SlowBegan. 42 ].
+		result := scope nextSettled value.
+		scope cancel.
+		scope join.
+		result ]
+]
+
+{ #category : #examples }
+Example53OwnerCancelsItsScope >> testTheFirstResultOfAnyChild [
+	"§10.3, §10.5: the owner does not choose the child that it waits for."
+	| log |
+	log := SharedStorage size: 1 initial: nil.
+	self assert: 42 equals: (Example53OwnerCancelsItsScope firstQuoteLogging: log).
+	self assert: #slowCleanedUp equals: (log at: 1)
 ]

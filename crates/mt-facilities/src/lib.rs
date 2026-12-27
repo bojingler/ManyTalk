@@ -387,6 +387,17 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("scopeJoin", E::Suspension, structured::SCOPE_JOIN),
     // 0.10.0 (§10.5): the owner's cancellation of its own scope.
     entry("scopeCancel", E::Authority, structured::SCOPE_CANCEL),
+    // D246 (§10.3): the owner's wait for the next settled child, and what makes the scope keep them.
+    entry(
+        "scopeKeepSettled",
+        E::Authority,
+        structured::SCOPE_KEEP_SETTLED,
+    ),
+    entry(
+        "scopeNextSettled",
+        E::Suspension,
+        structured::SCOPE_NEXT_SETTLED,
+    ),
     // ADR-019: a lifecycle observation (H.2).
     entry_tx(
         "scopeState",
@@ -580,9 +591,9 @@ mod tests {
         // `processAwaitEvent`, and since slice WS-LS2 the four rows of low space (ADR-032 E.11.4
         // part 2, E.11.10): `lowSpaceAwait`, `lowSpaceWatch`, `lowSpaceUnwatch`,
         // `lowSpaceChanges`, `scopeCancel`, a scope's cancellation by its owner (§10.5), the
-        // four rows of restart offers (§19.12.9), and the four of a shared storage's ranges
-        // (§4.14.1).
-        assert_eq!(PRIMITIVES.len(), 87);
+        // four rows of restart offers (§19.12.9), the four of a shared storage's ranges
+        // (§4.14.1), and the two of a scope's next settled child (§10.3).
+        assert_eq!(PRIMITIVES.len(), 89);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());
@@ -602,10 +613,10 @@ mod tests {
         // row of WS-F3, which answers for any receiver and is exercised by the kernel tests. The
         // 39 rows of M3, slice A14's `actorDefaultMailboxCapacity` and M5.0's waiting forms come
         // first, M5.0's shared-region rows after. The four rows of a shared storage's ranges
-        // (§4.14.1) lie among them.
+        // (§4.14.1) lie among them, and the two of the next settled child (§10.3).
         let position = |name: &str| PRIMITIVES.iter().position(|e| e.name == name).unwrap();
         let structured = &PRIMITIVES[position("scopeRun")..=position("callbackLeaseGranted")];
-        assert_eq!(structured.len(), 26);
+        assert_eq!(structured.len(), 28);
         let mut heap = mt_heap::Heap::new(mt_heap::HeapConfig::default());
         let mut interp = Interpreter::new(&heap);
         let mut process = mt_process::Process::new(

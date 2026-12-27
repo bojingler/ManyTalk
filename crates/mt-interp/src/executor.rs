@@ -2179,31 +2179,19 @@ impl<'vm> Executor<'vm> {
             if let Some(ep) = process.transfer_endpoint {
                 self.settle_endpoint(ep, &settled, pid);
             }
-            // A fork's scope and position, read before its record is freed (D.3).
-            let ledger = Arc::clone(&self.interp.ledger);
-            let fork = ledger.fork_of(idx);
-            let interp: &Interpreter = self.interp;
-            let heap: &mut Heap = self.heap;
-            let sched = &self.sched;
-            if let Some((scope, position)) = fork
-                && !matches!(settled, Settled::Succeeded(_))
-            {
-                // §10.5: the scope carries the scope-cancellation condition before the outcome
-                // that establishes it becomes visible. An owner on another worker that has read
-                // the outcome forks into a cancelled scope.
-                ledger.cancel_for_member(scope, position, |pid| {
-                    sched.wake(pid);
-                });
-            }
-            ledger.settle_child(
-                idx,
-                settled,
-                |handle, outcome, origin| interp.publish_outcome(heap, handle, outcome, origin),
-                |waiters| sched.wake_all(waiters),
-            );
-            if let Some((scope, position)) = fork {
-                self.interp
-                    .settle_structured_member(self.heap, scope, position, &settled);
+            // A fork: the scope-cancellation condition, the outcome and the membership, in the order that
+            // an owner on another worker relies on (§10.3, §10.5; D.3 as amended).
+            if !self.interp.settle_fork(self.heap, idx, &settled) {
+                let ledger = Arc::clone(&self.interp.ledger);
+                let interp: &Interpreter = self.interp;
+                let heap: &mut Heap = self.heap;
+                let sched = &self.sched;
+                ledger.settle_child(
+                    idx,
+                    settled,
+                    |handle, outcome, origin| interp.publish_outcome(heap, handle, outcome, origin),
+                    |waiters| sched.wake_all(waiters),
+                );
             }
         } else if let Some((scope, position)) = process.invocation {
             // A callback invocation (F.3): its leases — its default allocation lease among them,

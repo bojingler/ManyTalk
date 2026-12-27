@@ -7,6 +7,31 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Added
+
+- **The owner of a task scope waits for whichever child settles next** (§10.3, §10.5; F-34.3-871 to
+  F-34.3-883; ADR-018's amendment). `scope nextSettled` answers the children one after the other in the
+  order in which they settled: the same `ScopedResult` that the fork answered, each once, also of a child
+  that failed or was cancelled. With no child left it answers nil.
+
+  ```smalltalk
+  TaskScope run: [ :scope | | result |
+      scope keepSettled.
+      scope fork: [ self searchQuickly ].
+      scope fork: [ self searchThoroughly ].
+      result := scope nextSettled value.
+      scope cancel.
+      scope join.
+      result ]
+  ```
+
+  `keepSettled` stands before the first fork. From then on the scope keeps every settled child, with its
+  result, until `nextSettled` has answered it or the scope has exited, whether or not the program holds the
+  handle. Such a scope grows if its owner stops asking. Without `keepSettled` a scope keeps nothing, as
+  before, and `nextSettled` is a `ScopeStateError`. The first child to settle may have failed: the class
+  comment of `TaskScope` has the loop for a first success. The wait is a cancellation point and signals the
+  offers of supervised children. In a transaction both are a `TransactionEffectError`.
+
 ### Changed
 
 - **A division by zero can be resumed from outside its process, and a supervised child waits at it** (§19.12.2,

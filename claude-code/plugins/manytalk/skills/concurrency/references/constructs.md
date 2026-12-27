@@ -81,6 +81,10 @@ answers the block's value once every child has settled.
   nothing, and the join (or the end of the body) then waits for their cleanup and returns. A
   completed child keeps its result, a cancelled one's `value` is `NoResult`. A child whose
   cleanup fails still fails the scope, and a cancellation of the owner itself still ends it.
+- `nextSettled` answers the `ScopedResult` of whichever child settles next, each child once, in the order
+  in which they settled, and nil when none is left; it waits if it has to. The owner sends `keepSettled`
+  before the first fork; without it `nextSettled` signals `ScopeStateError`. The first to settle may have
+  failed: its `value` is `NoResult`.
 - A `fork:` into an open scope that is cancelled already, by a failure or by `cancel`, is
   accepted, and its body does not begin. `isCancelled` tells; `recordedOutcome` answers
   `#successful`, `#failed`, `#cancelled` or `#cancelledByOwner` once the scope has settled.
@@ -96,14 +100,15 @@ TaskScope run: [ :scope |
 "=> #(2 6 9)"
 ```
 
-The first result, and the rest stopped:
+The first result, whichever child has it, and the rest stopped:
 
 ```smalltalk run
 TaskScope run: [ :scope |
-    | quick slow answer |
-    quick := scope fork: [ 6 * 7 ].
+    | slow answer |
+    scope keepSettled.
     slow := scope fork: [ [ true ] whileTrue: [ Processor yield ] ].
-    answer := quick value.
+    scope fork: [ 6 * 7 ].
+    answer := scope nextSettled value.
     scope cancel.
     scope join.
     { answer. slow state. scope recordedOutcome } ]

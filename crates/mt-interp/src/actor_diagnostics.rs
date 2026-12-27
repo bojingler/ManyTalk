@@ -127,9 +127,9 @@ fn wait_edge(
             edge.known = true;
         }
         // A join or a scope's exit waits for the scope's members: a known edge to the first one
-        // that has not settled (ADR-018 J).
+        // that has not settled (ADR-018 J). `nextSettled` waits for any of them.
         WaitReason::Scope(scope) => {
-            if let Some(member) = ledger.with_scope(scope, |r| r.first_unsettled()).flatten() {
+            if let Some(member) = ledger.with_scope(scope, |r| r.awaited_member()).flatten() {
                 edge.target_pid = Some(member);
                 edge.known = true;
             }

@@ -25,5 +25,25 @@ A cancellation that an owner directs at its own scope ends at that scope: it is 
 children and to nobody else. A cancellation of the owner reaches the children through the owner, and
 ends both.
 
+`near value` waits for the one child that the owner has chosen. Where the first result of any child will do,
+the owner asks for the next child that has settled:
+
+```smalltalk
+TaskScope run: [ :scope |
+    | result |
+    scope keepSettled.       "before the first fork: the scope keeps what nextSettled has not answered"
+    scope fork: [ self quoteFrom: #near ].
+    scope fork: [ self quoteFrom: #far ].
+    result := scope nextSettled value.
+    scope cancel.
+    scope join.
+    result ]
+```
+
+The first to settle may have failed: `value` signals `NoResult` then, and the other child has been asked to
+cancel. For a first success let each child handle its error and answer nil, and ask until one has a result
+(the loop is in the class comment of `TaskScope`). Executable form: `testTheFirstResultOfAnyChild` of the
+same class.
+
 `scope cancel` waits for nothing. It is the join, or the end of the scope's body, that waits for the
 children's cleanup.

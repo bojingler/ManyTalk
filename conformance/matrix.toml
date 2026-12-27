@@ -3413,8 +3413,8 @@ text = "a scope that keeps its settled children, which settle in another order t
 source = "spec/foundation_specification.md:15090"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceNextSettledTest>>testChildrenAreAnsweredInTheOrderOfTheirSettlement"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-872"
@@ -3423,8 +3423,8 @@ text = "in such a scope, children that have settled before the owner asks, among
 source = "spec/foundation_specification.md:15091"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceNextSettledTest>>testChildrenThatHaveSettledBeforeAreAnswered"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-873"
@@ -3433,8 +3433,8 @@ text = "in such a scope, `nil` answered while the scope is open, the owner forki
 source = "spec/foundation_specification.md:15092"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceNextSettledTest>>testNilIsFinalOnlyWhereNoForkCanFollow"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-874"
@@ -3443,8 +3443,8 @@ text = "in such a scope, a cancellation of the owner accepted while it waits for
 source = "spec/foundation_specification.md:15093"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceNextSettledTest>>testACancelledWaitUsesUpNoChild"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-875"
@@ -3453,8 +3453,8 @@ text = "an offer of a supervised child signaled during that wait: with an answer
 source = "spec/foundation_specification.md:15094"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceNextSettledTest>>testAnOfferIsSignalledWhileTheOwnerWaits"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-876"
@@ -3463,8 +3463,8 @@ text = "in such a scope, a child to which the owner has lent storage: when the o
 source = "spec/foundation_specification.md:15095"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceNextSettledTest>>testAChildIsAnsweredWhenItsLoanHasReturned"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-877"
@@ -3473,8 +3473,8 @@ text = "in a transaction, for a scope opened outside it, the operation with no s
 source = "spec/foundation_specification.md:15096"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceNextSettledTest>>testATransactionRefusesBothBeforeEffect"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-878"
@@ -3483,8 +3483,8 @@ text = "in such a scope, a failed child answered while its siblings are unfinish
 source = "spec/foundation_specification.md:15097"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceNextSettledTest>>testAFailedChildIsAnsweredLikeAnyOther"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-879"
@@ -3493,8 +3493,8 @@ text = "the loop of §10.5 for a first success, over children that handle their 
 source = "spec/foundation_specification.md:15098"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceNextSettledTest>>testTheLoopForAFirstSuccess"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-880"
@@ -3504,8 +3504,8 @@ source = "spec/foundation_specification.md:15099"
 class = "I"
 applies_to = "resource-failure injection"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAForkThatCannotBeginIsAnsweredAsAFailedChild"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-881"
@@ -3514,8 +3514,8 @@ text = "the operation in a scope without the declaration signaling the scope-sta
 source = "spec/foundation_specification.md:15100"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceNextSettledTest>>testWithoutTheDeclarationTheOperationFails"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-882"
@@ -3524,8 +3524,8 @@ text = "the declaration after the first accepted child signaling the scope-state
 source = "spec/foundation_specification.md:15101"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceNextSettledTest>>testTheDeclarationComesBeforeTheFirstChild"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-883"
@@ -3535,8 +3535,8 @@ source = "spec/foundation_specification.md:15102"
 class = "I"
 applies_to = "collection timing"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceNextSettledTest>>testAScopeKeepsAResultUntilItHasAnsweredTheChild"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-884"

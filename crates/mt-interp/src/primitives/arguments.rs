@@ -305,6 +305,8 @@ pub static ARGUMENTS: &[(&str, u8)] = &[
     ("scopeCancel", 0),
     ("scopeFork", 2),
     ("scopeJoin", 0),
+    ("scopeKeepSettled", 0),
+    ("scopeNextSettled", 0),
     ("scopeRun", 1),
     ("scopeState", 0),
     ("scopedResultOutcome", 0),

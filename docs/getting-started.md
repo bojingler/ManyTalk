@@ -728,6 +728,10 @@ TaskScope run: [ :scope |
 "42"
 ```
 
+`quick value` waits for the child that the owner has chosen. Where the first result of any child will do,
+send `scope keepSettled` before the first fork and ask `scope nextSettled`: it answers the
+`ScopedResult` of whichever child settles next, each child once, and nil when none is left.
+
 A failing child cancels its unfinished siblings, and the join signals a `ScopeFailure` whose
 `failures` describe the children's failures by fork position — safe descriptions, never the
 child's exception object. The child's own unhandled-exception report goes to stderr:

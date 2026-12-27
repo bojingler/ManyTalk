@@ -8,7 +8,9 @@ at exit (F-34.3-073), repeated joins over one recorded outcome (F-34.3-074), a n
 after a caught join failure (F-34.3-075), scope operations refused to everyone but the owner
 (F-34.3-076), a cancelled future and a scoped result observed before the join (F-34.3-193), and
 closing an actor whose turn lends actor storage to a child while a transfer is pending, with
-the fixture ConformanceStructuredActor (F-34.3-197). ConformanceCollectionTest covers the parallel collections and reductions — one
+the fixture ConformanceStructuredActor (F-34.3-197). ConformanceNextSettledTest covers the owner's wait for
+the next settled child: the order, what ends the wait, what the scope keeps, and where it is refused
+(F-34.3-871 to F-34.3-879, F-34.3-881 to F-34.3-883). ConformanceCollectionTest covers the parallel collections and reductions — one
 distinct, stable logical process per callback (F-34.3-005), a callback observing a cancelled
 future failing its operation, not cancelling it (F-34.3-067, §9.3 as revised on 2026-10-19), cancellation-only parallelCollect: and parallelDo: (F-34.3-068,
 F-34.3-069), cancelled reduction nodes substituting nothing (F-34.3-070), empty operations
