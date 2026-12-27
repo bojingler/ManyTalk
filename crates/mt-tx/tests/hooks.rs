@@ -414,6 +414,7 @@ fn an_export_that_answers_a_retry_retries_the_attempt_and_the_next_one_delivers(
         reserve_failure: export::reserve_failure,
         export: retrying_export,
         reconstruct: export::reconstruct,
+        value_lost: export::value_lost,
         extract: transfer::extract,
     });
     RETRIES_LEFT.store(1, Ordering::SeqCst);
@@ -500,6 +501,7 @@ fn an_export_that_retries_leaves_the_reservation_unarmed() {
         reserve_failure: export::reserve_failure,
         export: unarming_export,
         reconstruct: export::reconstruct,
+        value_lost: export::value_lost,
         extract: transfer::extract,
     });
     UNARMED_RETRIES_LEFT.store(2, Ordering::SeqCst);

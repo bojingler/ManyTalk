@@ -312,42 +312,44 @@ ConformanceHandlerTransferTest >> testOnlyASignalReachesAHandlerAroundTheTransac
 
 { #category : #tests }
 ConformanceHandlerTransferTest >> testAForwardedNotificationThatNobodyTakes [
-	"§5.5.5, §18.5: the reconstruction is signalled at the entry of the transaction and has its default
-	action there. The signal of outer was raised in the transaction and ended with it: the
-	transaction's expression has the action's value, nil, and the handler goes on after it, though
-	outer does not return. pass raised no signal: the one that it passed goes on and has the value, as
-	without a transaction, and the handler does not go on."
-	#(#(#outer #afterTheTransaction 1) #(#pass #afterTheSignal 0)) do: [ :row |
+	"§18.2, §18.5: the reconstruction is signalled at the entry of the transaction and has its default action
+	there. The action returns, its value is discarded, and that expression signals a TransactionFailure with the
+	Notification as its cause, after outer as after pass. The search for its handler begins there, so one that the
+	forwarding handler has set up around the transaction takes it, though pass and outer skip that one. Up to
+	0.10.0 the transaction had the value nil after outer, and after pass the signal that was passed."
+	#(#outer #pass) do: [ :operation |
 		#(#transaction #child) do: [ :way | | pair start answer |
 			pair := self pair.
 			start := self markTraceStart.
 			answer := [ { #afterTheSignal. Notification signal: 'forwarded' } ] on: Notification do: [ :n | | value |
-				value := self
+				value := [ self
 					run: [
 						pair left: #tentative.
-						self forward: n with: row first.
+						self forward: n with: operation.
 						self class note: #returned ]
-					in: way.
+					in: way ] on: Error do: [ :e | e return: { e class. e reason. e cause class. e cause messageText } ].
 				self class note: #wentOn.
-				{ #afterTheTransaction. value } ].
-			self assert: { row at: 2. nil } equals: answer.
-			self assert: (row at: 3) equals: (self arrivalsAt: #wentOn since: start).
+				value ].
+			self assert: { TransactionFailure. #defaultActionReturned. Notification. 'forwarded' } equals: answer.
+			self assert: 1 equals: (self arrivalsAt: #wentOn since: start).
 			self assert: #entry equals: pair left ] ].
 	self assert: 0 equals: (self arrivalsAt: #returned)
 ]
 
 { #category : #tests }
 ConformanceHandlerTransferTest >> testANotificationThatEveryHandlerPassesOutOfATransaction [
-	"§5.5.5, §18.5: the second handler passes the reconstruction out of a transaction of its own. Nobody
-	takes that one either, and the value of its default action goes back through both signals to the
-	first; no handler goes on, and their cleanup blocks run."
+	"§18.2, §18.5: the second handler passes the reconstruction out of a transaction of its own. Nobody takes that
+	one either. Its default action returns, and the second transaction's expression signals what has happened. No
+	handler goes on, and their cleanup blocks run. Up to 0.10.0 the value went back through both signals."
 	| answer |
-	answer := [ [ { #late. Notification signal: 'forwarded' } ]
+	answer := [ [ [ { #late. Notification signal: 'forwarded' } ]
 		on: Notification
 		do: [ :n | [ Transaction atomic: [ n pass ]. self class note: #wentOn ] ensure: [ self class note: #cleanup ] ] ]
 		on: Notification
-		do: [ :n | [ Transaction atomic: [ n pass ]. self class note: #wentOn ] ensure: [ self class note: #cleanup ] ].
-	self assert: { #late. nil } equals: answer.
+		do: [ :n | [ Transaction atomic: [ n pass ]. self class note: #wentOn ] ensure: [ self class note: #cleanup ] ] ]
+		on: TransactionFailure
+		do: [ :e | e return: { e reason. e cause class. e cause messageText } ].
+	self assert: { #defaultActionReturned. Notification. 'forwarded' } equals: answer.
 	self assert: 2 equals: (self arrivalsAt: #cleanup).
 	self assert: 0 equals: (self arrivalsAt: #wentOn)
 ]

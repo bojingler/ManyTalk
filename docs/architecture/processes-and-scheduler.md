@@ -69,7 +69,9 @@ outcome's place, the cleanups that remain run, and the process ends as failed wi
 retained in its description. A failure that a scope, a parallel operation or a transaction delivers to
 a cancelled owner goes the same way (`Interpreter::signal_failure`). A `^` out of any of these cleanups ends
 the cleanup, and the exit goes on; only the `^` of a handler outside a failing scope, which has taken a
-signal of the cleanup, is a transfer of that handler and is performed (`Process::return_stops_at`; §5.4, §8.3, §8.9, §10.8, §18.4; ADR-003's amendments of slice NF1 and of
+signal of the cleanup, is a transfer of that handler and is performed. That transfer, and a completion or a
+restart in its place, is not replaced in its turn by a `^` out of a cleanup that it runs within the scope
+(`Process::return_stops_at`; §5.4, §8.3, §8.9, §10.8, §18.4; ADR-003's amendments of slice NF1 and of
 2026-12-25).
 
 **Handlers, signals and restarts are frames** ([ADR-040](../adr/ADR-040-restarts-and-their-transfers.md)
@@ -78,7 +80,10 @@ A, B). An activation of `on:do:` carries `Marker::Handler`, one that establishes
 slots. The signal of an exception is the frame of its search or of its running handler, or the
 activation that runs its default action (`Marker::DefaultAction`). `pass` pushes such a frame too, which
 says that it is no signal. `Process::signal_of` answers the innermost live one that is, and none where the
-handler that goes on has outlived its own (§10.8): an earlier signal is another handler's. The frame also
+handler that goes on has outlived its own (§10.8): an earlier signal is another handler's. From a frame that
+`pass` pushed it goes to the signal of the handler that has passed, though a later one may lie between. The search for a
+handler leaves out those between a running handler block and the `on:do:` of its handler
+(`Process::search_frames_below`; §5.5.5). The frame of a signal also
 holds whether the signal can be resumed: its first step asks the exception's class, once
 (`Interpreter::ask_resumable`), and every later question is answered from there
 (`Process::signal_resumable`). From the signal follow the restarts an exception sees (`Process::restarts_below`), where a resumption

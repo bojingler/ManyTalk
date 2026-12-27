@@ -350,7 +350,7 @@ use crate::placeholders::global_names;
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{rt_set_bookkeeping_slot, rt_slot, small};
 use crate::unwind::Forwarder;
-use crate::{Interpreter, NonResumable, Step, VmError};
+use crate::{Interpreter, Step, VmError};
 
 /// The session's transaction totals as one worker counts them (slice WS-E11; ADR-019 N as
 /// amended; §31: "attempts and retries; conflict metadata"): relaxed, an implementation
@@ -624,6 +624,14 @@ impl Abandoned {
     }
 }
 
+/// `TxHooks::value_lost` (§18.2, §19.8): the `TransactionFailure` that the expression of a transaction
+/// signals when the default action of the exception that crossed its boundary has returned, with that
+/// exception, the first argument, as its cause. The second is the reservation that the frame of the
+/// delivery held, which it takes under a shortage (§27.6.4), as [`Reconstruct`] does. The implementation
+/// roots both across its allocations.
+pub type ValueLost =
+    fn(&mut Interpreter, &mut Heap, &mut Process, Oop, Oop) -> Result<Oop, VmError>;
+
 /// `TxHooks::extract` (§18.5, §§19.3–19.5; ADR-040 F.1, F.2, F.7): before anything unwinds, replaces
 /// the operands of a transfer that abandons the scopes given by what may leave them — an operand that
 /// is not discarded by itself, a discarded completed value by a copy, a discarded block by a new one
@@ -644,6 +652,8 @@ pub struct TxHooks {
     pub export: ExportFailure,
     /// The reconstruction after the rollback ([`Reconstruct`]).
     pub reconstruct: Reconstruct,
+    /// The failure where the default action of what has crossed returns ([`ValueLost`]).
+    pub value_lost: ValueLost,
     /// The extraction before a handler completion leaves a transaction ([`Extract`]).
     pub extract: Extract,
 }
@@ -3429,11 +3439,10 @@ impl Interpreter {
     ) -> bool {
         (boundary + 1..search).any(|below| {
             let delivery = match process.frames[below].kind {
-                FrameKind::Native(NativeKind::Forwarded { exception: of, .. }) => of == exception,
-                FrameKind::Native(NativeKind::AfterFault(FaultCompletion::PushValue)) => {
-                    process.frames[below + 1].receiver == exception
-                        && self.non_resumable_kind(exception) == Some(NonResumable::Boundary)
-                }
+                FrameKind::Native(
+                    NativeKind::Crossed { exception: of, .. }
+                    | NativeKind::Forwarded { exception: of, .. },
+                ) => of == exception,
                 _ => false,
             };
             delivery && process.goes_on_with(below, search, exception)

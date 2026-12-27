@@ -348,7 +348,8 @@ NestedTransactionTest >> testAnExceptionForwardedInALayerCrossesTheTransactionTo
 	"§18.1: a handler in a layer is a handler within the enclosing transaction, so a Warning or
 	Notification it forwards that no further handler there accepts crosses that transaction's
 	boundary as well, whatever the number of layers: nothing is committed and the handler outside
-	receives it, or the default action runs outside. The discard of the layer used to end the
+	receives it, or the default action runs outside and atomic: signals what has been lost (§18.2). The
+	discard of the layer used to end the
 	forwarding, and the transaction committed without the layer's part. signal forwards nothing: the
 	signal in a layer has its default action there, and all the layers' writes are committed."
 	| cell |
@@ -360,10 +361,10 @@ NestedTransactionTest >> testAnExceptionForwardedInALayerCrossesTheTransactionTo
 					cell at: 1 put: 1.
 					self forward: forward class: class layers: layers in: cell ] ] on: class do: [ :e | e return: #outside ].
 				self assert: { #outside. 0. 0 } equals: { answer. cell at: 1. cell at: 2 } ] ] ].
-	self assert: (Transaction atomic: [
+	self assert: Notification equals: ([ Transaction atomic: [
 		cell at: 1 put: 1.
 		self forward: [ :e | e pass ] class: Notification layers: 1 in: cell.
-		#committed ]) isNil.
+		#committed ] ] on: TransactionFailure do: [ :e | e return: e cause class ]).
 	self assert: 0 equals: (cell at: 1).
 	0 to: 3 do: [ :layers | | answer |
 		cell at: 2 put: 0.

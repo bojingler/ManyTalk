@@ -6,7 +6,7 @@ that defines it.
 
 | Term | Meaning | Where |
 |---|---|---|
-| Abort boundary | The point a transaction's failure crosses: rollback first, then a reconstruction outside, never resumable. An exception that no handler inside accepts crosses it, except a `Warning` or `Notification`, whose default action runs inside unless a handler there forwards it | §18.1–18.3 |
+| Abort boundary | The point a transaction's failure crosses: rollback first, then a reconstruction outside, never resumable. An exception that no handler inside accepts crosses it, except a `Warning` or `Notification`, whose default action runs inside unless a handler there forwards it. Where nobody outside takes what has crossed and its default action returns, the transaction's expression signals `TransactionFailure` | §18.1–18.3 |
 | Acceptance (point) | The single indivisible event at which an effectful operation takes effect; before it nothing has happened, after it the operation is never reported as a pre-acceptance failure | §4.11.3, Companion §0 |
 | Admission | The decision to accept a logical obligation (child, lease, endpoint, message) after securing the capacity to settle it | §27.6, Companion §3–4 |
 | Admission ledger | Pre-reserved runtime records (child, lease, endpoint, aggregate) that make settlement possible without allocation | §27.6.9 |

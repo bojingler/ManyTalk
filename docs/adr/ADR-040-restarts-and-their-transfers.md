@@ -150,8 +150,17 @@ Everything in §5.5.5 and §5.5.6 is read from that one rule (`Process::signal_o
 | `outer`, non-resumable | `pass` |
 | Is the signal active? | There is such a frame in this process; else `CannotReturn` |
 
-A `pass` frame always has its signal beneath it, because the passing handler runs for the innermost
-signal frame of the exception. So the frames need no reference to one another.
+A `pass` frame always has its signal beneath it: that of the innermost handler of the exception which runs below
+it and has not ended. So the frames need no reference to one another. *Corrected on 2026-12-27:* this
+said the innermost signal, and that can be a later one. The handler signals the exception again, the default
+action of that signal runs a handler of what it signals itself, or its search runs a predicate, and there the
+exception is passed. The value went to the later signal, and the handler block went on after its `pass`. Now the
+walk passes over the signals above the `on:do:` of the handler, or of the predicate, whose code sends
+(`Process::signal_from`). A default action that sends `pass`, itself or in a handler that it has set up, is no
+such code. The text does not speak of it. It keeps its own signal, which lasts as long as the action does
+(§5.5.6), and the handlers below the running one are asked; where none runs, it is `CannotReturn`.
+`resignalAs:` is relative to the handler too and goes to the same signal (`Process::signal_handled`). `resume:`
+and the restarts go by the innermost signal, as while an `outer` lasts (§5.5.5).
 
 **The standard restart** is not a frame. It is visible exactly when *e* is resumable and no
 reconstruction (`Interpreter::non_resumable_kind`), it takes one argument, and `invokeRestart:
@@ -183,6 +192,39 @@ The handler search, `enclosingHandlerSelectors`, `signal_of`, the lookup of the 
 the restart walk all use it. The handler floor brings the walk (§8.3, §18.4; ADR-003 amended there);
 this decision only adds readers. An ended signal has no live frame.
 
+*Whom a signal of a handler block asks (0.11.0; §5.5.5; the administrator, 2026-12-26).* The handlers that the
+block has set up, then those that enclose the `on:do:` of its handler. The block runs at the signal point, so
+on the stack the handlers between lie below it, and up to 0.10.0 they were asked: a handler that had been
+passed over took the errors of the one that was chosen. `Process::search_frames_below` is the walk of live
+frames with one mark more. At a `HandlerRun` frame, which names its handler, it goes on from the `on:do:`, and
+what it comes to before that is passed over. The search leaves out the handlers there, and
+`enclosingHandlerSelectors` with it. It leaves out nothing else:
+
+- *A boundary* applies before a handler outside it is asked. An `Error` of a handler outside a task scope, whose
+  block runs on top of the body, makes the body fail (§10.8), and what leaves a transaction crosses it (§18.2).
+  The scope failure is a signal of its own, and since the block has been unwound by then, the handler that
+  raised the `Error` may take it.
+- *An answer plan* of a block between is asked. The signal arises in the governed block, as that of an `outer`
+  does (§19.12.4).
+- *Restarts* are seen from the signal point (§5.5.3); `restarts_below` keeps its own walk.
+
+The frame decides, not who has sent the message. So a cleanup block within the handler block belongs to it,
+and a cleanup that runs as the handler leaves does not: the frame has gone. The frame of a handler that has
+outlived its signal counts, though it has ended (below).
+
+*What a default action signals* is searched from the signal whose default action it is. After `outer` of a
+resumable exception that is the `outer` expression, in the handler block. `pass` signals nothing, and a handler
+that only passes on changes nothing: at the frame of a default action that says so (`RunsFor::PassedSignal`)
+the walk goes on from the signal that was passed, as if no handler had accepted it. Even a handler that has
+passed it is asked (the administrator, 2026-12-26), one or several in a row, though its
+`on:do:` is marked as active: the walk finds each of its blocks on the stack below the frame of a default
+action for the signal that the block has passed (`Process::has_only_passed`). The frame alone says so, and no mark
+has to be taken back where a restart leaves the action for that very block. A handler can so run a second block
+above its first, each with a frame and an activation of its own; `Process::prune_handlers` leaves the `on:do:`
+active until the last has gone. A handler
+whose block raised the exception in the first place has not passed it and still runs. After a crossing
+the signal is the reconstruction, at the entry of the transaction.
+
 *A handler that outlives its signal (0.10.0; §5.5.5, §10.8).* A handler from outside a task scope takes a
 signal of a failing body's cleanup, and the body fails again in the handler: the signal ends, the handler goes
 on. If the same exception has an earlier signal outside the scope, that one is live, but it is another handler's.
@@ -198,8 +240,12 @@ and has not ended decides.**
   and the one before it decides, with its signal (§18.4, the table on what an exit ends).
 
 `signal_of` sees this on its one walk, at the ended `HandlerRun` frame, which names its handler, and stops
-there. `signal_passed_by` looks for a signal in the same way. `goes_on_with` only counts the signals above a
-delivery and needs no such rule.
+there. `signal_passed_by` looks for a signal in the same way, and so does `goes_on_with`, which asks whether a
+search belongs to the first signal of the exception above a delivery. *Corrected on 2026-12-27:* it
+counted the signals there and wanted one. After an exit the frames of a second signal are still on the stack
+while a cleanup block runs, and a `pass` of the first one there asked a handler that is passed over (§18.5).
+*Rejected:* to count the live ones. The delivering signal can have ended too, and a new `signal` in the cleanup
+block would pass for it.
 
 ### D. Inspection
 
@@ -408,8 +454,8 @@ Built: A to E, without step 3 of E. What the sections above leave open:
   `#resume` and the exception `isResumable`; the runtime adds that it is no reconstruction, and the
   transfer is `Pending::Resume` to the signal's frame. `exceptionRestarts` answers the runtime's half
   as its first element.
-- **Every search for a signal's frame is `signal_of`**: `resume:`, `resignalAs:`, `primAnswer:`, the
-  inspection and the invocation. `return:`, `retry`, `retryUsing:`, `pass` and `outer` look up the
+- **Every search for a signal's frame is `signal_of`**: `resume:`, `primAnswer:`, the inspection and the
+  invocation; that of `resignalAs:` since 2026-12-27 `signal_handled` (section B). `return:`, `retry`, `retryUsing:`, `pass` and `outer` look up the
   active handler (`find_handler`), as before, and `resignalAs:` does so first: without a running
   handler it goes nowhere, although the signal may be active (§5.5.5). `Pending::Resume` names that
   frame (`signal`, in place of `run`), which may be the activation of a default action.
@@ -420,22 +466,17 @@ Built: A to E, without step 3 of E. What the sections above leave open:
   allocation lease does not receive it.
 - **What a default action's value means after a crossing** (F.6, with question 1). The reconstruction
   is signalled anew, at the entry of the transaction, and it is not resumable. When no handler takes
-  it, its default action runs there. Whose value the action's answer is depends on which signal has
-  crossed (§18.5, "The offer point of a forwarded exception"):
-  - *`outer` of a resumable exception* raised a signal in the transaction. It ended with the
-    transaction, and the reconstruction stands in its place at the entry. The transaction's expression
-    has the value, and the handler goes on after it. `outer` itself has not returned.
-  - *`pass`, and `outer` of any other exception,* raised none: "The signal that continues was raised
-    beyond the boundary." That signal's expression has the value, as without the transaction, and the
-    handler does not go on (§5.5.5).
+  it, its default action runs there. *Amended for 0.11.0* (§18.2, the administrator, 2026-12-26): its value
+  is nobody's. It is discarded, and the expression of the outermost transaction signals a
+  `TransactionFailure` with the reconstruction as its cause (ADR-019 L.1), after `outer` as after `pass`, and
+  whether or not the signal that was passed still lives. The failure is a new signal in the block of the
+  forwarding handler, so a handler that this one has set up around the transaction is asked.
 
-    That signal can have ended while its handler goes on: a cleanup of a failing body raised it, the
-    handler lies outside the task scope, and the body has failed again in the handler (§10.8; ADR-003,
-    amendment of 2026-12-25). Then no expression can have the value, and `CannotReturn` is signalled where
-    the exception was forwarded (§5.5.6): at the `pass`, or, where that stood in a transaction, at the
-    transaction's entry. The scope with the `pass` in it was discarded before anybody was asked, and no
-    handler or cleanup of it is left. The reconstruction is a signal at the entry (§18.5), so that is the
-    innermost expression of the forwarding handler which still runs and stands for the `pass`.
+  Up to 0.10.0 the value depended on which signal had crossed (§18.5, "The offer point of a forwarded
+  exception"). `outer` of a resumable exception raised one in the transaction, which ended with it, and the
+  transaction's expression had the value. `pass` raised none, so the signal that it passed had it, or, where
+  that had ended meanwhile, `CannotReturn` was signalled at the transaction's entry. For the offer point the
+  difference remains.
 
   So `pass` travels with the crossing (`Pending::Forward`, `NativeKind::Forwarded`), through every
   scope that the exception leaves. An `outer` or a `pass` that a later handler sends to the
@@ -458,7 +499,7 @@ Built: A to E, without step 3 of E. What the sections above leave open:
   what still uses its storage (§4.21.9; `allocation_lease_in_use`), no longer by the primitive of its
   method.
 - **Question 7's test** is `ConformanceRestartTest >>
-  testWhichHandlersASignalOfAHandlerBlockReaches`.
+  testWhichHandlersASignalOfAHandlerBlockReaches`, turned round for 0.11.0.
 
 ## Implementation notes (stage R3a, for restarts)
 
@@ -541,8 +582,8 @@ The readings below are what is built. The administrator approved the wording for
    the exception environment of its `on:do:`. From the code, not yet from a run, the search also
    asks the handlers between the first signal point and that `on:do:`, which the first search has
    passed. The text does not decide it. *Settled for 0.10.0:* unchanged. R2 pins today's behaviour
-   with a test whose comment says that it is no rule of the text.
-   *Decided for 0.11* (D249): the ANSI rule; the handlers in between are not asked.
+   with a test whose comment says that it is no rule of the text. *Settled for 0.11.0* by the
+   administrator (2026-12-26): the ANSI rule, §5.5.5; section C has it.
 8. **§18.5, the receiver of a carried block that is itself a block of the scope.** The table has the
    receiver "extracted as an argument is", and the second rule below it counts a receiver that is a
    block with what can be exported; the last rule names only "the blocks that its bindings hold".

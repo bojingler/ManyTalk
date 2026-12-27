@@ -6,7 +6,9 @@ transfer: return: (unwind to the on:do: and answer a value there), retry / retry
 and evaluate the protected block, or another block, again), resume: (answer a value from the
 signal send, resumable exceptions only), pass / outer (hand the exception to the next enclosing
 handler), or invokeRestart: (choose a recovery that code around the signal has established with
-withRestart:do:). Falling off the end of a handler block is return: of its value. Unwinding runs
+withRestart:do:). Falling off the end of a handler block is return: of its value. A signal of a handler
+block asks the handlers that the block sets up and then those that enclose the on:do: of its handler; those
+between that on:do: and the first signal point have been passed over and are not asked (§5.5.5). Unwinding runs
 ensure: and ifCurtailed: blocks (§8.3). A language exception never undoes preceding ordinary
 mutations (§5.1).
 
@@ -27,7 +29,9 @@ leaves the transaction, and what the block did is discarded; so does a handler i
 chooses a restart outside it (§18.5; the class comment of Transaction).
 
 When no handler accepts the exception, defaultAction runs in the signalling context and its
-result is the value of signal. The control transfers are primitives of the interpreter; the
+result is the value of signal. For an exception that has left a transaction it runs outside the outermost
+one, and its result is lost: the expression of that transaction signals TransactionFailure with the
+exception as its cause (§18.2). The control transfers are primitives of the interpreter; the
 per-exception handler bookkeeping is runtime-protected state, not an instance variable.
 signalContext is the activation that sent signal, or nil where the exception lies in another
 owner's storage that the signaller writes under a lease (a settled child's exception, §4.21.9): no
@@ -171,8 +175,9 @@ Exception >> resume [
 Exception >> pass [
 	"Hand the receiver to the next enclosing handler, as if the running one had not accepted it: I
 	do not return. If that handler resumes, the value is that of the original signal send, and so
-	is the value of the default action where there is no such handler (§5.5.5). Outside an active
-	handler: CannotReturn, as return: says."
+	is the value of the default action where there is no such handler (§5.5.5), unless I have left a
+	transaction on the way (§18.2; TransactionFailure). Outside an active handler: CannotReturn, as return:
+	says."
 	<primitive: #exceptionPass>
 	^ self primAnswer: self defaultAction
 ]
@@ -185,7 +190,8 @@ Exception >> outer [
 	answers. An exception that is not resumable is passed (§5.5.5). Outside an active handler:
 	CannotReturn, as return: says. Inside a transaction that the handler has entered I do not
 	return: the transaction is discarded first, and the outer handlers receive a reconstruction
-	(§18.5). When none takes it, the handler goes on after the transaction."
+	(§18.5). When none takes it and its default action returns, the transaction's expression signals
+	TransactionFailure (§18.2)."
 	^ self isSignalResumable ifTrue: [ self primOuter ] ifFalse: [ self pass ]
 ]
 

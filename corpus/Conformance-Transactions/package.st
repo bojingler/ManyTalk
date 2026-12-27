@@ -10,6 +10,8 @@ silent conflict recovery (F-34.3-090) and another writer's value standing after 
 (F-34.3-196) and the Warning and Notification rule of §18.1 as revised on 2026-10-20 (F-34.3-229,
 F-34.3-230); ConformanceAbortiveExitTest the cleanup blocks of a transaction's and a closed child's
 abortive exit, §18.4 as revised on 2026-12-24 (F-34.3-662 to F-34.3-666, F-34.3-671, F-34.3-672);
+ConformanceCrossedDefaultActionTest the default action of what has crossed, §18.2 as revised on 2026-12-26,
+with the signal ConformanceLeavingSignal, whose own handler can leave that action;
 ConformanceHandlerTransferTest a handler that has entered a transaction or a closed child, §18.5 (F-34.3-390
 to F-34.3-392, F-34.3-395, F-34.3-398, F-34.3-399, F-34.3-404, F-34.3-668 to F-34.3-670);
 ConformanceTransferredBlockTest the blocks that such a handler's operation or a restart's arguments carry
@@ -19,8 +21,8 @@ to F-34.3-729) and what outer meets on its way out, §18.5 (F-34.3-400 to F-34.3
 ConformanceResumableSignal, which offers #resume, and ConformancePassingWarning, whose default action
 passes it; ConformanceResignalTest a Warning or Notification that
 a handler signals again with signal, which stays in the transaction (§18.1, F-34.3-829), with the fixtures
-ConformanceAnsweringWarning, ConformanceSelectingBlock and ConformanceGuardedSignal, whose signal has a
-handler of its own; ConformanceFailureExitTest what a cleanup block cannot do while a failure ends its
+ConformanceAnsweringWarning, ConformanceSelectingBlock, and ConformanceGuardedSignal and
+ConformanceInsistingSignal, whose signal has a handler of its own; ConformanceFailureExitTest what a cleanup block cannot do while a failure ends its
 process or the body of its task scope (§5.4, §10.8); ConformanceTransactionEffectTest the
 rejection of observations of terminal
 producers (F-34.3-111). ConformanceTransactionCase is the shared harness, ConformanceTransactionalPair

@@ -351,6 +351,66 @@ moved: an error that 1,000 nested handlers each `pass` takes a tenth longer than
 
 ### Changed
 
+- **What a handler block signals no longer asks the handlers that were passed over** (§5.5.5; ADR-040 C). In
+  `[ [ KeyNotFound signal ] on: ZeroDivide do: [ :e | 0 ] ] on: KeyNotFound do: [ :e | 1 / 0 ]` the inner handler
+  took the error of the outer one, and the expression answered 0. A signal of a handler block now asks the
+  handlers that the block sets up and then those around its own `on:do:`, as in standard Smalltalk, so this
+  error goes further out. To handle it, write the handler into the block,
+  `do: [ :e | [ 1 / 0 ] on: ZeroDivide do: [ :other | 0 ] ]`, or around the whole expression. The same holds for
+  an exception that a handler signals again with `signal`, and `isNested` answers accordingly. What the default
+  action of a passed exception signals asks the handlers from the first signal on, as if nobody had passed it:
+  the one that did so is asked as well, and one around the `pass` is not. Unchanged: a cleanup block that runs as the handler leaves asks the
+  handlers around itself; restarts are seen from the signal point; and where the handler lies outside a task
+  scope whose body has signalled, an error of its block still fails that scope.
+- **A transaction that is lost no longer passes for one that has answered nil** (§18.1, §18.2; ADR-019 L.1,
+  L.6). An exception leaves the transaction, nobody outside handles it, and its default action returns. Up to
+  0.10.0 `atomic:` answered the value of that action, and the program went on without what the transaction had
+  written. Now the expression signals `TransactionFailure`, and `cause` is the exception. The `reason` is
+  `#defaultActionReturned`.
+
+  ```smalltalk
+  Transaction atomic: [ cell at: 1 put: 1. Exception new signal. 5 ]
+  Transaction atomic: [ [ Warning signal: 'low' ] on: Warning do: [ :e | e pass ] ]
+  Transaction atomic: [ [ MyNote signal ] on: MyNote do: [ :e | e pass ] ]    "a Notification without a schema"
+  ```
+
+  | | Up to 0.10.0 | Now |
+  |---|---|---|
+  | The first | nil, and the write is gone | a `TransactionFailure`; unhandled, it ends the process |
+  | The second | shows the message, then nil | shows the message, then a `TransactionFailure` whose cause is the `Warning` |
+  | The third | nil | a `TransactionFailure` with the tag `#MyNote`; unhandled, it ends the process |
+
+  To go on without the transaction, say so with a handler around it:
+  `[ Transaction atomic: [ … ] ] on: TransactionFailure do: [ :e | e return: nil ]`. To keep what it has
+  written, handle the exception inside. In a nested transaction the default action does not run at all: the
+  exception leaves the transaction around as well, and only the outermost expression fails. A handler that
+  has entered a transaction and forwards its exception out of it with `pass` or `outer` meets the same: a
+  handler around that transaction gets the failure. A cancelled task whose cleanup block loses a transaction
+  so fails with it, as after any other error there; it ended as cancelled. Unchanged: an exception whose
+  default action ends the process, such as `ZeroDivide`, ends it under its own name, and a `Warning` that
+  nobody forwards stays in the transaction.
+- **Where a handler or a restart takes a task scope out of a failure, a later `^` no longer changes that**
+  (§10.8; ADR-003's amendment of 2026-12-25). The body of the scope is failing, and a handler outside takes a
+  signal of its cleanup block and leaves, by `^`, `return:` or a restart. A cleanup block that this transfer runs
+  within the scope may have a `^` of its own. It is dropped, and the transfer goes on, in two more places:
+
+  ```smalltalk
+  [ TaskScope run: [ :scope | [ ZeroDivide signal ] ensure: [ Warning signal ] ] ]
+      on: Warning
+      do: [ :e | [ ^ #first ] ensure: [ ^ #second ] ]
+  ```
+
+  In a cleanup block of the handler itself: this answered `#second` in 0.10.0 and answers `#first` now, also where
+  a further handler, set up within that cleanup block, has the `^` (F-34.3-885). If the
+  other value is meant, put it into the handler's own `^`. So it is in a cleanup block of a handler that has
+  passed the signal on to that one with `pass` or `outer`. And in a cleanup block within a further
+  `TaskScope run:` that the cleanup block of the body has opened: there the handler's transfer was lost, and
+  the `ScopeFailure` came. And between two failing bodies, the inner scope in a cleanup block of the outer one
+  (F-34.3-870): a restart leaves both, and a handler within that cleanup block takes a signal of the inner body
+  and has a `^` that would leave the block. 0.10.0 dropped the `^` and the restart with it, and the outer
+  body's `ScopeFailure` came. The restart goes on now, and its block is evaluated. Unchanged: where no body is failing, and once the scope has been left, the later `^`
+  replaces the earlier exit; a `^` that stays in a method which the cleanup block calls is performed; and so is
+  the `^` of a handler outside the cleanup block that takes a signal of it.
 - **0.9.3 accepted** (D218) and released; the roadmap moves to 0.10.0.
 - **The exponent of an Integer literal is 10,000 at most** (§1.11). `1e2147483647` names a number of two
   billion digits, and whoever read it, a compiler or `asNumber` on a text from outside, was busy
@@ -707,6 +767,11 @@ moved: an error that 1,000 nested handlers each `pass` takes a tenth longer than
 
 ### Fixed
 
+- **The answer plan of a block is asked for a passed exception also when its signal has ended** (§19.12.4; ADR-041).
+  A cleanup block in the failing body of a task scope signals, a handler outside takes that, and the body fails
+  again in the handler, which ends the signal. If the handler then passes the exception out of a transaction, the
+  plan of the scope is asked for it, with the restarts around that transaction. It was asked only while the signal
+  lasted; the specification asks where it was raised.
 - **A transaction no longer commits when a cleanup block sends `return:` to the exception whose handler has
   entered it, while an error leaves it** (§18.4; ADR-003's amendment of slice NF1). `[ Error signal ] on:
   Error do: [ :e | Transaction atomic: [ cell at: 1 put: #tentative. [ ZeroDivide signal ] ensure: [ e

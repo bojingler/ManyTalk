@@ -11,11 +11,11 @@ Transcript, which defers inside a transaction to its commit, so it appears when 
 commits and never when it aborts or for an attempt a retry discards. A handler within the
 transaction may forward me with pass or outer: then I cross, aborting the transaction, and
 a handler outside receives a fresh Warning with my messageText (my typed escape schema), which
-cannot be resumed (TransactionBoundaryError); unhandled outside, that Warning prints and atomic:
-answers nil. signal forwards nothing: a handler that signals me again, or signals a new Warning,
-runs the default action there and goes on. A subclass declares its own escape schema to reach
+cannot be resumed (TransactionBoundaryError). Unhandled outside, that Warning prints, and then atomic:
+signals TransactionFailure with it as the cause (§18.2). signal forwards nothing: a handler that
+signals me again, or signals a new Warning, runs the default action there and goes on. A subclass declares its own escape schema to reach
 handlers of its class across the boundary: schemas are not inherited (§19.11.2), and a forwarded
-subclass without one crosses as a TransactionFailure, whose default action answers nil."
+subclass without one crosses as a TransactionFailure, which ends the process where nobody takes it."
 Class {
 	#name : #Warning,
 	#superclass : #Exception,

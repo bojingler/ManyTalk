@@ -5,15 +5,21 @@ escape schema of its own (schemas are not inherited, §19.11.2), its schema decl
 delivery, a field violated its kind (§19.11.6), an identity allocated in the aborted attempt was
 in the payload, directly or embedded in a value (§19.5, §19.11.5), or a value of the attempt was
 too large to copy out — or when reporting itself was exhausted (§27.6.4, §27.6.10 row 3). I never
-masquerade as the original class (§19.11.7): no handler of that class receives me. I retain no
-hidden reference (§19.8): nothing the aborted attempt allocated, no rejected payload. I am an
-Error, and not resumable: resuming me signals TransactionBoundaryError (§18.3).
+masquerade as the original class (§19.11.7): no handler of that class receives me. The other case is
+an exception that arrived typed and that nobody took: where its default action returns, the program
+does not go on as if nothing had been lost, and the transaction's expression signals me with it as my
+cause (§18.2). I retain no hidden reference (§19.8): nothing the aborted attempt allocated, no
+rejected payload. I am an Error, and not resumable: resuming me signals TransactionBoundaryError
+(§18.3).
 
 - description: the FailureDescription the export produced (the tag, the explicitly converted
   payloads, isOmitted, isTruncated, the bounded causes), or nil under exhaustion;
 - tag: the schema's tag or the original class name, as a Symbol;
 - reason: #descriptive (the delivery is descriptive), #unsupported (a typed description whose
-  schema names no class a reconstruction could establish), #encodingExhaustion or
+  schema names no class a reconstruction could establish), #defaultActionReturned (the other case:
+  description is nil, and cause is the exception, so a program finds it with
+  [ Transaction atomic: [ … ] ] on: TransactionFailure do: [ :e | e cause ]; where a future or a task
+  hands me on, its outcome has it: failureDescription causes), #encodingExhaustion or
   #reconstructionExhaustion (reporting could not allocate, or a fault was injected), #stepLimit
   (the transaction reached a step limit of Transaction stepLimit:during:, ADR-019 B.12 as
   amended for ADR-T01 H3: no exception crossed; the tag is #StepLimitExceeded, a Symbol that
@@ -26,11 +32,9 @@ My messageText is the tag's name: the tag Symbol itself. The runtime creates me 
 rollback, below the boundary, and signals me at the atomic: send, with the tag of the process's
 own allocation domain; under exhaustion it fills, without allocating, the instance the process
 reserved at the transaction's entry (ADR-019 L.7) — armed before the rollback with the tag and
-the origin — and spends the reservation. Unhandled, my default action ends the process, as an
-unhandled Error's does, when my origin is #error, and answers nil when it is #nonError: a
-Notification or Warning subclass without a schema of its own that pass or outer forwards crosses
-as me (L.1), and must not end a process the original, unhandled outside a transaction, would have
-left running.
+the origin — and spends the reservation. Unhandled, I end the process, as every Error does, whatever my
+origin (§18.2). Up to 0.10.0 my default action answered nil for #nonError, and the transaction was lost
+without a word.
 My typed escape schema lets me cross later boundaries as myself — a future's result, another
 transaction's abort: with the tag, the reason, the origin and the description of the first
 crossing. My lapsedOffer is that of the last one (§19.12.11). The accessors are corpus choices; my layout is
@@ -58,7 +62,7 @@ Class {
 TransactionFailure class >> reasons [
 	"The reasons a TransactionFailure carries (ADR-019 L.6); the runtime names them by these
 	Symbols, so it finds them interned and fills the reserved instance without allocating."
-	^ #(#descriptive #unsupported #encodingExhaustion #reconstructionExhaustion #stepLimit)
+	^ #(#descriptive #unsupported #encodingExhaustion #reconstructionExhaustion #defaultActionReturned #stepLimit)
 ]
 
 { #category : #constants }
@@ -77,7 +81,8 @@ TransactionFailure class >> origins [
 
 { #category : #accessing }
 TransactionFailure >> description [
-	"The FailureDescription of the exception that crossed, or nil under exhaustion."
+	"The FailureDescription of the exception that crossed; nil under exhaustion, and where that exception is my
+	cause."
 	^ description
 ]
 
@@ -89,7 +94,7 @@ TransactionFailure >> tag [
 
 { #category : #accessing }
 TransactionFailure >> reason [
-	"#descriptive, #unsupported, #encodingExhaustion, #reconstructionExhaustion or #stepLimit."
+	"#descriptive, #unsupported, #defaultActionReturned, #encodingExhaustion, #reconstructionExhaustion or #stepLimit."
 	^ reason
 ]
 
@@ -131,13 +136,4 @@ TransactionFailure >> isStepLimit [
 	"Whether the transaction ended at a step limit of Transaction stepLimit:during: (ADR-019 B.12
 	as amended for ADR-T01 H3): nothing crossed, everything was rolled back."
 	^ reason == #stepLimit
-]
-
-{ #category : #'handler control' }
-TransactionFailure >> defaultAction [
-	"Unhandled: end the process as an unhandled Error does when the exception that crossed was an
-	Error; answer nil otherwise, as the original would have unhandled outside a transaction
-	(ADR-019 L.6)."
-	origin == #nonError ifTrue: [ ^ nil ].
-	^ super defaultAction
 ]

@@ -207,8 +207,9 @@ fn refuse(
 }
 
 /// The unwind to the receiver's signal (§5.5.5, `Process::signal_of`), whose expression has the
-/// first argument as its value, or with `evaluate` what that block answers there. Fails while the
-/// receiver is not signalled in this process.
+/// first argument as its value, or with `evaluate` what that block answers there: a re-signal, which is
+/// that of the handler which performs it (`Process::signal_handled`). Fails while the receiver is not
+/// signalled in this process.
 fn answer_signal(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -216,8 +217,13 @@ fn answer_signal(
     call: &PrimCall,
     evaluate: bool,
 ) -> Out {
-    let value = call.arg(process, 0);
-    let Some(signal) = process.signal_of(call.receiver(process)) else {
+    let (value, exception) = (call.arg(process, 0), call.receiver(process));
+    let signal = if evaluate {
+        process.signal_handled(exception)
+    } else {
+        process.signal_of(exception)
+    };
+    let Some(signal) = signal else {
         return Ok(PrimResult::Fail);
     };
     let signal = process.frame_ref(signal);
@@ -232,13 +238,32 @@ fn answer_signal(
 /// `Exception >> primAnswer: aValue` (§5.5.5; ADR-040 B): the value of the default action that ran
 /// because no handler accepted a forwarded exception is that of the signal: of `outer`, or after a
 /// `pass` of the signal expression that was passed, whose handler does not go on.
+///
+/// Where that signal has ended meanwhile the send fails into its body, which signals `CannotReturn`. The
+/// default action is over then, so the activation that ran it, the sender, loses its mark: the error is
+/// one of the `pass` expression (§5.5.6), and a handler around that is asked for it.
 pub fn exception_answer(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    answer_signal(interp, heap, process, call, false)
+    // §18.2: the value of the action is lost where the signal delivers what has crossed a boundary.
+    let exception = call.receiver(process);
+    if let Some(sender) = process.top_index()
+        && process.signal_of(exception).is_some()
+        && process.delivers(sender, exception)
+    {
+        process.lose_crossed(sender, exception);
+    }
+    let answered = answer_signal(interp, heap, process, call, false)?;
+    if matches!(answered, PrimResult::Fail)
+        && let Some(sender) = process.frames.last_mut()
+        && matches!(sender.marker, Marker::DefaultAction(_))
+    {
+        sender.marker = Marker::None;
+    }
+    Ok(answered)
 }
 
 /// What a send of `isResumable` runs before the method that it finds, whichever class has it
@@ -394,7 +419,7 @@ pub fn restart_declaration(
 /// `Exception >> enclosingHandlerSelectors` (slice WS-L1a; ANSI's `isNested`, §5.5.4): the
 /// exception selectors of the handler frames below the receiver's active handler that its `outer`
 /// search would ask, innermost first, as a read-only Array — the walk of the search itself
-/// (`Interpreter::step_handler_search`; `Process::live_frames_below`), stopping where the search
+/// (`Interpreter::step_handler_search`; `Process::search_frames_below`), stopping where the search
 /// stops for this exception: at a transaction's or a layer's abort boundary and at a task scope's
 /// boundary for an `Error` (ADR-019 L.1, ADR-018 E.6). Fails when the receiver has no active handler. Reads the frames only: no
 /// `handles:` runs here, the corpus asks each selector.
@@ -413,9 +438,9 @@ pub fn exception_enclosing_selectors(
     };
     let is_error = interp.is_error(heap, exception);
     let mut selectors = Vec::new();
-    for i in process.live_frames_below(handler) {
+    for (i, asked) in process.search_frames_below(handler) {
         match process.frames[i].marker {
-            Marker::Handler { active: false } => {
+            Marker::Handler { .. } if asked => {
                 selectors.push(interp.read_temp(heap, process, i, 0)?);
             }
             Marker::AbortBoundary => break,

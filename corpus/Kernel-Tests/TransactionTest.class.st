@@ -28,7 +28,7 @@ staging, diagnostics and the process's own state running; another process's name
 termination refused — an explicit lease return is ConformanceLeaseReturnTest's —), the boundary's rule for exceptions (L.1: a Warning or Notification no
 handler inside accepts stays inside, signalled for the first time or again, one an inner handler forwards
 with outer or pass crosses as a non-resumable reconstruction, a forwarded Notification subclass without a schema
-crosses as a TransactionFailure that answers nil unhandled, a failed assertion and a skip cross
+crosses as a TransactionFailure, a failed assertion and a skip cross
 as themselves, a hold at
 #atomicAbortIntercepted precedes the in-scope unwinding), deferred effects (H.4: afterCommit:
 blocks run after the commit in registration order, also before a transfer out completes and
@@ -625,7 +625,7 @@ TransactionTest >> testANotificationInsideStaysInsideAndAForwardedOneCrosses [
 	transaction commits, the handler outside never running; one an inner handler forwards with
 	outer or pass crosses, aborting the transaction — an owned write and a var cell back
 	at their entry values — and the handler outside receives a fresh Notification with the
-	text, which cannot be resumed; unhandled outside, the forwarded one answers nil from atomic:.
+	text, which cannot be resumed; unhandled outside, the forwarded one is the cause of a TransactionFailure (§18.2).
 	One the inner handler signals again with signal is a new signal inside: it stays."
 	| var cell owned outside var stayed answers |
 	cell := 0.
@@ -647,7 +647,9 @@ TransactionTest >> testANotificationInsideStaysInsideAndAForwardedOneCrosses [
 				[ n resume: 5. #resumed ] on: TransactionBoundaryError do: [ :b | b return: #refused ] } ] ].
 	answers do: [ :each |
 		self assert: { Notification. 'forwarded'. 0. #entry. #refused } equals: each ].
-	self assert: (Transaction atomic: [ [ Notification signal: 'unhandled' ] on: Notification do: [ :n | n pass ] ]) isNil.
+	self assert: 'unhandled' equals: ([ Transaction atomic: [ [ Notification signal: 'unhandled' ] on: Notification do: [ :n | n pass ] ] ]
+		on: TransactionFailure
+		do: [ :e | e return: e cause messageText ]).
 	stayed := [ Transaction atomic: [
 			cell := 2.
 			[ Notification signal: 'again' ] on: Notification do: [ :n | { n signal. #goesOn } ] ] ]
@@ -679,10 +681,9 @@ TransactionTest >> testAForwardedSchemalessNotificationCrossesAsATransactionFail
 	"ADR-019 L.1, L.6 (§19.11.2, §19.11.7): a Notification subclass without an escape schema of its
 	own that an inner handler forwards crosses descriptively, as a TransactionFailure tagged with
 	its class name whose origin is #nonError — no handler of the original class receives it, an
-	on: Error do: handler does —; unhandled, it answers nil from atomic:, as the original would
-	have outside a transaction, and the process goes on. Unforwarded, the subclass stays inside
-	as every Notification does."
-	| var original failure answer |
+	on: Error do: handler does —; unhandled, it ends the process (§18.2). Unforwarded, the subclass stays
+	inside as every Notification does."
+	| var original failure outcome |
 	original := false.
 	failure := [ [ Transaction atomic: [
 				[ TransactionSchemalessNotificationFixture signal: 'schemaless' ]
@@ -694,10 +695,10 @@ TransactionTest >> testAForwardedSchemalessNotificationCrossesAsATransactionFail
 	self assert: #TransactionSchemalessNotificationFixture equals: failure tag.
 	self assert: #nonError equals: failure origin.
 	self assert: #descriptive equals: failure reason.
-	answer := Transaction atomic: [
+	outcome := [ Transaction atomic: [
 		[ TransactionSchemalessNotificationFixture signal: 'unhandled' ]
-			on: TransactionSchemalessNotificationFixture do: [ :n | n outer ] ].
-	self assert: answer isNil.
+			on: TransactionSchemalessNotificationFixture do: [ :n | n outer ] ] ] future awaitOutcome.
+	self assert: #TransactionFailure equals: outcome failureDescription className.
 	self assert: #(nil 7) asArray equals: (Transaction atomic: [ { TransactionSchemalessNotificationFixture signal: 'stays'. 7 } ])
 ]
 

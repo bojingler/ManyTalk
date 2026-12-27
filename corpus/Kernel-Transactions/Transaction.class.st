@@ -23,7 +23,9 @@ transaction: the rollback restores every owner-only and shared location it wrote
 allocations, and restores its dynamic bindings, process-local state, allocation domain and process
 name; the handlers outside then receive a fresh reconstruction — a typed instance of the original
 class, as its escape schema declares, or a TransactionFailure — that cannot be resumed (§18.1–18.3,
-§19). A Warning or a Notification stays inside unless a handler there forwards it with pass or outer.
+§19). Where nobody takes it, its default action runs. If that returns, atomic: does not go on as if nothing
+had been lost: it signals TransactionFailure with the exception as its cause (§18.2). A Warning or a
+Notification stays inside unless a handler there forwards it with pass or outer.
 signal forwards nothing: a handler that sends it to the warning it handles goes on with the value of the
 default action, and the transaction can commit (§18.1).
 

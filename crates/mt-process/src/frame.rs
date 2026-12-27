@@ -153,6 +153,11 @@ pub enum FaultCompletion {
     /// negation; an answer that is neither `true` nor `false` signals an `Error` in the frame's
     /// place, in the sender of `~=` (`Interpreter::negated_equality`).
     Negate,
+    /// No fault: the default action of an exception that has crossed a boundary (§18.2). The frame lies
+    /// below the activation of `signal` that runs it and has the exception as its receiver, so a value
+    /// comes back to it only where the action has returned. It notes the loss
+    /// ([`Process::lose_crossed`](crate::Process::lose_crossed)) and pushes the value.
+    LoseCrossed,
 }
 
 /// Why a process is terminated by an unwind to the bottom of its stack.
@@ -329,14 +334,29 @@ pub enum NativeKind {
     /// the bytecode's stack effect with the resumption value. With [`FaultCompletion::Negate`],
     /// pushed below the send of `=` that decides a `~=`; completes it with the negated answer.
     AfterFault(FaultCompletion),
-    /// Below the signal of `exception`, the reconstruction of one that `handler` forwarded out of a
-    /// transaction (§18.5; slice NF1). When the search of that signal comes to this frame, it goes on
-    /// below `handler`, so that no handler is asked that this one established around the
-    /// transaction. Whoever received the exception and signals it again begins another search, which
+    /// Below the signal of `exception`, the reconstruction of one that has crossed the boundary of a
+    /// transaction or a layer, at the scope's expression (§18.2). Nothing can resume it, so a value comes back
+    /// here from its default action, or from a handler that the exception's own `signal` has set up.
+    Crossed {
+        /// The reconstruction.
+        exception: Oop,
+        /// Whether nobody took it and its default action has returned. The value is discarded then, and
+        /// the expression signals a `TransactionFailure` with the exception as its cause.
+        lost: bool,
+        /// The transaction's reporting reservation (§27.6.4), which that failure takes under a
+        /// shortage, or null: at a layer, whose exception goes on, and where the delivery has spent it.
+        /// The frame has it and not the process ([`Process::reserved_failure`]), for a transaction that
+        /// a handler or the default action runs meanwhile spends its own. It goes back when the frame
+        /// leaves the stack.
+        ///
+        /// [`Process::reserved_failure`]: crate::Process::reserved_failure
+        reserved: Oop,
+    },
+    /// The same for an exception that `handler` forwarded out of the scope (§18.5; slice NF1). When the
+    /// search of that signal comes to this frame, it goes on below `handler`, so that no handler is asked
+    /// that this one established around the transaction. Whoever received the exception and signals it again begins another search, which
     /// passes over the frame: its signal point lies above those handlers (§5.5.5). A handler in the
-    /// exception's own `signal` that passes it goes on with this one. The value of the signal, which
-    /// only a default action gives it, is that of the transaction's expression, or after `pass` of the
-    /// signal that was passed (§5.5.5).
+    /// exception's own `signal` that passes it goes on with this one.
     Forwarded {
         /// The reconstruction.
         exception: Oop,
@@ -344,6 +364,10 @@ pub enum NativeKind {
         handler: FrameRef,
         /// Whether it does so with `pass`.
         pass: bool,
+        /// As in [`Crossed`](NativeKind::Crossed).
+        lost: bool,
+        /// As in [`Crossed`](NativeKind::Crossed).
+        reserved: Oop,
     },
     /// A native `allocateDuring:`: restores the allocation-domain stack to `depth` on every
     /// exit (`RuntimeCleanup` hook).
@@ -1009,8 +1033,22 @@ impl NativeKind {
         match self {
             NativeKind::HandlerSearch { exception, .. }
             | NativeKind::HandlerRun { exception, .. }
-            | NativeKind::Forwarded { exception, .. }
             | NativeKind::OfferWait { exception, .. } => visitor(exception),
+            NativeKind::Crossed {
+                exception,
+                reserved,
+                ..
+            }
+            | NativeKind::Forwarded {
+                exception,
+                reserved,
+                ..
+            } => {
+                visitor(exception);
+                if !reserved.is_null() {
+                    visitor(reserved);
+                }
+            }
             NativeKind::UnwindContinue(pending) => pending.trace(visitor),
             NativeKind::BuildDictionary {
                 dictionary,

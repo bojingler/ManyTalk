@@ -250,15 +250,16 @@ ChildFailureExportTest >> testATransactionFailureCrossesLaterBoundariesAsItself 
 ]
 
 { #category : #'tests - several boundaries' }
-ChildFailureExportTest >> testAForwardedNotificationWithoutASchemaEndsNoProcess [
-	"§18.1; ADR-019 L.1, L.6: with no handler outside the transaction the default action of the delivered
-	failure answers nil, as the Notification's does, whether a child lay between or not."
-	0 to: 2 do: [ :children |
-		self assert: nil equals: (Transaction atomic: [
+ChildFailureExportTest >> testAForwardedNotificationWithoutASchemaEndsTheProcess [
+	"§18.2, §19.8; ADR-019 L.6: with no handler outside the transaction the delivered failure ends the process,
+	whether a child lay between or not. Up to 0.10.0 atomic: answered nil."
+	0 to: 2 do: [ :children | | outcome |
+		outcome := [ Transaction atomic: [
 			ChildFailureExportTest
 				run: [ ChildFailureExportTest forward: TransactionSchemalessNotificationFixture new ]
 				inChildren: children.
-			5 ]) ]
+			5 ] ] future awaitOutcome.
+		self assert: #TransactionFailure equals: outcome failureDescription className ]
 ]
 
 { #category : #'tests - several boundaries' }
