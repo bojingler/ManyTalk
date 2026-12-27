@@ -146,18 +146,17 @@ class CommittedStage6PlanTests(unittest.TestCase):
         reqs = stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")
         stage6 = stage_plan.vocabulary(6)
         stage_ids = [r.id for r in reqs if r.stage == 6]
-        # R-20.13.2-01 left for the known deviations (stage 10) on 2026-12-26: D247.
-        self.assertEqual(len(stage_ids), 50)
+        self.assertEqual(len(stage_ids), 51)
         # Two withdrawn: R-4.22.11-01 and, since the Foundation revision of 2026-12-24, F-34.3-194.
-        self.assertEqual(sum(1 for r in reqs if r.stage == 6 and r.status != "withdrawn"), 48)
+        self.assertEqual(sum(1 for r in reqs if r.stage == 6 and r.status != "withdrawn"), 49)
         tests = {r.id: list(r.tests) for r in reqs if r.stage == 6}
         self.assertEqual(stage_plan.check_plan(rows, stage_ids, stage6, tests), [])
-        self.assertEqual(len(rows), 50)
-        self.assertEqual(Counter(r["form"] for r in rows), {"sunit": 20, "interleaving": 30})
+        self.assertEqual(len(rows), 51)
+        self.assertEqual(Counter(r["form"] for r in rows), {"sunit": 21, "interleaving": 30})
         self.assertEqual(Counter(r["streams"][0] for r in rows),
-                         {"WS-F4": 17, "WS-A10": 15, "WS-C7": 7, "WS-T3": 5, "WS-T4": 4, "WS-X2": 2})
+                         {"WS-F4": 17, "WS-A10": 16, "WS-C7": 7, "WS-T3": 5, "WS-T4": 4, "WS-X2": 2})
         self.assertEqual(Counter(r["package"] for r in rows),
-                         {"Conformance-ClosedChildren": 24, "Conformance-TransactionLocal": 13,
+                         {"Conformance-ClosedChildren": 24, "Conformance-TransactionLocal": 14,
                           "Examples-ProgrammingModel": 7, "Conformance-Allocation": 6})
         # Every row has its tests linked since WS-D6's round 1 but the examples WS-C7 had still to
         # write and the withdrawn row: WS-C7.1 wrote examples 4 and 26 and filled E-33.6-15's
@@ -175,12 +174,12 @@ class CommittedStage6PlanTests(unittest.TestCase):
             self.assertEqual(plan[rid]["orders"], orders)
             self.assertEqual(len(tests[rid]), 2)
         report = stage_plan.render_report(rows, stage6)
-        self.assertIn("50 stage-6 rows planned", report)
+        self.assertIn("51 stage-6 rows planned", report)
         self.assertIn("By runtime checkpoint", report)
         self.assertIn("Flagged m6b: 9", report)
         code, out, err = ToolCase.run_main(stage_plan.main, ["--stage", "6", "--check"])
         self.assertEqual(code, 0, err)
-        self.assertIn("50 plan entries match the 50 stage-6 rows", out)
+        self.assertIn("51 plan entries match the 51 stage-6 rows", out)
 
     def test_m6b_flags_the_nine_rows_of_j5(self):
         # ADR-020 J.5: the rows that need a member executed before its predecessor's
@@ -190,7 +189,7 @@ class CommittedStage6PlanTests(unittest.TestCase):
         self.assertEqual(flagged, self.M6B)
         self.assertTrue(all(r["form"] == "interleaving" for r in rows if r.get("m6b")))
         live = [r for r in rows if r["id"] != "R-4.22.11-01"]
-        self.assertEqual(sum(1 for r in live if not r.get("m6b")), 40)
+        self.assertEqual(sum(1 for r in live if not r.get("m6b")), 41)
 
     def test_f_34_3_059_links_its_rust_companion(self):
         # ADR-020 R.1: F-34.3-059's companion in tx_rows.rs, linked by hand; no other stage-6 row
@@ -224,7 +223,7 @@ class CommittedStage6PlanTests(unittest.TestCase):
         # WS-F4.2 left open). Every M6b row's entry names the window its order needs.
         rows = stage_plan.load_plan(REPO / "conformance" / "stage6-plan.toml")
         ambiguous = {r["id"]: r["ambiguity"] for r in rows if "ambiguity" in r}
-        self.assertEqual(len(ambiguous), 42)
+        self.assertEqual(len(ambiguous), 43)
         for rid, text in ambiguous.items():
             self.assertRegex(text, r"^(Settled|Open)", rid)
         self.assertEqual(sorted(rid for rid, text in ambiguous.items() if text.startswith("Open")),

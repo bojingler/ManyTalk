@@ -692,8 +692,8 @@ ConformanceLocalGrantTest class >> publishInto: aDatum and: aRange [
 
 { #category : #tests }
 ConformanceLocalGrantTest >> testALentRangeNeverJoinsAnEarlierRead [
-	"A part of F-34.3-428: the storage is lent as a whole here, since no part of one can be lent yet (a
-	known deviation, #'lending a part of a shared storage'). §34.3 'a transaction that has read a shared cell, then lends a range of shared storage to a
+	<conforms: 'F-34.3-428'>
+	"§34.3 'a transaction that has read a shared cell, then lends a range of shared storage to a
 	closed child under a transaction-local grant, after a publication of another execution rewrote
 	both the cell and the range: the child never continuing with both the earlier datum and the
 	range's new contents (§3.4.1)' ('The reads that the transaction family makes under the grant are

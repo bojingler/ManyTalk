@@ -47,14 +47,6 @@ the rows say. The tests stay and show a seeded row each:
 - F-34.3-040 (borrowed cells and borrowed referents) needs borrowed lexical bindings; the test that
   the request for one is refused is R-6.8.5-01's.
 
-Three more rows went from passing to missing on 2026-12-26 (D247), as known deviations. Their tests stay,
-without the rows' identifiers, since they show a part of each:
-
-- R-20.13.2-01, §20.13.2's counterexample, asks for two slots of a shared storage; the test takes those of an
-  Array in a shared region;
-- F-34.3-428 lends a range of a shared storage; the test lends the whole of one with two slots;
-- F-34.3-706 names a footprint descriptor without a limit; the test has a whole region's.
-
 The extension TESSERA adds no row to this matrix. What it claims it claims under its own specification and its
 own profile, MT-P0-1, in `tessera/docs/conformance-0a.md` to `-0c.md`.
 
@@ -3722,8 +3714,6 @@ by a test of each: a row that turns out to be met gets its test and stage 1.
   its unit, whether or not a collection ran before; today by what its root reaches
 - **direct shared allocation by children** (§4.21.2): 8 rows — a structured child whose invoker
   allocates in a shared region allocates there itself
-- **lending a part of a shared storage** (§4.14.1): 2 rows — the management capability registers and lends
-  ranges of the storage's slots; today a `SharedStorage` is lent as a whole
 - **waiting-access selection** (§4.14.5): 15 rows — an extent in which accesses to the objects of a
   shared region wait for a grant
 - **transfer arguments** (§15.11.2): 12 rows — a message carries a unit in a one-shot argument object
@@ -3731,10 +3721,6 @@ by a test of each: a row that turns out to be met gets its test and stage 1.
   over
 - **region control of a new owner** (§4.17.5): 6 rows — the owner of a transferred unit obtains the
   control of its region
-- **footprint descriptors in a failure summary** (§19.12.3): 1 row — the summary of an offer keeps the
-  descriptor of every footprint; today it keeps that of a whole region, and withholds and names that of a
-  range, a subregion or a shared storage, or the summary is the fallback summary. It never holds a shared
-  reference
 
 ### The withdrawn rows
 

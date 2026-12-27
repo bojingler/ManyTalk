@@ -652,8 +652,8 @@ ConformanceRestartOfferTest class >> borrowBy: anOfferDescription [
 
 { #category : #'tests - the summary' }
 ConformanceRestartOfferTest >> testASummaryKeepsDescriptorsAndClasses [
-	"A part of F-34.3-706, which allows every footprint descriptor (a known deviation, #'footprint
-	descriptors in a failure summary'). §19.12.3, §4.11.2: the region's descriptor, the footprint and the class are the originals; the
+	<conforms: 'F-34.3-706'>
+	"§19.12.3, §4.11.2: the region's descriptor, the footprint and the class are the originals; the
 	control capability and the lease are left out. With the footprint another process borrows nothing,
 	while the region lives. The footprint is that of a whole region; the next test has the others."
 	| cell summary lent footprint |

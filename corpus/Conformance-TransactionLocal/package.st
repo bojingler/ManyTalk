@@ -21,8 +21,7 @@ lifetime without being an ordinary, externally published authority operation.
   5, when the granting transaction retries and when it aborts (R-34.3-01, two orders), and a retry
   settling children before restoring borrowed authority (F-34.3-025).
 - ConformanceAuthorityPlanTest: the required executable counterexample of §20.13.2 —
-  answers = #(#denied #updated), (storage at: 2) = 99 (R-20.13.2-01, a known deviation until a
-  part of a shared storage can be lent) — over the fixture
+  answers = #(#denied #updated), (storage at: 2) = 99 (R-20.13.2-01) — over the fixture
   ConformanceAuthorityPlanFixture, which provides the fixture's and the complete plan's
   selectors.
 

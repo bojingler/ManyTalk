@@ -487,8 +487,7 @@ sub-lease) and refuse everyone else, the manager included, with `OwnershipError`
 return restores every orec to `Unlocked(saved_version + 1)`, so versions only grow and M5's TL2
 validation sees the change. This is ADR-006 hook 6's `Granted` orec in use; M5's
 transaction-local grants reuse the encoding and the `PENDING_EXTERNAL` bit for the waits of
-§4.16.6. Cell-range footprints over shared storage are not provided in M4 (question 7; a known
-deviation since 0.10.0, D247).
+§4.16.6. Cell-range footprints over shared storage are not provided in M4 (open question).
 
 #### B.6 Return: explicit and mandatory, allocation-free, without a stop (§4.16.1–4.16.2)
 
