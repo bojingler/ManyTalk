@@ -7,7 +7,7 @@
 //! of settlement (`mt_heap::guard`, `Interpreter::alloc`), so every settlement these tests
 //! drive proves §27.6.8. The image is built once per test binary.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use mt_authority::Domain;
@@ -16,7 +16,6 @@ use mt_boot::{
     plan_corpus,
 };
 use mt_core::Oop;
-use mt_core::layout::structured_failure;
 use mt_heap::{Heap, HeapConfig};
 use mt_interp::{
     CompletionFailure, Executor, Interpreter, PrimitiveRegistry, Run, Step, ValueSemantics, VmError,
@@ -32,27 +31,21 @@ fn registry() -> PrimitiveRegistry {
 }
 
 fn image_bytes() -> &'static [u8] {
-    IMAGE.get_or_init(|| image_of(&corpus()))
-}
-
-fn corpus() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus")
-}
-
-/// The image of the corpus at `root`.
-fn image_of(root: &Path) -> Vec<u8> {
-    let options = BootOptions {
-        primitive_effects: registry()
-            .table()
-            .into_iter()
-            .map(|(name, effect)| (name.to_string(), effect))
-            .collect(),
-        ..BootOptions::default()
-    };
-    let plan = plan_corpus(root, &options).expect("the corpus plans");
-    let (bytes, _) = build_image_bytes(&plan, &options, Box::new(ValuesCompleter::new()))
-        .expect("the corpus lowers into an image");
-    bytes
+    IMAGE.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+        let options = BootOptions {
+            primitive_effects: registry()
+                .table()
+                .into_iter()
+                .map(|(name, effect)| (name.to_string(), effect))
+                .collect(),
+            ..BootOptions::default()
+        };
+        let plan = plan_corpus(&root, &options).expect("the corpus plans");
+        let (bytes, _) = build_image_bytes(&plan, &options, Box::new(ValuesCompleter::new()))
+            .expect("the corpus lowers into an image");
+        bytes
+    })
 }
 
 struct Semantics(Arc<Values>);
@@ -93,11 +86,8 @@ struct Session {
 
 impl Session {
     fn open(seed: u64) -> Session {
-        Session::on(image_bytes(), seed)
-    }
-
-    fn on(image: &[u8], seed: u64) -> Session {
-        let opened = open_image_bytes(image, HeapConfig::default().base).expect("the image opens");
+        let opened =
+            open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
         let heap = opened.heap;
         let values = Arc::new(opened.values);
         let sched = Arc::new(Scheduler::new(Mode::Reference { seed }).with_quantum(64));
@@ -193,80 +183,11 @@ impl Session {
     }
 }
 
-/// Copies the directory `from` to `to`, each file through `change`, which gets its name and its text.
-fn copy_tree(from: &Path, to: &Path, change: &dyn Fn(&str, String) -> String) {
-    std::fs::create_dir_all(to).expect("a directory");
-    for entry in std::fs::read_dir(from).expect("the corpus") {
-        let path = entry.expect("an entry").path();
-        let name = path
-            .file_name()
-            .expect("a name")
-            .to_string_lossy()
-            .into_owned();
-        if path.is_dir() {
-            copy_tree(&path, &to.join(&name), change);
-        } else if let Ok(text) = std::fs::read_to_string(&path) {
-            std::fs::write(to.join(&name), change(&name, text)).expect("a copy");
-        }
-    }
-}
-
 /// A scope whose body fails with a restart on offer: the length of the text that the offer's summary has.
 const FAILING_BODY: &str = "[ TaskScope run: [ :scope | \
      [ Error signal: 'four' ] withRestart: #skip offering: #() do: [ nil ] ] ] \
          on: ScopeFailure \
          do: [ :e | e return: (e cause lapsedOffer ifNil: [ 0 ] ifNotNil: [ :offer | offer summary messageText size ]) ]";
-
-#[test]
-fn a_scope_fails_in_an_image_whose_failures_have_no_slot_for_its_body() {
-    // §10.8 and ADR-041 H.4: `structured_failure::BODY_FAILURE` came after layout version 14. An image of
-    // that version keeps its own class, of eleven slots, and its own methods. The scope failure is made and
-    // delivered there without the slot, and so is the minimal one that stands in under a shortage.
-    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("corpus-of-layout-14");
-    let _ = std::fs::remove_dir_all(&directory);
-    copy_tree(&corpus(), &directory, &|name, text| match name {
-        "StructuredFailure.class.st" => {
-            // The variable, and the one method that writes it.
-            let from = text
-                .find("{ #category : #accessing }\nStructuredFailure >> cause:")
-                .expect("cause:");
-            let to = from + 1 + text[from + 1..].find("{ #category").expect("a next method");
-            format!("{}{}", &text[..from], &text[to..]).replace(", 'bodyFailure' ]", " ]")
-        }
-        "ScopeFailure.class.st" => {
-            let accessors = text
-                .find("{ #category : #accessing }")
-                .expect("bodyFailure");
-            text[..accessors].to_string()
-        }
-        _ => text,
-    });
-    let mut s = Session::on(&image_of(&directory), 47);
-    std::fs::remove_dir_all(&directory).expect("removed");
-    assert_eq!(
-        s.int("(ScopeFailure new) class allInstVarNames size"),
-        structured_failure::BODY_FAILURE as i64
-    );
-    assert_eq!(s.int(FAILING_BODY), 4);
-    // The child's outcome describes a scope failure whose cause may not be read: it ends there.
-    assert_eq!(
-        s.int(
-            "| region theirs | \
-             region := OwnedRegion create. \
-             theirs := (region allocateDuring: [ #(1) parallelCollect: [ :each | Error new messageText: 'four'; yourself ] ]) first. \
-             [ TaskScope run: [ :scope | \
-                 scope \
-                     fork: [ :authority | TaskScope run: [ :inner | \
-                         [ theirs signal ] ensure: [ authority leases first return ] ] ] \
-                     under: (BorrowRequest exclusive: region control wholeRegionFootprint) asCapturePlan. \
-                 scope join ] ] \
-                     on: ScopeFailure \
-                     do: [ :e | e return: (e failures first isTruncated ifTrue: [ e failures first causes size ] ifFalse: [ -1 ]) ]"
-        ),
-        0
-    );
-    every_shortage(&mut s);
-}
 
 #[test]
 fn a_shortage_at_the_exit_of_a_scope_costs_the_description_of_its_bodys_failure() {

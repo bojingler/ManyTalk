@@ -1273,7 +1273,7 @@ pub mod structured_failure {
     pub const CANCELLATION: usize = 10;
     /// The failure of a scope's body as a `FailureDescription`, with the offer that it made (§10.8,
     /// §19.12.11); `nil` where the exception in [`CAUSE`] says it all, `true` where the description
-    /// could not be made, and `false` where a program has set the cause. An image of layout version 14 or earlier has a class without this slot.
+    /// could not be made, and `false` where a program has set the cause.
     pub const BODY_FAILURE: usize = 11;
     /// Number of slots.
     pub const SLOT_COUNT: usize = 12;
@@ -2606,16 +2606,6 @@ mod tests {
                 sf::BODY_FAILURE,
             ],
             sf::SLOT_COUNT,
-        );
-    }
-
-    #[test]
-    fn a_structured_failure_has_its_bodys_failure_behind_the_slots_of_layout_version_14() {
-        // §10.8: appended, so that an image's failures of eleven slots are read as they are.
-        assert_eq!(structured_failure::BODY_FAILURE, 11);
-        assert_eq!(
-            structured_failure::SLOT_COUNT,
-            structured_failure::BODY_FAILURE + 1
         );
     }
 

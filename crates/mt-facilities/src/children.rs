@@ -145,10 +145,10 @@ pub(crate) fn failure_of_body(
     encoder: &mut Encoder<'_>,
     failure: Oop,
 ) -> Result<Option<Oop>, VmError> {
-    let slot = structured_failure::BODY_FAILURE;
-    if !is_kind_of(interp, heap, failure, w::STRUCTURED_FAILURE)? || heap.len(failure) <= slot {
+    if !is_kind_of(interp, heap, failure, w::STRUCTURED_FAILURE)? {
         return Ok(None);
     }
+    let slot = structured_failure::BODY_FAILURE;
     let held = encoder.field(interp, heap, process, failure, slot)?;
     Ok(held.filter(|&held| is_description(interp, heap, held)))
 }
@@ -162,7 +162,7 @@ fn is_description(interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
 /// (§10.8: "The offer belongs to that entry"): the offer, `nil` where there was none, or `true` where it
 /// may have been lost. The exception has a slot for it as well, but that goes with its latest signal, which
 /// can have ended another scope since. `None` where the exception's slot is all there is: for any other
-/// object, for a cause that a program has set, and in an image without the slot.
+/// object, and for a cause that a program has set.
 pub(crate) fn offer_of_body(
     interp: &Interpreter,
     heap: &Heap,
@@ -170,8 +170,7 @@ pub(crate) fn offer_of_body(
     encoder: &mut Encoder<'_>,
     failure: Oop,
 ) -> Result<Option<Oop>, VmError> {
-    let slot = structured_failure::BODY_FAILURE;
-    if !is_kind_of(interp, heap, failure, w::STRUCTURED_FAILURE)? || heap.len(failure) <= slot {
+    if !is_kind_of(interp, heap, failure, w::STRUCTURED_FAILURE)? {
         return Ok(None);
     }
     // The runtime names the operation in every failure that it makes.
@@ -179,6 +178,7 @@ pub(crate) fn offer_of_body(
     if kind.is_none_or(|kind| is_nil(interp, kind)) {
         return Ok(None);
     }
+    let slot = structured_failure::BODY_FAILURE;
     let Some(held) = encoder.field(interp, heap, process, failure, slot)? else {
         return Ok(None);
     };

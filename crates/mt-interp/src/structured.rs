@@ -2499,7 +2499,7 @@ impl Interpreter {
             self.nil
         };
         rt_set_slot(heap, minimal, structured_failure::CANCELLATION, retained)?;
-        set_body_failure(heap, minimal, body)?;
+        rt_set_slot(heap, minimal, structured_failure::BODY_FAILURE, body)?;
         Ok(minimal)
     }
 
@@ -2704,21 +2704,15 @@ impl Interpreter {
             ),
             (structured_failure::TRUNCATED, truncated),
             (structured_failure::CANCELLATION, description),
+            (
+                structured_failure::BODY_FAILURE,
+                self.scratch[cause_slot + 1],
+            ),
         ] {
             rt_set_slot(heap, failure, slot, value)?;
         }
-        set_body_failure(heap, failure, self.scratch[cause_slot + 1])?;
         Ok(failure)
     }
-}
-
-/// Stores `value` as the description of the body's failure in the structured failure `failure`. The class
-/// of an image of layout version 14 or earlier has no such slot, and its failures go without.
-fn set_body_failure(heap: &mut Heap, failure: Oop, value: Oop) -> Result<(), VmError> {
-    if heap.len(failure) > structured_failure::BODY_FAILURE {
-        rt_set_slot(heap, failure, structured_failure::BODY_FAILURE, value)?;
-    }
-    Ok(())
 }
 
 /// The noun of a failure message.

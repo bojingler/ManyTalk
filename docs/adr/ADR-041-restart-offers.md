@@ -493,8 +493,9 @@ those of failed children."
   `bodyFailure` answers `nil`, and a description tells the offer that the new cause has itself.
 - *A shortage* leaves `true` in the slot, and `isBodyFailureOmitted` answers so. The `ScopeFailure` is delivered all
   the same, also as the minimal one that was allocated at admission.
-- *An image of runtime layout version 14 or earlier* has a class of eleven slots. Every read and write of the slot
-  asks for the object's length first. Its failures go without the description.
+- *Every failure has the slot*, so no access asks for the object's length. A subclass has the variables of its
+  superclass, and `basicResize:` takes no named one away. An image of 0.10 or older is not opened (image format 4,
+  ADR-005), and a binary builds images from the kernel of its own release.
 - No other failure keeps a live exception as its cause: collections, reductions, actors and `TransactionFailure` hold
   descriptions. A cause that a program has set ends the chain where it may not be read.
 

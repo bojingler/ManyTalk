@@ -27,7 +27,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   outcome of a child that ends with the `ScopeFailure` has the description, too, where the exception may not be read;
   before, cause and offer were both missing. Everywhere else the outcome tells the offer of its own scope now, and no
   longer that of a scope which the same exception has ended later. `isBodyFailureOmitted` says that there was no memory for the description.
-  `StructuredFailure` has one more instance variable for it. An older image is read as it is and goes without.
+  `StructuredFailure` has one more instance variable for it.
 - **The owner of a task scope cancels it and goes on: `TaskScope >> cancel`** (§10.5, §10.7, §10.8;
   F-34.3-412 to F-34.3-418, F-34.3-420, F-34.3-421, F-34.3-425; ADR-018's
   amendment). To take the first result and stop the rest, write `result := first value. scope
