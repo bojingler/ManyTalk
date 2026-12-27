@@ -109,6 +109,8 @@ mod access_queues;
 mod cell_marks;
 #[cfg(test)]
 mod lent_cells;
+#[cfg(test)]
+mod lent_unions;
 pub(crate) mod range_index;
 #[cfg(test)]
 mod waiting_order;
