@@ -500,6 +500,9 @@ the cache (C.2, I) is M2's. What the build settled, added or corrected:
    Symbol under construction (`Symbol basicNew:`) gets another hash at its completion: the entry
    would be lost. `behaviorInstallMethod` fails for one before any effect; the linear dictionary
    took it. The loader refuses an uncompleted selector for the same reason.
+   Since 2026-12-27 what is installed is the interned Symbol of the same characters
+   (`primitives::symbol_arg`): a send looks up by that one, and never found the method under another. A lookup by
+   reflection and a removal take the interned one too (`Interpreter::name_to_compare`).
 5. **`nil` and immediates.** A free slot is `nil`, and a send can be handed `nil` as a selector
    (`perform:`), so the lookup answers "none" for `nil` and for what is no reference before it
    probes.

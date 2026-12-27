@@ -1125,6 +1125,7 @@ pub fn behavior_method_at(
     if !interp.is_instance_of_well_known(heap, selector, well_known_classes::SYMBOL) {
         return Ok(PrimResult::Fail);
     }
+    let selector = interp.name_to_compare(heap, selector);
     ret(interp
         .own_method(heap, class, selector)?
         .unwrap_or(interp.nil))
@@ -1200,22 +1201,20 @@ pub fn behavior_install_method(
     if !super::code_change_permitted(interp, heap, process, call) {
         return Ok(PrimResult::Fail);
     }
-    let (class, selector, new_method) = (
-        call.receiver(process),
-        call.arg(process, 0),
-        call.arg(process, 1),
-    );
+    // Slice WS-M1 (ADR-039 B): the selector a completed Symbol, whose hash — where the dictionary
+    // keeps it — is final; one still under construction (`Symbol basicNew:`) would change its hash,
+    // and its bytes, once installed. The interned one is installed, by which every send looks the
+    // method up; interning is a GC point, so the arguments are read after it.
+    let Some(selector) = super::symbol_arg(interp, heap, process, call, 0)? else {
+        return Ok(PrimResult::Fail);
+    };
+    let (class, new_method) = (call.receiver(process), call.arg(process, 1));
     // Slice WS-K33: the receiver a recorded class or metaclass, never one forged by `basicNew`,
     // whose dictionary's arrays the stores below would otherwise write, whatever they name.
     // Slice WS-K34 (m2): the method one the runtime made — the compilers' and the boot's lowering
     // allocates it runtime-protected after the verifier accepted it —, never a `CompiledMethod
     // basicNew:` filled through the barrier, whose bytecodes nothing verified (§28.3).
-    // Slice WS-M1 (ADR-039 B): the selector a completed Symbol, whose hash — where the dictionary
-    // keeps it — is final; one still under construction (`Symbol basicNew:`) would change its hash,
-    // and its bytes, once installed.
-    if !interp.is_instance_of_well_known(heap, selector, well_known_classes::SYMBOL)
-        || !heap.is_completed(selector)
-        || !interp.is_instance_of_well_known(heap, new_method, well_known_classes::COMPILED_METHOD)
+    if !interp.is_instance_of_well_known(heap, new_method, well_known_classes::COMPILED_METHOD)
         || !interp.is_runtime_code(heap, new_method)
         || !interp.is_recorded_behavior(heap, class)
     {
@@ -1526,7 +1525,8 @@ pub fn behavior_remove_selector(
     let mark = interp.scratch.len();
     let smaller = prepare_shrinking(interp, heap, process, class)?;
     let stop = code_stop(interp, heap, process);
-    let (class, selector) = (call.receiver(process), call.arg(process, 0));
+    let class = call.receiver(process);
+    let selector = interp.name_to_compare(&stop, call.arg(process, 0));
     let removed = remove_prepared(interp, &stop, class, selector, smaller)?;
     if removed {
         interp.bump_code_epoch();

@@ -1199,24 +1199,15 @@ fn a_copied_symbol_binds_the_interned_one_and_a_mutable_one_is_refused() {
 
 // ----- the hashed method dictionaries (ADR-039 F; slice WS-M1) ------------------------------
 
-/// A completed Symbol spelled `name`, not interned (the dictionaries ask a selector's identity and
-/// hash alone, and the symbol table is not what these tests measure), its hash the one its
-/// completion computes: its place among the pinned oops.
+/// The interned Symbol spelled `name`, made where the image has none: what a method dictionary holds as
+/// its selector, and what a send looks for. Its place among the pinned oops.
 fn fresh_symbol(s: &mut Session, name: &str) -> usize {
-    let class = s
-        .interp
-        .well_known_class(mt_core::layout::well_known_classes::SYMBOL)
-        .unwrap();
-    let request = mt_heap::AllocRequest::bytes(class, name.len()).in_branch(mt_core::Branch::Value);
     // Both roots, here and wherever a session allocates: a collection that does not trace the
     // process leaves its object and its frames stale.
     let symbol = s
         .interp
-        .alloc(&mut s.heap, &mut s.process, request)
+        .intern(&mut s.heap, &mut s.process, name.as_bytes())
         .expect("a Symbol");
-    s.heap.set_bytes(symbol, name.as_bytes());
-    let values = Values::new(&s.heap, s.known);
-    values.complete_bytes(&mut s.heap, symbol).unwrap();
     s.interp.pinned().push(symbol);
     s.interp.pinned_roots().len() - 1
 }
@@ -1545,10 +1536,50 @@ fn selectors_that_share_a_home_slot_or_a_hash_answer_their_own_methods() {
 }
 
 #[test]
+fn a_method_installed_under_a_made_selector_is_found_by_the_literals_symbol() {
+    // §1.1, §28.3: a completed Symbol that is not the table's own is `==` to the one that is, which the
+    // compiler puts into every send. The dictionary holds that one, whichever a program has given.
+    let (mut s, class, method) = dictionary_session();
+    let made = copied_symbol(&mut s, "wsM1MadeSelector", true);
+    let size = dictionary_at(&s, class).size();
+    install_pinned(&mut s, class, made, method);
+    let interned = s.symbol("wsM1MadeSelector");
+    let interned = pin(&mut s, interned);
+    let at = |s: &Session, i: usize| s.interp.pinned_roots()[i];
+    assert_ne!(at(&s, interned).raw(), at(&s, made).raw());
+    assert_eq!(looked_up(&s, class, interned), Some(at(&s, method)));
+    let entries: Vec<Oop> = dictionary_at(&s, class)
+        .entries(&s.heap)
+        .map(|(selector, _)| selector)
+        .collect();
+    assert_eq!(entries.len(), size + 1);
+    assert!(entries.contains(&at(&s, interned)) && !entries.contains(&at(&s, made)));
+    // The method is Object's `yourself`: a send of the literal's Symbol, and reflection by either.
+    let receiver = at(&s, class);
+    let instance = s.eval(receiver, "basicNew", &[]);
+    let instance = pin(&mut s, instance);
+    let (receiver, selector) = (at(&s, instance), at(&s, interned));
+    let answer = s.eval(receiver, "perform:", &[selector]);
+    assert_eq!(answer, at(&s, instance));
+    for selector in [interned, made] {
+        let (receiver, selector) = (at(&s, class), at(&s, selector));
+        let found = s.eval(receiver, "primMethodAt:", &[selector]);
+        assert_eq!(found, at(&s, method));
+    }
+    // Replaced and removed under either too: one entry throughout.
+    install_pinned(&mut s, class, interned, method);
+    assert_eq!(dictionary_at(&s, class).size(), size + 1);
+    remove_pinned(&mut s, class, made);
+    assert_eq!(dictionary_at(&s, class).size(), size);
+    assert_eq!(looked_up(&s, class, interned), None);
+}
+
+#[test]
 fn a_selector_under_construction_is_not_installed() {
     // Slice WS-M1: a Symbol `Symbol basicNew:` made and nothing completed has another hash, and
     // may have other bytes, once it is completed: installed, its entry would be lost at that
-    // moment. Refused before any effect; the same Symbol completed is installed.
+    // moment. Refused before any effect. Completed, it installs the method under the interned Symbol of
+    // its characters, by which a send looks it up (§1.1).
     let (mut s, class, method) = dictionary_session();
     let symbol = copied_symbol(&mut s, "wsM1Mutable", false);
     let before = dictionary_at(&s, class);
@@ -1568,8 +1599,10 @@ fn a_selector_under_construction_is_not_installed() {
     s.process = s.interp.new_process(&mut s.heap).unwrap();
     let symbol = copied_symbol(&mut s, "wsM1Mutable", true);
     install_pinned(&mut s, class, symbol, method);
+    let interned = s.symbol("wsM1Mutable");
+    let interned = pin(&mut s, interned);
     assert_eq!(
-        looked_up(&s, class, symbol),
+        looked_up(&s, class, interned),
         Some(s.interp.pinned_roots()[method])
     );
 }
@@ -2327,7 +2360,8 @@ fn no_method_cache_answers_from_before_a_collection_or_another_workers_change() 
                 remove_pinned(&mut s, class, selector);
             }
             while methods.len() < 2000 {
-                let n = 10_000_000 + sets * 16 + round * 10_000 + methods.len();
+                // A name that no other round and no other size has: the same name is the same Symbol.
+                let n = 10_000_000 + sets * 1000 + round * 10_000 + methods.len();
                 let selector = fresh_symbol(&mut s, &format!("wsM2At{n}"));
                 let method = if methods.len().is_multiple_of(2) {
                     one

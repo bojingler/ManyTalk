@@ -277,3 +277,25 @@ BehaviorSnapshotTest >> testSubclassesAppendedByWritersAtOnceAreEachLinkedOnce [
 		prefix := parent name , 'W' , k printString , 'x'.
 		self assert: (self class names: 12 prefixed: prefix) equals: (self class namesIn: list prefixed: prefix) ]
 ]
+
+{ #category : #tests }
+BehaviorSnapshotTest >> testASelectorIsTheInternedSymbol [
+	"§1.1, §28.3: a completed Symbol that no table knows installs, finds and removes a method as the literal does,
+	and a send finds what it installed. One still under construction installs nothing."
+	| made class |
+	made := [ :text | | bytes |
+		bytes := Symbol basicNew: text size.
+		text asByteArray doWithIndex: [ :byte :index | bytes basicAt: index put: byte ].
+		bytes ].
+	class := self class freshClassNamed: 'SelectorOwner'.
+	self
+		should: [ class addSelector: (made value: 'm1') withMethod: (self class method: 1 in: class) ]
+		raise: Error.
+	self deny: (class includesSelector: #m1).
+	class addSelector: (made value: 'm1') complete withMethod: (self class method: 1 in: class).
+	self assert: (class includesSelector: #m1).
+	self assert: (class includesSelector: (made value: 'm1') complete).
+	self assert: 1 equals: (class new perform: #m1).
+	class removeSelector: (made value: 'm1') complete.
+	self deny: (class includesSelector: #m1)
+]

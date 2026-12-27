@@ -543,6 +543,9 @@ with one of these names is refused when its image is built: give it another name
   program creates; every footprint takes a number, a registered range for example. At 100,000 a second they lasted
   twelve hours. 0.10.1 ends the session with a message then. In 0.10.0 and before the numbers began again at 0: the
   region of everything shared then belonged to one process, and an old descriptor could be valid again.
+- **A method is installed under the Symbol that sends use** (§1.1, §28.3; ADR-039). `addSelector:withMethod:` with a
+  completed Symbol that the program has built itself installed a method that no send found. Installing, looking up
+  and removing go by the characters now.
 
 ### Known limits
 
