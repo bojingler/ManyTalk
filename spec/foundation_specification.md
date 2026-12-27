@@ -92,7 +92,7 @@ A staged implementation may expose a declared subset. It must:
 3. Preserve all semantic prerequisites of the facilities it exposes.
 4. Not describe a restricted subset as full baseline conformance.
 
-Replay, condition waits (§16.9), image save and restore (§28.7), a cancellation capability for one child of a task scope (§8.11.4), unrestricted native integration, public `become:`, and graph-promotion facilities are optional extensions unless explicitly identified otherwise.
+Replay, condition waits (§16.9), image save and restore (§28.7), finalizers (§28.4), a cancellation capability for one child of a task scope (§8.11.4), unrestricted native integration, public `become:`, and graph-promotion facilities are optional extensions unless explicitly identified otherwise.
 
 Full baseline conformance includes:
 
@@ -104,6 +104,7 @@ Full baseline conformance includes:
 - transfer-result collection operations under §11.9;
 - declarative exception escape schemas under §19.11;
 - restart offers under §19.12;
+- weak references under §28.4;
 - the contracts of the Companion and the conformance tests that it requires (Companion §6);
 - the associated corpus facilities and interaction tests, each in the class that §34.3 assigns it.
 
@@ -1809,7 +1810,7 @@ The roots are:
 
 - the global and class-side bindings (§4.9);
 - the execution state of every logical process that has been created and has not terminated (§5.2);
-- the state of every actor that has been created and has not terminated (§15.7);
+- the state of every actor that has been created and has neither terminated nor been collected (§15.7, “Collection of actors” below);
 - every value that an accepted obligation of the runtime will deliver to application code (§27.6.2).
 
 | Holder | References it holds |
@@ -1820,7 +1821,7 @@ The roots are:
 | A closure | Its capture environment (§6.8.1) |
 | A safe callable | The contents of its capture template (§6.9.2). The bindings of an invocation are state of the invoking activation (§6.9.4) |
 | A logical process | Its activations, its handler, restart, and cleanup blocks, its dynamic and process-local bindings, the answer plan that governs it (§19.12.6), and an exception it is handling |
-| An actor that has not terminated | Its installed receiver, the bindings of its initialization environment, and what its supervision and reporting policy refers to (§13.3, §15.4, §15.12) |
+| An actor that has neither terminated nor been collected | Its installed receiver, the bindings of its initialization environment, and what its supervision and reporting policy refers to (§13.3, §15.4, §15.12) |
 | An accepted child, message, request, or actor initialization that has not begun | Its target or its initializer, its captured bindings, its arguments, and the answer plan that was supplied for it |
 | A future, a task, a task scope, or an endpoint | The values of its established or recorded outcome, until its protocol can no longer deliver them: a task scope until its exit (§10.8), and an endpoint until its claim or its abandonment (§4.19, §4.20) |
 | An operand awaiting delivery (§12.6) | The established result |
@@ -1841,7 +1842,7 @@ The roots are:
 
 No holder of this section depends on inference from another section. Where a later section gives a protocol state that persists between events, that state is a holder here, by a row of the table or by this rule.
 
-**Actors as roots:** An actor is a root from its creation acceptance until its termination is established (§15.7, §15.12.2). It is one whether or not an actor reference or a control handle to it is reachable, and whether or not it has an active turn or an accepted message. The same holds for a process that waits: it is a root although nothing may ever end its wait. What it holds stays reachable while it waits, also where the detection of an unendable set does not count it among the holders that could end a wait (§16.9.8).
+**Actors as roots:** An actor is a root from its creation acceptance until its termination is established (§15.7, §15.12.2), or until it is collected as an actor that nothing can reach (“Collection of actors”, below). Until one of these two events it is a root whether or not a holder holds an actor reference or a control handle to it, and whether or not it has an active turn or an accepted message. A process that waits is a root as well, although nothing may ever end its wait, and no rule collects it. What it holds stays reachable while it waits, also where the detection of an unendable set does not count it among the holders that could end a wait (§16.9.8).
 
 | State of the actor | What the actor holds |
 |---|---|
@@ -1849,14 +1850,15 @@ No holder of this section depends on inference from another section. Where a lat
 | Receiver installed, with or without an active turn or an accepted message | Its receiver, its initialization environment, and its policy |
 | Closing | The same, until its termination is established |
 | Terminated | Nothing |
+| Collected | Nothing |
 
 An idle actor therefore keeps its receiver reachable for its next turn, and through the receiver whatever the receiver reaches. For an actor that was created by transfer, this is what holds the transferred root from creation acceptance, when no variable of any process designates it (§15.12.2).
 
-From the establishment of its termination an actor holds nothing. Storage of its ownership domain that no other holder reaches is unreachable from then on: its weak references may be cleared, its finalizers may become due, and it is reclaimable (§15.8, §29). The identity of the actor is not storage, and it stays stable.
+From the establishment of its termination, and from its collection, an actor holds nothing. Storage of its ownership domain that no other holder reaches is unreachable from then on: its weak references may be cleared, its finalizers may become due, and it is reclaimable (§15.8, §29). The identity of the actor is not storage, and it stays stable.
 
-A program ends an actor by terminating it. Dropping every reference to an actor ends nothing: the actor remains a root, and its state remains reachable.
+A program ends an actor by terminating it. Giving up every reference and every control handle to an idle actor ends nothing by itself. It leaves an actor that nothing can reach, and the implementation may then collect that actor. Until it does, the actor remains a root, and its state remains reachable.
 
-An implementation that can show that an actor will never accept another message may still not treat its state as unreachable. It clears no weak reference and runs no finalizer on that account.
+An implementation treats the state of an actor as unreachable on no other ground. One that can show in another way that an actor will never accept another message, for example because every holder of a reference to it waits without end, does not collect the actor. It clears no weak reference and runs no finalizer on that account.
 
 **Execution state:** The execution state of a process at a point is the state that its established execution has reached at that point. Outside a transaction, that is the state after its irrevocable prefix (§23.7.3). For a process inside a transaction, as seen from outside that transaction, it is the state at the entry of its outermost open transaction scope (§17.1).
 
@@ -1871,7 +1873,7 @@ The following hold nothing:
 - a weak reference;
 - a released variable (below);
 - a region, subregion, or unit descriptor, which describes its members without yielding them (§4.12.1);
-- a handle or a capability whose protocol only designates, such as an actor reference, an actor control handle, a region control capability, an allocation lease, a borrow lease, an allocation request, a footprint descriptor, or a finalizer registration handle (§28.4). What it designates counts on its own account or not at all;
+- a handle or a capability whose protocol only designates, such as an actor reference, an actor control handle, a region control capability, an allocation lease, a borrow lease, an allocation request, a footprint descriptor, or a finalizer registration handle (§28.4). What it designates counts on its own account or not at all. An actor counts on its own account until it is collected, and a reference or a control handle to it bears only on whether it can be (“Collection of actors”, below);
 - a record kept only for the runtime’s own use, such as collector metadata, registration records, read records, witnesses (§16.7.6), and diagnostic or replay records;
 - a hypothetical predecessor summary (§16.7.5);
 - a candidate (§16.4), until it is accepted;
@@ -1888,7 +1890,7 @@ A runtime record is a holder when, and only when, it represents the state of a h
 | The saved continuation of a suspended process | Yes | It is the process’s execution state |
 | A checkpoint or continuation record that represents the irrevocable prefix of a process whose provisional suffix has run ahead (§23.7.3) | Yes | It is the process’s execution state at that point |
 | The record of an accepted message, child, or operand | Yes | It represents a value held for delivery |
-| The record of an actor’s receiver, initialization environment, and policy | Yes | It represents the state of an actor that has not terminated |
+| The record of an actor’s receiver, initialization environment, and policy | Yes | It represents the state of an actor that has neither terminated nor been collected |
 | A deferred reference (§25.1) | Yes, for the result it denotes | The reference execution holds that result |
 | A redo record or write buffer of a tentative write | Only for the transaction family that made the write | Tentative state, below |
 | A checkpoint of a point that the established execution has passed | No | It represents no state at the point of decision |
@@ -1998,6 +2000,7 @@ A point of decision is an event whose outcome depends on whether an allocation i
 | A transfer acceptance | Those that it leaves out (§4.17.4) |
 | A collection | Those whose weak references it clears, whose finalizers it makes due, or whose storage it reclaims (§28.4, §29) |
 | The detection of an unendable set | Those that no holder reaches, the waiting members of the set included, and from which a holder of them could obtain a reference that permits changing an observation of the set (§16.9.8) |
+| The collection of a set of actors | Those that hold an actor reference or a control handle to an actor of the set (“Collection of actors”, below) |
 
 An allocation is reachable whenever an allocation that holds a reference to it is reachable. A point of decision that treats an allocation as unreachable therefore treats in the same way every allocation from which that allocation can be reached, in whatever region and whatever ownership domain it lies. All of these are **decided** at that point.
 
@@ -2021,6 +2024,60 @@ The rule completes three that this section already states. A released variable d
 No outcome combines a hold with a decision. A point of decision does not treat as unreachable what a holder reaches there, however the holder came by its reference. An allocation that it has treated as unreachable is yielded to nobody afterwards.
 
 **What a decision requires:** A point of decision that treats an allocation as unreachable has established that every reference to it is held by no holder, or by an allocation that is unreachable as well, whichever domain that allocation lies in. §4.17.4 requires this of a transfer acceptance for every incoming alias. The implementation keeps the allocations that it found in this way from being yielded afterwards. An implementation that has not established it does not treat the allocation as unreachable: a collection leaves its weak references uncleared, and a transfer acceptance carries it where it validates and otherwise decides its reachability before it answers (§4.17.4). §4.17.4 states which holders outside the owning domain an acceptance has to decide (“What an acceptance must learn”), and §29.3 describes the same for a collector that works by ownership domain.
+
+##### Collection of actors
+
+> An actor that something can still reach always counts. An actor that nothing can reach may stop counting.
+
+An actor runs only in its turns. A turn starts only for an entry of its accepted sequence, and a message enters that sequence only by a send through an actor reference (§15.1, §15.7). A control handle observes the actor and ends it (§8.11.2). An actor that has no turn and no entry, and to which no holder holds a reference or a control handle, never runs again, and nothing can observe or terminate it.
+
+A set of actors **can be collected** at a point when both of the following hold there:
+
+- every actor of the set is `Accepting`, has no turn that has started and has not ended, and has an empty accepted sequence (§13.1, §15.7);
+- no root other than the states of those actors holds an actor reference or a control handle to an actor of the set, and no chain of references leads from such a root to a holder of one.
+
+An actor **can be reached** at a point when it belongs to no set that can be collected there. Nothing can reach an actor that belongs to one. The terms concern the actor and not its storage: the state of an actor that nothing can reach is still a root, and what it reaches is reachable, until the actor is collected.
+
+Under the second condition, what still holds a reference or a handle to an actor of the set is the state of such an actor, an allocation that only those states reach, or an allocation that is unreachable already. Every other holder of this section counts, whatever it is: a variable that its activation can still read, a global binding, the arguments of an accepted message or child, the capture environment of a block, and the outcome of a future, which includes a completed initialization handle (§15.12.3). A protected runtime object or an accepted obligation that will still send to an actor holds the reference through which it will send, as an accepted message holds its target (table above). An alias into the storage of an actor is no reference to the actor.
+
+The sets follow the references between idle actors:
+
+| Arrangement, with no other reference or handle held | Sets that can be collected |
+|---|---|
+| An idle actor to which nothing holds a reference or a handle | The actor alone |
+| An idle actor whose receiver holds a reference to the actor itself | The actor alone |
+| Two idle actors whose receivers hold references to each other | The two together, and neither alone |
+| An idle actor whose receiver holds the only reference to a second idle actor | The first alone, and the two together. The second alone only once the first has been collected |
+
+An implementation may **collect** a set of actors that can be collected. The collection is one event of the reference execution. It is ordered against every event that yields an allocation and against every point of decision (“Decided allocations”, above). From it each actor of the set holds nothing, as a terminated actor does (“Actors as roots”, above).
+
+The permission has the following bounds:
+
+- an actor that can still be reached is never collected. An implementation collects a set only where it has established both conditions for it, and otherwise it collects none of its actors;
+- no collection is required, and none need be prompt. An implementation may keep every actor that nothing can reach for as long as the program runs. It may collect the actors to which nothing refers and keep those that refer only to one another;
+- a collection is uniform. Until it, each actor of the set is a root for every rule that depends on reachability: transfer validation (§4.17.4), weak references, finalization, enumeration (§28.4), and the detection of an unendable set (§16.9.8). From it the actor holds nothing for every one of them;
+- a collection is final. It is a point of decision. Every allocation that holds an actor reference or a control handle to an actor of the set is unreachable at the event, and the collection decides it, together with every allocation from which it can be reached. From the event nothing yields such an allocation, and execution that was not established at the event is not established with such a reference or handle (“Deciding against unestablished execution”, above). No holder obtains a reference or a handle to a collected actor again: the actor accepts no message, and no turn of it starts;
+- a collection runs no code. It is not a termination, and none of the steps of §15.7 takes place: the actor has no entry to settle, no turn to cancel, and no borrow to return. No turn starts, no cleanup block exists, and nothing is reported to a supervision or reporting policy (§15.4). The storage of the actor is treated as that of a terminated actor is (§15.8). A finalizer that becomes due on that account runs in a process of its own, as every finalizer does (§28.4).
+
+**Reached again:** Before the collection, the condition is not final. A weak-reference read or an enumeration can yield an allocation that no holder reached and that holds a reference to an actor which nothing could reach. Its recipient then holds that reference for as long as it holds the allocation (“Weak references, enumeration, and finalization”, above). The actor can be reached again: a message that is sent through the reference is accepted like any other, and its turn finds the state of the actor as the last turn left it. The collection ends this possibility:
+
+| Order | Outcome |
+|---|---|
+| The read or the enumeration precedes the collection, and a hold that it gave still counts | The actor can be reached. No set that contains it can be collected |
+| The collection precedes the read or the enumeration | The allocation is decided. The event does not yield it |
+
+**Outcomes:** Whether an actor that nothing can reach has been collected at a point is not fixed by the program. It depends on the implementation and on when it has looked, as collection timing does (§28.4). Where a rule depends on what such an actor holds, each outcome that a permitted choice of collections yields is permitted. No outcome combines two choices: a transfer is not accepted on account of a collection while the actor can still be sent a message, and no weak reference to what only the state of the actor reaches is cleared while the actor is a root.
+
+A program makes the outcome definite in either direction. It keeps an actor by keeping a reference or a control handle to it in a holder that is itself kept: a global binding, or the state of a process or of an actor that can still be reached. It ends an actor, and releases what the actor holds at a definite event, by terminating it (§15.7).
+
+For example:
+
+```smalltalk
+creation := Actor createFrom: (TransferArgument root: ledger unit: unit).
+creation := nil.
+```
+
+After the second statement no holder holds the actor reference, the control handle, or the initialization handle. The actor was created by transfer, so it has no initialization turn and no entry (§15.12.3). `ledger` is an alias into the storage of the actor and no reference to the actor. Nothing can reach the actor. Until the implementation collects it, the actor holds the root as its receiver. From a collection only the alias holds the root, and once the creator rebinds `ledger`, the unit is unreachable.
 
 ---
 
@@ -3091,7 +3148,7 @@ Being inside the unit does not make such a member admissible. The rule that inte
 
 A member of these kinds that is no longer reachable is not in the validation set, and it does not fail the transfer. The root of a transfer is never such an object (§4.18.2, §15.11.2).
 
-**Collection independence:** The outcome of validation does not depend on whether, or when, a collection has run. It is the outcome that would be obtained if every unreachable allocation had been reclaimed immediately before acceptance.
+**Collection independence:** The outcome of validation does not depend on whether, or when, a collection has run. It is the outcome that would be obtained if every unreachable allocation had been reclaimed immediately before acceptance. The collection of an actor is no collection in this sense. It ends a holder, as the release of a dead variable does, and an acceptance has the outcome that follows from the actors that were collected before it (§4.12.4).
 
 For example, a producer allocates a temporary object in the region, stores in it a reference to producer-private storage outside the unit, and drops its last reference to the temporary before the unit is sealed. The temporary is not a logical member. The transfer is not rejected on its account, with or without an intervening collection. If the producer instead keeps an alias to the temporary, the temporary is in the validation set although the result root does not reach it, and the transfer is rejected, again with or without a collection.
 
@@ -3112,6 +3169,7 @@ Suppose a member has an outgoing reference that the recipient’s rules do not a
 | Execution that is not established, such as a candidate | Decided after that execution is settled or abandoned: rejected if it is established with the reference, accepted otherwise |
 | Discarded execution | Accepted |
 | A weak reference | Accepted, and the weak reference is cleared |
+| The state of an actor that nothing can reach, or an allocation that only such a state reaches | Rejected where the actor has not been collected. Accepted where it has been: the member is left out, and nothing yields that allocation again (§4.12.4) |
 
 **Left out and carried:** An allocation of the region that is not a logical member at acceptance is unreachable. An accepted transfer treats it in one of two ways:
 
@@ -3147,7 +3205,7 @@ It must not become obtainable through an allocation outside the unit either. An 
 
 Only the third row takes an acceptance beyond the owning domain. A reference of that row is an alias that an earlier owner of the unit kept (§4.17.2), or another reference that a protocol admitted into storage or state outside the domain. A domain into whose storage no reference is held outside it decides every transfer alone, whatever its units contain.
 
-In the third row the acceptance does not answer before each such holder is decided (§4.12.4). Where one of them is reachable and still holds its reference, the allocation is a member. Where none is, the acceptance decides those holders together with the allocation, and none of them is yielded afterwards in the domain in which it lies (above). The outcome does not depend on how an implementation learns it. §29.3 describes the three rows for a collector that works by ownership domain.
+In the third row the acceptance does not answer before each such holder is decided (§4.12.4). Where one of them is reachable and still holds its reference, the allocation is a member. Where none is, the acceptance decides those holders together with the allocation, and none of them is yielded afterwards in the domain in which it lies (above). The outcome does not depend on how an implementation learns it. §29.3 describes the three rows for a collector that works by ownership domain. Whether an actor can be reached is never part of the decision: the state of an actor counts until the actor has terminated or been collected, whatever holds a reference to the actor (§4.12.4).
 
 **Finalizers of what is left out:** A finalizer registration that names an allocation which the transfer leaves out is not cancelled.
 
@@ -7800,7 +7858,7 @@ Actor lifecycle states are:
 - **Closing**
 - **Terminated**
 
-An actor is `Accepting` from its creation acceptance (§15.12.2). From that event until its termination is established it is a root of logical reachability. It holds its receiver and its initialization environment whether or not a turn is active or a message is pending (§4.12.4).
+An actor is `Accepting` from its creation acceptance (§15.12.2). From that event until its termination is established, or until it is collected as an actor that nothing can reach, it is a root of logical reachability. It holds its receiver and its initialization environment whether or not a turn is active or a message is pending (§4.12.4).
 
 An authorized termination request linearizes the transition to closing.
 
@@ -7831,11 +7889,19 @@ This holds for the initialization of an actor that was created by construction a
 
 **Waiting turns:** The closing point also ends what a turn of the actor could await from a later message. Where condition waits are provided, a turn that waits for authority which only an input transfer to its actor could give is woken at the closing point, and its transaction ends with `NothingToAwait` where nothing else that it observed can change (§16.9.3). Such a wait does not delay the termination by itself, inside a cleanup block or outside one.
 
+**An actor that nothing can reach:** An `Accepting` actor that has no active turn and no accepted entry, and to which no holder holds an actor reference or a control handle, can run no further turn, and nothing can observe or terminate it. An implementation may collect such an actor, alone or together with others that refer to one another (§4.12.4). It need not.
+
+Collection is not termination. It runs no code, settles nothing, and reports nothing.
+
+None of the steps above takes place, because nothing is left for them: no message to reject or to settle, no turn to cancel, and no borrow to return. The actor passes through no further lifecycle state, and nothing remains that could observe one. Its storage is treated as that of a terminated actor is (§15.8).
+
+An actor that is to remain while the program does not use it is kept by a reference that stays held: in a global binding, or in the state of a process or of an actor that is itself kept. An actor whose end must release its resources at a definite point is terminated.
+
 ### 15.8 Ownership after termination
 
 Termination does not return accepted transfers.
 
-Regions remain in the actor’s ownership domain until reclaimed or handled by a declared recovery, disposal, or transfer protocol. A terminated actor holds nothing: storage of its domain that no other holder reaches is unreachable from the establishment of termination (§4.12.4).
+Regions remain in the actor’s ownership domain until reclaimed or handled by a declared recovery, disposal, or transfer protocol. A terminated actor holds nothing: storage of its domain that no other holder reaches is unreachable from the establishment of termination (§4.12.4). The same holds for a collected actor, from its collection (§15.7).
 
 A supervisor does not acquire protected access merely because the actor terminated.
 
@@ -8221,7 +8287,7 @@ Acceptance runs no code of the new actor.
 
 **Failure or cancellation before acceptance:** No actor exists. No identity, mailbox, reference, or handle is established. No transfer takes effect, and every transfer argument and every unit is left as it was. An argument that was `Prepared` stays `Prepared`, and one that an earlier acceptance had made `Accepted` stays `Accepted` (§15.11.3).
 
-**After acceptance:** The creation is not reported as a pre-acceptance failure. Cancellation or termination of the creator does not terminate the actor and returns no transferred unit. The control handle stays bound to the creating domain (§8.11.2).
+**After acceptance:** The creation is not reported as a pre-acceptance failure. Cancellation or termination of the creator does not terminate the actor and returns no transferred unit. The control handle stays bound to the creating domain (§8.11.2). A creator that gives up the creation result without passing the actor reference on leaves an actor that nothing can reach once its accepted entries have run. Such an actor may be collected (§15.7).
 
 **Transactions:** Forbidden. Actor creation signals `TransactionEffectError` before effect (§16.6).
 
@@ -9370,13 +9436,13 @@ An access is made under turn authority when the execution of the turn makes it: 
 | The same storage, where the access was made by an execution without turn authority: an execution of any other process, or a structured child of a turn | None. A process obtains a unit only by its own claim, and a claim is forbidden inside a transaction (§16.6). An acceptance by the actor of a turn gives the authority to the turn and not to its child, which would still hold no grant over the storage | No |
 | Storage of the attempt’s own side, whatever region it lies in: of the actor in whose turn the transaction family runs, or of the process that runs it or of one of its structured ancestors, where the access was made by an execution that has authority over such storage only through a grant, and was rejected because no grant covers it, or because its grant allows another mode or footprint (§4.15.6, §14.2) | None. An actor cannot receive what it owns (§15.11.3), and no other turn of it runs while this one waits. What a grant allows is decided by the plan, which is not in the wait set (table above) | No |
 | Storage that no transfer moves: the process-owned region of another process, the actor-owned region of another actor, and an execution-bound object of another execution, live or settled, whatever region it lies in (§4.12.1, §4.14.5, §4.17.1) | None. Such storage is never sealed and never changes owner | No |
-| Storage whose ownership state is final: a member of a region whose owner has terminated, a unit under managed discard, and an allocation that a transfer acceptance has left out (§4.17.4, §4.20.6, §15.8, Companion §1.2) | None. The baseline provides no successor | No |
+| Storage whose ownership state is final: a member of a region whose owner has terminated or has been collected, a unit under managed discard, and an allocation that a transfer acceptance has left out (§4.17.4, §4.20.6, §15.8, Companion §1.2) | None. The baseline provides no successor | No |
 
-An owner is live while it is a process or an actor that has not terminated. A unit in the escrow of a `Ready` endpoint counts as the unit of a live owner, since a claim can still follow (§4.20.6). An allocation of an allocation lease that has not returned is classified with the region of the lease’s destination, which it joins when the lease returns (§4.21.9). A rejected use of a descriptor or of a control capability of a region is classified as an access to that region (§4.17.5).
+An owner is live while it is a process or an actor that has neither terminated nor been collected (§4.12.4). A unit in the escrow of a `Ready` endpoint counts as the unit of a live owner, since a claim can still follow (§4.20.6). An allocation of an allocation lease that has not returned is classified with the region of the lease’s destination, which it joins when the lease returns (§4.21.9). A rejected use of a descriptor or of a control capability of a region is classified as an access to that region (§4.17.5).
 
 The return of an allocation lease is the other event of the fourth row. It can occur while the lease is live, and it gives authority to the destination owner or to the holder of the issuing lease, whatever kind of execution that is (§3.4.1). A rejection is changeable on its account where one of those executions made the access. A closed child of that execution gains nothing by the return, as it gains nothing by an acceptance.
 
-A declared recovery, disposal, or transfer protocol may still be able to give the region of a terminated owner a successor (§15.8, Companion §1.2). The region then counts as that of a live owner, and the protocol must declare the event that provides the successor as one that gives authority (§3.4.1).
+A declared recovery, disposal, or transfer protocol may still be able to give the region of a terminated or collected owner a successor (§15.8, Companion §1.2). The region then counts as that of a live owner, and the protocol must declare the event that provides the successor as one that gives authority (§3.4.1).
 
 The classification goes by kind, as it does throughout this section. It does not ask whether the owner will ever seal the region, whether the owner can reach the actor, or whether the unit would pass validation. A region of another live owner can still reach the actor, directly or through other owners, so the rejection of an access under turn authority is changeable.
 
@@ -9407,14 +9473,14 @@ The case arises for the active turn of an actor whose termination has been reque
 **Wake events of a rejection:** For a rejection of the first row, three kinds of event change the state on which it depended, and each is a wake event (§16.9.4):
 
 - the acceptance, by the actor, of an input transfer of a unit that contains the storage. It is a wake event whichever turn the carrying message is for: the turn that waits is active at the acceptance and gains the authority there (§15.11.4);
-- an event that makes the ownership state final: the termination of the owner, or the managed discard of the unit;
+- an event that makes the ownership state final: the termination of the owner, its collection as an actor that nothing can reach (§4.12.4), or the managed discard of the unit;
 - the closing point of the actor in whose turn the transaction runs. From it the first event can no longer occur.
 
 The runtime therefore attaches the wait to the ownership record of the region, and not to the storage or to the present owner. The wait follows the region through every change of owner. It is attached to the actor of the waiting turn as well, for the closing point of that actor. A transfer to a third owner leaves the rejection changeable and need not end the wait, although an implementation may end it (rule below).
 
 After an acceptance by the actor, the transaction executes again under a view that contains the acceptance, and the access proceeds (§3.4.1). After an event of the second kind it observes the same rejection, now of the last row of this table, and after one of the third kind, now of the second row. In both cases it ends with `NothingToAwait` if it has observed nothing else that is changeable. The outcome does not depend on whether the owner terminates, or the actor reaches its closing point, just before or just after the request takes effect.
 
-The termination of the owner invalidates no live attempt. The access is rejected before it and after it, with the same error. It matters only to a wait.
+The termination of the owner invalidates no live attempt, and neither does its collection. The access is rejected before it and after it, with the same error. It matters only to a wait.
 
 Observations are logical, as interference is (§16.8.1). The record that an implementation keeps may be coarser:
 
@@ -9728,7 +9794,7 @@ A set of executions that wait in condition waits is **unendable** when no wake e
 - every holder outside the set: every execution that is not a member, whatever its state, and everything else from which the collector traces (§29);
 - every other member whose wait can end without a wake event (“Members that can be cancelled”, below).
 
-The suspended execution of the member itself does not count, and neither does that of another member whose wait only a wake event can end. Such an execution uses nothing that it holds while the set waits.
+The suspended execution of the member itself does not count, and neither does that of another member whose wait only a wake event can end. Such an execution uses nothing that it holds while the set waits. The state of an actor counts until the actor has terminated or been collected, also where nothing can reach the actor (§4.12.4). An implementation that collects such actors before it looks for unendable sets finds more of them.
 
 **What a member holds:** Leaving a member out of the count takes nothing from what it holds. Its suspended execution is a holder under §4.12.4 like any other, and a process that waits is a root. Whatever it reaches is reachable: no collection clears a weak reference to it, the detection does not decide it, and an enumeration still yields it.
 
@@ -13220,7 +13286,7 @@ A rule that rejected the modification while an instance was borrowed or in escro
 
 Instance enumeration and weak references must not yield a provisional or discarded allocation, and no finalizer runs on account of one.
 
-They must not yield an allocation that a transfer left out of its validation set as unreachable (§4.17.4). They must not yield an allocation from which a left-out or a cleared allocation can be reached either, because the decision covered it (§4.12.4). A finalizer yields no allocation at all, because it receives nothing (“Finalizer execution” below).
+They must not yield an allocation that a transfer left out of its validation set as unreachable (§4.17.4). They must not yield an allocation from which a left-out or a cleared allocation can be reached either, because the decision covered it (§4.12.4). The same holds for an allocation from which an actor reference or a control handle to a collected actor can be reached. A finalizer yields no allocation at all, because it receives nothing (“Finalizer execution” below).
 
 Storage that a field-for-field copy reserved or filled before it failed is not an allocation, and nothing yields it (§28.2).
 
@@ -13373,6 +13439,8 @@ An implementation needs no traversal of the storage of another domain to answer 
 The selectors are a corpus choice, as in §4.11.4. A corpus that provides `allInstances`, an iteration over all objects, or a search for referrers provides them with this meaning, and its documentation states that their answer is confined to the caller’s own storage.
 
 #### Finalizer execution
+
+Finalizers are an optional capability (Conformance). An implementation that does not provide them rejects every registration before effect with `CapabilityUnavailable` (§4.11.4), whatever its arguments are. Where they are provided, every rule of this document on finalizers and their registrations is normative. Weak references are required of every implementation.
 
 > A finalizer is a safe callable that the runtime invokes later, in a process of its own. It receives nothing, and it holds no authority that its captures do not carry.
 
@@ -13670,21 +13738,22 @@ The image contains every logical process of the system and all of its managed st
 
 **Holders:** The image contains every execution, so nothing in it lacks its counterpart. A grant is saved with its holder, a child with its scope, an escrowed unit with its endpoint, and an accepted message with its actor. Structured lifetimes hold in the restoration as they held in the saving system, and each settlement returns there what it would have returned (§4.16, §10).
 
-**Collection:** A save may leave out an allocation that no holder reaches at the cut (§4.12.4). It then decides that allocation for the restoration as a collection does: the weak references to it are saved as cleared and its finalizer registrations as due, and the same holds for whatever can be reached only from it. For the saving system the save decides nothing. An allocation that a holder reaches is never left out.
+**Collection:** A save may leave out an allocation that no holder reaches at the cut (§4.12.4). It then decides that allocation for the restoration as a collection does: the weak references to it are saved as cleared and its finalizer registrations as due, and the same holds for whatever can be reached only from it. For the saving system the save decides nothing. An allocation that a holder reaches is never left out. A save may also leave out a set of actors that can be collected at the cut. It then collects that set for the restoration, where those actors hold nothing from an event that follows the cut. For the saving system it collects no actor, and an actor that can still be reached is never left out (§4.12.4).
 
 > What a save decides is an event of the restoration. It follows the cut and every view that the image holds, and it precedes everything that the restoration does.
 
-At the cut the reference was uncleared and the registration in force, and a wait that the image holds may have observed them so. The image records the decision, however the implementation represents it. For the history of the restoration, each clearing and each due registration of the save is an event that follows the cut, as the events of a collection that ran there before any process continued:
+At the cut the reference was uncleared, the registration in force, and the actor not collected, and a wait that the image holds may have observed them so. The image records the decision, however the implementation represents it. For the history of the restoration, each clearing, each due registration, and each collection of actors of the save is an event that follows the cut, as the events of a collection that ran there before any process continued:
 
 | In the restoration | Effect of a decision of the save |
 |---|---|
 | A saved wait whose wait set contains the weak reference or the registration | The decision is a wake event (§16.9.4). It follows the view of the request, whenever the request was established. The wait ends, and the transaction executes again and reads the reference as cleared, or observes the registration as due |
+| A saved wait on a rejection that depends on the ownership of an actor which the save collected (§16.9.3) | The collection is a wake event, as the termination of an owner is. The transaction executes again and observes the ownership state as final |
 | A transaction that was open at the cut | Its new attempt begins against a view that contains the decision |
 | A registration that the save made due | Its finalizer process is created in the restoration, and the finalizer runs there once (§28.4) |
 
-A wait of the image therefore does not outlast a decision of the save. A transaction that waited on a weak reference would otherwise sleep in the restoration on a reference that is already cleared, and clearing is final: no later event would end that wait. The restoration stands as the saving system would stand if a collection had decided the same allocations immediately after the cut (§28.7.5).
+A wait of the image therefore does not outlast a decision of the save. A transaction that waited on a weak reference would otherwise sleep in the restoration on a reference that is already cleared, and clearing is final: no later event would end that wait. The restoration stands as the saving system would stand if a collection had decided the same allocations and collected the same actors immediately after the cut (§28.7.5).
 
-This is the one respect in which a save wakes a wait, and it does so in the restoration alone. In the saving system the save is no wake event (§28.7.1). The reference is uncleared there and the registration in force, until a collection of that system decides the allocation.
+This is the one respect in which a save wakes a wait, and it does so in the restoration alone. In the saving system the save is no wake event (§28.7.1). The reference is uncleared there, the registration in force, and the actor not collected, until a collection of that system decides the allocation or collects the actor.
 
 #### 28.7.3 Saving
 
@@ -13821,7 +13890,7 @@ Collection must not force a deferred computation or bypass validation.
 
 Collection does not change logical region membership. No ownership or transfer validation may have an outcome that depends on whether a collection has run (§4.12.3, §4.17.4).
 
-The roots above serve tracing. They may be wider than the holders of logical reachability: an allocation that the collector retains only for validation, for evidence, or on behalf of provisional or discarded execution is not thereby reachable (§4.12.4). They may be narrower by the dead variables that the implementation has released, and by nothing else (§4.12.4).
+The roots above serve tracing. They may be wider than the holders of logical reachability: an allocation that the collector retains only for validation, for evidence, or on behalf of provisional or discarded execution is not thereby reachable (§4.12.4). They may be narrower by the dead variables that the implementation has released, and by nothing else (§4.12.4). The collection of an actor that nothing can reach is an event of the reference execution and no collection of storage. It removes a root, and a collection of storage that follows it traces from the roots that remain (§4.12.4).
 
 A stop-the-world moving collector is sufficient for baseline conformance.
 
@@ -13879,6 +13948,8 @@ An implementation may collect the storage of each ownership domain separately. T
 **Why a transfer differs:** A collection may wait for certainty, and a transfer acceptance may not. It must not reject on account of an allocation that is unreachable, and it must not accept while a member fails validation (§4.17.4). In the third row the implementation therefore decides those holders before the acceptance answers. It establishes whether each is reached in its own domain. That can take a trace there, and a decision one domain further where a reference held outside that domain designates the holder in turn. A holder that is found unreachable is decided with the allocation. The collector of its domain then clears the weak references to it and passes over it in every enumeration (§4.12.4, §28.4).
 
 **Terminated processes:** A process that has terminated holds nothing (§4.12.4). An allocation of its storage is reachable only through a reference that is held outside that storage. Where there is none, all of that storage is unreachable, and no reference that it holds counts. An implementation should establish this when a structured child settles. Otherwise the storage of the child could keep in the third row what the child allocated under a default allocation lease (§4.21.5), although nothing reaches it.
+
+**Actors that nothing can reach:** A collector by domain treats each actor that has not terminated as a root of its own domain, and it may do so for as long as the actor exists: no rule requires that an actor be collected (§4.12.4). A transfer acceptance therefore never has to decide whether an actor can be reached. The state of an actor counts until the actor has terminated or been collected, and the implementation knows which. An implementation that wants to collect an actor establishes that no reference and no control handle to it is held outside the state and the storage of that actor. It can keep a record of the references and handles that are held outside, as it does for the references into a domain (above), and collect the actor when it is idle and the record is empty. Such a record finds no group of actors that refer only to one another. That takes a trace across the storage of the group, and an implementation that keeps such groups conforms.
 
 The third row needs a reference into the storage of a domain that is held outside it, and an owner that transfers a unit while an allocation that it has dropped still fails validation. A program avoids the row from either side: the owner removes the offending reference before it drops the allocation (§28.4), or the holder gives up its reference.
 
@@ -14123,6 +14194,7 @@ The corpus must distinguish:
 - passing a block as data versus reaching a block through storage;
 - a reified context as a view of an activation versus a handle on its variables or its continuation;
 - a variable that its activation still reads, which keeps its referent reachable, versus a dead variable, which the implementation may release (§4.12.4);
+- an actor to which a reference or a control handle is still held, which remains until it is terminated, versus an actor that nothing can reach, which the implementation may collect (§4.12.4);
 - immutable callable templates versus invocation-private mutable capture cells;
 - callable shareability versus execution purity;
 - default allocation leases versus explicit allocation requests, private allocation, direct shared allocation, and nondelegable leases;
@@ -14290,6 +14362,7 @@ The corpus must additionally document, with executable examples:
 58. Where condition waits are provided: a first block of `orElse:` that writes and then fails, with a handler outside the `orElse:` that completes the exception, beside the same block wrapped in `atomicNested:` inside the first block: the write kept and the exception arriving as signaled in the first, and the write discarded and a reconstruction arriving in the second (§16.9.5, §20.14).
 59. A class that gains an instance variable while one of its instances is lent under an exclusive borrow and another is a member of a unit in escrow: the modification accepted, the borrower and the later claimant finding the new field holding `nil`, and each domain filling the field of its own instances afterwards (§28.3).
 60. A program that survives an error with `on: Error do: [ :e | e return: nil ]`, beside `ifCurtailed: [ ^ nil ]`, which returns when a handler has taken the error and does not save a process that ends by it (§5.4).
+61. An actor that is created and sent one request, with every reference and handle to it then given up, beside the same actor with its reference kept in a global binding: the request of each running to its end, the first actor then liable to be collected with its state, without a termination and without a report, and the second remaining until it is terminated (§4.12.4, §15.7).
 
 #### The wrapped private result
 
@@ -14431,6 +14504,8 @@ The governing rule is:
 
 > A test may require an outcome of every implementation. It may require an internal event only of an implementation whose own execution produces that event.
 
+A mark may name more than one condition, separated by semicolons: a path and an optional capability, as in **I** (collection timing; finalizers), or two capabilities, as in **F** (condition waits; finalizers). Such a test applies only to an implementation that meets all of them.
+
 No test requires an implementation to adopt an execution strategy, or to manufacture a retry, a candidate, an invalidation, or a speculative attempt that its own execution never produces.
 
 The conformance tests that the Companion requires carry no mark (Companion §6). They are classified by the same rule. A test that can be decided only through an event that a program cannot produce on demand, such as a retry or a resource failure at a stated point, is an implementation-path test of the path that produces the event. Every other one is baseline-observable.
@@ -14461,6 +14536,7 @@ An **F** test applies to an implementation that provides the capability or exten
 | Replay | Optional capability | §32 |
 | Condition waits | Optional capability | §16.9 |
 | Image save and restore | Optional capability | §28.7 |
+| Finalizers | Optional capability | §28.4 |
 | Cancellation capability for one child of a task scope | Optional capability | §§8.11.4, 8.11.5, 10.5 |
 | Live shared lexical bindings | Extension | §6.8.5, §17.2 |
 | Borrowed lexical bindings | Extension | §6.8.5 |
@@ -14508,7 +14584,7 @@ A path is therefore divided:
 | Provisional execution | A candidate for a closed child that runs before the outcome of a logical predecessor is established, and its discard by validation |
 | Level 0 | A speculative attempt on ordinary execution, an interference with it, its validation, and its recovery |
 | Inlining and helping | A child or a callback that runs inline, and work that is helped. A test applies for the forms that the implementation performs |
-| Collection timing | A collection at a stated point that decides the allocations which the test names: it leaves each one that a holder reaches, and it clears the weak references to each **ordinary unreachable allocation** and makes its finalizers due. Also the absence of a collection up to a stated point |
+| Collection timing | A collection at a stated point that decides the allocations which the test names: it leaves each one that a holder reaches, and it clears the weak references to each **ordinary unreachable allocation** and, where finalizers are provided, makes its finalizers due. Also the absence of a collection up to a stated point |
 | Resource-failure injection | A resource failure at an injection point of §27.6.10 that the implementation’s own paths have |
 
 An ordinary unreachable allocation is one that no holder reaches (§4.12.4), from whose weak references no live transaction attempt has read a referent, and that the implementation retains for none of the purposes for which §29 lets a collector retain more than the holders reach: validation, evidence, and provisional or discarded execution. Every collector that reclaims storage can be made to decide such an allocation.
@@ -14523,10 +14599,11 @@ An ordinary unreachable allocation is one that no holder reaches (§4.12.4), fro
 | Collection timing | Transactional clearing | lets a collection clear a weak reference from which a live attempt has read a referent, and recovers the attempt | §28.4 |
 | Collection timing | Transactional retention | keeps such a weak reference uncleared while the attempt is live | §28.4 |
 | Collection timing | Unendable-wait detection | ends the waits of unendable sets, for the arrangements that it states its detection covers | §16.9.8 |
+| Collection timing | Actor collection | collects actors that nothing can reach, for the arrangements that it states its collection covers | §4.12.4 |
 
 **Alternatives:** Two variants can name the alternative strategies for one situation. An implementation that meets the situation uses at least one of them, and it is subject to the tests of each that any of its executions can take. Transactional clearing and transactional retention are such a pair: every implementation that reclaims storage uses one or both. No choice between them leaves the situation untested.
 
-**Optional mechanisms:** A variant can name a mechanism that this document does not require. Unendable-wait detection is one. This document requires no detection, and none that is provided need be complete (§16.9.8). A test of this variant applies only for an arrangement that the implementation states its detection covers. What the document requires of every implementation, that no wait is ended which a wake event could still end, is tested apart from the variant.
+**Optional mechanisms:** A variant can name a mechanism that this document does not require. Unendable-wait detection is one. This document requires no detection, and none that is provided need be complete (§16.9.8). A test of this variant applies only for an arrangement that the implementation states its detection covers. What the document requires of every implementation, that no wait is ended which a wake event could still end, is tested apart from the variant. The collection of actors is another. This document requires none, and an implementation may collect some sets of actors that nothing can reach and keep others (§4.12.4). A test of that variant applies only for an arrangement that the implementation states its collection covers. What binds every implementation, that no actor is collected which can still be reached, is tested apart from it.
 
 **Other strategies:** The variants name the choices that this document itself describes. A rule may be met by another strategy that it permits, and that strategy may exclude the event of a test whose path the implementation uses. An implementation that defers a conflicting event until an attempt is established, for example, cannot be made to discard the attempt on that event. Such a test does not apply to it. The implementation states the test and the rule that permits its strategy. A test is not excluded because its event is rare or hard to arrange: an event that any execution of the implementation can produce is one that its instrumentation forces.
 
@@ -14620,7 +14697,8 @@ Conformance testing must cover combinations, including:
 - **B** the same transfer attempted while the variable is in scope and dead ending in one of two ways: rejected, a context then still answering the member for the variable; or accepted, the member left out, a context read of the variable signaling `VariableReleased`, and no weak-reference read or enumeration yielding the member afterwards;
 - **I** (collection timing) that outcome for a dead variable being the same with a collection forced before acceptance and with none;
 - **B** an allocation that only a variable still to be read designates being answered by a weak reference read before that read, and by the read itself;
-- **I** (collection timing) a weak reference to an allocation that only a variable still to be read designates not being cleared by a forced collection, its finalizer not becoming due, and the later read answering the allocation;
+- **I** (collection timing) a weak reference to an allocation that only a variable still to be read designates not being cleared by a forced collection, and the later read answering the allocation;
+- **I** (collection timing; finalizers) a finalizer of an allocation that only a variable still to be read designates not becoming due at a forced collection;
 - **B** the same transfer being accepted once the variable has been rebound or its activation has exited;
 - **B** the same rejection when the only reference is held by a variable that a process suspended in a wait reads after the wait;
 - **B** another process’s transaction tentatively overwriting the only published reference to such a member and then aborting: the transfer being rejected whether it is attempted before, during, or after that transaction;
@@ -14635,8 +14713,8 @@ Conformance testing must cover combinations, including:
 - **I** (collection timing) a referent that a weak-reference read yielded into a temporary which has since been rebound, and that nothing else reaches: a collection forced afterwards clearing the weak reference, its observable counterpart permitting the weak reference to stay uncleared;
 - **B** an allocation of the unit whose outgoing references are all admissible, designated only by two weak references: the transfer accepted, and later reads ending in one of two ways: both weak references reading as cleared; or one answering the allocation, which the new owner then accesses as an object of the unit while an access by the previous owner signals `OwnershipError`;
 - **I** (collection timing) those weak references reading as cleared when a collection is forced between the acceptance and the first read;
-- **B** an allocation of the unit with an inadmissible outgoing reference that only a finalizer registration names: the transfer accepted, as without the registration;
-- **I** (collection timing) a finalizer registered for an allocation that a transfer acceptance leaves out running after a collection forced after the acceptance: once, with no argument, and without the transfer having cancelled it; and a registration for a member of the same unit not becoming due while the new owner reaches that member;
+- **F** (finalizers) an allocation of the unit with an inadmissible outgoing reference that only a finalizer registration names: the transfer accepted, as without the registration;
+- **I** (collection timing; finalizers) a finalizer registered for an allocation that a transfer acceptance leaves out running after a collection forced after the acceptance: once, with no argument, and without the transfer having cancelled it; and a registration for a member of the same unit not becoming due while the new owner reaches that member;
 - **B** creation and reading of a weak reference inside a transaction being accepted without `TransactionEffectError`, a referent that a read yields being held after the transaction publishes;
 - **B** instance enumeration inside a transaction signaling `TransactionEffectError` before effect, including for a class that has no instances;
 - **B** instance enumeration of an ordinary class by two processes that each allocated instances: each answering its own instances only, and neither answering an instance of the other, of an actor, of a terminated process, or of a unit in escrow (§28.4);
@@ -14645,7 +14723,8 @@ Conformance testing must cover combinations, including:
 - **B** a turn that has obtained a member of such a unit by enumeration reading and writing it under turn authority, and obtaining the region control capability through the owner queries, while the transfer argument is delivered to the turn of the carrying message alone;
 - **B** a unit transferred with an unreachable allocation that validates: an enumeration by the new owner after acceptance yielding the allocation or passing over it, a weak reference to it yielding it whenever an enumeration has yielded it, and no enumeration yielding it once a weak reference to it has read as cleared;
 - **B** instance enumeration and an iteration over all objects yielding no object of a shared region and no shared storage, to the execution that allocated it as to every other;
-- **B** instance enumeration answering no instance for a cancellation capability, a read-write shared reference, a finalizer registration handle, a safe callable, and an actor reference, to an execution that holds one, to the execution that created it, and to every other, and an iteration over all objects yielding none of them;
+- **B** instance enumeration answering no instance for a cancellation capability, a read-write shared reference, a safe callable, and an actor reference, to an execution that holds one, to the execution that created it, and to every other, and an iteration over all objects yielding none of them;
+- **F** (finalizers) instance enumeration answering no instance for a finalizer registration handle, to an execution that holds one, to the execution that created it, and to every other;
 - **B** instance enumeration answering no instance of a value class, and an iteration over all objects yielding no value and no handle that the corpus represents as a value;
 - **B** a process that has transferred a unit to an actor and keeps an alias to one of its members in an object that it then stops reaching, the actor storing a reference to its private storage in that member, removing the reference from the root to it, and transferring the unit on after an enumeration by the process: either the enumeration having yielded the object and the transfer being rejected with `BoundaryViolation`, or the enumeration not having yielded it and the transfer being accepted with the member left out; never the object yielded and the member left out;
 - **I** (collection timing) the same with a collection that is forced after the process has stopped reaching the object and before its enumeration, and that clears a weak reference to the object: the enumeration not yielding the object, and the transfer accepted;
@@ -14653,33 +14732,41 @@ Conformance testing must cover combinations, including:
 - **I** (collection timing) an object that its owner no longer reaches and that holds the only reference to an allocation whose weak references a forced collection clears: no later enumeration by the owner yielding the object, and a weak reference to it reading as cleared;
 - **B** a search for the referrers of a cancellation capability that the caller holds answering only ordinary objects of the caller’s own storage: no object of another domain or of shared storage that holds it, and no future, callable, or activation that holds it;
 - **B** a structured child with a default allocation lease being yielded its own fresh allocations, its invoking execution not being yielded them before the child settles and being yielded the surviving ones afterwards, and a borrower not being yielded what was lent to it while its owner is, with an access by the owner through a yielded reference signaling `AccessSuspended` under an exclusive borrow;
-- **B** a finalizer registration inside a transaction being accepted, and a registration made by a transaction that aborts never running its finalizer;
-- **B** a finalizer registration that is given an ordinary block being rejected before effect with `BoundaryViolation`, and one that is given a safe callable being accepted;
-- **B** a finalizer registration answering a handle through which a process other than the registering one cancels the registration, after the handle has crossed in a message and after the registering process has terminated: the cancellation answering that it took effect, and a second cancellation by any holder answering that it had no effect;
-- **B** a finalizer registration handle being stored in shared storage and captured by a safe callable without `BoundaryViolation`, and a field-for-field copy of it and a raw instantiation of its class being rejected with `ProtectedObjectError`;
-- **B** a cancellation through the handle inside a transaction being accepted without `TransactionEffectError`: the registration observed as still in force by another process until the transaction publishes, and left in force by a transaction that aborts;
-- **B** a transaction that cancels a registration through its handle and publishes the answer, whatever collections occur: the answer saying that the cancellation took effect and the finalizer never running, or the answer saying that it had no effect and the handle reporting the registration as due; never an answer that it took effect beside a finalizer that runs;
-- **B** a cancellation inside a transaction racing with a cancellation by another process through the same handle: exactly one of the two answering that it took effect, in whichever order a run produces;
-- **I** (collection timing) a registration that a live attempt has cancelled becoming due at a collection forced before the attempt publishes, its allocation being unreachable: the attempt recovered, its re-execution observing the registration as due and its cancellation answering that it had no effect, and the finalizer running once;
-- **I** (internal retry) an attempt that has cancelled a registration, with a cancellation by another process through the same handle taking effect before the attempt publishes: the attempt recovered, and the cancellation of its re-execution answering that it had no effect;
-- **I** (collection timing) a registration whose handle is still reachable becoming due at a collection forced once its allocation is unreachable: the handle then reporting it as due, and a cancellation through it answering that it had no effect;
-- **I** (collection timing) a finalizer running after a collection forced once its allocation is unreachable: with no argument, in a process that is neither the registering process nor the process of another finalizer made due by the same collection, with dynamic bindings at their declared defaults and none of the registering execution, and with a fresh handler stack;
-- **I** (collection timing) a finalizer whose callable signals an unhandled exception: its process terminating, the finalizer not running again after a further collection, a second finalizer made due by the same collection completing, and no application process receiving the failure;
-- **I** (collection timing) a finalizer that waits on a future that is never completed: a second finalizer made due by the same collection completing, a later collection completing, and the registering process continuing;
-- **I** (collection timing) a finalizer registered by a process that has since terminated running after a forced collection, and delivering a message to an actor whose reference its callable captured;
-- **I** (collection timing) a registration whose callable captured a shared reference that reaches the registered allocation not becoming due at a forced collection, a weak reference still yielding the allocation;
-- **I** (collection timing) a registration cancelled before its allocation becomes unreachable not running its finalizer after a forced collection;
-- **I** (collection timing) an idle actor that was created by transfer, with no accepted message and with no reachable actor reference or control handle: a finalizer that a turn registered for an object that only its receiver reaches not becoming due at a forced collection (§4.12.4);
-- **I** (collection timing) an actor whose termination has been established: a finalizer for an object that only its receiver reached running after a forced collection;
+- **F** (finalizers) a finalizer registration inside a transaction being accepted, and a registration made by a transaction that aborts never running its finalizer;
+- **F** (finalizers) a finalizer registration that is given an ordinary block being rejected before effect with `BoundaryViolation`, and one that is given a safe callable being accepted;
+- **F** (finalizers) a finalizer registration answering a handle through which a process other than the registering one cancels the registration, after the handle has crossed in a message and after the registering process has terminated: the cancellation answering that it took effect, and a second cancellation by any holder answering that it had no effect;
+- **F** (finalizers) a finalizer registration handle being stored in shared storage and captured by a safe callable without `BoundaryViolation`, and a field-for-field copy of it and a raw instantiation of its class being rejected with `ProtectedObjectError`;
+- **F** (finalizers) a cancellation through the handle inside a transaction being accepted without `TransactionEffectError`: the registration observed as still in force by another process until the transaction publishes, and left in force by a transaction that aborts;
+- **F** (finalizers) a transaction that cancels a registration through its handle and publishes the answer, whatever collections occur: the answer saying that the cancellation took effect and the finalizer never running, or the answer saying that it had no effect and the handle reporting the registration as due; never an answer that it took effect beside a finalizer that runs;
+- **F** (finalizers) a cancellation inside a transaction racing with a cancellation by another process through the same handle: exactly one of the two answering that it took effect, in whichever order a run produces;
+- **I** (collection timing; finalizers) a registration that a live attempt has cancelled becoming due at a collection forced before the attempt publishes, its allocation being unreachable: the attempt recovered, its re-execution observing the registration as due and its cancellation answering that it had no effect, and the finalizer running once;
+- **I** (internal retry; finalizers) an attempt that has cancelled a registration, with a cancellation by another process through the same handle taking effect before the attempt publishes: the attempt recovered, and the cancellation of its re-execution answering that it had no effect;
+- **I** (collection timing; finalizers) a registration whose handle is still reachable becoming due at a collection forced once its allocation is unreachable: the handle then reporting it as due, and a cancellation through it answering that it had no effect;
+- **I** (collection timing; finalizers) a finalizer running after a collection forced once its allocation is unreachable: with no argument, in a process that is neither the registering process nor the process of another finalizer made due by the same collection, with dynamic bindings at their declared defaults and none of the registering execution, and with a fresh handler stack;
+- **I** (collection timing; finalizers) a finalizer whose callable signals an unhandled exception: its process terminating, the finalizer not running again after a further collection, a second finalizer made due by the same collection completing, and no application process receiving the failure;
+- **I** (collection timing; finalizers) a finalizer that waits on a future that is never completed: a second finalizer made due by the same collection completing, a later collection completing, and the registering process continuing;
+- **I** (collection timing; finalizers) a finalizer registered by a process that has since terminated running after a forced collection, and delivering a message to an actor whose reference its callable captured;
+- **I** (collection timing; finalizers) a registration whose callable captured a shared reference that reaches the registered allocation not becoming due at a forced collection, a weak reference still yielding the allocation;
+- **I** (collection timing; finalizers) a registration cancelled before its allocation becomes unreachable not running its finalizer after a forced collection;
+- **I** (collection timing: actor collection) an idle actor that was created by transfer, with no accepted message and with no actor reference, control handle or initialization handle held by any holder, whose receiver holds the only reference to an object of a shared region: a weak reference of another process to that object reading as cleared after a forced collection, with no turn of the actor having started and no termination reported (§4.12.4);
+- **I** (collection timing) an idle actor of which another process holds only an actor reference, and one of which it holds only a control handle, each in a variable that it still reads afterwards, and each with a receiver that holds the only reference to an object of a shared region: a weak reference to either object not being cleared by a forced collection;
+- **I** (collection timing) an actor to which nobody holds a reference or a control handle and whose active turn waits on a future, with a receiver that holds the only reference to an object of a shared region: a weak reference to that object not being cleared by a forced collection, and the turn completing once the future does;
+- **I** (collection timing: actor collection) for an implementation that states that its collection covers such a group, two idle actors with no accepted message that hold only each other’s actor references, and to which nobody else holds a reference or a control handle, each with a receiver that holds the only reference to an object of a shared region: the weak references to both objects reading as cleared after a forced collection;
+- **I** (collection timing) an actor whose termination has been established and whose receiver held the only reference to an object of a shared region: a weak reference of another process to that object reading as cleared after a forced collection;
+- **B** an actor that is sent a request and to which every reference and handle is then given up, whatever collections occur: the turn of the request running to its end, and the future completing with its result;
+- **B** a weak reference to an object that holds the only actor reference to an idle actor, read after the object has become unreachable, whatever collections occur: the read answering what a cleared weak reference answers; or yielding the object, a request then sent through its reference being accepted and its turn finding the state of the actor as the last turn left it. Never a yielded object whose reference designates an actor that accepts no message;
+- **B** a unit with a member that holds a reference which the recipient does not admit, where the only reference to that member is held by the receiver of an idle actor that nothing can reach: the transfer ending in one of two ways, rejected with `BoundaryViolation`, a weak reference to the receiver then still yielding it; or accepted with the member left out, that weak reference then reading as cleared;
 - **I** (collection timing) an object of a shared region that is reachable only through the capture template of a reachable safe callable, or only through the argument values of a reachable answer plan: a weak reference to it not being cleared by a forced collection, and reading as cleared after a collection forced once the callable or the plan is unreachable;
-- **B** an allocation made unreachable only by a tentative write: its weak reference yielding it inside the transaction, and after the transaction aborts the weak reference still uncleared and no finalizer run;
+- **B** an allocation made unreachable only by a tentative write: its weak reference yielding it inside the transaction, and still uncleared after the transaction aborts;
+- **F** (finalizers) an allocation made unreachable only by a tentative write: no finalizer of it having run after the transaction aborts;
 - **I** (internal retry) an attempt that holds, only through a weak-reference read, an allocation that a transfer acceptance then leaves out being recovered, its re-execution reading the weak reference as cleared;
 - **B** a transaction that reads a weak reference to an allocation that nothing else reaches and stores what it read in a field that it publishes, whatever collections occur: the field afterwards holding the allocation, with the weak reference still answering it, or holding what a cleared weak reference answers; never the allocation beside a weak reference that reads as cleared;
 - **I** (collection timing: transactional clearing) an attempt whose weak-reference read yielded a referent, with a collection forced before the attempt is established that clears the weak reference: the attempt not being established, under its earlier view or any other, and its re-execution reading the weak reference as cleared;
 - **I** (collection timing: transactional clearing) the same for a transaction that only tested the weak reference and wrote nothing, and for one whose body ends in a failure that carries the referent: neither a result nor a failure being delivered from the attempt that read the referent;
-- **I** (collection timing: transactional retention) an attempt whose weak-reference read yielded a referent that nothing else reaches, with a collection forced while the attempt is live: the weak reference not cleared, no finalizer of the referent becoming due, the attempt not discarded on this account, and the referent held by what the transaction publishes;
+- **I** (collection timing: transactional retention) an attempt whose weak-reference read yielded a referent that nothing else reaches, with a collection forced while the attempt is live: the weak reference not cleared, the attempt not discarded on this account, and the referent held by what the transaction publishes;
+- **I** (collection timing: transactional retention; finalizers) an attempt whose weak-reference read yielded a referent that nothing else reaches, with a collection forced while the attempt is live: no finalizer of the referent becoming due;
 - **I** (collection timing: transactional retention) the same attempt ending without delivering the referent, by a publication or by an abort: a collection forced afterwards clearing the weak reference, and a later transaction reading it as cleared;
-- **B** a finalizer for an allocation never having become due while a reference to that allocation exists that a transaction obtained through a weak-reference read and published;
+- **F** (finalizers) a finalizer for an allocation never having become due while a reference to that allocation exists that a transaction obtained through a weak-reference read and published;
 - **I** (resource-failure injection) resource failure before escrow publication;
 - **B** cancellation before and after claim acceptance;
 - **B** repeated claim rejection;
@@ -15393,7 +15480,7 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **F** (condition waits) a waiting transaction whose uncaught wait request follows reads of only process-owned storage, only actor-owned storage, or only shared storage under an exclusive lease or a read-only borrow of the waiting execution ending with `NothingToAwait` at its entry, without waiting, with nothing published, and with no handler inside the transaction receiving the failure;
 - **F** (condition waits) `[ Transaction awaitChange ] orElse: b` evaluating `b` and completing with its result when the attempt has observed nothing before it, and equally when it has read shared storage before it;
 - **F** (condition waits) a waiting transaction whose uncaught wait request follows only a read of a weak reference that was already cleared ending with `NothingToAwait`, and one whose read yielded the referent waiting instead;
-- **F** (condition waits) a waiting transaction whose uncaught wait request follows only an observation, through a handle, that a finalizer registration is in force: waiting, and executing again after another process has cancelled the registration; and the same transaction for a registration that it observed as cancelled ending with `NothingToAwait`;
+- **F** (condition waits; finalizers) a waiting transaction whose uncaught wait request follows only an observation, through a handle, that a finalizer registration is in force: waiting, and executing again after another process has cancelled the registration; and the same transaction for a registration that it observed as cancelled ending with `NothingToAwait`;
 - **F** (condition waits) a waiting transaction of a process that is no actor turn, has issued no grant, and has no child, whose attempt observed only an `OwnershipError` for storage of another process or only an access rejected on a lease that had ended, ending with `NothingToAwait`;
 - **F** (condition waits) a waiting transaction of the issuer of an exclusive grant whose attempt observed only `AccessSuspended` for the footprint waiting, and executing again after the holder has returned the grant;
 - **F** (condition waits) a waiting transaction in an actor turn whose attempt observed only `OwnershipError` for an object of a unit that another process owns waiting, and executing again after a message that carries the unit as an input transfer has been accepted;
@@ -15401,6 +15488,7 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **F** (condition waits) the same transaction with a member of an explicitly created region whose owner has terminated ending with `NothingToAwait`;
 - **F** (condition waits) the same transaction with a member of an explicitly created region that its live owner has not sealed waiting, and executing again after the owner has defined a unit over the region and the actor has accepted it as an input transfer in a message for a later turn;
 - **F** (condition waits) the owner of that region terminating while the transaction waits: the wait ending, and the transaction ending with `NothingToAwait`, as it does when the owner terminates before the request takes effect;
+- **I** (collection timing: actor collection; condition waits) a waiting transaction in a turn of an actor whose only changeable observation is an `OwnershipError` for a member of an explicitly created region that another, idle actor owns, and that other actor collected while the transaction waits: the wait ending, and the transaction ending with `NothingToAwait`;
 - **F** (condition waits) the unit passing to a third owner while the transaction waits, and from that owner to the actor: the transaction executing again once the actor has accepted it, and ending with `NothingToAwait` instead when the third owner terminates;
 - **F** (condition waits) a waiting transaction that a cleanup block of the active turn enters after the termination of its actor has been requested, its attempt observing only `OwnershipError` for a member of an explicitly created region of a live owner: ending with `NothingToAwait` without waiting, although that owner is live, and the actor then terminating;
 - **F** (condition waits) such a transaction waiting inside a cleanup block of the turn when its actor is terminated: the wait ending at the closing point, the transaction ending with `NothingToAwait`, and the termination of the actor not waiting for the owner of the region;
@@ -15456,9 +15544,10 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **F** (image save and restore) a unit in escrow, an unclaimed transfer result, and a message accepted but not started at the cut: each being claimed or delivered once in the restoration, the messages in their accepted order;
 - **F** (image save and restore) a cancellation request that was recorded and not yet delivered at the cut being delivered in the restoration at the next cancellation point of its target;
 - **F** (image save and restore) a process that waits for a future at the cut still waiting in the restoration and continuing when the restored producer completes;
-- **F** (image save and restore) a weak reference that read as cleared before the save reading as cleared in the restoration, a weak reference whose referent a variable still designates yielding it there, and a cancelled finalizer registration reporting itself as cancelled;
+- **F** (image save and restore) a weak reference that read as cleared before the save reading as cleared in the restoration, and a weak reference whose referent a variable still designates yielding it there;
+- **F** (image save and restore; finalizers) a finalizer registration that was cancelled before the save reporting itself as cancelled in the restoration;
 - **F** (image save and restore) where condition waits are provided, a transaction that waits at the cut after reading a weak reference to an allocation that no holder reaches: in a restoration in which the reference reads as cleared, the transaction executing again without any further event and reading it as cleared, in a restoration in which it reads as uncleared, the transaction still waiting, and the saving system unaffected by what the save left out;
-- **F** (image save and restore) where condition waits are provided, a transaction that waits at the cut after observing through its handle a finalizer registration for such an allocation as in force: in a restoration in which the registration is due, the transaction executing again without any further event, and the finalizer running once there;
+- **F** (image save and restore; finalizers) where condition waits are provided, a transaction that waits at the cut after observing through its handle a finalizer registration for such an allocation as in force: in a restoration in which the registration is due, the transaction executing again without any further event, and the finalizer running once there;
 - **F** (image save and restore) a handle of an external interface that declares its handles stale: every operation on it in the restoration signaling the declared failure before any external effect, and the same handle in the saving system working as before;
 - **F** (image save and restore) an execution that is inside an external operation at the cut: the operation completing in the saving system, and ending in the restoration with the failure that its contract names;
 - **F** (image save and restore) a save that fails with a resource failure after its cut: the failure being signaled in the saving process, no restoration beginning from what was written, and the saving system continuing with its state unchanged;
@@ -15555,6 +15644,7 @@ ManyTalk does not promise:
 - that instance enumeration finds every instance of a class, or anything outside the storage of its caller (§28.4);
 - that an enumeration leaves other domains unaffected: what a yielded object reaches counts while its recipient holds the object, and a transfer of a unit into which it reaches can then be rejected on that account (§28.4);
 - that an allocation which a weak-reference read or an enumeration has yielded stays reachable once its recipient no longer holds it (§4.12.4);
+- that an actor which nothing can reach remains, or that it is collected: an implementation may keep it and its state without limit, and it may collect it without a termination and without a report (§4.12.4);
 - that a collection is `=` to an array literal with the same elements: a result collection is an identity object, and its comparison with a value is false (§1.11);
 - that the turn of a message is the first turn of its actor to use a unit that the message carries: an earlier turn reaches the unit through a reference that it holds or through instance enumeration (§15.11.4);
 - that an unreachable allocation of a transferred unit is absent from the enumerations of the new owner: a carried allocation is yielded until a collection decides it (§4.17.4);

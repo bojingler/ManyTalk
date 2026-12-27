@@ -40,7 +40,9 @@ current:
 - R-21.1-09, condition waits: Transaction atomicWaiting: signals CapabilityUnavailable, inside a
   transaction and outside one, its block not evaluated;
 - R-21.1-10, the paths and variants of §34.3 that ManyTalk uses, what it leaves out and what it does
-  not meet yet, as three Arrays of Symbols that name nothing twice.
+  not meet yet, as three Arrays of Symbols that name nothing twice;
+- R-21.1-11, finalizers: Object >> whenUnreachableDo: signals CapabilityUnavailable, whatever the
+  receiver and the argument are, inside a transaction and outside one; nothing is registered.
 
 Every test runs under both executors, without the flag, with manytalk --level0 and with
 --level0=broad, and in the stage-6 gate's soak."
@@ -120,6 +122,7 @@ StagedConformanceTest >> testTheStatementNamesItsPathsWhatItLeavesOutAndItsDevia
 		#'collection timing' #'resource-failure injection')
 		do: [ :each | self assert: (statement paths includes: each) ].
 	self assert: (statement paths includes: #'collection timing: transactional retention').
+	self assert: (statement paths includes: #'collection timing: actor collection').
 	self deny: (statement paths includes: #'collection timing: transactional clearing').
 	self assert: (statement leftOut includes: #'transactional clearing').
 	self assert: (statement leftOut includes: #'provisional execution: nested operations in a candidate').
@@ -252,6 +255,52 @@ StagedConformanceTest >> testAWaitingTransactionIsRefusedBeforeEffect [
 	self assert: #committed equals: (cell at: 1).
 	self assert: ran isEmpty.
 	self assert: (StagedConformance current leftOut includes: #'condition waits')
+]
+
+{ #category : #support }
+StagedConformanceTest class >> registerFor: anObject calling: aCallable [
+	"The class of what the registration of a finalizer signals."
+	^ [ anObject whenUnreachableDo: aCallable. #registered ] on: Error do: [ :e | e return: e class ]
+]
+
+{ #category : #support }
+StagedConformanceTest class >> refusalForADroppedObject: aCell in: aWeakArray [
+	"The refusal of a finalizer that would write aCell, for a fresh object that only slot 1 of
+	aWeakArray refers to once this method has returned."
+	^ RuntimeDiagnostics withoutLevelZeroDo: [
+		| dropped |
+		dropped := OrderedCollection new.
+		aWeakArray at: 1 put: dropped.
+		self registerFor: dropped calling: [ aCell at: 1 put: #ran ] asSafeCallable ]
+]
+
+{ #category : #tests }
+StagedConformanceTest >> testARegistrationOfAFinalizerIsRefusedBeforeEffect [
+	"R-21.1-11 (§28.4, 'Finalizer execution'): finalizers are a capability the statement leaves out.
+	Every registration is refused with CapabilityUnavailable, 'whatever its arguments are': for an
+	identity object, a value and nil, with a safe callable, with an ordinary block, which would be a
+	BoundaryViolation where finalizers are provided, and with what is no callable. Inside a transaction
+	the attempt goes on after handling the refusal, and commits. Nothing is registered: the callable
+	does not run when a collection has cleared the object's weak reference."
+	<conforms: 'R-21.1-11'>
+	| cell weak answers |
+	cell := SharedStorage size: 1 initial: #before.
+	{ OrderedCollection new. 3. 'text'. nil. OrderedCollection } do: [ :receiver |
+		{ [ 1 ] asSafeCallable. [ cell at: 1 put: #ran ]. nil. 7 } do: [ :callable |
+			self assert: (StagedConformanceTest registerFor: receiver calling: callable) == CapabilityUnavailable ] ].
+	answers := Transaction atomic: [ | first second |
+		first := StagedConformanceTest registerFor: OrderedCollection new calling: [ 1 ] asSafeCallable.
+		second := StagedConformanceTest registerFor: OrderedCollection new calling: [ cell at: 1 put: #ran ].
+		cell at: 1 put: #committed.
+		{ first. second } ].
+	self assert: (answers allSatisfy: [ :each | each == CapabilityUnavailable ]).
+	self assert: #committed equals: (cell at: 1).
+	weak := WeakArray new: 1.
+	self assert: (StagedConformanceTest refusalForADroppedObject: cell in: weak) == CapabilityUnavailable.
+	3 timesRepeat: [ RuntimeDiagnostics collectGarbage. Processor yield ].
+	self assert: (weak at: 1) isNil.
+	self assert: #committed equals: (cell at: 1).
+	self assert: (StagedConformance current leftOut includes: #'finalizers')
 ]
 
 { #category : #tests }

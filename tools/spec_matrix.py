@@ -26,11 +26,17 @@ Usage:
                                     left out (stage 9) and of the known deviations (stage 10) name
                                     exactly what the rows of that stage wait for, each with its
                                     number of rows, none of them passing; its list of the withdrawn
-                                    rows exactly the withdrawn rows; its own rows R-21.1-01..10 exist
+                                    rows exactly the withdrawn rows; its own rows R-21.1-01..11 exist
                                     and are named); exit 1 on drift
 
 A §34.3 bullet's mark gives the row's ``class`` (B, I or F) and what the brackets after it name
-(``applies_to``: the path of an I test, the feature of an F test). The ``tests`` fields are filled by ``tools/conformance_sync.py`` and the ``passing``/``failing``
+(``applies_to``: the path of an I test, the feature of an F test). A mark may name several
+conditions, separated by semicolons. Such a test applies only where all of them are met, so that a
+row with a condition that ManyTalk leaves out waits for it at stage 9 (``check_conditions``). Every
+name in a mark is one of §34.3's own tables of features, paths and variants. A mark that names anything
+else, and a bullet that is no marked test, ends the tool with the line and what is wrong.
+
+The ``tests`` fields are filled by ``tools/conformance_sync.py`` and the ``passing``/``failing``
 statuses by ``tools/conformance_results.py``; all three share the model and renderers in
 ``tools/matrixlib.py``.
 
@@ -53,6 +59,7 @@ from matrixlib import (  # noqa: F401  (re-exported for callers that import spec
     ROOT,
     STATUSES,
     Requirement,
+    conditions,
     load_entries,
     render_coverage,
     render_matrix,
@@ -190,6 +197,12 @@ SEEDED = [
      "facilities it leaves out and, apart from them, the requirements it does not meet yet; "
      "StagedConformance current answers the same as data: paths, leftOut and deviations",
      r"^#+ 34\.3 "),
+    # The Foundation revision of 2026-12-26: finalizers are an optional capability too.
+    ("R-21.1-11", "staged-conformance",
+     "Finalizers are an optional capability the statement leaves out: every registration, "
+     "whenUnreachableDo:, is refused before effect with CapabilityUnavailable, whatever its receiver and its "
+     "argument are, inside a transaction and outside one, and nothing is registered",
+     r"^#+ 28\.4 "),
     # ADR-023 F.1 (slices WS-W2.1 and WS-W2.2, the owner's decisions D47): weak references' legal
     # reference explanation — §28.4 is prose, so its rows are hand-selected, stage 1 as R-1-01's,
     # their tests Conformance-Execution.WeakReferencesTest; R-28.4-04 (ephemerons) is WS-W2.2's.
@@ -242,7 +255,7 @@ DEVIATIONS_HEADING = "### The known deviations (stage 10)"
 # describe a restricted subset as full baseline conformance").
 NOT_FULL_CONFORMANCE = "does not claim full baseline conformance"
 WITHDRAWN_ROWS_HEADING = "### The withdrawn rows"
-STATEMENT_ROWS = tuple(f"R-21.1-{n:02d}" for n in range(1, 11))
+STATEMENT_ROWS = tuple(f"R-21.1-{n:02d}" for n in range(1, 12))
 # Level 0's stages behind the session flag: restricted Level 0's (7, `--level0`) and broader
 # Level 0's (8, `--level0=broad`), listed, passing behind the flag once gated.
 FLAG_STAGES = (7, 8)
@@ -282,13 +295,77 @@ def rel(path: Path, line_no: int) -> str:
 # before the first group ("Test classes") carry no mark and are no tests.
 MARKED_RE = re.compile(r"^- \*\*([BFI])\*\*(?: \(([^)]*)\))? (.+)$")
 FIRST_GROUP = "General combinations"
+# What a mark may name stands in three tables of §34.3, which ``named_in_34_3`` reads: the features, the
+# implementation paths and the variants of a path. A mark writes a name as its table does, but for a small
+# first letter; the one shorter name is this.
+SHORT_FEATURES = {"cancellation of a scope child": "cancellation capability for one child of a task scope"}
+# A list item, whatever begins it, and a line that opens like a test without being "- **B** …".
+BULLET_RE = re.compile(r"^\s*[-*+•–—]\s")
+LOOKS_MARKED_RE = re.compile(r"^\s*(?:[-*+•–—]|\d+[.)])?\s*\*\*[BFI]\*\*(?!\w)")
+
+
+def table_cells(body: list[str], header: str, columns: int) -> list[tuple[str, ...]]:
+    """The first ``columns`` cells of each row of the table in ``body`` whose header line begins with
+    ``header``, each with a small first letter, as a mark writes it (but "Level 0")."""
+    at = next((i for i, line in enumerate(body) if line.startswith(header)), None)
+    if at is None:
+        sys.exit(f"spec_matrix: §34.3 has no table {header!r}, which says what a mark may name")
+    rows = []
+    for line in body[at + 2:]:
+        if not line.startswith("|"):
+            break
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")][:columns]
+        rows.append(tuple(c if c == "Level 0" else c[:1].lower() + c[1:] for c in cells))
+    return rows
+
+
+def named_in_34_3(body: list[str]) -> tuple[set[str], set[str], set[tuple[str, str]]]:
+    """What a mark of §34.3 may name: the features, the paths, and the variants with their paths."""
+    features = {name for name, in table_cells(body, "| Feature | Status |", 1)}
+    paths = {name for name, in table_cells(body, "| Path | Used by ", 1)}
+    variants = {(path, variant) for path, variant in table_cells(body, "| Path | Variant |", 2)}
+    return features, paths, variants
+
+
+def wrong_mark(class_: str, applies_to: str, features: set[str], paths: set[str],
+               variants: set[tuple[str, str]]) -> str | None:
+    """What is wrong with the brackets of a mark, or ``None``. A B test has none. An I test names one path
+    first, alone or with one of its variants, and after it features; an F test names features alone."""
+    if class_ == "B":
+        return f"a B test names no path or feature, but ({applies_to})" if applies_to else None
+    if not applies_to:
+        return f"an {class_} test names its {'path' if class_ == 'I' else 'feature'} after its mark"
+    named = conditions(applies_to)
+    if not all(named):
+        return "an empty condition in the mark"
+    if len(set(named)) != len(named):
+        return "a condition stands twice in the mark"
+    for at, name in enumerate(named):
+        path, colon, variant = (part.strip() for part in name.partition(":"))
+        if path in paths:
+            if class_ == "F":
+                return f"an F test names no path, but {path!r}"
+            if at:
+                return f"an I test names one path, first in its mark, but {path!r} is condition {at + 1}"
+            if colon and not variant:
+                return f"an empty variant of the path {path!r}"
+            if colon and (path, variant) not in variants:
+                return f"{variant!r} is no variant of the path {path!r} in the table of §34.3"
+        elif class_ == "I" and not at:
+            return f"an I test names its path first, and {name!r} is none in the table of §34.3"
+        elif SHORT_FEATURES.get(name, name) not in features:
+            hint = "; semicolons separate several conditions" if "," in name else ""
+            return f"{name!r} is no feature in the table of §34.3{hint}"
+    return None
 
 
 def foundation_34_3(lines: list[str]) -> list[Requirement]:
-    """The marked bullets of §34.3 from the group ``FIRST_GROUP`` on. A bullet there without a
-    mark, or an `I` or `F` that names no path or feature, is an error of the document: skipping it
-    would lose a required test silently."""
+    """The marked bullets of §34.3 from the group ``FIRST_GROUP`` on. A bullet there without a mark, one
+    that does not begin with ``- ``, and a mark that names something the tables of the section do not have
+    are errors of the document: skipping the bullet would lose a required test silently, and a misspelt
+    name would stand for a condition that nothing meets."""
     start, body = section(lines, r"^#+ 34\.3 ", r"^#+ 34\.4 ")
+    names = named_in_34_3(body)
     reqs: list[Requirement] = []
     group, in_code, n = None, False, 0
     for off, line in enumerate(body):
@@ -303,16 +380,18 @@ def foundation_34_3(lines: list[str]) -> list[Requirement]:
             if group is not None or title == FIRST_GROUP:
                 group = title
             continue
-        if group is None or not re.match(r"^\s*- ", line):
+        if group is None or not (BULLET_RE.match(line) or LOOKS_MARKED_RE.match(line)):
             continue
         where = rel(FOUNDATION, start + off + 1)
         marked = MARKED_RE.match(line)
         if marked is None:
-            sys.exit(f"spec_matrix: {where}: a bullet of §34.3 without a class mark: {line.strip()[:80]}")
+            wrong = ("a test of §34.3 that does not begin with '- **B**', '- **F** (…)' or '- **I** (…)' and a space"
+                     if LOOKS_MARKED_RE.match(line) else "a bullet of §34.3 without a class mark")
+            sys.exit(f"spec_matrix: {where}: {wrong}: {line.strip()[:80]}")
         class_, applies_to, text = marked.group(1), marked.group(2) or "", marked.group(3)
-        if bool(applies_to) == (class_ == "B"):
-            sys.exit(f"spec_matrix: {where}: a {class_} test {'names' if applies_to else 'names no'} "
-                     f"path or feature after its mark")
+        wrong = wrong_mark(class_, applies_to, *names)
+        if wrong:
+            sys.exit(f"spec_matrix: {where}: {wrong}: {line.strip()[:80]}")
         n += 1
         reqs.append(Requirement(f"F-34.3-{n:03d}", group, clean(text), where,
                                 class_=class_, applies_to=applies_to))
@@ -408,9 +487,25 @@ REWORDED = {
                   "once the borrow returns, waiting writes to the same slot proceeding in the order they began waiting",
     "F-34.3-230": "a `Warning` forwarded with `pass` or `outer` by a handler within a transaction aborting the "
                   "transaction and reaching an outside handler as a non-resumable reconstruction",
+    "F-34.3-277": "a weak reference to an allocation that only a variable still to be read designates not being "
+                  "cleared by a forced collection, and the later read answering the allocation",
+    "F-34.3-302": "instance enumeration answering no instance for a cancellation capability, a read-write shared "
+                  "reference, a safe callable, and an actor reference, to an execution that holds one, to the "
+                  "execution that created it, and to every other, and an iteration over all objects yielding none of "
+                  "them",
+    "F-34.3-327": "an actor whose termination has been established and whose receiver held the only reference to an "
+                  "object of a shared region: a weak reference of another process to that object reading as cleared "
+                  "after a forced collection",
+    "F-34.3-329": "an allocation made unreachable only by a tentative write: its weak reference yielding it inside "
+                  "the transaction, and still uncleared after the transaction aborts",
+    "F-34.3-334": "an attempt whose weak-reference read yielded a referent that nothing else reaches, with a "
+                  "collection forced while the attempt is live: the weak reference not cleared, the attempt not "
+                  "discarded on this account, and the referent held by what the transaction publishes",
     "F-34.3-688": "a cancellation request recorded while a cleanup block of a transaction attempt runs, the attempt "
                   "then being discarded: the request delivered at the first cancellation point that the new attempt "
                   "reaches outside a cleanup block, or before the new attempt begins",
+    "F-34.3-821": "a weak reference that read as cleared before the save reading as cleared in the restoration, and a "
+                  "weak reference whose referent a variable still designates yielding it there",
     "X-27.6.10-02": "After child acceptance but before application execution → An individually accepted child records a "
                     "safe resource failure, settles, and returns its authority. An invocation of a collection or "
                     "reduction settles as cancelled, and its operation reports an operation-level failure (§27.6.7)",
@@ -528,8 +623,8 @@ def check_awaited(existing: dict[str, dict], section: str) -> list[str]:
         for id_, e in existing.items():
             if int(e.get("stage", 0)) != stage or e.get("status") == "withdrawn":
                 continue
-            name = str(e.get("awaits", ""))
-            expected[name] = expected.get(name, 0) + 1
+            for name in conditions(str(e.get("awaits", ""))) or [""]:  # a row counts for each thing it awaits
+                expected[name] = expected.get(name, 0) + 1
             if e.get("status") == "passing":
                 problems.append(f"{id_} is passing at stage {stage}: give it the stage whose gate requires it")
         listed = listed_awaited(section, heading)
@@ -551,6 +646,24 @@ def check_awaited(existing: dict[str, dict], section: str) -> list[str]:
         if stage == DEVIATION_STAGE and expected and NOT_FULL_CONFORMANCE not in " ".join(section.split()):
             problems.append(f"the matrix has known deviations: the statement must say that ManyTalk "
                             f"{NOT_FULL_CONFORMANCE!r}")
+    return problems
+
+
+def check_conditions(existing: dict[str, dict]) -> list[str]:
+    """A test applies only where every condition of its mark is met. A condition that names something a
+    stage-9 row awaits, a facility or a variant of a path, is not met: the row is at stage 9 itself and
+    awaits it, whatever else it names."""
+    problems: list[str] = []
+    live = {id_: e for id_, e in existing.items() if e.get("status") != "withdrawn"}
+    left_out = {name for e in live.values() if e.get("stage") == OPTIONAL_STAGE
+                for name in conditions(str(e.get("awaits", "")))}
+    for id_, e in live.items():
+        awaited = conditions(str(e.get("awaits", ""))) if e.get("stage") == OPTIONAL_STAGE else []
+        for condition in conditions(str(e.get("applies_to", ""))):
+            for name in {condition, condition.partition(": ")[2]} & left_out:
+                if name not in awaited:
+                    problems.append(f"{id_} applies only with {name!r}, which is left out: it belongs to stage "
+                                    f"{OPTIONAL_STAGE} and awaits it")
     return problems
 
 
@@ -628,6 +741,7 @@ def check(generated: list[Requirement], existing: dict[str, dict],
             problems.append(f"{id_} has stage {stage} and {'an' if old.get('awaits') else 'no'} awaits field: the "
                             f"rows of stages {OPTIONAL_STAGE} and {DEVIATION_STAGE}, and only they, name what they "
                             f"wait for")
+    problems += check_conditions(existing)
     merged = merge(generated, existing)
     if not COVERAGE.exists() or COVERAGE.read_text(encoding="utf-8") != render_coverage(merged):
         problems.append("docs/coverage.md is stale; run tools/spec_matrix.py")

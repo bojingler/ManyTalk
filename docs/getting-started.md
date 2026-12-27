@@ -1328,8 +1328,8 @@ executors, Level 0 disabled (§21.1) — in every execution without `--level0`, 
 (stage 7) with `--level0` (section 11) and broader Level 0 (stage 8) with `--level0=broad` (section
 12). It does not claim full conformance. The staged-conformance statement in
 [conformance.md](conformance.md#the-staged-conformance-statement-of-manytalk-010) lists what the
-specification requires since its revision of 2026-12-24 and ManyTalk does not meet yet, finalizers and
-transfer arguments of messages among them. It also lists what ManyTalk
+specification requires since its revision of 2026-12-24 and ManyTalk does not meet yet, transfer
+arguments of messages among them. It also lists what ManyTalk
 leaves out, each refused before it has any effect and each refusal tested: replay, public
 `become:`, unrestricted native integration, describers, persisted non-quiescent images, parcels
 (`manytalk pack` answers "not implemented yet"), a debugger, platforms other than macOS on Apple

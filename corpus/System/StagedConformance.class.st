@@ -13,7 +13,7 @@ A.3), and with --level0=broad broader Level 0 (stage 8; ADR-028 A.4): segments o
 continuation, coordinated release and recovery that preserve the irrevocable prefix, and fallback by
 inline execution, its committed projection refining the reference language too. My fields, each a
 Symbol, an Array of Symbols or Integers, or a String, name what 0.10 provides and what it leaves out,
-each refusal tested by the row named (rows R-21.1-01 to R-21.1-10 of the conformance matrix).
+each refusal tested by the row named (rows R-21.1-01 to R-21.1-11 of the conformance matrix).
 Since the specification's revision of 2026-12-24 it does not claim full baseline conformance: what
 the revision requires and the image does not meet yet is in deviations.
 
@@ -63,8 +63,11 @@ the revision requires and the image does not meet yet is in deviations.
   paths and variants of §34.3 that ManyTalk uses; the optional facilities it does not provide and
   the variants it does not use; the requirements it does not meet yet. The last two are the names
   that the matrix's rows of stages 9 and 10 wait for (tools/tests/test_spec_matrix.py compares
-  them); docs/conformance.md says for each what a program finds instead. Condition waits have an entry
-  form to refuse: Transaction atomicWaiting: signals CapabilityUnavailable (R-21.1-09; §16.9.1).
+  them); docs/conformance.md says for each what a program finds instead, and which idle actors the
+  path 'collection timing: actor collection' takes: single ones and groups that refer only to one another
+  (§4.12.4). Condition waits have an entry
+  form to refuse: Transaction atomicWaiting: signals CapabilityUnavailable (R-21.1-09; §16.9.1). So
+  have finalizers: Object >> whenUnreachableDo: signals it too (R-21.1-11; §28.4).
 
 Four things the statement also says: of §27.6.10's exhaustion scenarios, row 6 (X-27.6.10-06) is
 broader Level 0's, behind --level0=broad, so F-34.3-142 stays at stage 8; the withdrawn rows are
@@ -108,10 +111,12 @@ StagedConformance class >> initialize [
 			#'inlining and helping'
 			#'collection timing'
 			#'collection timing: transactional retention'
+			#'collection timing: actor collection'
 			#'resource-failure injection')
 		leftOut: #(
 			#'condition waits'
 			#'image save and restore'
+			#'finalizers'
 			#'instance enumeration'
 			#'replay'
 			#'explicit migration'
@@ -133,9 +138,7 @@ StagedConformance class >> initialize [
 			#'transfer arguments'
 			#'actor creation by transfer'
 			#'region control of a new owner'
-			#'footprint descriptors in a failure summary'
-			#'finalizers'
-			#'idle actors');
+			#'footprint descriptors in a failure summary');
 		complete
 ]
 

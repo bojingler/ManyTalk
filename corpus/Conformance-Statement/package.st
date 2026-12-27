@@ -16,7 +16,7 @@ RecordingConnection: another principal's object, the retained alias of a unit a 
 ToolSessionInspectFixture took, answers notReadable with OwnershipError; server.cancelConnection
 cancels only the listener's own connection tasks, a pid its table does not hold answering
 #notFound), and Transaction atomicWaiting: refuses with CapabilityUnavailable, condition waits not
-being provided (R-21.1-09). The record's three lists — the implementation paths of §34.3 that ManyTalk uses, what it
+being provided (R-21.1-09), as Object >> whenUnreachableDo: does, finalizers not being provided (R-21.1-11). The record's three lists — the implementation paths of §34.3 that ManyTalk uses, what it
 leaves out, and what it does not meet yet — are R-21.1-10's. The command line's part — --level0 and
 its explicit form, and since slice WS-D9.1's legs --level0=broad (ADR-028 A.2, A.4), accepted by
 run, test, serve and verify, any other value of it and build --level0 in either form refused, no

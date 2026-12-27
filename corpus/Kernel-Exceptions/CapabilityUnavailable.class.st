@@ -1,6 +1,7 @@
 "I am signalled by an operation of an optional capability that this implementation does not provide
 (the specification's 'Conformance'), before the operation has any effect: Transaction atomicWaiting:
-(§16.9.1) evaluates nothing of its block. A program can so tell a missing capability from a mistake
+(§16.9.1) evaluates nothing of its block, and Object >> whenUnreachableDo: (§28.4) registers no
+finalizer. A program can so tell a missing capability from a mistake
 of its own, a misspelt selector (MessageNotUnderstood) or an operation refused where it stands
 (TransactionEffectError). StagedConformance current leftOut names what is not provided.
 

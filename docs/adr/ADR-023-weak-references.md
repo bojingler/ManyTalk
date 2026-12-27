@@ -2129,3 +2129,45 @@ ADR-001's amendment of slice WS-PF6). The slot lies beyond the logical size, whi
 bounds, and the weak pass skips an immediate as it skips `nil`, so the policy table (B.2) is
 unchanged; a growth back over it writes `nil` again. The runtime's own weak tables are tag 0, which
 `basicResize:` refuses.
+
+## Amendment (the Foundation revision of 2026-12-26: D.4 has its text in the specification)
+
+D.4 rested on the latitude of reclamation (Companion §1.4, §15.8), and the revision of 2026-12-24 had an
+idle actor kept for ever, so that ManyTalk deviated on the administrator's decision (D47, D222). The
+revision of 2026-12-26 gives the rule: an actor that something can still reach always counts, and one
+that nothing can reach may stop counting (§4.12.4, "Collection of actors"; §15.7, §29). The code does not
+change. What the text and D.4 say of the same thing:
+
+| §4.12.4 | D.4 |
+|---|---|
+| `Accepting`, no turn, an empty accepted sequence | `ActorRecord::is_collectable`: accepting, past its init turn, idle, no sender waiting, and no message still being done with |
+| No root but the states of those actors leads to a reference or a control handle | The reference is the key of an ephemeron root. An `ActorControl` holds the reference, so one key stands for both |
+| A set is collected in one event | The world is stopped, and the fixpoint finds every member of a set unreached together |
+| The decision covers every allocation that holds such a reference | Their weak references are cleared in the same collection |
+| No termination, and nothing reported | `settle_actor_ephemerons` runs no code. Its record passes through `Terminated` on the way to the free slot, which is bookkeeping: nothing is left that could ask |
+
+**Which of §29's two ways.** The section names a record of the references held outside a domain, which finds
+single actors, and a trace across the storage of the group. ManyTalk has the second: it keeps no such
+record, and the one trace of a full collection covers every domain. It therefore takes groups as well,
+pairs, chains and rings of any size. A collection of a process's young space (ADR-037) takes no actor.
+
+**An actor is a root until then.** What only the state of an idle actor reaches stays, and a transfer
+acceptance (§4.17.4) never asks whether an actor can be reached.
+
+Tests: `ActorCollectionTest` (F-34.3-327, F-34.3-845 to F-34.3-847, F-34.3-860, F-34.3-861 and the
+arrangements that the statement names), beside `ActorReclamationTest`. With a runtime altered so that
+it also takes actors that can be reached, F-34.3-845, F-34.3-847, F-34.3-861 and example 61 fail.
+
+## Amendment (the Foundation revision of 2026-12-26: finalizers are an optional capability)
+
+A.4 item 5 and C.7 promised that nothing is finalized, and the revision of 2026-12-24 asked every
+implementation for finalizers, so that they were a known deviation. The revision of 2026-12-26 makes them
+an optional capability (§28.4, "Finalizer execution"; Conformance) and keeps weak references in the
+baseline. ManyTalk leaves finalizers out, for C.7's reasons. An implementation that does so rejects every
+registration before effect with `CapabilityUnavailable`, whatever its arguments are, so the corpus has an
+operation to reject: `Object >> whenUnreachableDo:`, the specification's conceptual selector. It is a
+method like `Object >> become:`, without a primitive. It reads neither its receiver nor its argument,
+and it takes an ordinary block as well, which would be a `BoundaryViolation` where finalizers are
+provided. Inside a transaction it is no `TransactionEffectError`, since a registration would be
+transactional. A value and `nil` understand it too. Row `R-21.1-11` of the statement, in
+`StagedConformanceTest`.

@@ -26,6 +26,11 @@ collector's fixpoint clears since slice WS-W2.2.
 
 And rows of §34.3, stage 1, of the Foundation's 0.10.0:
 
+- F-34.3-277, with R-28.4-03: what a variable still to be read designates is not cleared.
+- F-34.3-329: what only a tentative write has made unreachable is not cleared, inside the transaction
+  or after its abort.
+- F-34.3-334: a referent that a live transaction has read stays through a collection, and its field
+  holds it once it has published.
 - F-34.3-289: a referent that a read yielded into a temporary is cleared once that is rebound.
 - F-34.3-331: a field that a transaction publishes with what it read from a weak slot agrees with
   the slot, wherever collections fall, one while the transaction is held before its commit
@@ -253,6 +258,7 @@ WeakReferencesTest >> testABorrowersReadsOfLentStorageAreExplainedByOneState [
 WeakReferencesTest >> testASlotIsClearedOnlyWhenNothingElseReachesItsReferent [
 	<conforms: 'R-28.4-03'>
 	<conforms: 'F-34.3-276'>
+	<conforms: 'F-34.3-277'>
 	"A referent the test's temporaries reach, one a strong Array reaches and one a region-0 global
 	reaches are kept through collections; one that only weak slots reach — of one array, or of two
 	— is cleared from every slot; a referent the strong Array let go is cleared by the next
@@ -772,4 +778,102 @@ WeakReferencesTest >> testAClearedReferentIsYieldedByNoLaterRead [
 	self assert: yielded value isEmpty.
 	self assert: set isEmpty.
 	self assert: dictionary isEmpty
+]
+
+{ #category : #support }
+WeakReferencesTest class >> store: aNumber in: aPlace and: aWeakArray [
+	"One fresh object of a shared region into slot 1 of aPlace and of aWeakArray; nothing else reaches it
+	once this frame has returned."
+	self withoutSpeculation: [
+		| object |
+		object := SharedRegion create allocateDuring: [ Array with: aNumber ].
+		aPlace at: 1 put: object.
+		aWeakArray at: 1 put: object ]
+]
+
+{ #category : #support }
+WeakReferencesTest class >> removeFrom: aPlace reading: aWeakArray [
+	"F-34.3-329's transaction: it takes the only strong reference out of aPlace, collects, notes what the
+	weak reference yields, and aborts."
+	^ self withoutSpeculation: [
+		[ Transaction atomic: [
+			| read |
+			aPlace at: 1 put: nil.
+			RuntimeDiagnostics collectGarbage.
+			read := aWeakArray at: 1.
+			self note: (read isNil ifTrue: [ 'w29:cleared' ] ifFalse: [ 'w29:' , (read at: 1) printString ]).
+			Error signal: 'abort the attempt' ] ]
+			on: Error
+			do: [ :e | e return: #aborted ] ]
+]
+
+{ #category : #tests }
+WeakReferencesTest >> testAnAbortedRemovalClearsNothing [
+	<conforms: 'F-34.3-329'>
+	"§34.3 'an allocation made unreachable only by a tentative write: its weak reference yielding it
+	inside the transaction, and still uncleared after the transaction aborts' (§28.4): the only strong
+	reference stands in the process's own Array, or in a shared cell. The contents that the write displaced
+	hold the object until the write is published. Once the reference is removed for good, it is cleared."
+	{ Array new: 1. SharedStorage size: 1 initial: nil } do: [ :place |
+		| array |
+		array := WeakArray new: 1.
+		WeakReferencesTest store: 1 in: place and: array.
+		self assert: #aborted equals: (WeakReferencesTest removeFrom: place reading: array).
+		RuntimeDiagnostics collectGarbage.
+		self assert: (array at: 1) notNil.
+		self assert: (array at: 1) == (place at: 1).
+		place at: 1 put: nil.
+		RuntimeDiagnostics collectGarbage.
+		self assert: (array at: 1) isNil ].
+	self assert: #(#'w29:1' #'w29:1') asArray equals: (self notesBeginningWith: 'w29:')
+]
+
+{ #category : #tasks }
+WeakReferencesTest class >> readAs: aRole whatOnly: aStorage [
+	"F-34.3-334's task: cell 1 of aStorage holds a fresh object, the only strong reference to it, and a
+	weak array of the task refers to it. One transaction reads it weakly, collects, notes whether the slot
+	still holds what it read, and stores that into an Array of the task. Answers whether the Array and the
+	weak array hold the object after another collection."
+	| array holder |
+	Processor activeProcess name: aRole.
+	array := WeakArray new: 1.
+	holder := Array new: 1.
+	self store: 1 in: aStorage and: array.
+	self withoutSpeculation: [
+		Transaction atomic: [
+			| read |
+			self note: 'w34:attempt'.
+			read := array at: 1.
+			RuntimeDiagnostics collectGarbage.
+			self note: ((array at: 1) == read ifTrue: [ 'w34:kept' ] ifFalse: [ 'w34:lost' ]).
+			holder at: 1 put: read ] ].
+	RuntimeDiagnostics collectGarbage.
+	^ (holder at: 1) notNil and: [ (array at: 1) == (holder at: 1) and: [ ((array at: 1) at: 1) = 1 ] ]
+]
+
+{ #category : #tests }
+WeakReferencesTest >> testALiveTransactionKeepsWhatItHasReadWeakly [
+	<conforms: 'F-34.3-334'>
+	| cell script |
+	"§34.3 'an attempt whose weak-reference read yielded a referent that nothing else reaches, with a
+	collection forced while the attempt is live: the weak reference not cleared, the attempt not discarded
+	on this account, and the referent held by what the transaction publishes' (§28.4; ADR-023 C.3 a), order
+	collectionWhileTheAttemptLives: the attempt has read the object when the test takes away the last strong
+	reference, in a cell that the attempt has not read, and collects. Then the attempt commits, the only
+	one that there was."
+	cell := SharedStorage size: 1 initial: nil.
+	script := ScheduleScript named: #collectionWhileTheAttemptLives.
+	script checkpoint: #atomicBeforeCommit for: 'reader334' occurrence: 1.
+	script checkpoint: #collected334.
+	script order: #collected334 before: #atomicBeforeCommit.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [ WeakReferencesTest readAs: 'reader334' whatOnly: cell ].
+		Checkpoint await: #atomicBeforeCommit.
+		self assert: (cell at: 1) notNil.
+		cell at: 1 put: nil.
+		RuntimeDiagnostics collectGarbage.
+		Checkpoint reach: #collected334.
+		self assert: task observation value ].
+	self assert: #(#'w34:attempt' #'w34:kept') asArray equals: (self notesBeginningWith: 'w34:')
 ]

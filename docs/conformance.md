@@ -17,7 +17,7 @@ administrator's decisions this document cites by number (D32, D74) are in
 The `R-` rows are seeded by `tools/spec_matrix.py` (`SEEDED`: the normative examples, the
 instrumentation row `R-3.4.1-01`, and since M7 `R-1-01` — §1's roots of `Object`, ADR-021 F.7, three
 with `RemoteObject` (ADR-T01 B.1, the decision T10) —
-and the staged-conformance statement's `R-21.1-01` to `R-21.1-10`, ADR-021 A.2, all at stage 1).
+and the staged-conformance statement's `R-21.1-01` to `R-21.1-11`, ADR-021 A.2, all at stage 1).
 
 Identifiers never change meaning. If the specification is revised, a withdrawn bullet keeps its
 ID with status `withdrawn`; new bullets get new numbers. `tools/spec_matrix.py` holds to this
@@ -61,6 +61,17 @@ own profile, MT-P0-1, in `tessera/docs/conformance-0a.md` to `-0c.md`.
 The sections "Stage 4 plan" to "Stage 6 plan" below name these rows, and F-34.3-194, as they were
 planned.
 
+The revision of 2026-12-26 lets an implementation collect an actor that nothing can reach (§4.12.4). It
+withdraws F-34.3-326, whose outcome turns round, for F-34.3-844, gives F-34.3-327 a new wording, and adds
+F-34.3-845 to F-34.3-847, F-34.3-859 to F-34.3-862 and the example E-33.6-61.
+
+The same revision makes finalizers an optional capability (§28.4), and lets a mark name more than one
+condition. The tests that concern finalizers are F tests now, or name finalizers beside their path or
+their other feature. Five rows asked for a finalizer and for something else. They keep their identifier
+for the something else, and the finalizer's half has one of its own: F-34.3-277 and F-34.3-848,
+F-34.3-302 and F-34.3-849, F-34.3-329 and F-34.3-850, F-34.3-334 and F-34.3-851, F-34.3-821 and
+F-34.3-852.
+
 ## The matrix
 
 `conformance/matrix.toml` has one entry per identifier:
@@ -77,6 +88,15 @@ class = "B"          # §34.3 only: B | F | I
 applies_to = ""      # an F row's feature, an I row's path and variant; absent for B
 awaits = ""          # stages 9 and 10 only: what the row waits for
 ```
+
+`applies_to` and `awaits` may name several things, separated by semicolons. A test whose mark names
+several conditions applies only where all of them are met, so such a row waits at stage 9 as soon as one
+of them is left out.
+
+Every name in a mark is one of §34.3's own tables of features, paths and variants. `tools/spec_matrix.py`
+refuses a mark with any other name, an empty variant or a condition too many, and a test that does not
+begin with `- **B**`, `- **F** (…)` or `- **I** (…)`, with the line and what is wrong. One name is shorter
+in the marks than in the table, and the tool knows it: "cancellation of a scope child".
 
 `id`, `group`, `text`, `source`, `class` and `applies_to` belong to the specification and are written
 only by the generator. `stage` and `awaits` are assigned by hand ("Stages" below). `tests` is
@@ -107,7 +127,7 @@ layout. Every tool answers `--help`.
 | Command | Purpose |
 |---|---|
 | `python3 tools/spec_matrix.py` | Extract the bullets from `spec/` and merge them into the matrix, preserving `stage`, `tests`, `status`, `notes`; regenerate `docs/coverage.md` |
-| `python3 tools/spec_matrix.py --check` | Fail when a bullet has no row, a row no longer matches the specification, a status is inconsistent, the coverage page is stale, or the staged-conformance statement below disagrees with the matrix (ADR-021 A.2, as amended: its list of the rows of stages 7 and 8 names exactly those rows, each `missing`, `planned` or `passing` behind the flag; its lists of the facilities left out and of the known deviations name exactly what the rows of stages 9 and 10 await, each with its number of rows, none of them `passing`; its list of the withdrawn rows exactly the `withdrawn` rows; its own rows `R-21.1-01..10` exist and are named; while there are deviations it says that ManyTalk does not claim full baseline conformance) (gate in `scripts/check.sh`) |
+| `python3 tools/spec_matrix.py --check` | Fail when a bullet has no row, a row no longer matches the specification, a status is inconsistent, the coverage page is stale, or the staged-conformance statement below disagrees with the matrix (ADR-021 A.2, as amended: its list of the rows of stages 7 and 8 names exactly those rows, each `missing`, `planned` or `passing` behind the flag; its lists of the facilities left out and of the known deviations name exactly what the rows of stages 9 and 10 await, each with its number of rows, none of them `passing`; its list of the withdrawn rows exactly the `withdrawn` rows; its own rows `R-21.1-01..11` exist and are named; while there are deviations it says that ManyTalk does not claim full baseline conformance) (gate in `scripts/check.sh`) |
 | `python3 tools/conformance_sync.py` | Print the mapping requirement ID → test selectors found in `corpus/` |
 | `python3 tools/conformance_sync.py --sync` | Write those selectors into the `tests` fields, flip `missing → planned` (and `planned → missing` when a row's tests all disappeared), regenerate `docs/coverage.md` |
 | `python3 tools/conformance_sync.py --check` | Fail when a selector in the matrix is not defined in the corpus, a pragma names an unknown ID, a pragma is malformed, a selector is defined twice, or `--sync` would change the matrix; hand-linked Rust test names (`mt-conformance::<module>::<test>`) are kept by `--sync` and exempt from the corpus lookup |
@@ -3522,7 +3542,7 @@ test that proves the rejection: `corpus/Conformance-Statement`, the class `Stage
 every test under both executors, without the flag, with `--level0` (slice WS-D8.1) and with
 `--level0=broad` (slice WS-D9.1), and in the stage-6 gate's soak (`Conformance-` selects the
 package), beside the cargo tests of `crates/manytalk/tests/statement.rs` and `cli.rs` for the
-command line's refusals. The rows it carries are `R-21.1-01` to `R-21.1-10`, hand-selected
+command line's refusals. The rows it carries are `R-21.1-01` to `R-21.1-11`, hand-selected
 normative statements of §21.1 ("Level 0 disabled", since slice WS-D8.1 "Level 0 off by default,
 behind `--level0`", since slice WS-D9.1 naming both its forms, the same meaning) and
 of the sections named, which `tools/spec_matrix.py` seeds as `R-` rows at **stage 1** — the
@@ -3539,6 +3559,7 @@ tests in their notes.
 | Describers (ADR-016 §4) | §19.11, ADR-016 §4 | a class may declare the header key `#exportDescriber`, which the Tonel reader and `ClassDefinitionReader` keep as data since slices WS-B7.1 and WS-B6.1 (ADR-016's amendment) and nothing runs; a field declared `#described` is exported through its class's projection and a describer method is never sent; `StagedConformance current describers` answers `#notRun`. As A.2 says, the key is read and kept as data; the test's header leg — a class declaring the key, its describer never sent — is still to be added (WS-D7) | `R-21.1-05`: a `#described` field crosses a future's boundary as its class's projection, the would-be describer — counting its runs in a shared probe cell — never sent | when projections prove insufficient (ADR-016 §4) |
 | Persisted non-quiescent images (A7) | §29, ADR-005 "Images are saved only at quiescence through stage 6" | the only image save is `manytalk build`'s at the end of the boot phase; it fails when an actor is not idle (`persist_actors`) or a shared region is live; no run-time save protocol exists (`Smalltalk` understands no snapshot or save selector, no image writer is a global); `StagedConformance current persistedImages` answers `#quiescentOnly` | `R-21.1-06`: `StagedConformanceTest` (no save protocol) and `cli.rs`'s `a_build_whose_boot_phase_leaves_a_shared_region_writes_no_image` (the refusal, cited as the row's test) | M10 |
 | Condition waits | §16.9 | `Transaction atomicWaiting:`, the entry of a waiting transaction, signals `CapabilityUnavailable` inside a transaction and outside one, and does not evaluate its block. The error category is §4.11.4's. The other forms of §16.9, a wait request and `orElse:`, are not defined | `R-21.1-09`: `StagedConformanceTest` | open |
+| Finalizers | §28.4 | `Object >> whenUnreachableDo:`, the registration, signals `CapabilityUnavailable` whatever its receiver and its argument are, inside a transaction and outside one, and registers nothing. There is no registration handle | `R-21.1-11`: `StagedConformanceTest` | open |
 | Parcels | §4.17–4.20 as a load mechanism, decision D9 | `manytalk pack` is refused with exit status 2 and the message "not implemented yet"; no parcel class or loader exists, and `PackageManager` (WS-C8.1) loads no parcel; `StagedConformance current parcels` answers `#absent` | `R-21.1-07`: `StagedConformanceTest` and `cli.rs`'s `usage_and_unimplemented_commands` | M10 |
 | A debugger (edit and restart) | §31 ("Debugger mutation requires its own authority and synchronization protocol") | no `<mt-debugger>`, no `DebugAuthority`; 0.9 ships the error-report viewer of ADR-021 D.5 and the cancellation of a connection or of an evaluation (D.5; since slice WS-E9.0 `server.cancelEvaluation`, the administrator's decision D42), which grant no context inspection or mutation (§28.2): `inspect.*`, `server.cancelConnection` and `server.cancelEvaluation` reach no other process's context — since WS-E8.3 `inspect.*` reads under the session's own authority (since WS-E9.0 in its evaluator actor's turns), where another principal's object answers `notReadable` with the reason `OwnershipError` and never its contents, since WS-E9.2 `inspect.elements`' pages too (cut from 0.1, `unavailable` until then) —; since WS-E8.4 `server.cancelConnection` is a control of the listener over the connection tasks' cancellation capabilities — a session without a listener answers `unavailable`, and the listener's table answers `#notFound` for a pid it does not hold, reading nothing of that process —, and `server.cancelEvaluation` cancels an evaluation through the session that started it, reading nothing of it; `StagedConformance current debugger` answers `#absent` | `R-21.1-08`: `StagedConformanceTest` over a `ToolSession` on a `RecordingConnection` (the inspector's `notReadable` answers since E8.3 and `inspect.elements`' since E9.2, `server.cancelConnection`'s since E8.4) | M10 |
 | Linux and every platform but macOS on Apple Silicon and Windows on x86_64 (ARM64 Windows builds from source and is not tested); remote access (TLS, non-loopback binding) | mission statement ("More Virtual Machines" later); ADR-008, ADR-024 | `mt-net` refuses every address but loopback unconditionally; the release archives are arm64 macOS's and, since 0.2 (ADR-024; the administrator's decision D52), x86_64 Windows's, one image format on both; `StagedConformance current platforms` answers `#(#'macos-arm64' #'windows-x86_64')` | the existing `mt-net` tests, `SECURITY.md` | M10 (Linux); when remote development is requested (ADR-008) |
@@ -3552,8 +3573,15 @@ which of their variants it uses; the implementation-path tests of those apply to
 | Provisional execution | yes | hypothetical summary: used. Nested operations in a candidate: not used; a candidate that reaches one waits there for its turn (ADR-020 H.6) |
 | Level 0 | behind `--level0` and `--level0=broad` only | unprotected release and segment-wide coordination: both used, by broader Level 0 |
 | Inlining and helping | yes | |
-| Collection timing | yes | transactional retention: used, a weak structure holding strongly while its owner is inside an attempt (ADR-023). Transactional clearing: not used. Unendable-wait detection: not provided, there being no condition waits |
+| Collection timing | yes | transactional retention: used, a weak structure holding strongly while its owner is inside an attempt (ADR-023). Transactional clearing: not used. Actor collection: used, for single actors and for groups (below). Unendable-wait detection: not provided, there being no condition waits |
 | Resource-failure injection | yes, in the fault-injection build | |
+
+**The arrangements that the actor collection covers** (§4.12.4, "Collection of actors"): every one that
+the section's table lets an implementation take. A collection finds, in its one trace of the whole
+program, an idle actor to which nothing holds a reference or a control handle, one that holds only its
+own reference, and a group of any size whose references lead only to one another, in a chain or a ring.
+It takes such a group in one event (ADR-023 D.4; `ActorCollectionTest` in `Conformance-Actors`, with
+pairs, chains and rings of three). When a collection runs is not fixed.
 
 `StagedConformance current` answers the same as `paths`, with `leftOut` and `deviations`, the names in
 the two lists below.
@@ -3574,8 +3602,8 @@ E.4): `WeakArray`, `WeakIdentitySet`, `Ephemeron` and `WeakIdentityKeyDictionary
 objects without keeping them alive, a collection clearing an entry nothing else reaches (slices
 WS-W2.1 and WS-W2.2), and a weak position refuses a value at the store (the administrator's decision
 D47); in 0.10 their structures hold strongly in region 0 and shared storage, in lent regions and
-while their owner is inside a transaction attempt; and ManyTalk has no finalization (a known
-deviation) and no instance enumeration (left out), which §28.4 names beside them. Their rows are
+while their owner is inside a transaction attempt; and ManyTalk has no finalizers and no
+instance enumeration (both left out), which §28.4 names beside them. Their rows are
 `R-28.4-01` to `R-28.4-04`, hand-selected at stage 1 as the statement's are and passing under both
 executors (`Conformance-Execution.WeakReferencesTest`).
 
@@ -3606,7 +3634,7 @@ Level 0 mode, is read at `StagedConformance current` from `RuntimeDiagnostics le
 lists below with the matrix: the first names exactly the identifiers of every row of stages 7 and 8,
 each `missing`, `planned` or `passing`; the second and the third name exactly what the rows of
 stages 9 and 10 await, each with its number of rows, none of them `passing`; the fourth exactly the
-`withdrawn` rows; and every row `R-21.1-01` to `R-21.1-10` is in the matrix and named here. So a row
+`withdrawn` rows; and every row `R-21.1-01` to `R-21.1-11` is in the matrix and named here. So a row
 moving in or out of the statement fails `scripts/check.sh`. `tools/tests/test_spec_matrix.py` tests
 the check and compares the image's `leftOut` and `deviations` with the same two lists.
 
@@ -3653,10 +3681,12 @@ ADR-028 N.4).
 What the specification leaves to an implementation and ManyTalk does not provide, with the number of
 rows that wait for it. `docs/coverage.md` lists the rows.
 
-- **condition waits** (§16.9): 63 rows — a transaction that waits until what it read has changed
-- **image save and restore** (§28.7): 18 rows — a save that a running program asks for; `manytalk
+- **condition waits** (§16.9): 64 rows — a transaction that waits until what it read has changed
+- **image save and restore** (§28.7): 19 rows — a save that a running program asks for; `manytalk
   build` writes the only images (`R-21.1-06`)
-- **instance enumeration** (§28.4): 18 rows — the instances of a class
+- **finalizers** (§28.4): 26 rows — a callable that runs after an object was reclaimed; the registration
+  is refused (`R-21.1-11`)
+- **instance enumeration** (§28.4): 19 rows — the instances of a class
 - **replay** (§32): 1 row — a recording, and its execution again (`R-21.1-02`)
 - **explicit migration** (§1.10, §28.6.4): 1 row — an extension that turns instances of an earlier
   version of a value class into new values
@@ -3686,7 +3716,7 @@ by a test of each: a row that turns out to be met gets its test and stage 1.
   that still runs; it dies with it, changes nothing in it and shows another process nothing of it
 - **protected runtime objects** (§28.2): 4 rows — no reflective copy, instantiation or store makes a
   second future, lease, receiver or other protected object
-- **validation of the whole transfer unit** (§4.17): 21 rows — a transfer is judged by everything in
+- **validation of the whole transfer unit** (§4.17): 22 rows — a transfer is judged by everything in
   its unit, whether or not a collection ran before; today by what its root reaches
 - **direct shared allocation by children** (§4.21.2): 8 rows — a structured child whose invoker
   allocates in a shared region allocates there itself
@@ -3697,7 +3727,7 @@ by a test of each: a row that turns out to be met gets its test and stage 1.
 - **waiting-access selection** (§4.14.5): 15 rows — an extent in which accesses to the objects of a
   shared region wait for a grant
 - **transfer arguments** (§15.11.2): 12 rows — a message carries a unit in a one-shot argument object
-- **actor creation by transfer** (§15.12): 13 rows — an actor starts with a unit that its creator hands
+- **actor creation by transfer** (§15.12): 14 rows — an actor starts with a unit that its creator hands
   over
 - **region control of a new owner** (§4.17.5): 6 rows — the owner of a transferred unit obtains the
   control of its region
@@ -3705,14 +3735,12 @@ by a test of each: a row that turns out to be met gets its test and stage 1.
   descriptor of every footprint; today it keeps that of a whole region, and withholds and names that of a
   range, a subregion or a shared storage, or the summary is the fallback summary. It never holds a shared
   reference
-- **finalizers** (§28.4): 23 rows — a block that runs after an object was reclaimed
-- **idle actors** (§4.12.4): 1 row — what an idle actor that nothing references any more holds
 
 ### The withdrawn rows
 
-Eleven rows carry the status `withdrawn`: F-34.3-194 by the Foundation revision of 2026-12-24, the
-other ten by that of 2026-10-19 (default allocation leases, redelegation without a depth; ADR-018
-A9.5). A withdrawn row keeps its identifier (above, "Identifiers").
+Twelve rows carry the status `withdrawn`: F-34.3-326 by the Foundation revision of 2026-12-26, F-34.3-194
+by that of 2026-12-24, the other ten by that of 2026-10-19 (default allocation leases, redelegation
+without a depth; ADR-018 A9.5). A withdrawn row keeps its identifier (above, "Identifiers").
 
 - `E-33.6-13` — the recursive construction with a redelegation depth
 - `E-33.6-27` — redelegation depth exhausted
@@ -3726,6 +3754,8 @@ A9.5). A withdrawn row keeps its identifier (above, "Identifiers").
 - `F-34.3-159` — descendant leases decreasing the remaining depth
 - `F-34.3-194` — nested parallel collections inside a transaction (its successors are `F-34.3-380` to
   `F-34.3-385`)
+- `F-34.3-326` — an idle actor that nothing refers to being kept with what it holds (its successor, with
+  the outcome turned round, is `F-34.3-844`)
 - `R-4.22.11-01` — the `TreeBuilder` pattern with descendant allocation leases (replaced by
   `R-4.22.11-02`)
 - `R-4.22.12.5-01` — the explicit local fallback when the remaining redelegation depth is 0

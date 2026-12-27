@@ -9665,3 +9665,14 @@ in an Integer)`, before any power is computed. So a method and a doit get their 
 
 Tests: `an_integer_literals_exponent_has_a_limit` in `mt-syntax`, `ScannerTest >>
 testAnIntegersExponentHasALimit`.
+
+## Amendment (the Foundation revision of 2026-12-26: finalizers left out, 2026-12-26)
+
+The statement of A.2 gains the row `R-21.1-11`: a registration of a finalizer, `Object >>
+whenUnreachableDo:`, is refused before effect with `CapabilityUnavailable` (§28.4), as `R-21.1-09` has it
+for a waiting transaction. Finalizers move from the known deviations to what ManyTalk leaves out.
+
+A test of §34.3 may name several conditions since this revision. The matrix keeps them in `applies_to`,
+separated by semicolons, and such a row applies only where all are met, so `tools/spec_matrix.py --check`
+keeps it at stage 9 while one of them is left out. A row that waits for two things counts for each of
+them in the statement's lists.

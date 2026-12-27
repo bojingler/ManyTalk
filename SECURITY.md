@@ -678,7 +678,7 @@ admission ledger admits and as many actors as the actor table holds at once (`--
 4096 by default). A closed actor's record is reclaimed once nothing refers to it (ADR-017
 amendment "M4 slice 0"), and since M8 an idle actor that nothing reaches any more — one spawned
 from the workspace and never closed, say — is reclaimed by the next collection, a spawn that finds
-the table full collecting once before it refuses (ADR-023 D.4, slice WS-W2.3). An actor something
+the table full collecting once before it refuses (§4.12.4; ADR-023 D.4, slice WS-W2.3). An actor something
 still reaches lives on — a reference kept among a session's evaluation results or inspected
 objects, a subscription —, a busy actor stays, and two actors left in a request cycle stay
 deadlocked, busy and never reclaimed — a self-inflicted exhaustion, not a privilege escalation, as

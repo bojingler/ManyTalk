@@ -272,14 +272,14 @@ fn the_image_carries_the_statement_the_binary_prints() {
     assert_eq!(
         eval(
             &image,
-            "StagedConformance current leftOut includes: #'condition waits'"
+            "StagedConformance current leftOut includesAll: #(#'condition waits' #'finalizers')"
         ),
         "true"
     );
     assert_eq!(
         eval(
             &image,
-            "StagedConformance current deviations includes: #'finalizers'"
+            "StagedConformance current deviations includes: #'transfer arguments'"
         ),
         "true"
     );
