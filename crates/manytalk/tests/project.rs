@@ -253,6 +253,104 @@ fn a_checkouts_binary_finds_the_checkouts_corpus() {
     let _ = std::fs::remove_dir_all(elsewhere);
 }
 
+/// ADR-035 B.3: the kernel's corpus is the root that defines `Object`, wherever it stands: every order of
+/// the kernel's root and two applications' gives the same image, booted or not, `verify` agrees in every
+/// order, and an application that overrides a kernel method is told so.
+#[test]
+fn the_order_of_the_roots_does_not_matter() {
+    let Some(kernel) = kernel() else { return };
+    let dir = scratch("order");
+    write(
+        &dir,
+        &[
+            (
+                "one/One/package.st",
+                "\"The first application.\"\nPackage { #name : #One, #requires : [ #'Kernel-Objects', #'Kernel-Numbers' ] }",
+            ),
+            (
+                "one/One/First.class.st",
+                "\"Initialised in the load step.\"\nClass {\n\t#name : #First,\n\t#superclass : #IdentityObject,\n\t#classVars : [ 'Seven' ],\n\t#category : 'One'\n}\n\n{ #category : #'class initialization' }\nFirst class >> initialize [\n\tSeven := 7\n]\n\n{ #category : #answering }\nFirst class >> seven [\n\t^ Seven\n]\n",
+            ),
+            (
+                "two/Two/package.st",
+                "\"The second, which needs the first.\"\nPackage { #name : #Two, #requires : [ #One ] }",
+            ),
+            (
+                "two/Two/Second.class.st",
+                "\"Below the first.\"\nClass {\n\t#name : #Second,\n\t#superclass : #First,\n\t#category : 'Two'\n}\n",
+            ),
+            (
+                "bad/Bad/package.st",
+                "\"Overrides.\"\nPackage { #name : #Bad, #requires : [ #'Kernel-Numbers' ] }",
+            ),
+            (
+                "bad/Bad/SmallInteger.extension.st",
+                "Extension { #name : #SmallInteger }\n\n{ #category : #'*Bad' }\nSmallInteger >> squared [\n\t^ 0\n]\n",
+            ),
+        ],
+    );
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_string();
+    let (k, one, two) = (kernel.to_str().unwrap(), path("one"), path("two"));
+    let (one, two) = (one.as_str(), two.as_str());
+    let orders = [[k, one, two], [one, k, two], [one, two, k]];
+    for boot in [&[][..], &["--no-boot"]] {
+        let mut images = Vec::new();
+        for (number, order) in orders.iter().enumerate() {
+            let image = path(&format!("{number}.mtimage"));
+            let built = run(&[&["build"][..], order, &["-o", &image], boot].concat());
+            let err = text(&built.stderr);
+            assert!(built.status.success(), "{order:?} {boot:?}: {err}");
+            images.push(image);
+        }
+        let bytes = |image: &String| std::fs::read(image).unwrap();
+        assert!(images.iter().all(|i| bytes(i) == bytes(&images[0])));
+        for order in orders {
+            let verified = run(&[&["verify"][..], &order, &[&images[0]]].concat());
+            assert!(verified.status.success(), "{}", text(&verified.stdout));
+        }
+        if boot.is_empty() {
+            let ran = run(&["run", "--image", &images[2], "--eval", "Second seven"]);
+            assert_eq!(text(&ran.stdout).trim_end(), "7", "{}", text(&ran.stderr));
+        }
+    }
+    let (bad, image) = (path("bad"), path("bad.mtimage"));
+    let refused = run(&["build", &bad, k, "-o", &image]);
+    assert_eq!(refused.status.code(), Some(1));
+    let err = text(&refused.stderr);
+    assert!(
+        err.contains("SmallInteger >> squared would override") && err.contains("no image written"),
+        "{err}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// ADR-035 B.2: `--kernel` names the kernel's corpus. Every command of a project refuses another
+/// directory before it builds anything, and says what is missing.
+#[test]
+fn a_kernel_without_the_class_object_is_refused() {
+    let project = shapes("no-kernel");
+    let (p, src) = (project.to_str().unwrap(), project.join("src"));
+    let (k, missing) = (
+        src.to_str().unwrap(),
+        "none of its packages defines the class Object",
+    );
+    for (command, rest) in [
+        ("build", &[][..]),
+        ("verify", &[]),
+        ("test", &[]),
+        ("run", &["--eval", "3"]),
+        ("lint", &[]),
+    ] {
+        let refused = run(&[&[command, "--project", p, "--kernel", k][..], rest].concat());
+        let err = text(&refused.stderr);
+        assert!(
+            !refused.status.success() && err.contains(missing),
+            "{command}: {err}"
+        );
+    }
+    assert!(!project.join("build").exists());
+}
+
 /// ADR-035 B.3: a package name the kernel's root and the application's both define is refused,
 /// and so is a method two roots define — an override of a kernel method (question 4 of D119) —;
 /// neither writes an image, and an image already there stays as it was.

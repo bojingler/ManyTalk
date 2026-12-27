@@ -245,8 +245,11 @@ checkout's that built this binary)`); [the command line](../cli.md#a-checkouts-b
 **B.3 The build reads several roots.** `manytalk build <root>… -o <image>` reads every root's
 packages and orders them all by their requirements; a package name in two roots is an error, as a
 name defined twice is today, and so is a method two files define, the boot plan's rule that B.5
-keeps an application from breaking. `--project <dir>` stands for the kernel's root, then the
-project's sources root, with the image `<dir>/build/<name>.mtimage`; `verify`, `test`, `run`,
+keeps an application from breaking. The roots may stand in any order (*amended for 0.11.0*): the
+kernel's is the one that defines the class `Object`, and the command puts it first
+(`manytalk::project::kernel_first`). It went by the place before, so that an application named first
+was taken for the kernel, and the boot ended in a fatal error. `--project <dir>` stands for the kernel's
+root, then the project's sources root, with the image `<dir>/build/<name>.mtimage`; `verify`, `test`, `run`,
 `serve`, `lint` and `mcp` take it too. The image's corpus hash covers both roots, so
 `verify --project` proves both. The image is written to a temporary file beside its target and
 renamed over it, so that no reader loads half an image (one plain write today). Nothing in the image

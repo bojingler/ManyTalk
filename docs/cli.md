@@ -167,8 +167,9 @@ and a root or a corpus directory given beside it (`build`, `lint`).
   understand from the kernel —, and an application's class or `#globals` entry naming a global
   the kernel binds (`Transcript`, `Processor`); each error names both sides. An application
   class's own methods override its kernel superclass's as any subclass's do. `build <corpus-dir>
-  <root>… -o <image>` builds the same from the roots named, every root after the first an
-  application's.
+  <root>… -o <image>` builds the same from the roots named, in any order: the kernel's corpus is the
+  root that defines the class `Object`, and every other is an application's. So it is for `verify`. A
+  directory given with `--kernel` that doesn't define `Object` is an error before anything is built.
 - **The application's packages** (B.4) are the package directories under the sources root, read at
   each start: their classes are initialised in the build's load step, `serve` confines the
   browser's write-back to them, `test` runs their tests and `lint` reports their findings.
