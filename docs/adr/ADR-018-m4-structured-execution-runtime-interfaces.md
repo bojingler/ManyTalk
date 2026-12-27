@@ -5978,6 +5978,21 @@ of all loans over shared storages, so n loans that lived at once took n² steps 
 1,000 and 2,248,490 for 3,000. A grant knows its place in that list now (`Grant::place`), and the last one takes it:
 one step for each.
 
+**The holder's own accesses** (B.4 step 4). Each access to an object of which a range is lent asks whether a loan
+of the accessor has a range that contains every slot touched. The loan was gone through from its first part to
+its last, and once more for the verdict's decider (`admission_decider`). So a child that had borrowed 3,000 ranges as
+one union and wrote each slot once took eighteen million steps, in 0.10.0 too. A loan of more than 16 parts is asked
+through the range index now (`lends_every_slot`), and the decider goes through the coverage only where a
+loan is held for a whole operation. A loan of fewer parts is gone through as before, so that who borrowed one
+range pays nothing for it, and an object of which nothing is lent is never asked for here. The 3,000 writes look
+at 3,000 parts and 133,031 nodes of the index now, where an access had looked at 69,513 nodes for the loans
+over its slot already.
+
+> **Known cost.** A write into an object of a borrowed *subregion* goes through the loan's parts until one
+> contains the object's subdivision (`covers_sub`): a loan does not remember a write by the tag, as it
+> remembers a read, since what is stored is judged each time. So n writes into a union of n subregions take
+> n²/2 steps. One subregion that contains all the objects has one part, and ranges are found by the index.
+
 **A part and its number** (B.2, B.4 step 4; ADR-022 J row 4). A node of the range index names its part by a
 number. That was counted by going through the loan's unions (`nth_slots`), at each hit, and who needed the
 part went through the loan once more. So whatever met n parts of a loan of n parts took n² steps: lending on a union

@@ -522,6 +522,10 @@ with one of these names is refused when its image is built: give it another name
   returned waited: nine million comparisons for two unions of 3,000, three times as many for empty footprints. Whoever had
   borrowed a union and lent it on made half as many, and so did whoever borrowed a union of ranges for reading while another
   read it. Each footprint is looked up now. In 0.10.0 and before.
+- **A child reaches what it has borrowed in many ranges without going through all of them** (§4.15.4; the same amendment).
+  Each access to an object of which a range is lent went through the whole loan twice, so a child with a union of 3,000 ranges
+  that wrote each slot once took eighteen million steps, and others that registered, lent or returned waited. In 0.10.0 and
+  before.
 - **The return of a loan does not search the others** (§4.16.1; the same amendment). It went through all the loans of its
   region, or all those over shared storages, so 3,000 that lived at once took two million steps to return. In 0.10.0 and
   before.
@@ -542,6 +546,9 @@ with one of these names is refused when its image is built: give it another name
 - **An object that dies as a member of a subregion that has ended keeps the runtime's record of that subregion** for as long as the
   region is there (ADR-018's amendment on the members of an ended registration). It is small, and it goes when every member has
   been registered anew. In 0.10.0 the record of every ended subregion stayed.
+- **A child that writes into many borrowed subregions goes through its loan at each write**: with a union of n subregions, n
+  writes take time in proportion to n², and others that register, lend or return wait meanwhile. Borrow one subregion that
+  contains all the objects, or ranges of one Array (ADR-018's amendment on what a large union costs). In 0.10.0 too.
 - **The new specification is not met as a whole**: the 95 known deviations and the facilities left out are in
   [the staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-010).
 - **An answer plan cannot resume an error or a warning of ManyTalk's own classes**, such as `ZeroDivide`: a plan and a

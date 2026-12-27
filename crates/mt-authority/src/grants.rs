@@ -1607,6 +1607,8 @@ impl AuthorityTables {
 
     /// Whether `coverage` covers every object of subdivision `sub` (a subtree containing it).
     fn covers_sub(&self, coverage: &Coverage, sub: SubdivisionId) -> bool {
+        #[cfg(test)]
+        looked();
         match coverage {
             Coverage::Subtree(s) | Coverage::Fresh(s) => self.sub_within(sub, *s),
             Coverage::Union(parts) => parts.iter().any(|p| self.covers_sub(p, sub)),
@@ -3530,15 +3532,17 @@ impl AuthorityTables {
             return Decider::Own;
         };
         let sub_id = SubdivisionId(tag.0);
-        // The leases of the context that cover the subdivision in the operation's mode, by span.
+        // The leases of the context that permit the operation in the region.
+        let held = || {
+            (ctx.leases.iter().filter_map(|&l| self.grants.get(l))).filter(|g| {
+                g.holds(ctx.pid) && g.region == Some(sub.region) && mode_permits(g.kind, op)
+            })
+        };
+        // Those that cover the subdivision, by span.
         let lease_decider = || {
             let mut decider = None;
-            for g in ctx.leases.iter().filter_map(|&l| self.grants.get(l)) {
-                if g.holds(ctx.pid)
-                    && g.region == Some(sub.region)
-                    && mode_permits(g.kind, op)
-                    && (self.covers_sub(&g.coverage, sub_id) || g.coverage.has_ranges())
-                {
+            for g in held() {
+                if g.coverage.has_ranges() || self.covers_sub(&g.coverage, sub_id) {
                     if g.span <= 1 {
                         return Some(Decider::Own);
                     }
@@ -3550,6 +3554,11 @@ impl AuthorityTables {
         match verdict {
             Verdict::Owner if sub.region == self.shared_region() => Decider::None,
             Verdict::Owner | Verdict::RangeChecked(None) => Decider::Own,
+            // Decided at each access of a holder: what its loans cover is asked only where one of
+            // them is an operation's.
+            Verdict::Lease(_) | Verdict::RangeChecked(Some(_)) if held().all(|g| g.span <= 1) => {
+                Decider::Own
+            }
             Verdict::Lease(_) | Verdict::RangeChecked(Some(_)) => {
                 lease_decider().unwrap_or(Decider::Own)
             }
@@ -3623,7 +3632,7 @@ impl AuthorityTables {
             if !g.holds(ctx.pid)
                 || g.region != Some(sub.region)
                 || !mode_permits(g.kind, op)
-                || !range_contains(&g.coverage, &probe)
+                || !self.lends_every_slot(g, &probe)
             {
                 continue;
             }
@@ -3650,6 +3659,23 @@ impl AuthorityTables {
             Verdict::Shared { .. } => Verdict::Shared { cached: false },
             _ => Verdict::RangeChecked(verdict.lease_domain()),
         })
+    }
+
+    /// Whether one range of the live grant `g` contains every slot that `probe` touches. This is asked at
+    /// each access of the holder, so the range index finds that range in a grant of many parts.
+    fn lends_every_slot(&self, g: &Grant, probe: &SlotProbe) -> bool {
+        if g.coverage.flat_parts().len() <= PAIRWISE_DIRECT {
+            return range_contains(&g.coverage, probe);
+        }
+        let first = SlotProbe { len: 1, ..*probe };
+        (self.grants)
+            .visit_parts_over(&first, &mut |over, part| match over.lease == g.lease
+                && range_contains(part, probe)
+            {
+                true => ControlFlow::Break(()),
+                false => ControlFlow::Continue(()),
+            })
+            .is_break()
     }
 
     /// The verdict by subdivision alone (steps 1 and 3 of B.4), ranges aside, over the live
@@ -3851,7 +3877,7 @@ impl AuthorityTables {
         };
         if sub.range_grants > 0
             && let Some(p) = probe.get()
-            && permitting().any(|g| range_contains(&g.coverage, &p))
+            && permitting().any(|g| self.lends_every_slot(g, &p))
         {
             return true;
         }
@@ -7542,6 +7568,67 @@ mod tests {
                 Err(ErrorCategory::BorrowConflict)
             );
         }
+    }
+
+    #[test]
+    fn a_holder_of_many_ranges_reaches_the_slots_that_one_of_them_contains() {
+        // §4.15.4, §4.15.5; B.4 step 4: two unions of ranges of the same two objects, with one identity
+        // hash, are read by two holders beside each other. For random accesses to one slot and to several,
+        // to named slots and to none, the index says of each loan what a walk through its parts says, and
+        // looks at a few parts. The verdict on the access and its decider say the same and cost no more.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let objects = [70, 71].map(|n| Oop::small_integer(n).unwrap());
+        let mut draws = Draws(0x4E1D);
+        let mut loans = vec![];
+        for (n, count) in [(0, 40), (1, 1_000)] {
+            let parts = (0..count).map(|j| {
+                let (target, first) = (objects[j % 2], 4 * (j / 2) as u32);
+                let len = draws.below(5) as u32;
+                Coverage::Range {
+                    target,
+                    hash: 0x44,
+                    first,
+                    len,
+                    layout: 0,
+                    sub: w.a.0,
+                }
+            });
+            let coverage = Coverage::Union(parts.collect());
+            loans.push(GrantRequest {
+                coverage,
+                ..request(&w, LeaseKind::ReadOnly, (w.root, w.whole), 7 + n)
+            });
+        }
+        let leases = [lease(0), lease(1)];
+        w.t.reserve_grants(&loans);
+        (w.t.install_grants(&owner, &mut loans, &leases)).unwrap();
+        let holders = [0, 1].map(|n| holder(7 + n, &w, &leases[n as usize..][..1]));
+        let (mut held, mut looks) = (0, 0);
+        for _ in 0..20_000 {
+            let probe = SlotProbe {
+                target: objects[draws.below(2) as usize],
+                hash: 0x44,
+                first: draws.below(100) as u32,
+                len: draws.below(4) as u32,
+                named: draws.below(20) == 0,
+            };
+            for (lease, holder) in leases.into_iter().zip(&holders) {
+                let grant = w.t.grants.get(lease).unwrap();
+                let walked = range_contains(&grant.coverage, &probe);
+                assert_eq!(w.t.lends_every_slot(grant, &probe), walked, "{probe:?}");
+                LOOKED.set(0);
+                let verdict = (w.t).verdict_at(holder, w.a.0.tag(), Access::Read, || Some(probe));
+                if walked {
+                    let mine = Verdict::RangeChecked(Some(Domain::Process(1)));
+                    assert_eq!(verdict, Decided::new(Ok(mine), Decider::Own));
+                    looks = looks.max(LOOKED.get());
+                    held += 1;
+                }
+                assert_eq!(verdict.verdict.is_ok(), walked, "{probe:?}");
+            }
+        }
+        assert!(held > 5_000 && looks < 20, "{held} held, {looks} looks");
     }
 
     #[test]
