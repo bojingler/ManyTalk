@@ -22,6 +22,10 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - `TesseraExampleDeployment walk`, the example that the README begins with, reads the entries of version 7 and runs to
   its end again.
 - The checker takes a nested value of any depth on Windows too.
+- **A node's loop closes its connections before it says that it has ended**, and not after: who reads that end may end the
+  loop's process, and a listener stayed open then. A listener that is refused its rule on pending connections is closed.
+- The tests of nodes wait by time and not by rounds, and turn a key epoch once the authority's clock has moved on, which
+  on Windows takes up to 15.6 ms.
 
 ### TESSERA v1.6's thirteenth and fourteenth draft (2026-12-26)
 

@@ -256,12 +256,3 @@ TesseraNewSecretTest >> untilRenewed: someKeepers [
 	"Everybody goes on until each of the machines stays under a credential of the present epoch."
 	self stepUntil: [ someKeepers allSatisfy: [ :each | each isStaying and: [ each trust credential epoch = authority epoch and: [ each trust floor sequence = authority issuer floor sequence ] ] ] ]
 ]
-
-{ #category : #helpers }
-TesseraNewSecretTest >> turnEpoch [
-	"super, once the authority's clock has passed the present epoch's beginning: after a start it goes on from the last reading that a replay finds, which may be an earlier one."
-	| epoch |
-	epoch := authority epoch.
-	[ super turnEpoch.
-	authority epoch > epoch ] whileFalse: [ SystemClock sleepMillis: 2 ]
-]

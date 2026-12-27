@@ -42,14 +42,12 @@ TesseraJournalLinkTest >> linkTo: aRole port: aPort over: someConnections [
 
 { #category : #helpers }
 TesseraJournalLinkTest >> passes: aLoop links: someLinks over: someConnections probe: aProbe until: aBlock [
-	"The journal's loop and node-1's links take their passes until aBlock holds, at most 2,000; whether it did."
-	2000 timesRepeat: [
-		aBlock value ifTrue: [ ^ true ].
+	"The journal's loop and node-1's links take their passes until aBlock holds, for 30 s; whether it did (TesseraTestDeployment until:step:)."
+	^ TesseraTestDeployment until: aBlock step: [
 		TesseraConnections wait: (aLoop isStopped ifTrue: [ { someConnections } ] ifFalse: [ { someConnections. aLoop connections } ]) millis: 5.
 		aLoop isStopped ifFalse: [ aLoop pass ].
 		someConnections step.
-		someLinks do: [ :each | each readFor: aProbe ] ].
-	^ false
+		someLinks do: [ :each | each readFor: aProbe ] ]
 ]
 
 { #category : #tests }
@@ -92,12 +90,11 @@ TesseraJournalLinkTest >> testACallThatWaitedForAChannelThatNeverOpenedNeverLeft
 	probe := TesseraJournalLinkProbe new.
 	link := self linkTo: TesseraTrustRecords journal port: port over: connections.
 	link want: { 7. #journal. #authorize:. #(7). 3 } for: probe.
-	2000 timesRepeat: [
-		probe answers isEmpty ifTrue: [
-			TesseraConnections wait: { connections. other } millis: 5.
-			other step.
-			connections step.
-			link readFor: probe ] ].
+	TesseraTestDeployment until: [ probe answers notEmpty ] step: [
+		TesseraConnections wait: { connections. other } millis: 5.
+		other step.
+		connections step.
+		link readFor: probe ].
 	self assert: probe answers equals: { { 7. 3. #(#unavailable) } }.
 	self assert: link status equals: #(false 0 0 0) asArray.
 	connections close.

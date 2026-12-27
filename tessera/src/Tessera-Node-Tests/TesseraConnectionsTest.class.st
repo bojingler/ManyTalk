@@ -48,12 +48,11 @@ TesseraConnectionsTest >> setUp [
 
 { #category : #helpers }
 TesseraConnectionsTest >> stepUntil: aBlock [
-	"Step every machine's connections in turn until aBlock holds; fails after 2,000 rounds."
-	2000 timesRepeat: [
-		aBlock value ifTrue: [ ^ self ].
+	"Step every machine's connections in turn until aBlock holds; fails after 30 s (TesseraTestDeployment until:step:)."
+	(TesseraTestDeployment until: aBlock step: [
 		TesseraConnections wait: all millis: 5.
-		all do: [ :each | each step ] ].
-	self fail: 'not reached; ended links: ' , reports asArray printString
+		all do: [ :each | each step ] ])
+			ifFalse: [ self fail: 'not reached; ended links: ' , reports asArray printString ]
 ]
 
 { #category : #helpers }

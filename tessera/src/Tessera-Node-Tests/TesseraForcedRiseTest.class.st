@@ -191,15 +191,3 @@ TesseraForcedRiseTest >> testTwoRotationsWhileTheListIsFull [
 	self assert: self rotations equals: 2.
 	self assert: authority issuer floor revoked size <= 2
 ]
-
-{ #category : #helpers }
-TesseraForcedRiseTest >> stepUntil: aBlock [
-	"As my superclass's, for 30 s and not for a count of rounds: a channel of the test that holds what nobody reads ends every wait at once (TesseraConnections class >> wait:millis:), and a keeper that was refused may rest for 5 s."
-	| deadline |
-	deadline := SystemClock monotonicMillis + 30000.
-	[ SystemClock monotonicMillis < deadline ] whileTrue: [
-		aBlock value ifTrue: [ ^ self ].
-		TesseraConnections wait: { loop connections } , all asArray millis: 5.
-		self rounds: 1 ].
-	self fail: 'not reached; the loop: ' , loop status printString
-]

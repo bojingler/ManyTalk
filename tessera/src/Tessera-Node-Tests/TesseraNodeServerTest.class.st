@@ -16,6 +16,8 @@ TesseraNodeServerTest class >> runNode: anAddress home: aHome group: aGroup serv
 	its stopWhen: [
 		(aStorage at: 1) = 1
 			ifTrue: [
+				"The server first: who sees the loop's end may end this process (TesseraNodeLoop stop)."
+				its stop.
 				loop stop.
 				true ]
 			ifFalse: [ false ] ].
@@ -60,13 +62,12 @@ TesseraNodeServerTest >> next: aLink of: someConnections [
 
 { #category : #helpers }
 TesseraNodeServerTest >> passUntil: aBlock [
-	"The server and the callers take their passes until aBlock holds; fails after 2,000."
-	2000 timesRepeat: [
-		aBlock value ifTrue: [ ^ self ].
+	"The server and the callers take their passes until aBlock holds; fails after 30 s (TesseraTestDeployment until:step:)."
+	(TesseraTestDeployment until: aBlock step: [
 		TesseraConnections wait: { server connections } , callers asArray millis: 5.
 		server pass.
-		callers do: [ :each | each step ] ].
-	self fail: 'not reached: ' , server status printString
+		callers do: [ :each | each step ] ])
+			ifFalse: [ self fail: 'not reached: ' , server status printString ]
 ]
 
 { #category : #helpers }

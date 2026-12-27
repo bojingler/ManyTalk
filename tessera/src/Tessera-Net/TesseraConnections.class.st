@@ -362,7 +362,7 @@ TesseraConnections >> listenOn: aPort admitting: aBlock whenOpen: anotherBlock d
 	"As listenOn:admitting:whenOpen:, and aDesk, where it is not nil, answers the requests to certify a key that come to this port (TesseraChannelLink desk:): the identity authority's alone has one."
 	| listener |
 	listener := self class listenerAt: aPort.
-	listener pendingPlaces: TesseraProfile pendingConnectionsBound deadlineMillis: TesseraProfile openingDeadlineMicros // 1000.
+	[ listener pendingPlaces: TesseraProfile pendingConnectionsBound deadlineMillis: TesseraProfile openingDeadlineMicros // 1000 ] ifCurtailed: [ listener close ].
 	doors addLast: { listener. aBlock. anotherBlock. aDesk }.
 	^ listener port
 ]

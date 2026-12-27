@@ -270,14 +270,13 @@ fn put_head(out: &mut Vec<u8>, major: u8, n: u64) {
     }
 }
 
-/// Encodes an item canonically.
 /// What is still to be written: an item, or a map's key before its item.
 enum Part<'a> {
     Item(&'a Tce),
     Key(u64),
 }
 
-/// The bytes of `v`. What is still to be written stands in a list of its own, as in [`item`].
+/// Encodes an item canonically. What is still to be written stands in a list of its own, as in [`item`].
 pub fn encode(v: &Tce) -> Vec<u8> {
     let mut out = Vec::new();
     let mut open = vec![Part::Item(v)];

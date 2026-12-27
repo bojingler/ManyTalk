@@ -12,17 +12,29 @@ TesseraLoopRequestsTest >> testAStrangersFirstMessageEndsItsConnectionAlone [
 	wide := ByteBuffer new: 131060 withAll: 255.
 	wide at: 1 put: 16rC2; at: 2 put: 16r5A; at: 3 put: 0; at: 4 put: 1; at: 5 put: 255; at: 6 put: 238.
 	nested := (ByteBuffer new: 131072 withAll: 16r81) asByteArray.
-	{ #[16r9B 0 0 0 1 0 0 0 0]. #[16r9B 128 0 0 0 0 0 0 0]. wide asByteArray. nested. #[]. #[16r80]. TesseraTce encode: { nil. nil. nil. #[1] }. TesseraTce encode: { nil. nil. nil. nil. nil } } do: [ :each | | socket before |
-		before := self endings size.
-		socket := NetSocket connectToPort: port timeoutMillis: 2000.
-		socket secureAs: #initiator.
-		self stepUntil: [ socket isSecured ].
-		self send: (TesseraTrustRecords openingPrefixOf: each size) , each on: socket.
-		self stepUntil: [ self endings size > before ].
-		self assert: (self endings last beginsWith: 'TesseraTrustRefused: malformed') description: 'refused by its form, not otherwise: ' , self endings last.
-		socket close ].
+	{ #[16r9B 0 0 0 1 0 0 0 0]. #[16r9B 128 0 0 0 0 0 0 0]. wide asByteArray. nested. #[]. #[16r80]. TesseraTce encode: { nil. nil. nil. #[1] }. TesseraTce encode: { nil. nil. nil. nil. nil } } do: [ :each | | var ending var tries |
+		ending := self endingAfter: each.
+		tries := 1.
+		[ tries < 3 and: [ ending includesSubstring: 'opening deadline' ] ] whileTrue: [
+			ending := self endingAfter: each.
+			tries := tries + 1 ].
+		self assert: (ending beginsWith: 'TesseraTrustRefused: malformed') description: 'refused by its form, not otherwise: ' , ending ].
 	self assert: (loop connections accepted allSatisfy: [ :each | each isClosed ]).
 	self deny: authority isStopped
+]
+
+{ #category : #helpers }
+TesseraLoopRequestsTest >> endingAfter: someBytes [
+	"Why the connection ended on which a stranger sent someBytes as its first message. The opening deadline runs by the wall clock: a machine that had no time for this process may let it pass, and the caller asks again."
+	| socket before |
+	before := self endings size.
+	socket := NetSocket connectToPort: port timeoutMillis: 2000.
+	socket secureAs: #initiator.
+	self stepUntil: [ socket isSecured ].
+	[ self send: (TesseraTrustRecords openingPrefixOf: someBytes size) , someBytes on: socket ] on: NetError do: [ :e | e return: nil ].
+	self stepUntil: [ self endings size > before ].
+	socket close.
+	^ self endings last
 ]
 
 { #category : #helpers }

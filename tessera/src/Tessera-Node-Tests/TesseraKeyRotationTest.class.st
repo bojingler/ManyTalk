@@ -67,7 +67,7 @@ TesseraKeyRotationTest >> loseAnswerOf: aKeeper committed: aBoolean [
 	"The connection on which its machine asks for another key ends, unknown to it, after the issuer made the transition and answered, or before the issuer read anything of it."
 	| count var link |
 	count := self rotations.
-	2000 timesRepeat: [
+	TesseraTestDeployment until: [ false ] step: [
 		(aBoolean not and: [ (aKeeper instVarNamed: 'asking') notNil ]) ifTrue: [ ^ (aKeeper instVarNamed: 'asking') close ].
 		TesseraConnections wait: { loop connections } , all asArray millis: 5.
 		loop pass.

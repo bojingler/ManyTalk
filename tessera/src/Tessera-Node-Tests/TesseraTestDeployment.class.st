@@ -114,6 +114,17 @@ TesseraTestDeployment class >> trustOf: aMachine deployment: aDeploymentName [
 	^ trust
 ]
 
+{ #category : #waiting }
+TesseraTestDeployment class >> until: aBlock step: anotherBlock [
+	"Value anotherBlock, a round of everybody that a test steps by hand, until aBlock holds, for 30 s; whether it came to hold. A bound in time and not in rounds: where a channel of the test holds what nobody reads, every wait ends at once (TesseraConnections class >> wait:millis:), and rounds pass faster than a refused machine's rest of 5 s; and on a busy machine a round may find nothing done since the last."
+	| deadline |
+	deadline := SystemClock monotonicMillis + 30000.
+	[ SystemClock monotonicMillis < deadline ] whileTrue: [
+		aBlock value ifTrue: [ ^ true ].
+		anotherBlock value ].
+	^ aBlock value
+]
+
 { #category : #machines }
 TesseraTestDeployment class >> voters [
 	"The machines of group 1's three voters, by node id."

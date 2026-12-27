@@ -72,14 +72,13 @@ TesseraIssuerTestCase >> connectionsOf: aStore [
 
 { #category : #helpers }
 TesseraIssuerTestCase >> stepUntil: aBlock [
-	"The authority's loop and every machine's connections in turn until aBlock holds; fails after 2,000 rounds."
-	2000 timesRepeat: [
-		aBlock value ifTrue: [ ^ self ].
+	"The authority's loop and every machine's connections in turn until aBlock holds; fails after 30 s (TesseraTestDeployment until:step:)."
+	(TesseraTestDeployment until: aBlock step: [
 		TesseraConnections wait: { loop connections } , all asArray millis: 5.
 		loop pass.
 		all do: [ :each | each step ].
-		keepers do: [ :each | each step ] ].
-	self fail: 'not reached; the loop: ' , loop status printString
+		keepers do: [ :each | each step ] ])
+			ifFalse: [ self fail: 'not reached; the loop: ' , loop status printString ]
 ]
 
 { #category : #helpers }
@@ -128,10 +127,15 @@ TesseraIssuerTestCase >> standingOf: aName [
 
 { #category : #helpers }
 TesseraIssuerTestCase >> turnEpoch [
-	"The issuer's next key epoch, its own machine certified at it; the floor stays one epoch behind."
+	"The issuer's next key epoch, its own machine certified at it; the floor stays one epoch behind. An epoch ends once the authority's clock has passed its beginning, which I wait for: on Windows that clock moves on in steps of up to 15.6 ms, and after a start it goes on from the last reading that a replay finds, which may be an earlier one."
+	| epoch |
+	epoch := authority epoch.
 	authority closeExpiredAt: loop reading.
 	authority issuer period: 1 bound: 4.
-	authority issuer turnEpochs.
+	[ authority issuer turnEpochs.
+	authority epoch > epoch ] whileFalse: [
+		SystemClock sleepMillis: 1.
+		authority closeExpiredAt: loop reading ].
 	authority issuer period: TesseraProfile credentialRotationMicros bound: 4.
 	authority certifyMyself
 ]

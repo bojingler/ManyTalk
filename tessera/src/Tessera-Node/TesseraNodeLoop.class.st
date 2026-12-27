@@ -426,13 +426,12 @@ TesseraNodeLoop >> status [
 
 { #category : #running }
 TesseraNodeLoop >> stop [
-	"Stop: the waiting proposal answered #lost, the life cell set to 2 (the home's port answers itself from now on), what is still on the inbox answered as a gone loop answers, the voter detached from its store (which keeps what it acknowledged), every connection closed — the authority's and the journal's too — and nobody listening."
+	"Stop: the waiting proposal answered #lost, every connection closed — the authority's and the journal's too — and nobody listening, the life cell set to 2 (the home's port answers itself from now on), what is still on the inbox answered as a gone loop answers, the voter detached from its store (which keeps what it acknowledged). Who reads the 2 may end this loop's process, as a test's runner does, so nothing that others would miss comes after it."
 	stopped := true.
 	self answerPendingWith: #lost.
-	life at: 1 put: 2.
+	[ connections close ] ensure: [ life at: 1 put: 2 ].
 	[ inbox isEmpty ] whileFalse: [ self answerGone: inbox next ].
-	[ raft crash ] on: Error do: [ :e | e return: nil ].
-	connections close
+	[ raft crash ] on: Error do: [ :e | e return: nil ]
 ]
 
 { #category : #'elapsed time' }
