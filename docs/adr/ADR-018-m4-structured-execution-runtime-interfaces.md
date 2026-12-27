@@ -5522,6 +5522,11 @@ from its parts' lists, when a union is formed, where allocating is allowed. The 
 is not empty can be named only once in a union, or it would overlap itself. A loan's coverage is one list
 of these now, where it repeated the unions' nesting.
 
+**Who has borrowed a registration** (`lenders_of`) is found by the same list. The search looked at the parts of
+the union that was lent and not at those of a union among them, so `unregister:` ended a registration
+that was lent in a union within a union. The loan went on, since its coverage decides about access, but
+§4.13.5 wants `BorrowConflict`.
+
 A registration keeps its id for good, and once it has ended the id answers invalid (G.3), so the list never
 has to change. No image has records of footprints (ADR-017 H), so none has these lists.
 
@@ -5534,4 +5539,6 @@ has to change. No image has records of footprints (ADR-017 H), so none has these
 **Tests:** `mt-authority`'s `a_union_asks_each_registration_once_however_often_it_is_named` and
 `a_loan_of_unions_within_unions_is_accepted_without_an_allocation` (a debug build); `executor.rs`'s
 `a_loan_covers_what_a_union_names_again_once`; `ConformanceOwnershipTest >>
-testAnEmptyFootprintIsNamedInAUnionAgainAndAgain`, with forty levels. The first and the third count.
+testAnEmptyFootprintIsNamedInAUnionAgainAndAgain`, with forty levels. The first and the third count. For
+the search `mt-authority`'s `a_registration_is_lent_through_unions_of_unions` and `BorrowTest >>
+testWhatIsLentInAUnionOfUnionsStaysRegistered`.

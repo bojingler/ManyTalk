@@ -985,6 +985,11 @@ Faster are a warning that is resumed in many processes at once (a fifth of the t
   `union := FootprintDescriptor unionOf: { union. union }` is allowed over one, and forty of these occupied the
   system for hours. Whatever asks a union something looks at each of its registrations once now. In
   0.9.3 and before too.
+- **A registration that is lent in a union of unions is not unregistered** (§4.13.5; ADR-018's amendment on
+  what a union is made of). `region control unregister: r` was accepted while a child had borrowed
+  `FootprintDescriptor unionOf: { FootprintDescriptor unionOf: { r } }`. The loan went on and nobody else got
+  access, but `r isValid` answered false under it. It signals `BorrowConflict` now, as for one union, until the
+  loan has been returned. In 0.9.3 and before too.
 
 ### Known limits
 
