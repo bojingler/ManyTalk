@@ -1977,19 +1977,25 @@ struct Served {
 
 impl Served {
     fn start(project: &Path, limits: Option<&str>) -> Served {
-        Served::start_with(project, limits, None)
+        Served::start_with(project, limits, None, &[])
     }
 
     /// [`start`](Self::start), the server under a soft limit of `descriptors` open files when
-    /// given (slice WS-RJ3; `common::manytalk_with_descriptors`), which its child inherits.
-    fn start_with(project: &Path, limits: Option<&str>, descriptors: Option<u32>) -> Served {
+    /// given (slice WS-RJ3; `common::manytalk_with_descriptors`), which its child inherits, and
+    /// `variables` set.
+    fn start_with(
+        project: &Path,
+        limits: Option<&str>,
+        descriptors: Option<u32>,
+        variables: &[(&str, &Path)],
+    ) -> Served {
         let files = project.parent().unwrap().join("tokens");
         let mcp_file = files.join("mcp.token");
         let mut args = vec!["serve".to_string(), "--port".to_string(), "0".to_string()];
         args.extend(project_args(project));
         args.extend(["--mcp", "--mcp-token-file", mcp_file.to_str().unwrap()].map(str::to_string));
         let mut command = descriptors.map_or_else(manytalk, common::manytalk_with_descriptors);
-        command.args(&args);
+        command.args(&args).envs(variables.iter().copied());
         if let Some(limits) = limits {
             command.env("MANYTALK_SUPERVISOR_LIMITS", limits);
         }
@@ -2400,6 +2406,61 @@ fn many_connections_at_once_are_all_served() {
     assert!(!errors.contains("hung"), "{errors}");
 }
 
+/// Connections that wait while the host's work holds the image's slice up longer than `accept` are
+/// no sign of a hang: the start's snapshot of a large project syncs every source file, and the
+/// image was killed in the middle of it, again after every restart. The work here is held up by a
+/// file of the test's (a debug build's `MANYTALK_SUPERVISED_HOST_WORK`), not by a slow disk. Of
+/// three connections the listener takes one at most meanwhile, so two wait. Once the file is gone
+/// all are answered, by the same child. A release build reads no knob: there the test is skipped.
+#[test]
+fn a_connection_that_waits_for_the_hosts_work_restarts_nothing() {
+    if !cfg!(debug_assertions) {
+        println!("skipped: MANYTALK_SUPERVISED_HOST_WORK is a debug build's");
+        return;
+    }
+    let Some(project) = shapes("host-work") else {
+        return;
+    };
+    let work = project.with_file_name("work");
+    std::fs::write(&work, "").unwrap();
+    let served = Served::start_with(
+        &project,
+        Some("accept=5"),
+        None,
+        &[("MANYTALK_SUPERVISED_HOST_WORK", &work)],
+    );
+    let deadline = Instant::now() + PATIENCE;
+    while !served.errors().contains("the host's work goes on") {
+        assert!(Instant::now() < deadline, "{}", served.errors());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let waiting: Vec<_> = (0..3)
+        .map(|_| {
+            let (port, token) = (served.port, served.token.clone());
+            std::thread::spawn(move || {
+                let token = [("Authorization", format!("Bearer {token}"))];
+                http(port, "GET", "/mcp", &token, "").0
+            })
+        })
+        .collect();
+    // Longer than `accept`: a slower machine only waits longer.
+    std::thread::sleep(Duration::from_secs(8));
+    let errors = served.errors();
+    assert!(
+        !errors.contains("hung") && !errors.contains("restarting"),
+        "{errors}"
+    );
+    std::fs::remove_file(&work).unwrap();
+    let statuses: Vec<u16> = waiting.into_iter().map(|t| t.join().unwrap()).collect();
+    assert_eq!(statuses, [405, 405, 405], "{}", served.errors());
+    let (status, errors) = served.stop();
+    assert!(status.success(), "{errors}");
+    assert!(
+        !errors.contains("hung") && !errors.contains("restarting"),
+        "{errors}"
+    );
+}
+
 /// The re-check's M: silent connections to the private port at a steady rate — four a second, each
 /// left open without a byte — neither slow a genuine request through the held port beyond two
 /// seconds (its latency alone is a tenth of one; the bound stated in turns: a silent connection
@@ -2473,7 +2534,7 @@ fn silent_connections_to_the_held_port_leave_its_clients_served() {
     let Some(project) = shapes("flood") else {
         return;
     };
-    let served = Served::start_with(&project, None, Some(256));
+    let served = Served::start_with(&project, None, Some(256), &[]);
     let mut page = tab(served.port, &served.page);
     let (_, opened) = served.call(1, "open_workspace", "{}");
     let handle = json_string(&opened, "workspace").expect("a handle");
