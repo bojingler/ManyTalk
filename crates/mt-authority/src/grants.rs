@@ -1520,16 +1520,20 @@ impl AuthorityTables {
     }
 
     /// The live grants of `region` whose footprint is `footprint` or a union containing it at any depth
-    /// ([`registrations`](Self::registrations)): the region's list, the grants over shared storages, whose
-    /// footprints name the shared region, and while the region has grants of ranges only a walk over
-    /// every grant for them (ADR-022 J row 4; an unregistration and a release are structural
+    /// ([`registrations`](Self::registrations)): the region's list; for the footprints of shared storages,
+    /// which name the shared region, the grants over these; and while the region has grants of ranges only
+    /// a walk over every grant for them (ADR-022 J row 4; an unregistration and a release are structural
     /// operations, not the access path).
     fn lenders_of(&self, footprint: FootprintId, region: RegionId) -> impl Iterator<Item = &Grant> {
         let names = move |g: &&Grant| {
             g.footprint == footprint || self.registrations(&g.footprint).contains(&footprint)
         };
+        let storages = match region == self.shared_region() {
+            true => self.grants.of_shared(),
+            false => &[],
+        };
         let listed = (self.grants.subtrees_of(region).iter())
-            .chain(self.grants.of_shared())
+            .chain(storages)
             .filter_map(|&l| self.grants.get(l));
         let ranged = (self.grants.ranged_in(region) > 0)
             .then(|| self.grants.ranged_of(region))
