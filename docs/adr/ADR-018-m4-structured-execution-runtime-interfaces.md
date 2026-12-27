@@ -1182,11 +1182,13 @@ collection brings back the tags that no live object carries (ADR-022 J row 5), a
 a region id, which has 32 bits too. A session has 4,294,967,295 of them, less those its image has
 taken; at 10⁵ regions a second they last about twelve hours. In the release profile the id after the
 last was 0, that of the shared region, which then belonged to a process. Now the process ends at once
-with a message (`take_number`), and so it does after as many transfer units. A session that is
-started again begins with its image's count, which is low, since `manytalk build` alone writes images
-and makes each from the sources. An image that leaves no id is refused when it is opened. Whoever lets
-a running session save itself has to widen the ids first. Footprint ids are 32-bit and never reissued
-too, but footprints partition objects rather than follow the number of children.
+with a message (`take_number`), and so it does after as many transfer units and as many footprints,
+whose ids have 32 bits too: every registration takes one, every union, every footprint of a whole that
+a control is asked for, and every temporary one, and the descriptor of an ended registration could be
+valid again after the last. A session that is started again begins with its image's count of regions,
+which is low, since `manytalk build` alone writes images and makes each from the sources, and with
+footprint 0. An image that leaves no region id is refused when it is opened. Whoever lets a running
+session save itself has to widen the ids first.
 
 Exhausting the tag space never ends a process through D.6. Admission secures a tag credit for
 every child and invocation and a tag for every lease (D.2), as a spawn's reservation does for the

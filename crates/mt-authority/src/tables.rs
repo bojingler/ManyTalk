@@ -609,9 +609,10 @@ fn bit_span(lo: u32, hi: u32) -> u64 {
 }
 
 /// The next number of `whose`, raised in the same step, under the tables' write lock as every change
-/// of them. No number is given twice: what still has the old one would name the new record, and
-/// region 0 is the shared one. So the process ends when they are used up, before anything has the
-/// number, whatever the profile (ADR-018 G.3). `u32::MAX` is none ([`NO_REGION`]).
+/// of them. No number is given twice: what still has the old one would name the new record, as the
+/// descriptor of a registration that has ended, and region 0 is the shared one. So the process ends
+/// when they are used up, before anything has the number, whatever the profile (ADR-018 G.3).
+/// `u32::MAX` is none ([`NO_REGION`]).
 fn take_number(next: &mut u32, whose: &str) -> u32 {
     let number = *next;
     let Some(after) = number.checked_add(1) else {
@@ -2427,8 +2428,7 @@ impl AuthorityTables {
     }
 
     pub(crate) fn add_footprint(&mut self, region: RegionId, kind: FootprintKind) -> FootprintId {
-        let id = FootprintId(self.next_footprint);
-        self.next_footprint += 1;
+        let id = FootprintId(take_number(&mut self.next_footprint, "footprints"));
         if let FootprintKind::Range {
             object_hash,
             first,
@@ -2935,19 +2935,22 @@ mod tests {
             let mut t = AuthorityTables::new();
             let region = t.create_region(Domain::Process(1));
             (t.next_region, t.next_unit) = (u32::MAX - 1, u32::MAX - 1);
+            t.next_footprint = u32::MAX - 1;
             for _ in 0..2 {
-                let number = if whose == "regions" {
-                    t.create_region(Domain::Process(2)).0
-                } else {
-                    let unit = t.seal(1, region).unwrap();
-                    t.unseal(region, unit).unwrap();
-                    unit.0
+                let number = match whose.as_str() {
+                    "regions" => t.create_region(Domain::Process(2)).0,
+                    "footprints" => t.shared_storage_footprint(0x50).0,
+                    _ => {
+                        let unit = t.seal(1, region).unwrap();
+                        t.unseal(region, unit).unwrap();
+                        unit.0
+                    }
                 };
                 println!("given: {number}");
             }
             return;
         }
-        for whose in ["regions", "transfer units"] {
+        for whose in ["regions", "transfer units", "footprints"] {
             let child = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "tables::tests::a_session_ends_when_it_has_no_number_left",
