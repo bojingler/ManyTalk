@@ -2,7 +2,7 @@
 ranges of a shared storage), beyond the rows of §34.3 (ConformanceSharedStorageRangesTest): the
 descriptor and what it does not show, the end of a registration, what a loan of the whole storage
 forbids, a transaction, and the manager that is an actor (§4.14.4). The loans of a range are in
-SharedStorageLoanTest."
+SharedStorageLoanTest, those within a transaction in SharedStorageLocalLoanTest."
 Class {
 	#name : #SharedStorageRangeTest,
 	#superclass : #TestCase,

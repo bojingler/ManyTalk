@@ -5,8 +5,8 @@ boundaryAssessmentFor:mode: (Companion §5). Every stored value is boundary vali
 sharing; every read and write is one linearizable event; compound operations over several cells
 are atomic only inside Transaction atomic:, whose commit publishes them at once (M5, ADR-019
 D.3-D.5). The manager may lend the whole storage (SharedStorageControl >> footprint, ADR-018 B.5) or
-ranges of its slots that it has registered (registerDisjointRanges:, §4.14.1), these outside a
-transaction only. On the cells, two disciplined structures whose facades are
+ranges of its slots that it has registered (registerDisjointRanges:, §4.14.1). A transaction may
+lend both, but register nothing. On the cells, two disciplined structures whose facades are
 process-owned and whose SharedReference is what crosses: SharedDictionary (buckets of immutable
 SharedDictionaryEntry chains, so a reader never sees a half-updated bucket; since M5 every update
 is a transaction that publishes the chain and the count together, so any number of writers and
