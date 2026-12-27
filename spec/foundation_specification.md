@@ -5130,6 +5130,8 @@ A **boundary invocation** occurs when a facility uses a block as executable inpu
 - a reduction callback;
 - any actor facility that accepts executable blocks rather than ordinary message data.
 
+The facility determines how many arguments its block may take. A block that takes another number is rejected with `InvalidArgument` before effect (§4.11.4), also where the input of the operation is empty (§11.2).
+
 The receiving process executes through a **fresh logical closure environment established for that invocation**.
 
 It does not execute through an unrestricted reference to the source closure’s environment.
@@ -7057,7 +7059,7 @@ Before the operation returns, in the invoking execution:
 
 | Argument or condition | Validation with empty input |
 |---|---|
-| The callback block | Its capture manifest is resolved, and its captured values are snapshotted and validated as for an invocation of the operation (§6.8.3, §6.8.9). No receiving environment is prepared |
+| The callback block | The number of arguments that it takes is checked (§6.8.2). Its capture manifest is resolved, and its captured values are snapshotted and validated as for an invocation of the operation (§6.8.3, §6.8.9). No receiving environment is prepared |
 | An answer plan | Its arguments are validated as for a child of the operation (§19.12.6) |
 | The authority plan | Its registrations, the issuer’s authority, and its overlap restrictions are validated (§4.16.3). A plan that assigns a grant to a position that the input does not have is rejected, as it is for any other input, because its association with the logical children is not complete. No grant is established |
 | The place of the operation | A rule that forbids the operation where it is invoked applies, as for `parallelCollectTransfer:` inside a transaction (§11.9.6) or under a selection that cannot receive its result collection (§11.9.9) |
