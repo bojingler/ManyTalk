@@ -1971,6 +1971,26 @@ fn a_controls_list_does_not_grow_with_what_has_ended() {
     assert!(s.heap.len(list) <= 6, "{}", s.heap.len(list));
 }
 
+/// §4.13.5, ADR-018 G.3 and its amendment on the members of an ended registration: a subregion that has
+/// ended goes with its last member, and its tag stays taken as long as the region's owner lives. With the
+/// region it comes back like the region's own.
+#[test]
+fn an_owners_end_gives_back_the_tags_of_its_ended_subregions() {
+    let mut s = Session::open(1, None);
+    let phases = "[ | r a | r := OwnedRegion create. a := r allocateDuring: [ Array new: 1 ].
+         1 to: 1000 do: [ :i |
+             r control unregister: (r control registerSubregionContaining: { a }) ].
+         2 timesRepeat: [ RuntimeDiagnostics collectGarbage ]. 1 ] future value";
+    let before = s.interp.authority.tag_budget().held;
+    assert_eq!(s.int(phases), 1);
+    let taken = s.interp.authority.tag_budget().held - before;
+    assert!(taken >= 1000, "{taken}");
+    s.interp.retire_settled(true);
+    assert_eq!(s.int("RuntimeDiagnostics collectGarbage. 1"), 1);
+    let left = s.interp.authority.tag_budget().held - before;
+    assert!(left <= 10, "{left}");
+}
+
 /// ADR-018 G.3, §4.14.4: the records of a shared storage's footprints, whole and ranges, go with the
 /// process that managed it, and `isValid` answers as before.
 #[test]

@@ -3732,7 +3732,7 @@ mod tests {
         let (first, second) = (range(5, 0), range(5, 0));
         let filler: Vec<FootprintId> = (0..20).map(|j| range(20 + 2 * j, 1)).collect();
         let (hollow, hollow_footprint) = w.t.register_subregion(1, w.root).unwrap();
-        w.t.note_memberless(hollow);
+        w.t.note_members(hollow, 0);
         let union = w.t.create_union(w.region, &[w.b.1, first]).unwrap();
         let empty = |w: &World, kind, footprint, holder| {
             range_request(w, kind, footprint, (array, hash, 5, 0), w.a.0, holder)
@@ -6340,6 +6340,28 @@ mod tests {
             w.t.storage_lent_by(w.a1.0.tag(), target, 3, Some(&owner)),
             Lent::No
         );
+    }
+
+    /// ADR-018's amendment on the members of an ended registration: the loan of an empty range hinders
+    /// neither the end of the subregion nor the next registration of its object (§4.13.4), and names the
+    /// subdivision until it is returned. So that one stays, though its last member has left: the loan's
+    /// return looks for it, and no census may give its tag away meanwhile.
+    #[test]
+    fn an_ended_subregion_stays_while_the_loan_of_an_empty_range_names_it() {
+        let mut w = world();
+        let owner = w.owner.clone();
+        let (array, hash) = (Oop::small_integer(321).unwrap(), 0x5A);
+        let (sub, id) = w.t.register_subregion(1, w.root).unwrap();
+        w.t.note_members(sub, 1);
+        let empty = w.t.register_range(1, w.region, hash, 8, 5, 0).unwrap();
+        let loan = range_request(&w, LeaseKind::Exclusive, empty, (array, hash, 5, 0), sub, 7);
+        let lease = w.install(&owner, vec![loan], 0).unwrap()[0];
+        w.t.unregister(1, id).unwrap();
+        w.t.members_leave(sub.tag(), 1);
+        assert_eq!(w.t.subdivision(sub.tag()).unwrap().range_grants, 1);
+        w.t.reissue_absent(&|_| u64::MAX);
+        w.t.remove_grant(lease).unwrap();
+        assert_eq!(w.t.subdivision(sub.tag()).unwrap().range_grants, 0);
     }
 
     /// §4.13.5: a registration is lent by a grant of a union that contains it in a union of unions, and is

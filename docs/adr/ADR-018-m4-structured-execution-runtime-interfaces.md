@@ -5892,13 +5892,40 @@ keep their order, by which `registration_with_id` searches. Every end of a regis
 descriptor what it covered (the amendment on what a descriptor holds), so nothing is left to do for one
 that the list no longer has when the region retires.
 
-> **Known cost.** An ended subregion's subdivision and its tag stay, since objects may carry the tag: in an
-> owned region until its owner has ended, in a shared region, which never retires, until the program ends. A
-> program with many phases collects one for each subregion it has registered. A loan of a whole shared region
-> changes the state of each of them, when it begins and when it is returned (`grants_change_beneath`).
+**An ended subdivision goes with its last member.** Objects carry its tag, so it cannot go at the end of the
+registration. But a loan of a whole shared region changes the state of every subdivision in the region, when
+it begins and when it is returned (`grants_change_beneath`), so with one left by each registration the work of
+a phase grew with the number of phases before it. A subregion's record therefore counts its members
+(`Subdivision::members`, in place of the mark that it has none). The count is exact: a subregion never gains
+a member, and an object leaves its tag only in the registration of another subregion, which writes the new
+tags, then changes the state of the grants under the old ones, and takes the members off the ended
+subregion's count last. At zero the record goes and leaves its parent's list. A subregion without a member
+goes when it ends. An attempt that has read under the old tag notices all the same, since the state it compares
+with lies in the stripes, by the tag, and not in the record. The loan of an empty range hinders no
+registration (§4.13.4) and may still name the subdivision, which then stays (`range_grants`).
+
+**The tag stays taken.** A census gives a tag away without a look at the caches of a running process, because
+these name only tags over which the process has authority, and none of those retires while it lives (ADR-022 J
+row 5). An ended subregion's would. Had it been given away, the owner's cached verdict would have admitted an
+access to somebody else's object: with a shared region's, a transaction of the owner missed what another
+process had written. So the region keeps the tag (`RegionEntry::left`, as runs), and it awaits a census with
+the region's own, once the owner has ended: it may be given away with its region only. Until then nobody can
+meet it again, and what a cache, a transaction's reads or a parked process say about it is about nothing. To
+flush the owner's caches at the registration would do as well, but it would be right only as long as every
+place that keeps a verdict is known.
+
+> **Known cost.** Each registration of a subregion takes one of 2³² tags. It comes back once the region's owner
+> has ended, from a shared region, which never retires, not before the program ends: a thousand registrations
+> a second there use them up in about fifty days. In 0.10.0 it was the same, and the record stayed with the
+> tag. It still does where a member dies in an ended subregion, since that one is not counted off.
 
 **Tests.** `ConformanceFormerMemberTest` (F-34.3-867, F-34.3-868, many rounds, and a stranger's transactions
 meanwhile); `ConformanceAuthorityViewTest >> testAReadGivesWayToALoanInANewSubregion`; `mt-authority`'s
 `the_members_of_an_ended_subregion_belong_to_the_one_around_it`, with nested ones; `executor.rs`'s
 `an_image_saved_before_former_members_are_registered_anew` and `a_controls_list_does_not_grow_with_what_has_ended`;
-`FootprintDescriptorTest >> testAControlForgetsTheRegistrationsThatHaveEnded`. The last two count.
+`FootprintDescriptorTest >> testAControlForgetsTheRegistrationsThatHaveEnded`. The last two count. For the
+subdivisions `ConformanceFormerMemberTest >> testEndedSubregionsLeaveNothingBehind`, which counts them after
+five hundred rounds, and `mt-authority`'s `an_ended_subregion_goes_with_its_last_member` and
+`an_ended_subregion_stays_while_the_loan_of_an_empty_range_names_it`. For the tag `mt-conformance`'s
+`what_was_allowed_under_an_ended_subregion_says_nothing_of_new_objects` (`tx_grants.rs`) and `executor.rs`'s
+`an_owners_end_gives_back_the_tags_of_its_ended_subregions`.

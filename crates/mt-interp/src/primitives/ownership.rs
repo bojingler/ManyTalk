@@ -1484,18 +1484,18 @@ fn register_members(
         .authority
         .register_subregion(&process.authority, SubdivisionId(root.0));
     if let Ok((subdivision, _)) = registered {
-        if members.is_empty() {
-            interp.authority.note_memberless(subdivision);
-        }
-        // What an attempt has read of an object, it has read under the tag that the object leaves.
+        interp
+            .authority
+            .note_members(subdivision, members.len() as u32);
         let mut left: Vec<u32> = members.iter().map(|&member| heap.tag(member).0).collect();
-        left.sort_unstable();
-        left.dedup();
-        for tag in left {
-            interp.authority.members_leave(Tag(tag));
-        }
         for &member in members {
             heap.set_tag(member, subdivision.tag());
+        }
+        left.sort_unstable();
+        for same in left.chunk_by(|a, b| a == b) {
+            interp
+                .authority
+                .members_leave(Tag(same[0]), same.len() as u32);
         }
     }
     Some(registered)

@@ -6,7 +6,8 @@ the members of an ended registration):
   registered is refused.
 - F-34.3-868: a range within a member stays registered and lent when the subregion ends and when the
   member is registered anew, which waits for the loan's return.
-- Without a row of its own: the same over many rounds in which the members change their neighbours.
+- Without a row of its own: the same over many rounds in which the members change their neighbours, and
+  what these leave behind.
 
 Each test has the objects of an owned region and of a shared one. Children write what they have borrowed
 and nothing else, so what an object holds in the end says who had it.
@@ -218,6 +219,38 @@ ConformanceFormerMemberTest >> testMembersChangeTheirNeighboursInEveryRound [
 		self
 			assert: ((1 to: 8) asArray collect: [ :i | 2400 + i ])
 			equals: (objects collect: [ :each | each at: 1 ]) ]
+]
+
+{ #category : #tests }
+ConformanceFormerMemberTest >> testEndedSubregionsLeaveNothingBehind [
+	"§4.13.5, §4.13.1: the runtime has a subdivision for each registered subregion, and for one that has ended as
+	long as it has members. After five hundred rounds of four pairs there are about as many as before. A loan
+	of a whole shared region goes through them all, and its return again."
+	self regions do: [ :region | | objects seventh before after |
+		objects := self objects: 8 in: region.
+		seventh := objects at: 7.
+		before := self liveSubdivisions.
+		1 to: 500 do: [ :round | | footprints |
+			footprints := (self pairsOf: objects at: (#(1 2 4) at: round \\ 3 + 1))
+				collect: [ :each | region control registerSubregionContaining: each ].
+			footprints do: [ :each | region control unregister: each ] ].
+		after := self liveSubdivisions.
+		self assert: after - before <= 50 description: (after - before) printString , ' more'.
+		self
+			assert: 7
+			equals: (TaskScope run: [ :scope |
+				(scope
+					fork: [ seventh at: 1 ]
+					under: (BorrowRequest readOnly: region control wholeRegionFootprint)) value ]) ]
+]
+
+{ #category : #support }
+ConformanceFormerMemberTest >> liveSubdivisions [
+	"How many subdivisions the runtime has a record of: those issued so far without those whose record has
+	gone, whether or not their tags have come back."
+	| budget |
+	budget := RuntimeDiagnostics tagBudget.
+	^ (budget at: 1) - (budget at: 2)
 ]
 
 { #category : #tests }

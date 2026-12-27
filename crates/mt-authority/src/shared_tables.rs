@@ -549,13 +549,13 @@ impl SharedTables {
     }
 
     /// [`AuthorityTables::members_leave`].
-    pub fn members_leave(&self, tag: Tag) {
-        self.write().members_leave(tag);
+    pub fn members_leave(&self, tag: Tag, count: u32) {
+        self.write().members_leave(tag, count);
     }
 
-    /// [`AuthorityTables::note_memberless`].
-    pub fn note_memberless(&self, sub: SubdivisionId) {
-        self.write().note_memberless(sub);
+    /// [`AuthorityTables::note_members`].
+    pub fn note_members(&self, sub: SubdivisionId, count: u32) {
+        self.write().note_members(sub, count);
     }
 
     /// [`AuthorityTables::register_range`].
