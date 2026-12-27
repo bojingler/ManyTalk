@@ -14,6 +14,12 @@ TesseraRequestsTest >> on: aShop request: aToken send: aSelector with: someArgum
 { #category : #helpers }
 TesseraRequestsTest >> openShop [
 	"A new home with a shop as its root, its route registered; answers the shop's stand-in."
+	^ self openShopWith: #(#TesseraShopFixture #TesseraItemFixture)
+]
+
+{ #category : #helpers }
+TesseraRequestsTest >> openShopWith: someClassNames [
+	"openShop for a home with these classes, the shop's among them."
 	| homeId configuration log home reference |
 	homeId := (authority request: #createHome) observation value.
 	configuration := TesseraHomeConfiguration
@@ -21,7 +27,7 @@ TesseraRequestsTest >> openShop [
 		timeline: timeline
 		group: 'group-1' utf8Encoded
 		root: #TesseraShopFixture
-		classes: #(#TesseraShopFixture #TesseraItemFixture)
+		classes: someClassNames
 		serials: (authority request: #reserveOidsFor:incarnation: with: homeId with: 1) observation value
 		manifest: (TesseraSha384 digestOf: 'tessera-requests-test' utf8Encoded)
 		credential: (authority request: #credentialBytes) observation value
@@ -116,6 +122,37 @@ TesseraRequestsTest >> testASendInsideATurnToAnotherHomeIsRecordedAsUndeclaredRe
 	self assert: reason = 9 description: 'Rejected(UndeclaredRead), R7 reason 9'.
 	queried := [ root countAt: other of: 'widget' ] on: TesseraRejected do: [ :e | e return: e reason ].
 	self assert: queried = 9 description: 'a query that sends to another home fails the same way'
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testEqualityInsideATurnReadsNoOtherHome [
+	"Foundation §1.12: = between stand-ins compares identity, so a turn reads nothing of the other home, which it did not declare, and is not rejected (§1.2 rule 7). Its own home's object is no stand-in there, and equals none."
+	| shop other same item |
+	shop := root.
+	other := self openShop.
+	same := RemoteStandIn for: TesseraShopFixture oid: other oid timeline: timeline.
+	self on: other request: 'r1' send: #stock:count: with: { 'widget'. 4 }.
+	item := other item: 'widget'.
+	self
+		assert: (Tessera atomicOn: shop requestId: (session requestId: 'e1') do: [ { other = same. other = item. other ~= same. other = shop. shop = other } ]) asArray
+		equals: { true. false. false. false. false }.
+	self assert: (Transaction atomic: [ { other = same. other = item. other ~= item } ]) asArray equals: { true. false. true }
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testObjectsEqualAtTheirHomeDifferThroughTheirStandIns [
+	"Foundation §1.12, F-34.3-895: the = and hash of a class, a crate's by its contents, decide within the home alone. Outside, two stand-ins are equal where they name one object."
+	| shop one another |
+	shop := self openShopWith: #(#TesseraShopFixture #TesseraItemFixture #TesseraShelfFixture #TesseraCrateFixture).
+	self assert: (self on: shop request: 'r1' send: #keepTwoCrates with: {  }) asArray equals: { true. 1 }.
+	one := shop crateAt: 1.
+	another := shop crateAt: 2.
+	self assert: one contents equals: another contents.
+	self assert: (one = another) == false.
+	self assert: (one ~= another) == true.
+	self assert: (Set with: one with: another) size equals: 2.
+	self assert: one = (shop crateAt: 1) description: 'another stand-in of the same crate'.
+	self assert: one hash equals: (shop crateAt: 1) hash
 ]
 
 { #category : #tests }

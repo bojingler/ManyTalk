@@ -1569,6 +1569,82 @@ fn a_stand_in_never_takes_a_compiled_inline_cache_hit() {
     mt_interp::jit::collect_stats(false);
 }
 
+/// §1.12, §1.7.4: at one compiled site `=` and `~=` ask a resident's class, whose `=` agrees with every
+/// object here, and with a stand-in on either side answer its identity without asking that class or a
+/// home; so does `super =`, in a method and in a class's own `=`, and `hash` answers the identity hash.
+/// Whichever comes first and however often, no cache lets the resident's method answer where a stand-in
+/// is, with the JIT on and under its exit stress, in ordinary code and in an attempt's. The class has no
+/// route, so that a forward would signal `RemoteRouteMissing`.
+#[test]
+fn equality_with_a_stand_in_is_identity_at_a_compiled_site() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let stand_in = |timeline: u32| {
+        format!(
+            "(RemoteStandIn for: RemoteAgreeingFixture \
+             oid: #[0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15] timeline: {timeline})"
+        )
+    };
+    let setup = format!(
+        "| r q s same other wrapper target equal differs hash all | \
+         r := RemoteAgreeingFixture basicNew. q := IdentityObject new. \
+         s := {}. same := {}. other := {}. \
+         wrapper := ConformanceTaggedWrapper tag: true answering: true. \
+         target := ConformanceTargetWrapper on: s. \
+         equal := [ :x :y | x = y ]. differs := [ :x :y | x ~= y ]. hash := [ :x | x hash ]. \
+         all := [ :n | | var count | count := 0. 1 to: n do: [ :i | \
+           (equal value: r value: q) ifTrue: [ count := count + 1 ]. \
+           (equal value: s value: same) ifTrue: [ count := count + 1 ]. \
+           (equal value: s value: other) ifTrue: [ count := count + 1000000 ]. \
+           (equal value: s value: q) ifTrue: [ count := count + 1000000 ]. \
+           (equal value: s value: r) ifTrue: [ count := count + 1000000 ]. \
+           (equal value: r value: s) ifTrue: [ count := count + 1000000 ]. \
+           (differs value: r value: s) ifTrue: [ count := count + 1 ]. \
+           (differs value: r value: q) ifTrue: [ count := count + 1000000 ]. \
+           (differs value: s value: same) ifTrue: [ count := count + 1000000 ]. \
+           (wrapper superEquals: q) ifTrue: [ count := count + 1 ]. \
+           (wrapper superEquals: s) ifTrue: [ count := count + 1000000 ]. \
+           (equal value: target value: q) ifTrue: [ count := count + 1000000 ]. \
+           (hash value: r) = 0 ifTrue: [ count := count + 1 ]. \
+           (hash value: s) = 202182159 ifTrue: [ count := count + 1 ]. \
+           (differs value: s value: q) ifTrue: [ count := count + 1 ] ]. count ]. ",
+        stand_in(7),
+        stand_in(7),
+        stand_in(8)
+    );
+    let doits = [
+        format!("{setup}all value: 500"),
+        format!("{setup}Transaction atomic: [ all value: 500 ]"),
+        // The resident fills whatever a cache holds before the stand-in comes, and the reverse.
+        format!(
+            "{setup}1 to: 500 do: [ :i | equal value: r value: q ]. \
+             {{ equal value: s value: q. equal value: s value: same. equal value: r value: s. \
+             equal value: r value: q }}"
+        ),
+        format!(
+            "{setup}1 to: 500 do: [ :i | equal value: s value: q ]. \
+             {{ equal value: r value: q. equal value: s value: q }}"
+        ),
+    ];
+    let wanted = ["3500", "3500", "#(false true false true)", "#(true false)"];
+    mt_interp::jit::collect_stats(true);
+    for setting in [JIT_OFF, JIT_ON, JIT_STRESS] {
+        let _ = mt_interp::jit::take_totals();
+        let mut session = open(Mode::Parallel { workers: 1 }, setting);
+        for (doit, want) in doits.iter().zip(wanted) {
+            assert_eq!(session.eval(doit), want, "setting {setting}: {doit}");
+        }
+        let t = mt_interp::jit::take_totals();
+        assert!(
+            setting == JIT_OFF || t.entries > 0 && t.attempt_entries > 0,
+            "setting {setting}: compiled code ran, an attempt's too: {t:?}"
+        );
+    }
+    mt_interp::jit::collect_stats(false);
+}
+
 /// ADR-T01 H3 (`Transaction stepLimit:during:`, ADR-019 B.12 as amended) beside slice WS-J3b1:
 /// `run_metered` gives `run_in_attempt` the steps left under the limit, so an attempt's compiled
 /// `InAttempt` code is metered as the interpreter is. Compiled code may pass those steps by one

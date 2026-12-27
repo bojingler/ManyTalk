@@ -113,8 +113,8 @@ once, for the class and the bit: its selector is looked up in `RemoteStandIn`'s 
 dictionary (well-known class 81) without a superclass walk, and a miss is sent to the stand-in's
 class as `remoteForward:arguments:to:` — no `Message`, no `doesNotUnderstand:` (`mt_interp`'s
 `send_at`); any other receiver pays one bit test. Two stand-ins with equal bodies are `==`
-(`mt_values::stand_ins_identical`). `=` with a value on either side is `false` and sends nothing;
-between a stand-in and an identity object it goes to the home, and `~=` negates that answer (§1.7.4).
+(`mt_values::stand_ins_identical`), and `=` with a stand-in on either side is `==`: the runtime answers
+it before any lookup, so nothing is sent and no class's `=` is asked (§1.12, `Interpreter::equality_answer`).
 The boundary engine admits a stand-in without a walk, as an `ActorReference`, and like one refuses it
 in a failure summary (§19.12.3).
 

@@ -13,7 +13,8 @@ answer of =. = and hash are the runtime's for a value too: the descriptor or the
 decides (§1.7.3, §1.8), and no class of the value branch, nor I, may define them. An identity class
 may define both to add an equality within the identity branch; IdentityObject holds the defaults,
 identity and the identity hash. Such an = is activated only for two identity objects: = between an
-identity object and a value, on either side, is false.
+identity object and a value, on either side, is false, and with a stand-in of a remote object on
+either side it is == (§1.12).
 
 Reflective access (instVarAt:, instVarAt:put:, basicAt:, basicAt:put:) goes through the access
 barrier like every other access (ADR-002): a completed value, an array literal

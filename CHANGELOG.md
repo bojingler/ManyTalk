@@ -97,7 +97,10 @@ with one of these names is refused when its image is built: give it another name
   instances are identity objects of their home. Anywhere else a remote object is a *stand-in*: a small
   immutable object of the same class that knows the object's identity and goes to any process, as an
   `ActorReference` does. A stand-in answers a few messages itself (`class`, `isNil`, `printString`, `hash`,
-  `==` and their kin), and every other one goes to its class as `remoteForward:arguments:to:`.
+  `==` and their kin), and every other one goes to its class as `remoteForward:arguments:to:`. With a stand-in
+  on either side `=` is `==` (§1.12): two stand-ins are equal when they name the same object. The `=` and
+  `hash` of a class decide within the home alone, so two objects with the same content can be `=` there,
+  and a `Set` outside holds both. To compare by content from outside, give the class a selector of its own.
 - **`deepCopy` where remote objects are reached** (T53 to T57; D174, D180). A stand-in's `deepCopy` and
   `level1Copy` go to its class. A local deep copy that meets a stand-in copies a deeply immutable remote
   object in and refuses another with `DeepCopyRefused`, which says why and whether to try again;

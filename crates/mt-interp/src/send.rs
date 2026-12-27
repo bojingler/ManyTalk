@@ -1053,7 +1053,8 @@ impl Interpreter {
         if let Some(step) = self.identity_send(heap, process, selector, arity) {
             return step;
         }
-        // §1.7.4: so is `=` unless both operands are identity objects, and `~=` always.
+        // §1.7.4: so is `=` unless both operands are identity objects and neither a stand-in, and
+        // `~=` always.
         if let Some(step) = self.equality_send::<M>(heap, process, selector, arity) {
             return step;
         }
@@ -1200,9 +1201,10 @@ impl Interpreter {
     }
 
     /// `a = b` where no method decides it (§1.7.4): value equality for a value receiver (§1.7.3,
-    /// §1.8), and `false` for an identity object and a value, whatever the receiver's class
-    /// defines. `None` for two identity objects, whose `=` method decides, and for a pair with a
-    /// deferred reference of Level 0, which never reaches here from a send (ADR-022 D.3).
+    /// §1.8); `false` for an identity object and a value, and `a == b` for two identity objects of
+    /// which one is a stand-in (§1.12), whatever the classes define. `None` for any other two identity
+    /// objects, whose `=` method decides, and for a pair with a deferred reference of Level 0, which
+    /// never reaches here from a send (ADR-022 D.3). An identity object's header is read once.
     #[inline(always)]
     fn equality_answer(
         &self,
@@ -1210,28 +1212,43 @@ impl Interpreter {
         a: Oop,
         b: Oop,
     ) -> Result<Option<bool>, ComparisonExhausted> {
-        match branch_of(heap, a) {
-            Some(Branch::Value) if !b.is_deferred() => {
-                let equal = a == b
-                    || ((a.is_immediate() || heap.is_completed(a))
-                        && self.values.semantic_equal(heap, a, b)?);
-                Ok(Some(equal))
+        if a.is_reference() {
+            let header = heap.header0(a);
+            if header.branch() == Branch::Identity {
+                if !b.is_reference() {
+                    return Ok(b.is_immediate().then_some(false));
+                }
+                let other = heap.header0(b);
+                return Ok(if other.branch() == Branch::Value {
+                    Some(false)
+                } else if header.remote() || other.remote() {
+                    Some(a == b || mt_values::stand_ins_identical(heap, a, b))
+                } else {
+                    None
+                });
             }
-            Some(Branch::Identity) if branch_of(heap, b) == Some(Branch::Value) => Ok(Some(false)),
-            _ => Ok(None),
+        } else if !a.is_immediate() {
+            return Ok(None);
         }
+        if b.is_deferred() {
+            return Ok(None);
+        }
+        let equal = a == b
+            || ((a.is_immediate() || heap.is_completed(a))
+                && self.values.semantic_equal(heap, a, b)?);
+        Ok(Some(equal))
     }
 
     /// A send of `=` or `~=` with one argument (§1.7.4), beside [`identity_send`]: the special
     /// selector's case without a fast path, a `send` or `superSend`, every `perform:` form, a
     /// native frame's send, the JIT's send helper. Where the branches or the value's descriptor
     /// decide ([`equality_answer`](Self::equality_answer)), it is answered here, before the prelude
-    /// and any lookup, so that no `=` method of an identity class is ever activated with a value,
-    /// and a value's `=` needs none. `None` for `=` between two identity objects, which goes on to
-    /// the lookup, and for every other selector; `~=` between two identity objects sends `=`
-    /// ([`negated_equality`](Self::negated_equality)). The fast paths of `sendSpecial =` and `~=`
-    /// in the interpreter and in both of the JIT's compilers answer two SmallIntegers alone, which
-    /// are values.
+    /// and any lookup, so that no `=` method of an identity class is ever activated with a value or a
+    /// stand-in, nothing is sent to a home, and a value's `=` needs no method. `None` for `=` between
+    /// any other two identity objects, which goes on to the lookup, and for every other selector;
+    /// `~=` between these sends `=` ([`negated_equality`](Self::negated_equality)). The fast paths of
+    /// `sendSpecial =` and `~=` in the interpreter and in both of the JIT's compilers answer two
+    /// SmallIntegers alone, which are values.
     ///
     /// [`identity_send`]: Self::identity_send
     #[inline(always)]

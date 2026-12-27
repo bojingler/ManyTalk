@@ -351,6 +351,18 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    defines it; its `hash` stays, since a lookup that found none would be forwarded. `RemoteObject`
    defines the defaults of `=` and `hash` for residents, as `IdentityObject` does, since `Object` has
    neither.
+   *Amended 2026-12-28 (the administrator's decision; Foundation §1.12):* where `a` or `b` is a stand-in,
+   `a = b` is `a == b` and `~=` its negation. The runtime answers both before any lookup, however they are
+   sent (`Interpreter::equality_answer`): nothing goes to a home, and no `=` method of a class is
+   activated, the other object's neither, so that `=` is symmetric. `hash` was the OID's already, which
+   `identityHash` answers. Forwarded, `=` ran the class's method at the home while `hash` did not, so two
+   stand-ins of objects that their class makes equal by content were `=` with different hashes, and a
+   `Set` held both. Inside a transaction `=` was an undeclared read, inside a turn it had the request
+   rejected, and where no home could be reached `s = s` failed too. Now the `=` and `hash` of a class
+   decide within the home alone, so two objects can be `=` there while their stand-ins are not. A class
+   whose objects are to be compared by content from outside offers a selector of its own. A program
+   without stand-ins pays, at each `=` between two identity objects, a test of one bit in each of the two
+   headers, which that `=` had read before.
 4. **Identity.** Two stand-ins of one OID are `==` (the runtime compares their
    OIDs when both have the bit; equal words stay true on the fast path; since D190 the runtime
    answers every send of `==` and `~~` with that computation, D.3), and their identity hash
@@ -480,7 +492,7 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
      in a slot or as a dictionary's value, and a `RemoteCopyPlaceholder`, equal to nothing but
      itself, stands for it as a member of a rebuilt `Set`, `IdentitySet`, `WeakIdentitySet` or
      `Bag` and as a dictionary's key, so that the rebuild sends the stand-in neither `hash` nor
-     `=`, which it would forward. `afterWalk`, run once the walk is complete — after the walk's
+     `=`, which it forwarded until 2026-12-28. `afterWalk`, run once the walk is complete — after the walk's
      own transaction has returned, or inside the caller's —, asks each deferred stand-in's route
      once and puts its copy in every place the walk kept the stand-in or its placeholder. A member
      or a key that holds a stand-in, itself or in its parts, may hash by it, so its copy waits for its
@@ -7277,7 +7289,7 @@ The review found faults, two of them new with the changed rules, and the repair 
   `ResourceExhausted` excepted, which says nothing about the key. A key that fails either stays in the table, in a place that other scans
   hardly meet (`TesseraKeyTable`): it is held and enumerated, and not found, as no turn could find it. The
   alternative, to refuse a class of a home that defines `=` or `hash` as one that defines `==` (T47), was not
-  taken: D.3 sends `=` to the home because a class may define it, and it would not help a key that holds itself.
+  taken: a class of a home may define both, which decide there, and it would not help a key that holds itself.
   A class's own `hash` that never ends holds the application up still.
 - **A deep copy places a key once the stand-ins in it have their copies** (D.11; `RemoteDeepCopies`). An Array that
   holds a stand-in was placed by the stand-in's hash during the walk; then the copied object took the stand-in's place,

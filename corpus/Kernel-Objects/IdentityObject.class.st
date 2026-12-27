@@ -6,7 +6,8 @@ slots passes the access barrier.
 I hold the defaults of = and hash, identity and the identity hash. My subclasses may define an
 additional equality within the identity branch by overriding both, equal objects with equal hashes;
 this never changes allocation identity. Such an = decides between two identity objects alone: with
-a value on either side = is false, and no method runs (§1.7.4). objectId answers my stable numeric object ID (spec §2.1; ADR-001; ADR-021 D.3, slice WS-A11.1):
+a value on either side = is false, and with a stand-in of a remote object it is ==, and no method runs
+(§1.7.4, §1.12). objectId answers my stable numeric object ID (spec §2.1; ADR-001; ADR-021 D.3, slice WS-A11.1):
 assigned when first observed, the same ever after and across collections and a save and restore
 of the image; a value, having no allocation identity, has none."
 Class {

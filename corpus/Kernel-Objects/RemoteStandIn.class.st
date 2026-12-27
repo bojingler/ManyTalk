@@ -26,7 +26,7 @@ deep copy that meets a stand-in (deepCopyIn:, once its walk is complete: RemoteD
 deeply immutable remote object in and is refused for a mutable one (DeepCopyRefused), since its one
 pass would read each stand-in at its own revision. Every other message — instVarAt:, the slot
 accessors basicAt:, basicAt:put:, basicSize and basicResize: (the remote object's fields, as
-instVarAt:'s), = and copy among them — goes to the stand-in's class as remoteForward: aSelector
+instVarAt:'s) and copy among them — goes to the stand-in's class as remoteForward: aSelector
 arguments: anArray to: aStandIn (RemoteObject class), with no Message and no doesNotUnderstand:; a
 selector a perform: form sends is forwarded so, as itself.
 Inlined control (ifTrue: and its kin with literal blocks) never sends to a home: where it meets a
@@ -40,9 +40,12 @@ Identity is the virtual machine's (the administrator's decision D190): the runti
 one OID and timeline are identical, compared by their bodies (ADR-T01 D.4), and a stand-in is
 identical to nothing else. So a weak structure refuses a stand-in as it refuses a value (ADR-023 A.3):
 the end of one says nothing of the others. A perform: of #== or #~~ reaches the same answer, since my perform:
-forms send the selector again. So it is with identityHash, and with = and ~= where a value stands on
-the other side: false and true, and nothing is sent (§1.7.4). Between a stand-in and an identity
-object = goes to the home, and ~= sends that same = and negates its answer here."
+forms send the selector again. So it is with identityHash, and with = and ~=, which I do not define
+either (§1.12, the administrator's decision of 2026-12-28): where either side is a stand-in, = answers what
+== answers. No = method of a class is activated, the other object's neither, and nothing is sent. The = and
+hash of a remote object's class decide within its home alone, so two objects can be = there while their
+stand-ins are not. A class whose objects are to be compared by content from outside offers a selector of
+its own."
 Class {
 	#name : #RemoteStandIn,
 	#superclass : #RemoteObject,
@@ -63,8 +66,9 @@ RemoteStandIn class >> for: aClass oid: aByteArray timeline: anInteger [
 RemoteStandIn >> hash [
 	"The identity hash, the OID's last four bytes as a big-endian unsigned Integer, modulo 2^30
 	(TESSERA edition 18 R5.4), fixed when the stand-in was made; the resident of the OID's too
-	(ADR-T01 B.4). So two stand-ins of one remote object, which are identical, hash alike.
-	identityHash answers the same: it is the runtime's, for every receiver (§1.7.4)."
+	(ADR-T01 B.4). So two stand-ins of one remote object, which are == and so =, hash alike, whatever
+	hash its class defines (§1.12). identityHash answers the same: it is the runtime's, for every
+	receiver (§1.7.4)."
 	<primitive: #semanticHash>
 	self primitiveFailed
 ]

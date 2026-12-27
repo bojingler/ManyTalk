@@ -615,7 +615,8 @@ issued again) and the JIT's helper alike. The pair decides:
 |---|---|---|
 | a value | any | value equality (`ValueSemantics::semantic_equal`), no lookup |
 | an identity object | a value | false |
-| an identity object | an identity object | the lookup, and the method it finds |
+| an identity object | an identity object, one of the two a stand-in | identity, no lookup (since 2026-12-28; ADR-T01 D.3) |
+| an identity object | any other identity object | the lookup, and the method it finds |
 
 The branch is the header's branch bit, or the tag bits of an immediate; never the ownership tag,
 which read-only identity objects share with completed values. The fast paths of `sendSpecial =` and

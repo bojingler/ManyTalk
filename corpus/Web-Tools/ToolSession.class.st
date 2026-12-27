@@ -2513,7 +2513,7 @@ ToolSession >> selectorNoteOf: aSymbol operation: anOperation [
 			^ '#' , aSymbol asString , ' is an operation of the runtime (§1.7.4): every object understands it, the runtime answers it before any lookup, and no class defines it' ].
 		(Behavior protectedValueSelectors includes: aSymbol) ifTrue: [
 			^ '#' , aSymbol asString , ' is an operation of the runtime for a value (§1.7.4): ' , (aSymbol == #=
-				ifTrue: [ 'these methods run only between two identity objects; with a value on either side the runtime answers = itself' ]
+				ifTrue: [ 'these methods run only between two identity objects; with a value or a stand-in of a remote object on either side the runtime answers = itself' ]
 				ifFalse: [ 'these methods run only for identity objects' ]) ] ].
 	kind = 'special' ifTrue: [
 		^ anOperation == #senders

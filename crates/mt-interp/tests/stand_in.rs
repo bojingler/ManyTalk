@@ -277,7 +277,13 @@ impl Session {
 
     /// Runs `source` in a process of its own and answers its value, pinned.
     fn run(&mut self, source: &str) -> Oop {
+        self.run_on(None, source)
+    }
+
+    /// [`run`](Self::run) with the value at `pinned` as `self`, in a method of its class.
+    fn run_on(&mut self, pinned: Option<usize>, source: &str) -> Oop {
         let nil = self.interp.nil();
+        let receiver = pinned.map_or(nil, |at| self.interp.pinned_roots()[at]);
         let effects = registry()
             .table()
             .into_iter()
@@ -288,15 +294,16 @@ impl Session {
             &mut self.interp,
             &self.values,
             &format!("[ {source} ] value"),
-            nil,
+            receiver,
             None,
             &effects,
             true,
         )
         .unwrap_or_else(|e| panic!("{source}: {e}"));
+        let receiver = pinned.map_or(nil, |at| self.interp.pinned_roots()[at]);
         let process = self
             .interp
-            .spawn(&mut self.heap, nil, method, &[])
+            .spawn(&mut self.heap, receiver, method, &[])
             .expect("spawn");
         let pid = Executor::new(&mut self.interp, &mut self.heap)
             .admit(process)
@@ -408,22 +415,10 @@ fn a_send_to_a_stand_in_hits_the_protocol_or_forwards_in_every_mode() {
             format!("({STAND_IN} perform: #class) name"),
             "#RemoteStandInFixture",
         ),
-        // `=` with a value is the runtime's and sends nothing, on either side (§1.7.4); with an
-        // identity object it goes to the home, and `~=` sends that `=` and negates its answer.
+        // `=` with a value is the runtime's and sends nothing, on either side (§1.7.4).
         (format!("{STAND_IN} = 3"), "false"),
         (format!("3 = {STAND_IN}"), "false"),
         (format!("{STAND_IN} ~= #(3)"), "true"),
-        (format!("({STAND_IN} = IdentityObject new) first"), "#'='"),
-        (
-            format!(
-                "[ {STAND_IN} ~= IdentityObject new ] on: Error do: [ :e | e messageText size > 0 ]"
-            ),
-            "true",
-        ),
-        (
-            format!("({STAND_IN} perform: #= with: {STAND_IN}) first"),
-            "#'='",
-        ),
         (format!("{STAND_IN} hash = {STAND_IN} identityHash"), "true"),
         // Inside a transaction's attempt.
         (
@@ -475,6 +470,120 @@ fn a_send_to_a_stand_in_hits_the_protocol_or_forwards_in_every_mode() {
             );
         } else {
             assert_eq!(attempts, 0);
+        }
+    }
+}
+
+/// §1.12 (ADR-T01 D.3 as amended): where `a` or `b` is a stand-in, `a = b` is `a == b` and `~=` its
+/// negation. The runtime answers them whatever sends them. So a class whose `=` agrees with everything is
+/// not asked, the stand-in's or the other object's, and nothing goes to a home, for which
+/// `RemoteAgreeingFixture` and the unrouted fixture have no route: a forward would signal
+/// `RemoteRouteMissing`.
+#[test]
+fn equality_with_a_stand_in_is_identity_in_every_mode() {
+    let oid = "#[0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15]";
+    let made = |class: &str, timeline: u32| {
+        format!("(RemoteStandIn for: {class} oid: {oid} timeline: {timeline})")
+    };
+    for form in [None, Some(Level0Form::Restricted), Some(Level0Form::Broad)] {
+        let mut s = Session::open(form);
+        let mut check = |source: &str, expected: &str| {
+            assert_eq!(s.eval(source), expected, "{form:?}: {source}");
+        };
+        for class in [
+            "RemoteStandInFixture",
+            "RemoteAgreeingFixture",
+            "RemoteStandInUnroutedFixture",
+        ] {
+            let (one, same, other) = (made(class, 7), made(class, 7), made(class, 8));
+            let resident = format!("{class} basicNew");
+            for (receiver, argument, equal) in [
+                (&*same, true),
+                (&*other, false),
+                (&*resident, false),
+                ("RemoteAgreeingFixture basicNew", false),
+                ("ConformanceWrapper new", false),
+                ("(OrderedCollection with: 3)", false),
+            ]
+            .into_iter()
+            .flat_map(|(other, equal)| [(&*one, other, equal), (other, &*one, equal)])
+            {
+                let pair = format!("| a b | a := {receiver}. b := {argument}. ");
+                for sent in [
+                    "a = b",
+                    "(a ~= b) not",
+                    "a perform: #= with: b",
+                    "a perform: #= withArguments: (Array with: b)",
+                    "(a perform: #~= with: b) not",
+                    "Transaction atomic: [ a = b ]",
+                    "Transaction atomic: [ (a ~= b) not ]",
+                    // Repeated, so that Level 0 considers the loop's sends.
+                    "((1 to: 200) inject: 0 into: [ :sum :i | (a = b) == (a ~= b) not \
+                     ifTrue: [ sum + ((a = b) ifTrue: [ 1 ] ifFalse: [ 0 ]) ] ifFalse: [ -1 ] ]) = 200",
+                ] {
+                    check(&format!("{pair}{sent}"), &equal.to_string());
+                }
+            }
+            check(
+                &format!(
+                    "| a b c | a := {one}. b := {same}. c := {other}. \
+                     [ (a = b) & (a ~= c) & (a = c) not & (a ~= b) not ] future value"
+                ),
+                "true",
+            );
+            // What `Set` and `includes:` ask agrees with the hash.
+            check(
+                &format!("(Set new add: {one}; add: {same}; add: {other}; yourself) size"),
+                "2",
+            );
+            check(
+                &format!("(OrderedCollection with: {one}) includes: {same}"),
+                "true",
+            );
+            // `hash` is `identityHash`, whatever the class's own answers (`RemoteAgreeingFixture`'s 0).
+            for sent in [
+                "s hash",
+                "s perform: #hash",
+                "s perform: #hash withArguments: #()",
+                "Transaction atomic: [ s hash ]",
+                "(1 to: 200) inject: 0 into: [ :hash :i | s hash ]",
+            ] {
+                let source = format!("| s | s := {one}. {{ s identityHash. {sent} }}");
+                check(&source, "#(202182159 202182159)");
+            }
+            // `super =` in a method, and in a class's own `=`: the inherited one, which would answer true, is
+            // not activated.
+            check(
+                &format!(
+                    "| s w t | s := {one}. w := ConformanceTaggedWrapper tag: true answering: true. \
+                     t := ConformanceTargetWrapper on: s. \
+                     {{ (1 to: 200) anySatisfy: [ :i | w superEquals: s ]. t = w. t ~= w. w activations. \
+                     t activations }}"
+                ),
+                "#(false false true 0 0)",
+            );
+            // The other object's `=`, which would answer true, is never activated.
+            check(
+                &format!(
+                    "| w s | w := ConformanceWrapper new. s := {one}. 1 to: 200 do: [ :i | \
+                     (w = s) | (s = w) | (w ~= s) not | (s ~= w) not ifTrue: [ w = w ] ]. w activations"
+                ),
+                "0",
+            );
+        }
+        // Through `super`, in a method that runs with a stand-in as its receiver.
+        for class in ["RemoteStandInFixture", "RemoteAgreeingFixture"] {
+            for (timeline, expected) in [(7, "true"), (8, "false")] {
+                for sent in ["super = other", "(super ~= other) not"] {
+                    s.run(&made(class, 7));
+                    let receiver = s.interp.pinned_roots().len() - 1;
+                    let other = made(class, timeline);
+                    let source = format!("| other | other := {other}. ({sent}) printString");
+                    let answer = s.run_on(Some(receiver), &source);
+                    let answer = String::from_utf8_lossy(s.heap.bytes(answer)).into_owned();
+                    assert_eq!(answer, expected, "{form:?}: {class}, {source}");
+                }
+            }
         }
     }
 }

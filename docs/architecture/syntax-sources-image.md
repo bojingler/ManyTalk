@@ -47,7 +47,8 @@ through `super` and `perform:` too, and no class defines one.
 
 - **Who decides `a = b`.** The branches of the two objects, read from the header's branch bit
   (`Interpreter::equality_send`, `mt_interp::send`). A value receiver: value equality. An identity
-  receiver and a value: false. Two identity objects: the receiver's `=` method, found by an ordinary
+  receiver and a value: false. Two identity objects of which one is a stand-in, which the header's
+  `REMOTE` bit says: identity (§1.12). Any other two: the receiver's `=` method, found by an ordinary
   lookup. `IdentityObject` holds the default, identity.
 - **`a ~= b`** is the negation of that answer. Between two identity objects a native frame below the
   send of `=` negates whatever answers it (`FaultCompletion::Negate`), and signals an `Error` in the

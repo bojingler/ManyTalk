@@ -6,11 +6,11 @@ doesNotUnderstand:. The fixture RemoteStandInFixture answers every forward with 
 record { selector. arguments. standIn }; RemoteStandInUnroutedFixture defines no route. The tests
 check what a stand-in answers itself (class, isKindOf:, respondsTo:, the local printString, oid
 and timeline, the header queries basicIsInRegion and basicIsShared, false wherever it was made),
-what it forwards (an unknown selector with its arguments, instVarAt:, basicAt:, basicSize, =,
+what it forwards (an unknown selector with its arguments, instVarAt:, basicAt:, basicSize,
 also inside Transaction atomic:), what its five perform: forms send again (#== and #~~ answered by
 the runtime, D190; its own protocol; any other selector forwarded as itself; a wrong count refused
-here), its identity by OID and timeline (==, hash, an IdentitySet), also where no home can be reached
-(§1.12, F-34.3-889), its crossing of an actor request, a future and a shared cell, the maker's refusals,
+here), its identity by OID and timeline (==, =, hash, an IdentitySet and a Set), also where no home can be
+reached (§1.12, F-34.3-889), its crossing of an actor request, a future and a shared cell, the maker's refusals,
 that basicNew of a remote class makes an ordinary resident while the two kernel classes are
 abstract, and the copies (ADR-T01 D.11, the decisions T53 to T57; D174 (3) as amended): a stand-in's
 deepCopy, level1Copy and a local deep copy meeting it go to its class's remoteCopyOf:mode:in: in
@@ -128,10 +128,10 @@ RemoteStandInTest >> testPerformSendsTheSelectorAgain [
 ]
 
 { #category : #tests }
-RemoteStandInTest >> testReflectionAndEqualityAreForwarded [
-	"instVarAt: (which never reads the body) and = are no part of the protocol; perform: sends its
+RemoteStandInTest >> testReflectionAndCopyAreForwarded [
+	"instVarAt: (which never reads the body) and copy are no part of the protocol; perform: sends its
 	selector again, which is forwarded as itself."
-	| s performed inspected equal |
+	| s performed inspected |
 	s := self standIn.
 	performed := s perform: #balance: with: 3.
 	self assert: (performed at: 1) equals: #balance:.
@@ -140,9 +140,6 @@ RemoteStandInTest >> testReflectionAndEqualityAreForwarded [
 	inspected := s instVarAt: 1.
 	self assert: (inspected at: 1) equals: #instVarAt:.
 	self assert: ((inspected at: 2) at: 1) equals: 1.
-	equal := s = s.
-	self assert: (equal at: 1) equals: #=.
-	self assert: ((equal at: 2) at: 1) == s.
 	self assert: ((s copy) at: 1) equals: #copy
 ]
 
@@ -167,17 +164,49 @@ RemoteStandInTest >> testTheHeaderQueriesAnswerFromTheStandInsHeader [
 { #category : #tests }
 RemoteStandInTest >> testEqualityWithAValueIsTheRuntimes [
 	"§1.7.4: = with a value on either side is false and ~= true, and nothing goes to the home,
-	whatever form sends them. Between a stand-in and an identity object = goes to the home as any
-	message does, and ~= sends that = and negates its answer, which here is no Boolean."
+	whatever form sends them."
 	| s |
 	s := self standIn.
 	self assert: (s = 3) == false.
 	self assert: (3 = s) == false.
 	self assert: (s ~= 'text') == true.
 	self assert: (#(1 2) ~= s) == true.
-	self assert: (s perform: #= with: #balance) == false.
-	self assert: (s = IdentityObject new) first equals: #=.
-	self should: [ s ~= IdentityObject new ] raise: Error
+	self assert: (s perform: #= with: #balance) == false
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testEqualityWithAStandInIsIdentity [
+	"§1.12: with a stand-in on either side = answers what == answers, and its hash is its identityHash. The =
+	and hash of the class, which agree with everything here, decide within the home alone, and nothing is
+	sent: neither class has a route that would answer. So a Set holds the stand-ins of two objects that are
+	equal at their home."
+	{ RemoteAgreeingFixture. RemoteStandInUnroutedFixture } do: [ :class |
+		| one same another |
+		one := RemoteStandIn for: class oid: self oid timeline: 7.
+		same := RemoteStandIn for: class oid: self oid timeline: 7.
+		another := RemoteStandIn for: class oid: #[15 14 13 12 11 10 9 8 7 6 5 4 3 2 1 0] timeline: 7.
+		self assert: (one = one) == true.
+		self assert: (one = same) == true.
+		self assert: (one ~= same) == false.
+		self assert: (one = another) == false.
+		self assert: (one ~= another) == true.
+		self assert: (one perform: #= with: same) == true.
+		self assert: (one perform: #~= withArguments: { another }) == true.
+		{ class basicNew. IdentityObject new. OrderedCollection new. Object } do: [ :each |
+			self assert: (one = each) == false.
+			self assert: (each = one) == false.
+			self assert: (one ~= each) == true.
+			self assert: (each ~= one) == true ].
+		self assert: one hash equals: 16r0C0D0E0F.
+		self assert: one identityHash equals: 16r0C0D0E0F.
+		self assert: (one perform: #hash) equals: 16r0C0D0E0F.
+		self assert: (one perform: #hash withArguments: #()) equals: 16r0C0D0E0F.
+		self assert: (Transaction atomic: [ { one = same. one = another. one ~= another. one hash = same hash } ]) asArray equals: { true. false. true. true }.
+		self assert: (Set new add: one; add: same; add: another; yourself) size equals: 2.
+		self assert: ((OrderedCollection with: another with: one) includes: same).
+		self assert: (Dictionary new at: one put: 1; at: another put: 2; at: same put: 3; yourself) size equals: 2 ].
+	self assert: RemoteAgreeingFixture basicNew = RemoteAgreeingFixture basicNew description: 'two residents ask their class'.
+	self assert: RemoteAgreeingFixture basicNew hash equals: 0
 ]
 
 { #category : #tests }
@@ -485,8 +514,7 @@ RemoteStandInTest >> testADeepCopyOfASharedGraphAsksTheRouteAfterItsTransaction 
 	reaches its class's route once the walk is complete, outside that transaction, once however
 	often the graph holds it; its copy is put in every place the walk kept it — a slot, a member
 	of an IdentitySet, a Set and a Bag (its count kept), a key and a value of an IdentityDictionary
-	and a Dictionary — and no placeholder is left. The fixture's copies hold the stand-in, which
-	forwards =: an equality collection here holds one of them, and is read without a lookup."
+	and a Dictionary — and no placeholder is left. The fixture's copies hold the stand-in."
 	| standIn other region shared copy record otherRecord identitySet set bag identityDictionary dictionary |
 	standIn := self standIn.
 	other := self otherStandIn.

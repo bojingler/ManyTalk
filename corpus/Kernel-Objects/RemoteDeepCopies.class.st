@@ -13,8 +13,8 @@ So I defer every stand-in the walk meets (defersCopyOf:), and the walk never ask
 - in a slot the stand-in stays as itself during the walk;
 - as a member of a rebuilt Set, IdentitySet, WeakIdentitySet or Bag, and as a key of a rebuilt
   dictionary, a placeholder stands for it (RemoteCopyPlaceholder, one for each stand-in, equal to
-  nothing but itself), so that the rebuild sends the stand-in neither hash nor =, which it would
-  forward to its home;
+  nothing but itself), so that the rebuild does not place an entry by the hash of the stand-in, which
+  its copy does not have;
 - as a value of a rebuilt dictionary it stays as itself.
 A member or a key that is no stand-in may hold one, or hold what holds one, and hash by it: an Array, an
 object of a class with its own =. So I note which copies hold a stand-in, or a copy that does (unfinished),

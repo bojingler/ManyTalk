@@ -72,8 +72,8 @@ RemoteObject class >> remoteCopyOf: aStandIn mode: aSymbol in: copies [
 RemoteObject >> = anObject [
 	"The default equality of two residents: identity, as IdentityObject's (§1.7.4; ADR-T01 B.4). A
 	subclass that overrides me overrides hash too. Sent only with an identity object: = with a value
-	is false, and ~= is the negation of my answer, both the runtime's. A stand-in has no = of its
-	own: it goes to the home."
+	is false, and ~= is the negation of my answer, both the runtime's. I decide within the home alone:
+	= with a stand-in on either side is ==, the runtime's too, and asks no class (§1.12)."
 	<primitive: #semanticEqual>
 	self primitiveFailed
 ]

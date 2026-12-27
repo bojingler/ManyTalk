@@ -73,6 +73,42 @@ IdentityEqualityTest >> testAnIdentityObjectEqualsNoValue [
 ]
 
 { #category : #tests }
+IdentityEqualityTest >> testAnObjectThatAgreesWithEverythingEqualsNoStandIn [
+	"§1.12 (F-34.3-898): with a stand-in on either side = answers what == answers and ~= the negation. The =
+	of the other object's class is not activated, through perform: and super neither, a class's own = that
+	sends super = among them. And nothing is sent: the stand-in's class has no route, so that a message
+	passed on signals RemoteRouteMissing."
+	| standIn a b c |
+	standIn := RemoteStandIn for: RemoteStandInUnroutedFixture oid: #[1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16] timeline: 1.
+	a := ConformanceWrapper new.
+	b := ConformanceTaggedWrapper tag: true answering: true.
+	c := ConformanceTargetWrapper on: standIn.
+	1 to: 200 do: [ :i |
+		self assert: (a = standIn) == false.
+		self assert: (standIn = a) == false.
+		self assert: (a ~= standIn) == true.
+		self assert: (standIn ~= a) == true.
+		self assert: (a perform: #= with: standIn) == false.
+		self assert: (a perform: #~= with: standIn) == true.
+		self assert: (standIn perform: #= withArguments: { a }) == false.
+		self assert: (standIn perform: #~= withArguments: { a }) == true.
+		self assert: (b superEquals: standIn) == false.
+		self assert: (b superDiffers: standIn) == true.
+		self assert: (c = a) == false.
+		self assert: (c ~= a) == true ].
+	self assert: 0 equals: a activations.
+	self assert: 0 equals: b activations.
+	self assert: 0 equals: b ownActivations.
+	self assert: 0 equals: c activations.
+	self assert: a = b.
+	self assert: 1 equals: a activations.
+	c setTarget: b.
+	self assert: c = a.
+	self assert: 1 equals: c activations.
+	self should: [ standIn activations ] raise: RemoteRouteMissing
+]
+
+{ #category : #tests }
 IdentityEqualityTest >> testAnIdentityObjectEqualsNoValueThroughSuperAndReflection [
 	<conforms: 'F-34.3-348'>
 	"A super send of =, whose call site is compiled once for every argument, answers an identity

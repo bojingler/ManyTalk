@@ -664,6 +664,22 @@ TesseraShopFixture >> warn: aText handling: aBoolean [
 	^ [ TesseraFussyWarning signal: aText ] on: Error do: [ :e | e return: #handled ]
 ]
 
+{ #category : #operations }
+TesseraShopFixture >> keepTwoCrates [
+	"Two crates of equal contents, kept in large: { whether they are equal here. the size of a Set of both } (TesseraRequestsTest)."
+	| one another |
+	one := TesseraCrateFixture label: 'left' contents: 'apples'.
+	another := TesseraCrateFixture label: 'right' contents: 'apples'.
+	large := { one. another }.
+	^ { one = another. (Set with: one with: another) size }
+]
+
+{ #category : #operations }
+TesseraShopFixture >> crateAt: anIndex [
+	"One of the crates that keepTwoCrates kept."
+	^ large at: anIndex
+]
+
 { #category : #staging }
 TesseraShopFixture >> publishCrates [
 	"A deeply immutable crate whose contents, a Dictionary, have a key that names a second crate, whose own have a key that names a shelf (TesseraStagingTest)."
