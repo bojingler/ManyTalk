@@ -298,16 +298,10 @@ Each is recorded in the documents for the stream that next works there:
 - **The abort boundary's copy of a payload** (`Encoder::copy_out`, WS-EQ's probes): a shared part is
   copied once for each path to it, so `v -> v` 13 times exceeds `payload_nodes` and the exception
   arrives as `TransactionFailure`; a map from the original to its copy would keep the sharing.
-- **Unions of footprints nested without a bound** (WS-RG; ADR-018's amendment): the walk over a
-  union's parts recurses, so 60 000 `unionOf:` nested in each other, which take minutes to make, end
-  the native stack; 20 000 do not. An explicit stack, as WS-EQ gave the comparison of values.
 - **Two small ones beside WS-RG's repairs**: the boundary engine admits an instance of a protocol
   class before it looks at the tag, so an imitated one crosses and is refused only by the
   primitives; `Warning >> defaultAction` writes on the `Transcript` under the program's selection
   and is refused in a sealed region.
-- **The failure export and a candidate's turn** (WS-RA, not examined): `Encoder::readable` takes
-  `AccessFault::Turn`, a candidate that meets a preceding position's grant, for an unreadable field,
-  without a witness entry; and the export reads an exception's cause that is still lent to a child.
 - **The browser's word of a gap after a class change** (ADR-035's notes of slice WS-MV1): a flush of
   the change notifier between a class sequence's advances of the epoch and its one record reports a
   gap first, and the page's reload takes the place of its own "Defined …". Its compare view may then

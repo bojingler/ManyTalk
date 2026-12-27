@@ -82,6 +82,14 @@ the [roadmap](docs/roadmap.md), the administrator's decisions are in
   equality and hashing are runtime-protected, not application methods.
 - **Transactions with execution-state rollback** and safe failure export across abort
   boundaries.
+- **Errors offer ways to go on.** Code can offer restarts around an error, and whoever handles the
+  error chooses one: within a process, out of a transaction, or between a child process and the one
+  that made it. A supervised child waits at its error for the choice, and an answer plan makes it in
+  advance. Across a boundary the choice travels as data; neither side reaches into the other's
+  execution ([ADR-040](docs/adr/ADR-040-restarts-and-their-transfers.md),
+  [ADR-041](docs/adr/ADR-041-restart-offers.md)).
+- **What is ending, ends.** Once a failure or a cancellation is ending a transaction, a task scope
+  or a process, a `^` in its cleanup code does not undo that.
 - **Immutable by default.** Temporaries are assign-once bindings unless declared `var`,
   class-side state is sealed after its class's initialisation, and every capture or authority plan
   is one explicit value passed with `under:` — what crosses a process boundary, and who may change

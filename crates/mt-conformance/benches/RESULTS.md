@@ -58805,6 +58805,129 @@ rows are reported, no condition of a release.
 | C.1's `Plain` loop, `tx_costs`' verbatim (2560 bytes) | reference | P3 | 1824 3.0/2.5, 1963 **12.0/8.9**×2, 1827 2.6/1.5, 1816 1.7/3.3, 1804 3.2/1.7 | 1870 2.5/1.6, 1935 **16.2/22.1**×2, 1845 1.5/1.5, 1860 1.9/1.7, 1871 1.7/1.8 |
 | C.1's `Plain` loop, `tx_costs`' verbatim (2560 bytes) | reference | P4 | 1818 1.6/3.9, 1825 2.0/3.0, 1836 1.5/1.5, 1800 2.7/2.9, 1809 1.8/1.7 | 1872 3.9/2.0, 1858 1.5/2.0×2, 1871 1.5/1.8, 1876 3.3/2.7, 1856 1.7/1.8 |
 
+## WS-P16: 0.10.0's release commit beside the measured candidate (4f3be5caf against 0c98f9c5e, 2026-12-27)
+
+0.10.0's baseline above was measured on 0c98f9c5e. Eleven repairs followed it (D254) and changed 39
+files under the paths that a measurement depends on, tests among them: what is lent, and what a
+registration of storage reads and copies, the signal that a `pass` concerns, failure descriptions,
+actor specifications, counts of Level 0. The administrator decided against a second full measurement
+(2026-12-27). This is the comparison made in its place: the rows that the repairs can reach by their
+diffs, before (0c98f9c5e) and after (4f3be5caf), as instruction counts and as times, and the three
+checks and C.1's `Plain` loop as a look at the placement of the new binary. It is no baseline and
+replaces no row above.
+
+**The result.** One row is slower at both placements: an exception that 1 000 nested handlers each
+`pass` takes 1.09 and 1.12 times as long as before the repairs, and 1.55 and 1.60 times as long as
+in 0.9.3. The instruction counts say the same (1.18), and by the diff it comes from the search for
+the signal that a `pass` concerns. 100 such handlers cost 1.045 times as much, within the rule. No
+other row that the repairs can reach is beyond 5 % at both placements, and no other one-worker
+program's count moved by 2 %.
+
+The three checks hold on the release commit at both placements: 10.36× and 10.09× (at least 8),
+8.81× and 8.94× (7), 3.76× and 3.67× (2.5). C.1's `Plain` loop is within 1 % of the candidate at
+each size of the environment.
+
+**The builds**, as the baseline's: release builds of `git archive`s, L0 as the release ships, L1
+with `-C metadata=placement-1`; the image of each built by its own binary. The JIT on.
+
+| build | `manytalk`, SHA-256 | bytes | the image, SHA-256 |
+|---|---|---:|---|
+| after, 4f3be5caf, L0 | `8428cae57dabbbed1afce7e7dc5a4ea2b7fd8a981ec307835205fb0f73a7fdf5` | 8 130 064 | `b9b41bb49335f6f8…` |
+| after, 4f3be5caf, L1 | `4b35e0f38dbd550feea254a2322bed1fbff41be7669a546179a966ffdaeeb902` | 8 130 208 | `b9b41bb49335f6f8…` |
+| before, 0c98f9c5e, L0 | `d6d8888e41960f1b40f68909c79c4b975d5d23f1b2cacba5786c9068381109e4` | 8 109 392 | `4f2d3fe1dd2c7048…` |
+| before, 0c98f9c5e, L1 | `418a422d882f74a9701e5718f42e499b75be4f6bdb2daf84772ea42a6a08f56f` | 8 109 488 | `4f2d3fe1dd2c7048…` |
+
+**The hold**: 2026-12-27 13:58 to 14:28, form D55, floor 2.81 %; 9 commands, 3 repeated, 0 kept
+marked. The quiet rule, the lock and the repeat of a marked run are the baseline's.
+
+**The rule, written before the first number**: flagged is a time an iteration above 1.05 times the
+candidate's at both placements, two milliseconds of the smaller reading added to the limit, and a
+check below its number at L0 while the candidate's holds. A flagged row whose count moved by less
+than 1 % is reported as placement or noise. A control that is itself beyond the limit makes its
+group's flags unsafe. 0.9.3 stands beside the group whose counts moved, for the release notes,
+without a flag.
+
+### Instructions, before and after
+
+Untimed: `/usr/bin/time -l`, one worker, `--gc-threads 1`, the JIT on, L0, the smallest of three
+runs, an empty program subtracted. The baseline's own one-worker programs and the benches' programs
+were counted the same way, 223 in all: the median ratio is 1.0001, and 221 lie within 2 % of 1. The
+two outside are the repeated `pass` at 100 and at 1 000 handlers, in the table below too.
+
+| row | instructions an operation: after | before | ratio | ns an operation: after, L0 (L1) | before | after / before | 0.9.3, ns | after / 0.9.3 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| control: the forks of one scope, joined (per fork) | 37 958 | 38 021 | 0.9983 | 1 450 (1 475) | 1 450 (1 475) | 1.000 (1.000) | – | – |
+| the same `under: (BorrowRequest readOnly: …)`, one read-only grant per fork (per fork) | 260 533 | 259 749 | 1.0030 | 11 900 (11 900) | 11 800 (11 700) | 1.008 (1.017) | – | – |
+| a fork with a read-only borrow, joined | 292 341 | 291 649 | 1.0024 | 13 333 (13 500) | 13 417 (13 167) | 0.994 (1.025) | – | – |
+| a read-only borrow's plan alone, `TaskScope plan: … for: #fork` | 187 460 | 187 184 | 1.0015 | 7 650 (7 650) | 7 550 (7 550) | 1.013 (1.013) | – | – |
+| control: `Error signal`, the handler returns | 27 300 | 27 295 | 1.0002 | 966.7 (958.3) | 950.0 (958.3) | 1.018 (1.000) | 866.7 (866.7) | 1.115 (1.106) |
+| `pass` to an outer handler that returns | 44 418 | 44 363 | 1.0012 | 1 575 (1 575) | 1 562 (1 562) | 1.008 (1.008) | 1 525 (1 500) | 1.033 (1.050) |
+| `outer` to a handler that resumes | 59 856 | 59 572 | 1.0048 | 2 200 (2 200) | 2 183 (2 200) | 1.008 (1.000) | 2 117 (2 100) | 1.039 (1.048) |
+| `Warning signal:`, the handler resumes | 33 043 | 32 941 | 1.0031 | 1 175 (1 183) | 1 175 (1 175) | 1.000 (1.007) | 1 150 (1 150) | 1.022 (1.029) |
+| 10 handlers that each `pass` | 236 921 | 235 459 | 1.0062 | 8 143 (8 143) | 8 071 (8 071) | 1.009 (1.009) | 8 357 (8 286) | 0.974 (0.983) |
+| 10 handlers that each send `outer` | 344 528 | 342 671 | 1.0054 | 12 357 (12 357) | 12 286 (12 357) | 1.006 (1.000) | 11 500 (11 500) | 1.075 (1.075) |
+| 100 handlers that each `pass` | 2 704 784 | 2 567 781 | 1.0534 | 92 000 (92 667) | 88 000 (88 667) | 1.045 (1.045) | 86 000 (85 333) | 1.070 (1.086) |
+| 100 handlers that each send `outer` | 4 407 035 | 4 389 700 | 1.0039 | 154 667 (154 000) | 152 000 (152 000) | 1.018 (1.013) | 122 667 (122 667) | 1.261 (1.255) |
+| 1000 handlers that each `pass` | 87 251 093 | 73 716 616 | 1.1836 | 3 183 333 (3 216 667) | 2 916 667 (2 866 667) | **1.091 (1.122)** | 2 050 000 (2 016 667) | 1.553 (1.595) |
+| 1000 handlers that each send `outer` | 171 962 682 | 171 778 847 | 1.0011 | 6 516 667 (6 583 333) | 6 416 667 (6 416 667) | 1.016 (1.026) | 3 183 333 (3 166 667) | 2.047 (2.079) |
+| control: a restart established, not chosen | 14 387 | 14 383 | 1.0003 | 500.0 (500.0) | 503.3 (503.3) | 0.993 (0.993) | – | – |
+| a restart chosen by a handler | 46 724 | 46 654 | 1.0015 | 1 650 (1 662) | 1 638 (1 662) | 1.008 (1.000) | – | – |
+| control: 15 Tasks: `ensure:`, normal end | 252 574 | 252 289 | 1.0011 | 1 045 (1 030) | 1 040 (1 035) | 1.005 (0.995) | – | – |
+| 15 Tasks: `Warning signal:`, the handler resumes | 494 446 | 492 839 | 1.0033 | 2 167 (2 250) | 2 217 (2 250) | 0.977 (1.000) | – | – |
+| 15 Tasks: `e isResumable` alone | 32 257 | 32 077 | 1.0056 | 141.2 (182.5) | 156.2 (171.2) | 0.904 (1.066) | – | – |
+
+Each group's first row is its control. `borrow`: 36 runs, 7 kept marked; `pass`: 54 runs, 8 kept
+marked; `restart`: 36 runs, 10 kept marked; `tasks`: 36 runs, 3 kept marked.
+
+### `sched_costs --runs 5 --only contexts`
+
+| establishment | after, µs: L0 (L1) | before | after / before |
+|---|---:|---:|---:|
+| a future with no capture, `[ 7 ] future` | 1.50 (1.45) | 1.45 (1.45) | 1.034 (1.000) |
+| the primitive alone, `privateSpawnUnder: #() transferTo: nil on: nil controlled: false` (`childCreate`) | 1.40 (1.45) | 1.45 (1.45) | 0.966 (1.000) |
+| an empty plan, `[ 7 ] futureUnder: #()` | 1.60 (1.60) | 1.60 (1.60) | 1.000 (1.000) |
+| 1 snapshot entry, `[ a1 ] futureUnder: #(a1)` | 1.70 (1.80) | 1.75 (1.80) | 0.971 (1.000) |
+| 8 snapshot entries, `[ a1 + … + a8 ] futureUnder: #(a1 … a8)` | 2.40 (2.45) | 2.40 (2.45) | 1.000 (1.000) |
+| 8 captured immutable bindings, `[ x1 + … + x8 ] future` | 2.10 (2.15) | 2.20 (2.15) | 0.955 (1.000) |
+| `asSafeCallable` construction, `[ :x \| x + i ] asSafeCallable` (one captured binding) | 0.60 (0.60) | 0.60 (0.60) | 1.000 (1.000) |
+| a turn's start: `ref send: #yourself` and the actor's turn, pipelined, the last request awaited (per message) | 2.75 (2.85) | 2.80 (2.80) | 0.982 (1.018) |
+| the forks of one scope, `scope fork: [ i ]`, joined (per fork) | 1.90 (1.90) | 1.90 (1.90) | 1.000 (1.000) |
+| the same `under: (BorrowRequest readOnly: …)`, one read-only grant per fork, established and returned (per fork) | 15.70 (15.50) | 15.40 (15.30) | 1.019 (1.013) |
+| `TransferResult build: [ Array with: i ]`: a region, its allocation domain, a unit | 2.65 (2.60) | 2.65 (2.65) | 1.000 (0.981) |
+| the plan alone, no child: `#(a1) asCapturePlan asIndependentPlan` (what `futureUnder: #(a1)` builds) | 7.30 (7.25) | 7.25 (7.25) | 1.007 (1.000) |
+| the plan alone, eight names: `#(a1 … a8) asCapturePlan asIndependentPlan` | 58.85 (59.25) | 58.90 (59.10) | 0.999 (1.003) |
+| a read-only borrow's plan alone, `TaskScope plan: (BorrowRequest readOnly: …) for: #fork` (what `fork:under:` builds) | 8.10 (8.20) | 8.10 (8.20) | 1.000 (1.000) |
+
+### The three checks' programs and the `Plain` loop
+
+The release gate's doits (`manytalk run --workers 15`), the JIT on, cold, medians of 5, speed-up
+over the inline loop, each body sized by its duration. The gate's step 5 reruns the checks of
+`family_costs --only scaling` on the release commit, and it is that rerun which binds.
+
+| check | mode | at least | after: L0 (L1) | before | the operation an iteration, after / before |
+|---|---|---:|---:|---:|---:|
+| G.5's 10 µs bodies outside a transaction | cold | 8× | 10.36× (10.09×) | 9.96× (10.23×) | 0.975 (0.998) |
+| Q.2's 100 µs bodies inside one transaction | cold | 7× | 8.81× (8.94×) | 8.65× (8.84×) | 0.991 (1.000) |
+| G.5's 10 µs bodies inside one transaction | cold | 2.5× | 3.76× (3.67×) | 3.58× (3.91×) | 0.969 (1.063) |
+
+C.1's loop on the reference executor (`tx_costs --runs 5 --only plain`), ms a million iterations, at
+the environment's three sizes:
+
+| `MT_PAD`, bytes | after: L0 (L1) | before | after / before | e4b4bfb's build |
+|---:|---:|---:|---:|---:|
+| 0 | 1 818 (1 824) | 1 827 (1 810) | 0.995 (1.008) | 3438 |
+| 1280 | 1 812 (1 824) | 1 816 (1 811) | 0.998 (1.007) | 3419 |
+| 2560 | 1 816 (1 816) | 1 815 (1 814) | 1.001 (1.001) | 3427 |
+
+### What `tools/baseline_check.py` says
+
+The baseline's section names the commit that it measured, 0c98f9c5e, and the check counts the files
+changed since: "39 file(s) changed since under *.rs, Cargo.*, corpus/ or web/ … re-measure". That is
+right, and this comparison does not change it: it reads a part of the rows and no category whole. So
+the item fails, and it is the only one that does. For 0.10.0 it is the release gate's expected
+failure, in the form of D182 and D207: the gate's own rerun of the three checks on the release
+commit must hold. The next full baseline is measured with a later release.
+
 ## Commands
 
 ```

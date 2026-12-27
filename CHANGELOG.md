@@ -88,7 +88,9 @@ inside one transaction 8.57 times (7), and pieces of 10 µs inside one 3.70 time
   workers, 3 to 11 %.
 
 Faster are a warning that is resumed in many processes at once (a fifth of the time) and the forks of a task scope
-(0.87 times). All readings are in `crates/mt-conformance/benches/RESULTS.md`.
+(0.87 times). All readings are in `crates/mt-conformance/benches/RESULTS.md`. They were taken before the last
+eleven repairs (D254); what these can reach was measured again afterwards, and the three checks with it. One row
+moved: an error that 1,000 nested handlers each `pass` takes a tenth longer than before them.
 
 ### Added
 
@@ -984,7 +986,8 @@ Faster are a warning that is resumed in many processes at once (a fifth of the t
   (§4.13.4; ADR-018's amendment on what a union is made of). An empty range overlaps nothing, so
   `union := FootprintDescriptor unionOf: { union. union }` is allowed over one, and forty of these occupied the
   system for hours. Whatever asks a union something looks at each of its registrations once now. In
-  0.9.3 and before too.
+  0.9.3 and before too. For that a union keeps a list of its registrations, so form one union of many footprints and
+  not a new one with each: ten thousand added one by one take 160 MB more than in 0.9.3, and twice the time.
 - **A registration that is lent in a union of unions is not unregistered** (§4.13.5; ADR-018's amendment on
   what a union is made of). `region control unregister: r` was accepted while a child had borrowed
   `FootprintDescriptor unionOf: { FootprintDescriptor unionOf: { r } }`. The loan went on and nobody else got
@@ -1003,11 +1006,9 @@ Faster are a warning that is resumed in many processes at once (a fifth of the t
   around the expression, `[ a / b ] withRestart: #useValue offering: { #value -> #scalar } do: [ :value | value ]`,
   and choose that. A handler in the process itself resumes them as before. In 0.11 `ZeroDivide` will declare one, and
   a supervised child will wait at a division by zero, where it fails today (D244).
-- **In one rare nesting a handler does not go on after its transaction** (§5.5.5, §18.5). A handler has entered a
-  transaction and signals its own `Notification` again there; the `defaultAction` of that class sends `pass` itself, so
-  the exception leaves the transaction; and nobody further out takes it. The transaction is rolled back, as it should
-  be, but the value of the default action goes to the first signal, and the rest of the handler is left out. Do not send
-  `pass` from a `defaultAction`. In 0.11 `atomic:` will signal a `TransactionFailure` there.
+- **Do not send `pass` from a `defaultAction`** (§5.5.5, §18.5). If a handler has entered a transaction and signals
+  the exception again there, the transaction is rolled back, and then the program goes on at the first signal without
+  the rest of the handler, or gets `CannotReturn`.
 - **Short pieces of work inside one transaction scale less than we want** (D242): the 0.10 series is held to
   2.5 times one worker's speed on 15 workers, as 0.9 was; 5 times stays an open target.
 
@@ -1030,12 +1031,17 @@ In 0.9.3 and before too:
 - **A value under construction that its owner completes while a transaction of another process already holds
   a reference to it** is read as completed there, whatever that transaction read before (§3.4.1, §16.3).
   Pass a value on only when it is complete; one made by its class's constructor always is.
+- **A `Fraction` divided by zero cannot be resumed with a number** (§5.5.5): `[ (1 / 2) / 0 ] on: ZeroDivide do: [ :e |
+  e resume: 5 ]` signals `MessageNotUnderstood` for `reduced`, and `e dividend` answers 1 and not 1/2. Leave the handler
+  with `return:`. Integers and Floats are resumed as they should be.
 - **An object that has been in a subregion cannot be registered in another one**, not even after the first has been
   unregistered (§§4.13.2, 4.13.5): `registerSubregionContaining:` answers `InvalidFootprint`. In 0.9.3 too. Where
   the division stays the same, keep the subregion registered and lend it again. Where a program divides its data
   anew for each phase, register ranges, which can be registered again, or make the objects of each phase afresh. Or
   register each object once as a subregion of its own, and lend a phase the ones it needs with
-  `FootprintDescriptor unionOf:`.
+  `FootprintDescriptor unionOf:`. Only an object that the owner has allocated itself can be in a subregion: for one
+  that a child or a parallel collection has built the answer is `InvalidFootprint` too. Register ranges of it. 0.11
+  lifts both limits.
 - **A future or a task that is created when the memory is used up to the last word can end its creator** (§27.6). If
   there is no room for the process of a child that has already been accepted, the process that creates it with `future`
   or `Task execute:` ends, where it should get `ResourceExhausted` and go on: the program, if that is the main process.
