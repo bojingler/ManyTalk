@@ -4,6 +4,10 @@
 //! accepted with the operation all or none (§4.15.3, §4.21.3), and the lease handles of a
 //! structured child's `ChildAuthority`.
 //!
+//! **The plan is read once** ([`own_plan`]; the amendment to B.3 of 2026-12-27). What a program hands
+//! in may be changed by others while the operation runs. The operation begins by making it the
+//! runtime's own; everything below reads that.
+//!
 //! **Resolution** ([`resolve_requests`], B.3 step 1). The plan's `borrowing` facet goes through
 //! WS-A6's `Interpreter::resolve_borrows` with the operation's assignment (B.7's table), its
 //! `allocating` facet through WS-A8's `Interpreter::resolve_allocation_request` once per child or
@@ -52,8 +56,8 @@
 
 use mt_authority::boundary::CoveredFootprint;
 use mt_authority::{
-    AllocationGrantRequest, AllocationRefusal, AllocationRefusalKind, AuthorityContext, Coverage,
-    GrantRefusal, GrantRequest, Ground, LocalConflict,
+    AccessFault, AllocationGrantRequest, AllocationRefusal, AllocationRefusalKind,
+    AuthorityContext, Coverage, GrantRefusal, GrantRequest, Ground, LocalConflict,
 };
 use mt_core::layout::{
     allocation_lease as al, allocation_request as ar, borrow_lease as bl, borrow_request as br,
@@ -66,7 +70,9 @@ use mt_process::Process;
 use mt_process::family::FrozenView;
 
 use crate::allocation::PlanRefusal;
-use crate::primitives::{BorrowAssignment, BorrowRefusal, PlanVerdict, PrimCall, PrimResult};
+use crate::primitives::{
+    BorrowAssignment, BorrowRefusal, PlanVerdict, PrimCall, PrimResult, fault, read_arguments,
+};
 use crate::runtime::{rt_set_slot, rt_slot, small, symbol_is};
 use crate::{Interpreter, VmError};
 
@@ -187,6 +193,156 @@ pub(crate) fn signal_refusal(
             interp.signal_from_primitive(heap, process, call, category.name(), message)
         }
     }
+}
+
+/// What a place in a plan holds, as far as the runtime reads into it ([`own_plan`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// The plan itself: an Array of names, or a `CapturePlan`.
+    Plan,
+    /// A facet: an Array of borrow or allocation requests.
+    Requests,
+    /// A `BorrowRequest` or an `AllocationRequest`.
+    Request,
+    /// An Array whose elements are taken as they are: names, or the footprints of an `exclusiveEach:`.
+    Elements,
+    /// Anything else. The runtime judges it by its identity or its tag, and only the runtime makes
+    /// what it reads there: a descriptor, a lease handle, an answer plan.
+    Taken,
+}
+
+/// What the slot of an index holds.
+type Holds = fn(usize) -> Part;
+
+impl Part {
+    /// How many slots of `oop`, which is in this place, are read, and what each holds; `None` where
+    /// `oop` is not read into.
+    fn inside(self, interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<(usize, Holds)> {
+        use crate::capture::capture_plan::{ALLOCATING, BORROWING, SNAPSHOTTING, SUPERVISED};
+        let of_class = |k| interp.is_instance_of_well_known(heap, oop, k);
+        if interp.is_array(heap, oop) {
+            let elements: Holds = match self {
+                Part::Plan | Part::Elements => |_| Part::Taken,
+                Part::Requests => |_| Part::Request,
+                Part::Request | Part::Taken => return None,
+            };
+            return Some((interp.logical_len(heap, oop), elements));
+        }
+        let fields: Holds = match self {
+            Part::Plan
+                if oop.is_reference()
+                    && heap.class_index_of(oop).is_some()
+                    && heap.class_index_of(oop) == interp.global_class(heap, "CapturePlan")
+                    && heap.len(oop) > SUPERVISED =>
+            {
+                |i| match i {
+                    SNAPSHOTTING => Part::Elements,
+                    BORROWING | ALLOCATING => Part::Requests,
+                    _ => Part::Taken,
+                }
+            }
+            Part::Request if of_class(w::BORROW_REQUEST) => |i| match i {
+                br::FOOTPRINT => Part::Elements,
+                _ => Part::Taken,
+            },
+            Part::Request if of_class(w::ALLOCATION_REQUEST) => |_| Part::Taken,
+            _ => return None,
+        };
+        Some((heap.len(oop), fields))
+    }
+
+    /// Whether nobody can change what the runtime reads of `oop` in this place: it is a completed value
+    /// or a read-only Array, and so is everything it reads inside.
+    fn is_fixed(self, interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
+        self.inside(interp, heap, oop).is_none_or(|(n, holds)| {
+            heap.tag(oop) == Tag::VALUE
+                && (0..n).all(|i| {
+                    holds(i) == Part::Taken || holds(i).is_fixed(interp, heap, heap.slot(oop, i))
+                })
+        })
+    }
+
+    /// Reads `oop` in this place once, by `process`'s authority, and answers its index in `read`: each
+    /// object after what it holds, with the indices of that where it is to be copied.
+    fn read(
+        self,
+        interp: &Interpreter,
+        heap: &Heap,
+        process: &mut Process,
+        oop: Oop,
+        read: &mut Vec<(Oop, Option<Vec<usize>>)>,
+    ) -> Result<usize, AccessFault> {
+        let holds = match self.inside(interp, heap, oop) {
+            Some((n, holds)) if !self.is_fixed(interp, heap, oop) => {
+                let slots = read_arguments(interp, heap, process, oop, n)?;
+                let slots = slots.into_iter().enumerate();
+                Some(
+                    slots
+                        .map(|(i, slot)| holds(i).read(interp, heap, process, slot, read))
+                        .collect::<Result<Vec<_>, _>>()?,
+                )
+            }
+            _ => None,
+        };
+        read.push((oop, holds));
+        Ok(read.len() - 1)
+    }
+}
+
+/// Makes the plan that argument `plan_arg` of `call` hands in the runtime's own, before anything is
+/// judged of it: every operation that takes a plan begins with this, and whatever reads the argument
+/// afterwards, before the acceptance or long after it, reads what was judged (§4.15.3, §6.8.4).
+///
+/// A plan that nobody can change stays as it is; nothing is allocated for it. Of any other the parts
+/// that can be changed are read once, through the barrier by the caller's authority, down to the Array
+/// of footprints of an `exclusiveEach:`, into read-only copies that take the argument's place: a plan
+/// that was never completed is ordinary storage, whose borrower may write it while the operation runs,
+/// and anyone may write an Array in a shared region. `Err` is the primitive's answer, before any effect:
+/// `AccessSuspended` where a part is lent, `OwnershipError` where it is another process's. What is
+/// no plan or no request is left for the judgement to refuse. A GC point.
+pub(crate) fn own_plan(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    plan_arg: usize,
+) -> Result<(), Result<PrimResult, VmError>> {
+    let plan = call.arg(process, plan_arg);
+    if Part::Plan.is_fixed(interp, heap, plan) {
+        return Ok(());
+    }
+    let mut read = Vec::new();
+    match Part::Plan.read(interp, heap, process, plan, &mut read) {
+        Ok(_) => {}
+        // Its owner has shrunk an Array since it was counted.
+        Err(AccessFault::NoSuchSlot) => return Err(Ok(PrimResult::Fail)),
+        Err(f) => return Err(Ok(fault(interp, heap, process, call, f))),
+    }
+    let mark = interp.scratch.len();
+    interp.scratch.extend(read.iter().map(|&(oop, _)| oop));
+    let copied = (|| -> Result<(), VmError> {
+        for (at, (_, holds)) in read.iter().enumerate() {
+            let Some(holds) = holds else { continue };
+            let of = interp.scratch[mark + at];
+            let class = heap.class_index_of(of).ok_or(VmError::Layout("a class"))?;
+            let tag = interp.runtime_tag(process)?;
+            let request = AllocRequest::pointers(class, holds.len())
+                .with_tag(tag)
+                .for_runtime();
+            let copy = interp.alloc(heap, process, request)?;
+            for (i, &held) in holds.iter().enumerate() {
+                rt_set_slot(heap, copy, i, interp.scratch[mark + held])?;
+            }
+            heap.set_tag(copy, Tag::VALUE);
+            interp.scratch[mark + at] = copy;
+        }
+        Ok(())
+    })();
+    let own = interp.scratch[mark + read.len() - 1];
+    interp.scratch.truncate(mark);
+    copied.map_err(Err)?;
+    process.stack[call.base + plan_arg] = own;
+    Ok(())
 }
 
 /// The slots `wanted` (`capture::capture_plan`) of a plan, each `nil` when absent or when `plan` is no

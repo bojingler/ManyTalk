@@ -4,9 +4,10 @@ lease handles by name, a read-only footprint lent to every invocation of a colle
 the operation holds, the fresh result check of a result Array allocated under a selected lease,
 a sealed destination refused at a collection's acceptance, an operation over empty input judged as
 one over any other (§11.2) — what its plan would cover, where its children would allocate —, a
-shared storage lent sequentially, reductions under their plans, and row 2 of §27.6.10 for a
+shared storage lent sequentially, reductions under their plans, row 2 of §27.6.10 for a
 plan (D.4: a fork or an invocation that cannot start, its plan's leases returned; skipped without
-the cargo feature fault-injection). The conformance rows these shapes serve live in
+the cargo feature fault-injection), and a plan that others may change while its operation runs, which
+reads it once (the amendment to B.3). The conformance rows these shapes serve live in
 Conformance-Borrowing, Conformance-Allocation and Conformance-Structured; the turn's side is
 StructuredTurnTest."
 Class {
@@ -295,4 +296,97 @@ StructuredPlanTest >> testAReductionTakesItsPlan [
 			under: (BorrowRequest sequential: control footprint)).
 	self assert: 1354 equals: (shared at: 1).
 	self assert: before equals: self liveLeases
+]
+
+{ #category : #fixtures }
+StructuredPlanTest class >> planBorrowing: requests [
+	"A plan that is not completed: ordinary storage, which its owner may lend."
+	^ self fill: CapturePlan basicNew borrowing: requests
+]
+
+{ #category : #fixtures }
+StructuredPlanTest class >> fill: aPlan borrowing: requests [
+	^ aPlan
+		setSnapshotting: #() borrowing: requests allocating: #() answering: nil supervised: false key: '' requestKey: nil;
+		yourself
+]
+
+{ #category : #fixtures }
+StructuredPlanTest class >> outcomesOfAPlanLentAt: anIndex [
+	"In a structured child: lend the slot anIndex of a plan to a child of its own, and hand the plan to
+	every operation that takes one. Answers what came of each."
+	| plan lent flag |
+	plan := self planBorrowing: #().
+	lent := (AllocationDomain defaultLease temporarySlotsOf: plan indices: { anIndex }) first.
+	flag := SharedStorage size: 2 initial: 0.
+	^ TaskScope run: [ :scope | | outcomes outcomeOf |
+		scope
+			fork: [
+				flag at: 1 put: 1.
+				[ (flag at: 2) = 0 ] whileTrue: [ Processor yield ] ]
+			under: (BorrowRequest exclusive: lent).
+		[ (flag at: 1) = 0 ] whileTrue: [ Processor yield ].
+		outcomeOf := [ :operation | [ operation value. #accepted ] on: Error do: [ :e | e return: e class name asSymbol ] ].
+		outcomes := {
+			outcomeOf value: [ scope fork: [ 1 ] under: plan ].
+			outcomeOf value: [ scope forkAll: { [ 1 ]. [ 2 ] } under: plan ].
+			outcomeOf value: [ #(1 2) parallelDo: [ :i | i ] under: plan ].
+			outcomeOf value: [ #() parallelDo: [ :i | i ] under: plan ].
+			outcomeOf value: [ #(1 2) parallelReduceFixed: [ :a :b | a + b ] initial: 0 under: plan ].
+			outcomeOf value: [ [ 1 ] futureUnder: plan ].
+			outcomeOf value: [ Task execute: [ 1 ] under: plan ].
+			outcomeOf value: [ [ 1 ] asSafeCallableUnder: plan ] }.
+		flag at: 2 put: 1.
+		scope join.
+		outcomes asReadOnlyCopy ]
+]
+
+{ #category : #tests }
+StructuredPlanTest >> testAPlanWithALentPartIsNotRead [
+	"§4.15.6: whoever has lent a part exclusively may not read it, and neither does the runtime on its
+	behalf. Nothing is accepted. First the names of the plan, then its answers: a façade in the corpus reads
+	the one or the other itself, but never both."
+	#(1 6) do: [ :index | | outcomes |
+		outcomes := TaskScope run: [ :scope | | child |
+			child := scope fork: [ StructuredPlanTest outcomesOfAPlanLentAt: index ].
+			scope join.
+			child value ].
+		self assert: 8 equals: outcomes size.
+		outcomes do: [ :each | self assert: #AccessSuspended equals: each ] ]
+]
+
+{ #category : #tests }
+StructuredPlanTest >> testAnInvocationThatChangesThePlanChangesNothing [
+	"The plan itself is lent to one invocation after the other, and each puts into it what no plan holds. The
+	next one starts under the plan as it was accepted."
+	| region plan log |
+	region := OwnedRegion create.
+	plan := region allocateDuring: [ CapturePlan basicNew ].
+	self class
+		fill: plan
+		borrowing: { BorrowRequest sequential: (region registerSubregionContaining: { plan }) }.
+	log := SharedStorage size: 1 initial: 0.
+	#(1 2 3) parallelDo: [ :i |
+		plan instVarNamed: 'answering' put: 7.
+		plan instVarNamed: 'borrowing' put: 7.
+		log at: 1 put: (log at: 1) * 10 + i ] under: plan.
+	self assert: 123 equals: (log at: 1)
+]
+
+{ #category : #tests }
+StructuredPlanTest >> testAnInvocationThatChangesTheRequestsChangesNothing [
+	"The same with the Array of the requests, which each invocation's ChildAuthority is made from."
+	| region requests footprint seen |
+	region := OwnedRegion create.
+	requests := region allocateDuring: [ Array new: 1 ].
+	footprint := region registerRangeOf: requests from: 1 length: 1.
+	requests at: 1 put: (BorrowRequest sequential: footprint).
+	seen := #(1 2 3)
+		parallelCollect: [ :i :mine |
+			requests at: 1 put: 7.
+			{ mine leases size. mine leases first footprint == footprint } asReadOnlyCopy ]
+		under: (self class planBorrowing: requests).
+	seen do: [ :each |
+		self assert: 1 equals: (each at: 1).
+		self assert: (each at: 2) ]
 ]

@@ -777,6 +777,9 @@ pub fn prim_scope_fork(
             "a fork inside a transaction (§10.6)",
         );
     }
+    if let Err(out) = plans::own_plan(interp, heap, process, call, 1) {
+        return out;
+    }
     // The blocks, rooted in the scratch holder: one, or the Array of forkAll: read through the
     // barrier with the owner's authority.
     let target = call.arg(process, 0);
@@ -2956,6 +2959,9 @@ fn admit_operation(
             global_names::TRANSACTION_EFFECT_ERROR,
             "a parallel collection or reduction inside a transaction (§10.6, §11.9.6)",
         );
+    }
+    if let Err(out) = plans::own_plan(interp, heap, process, call, plan_arg) {
+        return out;
     }
     let block = call.arg(process, 0);
     let operands = if kind.is_reduction() { 2 } else { 1 };

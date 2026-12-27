@@ -590,6 +590,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **A child starts under the plan that was accepted** (§4.15.3, §6.8.4, §4.15.6; ADR-018's amendment to B.3).
+  `fork:under:`, `forkAll:under:` and the parallel operations read their plan again after they had accepted
+  it, and did not ask whether the caller may read it. A plan from its constructors cannot change. But if a
+  program had made one with `CapturePlan basicNew`, and an Array in it lay in a shared region or was lent,
+  another process could change it in between: the child got something that nobody had checked, or the whole
+  program ended with `unexpected object layout`. An operation reads its plan once now, before anything
+  else. While a part of the plan is lent exclusively, the operation signals `AccessSuspended`. The same holds
+  for futures, tasks and safe callables. In 0.9.3 and before too.
 - **A future or a task that cannot start for want of memory fails** (§27.6.7; ADR-011's amendment to C.4).
   Where the memory ran out just after `future` or `Task execute:` had accepted the child, the process that
   created it ended, the main process with the whole program, and the child was never settled: it kept its

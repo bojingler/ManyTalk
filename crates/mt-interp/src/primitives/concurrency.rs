@@ -1113,6 +1113,11 @@ pub fn child_create(
             "independent creation inside a transaction",
         );
     }
+    if let Err(out) = plans::own_plan(interp, heap, process, call, 0) {
+        return out;
+    }
+    // Read afresh: the plan's copy may have been a GC point.
+    let closure = call.receiver(process);
     let (transfer, pool, controlled) = (
         call.arg(process, 1),
         call.arg(process, 2),
