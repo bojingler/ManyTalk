@@ -2172,7 +2172,8 @@ domain only when the domain is a process's or an actor's (nothing else is ever a
 of `Recipient::Owner(invoker.domain())` in `RepeatedSharing` mode — those of `Recipient::Child`
 plus the invoker's own domain. `validate_structured(heap, tables, root, child: Pid, coverage:
 &[CoveredFootprint])` takes the plan's footprints with the target of a range, identity-confirmed
-(B.2), and a read-only flag; the interim ignores them. The five structured handles join the
+(B.2), and a read-only flag; the interim ignores them. (*Since:* it takes the objects and subdivisions that the
+plan lends, `LentStorage`; the amendment on what a large union costs.) The five structured handles join the
 owner-bound classes of `BoundaryKinds`.
 
 **Processes (A.4).** `Cancellation::sticky(word)` shares a scope's word: `accept` records per

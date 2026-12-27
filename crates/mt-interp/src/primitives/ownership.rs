@@ -3741,7 +3741,7 @@ const NOT_THE_MANAGER: &str =
 /// `target` answers a reference to the storage to whoever may have one (`footprint_target`).
 ///
 /// A storage has one such footprint, as a region has, which stands for it however often it is asked for
-/// ([`whole_storage_id`]).
+/// (`whole_storage_id`).
 pub fn shared_storage_footprint(
     interp: &mut Interpreter,
     heap: &mut Heap,
