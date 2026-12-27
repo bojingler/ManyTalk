@@ -1018,6 +1018,19 @@ impl Interpreter {
         self.intern(heap, process, &name).map(Some)
     }
 
+    /// The word by which `name`, which a program gives to choose a restart, is compared with the names of
+    /// those that are established, each an interned Symbol (`Interpreter::establish_restart`): the
+    /// interned Symbol equal to it where the table has one, else `name` itself, which no restart has.
+    /// Allocates nothing.
+    pub(crate) fn name_to_compare(&self, heap: &Heap, name: Oop) -> Oop {
+        if !self.is_instance_of_well_known(heap, name, well_known_classes::SYMBOL)
+            || !heap.is_completed(name)
+        {
+            return name;
+        }
+        find_symbol_bytes(heap, self, heap.bytes(name)).unwrap_or(name)
+    }
+
     /// A completed Symbol spelled `name`, whose hash is `hash`, not interned: outside every
     /// attempt, as [`new_byte_value_for`](Self::new_byte_value_for) allocates it, and completed
     /// with the hash the caller's probe took (ADR-038 A: one hash a new Symbol).

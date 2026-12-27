@@ -13,6 +13,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 - **The tag and the origin of a `TransactionFailure` that leaves a further transaction are the image's own
   Symbols** (§1.1, §19.11.5; ADR-019 L.6), whoever made those of the failure that leaves.
+- **A restart's name, report, declaration and block are checked where the runtime takes them** (§5.5.2,
+  §19.12.2; ADR-040 A). The name is a completed Symbol, the report nil or a completed String, of a subclass too if
+  its bytes are characters, and the declaration is what `withRestart:offering:do:` describes. The runtime decides that by
+  their classes. Anything else is `InvalidArgument`, and the protected block does not run. A name is compared by
+  its characters, wherever the Symbol comes from: by a handler, by an answer plan and by the restart itself.
 
 ## [0.10.0] - 2026-12-27
 

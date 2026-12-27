@@ -74,7 +74,8 @@ signal of the cleanup, is a transfer of that handler and is performed (`Process:
 
 **Handlers, signals and restarts are frames** ([ADR-040](../adr/ADR-040-restarts-and-their-transfers.md)
 A, B). An activation of `on:do:` carries `Marker::Handler`, one that establishes a restart
-(`withRestart:do:`, §5.5) `Marker::Restart`, with the name, the text and the block in its argument
+(`withRestart:do:`, §5.5) `Marker::Restart`, with the name, the text and the block, which the runtime checks as
+it marks the activation (`Interpreter::establish_restart`), in its argument
 slots. The signal of an exception is the frame of its search or of its running handler, or the
 activation that runs its default action (`Marker::DefaultAction`). `pass` pushes such a frame too, which
 says that it is no signal. `Process::signal_of` answers the innermost live one that is, and none where the

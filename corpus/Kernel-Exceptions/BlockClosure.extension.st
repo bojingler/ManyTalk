@@ -123,7 +123,8 @@ BlockClosure >> checkedDeclaration: anObject [
 BlockClosure >> privateWithRestart: aName report: aText offering: aDeclaration do: restartBlock [
 	"My activation is the restart: the runtime finds it by the marker primitive, which never succeeds,
 	and reads the arguments from its slots. aDeclaration is nil or what checkedDeclaration: answered;
-	with nil the restart is local, and only a handler of its own process can choose it."
+	with nil the restart is local, and only a handler of its own process can choose it. The primitive
+	checks all four itself: InvalidArgument for any other, and nothing is established."
 	<primitive: #restartMarker>
 	^ self value
 ]

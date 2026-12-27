@@ -565,7 +565,7 @@ impl Interpreter {
         offered: &Offered,
         row: Oop,
     ) -> Option<usize> {
-        let name = heap.slot(row, answer_plan_row::RESTART);
+        let name = self.name_to_compare(heap, heap.slot(row, answer_plan_row::RESTART));
         let arguments = heap.slot(row, answer_plan_row::ARGUMENTS);
         let arguments: Vec<Oop> = (0..heap.len(arguments))
             .map(|i| heap.slot(arguments, i))

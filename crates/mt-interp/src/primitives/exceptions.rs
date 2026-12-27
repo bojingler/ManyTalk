@@ -338,6 +338,7 @@ pub fn restart_invoke(
         (signal, 1)
     } else {
         let mut named = None;
+        let name = interp.name_to_compare(heap, name);
         for (index, _) in process.restarts_below(signal) {
             if interp.read_temp(heap, process, index, RESTART_NAME)? == name {
                 named = Some(index);

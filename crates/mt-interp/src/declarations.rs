@@ -28,11 +28,12 @@ use std::collections::BTreeSet;
 
 use mt_authority::AccessFault;
 use mt_core::layout::{association_object, well_known_classes};
-use mt_core::{AllocationClass, Branch, FaultOperation, InjectionPoint, Oop, Tag};
+use mt_core::{AllocationClass, Branch, FaultOperation, Format, InjectionPoint, Oop, Tag};
 use mt_heap::Heap;
 use mt_process::Process;
 
 use crate::placeholders::global_names;
+use crate::primitives::objects::descends_from;
 use crate::primitives::read_arguments;
 use crate::runtime::{AllocFault, rt_set_slot};
 use crate::{Interpreter, VmError};
@@ -147,6 +148,23 @@ pub fn is_text(interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
         && (instance(well_known_classes::STRING) || instance(well_known_classes::SYMBOL))
 }
 
+/// Whether `value` may be the report of a restart, immutable text for people (§5.5.2, §19.12.2): a
+/// completed instance of String or of a class below it, Symbol among them. What such a class of an
+/// application completes need not be UTF-8, as a String is (§1.8), so its bytes are looked at: a
+/// description cuts a long report into a String. Asks the object nothing.
+pub(crate) fn is_report(interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
+    is_text(interp, heap, value)
+        || (value.is_reference()
+            && heap.is_completed(value)
+            && heap.format(value) == Format::Bytes
+            && std::str::from_utf8(heap.bytes(value)).is_ok()
+            && interp
+                .well_known_class(well_known_classes::STRING)
+                .and_then(|string| interp.class_object(heap, string).ok())
+                .zip(interp.class_of(heap, value).ok())
+                .is_some_and(|(string, class)| descends_from(interp, heap, class, string)))
+}
+
 /// Whether `value` is a completed ByteArray.
 pub fn is_bytes(interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
     value.is_reference()
@@ -230,6 +248,20 @@ pub fn of_resumption(
         true => Ok(declaration),
         false => Err(VmError::Layout("the kind of a resumption value")),
     }
+}
+
+/// Whether `value` is a declaration of `parameters` parameters as [`declare`] answers it: an array
+/// literal of so many pairs, each a name of its own and a supported kind. Whoever holds a
+/// declaration may read it by its places then.
+pub fn is_checked(interp: &Interpreter, heap: &Heap, value: Oop, parameters: usize) -> bool {
+    let literal = |oop, len| {
+        interp.is_instance_of_well_known(heap, oop, well_known_classes::LITERAL_ARRAY)
+            && heap.is_completed(oop)
+            && heap.len(oop) == len
+    };
+    literal(value, parameters)
+        && (0..parameters).all(|index| literal(heap.slot(value, index), 2))
+        && is_supported(interp, heap, value)
 }
 
 /// Whether the pairs of `declaration`, a completed value, have Symbols of their own as names and

@@ -30,7 +30,7 @@ mod blocks;
 pub mod concurrency;
 mod exceptions;
 mod numbers;
-mod objects;
+pub(crate) mod objects;
 pub(crate) mod ownership;
 mod processes;
 mod speculative;

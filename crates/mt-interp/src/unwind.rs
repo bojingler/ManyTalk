@@ -70,6 +70,8 @@ pub(crate) const RESTART_REPORT: usize = 1;
 pub(crate) const RESTART_DECLARATION: usize = 2;
 /// See [`RESTART_NAME`]: the restart's block.
 pub(crate) const RESTART_BLOCK: usize = 3;
+/// How many arguments that activation has; `Interpreter::establish_restart` checks them.
+pub(crate) const RESTART_ARGUMENTS: usize = 4;
 
 /// The handler that forwards an exception out of a transaction or a layer which it has entered
 /// (§18.5): its `on:do:` frame, below the boundary, and whether it does so with `pass`.

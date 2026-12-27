@@ -41,7 +41,7 @@
 //!   WS-M2 as many as the image's methods ask for (ADR-039 C.2; [`MethodCache`]).
 //! - **Primitive failure falls through** to the method body; a marker primitive
 //!   (`unwindMarker`, `handlerMarker`, `restartMarker`, `planMarker`, `deliveryMarker`) always fails
-//!   and stamps the activation with its marker.
+//!   and stamps the activation with its marker, `restartMarker` once it has checked its arguments.
 //! - **The allocation path follows the selection for the program only** (ADR-018 C.2–C.3;
 //!   [`allocation`]). What the program allocates takes [`Interpreter::alloc_tag`] — under a
 //!   selected allocation lease its fresh storage —, what the runtime creates for the execution
