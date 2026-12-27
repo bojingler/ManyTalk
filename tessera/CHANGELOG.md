@@ -11,6 +11,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### With ManyTalk 0.11's changes to the kernel (after the merge)
+
+- **Images have to be built anew:** the runtime layout is 16. The stand-in is as it was in layout 15, and the bytes of
+  the port's records are the same.
+
 ### With the merge into main (2026-12-27)
 
 - **A default action that leaves its handler is a rejection.** An application's Warning whose default action ends with

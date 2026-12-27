@@ -382,8 +382,8 @@ fn usage_and_unimplemented_commands() {
         );
     }
     // ADR-021 G.2 (slice M7.0): the release version with the image format, bytecode and runtime
-    // layout versions beside it, from `version` and from `--version` alike (runtime layout 15
-    // since slice tessera-hood-standin, ADR-T01 D.1).
+    // layout versions beside it, from `version` and from `--version` alike (ADR-005 says what each
+    // runtime layout brought; 15 the stand-in of ADR-T01 D.1, 16 the ranges of a shared storage).
     let version = manytalk(&["version"]);
     assert!(version.status.success());
     assert_eq!(

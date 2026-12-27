@@ -18,7 +18,7 @@ around an error offers ways to go on, and stricter rules hold for transactions, 
 0.11 (D256).
 - **Platforms and formats:** macOS on Apple Silicon and Windows 11 on x86_64; image format 3, bytecode 2,
   runtime layout 14. An image of an earlier format is refused (D201): rebuild it with `manytalk build`.
-  `main` has image format 4 and runtime layout 15.
+  `main` has image format 4 and runtime layout 16.
 - **The JIT** ([ADR-036](adr/ADR-036-jit.md)): on by default wherever the parallel executor runs
   (`--parallel`, `--workers N`), `--jit off` the opt-out; every command's default executor, the
   reference executor, stays the interpreter. The §34.4 scaling checks bind with the JIT on from

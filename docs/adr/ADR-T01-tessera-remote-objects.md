@@ -7237,10 +7237,14 @@ The review found faults, two of them new with the changed rules, and the repair 
   refusal, returns, so that the blocks end inside the transaction, and signals it then. The same method
   takes every exception and not only an `Error`: one that nobody handles is the application's failure (R5.3),
   and a `Warning` or a `Notification` goes on with its default action's value, a handed on one too. Left to the
-  transaction's boundary, a handed on one discarded the turn, and `atomic:` answered `nil` (Foundation §18.1). The action
-  runs while the signal lasts (Foundation §5.5.5), and what it signals finds the application's handlers first and then a
-  second one around the first (ADR-040's open question 7 decides which handlers a signal in a handler block
-  reaches; `TesseraHomeTest >> testWhatADefaultActionSignalsIsTheTurns` guards it). Other than outside a turn, an exception of a class directly below `Exception` is a failure even if its
+  transaction's boundary, a handed on one discarded the turn, and `atomic:` answered `nil` (Foundation §18.1; since 0.11
+  it signals a `TransactionFailure`, §18.2). The action
+  runs while the signal lasts (Foundation §5.5.5), and what it signals finds the application's handlers first and then
+  the turn's. Since 0.11 a signal in a handler block no longer reaches the handlers between the block and its
+  `on:do:` (ADR-040 C), so the method counts on none of them: the action of a warning that nobody handed on is
+  ManyTalk's to run, at the signal, and what goes wrong in that of one handed on, or in an answer of the turn, is
+  signalled again in the place of the warning or the question (`TesseraTurnSelector`, `resume:with:`;
+  `TesseraHomeTest >> testWhatADefaultActionSignalsIsTheTurns` guards it). Other than outside a turn, an exception of a class directly below `Exception` is a failure even if its
   class has a default action that goes on.
 - **An instruction may be an array literal** (T74): `isInstruction:` did not know the kind 64.
 - **Hashed collections are filled last** (E.5; `TesseraHashedFill`). `applyAll:` makes every object, then fills each, so
