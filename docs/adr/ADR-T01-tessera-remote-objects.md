@@ -749,6 +749,9 @@ D-numbers at the merge):
   unchanged, a remote object counting as an identity object for them. The administrator revised
   the Foundation's §1 so on 2026-11-25, keeping "Ordinary subclass creation and reflective modification must
   preserve this division."; since then code and the Foundation's §1 agree.
+  *Amended 2026-12-28* (the administrator): §1 says it with the OID. Once the home has published the object, its
+  object ID is its OID, two references to it are `==` exactly when the OIDs are the same, and a stand-in is no
+  object of its own. The Foundation cites TESSERA under "Status and purpose".
 - **T11, the write set:** `Transaction class >> writtenObjects` in TM1 (H2).
 - **T12, the float type:** CBOR's binary64 item (E.2).
 - **T18, blocks (2026-11-25):** "Hood item now, in TM1": H10 (F), the block form D.10.

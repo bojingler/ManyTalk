@@ -45,11 +45,13 @@ The Companion is normative. It completes the lifecycle and admission contracts o
 - resource failure during structured admission and execution;
 - preliminary shareability queries, as distinct from synchronized boundary validation.
 
-A reference of the form “Companion §3.2” names a section of the Companion. Every other section reference names a section of this document.
+A reference of the form “Companion §3.2” names a section of the Companion, and one of the form “TESSERA §1.1.1” a section of TESSERA (below). Every other section reference names a section of this document.
 
 Where this document cites the Companion for a rule, the cited section is part of that rule. A rule of this document is unchanged by the Companion unless the Companion amends it explicitly.
 
 The two documents are published and revised together. Neither is complete without the other, and a statement of conformance names the revision of both.
+
+**TESSERA:** The specification of TESSERA, version 1.6, is cited here as TESSERA. It defines persistent objects, their homes, and the requests made to them. In this document it concerns only instances of subclasses of `RemoteObject`. A home in its sense is not the home activation of a non-local return (§5.4).
 
 #### Division of rules
 
@@ -131,7 +133,7 @@ Object
         ...
 ```
 
-`Object` is abstract. Its only direct subclasses are `ValueObject`, `IdentityObject` and `RemoteObject`. Every application-visible object belongs to exactly one of the three. An instance of a subclass of `RemoteObject` has identity, as an identity object has (§1.1, §2), whose object ID is its home's (TESSERA §1.1.1) rather than the image's; outside its home it is represented by a stand-in.
+`Object` is abstract. Its only direct subclasses are `ValueObject`, `IdentityObject` and `RemoteObject`. Every application-visible object belongs to exactly one of the three. An instance of a subclass of `RemoteObject` has identity. Once its home has published it, its object ID is its OID, which is 128 bits wide and comes from a range reserved to its home (TESSERA §1.1.1). §2.1 does not apply to it. Outside its home it is represented by a stand-in, which denotes the object and is no object of its own. Within a timeline, two references to such published objects are therefore `==` exactly when their OIDs are the same, whichever stand-ins they reach, and `identityHash` is the same through each of them.
 
 For the rules of §§1.1 and 1.7.4, an instance of a subclass of `RemoteObject` counts as an identity object, and its class as an identity class.
 
@@ -7910,7 +7912,7 @@ This holds for the initialization of an actor that was created by construction a
 
 **An actor that nothing can reach:** An `Accepting` actor that has no active turn and no accepted entry, and to which no holder holds an actor reference or a control handle, can run no further turn, and nothing can observe or terminate it. An implementation may collect such an actor, alone or together with others that refer to one another (§4.12.4). It need not.
 
-Collection is not termination. It runs no code, settles nothing, and reports nothing.
+> Collection is not termination. It runs no code, settles nothing, and reports nothing.
 
 None of the steps above takes place, because nothing is left for them: no message to reject or to settle, no turn to cancel, and no borrow to return. The actor passes through no further lifecycle state, and nothing remains that could observe one. Its storage is treated as that of a terminated actor is (§15.8).
 
@@ -10030,7 +10032,7 @@ From the beginning of a scope’s exit until the scope is discarded:
 | Has a handler within it invoke a restart beyond the scope’s boundary | The new restart transfer replaces the pending exit (§18.5). The scope is discarded all the same |
 | Completes or forwards an exception whose handler lies beyond the scope’s boundary | The completion, or the crossing of the forwarded exception, replaces the pending exit (§18.5). The scope is discarded all the same (“Handler completion in a cleanup block”, below) |
 
-**Returns:** A non-local return **leaves** a cleanup block of the exit unless its home activation was entered while that cleanup block ran. Such a return is not performed, wherever its home activation lies: inside the scope being discarded, in an enclosing transaction, or outside every transaction. The cleanup block ends as it would at the end of its code, the value is discarded, and the cleanup blocks that remain run once each, as the exit requires. Where a further failure has already left the cleanup block in place of the pending exit, the exit that continues is that failure’s. The validity of the return is not examined, and it signals no `CannotReturn` (§5.4). A return whose home activation was entered while the cleanup block ran is control flow within the cleanup block, and it is performed as usual. A transaction that the cleanup block itself has entered is not abandoned by the transfer. A non-local return that leaves both exits that transaction normally, which commits it, and then ends at the boundary of the cleanup block.
+**Returns:** A non-local return **leaves** a cleanup block of the exit unless its home activation was entered while that cleanup block ran. Such a return is not performed, wherever its home activation lies: inside the scope being discarded, in an enclosing transaction, or outside every transaction. The cleanup block ends as it would at the end of its code, the value is discarded, and the cleanup blocks that remain run once each, as the exit requires. Where a further failure has already left the cleanup block in place of the pending exit, the exit that continues is that failure’s. The validity of the return is not examined, and it signals no `CannotReturn` (§5.4). A return whose home activation was entered while the cleanup block ran is control flow within the cleanup block, and it is performed as usual. A transaction that the cleanup block itself has entered is not abandoned by the exit. A non-local return that leaves both exits that transaction normally, which commits it, and then ends at the boundary of the cleanup block.
 
 **Handlers and restarts of the scope:** The handlers and the restarts that were established in the scope before its exit began end when the exit begins, as they would if the unwinding had already passed them. A cleanup block runs with the handlers and restarts that it establishes itself, and with the restarts beyond the scope’s boundary (§18.5). A signal that a cleanup block raises is therefore offered to no handler of the scope outside that cleanup block, and no restart of the scope outside it is visible to the signal (§5.5.3). A `Warning` or `Notification` that no handler within the cleanup block accepts has its default action at the signal point (§18.1).
 
@@ -11102,7 +11104,7 @@ An exception class selects itself and its subclasses, as a handler for that clas
 
 A class is selected whether or not it has an established schema. An entry records the class, not its name, and carries it as a class reference, which is admissible for repeated sharing (§4.9). A selector that is none of these five kinds is rejected when the plan is constructed.
 
-The application bound is an integer of at least 1 (§1.8.4). Zero, a negative integer, and a number that is not an integer are rejected when the plan is constructed, as an invalid selector is. `2.0` and a fraction with denominator 1 are not integers, although each is `=` to one. An entry that should never apply is left out of the plan. No value of the bound means without limit: an entry applies a finite number of times in each evaluation of the governed block. The rejection signals `InvalidArgument`, and no plan is constructed. An argument that may not cross the boundary signals `BoundaryViolation`.
+The application bound is an integer of at least 1 (§1.8.4). Zero, a negative integer, and a number that is not an integer are rejected when the plan is constructed, as an invalid selector is. The rejection signals `InvalidArgument`, and no plan is constructed. An argument that may not cross the boundary signals `BoundaryViolation`. `2.0` and a fraction with denominator 1 are not integers, although each is `=` to one. An entry that should never apply is left out of the plan. No value of the bound means without limit: an entry applies a finite number of times in each evaluation of the governed block.
 
 Conceptually:
 
@@ -11413,7 +11415,7 @@ Abandonment of a `Pending` endpoint is the one closing that withdraws. It reques
 
 ##### After a decline or abandonment
 
-The signal remains unhandled. Its default action does not run again: in a process body it has run before the offer (§19.12.4), and in a transaction the failure crosses the boundary without it (§18.1). The process unwinds with required cleanup, and the facility establishes its failure outcome with the offer recorded as declined or abandoned (§19.12.11).
+The signal remains unhandled. Its default action does not run again: in a process body it has run before the offer (§19.12.4), and in a transaction the failure crosses the boundary without it (§18.1). The process unwinds with required cleanup, and the facility establishes its failure outcome with the offer recorded as declined or abandoned (§19.12.11). Where the signal was raised in the body of a task scope, the body fails instead (§10.8): the lapsed offer belongs to the failure of the body, and the scope failure is a signal of its own, with its own offer point.
 
 The minimum protocol provides no timed abandonment. A channel whose supervising execution remains live and never reaches a delivery point leaves its offering child waiting.
 
@@ -14927,10 +14929,10 @@ Conformance testing must cover combinations, including:
 - **B** a handler established in a transaction that enters a synchronous `atomicNested:` block and performs `return:` inside it: the child abandoned, and the enclosing transaction continuing and publishing its own writes;
 - **B** actor termination with pending transfers and children holding borrows of actor storage;
 - **F** (live shared lexical bindings) transactional captured cell written by another process between snapshot and abort (§17.2’s no-physical-snapshot rule);
-- **F** (replay) replay divergence handling and cancellation-observation-point fidelity.
-
-Full baseline conformance includes §6.8, §11.9, and the corpus helper of §33.5 (Conformance);
+- **F** (replay) replay divergence handling and cancellation-observation-point fidelity;
 - **B** an allocation whose weak references a collection has cleared being yielded by no later weak-reference read or instance enumeration.
+
+Full baseline conformance includes §6.8, §11.9, and the corpus helper of §33.5 (Conformance).
 
 #### Cancellation, reductions, and task scopes
 
@@ -15488,7 +15490,7 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **B** an unhandled offer condition declining the offer, and the child failing with a lapsed offer recorded as declined;
 - **B** a handler leaving the observation with the offer pending, and the offer being delivered again at the next delivery point;
 - **B** leaving a supervised collection from an offer handler cancelling and settling every invocation before the transfer completes;
-- **B** an offer pending at task-scope body exit being abandoned, and implicit join delivering none;
+- **B** an offer pending at task-scope body exit: after a normal return of the body the offer abandoned and the child failing; after a failure of the body, with the child in an offer wait outside every cleanup block, the offer withdrawn and the child ending as cancelled; and implicit join delivering none;
 - **B** a supervised process whose scope body signals an `Error` that no handler within the body accepts: the offer made before the body fails, a restart inside the body that the supervisor chooses continuing the body, and after a decline the scope failure signaled outside;
 - **B** a task scope whose body signals an `Error` that no handler within it accepts, under a plan with an entry for it: the restart in the body invoked, the body continuing, no child cancelled, and neither the plan of the process nor its supervisor asked; and, with no applicable entry, the outcome that the scope has without a plan;
 - **B** nested task scopes in a process that is governed by a plan as well, with an `Error` in the inner body that no handler within that body accepts, and a restart in the inner body for each of the three plans to choose: the restart of the inner scope’s plan invoked when all three have an applicable entry, that of the outer scope’s plan when the inner one has none, and that of the process’s plan when neither scope’s plan has one, each time with the inner body continuing and no child cancelled; and, for an exception that is not an `Error`, a handler between the two scopes running although the plan of the outer one has an applicable entry;

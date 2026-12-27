@@ -504,6 +504,10 @@ REWORDED = {
     "F-34.3-688": "a cancellation request recorded while a cleanup block of a transaction attempt runs, the attempt "
                   "then being discarded: the request delivered at the first cancellation point that the new attempt "
                   "reaches outside a cleanup block, or before the new attempt begins",
+    "F-34.3-737": "an offer pending at task-scope body exit: after a normal return of the body the offer abandoned "
+                  "and the child failing; after a failure of the body, with the child in an offer wait outside "
+                  "every cleanup block, the offer withdrawn and the child ending as cancelled; and implicit join "
+                  "delivering none",
     "F-34.3-821": "a weak reference that read as cleared before the save reading as cleared in the restoration, and a "
                   "weak reference whose referent a variable still designates yielding it there",
     "X-27.6.10-02": "After child acceptance but before application execution → An individually accepted child records a "

@@ -673,19 +673,26 @@ ConformanceOfferEndingTest >> testAfterTheExitOfAScopesBodyNoOfferIsMade [
 
 { #category : #'tests - closing' }
 ConformanceOfferEndingTest >> testAFailureOfTheBodyWithdrawsTheOffer [
+	<conforms: 'F-34.3-737'>
 	"§19.12.10: 'a failure of the owning scope's body ... cancels a waiting child and withdraws its offer'.
 	The cancellation comes before the closing (ADR-041, question 1), so the scope's failure has its cause
-	and no failure of the child."
-	| log failure |
+	and no failure of the child. The owner gets no offer on its way out."
+	| log children offered failure |
 	log := self newLog.
-	failure := [ TaskScope run: [ :scope |
-			scope forkSupervised: [ ConformanceOfferTest ask: 'asking737' in: log ].
-			ConformanceOfferEndingTest waitForOfferOf: 'asking737'.
-			Error signal: 'the body' ] ]
+	children := OrderedCollection new.
+	offered := OrderedCollection new.
+	failure := [ [ TaskScope run: [ :scope |
+				children add: (scope forkSupervised: [ ConformanceOfferTest ask: 'asking737' in: log ]).
+				ConformanceOfferEndingTest waitForOfferOf: 'asking737'.
+				Error signal: 'the body' ] ]
+			on: RestartOffered
+			do: [ :offer | offered add: offer. offer answer: #skip ] ]
 		on: ScopeFailure
 		do: [ :e | e return: e ].
+	self assert: offered isEmpty.
 	self assert: 'the body' equals: failure cause messageText.
 	self assert: failure failures isEmpty.
+	self assert: children first outcome isCancelled.
 	self assert: #(#asked #unwound) asArray equals: (self entriesOf: log)
 ]
 
