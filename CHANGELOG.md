@@ -77,6 +77,8 @@ them now: rename yours.
   resume: 5 ]` signalled `MessageNotUnderstood: reduced`, in 0.11.0 and before, and `e dividend` was 1. The
   expression answers 5 now, and the dividend is `(1/2)`. The same goes for a division by a `Fraction` that is zero and
   for its `reciprocal`, and `0s2 raisedTo: -1` can be resumed with a value that is no number.
+- **A deadlock report says "waiting on an offer" and "waiting on an access"** (§19.12.8, §4.14.2; ADR-011 A.1). It said
+  "a offer" and "a access", in 0.11.0 and before.
 
 ### Known limits
 

@@ -4674,7 +4674,15 @@ impl Scheduler {
                 Some(WaitReason::LowSpace) => {
                     format!("process {} waiting for low space", pid.0)
                 }
-                Some(other) => format!("process {} waiting on a {}", pid.0, other.kind()),
+                Some(other) => {
+                    let kind = other.kind();
+                    let article = if kind.starts_with(['a', 'e', 'i', 'o', 'u']) {
+                        "an"
+                    } else {
+                        "a"
+                    };
+                    format!("process {} waiting on {article} {kind}", pid.0)
+                }
                 None => format!("process {} parked", pid.0),
             };
             parts.push(part);

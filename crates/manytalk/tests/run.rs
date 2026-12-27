@@ -400,7 +400,7 @@ fn futures_run_under_the_reference_executor_and_deadlocks_are_reported() {
     assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
     assert!(
         stderr(&output).contains(
-            "deadlock: process 1 waiting on a future; process 2 waiting on a offer; \
+            "deadlock: process 1 waiting on a future; process 2 waiting on an offer; \
              process 3 waiting on a future (seed 1)"
         ),
         "{}",
