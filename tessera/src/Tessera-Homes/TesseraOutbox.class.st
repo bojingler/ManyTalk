@@ -7,5 +7,5 @@ Class {
 
 { #category : #effects }
 TesseraOutbox class >> enqueue: anInstruction [
-	^ (TesseraEnqueue instruction: anInstruction) signal ifNil: [ TesseraEncodingError new signal: 'the outbox belongs to a turn: enqueue: outside one' ]
+	^ (TesseraTurn ask: (TesseraEnqueue instruction: anInstruction)) ifNil: [ TesseraEncodingError new signal: 'the outbox belongs to a turn: enqueue: outside one' ]
 ]

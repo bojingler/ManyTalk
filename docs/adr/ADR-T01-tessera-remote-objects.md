@@ -232,7 +232,7 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    a value of kinds nil to 5 or a live reference (R8), a resident named by its own; at most
    `effectsPerRequest`; each gets an effect ID of the home's reservation (`reserveEffectIdsFor:`,
    the home in the upper 64 bits as for OIDs), counted as `nextEffect` in TRN so that none is
-   given out twice. A rejected turn has none. The charge counts them (R5.5's fifth term). On
+   given out twice. (*Amended 2026-12-28:* the instruction is no signal any more; D.9.) A rejected turn has none. The charge counts them (R5.5's fifth term). On
    application the receipt lists `[ordinal, effectId]` and each effect becomes a self-contained
    outbox item, the canonical bytes of its OBX (R8) with the transition `[group, term, index,
    home, revision]` of its entry, `Pending` (§1.5, §6.4.1); the outbox is in the state digest.
@@ -259,7 +259,8 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    version changed is rejected naming it; a store of an equal value is not seen, since it changes
    nothing that is published (G item 10). (*Amended 2026-12-28:* what the commit compares is a copy
    of an Array's elements; until then it held the Array itself, so that no store into a frozen Array,
-   or into a staged object's Array, was ever found.) The turn records its first violation in its
+   or into a staged object's Array, was ever found. The three primitives are no signals any more;
+   D.9.) The turn records its first violation in its
    `TesseraTurn` before it signals `TesseraImmutabilityViolation`, so a handler of the
    application that swallows the signal does not keep the turn from aborting. In TM1 a referent
    or receiver of another home is `Rejected(UndeclaredRead)`, as an undeclared send is; the
@@ -412,7 +413,21 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    `TesseraUndeclaredRead`, which the turn records as REJ reason 9 (a DynamicBinding of the turn
    was weighed: a class defined at run time may hold only shareable data in its class-side
    bindings). From TM5's slice 5b4 the forward signals `TesseraStagedRead`, which the turn
-   answers from what was staged for it, its default action that error (TM5's notes). A response names the class of every live reference of its result and an attempt
+   answers from what was staged for it, its default action that error (TM5's notes). *Amended
+   2026-12-28:* the code of a turn signals nothing to reach its turn. `enqueue:`, §1.1.3's three
+   primitives and a send to another home's object ask it by messages (`TesseraTurn class >> ask:`),
+   through a dynamic binding that holds the home's answer while the application's code runs: a
+   declared one, which a class defined at run time may have too since ADR-002's C.8 (a′). As a signal
+   the question met the nearest handler first. A handler of `Exception` or of `Notification` in the
+   application's code, or a `^` in a cleanup block, took it, and the turn never learned of it: a turn
+   committed after an undeclared read, or without its instruction, or with a graph that it had not
+   frozen, and a query answered so (TESSERA §1.1.2: "no handler in a turn catches the rejection").
+   Now the violation is recorded before its error is signalled, whatever is around it, and a refusal
+   of the turn's own is noted in the same way, so that a query that would enqueue or freeze stops
+   (§1.1.4). The questions reach the turn from inside a `Transaction atomicNested:` too. One gap
+   stays: where an error leaves such a transaction, the violation recorded in it is discarded with
+   its changes, and a handler outside it lets the turn go on. Closing it needs a way to end the whole
+   attempt from inside, by the path of the step limit (ADR-019 B.12). A response names the class of every live reference of its result and an attempt
    that of every stand-in among its arguments (`references`, `{ oid. className }`), since R2's
    live reference carries none; the home trusts a named class only to make a stand-in of another
    home's object, which that home answers by OID. A stand-in held in a field is a stored

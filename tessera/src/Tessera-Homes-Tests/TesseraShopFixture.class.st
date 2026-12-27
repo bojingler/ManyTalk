@@ -664,6 +664,65 @@ TesseraShopFixture >> tell: anInstruction [
 	^ TesseraOutbox enqueue: anInstruction
 ]
 
+{ #category : #handlers }
+TesseraShopFixture >> under: aWay do: aBlock [
+	"aBlock's value, or #caught, inside something of an application's that takes what is signalled there, or leaves with a ^ of its own: aWay is #exception, #notification, #set or #resuming, a handler, or #ensure or #curtailed, a cleanup block; #none for nothing around it."
+	aWay = #exception ifTrue: [ ^ aBlock on: Exception do: [ :e | e return: #caught ] ].
+	aWay = #notification ifTrue: [ ^ aBlock on: Notification do: [ :e | e return: #caught ] ].
+	aWay = #set ifTrue: [ ^ aBlock on: ZeroDivide , Notification , Error do: [ :e | e return: #caught ] ].
+	aWay = #resuming ifTrue: [ ^ aBlock on: Exception do: [ :e | e isResumable ifTrue: [ e resume: #caught ] ifFalse: [ e return: #caught ] ] ].
+	aWay = #ensure ifTrue: [ aBlock ensure: [ ^ #caught ] ].
+	aWay = #curtailed ifTrue: [ ^ aBlock ifCurtailed: [ ^ #caught ] ].
+	^ aBlock value
+]
+
+{ #category : #handlers }
+TesseraShopFixture >> soldOf: aShop under: aWay [
+	"A read of aShop, an object of another home, under aWay (under:do:), which nothing declares."
+	^ self under: aWay do: [ aShop sold ]
+]
+
+{ #category : #handlers }
+TesseraShopFixture >> addSoldOf: aShop under: aWay [
+	"soldOf:under:, and then a change of this home, which a turn that is rejected does not make."
+	| answer |
+	answer := self soldOf: aShop under: aWay.
+	sold := sold + 7.
+	^ answer
+]
+
+{ #category : #handlers }
+TesseraShopFixture >> soldOf: aShop inAChildUnder: aWay [
+	"soldOf:under: in a transaction inside the turn, which goes on once a handler there has taken the error."
+	^ Transaction atomicNested: [ self soldOf: aShop under: aWay ]
+]
+
+{ #category : #handlers }
+TesseraShopFixture >> tellUnder: aWay [
+	"An outbox instruction under aWay; its ordinal."
+	^ self under: aWay do: [ TesseraOutbox enqueue: #told ]
+]
+
+{ #category : #handlers }
+TesseraShopFixture >> freezeUnder: aWay [
+	"§1.1.3's three primitives under aWay: { whether a new item was frozen by publishDeeplyImmutable. whether a copy of another one is frozen. what the flag test of the first answered under aWay }."
+	| item copy |
+	item := TesseraItemFixture label: 'frozen' count: 1.
+	self under: aWay do: [ item publishDeeplyImmutable ].
+	copy := OrderedCollection new.
+	self under: aWay do: [ copy add: (TesseraItemFixture label: 'copied' count: 1) deeplyImmutableCopy ].
+	^ { item isDeeplyImmutable. copy first isDeeplyImmutable. self under: aWay do: [ item isDeeplyImmutable ] }
+]
+
+{ #category : #handlers }
+TesseraShopFixture >> inChild: aSelector with: someArguments leaving: aBoolean [
+	"A send of this object's own in a transaction inside the turn (Transaction atomicNested:), which an error discards where aBoolean is true, a handler here taking the error; answers what the send answered, or #discarded."
+	^ [ Transaction atomicNested: [ | answer |
+		answer := self perform: aSelector withArguments: someArguments.
+		aBoolean ifTrue: [ Error signal: 'discard' ].
+		answer ] ] on: Error do: [ :e | e return: #discarded ]
+]
+
 { #category : #requests }
 TesseraShopFixture >> keepTariffs [
 	"Prices by an Array of a label and a count: keys that are equal by what they hold."

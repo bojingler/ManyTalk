@@ -1228,7 +1228,7 @@ TesseraHomeTest >> testWhatADefaultActionSignalsIsTheTurns [
 
 { #category : #tests }
 TesseraHomeTest >> testWhatTheTurnRefusesIsSignalledWhereItWasAsked [
-	"A handler of the application around its question to the turn is asked before the turn's own: it sees the violation of §1.1.3 — its own refusal, a read of the clock, then ends the attempt, where the violation alone is recorded as a rejection —, and it may take the refusal of an effect in a query."
+	"A handler of the application around its question to the turn is asked before the turn's own: it sees the violation of §1.1.3 — its own refusal, a read of the clock, then ends the attempt, where the violation alone is recorded as a rejection —, and it sees the refusal of an effect in a query, which stops all the same."
 	| refused |
 	self assert: (self submit: #stock:count: with: { 'widget'. 1 } token: 't1') isCommitted.
 	self assert: (self submit: #publishItem: with: { 'widget' } token: 't2') isRejected.
@@ -1236,7 +1236,44 @@ TesseraHomeTest >> testWhatTheTurnRefusesIsSignalledWhereItWasAsked [
 	self assert: refused kind equals: #notAdmitted.
 	self assert: refused text equals: #'LimitExceeded(instructionSet)'.
 	self assert: (self query: #tell: with: { 'few left' }) kind equals: #mutationRequiresRequest.
-	self assert: (self query: #catching:with: with: { #tell:. { 'few left' } }) result equals: #caught
+	self assert: (self query: #catching:with: with: { #tell:. { 'few left' } }) kind equals: #mutationRequiresRequest
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testNoHandlerKeepsAnInstructionOrAFreezingFromTheTurn [
+	"§1.2, §1.1.3; F-34.3-893: enqueue: and the three primitives ask the turn directly and signal nothing, so whatever an application has around them, the instruction is recorded and the graph frozen. A handler of Exception or of Notification took the signal by which they asked before: the turn committed without the instruction, or with the graph mutable, and nobody learned of it."
+	#(#none #exception #notification #set #resuming #ensure #curtailed) doWithIndex: [ :way :i | | told frozen |
+		told := self submit: #tellUnder: with: { way } token: 't' , way.
+		self assert: told isCommitted description: way , ': ' , told printString.
+		self assert: told result = (way = #ensure ifTrue: [ #caught ] ifFalse: [ 1 ]) description: way , ': ' , told result printString.
+		self assert: (self ask: home to: #outboxItems) size = i description: way , ': the instruction is lost'.
+		frozen := self submit: #freezeUnder: with: { way } token: 'f' , way.
+		self assert: frozen isCommitted description: way , ': ' , frozen printString.
+		self assert: (frozen result first: 2) = #(true true) asArray description: way , ': ' , frozen result printString.
+		self assert: frozen result last = (way = #ensure ifTrue: [ #caught ] ifFalse: [ true ]) description: way , ': ' , frozen result printString ]
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAQueryThatTakesItsRefusalStopsAllTheSame [
+	"§1.1.4: a query that attempts to enqueue or to freeze 'stops with MutationRequiresRequest', whatever handler of the application takes the refusal, as one that stores into a published object does."
+	#(#none #exception #set #resuming #ensure #curtailed) do: [ :way |
+		#(#tellUnder: #freezeUnder:) do: [ :selector |
+			self assert: (self query: selector with: { way }) kind = #mutationRequiresRequest description: selector , way ] ].
+	self assert: (self ask: home to: #outboxItems) isEmpty
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testATransactionInsideATurnReachesTheTurn [
+	"Transaction atomicNested: in a turn: what its block enqueues and freezes is the turn's once the block has returned, and is discarded with the block's changes where an error leaves it."
+	| kept discarded |
+	kept := self submit: #inChild:with:leaving: with: { #tellUnder:. { #none }. false } token: 'k'.
+	self assert: kept isCommitted description: kept printString.
+	self assert: kept result equals: 1.
+	self assert: (self submit: #inChild:with:leaving: with: { #freezeUnder:. { #exception }. false } token: 'f') result equals: #(true true true) asArray.
+	discarded := self submit: #inChild:with:leaving: with: { #tellUnder:. { #none }. true } token: 'd'.
+	self assert: discarded isCommitted description: discarded printString.
+	self assert: discarded result equals: #discarded.
+	self assert: (self ask: home to: #outboxItems) size equals: 1
 ]
 
 { #category : #tests }

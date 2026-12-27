@@ -534,16 +534,16 @@ TesseraHome >> operationOf: aBinding block: aBlockOrNil on: aReceiver with: some
 ]
 
 { #category : #immutability }
-TesseraHome >> immutability: aNotification in: aTurn [
+TesseraHome >> immutability: aQuestion in: aTurn [
 	"The answer to one of TESSERA §1.1.3's primitives sent in the turn, its work done with the turn's work bound paused (Transaction uncounted:key: with the turn's workKey; hood item H3, T47) and charged by its row's extra work in edition 18 (R5.4 rows 80–82, R5.5): the objects frozen for publishDeeplyImmutable and for deeplyImmutableCopy (each copy is frozen), whether it then succeeds or fails; none for isDeeplyImmutable. The walk sends the objects it meets nothing a class of the home may define (TesseraObjectCodec walkSelectors), so that no method of the application runs uncounted."
 	| before |
-	aNotification kind == #test ifTrue: [ ^ Transaction uncounted: [ self isDeeplyImmutable: aNotification object in: aTurn ] key: aTurn workKey ].
+	aQuestion kind == #test ifTrue: [ ^ Transaction uncounted: [ self isDeeplyImmutable: aQuestion object in: aTurn ] key: aTurn workKey ].
 	before := aTurn frozenCount.
 	^ [ Transaction
 			uncounted: [
-				aNotification kind == #publish
-					ifTrue: [ self publishDeeplyImmutable: aNotification object in: aTurn ]
-					ifFalse: [ self deeplyImmutableCopyOf: aNotification object in: aTurn ] ]
+				aQuestion kind == #publish
+					ifTrue: [ self publishDeeplyImmutable: aQuestion object in: aTurn ]
+					ifFalse: [ self deeplyImmutableCopyOf: aQuestion object in: aTurn ] ]
 			key: aTurn workKey ]
 		ensure: [ Transaction chargeSteps: aTurn frozenCount - before key: aTurn workKey ]
 ]
@@ -636,13 +636,13 @@ TesseraHome >> violationAtCommit: aTurn changed: someChanged [
 ]
 
 { #category : #evaluating }
-TesseraHome >> answerTo: aNotification in: aTurn [
+TesseraHome >> answerTo: aQuestion in: aTurn [
 	"An outbox instruction is added to the turn and answered its ordinal (TesseraEnqueue), charged its encoded bytes / 64, rounded up (edition 18 R5.4 row 83, R5.5), measured with the turn's work bound paused (chargeOfInstruction:); one of §1.1.3's primitives is answered by immutability:in:, a send to an object of another home by stagedRead:in: (TM5's slice 5b4)."
 	| ordinal |
-	(aNotification isKindOf: TesseraStagedRead) ifTrue: [ ^ self stagedRead: aNotification in: aTurn ].
-	(aNotification isKindOf: TesseraEnqueue) ifFalse: [ ^ self immutability: aNotification in: aTurn ].
-	ordinal := aTurn addInstruction: aNotification instruction.
-	Transaction chargeSteps: (Transaction uncounted: [ self chargeOfInstruction: aNotification instruction ] key: aTurn workKey) key: aTurn workKey.
+	(aQuestion isKindOf: TesseraStagedRead) ifTrue: [ ^ self stagedRead: aQuestion in: aTurn ].
+	(aQuestion isKindOf: TesseraEnqueue) ifFalse: [ ^ self immutability: aQuestion in: aTurn ].
+	ordinal := aTurn addInstruction: aQuestion instruction.
+	Transaction chargeSteps: (Transaction uncounted: [ self chargeOfInstruction: aQuestion instruction ] key: aTurn workKey) key: aTurn workKey.
 	^ ordinal
 ]
 
@@ -654,25 +654,25 @@ TesseraHome >> evaluate: aBlock in: aTurn [
 
 { #category : #evaluating }
 TesseraHome >> evaluate: aBlock answering: aServiceBlock [
-	"The application's code in aBlock run to its end inside the turn's transaction, aServiceBlock answering what it asks of the turn: { #answer. its value } or { #failure. its REJ }.
+	"The application's code in aBlock run to its end inside the turn's transaction, aServiceBlock answering what it asks of the turn (TesseraTurn answering:during:): { #answer. its value } or { #failure. its REJ }.
 	Whatever no handler of the application takes ends here. A refusal (isRefusal:) is noted, the application's blocks end, and only then the refusal is signalled again: an ensure: block of theirs that fails, or that leaves by a ^, no longer takes its place, as it would were the refusal to leave the transaction through them (Foundation §18.4); the attempt ends with it (R5.7). A Warning or a Notification goes on with its default action, which ManyTalk runs where it was signalled; one that a handler has handed on is answered here (TesseraTurnSelector, defaultActionOf:). Any other exception, an Error or not, and one that has left a transaction inside the turn, is the application's failure, whatever default action its class has (R5.3; failureOf:).
-	An exception of the service, or of the default action of a Warning that was handed on, is signalled where the application asked or warned (resume:with:), so that the application's handlers around that place are asked first.
+	An error of the service is signalled where the application asked, so that the application's handlers around that place are asked first. What it stands for is recorded before: a violation in the turn (TesseraTurn violation:), and a refusal here, so that the attempt ends with it even where a handler took it. An exception of the default action of a Warning that was handed on is signalled where the application warned (resume:with:).
 	The handler stands twice, one around the other: what a default action signals, which runs in the inner one, finds the outer one.
 	The outcome is kept in answer and not taken from the handlers' value: a default action that runs in one of them may leave it with a value of its own (return:, retryUsing:). It ends the application's code without a result, which is the application's failure, as a Warning that nobody handed on fails there with CannotReturn."
 	| var refusal var answer service take |
 	refusal := nil.
 	answer := nil.
-	service := [ :n | self resume: n with: [ aServiceBlock value: n ] ].
+	service := [ :question |
+		[ aServiceBlock value: question ] on: TesseraNotAdmitted , TesseraAllocationExhausted do: [ :e |
+			refusal isNil ifTrue: [ refusal := self reasonOfRefusal: e ].
+			e pass ] ].
 	take := [ :e |
-		(TesseraTurnSelector goesOn: e) ifTrue: [
-			self resume: e with: [ [ self defaultActionOf: e ] on: TesseraEnqueue, TesseraImmutability, TesseraStagedRead do: service ] ].
+		(TesseraTurnSelector goesOn: e) ifTrue: [ self resume: e with: [ self defaultActionOf: e ] ].
 		(self isRefusal: e)
 			ifTrue: [ refusal isNil ifTrue: [ refusal := self reasonOfRefusal: e ] ]
 			ifFalse: [ answer := { #failure. self failureOf: e } ].
 		e return: nil ].
-	[ [ [ answer := { #answer. aBlock value } ]
-		on: TesseraEnqueue, TesseraImmutability, TesseraStagedRead
-		do: service ]
+	[ [ answer := { #answer. TesseraTurn answering: service during: aBlock } ]
 		on: TesseraTurnSelector
 		do: take ]
 		on: TesseraTurnSelector
@@ -692,11 +692,9 @@ TesseraHome >> resume: anException with: aBlock [
 
 { #category : #evaluating }
 TesseraHome >> defaultActionOf: anException [
-	"The value of the default action of anException, a Warning or a Notification with which a turn goes on. Another of these that the action signals goes on here, since both of evaluate:answering:'s handlers may be running then; what asks something of the turn is passed on to where that is answered."
+	"The value of the default action of anException, a Warning or a Notification with which a turn goes on. Another of these that the action signals goes on here, since both of evaluate:answering:'s handlers may be running then."
 	^ [ anException defaultAction ] on: Warning, Notification do: [ :e |
-		((TesseraTurnSelector goesOn: e) and: [ ((e isKindOf: TesseraEnqueue) or: [ (e isKindOf: TesseraImmutability) or: [ e isKindOf: TesseraStagedRead ] ]) not ])
-			ifTrue: [ e resume: (self defaultActionOf: e) ]
-			ifFalse: [ e pass ] ]
+		(TesseraTurnSelector goesOn: e) ifTrue: [ e resume: (self defaultActionOf: e) ] ifFalse: [ e pass ] ]
 ]
 
 { #category : #evaluating }
@@ -2298,62 +2296,62 @@ TesseraHome >> stagingDeadline: aPass [
 ]
 
 { #category : #'staged reads' }
-TesseraHome >> stagedRead: aNotification in: aTurn [
+TesseraHome >> stagedRead: aQuestion in: aTurn [
 	"A send inside the turn to an object named by a stand-in or a stored reference (TesseraStagedRead; TESSERA §1.1.4, §1.2 rule 7; TM5's slice 5b4), decided from what was staged for the turn's attempt, what staging found coming before the kind of declaration: an object whose OID a range of this home's applied state holds joins the turn (ownRead:in:) — the home's own state decides it, before anything staged (§1.2 rule 5, 'The decision', L456: 'Where the home's applied state there holds a range that contains the OID, the OID is of the turn's own home and is decided as one, and the staged fact is not used'; holdsRangeOf:; TESSERA v1.6, slice 5m) —; an object for which an observation of publication answered that nothing is published under its OID rejects the turn, whatever the send, a flag test too (unpublishedRead:code:home:position:in:; §1.2 rule 5, 'The decision'; TM5's slice 5e2), and so does one that a lookup at the identity authority found in no reserved range, Rejected(NotYetPublished) naming the OID, this home and the revision of its applied state at the serialization point, as for an object of this home (L456, L2287: below the revision at which the turn is recorded where a tick is appended while it is evaluated; TESSERA v1.6, slice 5m; until then the port named the revision the turn is recorded at); the flag test is answered from what was staged (§1.1.3: true for a staged member or an immutable fact, false for a mutable one), and so is publishDeeplyImmutable (the receiver unchanged, or Rejected(ImmutabilityViolation) for a mutable object, which comes before §1.1.4's table); any other send goes to the turn's copy of a staged member of the declared closure (copyOf:in:); otherwise the turn is rejected, the reason recorded in the turn whether or not the application catches the signal: Rejected(CrossHomeTransaction) for a declared mutable object, Rejected(UndeclaredRead) for a deeply immutable one declared for testing alone and for anything that nothing declared covers. Answers what the notification is resumed with: { #send. receiver }, { #answer. result } or { #unchanged }."
 	| oid answer member fact |
-	oid := aNotification oid.
-	(aNotification timeline isNil or: [ aNotification timeline = configuration timeline ]) ifFalse: [ ^ self undeclaredRead: aNotification in: aTurn ].
-	(self holdsRangeOf: oid) ifTrue: [ ^ self ownRead: aNotification in: aTurn ].
+	oid := aQuestion oid.
+	(aQuestion timeline isNil or: [ aQuestion timeline = configuration timeline ]) ifFalse: [ ^ self undeclaredRead: aQuestion in: aTurn ].
+	(self holdsRangeOf: oid) ifTrue: [ ^ self ownRead: aQuestion in: aTurn ].
 	answer := aTurn staging isNil ifTrue: [ nil ] ifFalse: [ aTurn staging answerOf: oid ].
 	answer ifNotNil: [
-		(answer at: 2) = #noRange ifTrue: [ ^ self unpublishedRead: aNotification code: #unpublished home: configuration home position: revision in: aTurn ].
-		^ self unpublishedRead: aNotification code: (answer at: 2) home: (answer at: 3) position: (answer at: 4) in: aTurn ].
+		(answer at: 2) = #noRange ifTrue: [ ^ self unpublishedRead: aQuestion code: #unpublished home: configuration home position: revision in: aTurn ].
+		^ self unpublishedRead: aQuestion code: (answer at: 2) home: (answer at: 3) position: (answer at: 4) in: aTurn ].
 	member := aTurn staging notNil and: [ aTurn staging hasMember: oid ].
 	fact := aTurn staging isNil ifTrue: [ nil ] ifFalse: [ aTurn staging factOf: oid ].
-	aNotification selector == #isDeeplyImmutable ifTrue: [
-		(member or: [ fact notNil ]) ifFalse: [ ^ self undeclaredRead: aNotification in: aTurn ].
+	aQuestion selector == #isDeeplyImmutable ifTrue: [
+		(member or: [ fact notNil ]) ifFalse: [ ^ self undeclaredRead: aQuestion in: aTurn ].
 		^ { #answer. fact ~= #mutable } ].
-	aNotification selector == #publishDeeplyImmutable ifTrue: [
-		fact = #mutable ifTrue: [ ^ self violate: (self referenceOfRead: aNotification) in: aTurn ].
-		(member or: [ fact notNil ]) ifFalse: [ ^ self undeclaredRead: aNotification in: aTurn ].
+	aQuestion selector == #publishDeeplyImmutable ifTrue: [
+		fact = #mutable ifTrue: [ ^ self violate: (self referenceOfRead: aQuestion) in: aTurn ].
+		(member or: [ fact notNil ]) ifFalse: [ ^ self undeclaredRead: aQuestion in: aTurn ].
 		^ { #unchanged } ].
 	member ifTrue: [ ^ { #send. self copyOf: oid in: aTurn } ].
-	fact = #mutable ifTrue: [ ^ self crossHomeRead: aNotification in: aTurn ].
-	^ self undeclaredRead: aNotification in: aTurn
+	fact = #mutable ifTrue: [ ^ self crossHomeRead: aQuestion in: aTurn ].
+	^ self undeclaredRead: aQuestion in: aTurn
 ]
 
 { #category : #'staged reads' }
-TesseraHome >> ownRead: aNotification in: aTurn [
+TesseraHome >> ownRead: aQuestion in: aTurn [
 	"A send inside the turn to a stand-in or stored reference of an object of this home: its resident receives it (§1.1.4, 'Object in the turn's home'); for one that the table does not hold the home's own state at the serialization point decides (§1.2 rule 5, 'An object of the turn's own home'; TM5's slice 5e2): Rejected(ObjectGone) where the OID is spent (isSpent:), Rejected(NotYetPublished) where it is not, naming this home and its revision (unpublishedRead:code:home:position:in:)."
-	(table objectAt: aNotification oid) ifNotNil: [ :resident | ^ { #send. resident } ].
+	(table objectAt: aQuestion oid) ifNotNil: [ :resident | ^ { #send. resident } ].
 	^ self
-		unpublishedRead: aNotification
-		code: ((self isSpent: (TesseraOids serialOf: aNotification oid)) ifTrue: [ #spent ] ifFalse: [ #unpublished ])
+		unpublishedRead: aQuestion
+		code: ((self isSpent: (TesseraOids serialOf: aQuestion oid)) ifTrue: [ #spent ] ifFalse: [ #unpublished ])
 		home: configuration home
 		position: revision
 		in: aTurn
 ]
 
 { #category : #'staged reads' }
-TesseraHome >> referenceOfRead: aNotification [
+TesseraHome >> referenceOfRead: aQuestion [
 	"The qualified reference of the object a TesseraStagedRead names, a stored reference's in this home's timeline."
-	^ TesseraQualifiedReference timeline: (aNotification timeline ifNil: [ configuration timeline ]) oid: aNotification oid
+	^ TesseraQualifiedReference timeline: (aQuestion timeline ifNil: [ configuration timeline ]) oid: aQuestion oid
 ]
 
 { #category : #'staged reads' }
-TesseraHome >> undeclaredRead: aNotification in: aTurn [
+TesseraHome >> undeclaredRead: aQuestion in: aTurn [
 	"Record Rejected(UndeclaredRead) (R7 reason 9, the object's qualified reference) in the turn, which the commit records even if the application catches the signal (§1.2 rule 7: the turn aborts), and signal it."
 	| reference |
-	reference := self referenceOfRead: aNotification.
+	reference := self referenceOfRead: aQuestion.
 	aTurn violation: (TesseraRecords undeclaredRead: reference).
 	^ (TesseraUndeclaredRead timeline: reference timeline oid: reference oid) signal: 'a send inside a turn to an object of another home that its request did not declare for reading (TESSERA §1.2 rule 7)'
 ]
 
 { #category : #'staged reads' }
-TesseraHome >> crossHomeRead: aNotification in: aTurn [
+TesseraHome >> crossHomeRead: aQuestion in: aTurn [
 	"Record Rejected(CrossHomeTransaction) (R7 reason 3, the object's qualified reference) in the turn, which the commit records even if the application catches the signal (§1.1.4, §1.2 rule 7: a send that reads a declared mutable object of another home aborts the turn), and signal it."
 	| reference |
-	reference := self referenceOfRead: aNotification.
+	reference := self referenceOfRead: aQuestion.
 	aTurn violation: (TesseraRecords crossHomeTransaction: reference).
 	^ (TesseraCrossHomeTransaction timeline: reference timeline oid: reference oid) signal: 'a send inside a turn that reads a mutable object of another home (TESSERA §1.1.4)'
 ]
@@ -2699,10 +2697,10 @@ TesseraHome >> worldObserved: anAnswer token: aToken [
 ]
 
 { #category : #'staged reads' }
-TesseraHome >> unpublishedRead: aNotification code: aCode home: aHome position: aRevision in: aTurn [
+TesseraHome >> unpublishedRead: aQuestion code: aCode home: aHome position: aRevision in: aTurn [
 	"Record the decision for a send to, or a test of, an object under whose OID nothing is published in the turn's timeline (§1.2 rule 5, 'The decision'; §1.1.3; TM5's slice 5e2) in the turn, which the commit records even if the application catches the signal, and signal it: Rejected(ObjectGone) where aCode is #spent, Rejected(NotYetPublished) otherwise (R7 reasons 11 and 10), naming the object, aHome and aRevision, the position of the read. No turn is answered false for a flag test of such an object (§7.2 L2239)."
 	| reference |
-	reference := self referenceOfRead: aNotification.
+	reference := self referenceOfRead: aQuestion.
 	aTurn violation: (aCode = #spent
 		ifTrue: [ TesseraRecords objectGone: reference home: aHome position: aRevision ]
 		ifFalse: [ TesseraRecords notYetPublished: reference home: aHome position: aRevision ]).
@@ -3142,12 +3140,12 @@ TesseraHome >> checkNoMutationIn: aTurn [
 ]
 
 { #category : #evaluating }
-TesseraHome >> queryAnswerTo: aNotification in: aTurn [
+TesseraHome >> queryAnswerTo: aQuestion in: aTurn [
 	"In a strict query (R5.6; §1.1.3, 'Context'): a send to an object of another home, or to one named by a reference, is decided from what was staged for the query's attempt (stagedRead:in:; §2.3, 'Queries that read across homes'; TM5's slice 5h1) — except a publishing primitive, since a query never publishes —; the flag test is answered, a staged copy's too; an outbox instruction or a publishing primitive is MutationRequiresRequest."
-	(aNotification isKindOf: TesseraStagedRead) ifTrue: [
-		aNotification selector == #publishDeeplyImmutable ifTrue: [ ^ TesseraNotAdmitted new signal: 'MutationRequiresRequest' ].
-		^ self stagedRead: aNotification in: aTurn ].
-	((aNotification isKindOf: TesseraImmutability) and: [ aNotification kind == #test ]) ifTrue: [ ^ self isDeeplyImmutable: aNotification object in: aTurn ].
+	(aQuestion isKindOf: TesseraStagedRead) ifTrue: [
+		aQuestion selector == #publishDeeplyImmutable ifTrue: [ ^ TesseraNotAdmitted new signal: 'MutationRequiresRequest' ].
+		^ self stagedRead: aQuestion in: aTurn ].
+	((aQuestion isKindOf: TesseraImmutability) and: [ aQuestion kind == #test ]) ifTrue: [ ^ self isDeeplyImmutable: aQuestion object in: aTurn ].
 	^ TesseraNotAdmitted new signal: 'MutationRequiresRequest'
 ]
 

@@ -2,6 +2,7 @@
 Class {
 	#name : #TesseraTurn,
 	#superclass : #IdentityObject,
+	#classVars : [ 'dynamic Current := nil' ],
 	#instVars : [ 'instructions', 'frozen', 'snapshots', 'violation', 'workKey', 'staging', 'copies', 'foreign', 'originals', 'reads', 'tested' ],
 	#category : 'Tessera-Homes'
 }
@@ -9,6 +10,20 @@ Class {
 { #category : #'instance creation' }
 TesseraTurn class >> new [
 	^ self basicNew setUp
+]
+
+{ #category : #asking }
+TesseraTurn class >> answering: aServiceBlock during: aBlock [
+	"aBlock's value, the application's code of one evaluation; what it asks of its turn meanwhile (ask:) aServiceBlock answers. The way to the turn is a dynamic binding, bound in the evaluation's process while aBlock runs."
+	^ Current value: aServiceBlock during: aBlock
+]
+
+{ #category : #asking }
+TesseraTurn class >> ask: aQuestion [
+	"What the turn whose code runs answers aQuestion — a TesseraStagedRead, a TesseraEnqueue or a TesseraImmutability —, or what aQuestion answers where no turn runs (outsideTurn). The turn is asked by messages, and nothing is signalled, so that no handler of the application's code and no cleanup block of it comes between: the turn has recorded a rejection before that code can react to its error (TESSERA §1.1.2, 'no handler in a turn catches the rejection'; §1.1.4)."
+	^ Current
+		ifNil: [ aQuestion outsideTurn ]
+		ifNotNil: [ :service | service value: aQuestion ]
 ]
 
 { #category : #instructions }

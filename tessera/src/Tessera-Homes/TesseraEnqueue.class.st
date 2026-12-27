@@ -1,7 +1,7 @@
-"I carry one outbox instruction from the application's code to the turn that runs it (TESSERA §1.2, §6.4.1): TesseraOutbox enqueue: signals me, and the home's evaluation, which handles me around the operation inside its transaction, collects the instruction and resumes me with its ordinal. A notification is dynamically scoped, so I need no class-side state: outside a turn nobody handles me and enqueue: refuses. An evaluation that is rolled back takes its instructions with it."
+"I carry one outbox instruction from the application's code to the turn that runs it (TESSERA §1.2, §6.4.1): TesseraOutbox enqueue: asks the turn with me (TesseraTurn ask:), and the home, which answers its evaluation's questions inside its transaction, collects the instruction and answers its ordinal. Outside a turn enqueue: refuses. An evaluation that is rolled back takes its instructions with it."
 Class {
 	#name : #TesseraEnqueue,
-	#superclass : #Notification,
+	#superclass : #IdentityObject,
 	#instVars : [ 'instruction' ],
 	#category : 'Tessera-Homes'
 }
@@ -19,4 +19,10 @@ TesseraEnqueue >> instruction [
 { #category : #initialization }
 TesseraEnqueue >> setInstruction: anInstruction [
 	instruction := anInstruction
+]
+
+{ #category : #asking }
+TesseraEnqueue >> outsideTurn [
+	"No turn runs here."
+	^ nil
 ]

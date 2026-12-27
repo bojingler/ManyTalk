@@ -44,6 +44,13 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   was in the image; two systems started from it both went on with it and gave out the same OIDs and the same sessions.
   `manytalk build` ends with an error now that names the actor: a home, its log, the identity authority or a simulated
   group. A home is opened by the program that a system runs ([docs/deploying.md](docs/deploying.md)).
+- **No handler comes between the code of a turn and its turn.** `Tessera outbox enqueue:`, the three primitives of
+  §1.1.3 and a message to another home's object reached the turn by a signal, and the nearest handler took it. Inside
+  `[ … ] on: Exception do: [ … ]` an undeclared read was committed with the handler's value, an instruction was lost and
+  a graph stayed mutable, and nobody learned of it; a query answered in the same way. They ask the turn directly now. A
+  rejection is recorded before any code of the application can react, whatever handler or cleanup block is around it, and
+  a query that takes the refusal of `enqueue:` stops with `MutationRequiresRequest` all the same. They work inside
+  `Transaction atomicNested:` too, with one limit left ([docs/guide.md](docs/guide.md)).
 
 ### With the merge into main (2026-12-27)
 

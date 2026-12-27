@@ -35,7 +35,7 @@ TesseraCopier class >> stagedCopyOf: aStandIn in: someCopies [
 	"Inside a transaction. In a TESSERA turn: the deep copy of what the turn answers for aStandIn's object (TesseraCopyRead, handled as a TesseraStagedRead), a staged copy of a declared deeply immutable object; the turn rejects any other as it rejects a send to it. In any other transaction, an application's around a deep copy, the object's home cannot be asked: #insideTransaction, permanent."
 	| reference outcome received |
 	reference := TesseraQualifiedReference timeline: aStandIn timeline oid: aStandIn oid.
-	outcome := (TesseraCopyRead timeline: aStandIn timeline oid: aStandIn oid selector: #yourself) signal.
+	outcome := TesseraTurn ask: (TesseraCopyRead timeline: aStandIn timeline oid: aStandIn oid selector: #yourself).
 	outcome first = #outsideTurn ifTrue: [
 		^ DeepCopyRefused
 			signalReason: #insideTransaction

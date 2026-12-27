@@ -276,11 +276,10 @@ does not hold the project (T82).
 
 Left by the review of ManyTalk 0.10.0's new features (2026-12-26; ADR-T01's last notes):
 
-- **TESSERA's messages inside `Transaction atomicNested:`.** `enqueue:`, §1.1.3's three primitives and a read of
-  another home's object are signals that the home's handler answers, and a nested transaction lies between.
-  A restart that the home establishes around the turn, and that the messages ask for, reaches past it, and
-  past a handler of the application that takes a refusal (R5.6, R5.7). [guide.md](docs/guide.md) names the
-  limit until then.
+- **A rejection inside `Transaction atomicNested:`.** The turn records a violation among its own changes, so an error
+  that leaves the nested transaction discards the record with them, and a handler outside lets the turn go on. A turn
+  ends at once when the home can end the whole attempt from inside, with the rejection as its value, by the path of the
+  step limit (ADR-019 B.12): a small item under the hood. [guide.md](docs/guide.md) names the limit until then.
 - **A restart `#sendAgain`** where a request got no answer: a handler anywhere above sends the same request again
   under its key, which it never sees and cannot change by mistake.
 - **A key that has no place, refused by the home that runs the turn.** Every replica counts what the hashes of an

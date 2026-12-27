@@ -279,6 +279,19 @@ TesseraRequestsTest >> testACapturedStandInOfAnotherHomeIsAnUndeclaredRead [
 	self assert: reason = 9 description: 'Rejected(UndeclaredRead), R7 reason 9'
 ]
 
+{ #category : #tests }
+TesseraRequestsTest >> testNoHandlerKeepsAnUndeclaredReadFromTheTurn [
+	"§1.1.4, §1.2 rule 7, §1.1.2 ('no handler in a turn catches the rejection'); F-34.3-893: a send to an object of another home that the request did not declare is recorded Rejected(UndeclaredRead) before any code of the application can react, and changes nothing, whatever the application has around it; a query fails with that reason. A handler of Exception or of Notification took the signal by which the send asked the turn before, and the turn committed with the handler's value."
+	| other undeclared |
+	other := self openShop.
+	undeclared := { 9. self referenceOf: other }.
+	#(#none #exception #notification #set #resuming #ensure #curtailed) do: [ :way |
+		self assert: (self rejectionOf: [ self on: root request: 'r' , way send: #addSoldOf:under: with: { other. way } ]) = undeclared description: 'a turn, ' , way.
+		self assert: (self rejectionOf: [ root soldOf: other under: way ]) = undeclared description: 'a query, ' , way ].
+	self assert: (self rejectionOf: [ self on: root request: 'child' send: #soldOf:inAChildUnder: with: { other. #exception } ]) = undeclared description: 'in a transaction inside the turn'.
+	self assert: root sold equals: 0
+]
+
 { #category : #running }
 TesseraRequestsTest >> tearDown [
 	"Drop the routes of this test's timeline, so that its homes' actors can be reclaimed."
