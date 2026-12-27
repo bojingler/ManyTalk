@@ -586,6 +586,8 @@ TesseraKeyRotationTest >> testTheAuthorityRotatesItsOwnKey [
 	self assert: kept value = earlier.
 	self order: 'authority'.
 	authority turn.
+	"Asked at once: the loop takes a turn of its own each second."
+	self assert: authority keyWords notNil.
 	self assert: self rotations equals: 1.
 	self deny: authority credential publicKey = before publicKey.
 	self assert: authority keyName equals: 'authority.2'.
@@ -602,7 +604,6 @@ TesseraKeyRotationTest >> testTheAuthorityRotatesItsOwnKey [
 		self should: [ (TesseraStatement fromSigned: each) verifiedWith: self suite signer: before floor: authority issuer floor roleKind: 2 ] raise: TesseraTrustRefused ].
 	kept value do: [ :each |
 		(TesseraStatement fromSigned: each) verifiedWith: self suite signer: authority credential floor: authority issuer floor roleKind: 2 ].
-	self assert: authority keyWords notNil.
 	authority turn; turn.
 	self assert: authority keyWords isNil.
 	self assert: self rotations equals: 1
