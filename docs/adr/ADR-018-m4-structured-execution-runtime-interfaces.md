@@ -5483,9 +5483,8 @@ nobody lost any; the foreign owner went on reading, writing, lending and registe
    (`InvalidFootprint`). A part's record is older than the union's, so the walk ends.
 3. **Nesting has no bound when a union is formed**, since a program that collects footprints one by one,
    `unionOf: { union. next }`, nests one with each. `leaves` and `AuthorityTables::footprint_is_valid`
-   recursed, one stack frame for each level; they keep a list now. Lending goes eight deep, as it
-   did (`descriptor_coverage`), and the walks that only a lent union meets (`footprint_holds`,
-   `empty_registrations`) no deeper.
+   recursed, one stack frame for each level. `leaves` keeps a list now, and the tables ask what the
+   union is made of (the amendment on this below). Lending goes eight deep, as it did (`collect_coverage`).
 4. **`unionOf:` reads its Array once**, as the registrations do (the amendment before this one), and
    `BorrowRequest exclusiveEach:` keeps a copy of its sequence, of which `footprint` answers a copy, since
    `fill_child_authority` reads it when a child begins, long after the plan was judged.
@@ -5501,3 +5500,38 @@ testWhatADescriptorIsMadeOfDoesNotChange` and `testAUnionIsWhatItsRecordSays`;
 `ConformanceDisjointPlanTest >> testAPlanKeepsTheFootprintsItWasMadeWith`; `argument_arrays.rs`'s
 `a_union_is_formed_of_the_footprints_that_were_checked`. What stays as it was is in
 `testFootprintsCollectedOneByOneFormAUnion` and `testABorrowerAsksItsFootprintForItsPartsAlone`.
+
+## Amendment (B.3, G.3: what a union is made of, 2026-12-27)
+
+The parts of a union may not overlap, and an empty registration overlaps nothing, itself included (§4.13.4).
+So a union may name an empty range twice, a further union that one twice, and so on. Every walk went from
+part to part and came to each once for every path to it: the validity, the disjointness that `unionOf:`
+checks, the coverage of a loan, the empty registrations that a plan names, and what the boundary engine asks.
+Each level doubles that. Forty lines of a program were enough to occupy the runtime for hours, under the
+lock of the tables, and nine levels with a wide Array for a loan. And the walk for the
+validity kept a list since the amendment on the parts of a descriptor, though the acceptance of a loan
+asks it (`install_grants`), which allocates nothing after the reservation (B.3 step 4, §27.6).
+
+**The record keeps what a union is made of** (`FootprintRecord::registrations`): the ranges, subregions and
+storages it comes to through its parts, each once, in the order of their ids. `add_footprint` puts it together
+from its parts' lists, when a union is formed, where allocating is allowed. The tables' questions go through
+`AuthorityTables::registrations` and have neither a recursion nor a list of their own:
+`footprint_is_valid`, `empty_registrations` and `footprint_holds`. `parts` stays, for
+`union_parts` pairs its ids with the descriptor's Array. The two walks over the descriptors, `leaves` and
+`collect_coverage`, need the objects; they pass over a footprint they have seen. Nothing is lost by it: what
+is not empty can be named only once in a union, or it would overlap itself. A loan's coverage is one list
+of these now, where it repeated the unions' nesting.
+
+A registration keeps its id for good, and once it has ended the id answers invalid (G.3), so the list never
+has to change. No image has records of footprints (ADR-017 H), so none has these lists.
+
+> **Known cost.** A union's list is as long as the registrations it is made of, and it stays as long as the
+> records of its region: for an owned region until its owner has ended, and for a shared region, which never
+> retires, until the program ends. A program that collects n footprints one by one keeps n unions and about
+> n²/2 ids of four bytes in all: 2 MB for a thousand, 200 MB for ten thousand. One union of all of them costs
+> n. It took n² steps before as well.
+
+**Tests:** `mt-authority`'s `a_union_asks_each_registration_once_however_often_it_is_named` and
+`a_loan_of_unions_within_unions_is_accepted_without_an_allocation` (a debug build); `executor.rs`'s
+`a_loan_covers_what_a_union_names_again_once`; `ConformanceOwnershipTest >>
+testAnEmptyFootprintIsNamedInAUnionAgainAndAgain`, with forty levels. The first and the third count.

@@ -980,6 +980,11 @@ Faster are a warning that is resumed in many processes at once (a fifth of the t
   the same way. The specification is read once now, and while one of its fields is lent exclusively,
   `spawn:with:` signals `AccessSuspended`: create the actor before you lend the field, or after the join. In
   0.9.3 and before too.
+- **A union that names an empty footprint again and again costs no more than one that names it once**
+  (§4.13.4; ADR-018's amendment on what a union is made of). An empty range overlaps nothing, so
+  `union := FootprintDescriptor unionOf: { union. union }` is allowed over one, and forty of these occupied the
+  system for hours. Whatever asks a union something looks at each of its registrations once now. In
+  0.9.3 and before too.
 
 ### Known limits
 
