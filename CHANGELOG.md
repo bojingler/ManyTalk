@@ -642,6 +642,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **The control of a region forgets the registrations that have ended** (§4.13.1, §4.13.5; ADR-018's amendment
+  on the members of an ended registration). It kept the descriptor of each until the region's end, so a
+  program that registers and unregisters in many phases became slower with every one: a collection and
+  `registeredFootprints` went through them all. Now it keeps about as many as are registered at once. A
+  shared storage's control did that already. `registeredFootprints` answers what it did. In 0.10.0 and before
+  too.
 - **A registration that is lent in a union of unions is not unregistered** (§4.13.5; ADR-018's amendment on
   what a descriptor holds). `region control unregister: r` was accepted while a child had borrowed
   `FootprintDescriptor unionOf: { FootprintDescriptor unionOf: { r } }`. The loan went on and nobody else got

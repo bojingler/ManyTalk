@@ -5636,7 +5636,8 @@ whole storage still answers its read-only reference.
 
 **The control's list** is a region's (slots 2 and 3), so both share the code that reads it. It begins
 with the first registration. When it is full, the ranges that were unregistered are left out of the new
-one, so a storage whose ranges come and go does not grow.
+one, so a storage whose ranges come and go does not grow. (A region's does the same since the amendment on
+the members of an ended registration.)
 
 **In an image** no registration lives on (ADR-017 H). The session marks carry the number of footprints
 issued, and the restore issues none below it. They are saved by a session that had an actor or had
@@ -5883,12 +5884,21 @@ the root alone, and no operation names another parent. The tables take one, and 
 inner subregion stays registered when the outer one ends, and its members belong to the region once it has
 ended as well.
 
-> **Known cost.** An ended subregion's subdivision and its tag stay until the region ends, since objects may
-> carry the tag. A program with many phases collects one for each subregion it has registered. A loan of a
-> whole shared region changes the state of each of them (`grants_change_beneath`). They could go when their last
-> member has left; no program has needed it yet, and nothing was measured.
+**The control's list** held the descriptor of every registration there had ever been: each collection
+marked them all, and `registeredFootprints` looked at each, so phases became slower the more there had been.
+A list that is full leaves out the ended ones now, as a shared storage's already did
+(`make_registration_room`, which both use). It has room for twice what is registered then. The others
+keep their order, by which `registration_with_id` searches. Every end of a registration takes from the
+descriptor what it covered (the amendment on what a descriptor holds), so nothing is left to do for one
+that the list no longer has when the region retires.
+
+> **Known cost.** An ended subregion's subdivision and its tag stay, since objects may carry the tag: in an
+> owned region until its owner has ended, in a shared region, which never retires, until the program ends. A
+> program with many phases collects one for each subregion it has registered. A loan of a whole shared region
+> changes the state of each of them, when it begins and when it is returned (`grants_change_beneath`).
 
 **Tests.** `ConformanceFormerMemberTest` (F-34.3-867, F-34.3-868, many rounds, and a stranger's transactions
 meanwhile); `ConformanceAuthorityViewTest >> testAReadGivesWayToALoanInANewSubregion`; `mt-authority`'s
 `the_members_of_an_ended_subregion_belong_to_the_one_around_it`, with nested ones; `executor.rs`'s
-`an_image_saved_before_former_members_are_registered_anew`.
+`an_image_saved_before_former_members_are_registered_anew` and `a_controls_list_does_not_grow_with_what_has_ended`;
+`FootprintDescriptorTest >> testAControlForgetsTheRegistrationsThatHaveEnded`. The last two count.

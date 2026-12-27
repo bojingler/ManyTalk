@@ -1038,33 +1038,6 @@ impl Interpreter {
         find_symbol(heap, self, name)
     }
 
-    /// A copy of the pointer object `array` with `new_len` slots (the extra ones nil), allocated
-    /// as a runtime-protected Array (tables of the image) in the current allocation frame — inside
-    /// an attempt its chunks, so the fill is a store into an object the attempt allocated (ADR-019
-    /// C.11).
-    pub fn grow_array(
-        &mut self,
-        heap: &mut Heap,
-        process: &mut Process,
-        array: Oop,
-        new_len: usize,
-    ) -> Result<Oop, VmError> {
-        self.scratch.push(array);
-        let class = heap.class_index(array);
-        let tag = heap.tag(array);
-        let grown = self.alloc(
-            heap,
-            process,
-            AllocRequest::pointers(class, new_len).with_tag(tag),
-        )?;
-        let array = self.scratch.pop().expect("pushed above");
-        for i in 0..heap.len(array).min(new_len) {
-            let v = rt_slot(heap, array, i)?;
-            rt_set_slot(heap, grown, i, v)?;
-        }
-        Ok(grown)
-    }
-
     /// Copies `array`'s first `len` slots into a fresh application `Array` in the process's
     /// allocation domain; under a selected allocation lease each copied reference is validated for
     /// the destination (ADR-018 C.3, [`Interpreter::fill_slot`]).

@@ -1940,6 +1940,37 @@ fn an_image_saved_before_former_members_are_registered_anew() {
     assert_eq!(ask(&mut s), 1);
 }
 
+/// §4.13.1, §4.13.5: the list of registrations in a region's control has room for what is registered at
+/// once, however many registrations have ended: here two stay, and a thousand come and go.
+#[test]
+fn a_controls_list_does_not_grow_with_what_has_ended() {
+    use mt_authority::RegionId;
+    use mt_interp::placeholders::region_control_object as rc;
+    let mut s = Session::open(1, None);
+    let source = "| r a one | r := SharedRegion create. a := r allocateDuring: [ Array new: 3 ].
+         one := r allocateDuring: [ Array new: 1 ].
+         r control registerRangeOf: a from: 1 length: 1.
+         1 to: 500 do: [ :i |
+             r control unregister: (r control registerRangeOf: a from: 2 length: 1).
+             r control unregister: (r control registerSubregionContaining: { one }) ].
+         r control registerRangeOf: a from: 3 length: 1.
+         r control registeredFootprints size";
+    assert_eq!(s.int(source), 2);
+    let controls: Vec<Oop> = (0..s.interp.authority.next_region_id())
+        .map(|r| s.interp.authority.region_control(RegionId(r)))
+        .filter(|control| !control.is_null())
+        .collect();
+    let [control] = controls[..] else {
+        panic!("one region with a control: {controls:?}")
+    };
+    let t = mt_authority::Trusted::primitive();
+    let slot = |object, i| mt_authority::read_slot_trusted(&s.heap, object, i, t).unwrap();
+    let list = slot(control, rc::PLACEHOLDER_FOOTPRINTS);
+    let count = slot(control, rc::PLACEHOLDER_FOOTPRINT_COUNT);
+    assert!(count.small_integer_value().unwrap() <= 6, "{count:?}");
+    assert!(s.heap.len(list) <= 6, "{}", s.heap.len(list));
+}
+
 /// ADR-018 G.3, §4.14.4: the records of a shared storage's footprints, whole and ranges, go with the
 /// process that managed it, and `isValid` answers as before.
 #[test]
