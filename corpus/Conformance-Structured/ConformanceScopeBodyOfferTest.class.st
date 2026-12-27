@@ -584,7 +584,7 @@ ConformanceScopeBodyOfferTest >> testTheOfferBelongsToTheCauseAlone [
 { #category : #'tests - the lapsed offer' }
 ConformanceScopeBodyOfferTest >> testTheWorkIsDoneAgainUnderAPlanOfTheLapsedOffer [
 	"§19.12.11, 'Answered re-execution': the handler outside the scope runs the work again in a new process, under a plan
-	made of what the cause had on offer."
+	made of what the body's failure had on offer."
 	| log |
 	log := self newLog.
 	self
@@ -593,7 +593,7 @@ ConformanceScopeBodyOfferTest >> testTheWorkIsDoneAgainUnderAPlanOfTheLapsedOffe
 			on: ScopeFailure
 			do: [ :failure |
 				failure return: ([ ConformanceScopeBodyOfferTest failingScopeIn: log ]
-					futureAnswering: (failure cause lapsedOffer planChoosing: #inside with: { 7 })) value ]).
+					futureAnswering: (failure bodyFailure lapsedOffer planChoosing: #inside with: { 7 })) value ]).
 	self
 		assert: #(#asked #unwound #asked #unwound #wentOn) asArray
 		equals: (self entriesOf: log)
@@ -716,4 +716,146 @@ ConformanceScopeBodyOfferTest >> testANewSignalOfTheCauseHasNotMadeItsOffer [
 		do: [ :e | [ e signal ] on: ZeroDivide do: [ :again |
 			self assert: (again lapsedOffer includes: #inside).
 			again return: nil ] ]
+]
+
+{ #category : #'tests - the failure of the body' }
+ConformanceScopeBodyOfferTest >> testTheScopeFailureDescribesTheFailureOfItsBody [
+	"§10.8: 'The scope failure contains the failure of the body, with its lapsed offer where it made one (§19.12.11). The
+	offer belongs to that entry, beside those of failed children.' bodyFailure is that entry as a description. The cause
+	is the exception itself, and a further signal of it clears the offer there."
+	| failure body |
+	failure := [ TaskScope run: [ :scope | | child |
+			child := scope fork: [ ConformanceScopeBodyOfferTest asking: #ofTheChild do: [ KeyNotFound signal ] ].
+			[ child outcome isNil ] whileTrue: [ Processor yield ].
+			ConformanceScopeBodyOfferTest asking: #ofTheBody do: [ ZeroDivide signal: 'the body' ] ] ]
+				on: ScopeFailure
+				do: [ :e | e return: e ].
+	body := failure bodyFailure.
+	self assert: #ZeroDivide equals: body className.
+	self assert: 'the body' equals: body messageText.
+	self deny: failure isBodyFailureOmitted.
+	self assert: (failure cause lapsedOffer isSameOfferAs: body lapsedOffer).
+	self assert: #(#ofTheBody) asArray equals: (body lapsedOffer restarts collect: [ :each | each name ]) asArray.
+	self assert: 1 equals: failure failures size.
+	self
+		assert: #(#ofTheChild) asArray
+		equals: (failure failures first lapsedOffer restarts collect: [ :each | each name ]) asArray.
+	[ failure cause signal ] on: ZeroDivide do: [ :e | e return: nil ].
+	self assert: failure cause lapsedOffer isNil.
+	self assert: body == failure bodyFailure.
+	self assert: (failure bodyFailure lapsedOffer includes: #ofTheBody)
+]
+
+{ #category : #'tests - the failure of the body' }
+ConformanceScopeBodyOfferTest class >> failureOfAScopeSignalling: anException offering: aNameOrNil [
+	"The failure of a scope whose body signals anException, with the restart aNameOrNil on offer."
+	^ [ TaskScope run: [ :scope |
+		aNameOrNil isNil
+			ifTrue: [ anException signal ]
+			ifFalse: [ self asking: aNameOrNil do: [ anException signal ] ] ] ]
+				on: ScopeFailure
+				do: [ :e | e return: e ]
+]
+
+{ #category : #'tests - the failure of the body' }
+ConformanceScopeBodyOfferTest >> offersToldOf: aFailure [
+	"The names of what the causes of aFailure had on offer, as its process describes it. What leaves a transaction says the
+	same, and tells the failed children behind them."
+	| names here outside |
+	names := [ :description | (description causes collect: [ :each |
+		each lapsedOffer isNil ifTrue: [ #none ] ifFalse: [ (each lapsedOffer restarts at: 1) name ] ]) asArray ].
+	here := names value: (FailureDescription of: aFailure).
+	outside := [ Transaction atomic: [ aFailure signal ] ]
+		on: TransactionFailure
+		do: [ :e | e return: (names value: e description) ].
+	self assert: here equals: (outside copyFrom: 1 to: here size).
+	^ here
+]
+
+{ #category : #'tests - the failure of the body' }
+ConformanceScopeBodyOfferTest >> testADescriptionHasTheOfferOfItsOwnScope [
+	"§10.8: 'The offer belongs to that entry'. The same exception ends one scope after the other. It shows what the last one
+	had on offer, and each scope failure what its own body had, or nothing."
+	| exception failures |
+	exception := ZeroDivide new messageText: 'the body'; yourself.
+	failures := { #first. nil. #third } collect: [ :name |
+		ConformanceScopeBodyOfferTest failureOfAScopeSignalling: exception offering: name ].
+	failures do: [ :each | self assert: exception == each cause ].
+	self assert: (exception lapsedOffer includes: #third).
+	self assert: #(#first) asArray equals: (self offersToldOf: (failures at: 1)).
+	self assert: #(#none) asArray equals: (self offersToldOf: (failures at: 2)).
+	self assert: #(#third) asArray equals: (self offersToldOf: (failures at: 3)).
+	[ exception signal ] on: ZeroDivide do: [ :e | e return: nil ].
+	self assert: exception lapsedOffer isNil.
+	self assert: #(#first) asArray equals: (self offersToldOf: (failures at: 1)).
+	self assert: #(#third) asArray equals: (self offersToldOf: (failures at: 3))
+]
+
+{ #category : #'tests - the failure of the body' }
+ConformanceScopeBodyOfferTest >> testEveryScopeFailureInAChainHasItsOffer [
+	"The failure of a scope ends the body of the next, three times. The outermost describes the others, the nearest first."
+	| exception innermost middle outermost |
+	exception := ZeroDivide new messageText: 'the body'; yourself.
+	innermost := ConformanceScopeBodyOfferTest failureOfAScopeSignalling: exception offering: #first.
+	middle := ConformanceScopeBodyOfferTest failureOfAScopeSignalling: innermost offering: #second.
+	outermost := ConformanceScopeBodyOfferTest failureOfAScopeSignalling: middle offering: #third.
+	self assert: #(#third #second #first) asArray equals: (self offersToldOf: outermost).
+	{ exception. innermost. middle } do: [ :each | [ each signal ] on: Error do: [ :e | e return: nil ] ].
+	self assert: exception lapsedOffer isNil.
+	self assert: #(#third #second #first) asArray equals: (self offersToldOf: outermost).
+	self
+		assert: #(#third #second #first) asArray
+		equals: (ConformanceScopeBodyOfferTest namesToldByAChild)
+]
+
+{ #category : #'tests - the failure of the body' }
+ConformanceScopeBodyOfferTest class >> namesToldByAChild [
+	"The same chain in a process that ends with it, after another signal of each exception."
+	^ ([ | exception innermost middle outermost |
+		exception := ZeroDivide new messageText: 'the body'; yourself.
+		innermost := ConformanceScopeBodyOfferTest failureOfAScopeSignalling: exception offering: #first.
+		middle := ConformanceScopeBodyOfferTest failureOfAScopeSignalling: innermost offering: #second.
+		outermost := ConformanceScopeBodyOfferTest failureOfAScopeSignalling: middle offering: #third.
+		{ exception. innermost. middle } do: [ :each | [ each signal ] on: Error do: [ :e | e return: nil ] ].
+		outermost signal ] future awaitOutcome failureDescription causes
+			collect: [ :each | (each lapsedOffer restarts at: 1) name ]) asArray
+]
+
+{ #category : #'tests - the failure of the body' }
+ConformanceScopeBodyOfferTest >> testACauseThatAProgramSetsHasItsOwnOffer [
+	"It is no failure of the body, whoever has made the failure that gets it."
+	| brought |
+	brought := [ Transaction atomic: [ ConformanceScopeBodyOfferTest asking: #ofTheTransaction do: [ ZeroDivide signal ] ] ]
+		on: ZeroDivide
+		do: [ :e | e return: e ].
+	{ [ ConformanceScopeBodyOfferTest failureOfAScopeSignalling: (ZeroDivide new) offering: #skip ].
+		[ [ TaskScope run: [ :scope | scope fork: [ ZeroDivide signal ]. scope join ] ] on: ScopeFailure do: [ :e | e return: e ] ].
+		[ [ #(1) parallelCollect: [ :each | ZeroDivide signal ] ] on: CollectionFailure do: [ :e | e return: e ] ].
+		[ ScopeFailure new ] } do: [ :make | | failure |
+			failure := make value.
+			failure cause: brought.
+			self assert: brought == failure cause.
+			self
+				assert: #(#ofTheTransaction) asArray
+				equals: (self offersToldOf: failure).
+			(failure isKindOf: ScopeFailure) ifTrue: [
+				self assert: failure bodyFailure isNil.
+				self deny: failure isBodyFailureOmitted ] ]
+]
+
+{ #category : #'tests - the failure of the body' }
+ConformanceScopeBodyOfferTest >> testTheFailureOfABodyWithoutAnOfferIsDescribedWhenAskedFor [
+	"The cause says it all then, and nothing is described at the scope's exit. What is made later says what the exception
+	is by then. A scope that fails by its children alone has no failure of its body."
+	| failure ofAChild |
+	failure := [ TaskScope run: [ :scope | ZeroDivide signal: 'signaled' ] ] on: ScopeFailure do: [ :e | e return: e ].
+	self assert: 'signaled' equals: failure bodyFailure messageText.
+	self assert: failure bodyFailure lapsedOffer isNil.
+	failure cause messageText: 'later'.
+	self assert: 'later' equals: failure bodyFailure messageText.
+	ofAChild := [ TaskScope run: [ :scope | scope fork: [ ZeroDivide signal ]. scope join ] ]
+		on: ScopeFailure
+		do: [ :e | e return: e ].
+	self assert: ofAChild bodyFailure isNil.
+	self deny: ofAChild isBodyFailureOmitted
 ]

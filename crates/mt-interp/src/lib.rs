@@ -2654,9 +2654,12 @@ pub struct ExportedValues {
     /// What the description carries, counted under its limits, with a copy in the place of a value
     /// that the rollback discards.
     pub carried: mt_values::Representations,
-    /// The values it describes field by field, since they do not cross as themselves, and their
-    /// descriptions.
+    /// The values it describes field by field, since they do not cross as themselves.
     pub described: mt_values::Representations,
+    /// The descriptions that a further occurrence of the same value gets as well, and before one that was
+    /// made again without fields the other that it was made from. Equal ones may stand for two values, and
+    /// the next boundary counts each: which one it is only the reference tells.
+    pub made: Vec<Oop>,
 }
 
 impl Roots for Interpreter {
@@ -2670,6 +2673,7 @@ impl Roots for Interpreter {
         self.pinned.iter_mut().for_each(&mut *visitor);
         self.exported.carried.trace(visitor);
         self.exported.described.trace(visitor);
+        self.exported.made.iter_mut().for_each(&mut *visitor);
         self.parked.iter_mut().for_each(|p| p.trace(visit, visitor));
         let mut symbols = self.outcome_symbols;
         for slot in symbols.slots() {

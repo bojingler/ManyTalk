@@ -135,6 +135,76 @@ pub(crate) fn child_failures(
     Ok(Ok(cut))
 }
 
+/// What the structured failure `failure` holds of the failure of its scope's body besides the exception that
+/// is its cause (§10.8; `structured_failure::BODY_FAILURE`): the description, for an export that may not
+/// read the exception. `None` for any other object, and where there is none.
+pub(crate) fn failure_of_body(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    encoder: &mut Encoder<'_>,
+    failure: Oop,
+) -> Result<Option<Oop>, VmError> {
+    if !is_kind_of(interp, heap, failure, w::STRUCTURED_FAILURE)? {
+        return Ok(None);
+    }
+    let slot = structured_failure::BODY_FAILURE;
+    let held = encoder.field(interp, heap, process, failure, slot)?;
+    Ok(held.filter(|&held| is_description(interp, heap, held)))
+}
+
+/// Whether the runtime has made `value` as a `FailureDescription`.
+fn is_description(interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
+    is_well_known(interp, heap, value, w::FAILURE_DESCRIPTION) && heap.tag(value) == Tag::VALUE
+}
+
+/// What the body of a scope had on offer when it failed, for the cause of the scope failure `failure`
+/// (§10.8: "The offer belongs to that entry"): the offer, `nil` where there was none, or `true` where it
+/// may have been lost. The exception has a slot for it as well, but that goes with its latest signal, which
+/// can have ended another scope since. `None` where the exception's slot is all there is: for any other
+/// object, and for a cause that a program has set.
+pub(crate) fn offer_of_body(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    encoder: &mut Encoder<'_>,
+    failure: Oop,
+) -> Result<Option<Oop>, VmError> {
+    if !is_kind_of(interp, heap, failure, w::STRUCTURED_FAILURE)? {
+        return Ok(None);
+    }
+    // The runtime names the operation in every failure that it makes.
+    let kind = encoder.field(interp, heap, process, failure, structured_failure::KIND)?;
+    if kind.is_none_or(|kind| is_nil(interp, kind)) {
+        return Ok(None);
+    }
+    let slot = structured_failure::BODY_FAILURE;
+    let Some(held) = encoder.field(interp, heap, process, failure, slot)? else {
+        return Ok(None);
+    };
+    if is_description(interp, heap, held) {
+        return rt_slot(heap, held, fd::LAPSED_OFFER).map(Some);
+    }
+    Ok((is_nil(interp, held) || held == interp.true_object()).then_some(held))
+}
+
+/// The description behind `source` among the causes of this export: itself where the recipient may have
+/// it, else made again, with its own causes and its lapsed offer. `None` without room for it.
+pub(crate) fn description_among_causes(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    pins: &Pins,
+    encoder: &mut Encoder<'_>,
+    source: usize,
+) -> Attempt<Option<usize>> {
+    let mut copies = Vec::new();
+    let kept = retained(interp, heap, process, pins, encoder, &mut copies, source);
+    let kept = attempt!(kept);
+    attempt!(settle(interp, heap, process, pins, encoder, &mut copies));
+    Ok(Ok(kept))
+}
+
 /// The copy of the description `value`, a field of an exception of `schema` that the recipient may not
 /// have as it is, where the exception is the runtime's delivery of another failure; `None` for any
 /// other, whose field is a violation. The payload counts it as it counts a child failure, and `cut` is

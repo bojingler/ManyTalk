@@ -5290,7 +5290,7 @@ the default lease's `live`, as before.
 
 *Bulk and trusted reads.* Copies, `replaceFrom:to:with:startingAt:`, spread argument Arrays and the
 builders pass `resolve_object_in`. The failure export reads an exception's and a cause's fields by
-trusted access, so it asks first (`local_grants::view_of`); there and in the projections a conflict
+trusted access, so it asks first (`Encoder::readable`); there and in the projections a conflict
 marks the export a retry (L.3), never an unreadable object, and `FailureDescription of:` retries the
 attempt. A check by tag alone (`resolve_in`), which no primitive of an attempt makes today, has no
 heap to revalidate in: it raises the clock to the position and begins the transaction again.

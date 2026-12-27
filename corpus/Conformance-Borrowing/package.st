@@ -11,7 +11,8 @@ ConformanceSelectedRegionTest covers a region that is selected as an allocation 
 sealed, transferred or lent, what is never its member, and what a settled child may leave in it that
 cannot be transferred (F-34.3-255 to F-34.3-266, F-34.3-459,
 F-34.3-523, F-34.3-525 to F-34.3-530); ConformanceWithheldCauseTest what a failure's description says
-of a cause that the describing execution may not read (§19.11.5). ConformanceBorrowCase is the shared harness.
+of a cause that the describing execution may not read, and ConformanceWithheldFailureTest of an exception
+that it may no longer read (§19.11.5; F-34.3-865, F-34.3-866). ConformanceBorrowCase is the shared harness.
 
 Lendable data lives in explicit OwnedRegions — a process's default region has no control, so
 nothing in it can be registered or lent (ADR-018 open question 13) — registered as subregions,

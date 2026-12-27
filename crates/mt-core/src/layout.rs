@@ -1346,8 +1346,12 @@ pub mod structured_failure {
     pub const TRUNCATED: usize = 9;
     /// The incorporated cancellation information (a `CancellationDescription`), or `nil`.
     pub const CANCELLATION: usize = 10;
+    /// The failure of a scope's body as a `FailureDescription`, with the offer that it made (§10.8,
+    /// §19.12.11); `nil` where the exception in [`CAUSE`] says it all, `true` where the description
+    /// could not be made, and `false` where a program has set the cause.
+    pub const BODY_FAILURE: usize = 11;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 11;
+    pub const SLOT_COUNT: usize = 12;
 }
 
 /// `TransactionFailure` instances (ADR-019 A.2, L.6–L.7; §19.8, §19.11.11; layout version 7):
@@ -2770,6 +2774,7 @@ mod tests {
                 sf::OMITTED,
                 sf::TRUNCATED,
                 sf::CANCELLATION,
+                sf::BODY_FAILURE,
             ],
             sf::SLOT_COUNT,
         );

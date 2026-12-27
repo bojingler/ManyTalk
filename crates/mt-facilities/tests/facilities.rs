@@ -183,6 +183,53 @@ impl Session {
     }
 }
 
+/// A scope whose body fails with a restart on offer: the length of the text that the offer's summary has.
+const FAILING_BODY: &str = "[ TaskScope run: [ :scope | \
+     [ Error signal: 'four' ] withRestart: #skip offering: #() do: [ nil ] ] ] \
+         on: ScopeFailure \
+         do: [ :e | e return: (e cause lapsedOffer ifNil: [ 0 ] ifNotNil: [ :offer | offer summary messageText size ]) ]";
+
+#[test]
+fn a_shortage_at_the_exit_of_a_scope_costs_the_description_of_its_bodys_failure() {
+    // §27.6.4, §27.6.10: the scope failure is delivered whatever cannot be allocated, and says what is lost.
+    let mut s = Session::open(53);
+    assert_eq!(s.int(FAILING_BODY), 4);
+    every_shortage(&mut s);
+    // 1: the description is there with its offer; 2: with the mark of an omitted offer; 3: lost, and the
+    // failure says so. Nothing is missing without a word.
+    let told = "[ TaskScope run: [ :scope | \
+        [ Error signal: 'four' ] withRestart: #skip offering: #() do: [ nil ] ]. 0 ] \
+            on: ScopeFailure \
+            do: [ :e | | body | \
+                body := e bodyFailure. \
+                e return: (e isBodyFailureOmitted \
+                    ifTrue: [ 3 ] \
+                    ifFalse: [ body lapsedOffer notNil \
+                        ifTrue: [ 1 ] \
+                        ifFalse: [ body isOfferOmitted ifTrue: [ 2 ] ifFalse: [ -1 ] ] ]) ]";
+    let mut seen = std::collections::BTreeMap::new();
+    for k in 0..200 {
+        s.heap
+            .inject_allocation_failure(mt_core::AllocationClass::Reporting, k);
+        *seen.entry(s.int(told)).or_insert(0) += 1;
+    }
+    assert!(
+        !seen.contains_key(&-1) && [1, 2, 3].iter().all(|answer| seen.contains_key(answer)),
+        "{seen:?}"
+    );
+}
+
+/// The body of a scope fails while the k-th Reporting allocation does, for every k until none is left:
+/// the scope failure is handled each time.
+fn every_shortage(s: &mut Session) {
+    for k in 0..200 {
+        s.heap
+            .inject_allocation_failure(mt_core::AllocationClass::Reporting, k);
+        let told = s.int(FAILING_BODY);
+        assert!(told == 4 || told == 0, "allocation {k}: {told}");
+    }
+}
+
 const TRANSFER_BLOCK: &str = "[ | region unit | region := OwnedRegion create. unit := TransferUnit define: region. TransferResult root: 1 unit: unit ]";
 
 #[test]
@@ -814,8 +861,28 @@ fn projections_describe_with_raw_reads_explicit_marks_and_the_failing_executions
         "a marks-only description holds no identity reference"
     );
 
-    // Another execution may not read the report: its class name, marked, nothing else.
-    let encoded = s.encode_pinned(&mut other, failure, &defaults);
+    // Another execution may not read the exception (§19.11.5): its tag and class, incomplete, and neither
+    // text nor field nor cause.
+    let Encoded::Description(told) = s.encode_pinned(&mut other, failure, &defaults) else {
+        panic!("a minimal failure where a description was expected");
+    };
+    assert_eq!(
+        s.text(s.heap.slot(told, fd::TAG)),
+        "ProjectionFailureFixture"
+    );
+    assert_eq!(s.text(s.heap.slot(told, fd::DELIVERY)), "descriptive");
+    assert_eq!(s.heap.slot(told, fd::MESSAGE_TEXT), s.interp.nil());
+    assert_eq!(s.heap.len(s.heap.slot(told, fd::FIELDS)), 0);
+    assert_eq!(s.heap.slot(told, fd::OMITTED), s.interp.true_object());
+    assert_eq!(s.heap.slot(told, fd::TRUNCATED), s.interp.true_object());
+
+    // Nor may it read the report where its own exception holds the reference: the report's class name,
+    // marked, nothing else.
+    let theirs = s.build_in(&mut other, "ProjectionFailureFixture report: nil");
+    let last = s.heap.len(s.pin(theirs)) - 1;
+    let report = s.heap.slot(s.pin(failure), last);
+    s.heap.set_slot(s.pin(theirs), last, report);
+    let encoded = s.encode_pinned(&mut other, theirs, &defaults);
     let unreadable = s.report_of(encoded);
     assert_eq!(s.marks(unreadable), pd::MARK_UNREADABLE);
     assert_eq!(s.described_class(unreadable), "ProjectionReportFixture");

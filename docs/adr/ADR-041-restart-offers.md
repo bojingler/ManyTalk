@@ -424,14 +424,20 @@ marked as truncated where the description has any.
 **H.3 How an offer travels to the failure.** `Termination::Unhandled` becomes
 `{ exception, offer }`; `NativeKind` keeps its 48 bytes. The offer is `nil`, the rows taken at the
 offer point before any frame goes, a description that was already posted, or a mark that it was
-omitted. The rows are made only when a restart is offered. The summary is encoded together with the
-delivered failure, at settlement or export, by the same encoder, and each marks its own omissions.
-Inside a transaction both lie outside the attempt's chunks (ADR-019 L).
+omitted. The rows are made only when a restart is offered. The encoder makes the summary, and it and
+the delivered failure each mark their own omissions.
 
-The offer and the failure count in one payload, each distinct value once (ADR-016's amendment "one
-size for what a description carries"). The rows come first, then the failure's fields, then the
-summary. So a large failure takes no restart off the list, and the summary, which mostly repeats
-what the failure carries, costs little.
+*At the body of a process or of a task scope the offer is described where it is made* (amended on 2026-12-26):
+one that is posted, and one that nobody is asked about, `#unanswered`, as soon as its signal ends
+(`Interpreter::end_signal`), before a cleanup block runs. §19.11.5: "A lapsed offer that the signal made before
+keeps its failure summary." So the summary says what the exception was at its signal, also where a cleanup block
+changes it or returns the storage that it lies in. The delivered failure says what it is when it is described.
+Such a failure is encoded twice, if restarts were on offer, and each time in a payload of its own.
+
+*At an abort boundary* the two are encoded together, at the export, and lie outside the attempt's chunks (ADR-019
+L). They count in one payload, each distinct value once (ADR-016's amendment "one size for what a description
+carries"). The rows come first, then the failure's fields, then the summary. So a large failure takes no restart
+off the list, and the summary, which mostly repeats what the failure carries, costs little.
 
 - A cleanup block that fails replaces the failure and with it the offer.
 - `FailureDescription` gains `lapsedOffer`, `exceptionClass` and `withheld`. `Exception` gains the
@@ -459,13 +465,42 @@ what the failure carries, costs little.
 boundary: the `ScopeFailure` holds the exception itself as its cause, in the same process. So the
 exception's own slot `lapsedOffer` gets the offer, when the scope's exit is over and before the
 `ScopeFailure` is made (`Interpreter::keep_lapsed_offer`). The `ScopeFailure` has none through this. A
-handler outside the scope can make a plan of `failure cause lapsedOffer` and run the work again, in a new
+handler outside the scope can make a plan of `failure bodyFailure lapsedOffer` and run the work again, in a new
 process or by `TaskScope run:answering:`.
 
-- *Described then.* A declined or abandoned offer has its description. The record of one that nobody was
-  asked about is described at the exit, `#unanswered`, by the encoder. That costs the description of the
-  failure, for an error with restarts on offer, and nothing without. A shortage leaves the mark of an
-  omitted offer.
+*The `ScopeFailure` also describes the failure of the body* (amended on 2026-12-26). The exception can be out of
+reach: it may lie in storage that a cleanup block of the body returns, or a handler outside the scope later. Then
+nobody may read the cause any more, and the offer in it was lost, against §10.8: "The scope failure contains the
+failure of the body, with its lapsed offer where it made one (§19.12.11). The offer belongs to that entry, beside
+those of failed children."
+
+- *`structured_failure::BODY_FAILURE`*, a twelfth slot, has a `FailureDescription` with the offer in it, made at
+  the scope's exit by the rule of §19.11.5 (`Interpreter::describe_failure_of_body`): the class alone where the
+  exception cannot be read by then. It is made where the body made an offer, or where the exception lies outside
+  the process's own storage and region 0. Any other exception stays readable and had nothing on offer, so the slot
+  is `nil`, and nothing is described.
+- *`ScopeFailure >> bodyFailure`* answers it, and otherwise describes the cause when it is asked. *`cause`* is the
+  exception, always. Reading one that may not be read is `OwnershipError`, as for every object: an answer that is
+  an exception now and a description later would be harder to rely on.
+- *A description of the `ScopeFailure`*, such as the outcome of a child or what leaves a transaction, tells the cause
+  where it may be read, with the text that it has by then, and with the offer that the body made, or none
+  (`children::offer_of_body`). It never takes the offer in the exception: that is of the latest signal, which can have
+  ended another scope since, and a plan would choose a restart that this scope never had. `failure cause lapsedOffer`
+  still tells of that latest signal. Where the exception may not be read this description stands in its place, with its own causes and its offer, copied for the
+  recipient like that of a failed child (`children::description_among_causes`).
+- *A cause that a program sets* (`StructuredFailure >> cause:`) is not the body's failure: the slot is `false` then,
+  `bodyFailure` answers `nil`, and a description tells the offer that the new cause has itself.
+- *A shortage* leaves `true` in the slot, and `isBodyFailureOmitted` answers so. The `ScopeFailure` is delivered all
+  the same, also as the minimal one that was allocated at admission.
+- *Every failure has the slot*, so no access asks for the object's length. A subclass has the variables of its
+  superclass, and `basicResize:` takes no named one away. An image of 0.10 or older is not opened (image format 4,
+  ADR-005), and a binary builds images from the kernel of its own release.
+- No other failure keeps a live exception as its cause: collections, reductions, actors and `TransactionFailure` hold
+  descriptions. A cause that a program has set ends the chain where it may not be read.
+
+- *Described before.* Every offer has its description when the body begins to unwind (H.3). That costs the
+  description of the failure, for an error with restarts on offer, and nothing without. A shortage leaves the
+  mark of an omitted offer.
 - *An earlier offer gives way.* An exception that has left a transaction in the body brings that offer.
   It gets the one made at the end of the body, or none, as its description does at the end of a process.
 - *A new signal clears it.* The exception can be taken out of the `ScopeFailure` and signalled again, and
@@ -473,9 +508,9 @@ process or by `TaskScope run:answering:`.
   abort takes back. It leaves alone what a boundary has put into an exception that it made. The two are told
   apart by the description, which names this process and no abort boundary
   (`Interpreter::holds_offer_of_a_body`). The older `ScopeFailure` then shows the new offer in its cause, or
-  none, because the two share the exception.
-- *No store into shared storage*, or where the process may not write the exception any more: the offer is
-  lost there.
+  none, because the two share the exception. Its `bodyFailure` keeps the older one.
+- *No store into shared storage*, or where the process may not write the exception any more: the exception goes
+  without the offer there, and `bodyFailure` has it.
 - The failure of the scope's own `join` leaves the body as the `ScopeFailure` that it is, and gets nothing.
 
 ### I. Offer channels

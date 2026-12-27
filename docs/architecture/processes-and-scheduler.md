@@ -382,9 +382,12 @@ See: ADR-011 C.3–C.4; WS-F2.
   name, at most 32. An answer plan that governs the block is asked before that, and finds the others
   too. `#resume` comes first when the signal can be resumed (`Process::signal_resumable`) and
   its escape schema names a kind of value; no method is evaluated. The record goes with the exception
-  (`mt_process::Failed`) to the encoder. Without such a restart nothing is allocated. At the exit of a task
-  scope whose body has failed the exception itself keeps the described offer, until it is signalled again,
-  and the description of a cause has it too (H.4).
+  (`mt_process::Failed`) to the encoder: at an abort boundary with the failure, else where the signal ends
+  (`Interpreter::end_signal`), before a cleanup block can change the exception or return its storage. Without
+  such a restart nothing is allocated. At the exit of a task scope whose body has failed the exception itself
+  keeps the described offer, until it is signalled again, and the description of a cause has it too. The
+  `ScopeFailure` has a description of that failure beside it, with the offer, where there is one or where the
+  exception lies in storage that the process may lose (`Interpreter::describe_failure_of_body`; H.4).
 - **Fatal ends.** A process no host admitted that ends in a fatal VM error has it reported on the
   session's reporter as its settlement begins (`Executor::settle`; ADR-011 A.1, slice WS-K96) and
   settles the minimal `VmFault`; out of memory outside a lease settles an `ApplicationExhaustion`

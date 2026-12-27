@@ -520,6 +520,55 @@ given.
   `OrderedCollection`, a set or a dictionary has its elements in an `Array` or an array literal. With
   anything else there the layout is one that the encoder does not recognise, and it lists no fields.
 
+## Amendment (a description that leaves a second abort boundary, 2026-12-26)
+
+A `ProjectedDescription` was to cross every further boundary as the value it is. It does, but for one place.
+Its fields lie in two read-only Arrays (departure 1), which are identity objects, and what a closed child's
+boundary makes is allocated in the transaction around it. When the failure leaves that too, the Arrays belong
+to the discarded scope (§19.5), and the encoder found an object of a class without a projection: the handler
+got a `ProjectedDescription` that described a `ProjectedDescription`, `#noProjection`, and the report was lost.
+So it was after `atomicNested:` in a transaction, and for an invocation of a collection in a transaction.
+
+**The encoder describes the same object again** (`Encoder::described_again`), as the module `children` does with a
+failure description: the projection, the class name, the marks and the reason of a truncation as they are, and
+every field encoded again.
+
+- *By its kind.* The projection names the kinds of its fields, and the kernel projections have fixed fields. A
+  value is carried, a description below is described again, a sequence element by element.
+- *A reference is judged for this recipient.* §19.4: "A parent allocation may survive a child abort but not a
+  later parent abort". One that does not survive is described now, through its own class's projection, as it is
+  in the attempt that fails. Its owner's authority is asked for, as for every object.
+- *The report is that of a first description of the same graph*, in the order of the fields, as if every object
+  had been made in the scope that fails first. Whatever can be limited is counted as there: by the payload, which
+  the descriptions of one export share, and by the projection's own `#limits`. Those hold for the subtree that a
+  projection describes (section 3), and an object to which the holder had kept a reference belongs to it as soon
+  as it is described. `#depth` counts from the holder, wherever that lies in the later report. A description with
+  marks alone is one node again, though it could cross as a value of six fields.
+- *What an earlier boundary saw whole may be cut further out*, with its mark, where something before it is
+  described for the first time. Example: a holder with `#nodes : 12` keeps a list of three elements and describes
+  one of five behind it. The first boundary counts one node for the reference, and the second list fits. At the
+  next one the first list comes before it with its own four, and the second is cut after four elements,
+  `#truncated` by `#nodes`. So it would have been if both had been made in the inner scope. Where nothing new
+  comes before it, nothing is cut twice.
+- *Three differences from a first description remain*, and nothing told is wrong in any of them. What an earlier
+  boundary has cut stays cut, also where a first description has room for it: a value that crossed there as
+  itself, with a reference in it, had counted its fields. An object of an outer scope that leads back to itself
+  is told one round more: a description does not know its object, so the reference that the first boundary kept is
+  followed once before `#cycle`. And a description with marks alone that a program itself has put into its report
+  counts as a value at the first boundary and as one node later, since nothing tells it from one that the encoder
+  made; the report can only show more for it.
+- *One that is too large as a whole* is described field by field too, `#truncated`, under the class name of
+  the object. It had marks alone, and its own class name.
+- *What a program has put into an object of the class* is not taken for a description: only read-only Arrays of
+  one length, an established projection and a Symbol are.
+- *A shortage* ends in the minimal failure, as at the first boundary (§27.6.4).
+
+The text of the specification does not ask for this: projections are ManyTalk's (§19.11.4 lists the minimum), and
+the loss was marked (§19.11.7). The purpose of section 3 does. No layout changes.
+
+Tests: `ProjectionAtFurtherBoundariesTest`; `ProjectedReportGraphTest` compares random graphs with their first
+description.
+
 ## Open questions
 
 - ~~The exact set of kernel projections (which streams, which views) is decided with the

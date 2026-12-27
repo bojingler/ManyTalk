@@ -10605,6 +10605,8 @@ It does not send application getters or invoke:
 
 Extraction must respect the source execution’s valid access and the applicable boundary protocol. A schema is not authority to inspect arbitrary protected objects.
 
+Access is judged when the failure is described. Where the execution may no longer read the signaled exception, for example because it has returned the storage since the signal, the failure remains established. Its description is a descriptive delivery that contains the protected type tag where there is one, and otherwise the safe type name (§19.8), and no text, payload, or cause of the exception. It is explicitly marked as incomplete (§19.11.7). A lapsed offer that the signal made before keeps its failure summary. Where only a part that the exception refers to can no longer be read, that part alone is treated as unsupported (§19.11.6).
+
 Recursive encoding follows only:
 
 - supported value representations;
@@ -15345,6 +15347,8 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **B** surviving references being validated relative to each receiving boundary;
 - **B** descriptive conversions being marked and not presented as original exception instances;
 - **B** bounded causal encoding handling truncation and cycles safely;
+- **B** an exception that a settled child left in an explicitly created region and that the owner lends exclusively to a second child, which signals it under an offer channel with an offerable restart, the owner declining the offer: where the second child returns the borrow in a cleanup block, its outcome reported as failed, the description naming the class, containing no text, payload, or cause of the exception, and marked as incomplete, while its lapsed offer keeps the failure summary; and where it does not return the borrow, the description containing the text;
+- **B** an exception that the execution may read, whose schema exports its text and, optionally, its cause, with a cause in storage that the execution has returned since the signal: the failure delivered as it would be otherwise, its text included, the cause alone missing, and the omission marked;
 - **I** (resource-failure injection) reporting exhaustion preserving rollback and settlement;
 - **B** reconstructed exceptions having fresh identity and no resumption authority;
 - **B** schema-changing edits being rejected or routed to a new class and descriptor;

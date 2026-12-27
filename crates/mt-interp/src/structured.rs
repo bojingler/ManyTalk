@@ -122,8 +122,8 @@ use mt_ledger::{
     Settled, Topology, flags,
 };
 use mt_process::{
-    Cancellation, ExitTransfer, FrameKind, JoinDelivery, Marker, NativeKind, Pending, Process,
-    ProcessKind, ScopePhase, Termination, WaitReason,
+    Cancellation, ExitTransfer, Failed, FrameKind, JoinDelivery, Marker, NativeKind, Pending,
+    Process, ProcessKind, ScopePhase, Termination, WaitReason,
 };
 use mt_sched::Reach;
 
@@ -1788,11 +1788,6 @@ impl Interpreter {
             self.end_operation_plan(scope);
             self.dispose_endpoints(heap, process, scope);
         }
-        if kind == ScopeKind::Forks
-            && let Err(e) = self.describe_offer_of_body(heap, process, index, scope)
-        {
-            return Step::Error(e);
-        }
         // The record's last words into the handle, below; on the scratch list over the failure's
         // allocation.
         let mark = self.scratch.len();
@@ -1854,11 +1849,25 @@ impl Interpreter {
                 Ok(ExitAction::Signal(b))
             } else {
                 self.keep_lapsed_offer(heap, process, failed);
-                self.structured_failure(heap, process, scope, b, failed_children, incorporate)
-                    .map(ExitAction::Signal)
+                self.scratch.push(b);
+                let body = self.describe_failure_of_body(heap, process, failed);
+                let b = self.scratch.pop().unwrap_or(b);
+                body.and_then(|body| {
+                    let of_body = (b, body);
+                    self.structured_failure(
+                        heap,
+                        process,
+                        scope,
+                        of_body,
+                        failed_children,
+                        incorporate,
+                    )
+                })
+                .map(ExitAction::Signal)
             }
         } else if failed_children {
-            self.structured_failure(heap, process, scope, Oop::NULL, true, incorporate)
+            let no_body = (Oop::NULL, self.nil);
+            self.structured_failure(heap, process, scope, no_body, true, incorporate)
                 .map(ExitAction::Signal)
         } else if cancelled || undelivered == Some(RecordedOutcome::Cancelled) {
             Ok(ExitAction::Cancel)
@@ -1917,50 +1926,6 @@ impl Interpreter {
                 self.signal_failure(heap, process, failure)
             }
         }
-    }
-
-    /// Describes the offer that the failure of the body of `scope` has made (§10.8, §19.12.11), in the
-    /// exit frame at `index`, which holds the two. Nothing for a failure that the scope's own join has
-    /// delivered: it leaves as the scope's failure, which has no offer of its own.
-    fn describe_offer_of_body(
-        &mut self,
-        heap: &mut Heap,
-        process: &mut Process,
-        index: usize,
-        scope: ScopeIdx,
-    ) -> Result<(), VmError> {
-        let FrameKind::Native(NativeKind::ScopeExit {
-            phase:
-                ScopePhase::Exit {
-                    transfer:
-                        ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(failed))),
-                    ..
-                },
-            ..
-        }) = process.frames[index].kind
-        else {
-            return Ok(());
-        };
-        let delivered =
-            (self.ledger).with_scope(scope, |r| r.delivered_failure == failed.exception);
-        if delivered == Some(true) {
-            return Ok(());
-        }
-        let offer = self.offer_lapsed_with_body(heap, process, failed)?;
-        // The frame has kept the exception, which may have moved.
-        if let FrameKind::Native(NativeKind::ScopeExit {
-            phase:
-                ScopePhase::Exit {
-                    transfer:
-                        ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(failed))),
-                    ..
-                },
-            ..
-        }) = &mut process.frames[index].kind
-        {
-            failed.offer = offer;
-        }
-        Ok(())
     }
 
     /// The exit of an operation at `index` is over, which the end of the body around has left on its
@@ -2139,7 +2104,7 @@ impl Interpreter {
                     heap,
                     process,
                     scope,
-                    Oop::NULL,
+                    (Oop::NULL, self.nil),
                     true,
                     aggregate_c || c_now,
                 ) {
@@ -2446,8 +2411,8 @@ impl Interpreter {
     /// The failure a structured operation delivers (D.5): a fresh instance of its failure class
     /// with the retained child failures by position (when `children`; a task scope reuses its
     /// recorded failures Array, so repeated deliveries share it, §10.7), the operation-level
-    /// failures apart, the omitted count, the incorporated cancellation and `cause` (a body's
-    /// error, §10.8). Row 7 of §27.6.10 (`DuringAggregateConstruction`, `Reporting`,
+    /// failures apart, the omitted count, the incorporated cancellation and, of a body that failed
+    /// (§10.8), its error as the cause and what [`Self::describe_failure_of_body`] has answered. Row 7 of §27.6.10 (`DuringAggregateConstruction`, `Reporting`,
     /// `AggregateBuild`) — or a heap that cannot allocate it — delivers the operation's
     /// preallocated minimal failure instead, explicitly truncated, and every later delivery of
     /// the outcome delivers it again.
@@ -2456,12 +2421,12 @@ impl Interpreter {
         heap: &mut Heap,
         process: &mut Process,
         scope: ScopeIdx,
-        cause: Oop,
+        (cause, body): (Oop, Oop),
         children: bool,
         cancellation: bool,
     ) -> Result<Oop, VmError> {
         let ledger = Arc::clone(&self.ledger);
-        let mut cause = cause;
+        let (mut cause, mut body) = (cause, body);
         let fallback = ledger.with_scope(scope, |r| r.fallback).unwrap_or(true);
         if !fallback
             && ledger
@@ -2473,10 +2438,10 @@ impl Interpreter {
                 .is_ok()
         {
             let mark = self.scratch.len();
-            self.scratch.push(cause);
+            self.scratch.extend([cause, body]);
             let built = self.build_failure(heap, process, scope, mark, children, cancellation);
-            // The minimal failure below carries it too, after what the attempt collected.
-            cause = self.scratch[mark];
+            // The minimal failure below carries them too, after what the attempt collected.
+            (cause, body) = (self.scratch[mark], self.scratch[mark + 1]);
             self.scratch.truncate(mark);
             match built {
                 Ok(failure) => return Ok(failure),
@@ -2518,11 +2483,38 @@ impl Interpreter {
             self.nil
         };
         rt_set_slot(heap, minimal, structured_failure::CANCELLATION, retained)?;
+        rt_set_slot(heap, minimal, structured_failure::BODY_FAILURE, body)?;
         Ok(minimal)
     }
 
-    /// Allocates and fills the full failure (see [`Self::structured_failure`]); `cause` is at
-    /// `self.scratch[cause_slot]`. Every allocation comes first; the aggregate is read after the
+    /// The failure of a scope's body as the scope failure contains it besides its cause (§10.8: "The scope
+    /// failure contains the failure of the body, with its lapsed offer where it made one"): a
+    /// `FailureDescription` made here, with the offer in it. The cause is the exception itself, and that can
+    /// be out of reach, here or later: it lies in storage that a cleanup block has returned, or a further
+    /// signal has cleared the offer in it. `nil` where neither can matter, because the body offered nothing
+    /// and the exception lies in the process's own storage or in region 0: then the cause says it all.
+    /// `true` where there was no memory for the description.
+    fn describe_failure_of_body(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        failed: Failed,
+    ) -> Result<Oop, VmError> {
+        let tag = heap.tag(failed.exception);
+        let lasts =
+            tag.0 == mt_core::layout::IMAGE_SHARED_TAG || tag == self.runtime_tag(process)?;
+        let Some(encode) = self
+            .failure_encoder
+            .filter(|_| !failed.offer.is_null() || !lasts)
+        else {
+            return Ok(self.nil);
+        };
+        let described = encode(self, heap, process, failed, None, false)?;
+        Ok(described.unwrap_or(self.true_object))
+    }
+
+    /// Allocates and fills the full failure (see [`Self::structured_failure`]); the cause is at
+    /// `self.scratch[cause_slot]`, and the description of the body's failure behind it. Every allocation comes first; the aggregate is read after the
     /// last one, so its descriptions are current when they are stored.
     fn build_failure(
         &mut self,
@@ -2696,6 +2688,10 @@ impl Interpreter {
             ),
             (structured_failure::TRUNCATED, truncated),
             (structured_failure::CANCELLATION, description),
+            (
+                structured_failure::BODY_FAILURE,
+                self.scratch[cause_slot + 1],
+            ),
         ] {
             rt_set_slot(heap, failure, slot, value)?;
         }

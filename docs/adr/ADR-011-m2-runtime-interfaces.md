@@ -5000,9 +5000,8 @@ reference: one in storage that is lent, or that of a running sibling in a slot w
 - **The list of children** of a structured failure (`failures`) is asked for as well, and read through the
   process's mode. A program can write the field: what is no Array, or may not be read, is left out as a
   whole, `TRUNCATED`. Something else than an Array ended the run with a fatal error before.
-- **Not asked for: the exception itself at a settlement and at an abort boundary.** The process has
-  signalled it, which takes the authority to write it. If a cleanup block has given its storage back
-  since, the description still has its text. What an outcome should say then the text does not tell.
+- **The exception itself** was not asked for at a settlement and at an abort boundary, because the text did
+  not say what an outcome tells then. It does now: the next amendment.
 - **A candidate** (ADR-020 J.3) may not learn that an earlier position holds what it describes, and an
   export cannot wait as an access does. `Encoder::readable` gives its speculation up
   (`WitnessLog::give_up`), as for a witness that has passed its bound (F.6): it waits for its turn and
@@ -5011,3 +5010,35 @@ reference: one in storage that is lent, or that of a running sibling in a slot w
 
 Tests: `ConformanceWithheldCauseTest`; `TransactionalCollectionTest >>
 testACandidateDescribesWhatAPrecedingPositionHoldsAtItsTurn`.
+
+## Amendment (a failure whose exception may no longer be read, 2026-12-26)
+
+§19.11.5 now says when access is judged: "when the failure is described". A process that signals an exception may
+write it. But a cleanup block can return the storage before the outcome is made. An own exception never lies in
+storage that can be lent (§4.14.5); one that a settled child has left in an explicit region does. Such a failure
+was described with its text, by trusted access, although the process could not read it any more.
+
+- **`encode_one` asks first** (`Encoder::readable`), for the exception as for every cause, with the authority of
+  the process that encodes. Its leases go back after the description is made, so whatever it still holds is told.
+- **Without access** the description is `#descriptive`: the protected type tag and the schema where the class has
+  one, else the class name, no text, no field, no cause, no child of a structured failure. It is `OMITTED`, and
+  `TRUNCATED` since nobody looks for causes. The failure stays established. Where the delivery needs a typed
+  description, §19.8's rule applies as before: a `TransactionFailure` or an `IndependentFailure` stands for it. A
+  cancellation that the failure has taken the place of is still told (§8.9): it is the process's.
+- **The class comes from the object's header.** The allocation writes it, and only a collection writes the word
+  again, when it moves the object. Every send reads it before any question of access. An edit that changes a class
+  makes another class object with an index of its own, and the objects of the older one keep theirs (ADR-021 C.5).
+  The name and the schema are read from the class object, at the description. No slot of the exception is read.
+- **A part that may not be read** is treated as unsupported by itself: a cause ends the chain (for the failure of a
+  scope's body the scope failure has a description that stands in its place, ADR-041 H.4), the list of children
+  is left out, a projection says `#unreadable`. A text, a number and any completed value has no owner and can
+  always be read. A `messageText` that is something else, and may not be read, sets `OMITTED`.
+- **A lapsed offer keeps its summary**, and the description takes nothing from it. For that it has to be
+  described where it is made: ADR-041 H.3.
+- **`FailureDescription of:` still refuses** an exception that the caller may not read, with `InvalidArgument`.
+  Nothing has failed there; a program asks and can handle the answer.
+- **At an abort boundary nothing is lost** on the way from the signal: no lease is returned in a transaction
+  (§4.16.1), and the grants that end with a scope end after its failure has been described. The encoder asks there
+  too, by the same function.
+
+Tests: `ConformanceWithheldFailureTest` (F-34.3-865, F-34.3-866).
