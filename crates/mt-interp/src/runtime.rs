@@ -529,6 +529,14 @@ pub(crate) fn find_symbol_bytes(heap: &Heap, interp: &Interpreter, name: &[u8]) 
     heap.find_symbol(heap.symbol_hash(name), name).ok()?
 }
 
+/// The interned Symbol equal to the completed Symbol `symbol`, if any: a probe from the hash that its
+/// completion has stored in its header, which no program can write. The characters decide all the
+/// same, so that a wrong hash could only miss the Symbol, never answer another.
+fn interned_equal(heap: &Heap, symbol: Oop) -> Option<Oop> {
+    heap.find_symbol(heap.ident_hash(symbol), heap.bytes(symbol))
+        .ok()?
+}
+
 /// The privileged value classes for `mt_values`, from the well-known classes; `None` when any
 /// is missing. `ScaledDecimal`, which has no well-known position (the administrator's decision
 /// D175 changed no runtime layout), is found by class, whatever global names it: the one class
@@ -998,7 +1006,8 @@ impl Interpreter {
     /// interned one, and `value` itself is never the answer unless it is that.
     ///
     /// Allocates only where the table has no Symbol of these characters, outside every attempt, as
-    /// [`intern`](Self::intern) does. That is a GC point, and a refused allocation is the error.
+    /// [`intern`](Self::intern) does. That is a GC point, and a refused allocation is the error. For a
+    /// Symbol that the table has, nothing is copied and nothing hashed (`interned_equal`).
     ///
     /// It bounds neither the length nor the number of what it interns; a caller that has a limit
     /// for its payload applies it first. A new Symbol takes the room of one that the heap holds
@@ -1014,6 +1023,9 @@ impl Interpreter {
         {
             return Ok(None);
         }
+        if let Some(interned) = interned_equal(heap, value) {
+            return Ok(Some(interned));
+        }
         let name = heap.bytes(value).to_vec();
         self.intern(heap, process, &name).map(Some)
     }
@@ -1028,7 +1040,7 @@ impl Interpreter {
         {
             return name;
         }
-        find_symbol_bytes(heap, self, heap.bytes(name)).unwrap_or(name)
+        interned_equal(heap, name).unwrap_or(name)
     }
 
     /// A completed Symbol spelled `name`, whose hash is `hash`, not interned: outside every

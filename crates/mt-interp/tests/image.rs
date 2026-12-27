@@ -710,6 +710,14 @@ fn a_symbol_that_a_program_made_has_its_interned_one() {
         let none = s.interp.interned_symbol(&mut s.heap, &mut s.process, other);
         assert_eq!(none.unwrap(), None);
     }
+    // The characters decide, not the hash in the header: with the hash of another Symbol, which only the
+    // runtime could store, the answer is the same.
+    let hash = s.heap.ident_hash(s.symbol("yourself"));
+    s.heap.complete_value(unfinished, hash).unwrap();
+    let found = s
+        .interp
+        .interned_symbol(&mut s.heap, &mut s.process, unfinished);
+    assert_eq!(found.unwrap(), Some(s.symbol("Object")));
 }
 
 #[test]
