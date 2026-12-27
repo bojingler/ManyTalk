@@ -516,6 +516,10 @@ with one of these names is refused when its image is built: give it another name
 - **`manytalk convert --initialised` converts a first statement whose value has a first statement of its own to fold**
   (ADR-012), as in `| a | a := [ | b | b := 1. b ] value. ^ a`. It ended with a panic and wrote nothing; the value takes
   along now what is folded within it, however deep. In 0.10.1 and before.
+- **Lending large unions no longer holds up every other process** (§4.16.3; ADR-018's amendment on what a large union
+  costs). A plan that lent two unions of n footprints compared each with each, twice, while others that registered, lent or
+  returned waited: nine million comparisons for two unions of 3,000, three times as many for empty footprints. It looks each
+  footprint up now. In 0.10.0 and before.
 
 ### Known limits
 

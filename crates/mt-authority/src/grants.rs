@@ -144,6 +144,16 @@ thread_local! {
     /// How often a queued access was judged by the grants over its storage: what a return, a
     /// leaving ticket and a look at the turn cost.
     static JUDGED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+
+    /// How many parts of coverages were looked at, compared or looked up: what the check of a plan's
+    /// footprints with each other costs.
+    static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// One of the looks that [`LOOKED`] counts.
+#[cfg(test)]
+fn looked() {
+    LOOKED.set(LOOKED.get() + 1);
 }
 
 /// How a live grant stands to an execution (ADR-020 I.1; ADR-019 F.3; §4.11.6): what
@@ -563,9 +573,21 @@ enum Acceptance {
     Regrant,
 }
 
-/// Plans of at most this many requests are checked pair by pair, as every plan was before
-/// ADR-022 J row 4; above it the sweep of [`AuthorityTables::validate_grants`] sorts their ranges.
+/// Plans of at most this many requests that name at most this many parts together are checked pair by
+/// pair, as every plan was before ADR-022 J row 4; above it the sweep of
+/// [`AuthorityTables::validate_grants`] sorts their parts.
 const PAIRWISE_DIRECT: usize = 16;
+
+/// Whether `requests` are few enough for [`PAIRWISE_DIRECT`]. One request may name a union of any
+/// size, so it is the parts that say how long a comparison of each with each takes.
+fn few_parts(requests: &[GrantRequest]) -> bool {
+    let mut named = 0;
+    requests.len() <= PAIRWISE_DIRECT
+        && requests.iter().all(|request| {
+            for_each_part(&request.coverage, &mut |_| named += 1);
+            named <= PAIRWISE_DIRECT
+        })
+}
 
 /// Whether two requests of a plan clash where they overlap (§4.16.3): one of them lends
 /// exclusively.
@@ -588,6 +610,18 @@ struct PlanRange {
     exclusive: bool,
 }
 
+/// One subtree that a plan's request names. Sorted, those of one subdivision lie together, the ones lent
+/// exclusively first, each in the order of the requests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct PlanSubtree {
+    /// The subdivision at its root.
+    sub: SubdivisionId,
+    /// Whether the request only reads.
+    read_only: bool,
+    /// The request's position in the plan.
+    request: u32,
+}
+
 /// The room of a large plan's pairwise check (ADR-022 J row 4): its ranges, and per object swept
 /// the ranges entered that may still meet a later one, every one and the exclusive ones, each a
 /// min-heap of `(request, end)` by request; and the plan's holders, sorted to count each one's
@@ -604,14 +638,18 @@ pub(crate) struct PlanScratch {
     /// The empty registrations the plan names, each with the request that names it and whether
     /// it lends exclusively: the duplicates among them have no location to meet at (§4.13.4).
     empty: Vec<(FootprintId, u32, bool)>,
+    /// The subtrees the plan names, but for those without a member, which have no location either.
+    subtrees: Vec<PlanSubtree>,
     /// The pids of the grants a plan installs, one per grant, sorted to count them.
     holders: Vec<u64>,
 }
 
 impl PlanScratch {
-    /// Room for a plan of `ranges` range parts, at most `widest` of them in one request, that
-    /// names `empty` empty registrations.
-    fn reserve(&mut self, ranges: usize, widest: usize, empty: usize) {
+    /// Room for a plan of `ranges` range parts, at most `widest` of them in one request, and
+    /// `subtrees` other parts, that names `empty` empty registrations.
+    fn reserve(&mut self, ranges: usize, widest: usize, subtrees: usize, empty: usize) {
+        self.subtrees.clear();
+        self.subtrees.reserve(subtrees);
         self.empty.clear();
         self.empty.reserve(empty);
         self.ranges.clear();
@@ -651,6 +689,30 @@ fn earliest_entered(
         heap.push(own);
     }
     earliest
+}
+
+/// The earliest request, other than `request`, that names the subtree at `sub` in the sorted `subtrees`
+/// and clashes with it where they overlap ([`clash`]).
+fn earliest_subtree(
+    subtrees: &[PlanSubtree],
+    sub: SubdivisionId,
+    request: u32,
+    read_only: bool,
+) -> Option<u32> {
+    #[cfg(test)]
+    looked();
+    let first = |others_read: bool| {
+        let run = (sub, others_read);
+        let start = subtrees.partition_point(|s| (s.sub, s.read_only) < run);
+        (subtrees[start..].iter())
+            .take_while(|s| (s.sub, s.read_only) == run)
+            .map(|s| s.request)
+            .find(|&other| other != request)
+    };
+    match (first(false), (!read_only).then(|| first(true)).flatten()) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
 }
 
 /// The slow path's admission (ADR-018 B.4).
@@ -1173,7 +1235,11 @@ fn for_each_slots(coverage: &Coverage, f: &mut dyn FnMut(Slots)) {
 pub(crate) fn for_each_part(coverage: &Coverage, f: &mut dyn FnMut(&Coverage)) {
     match coverage {
         Coverage::Union(parts) => parts.iter().for_each(|p| for_each_part(p, f)),
-        _ => f(coverage),
+        _ => {
+            #[cfg(test)]
+            looked();
+            f(coverage)
+        }
     }
 }
 
@@ -1346,6 +1412,8 @@ impl AuthorityTables {
     /// Whether two coverages share a logical location (§4.13.4). A zero-length range and a
     /// subregion without a member have none, so nothing overlaps them ("Empty footprints").
     pub fn coverages_overlap(&self, a: &Coverage, b: &Coverage) -> bool {
+        #[cfg(test)]
+        looked();
         match (a, b) {
             (Coverage::Union(parts), other) | (other, Coverage::Union(parts)) => {
                 parts.iter().any(|p| self.coverages_overlap(p, other))
@@ -1590,8 +1658,8 @@ impl AuthorityTables {
     ///
     /// **The index** (ADR-022 J row 4; slice WS-A12.2): the pairwise check is decided for the
     /// whole plan at once — the first request that overlaps an earlier one, one of them exclusive
-    /// —, a plan of more than a few requests by sorting its ranges by object and first slot
-    /// instead of comparing every pair of requests; the live grants a request may meet are its
+    /// —, a plan of more than a few parts by sorting these, its ranges by object and first slot,
+    /// instead of comparing every pair; the live grants a request may meet are its
     /// region's list and those the range index holds over its ranges. The answers are the
     /// pairwise loop's and the walk's, refusal for refusal.
     pub fn validate_grants(
@@ -1697,6 +1765,8 @@ impl AuthorityTables {
     /// [`for_each_empty`](Self::for_each_empty) of the footprint `id`.
     fn empty_registrations(&self, id: FootprintId, f: &mut dyn FnMut(FootprintId)) {
         for &id in self.registrations(&id) {
+            #[cfg(test)]
+            looked();
             match self.footprint(id).map(|record| &record.kind) {
                 // A whole storage does not say here whether it is empty; one that is not, named
                 // twice, overlaps itself.
@@ -1724,9 +1794,8 @@ impl AuthorityTables {
     /// The first request of `requests` whose coverage overlaps an earlier request's, or that names
     /// an empty registration an earlier request names, one of the two lent exclusively (§4.16.3,
     /// §4.13.4: `InvalidFootprint` there): the request at which M4's loop over every earlier
-    /// request refuses. A plan of at most [`PAIRWISE_DIRECT`]
-    /// requests is checked so, pair by pair; a larger one by [`first_overlap_swept`]
-    /// (ADR-022 J row 4), which answers the same request.
+    /// request refuses. A plan of few parts ([`PAIRWISE_DIRECT`]) is checked so, pair by pair; a
+    /// larger one by [`first_overlap_swept`] (ADR-022 J row 4), which answers the same request.
     ///
     /// [`first_overlap_swept`]: Self::first_overlap_swept
     fn first_plan_overlap(
@@ -1734,16 +1803,22 @@ impl AuthorityTables {
         requests: &[GrantRequest],
         scratch: &mut PlanScratch,
     ) -> Option<usize> {
-        if requests.len() <= PAIRWISE_DIRECT {
-            return (0..requests.len()).find(|&i| {
-                requests[..i].iter().any(|earlier| {
-                    clash(earlier, &requests[i])
-                        && (self.coverages_overlap(&earlier.coverage, &requests[i].coverage)
-                            || self.share_empty(earlier, &requests[i]))
-                })
-            });
+        match requests {
+            [] | [_] => None,
+            _ if few_parts(requests) => self.first_overlap_pairwise(requests),
+            _ => self.first_overlap_swept(requests, scratch),
         }
-        self.first_overlap_swept(requests, scratch)
+    }
+
+    /// [`first_plan_overlap`](Self::first_plan_overlap), pair by pair.
+    fn first_overlap_pairwise(&self, requests: &[GrantRequest]) -> Option<usize> {
+        (0..requests.len()).find(|&i| {
+            requests[..i].iter().any(|earlier| {
+                clash(earlier, &requests[i])
+                    && (self.coverages_overlap(&earlier.coverage, &requests[i].coverage)
+                        || self.share_empty(earlier, &requests[i]))
+            })
+        })
     }
 
     /// [`first_plan_overlap`](Self::first_plan_overlap) for a plan of any size (ADR-022 J row 4):
@@ -1754,12 +1829,12 @@ impl AuthorityTables {
     /// range, of the exclusive ones for a read-only range — gives its pair's later request; the
     /// entered ranges are kept in min-heaps by request whose passed tops leave for good, the first
     /// slot growing along an object's sweep. The cells of a shared storage are swept as the ranges of
-    /// an object are. Every pair with a part that is neither — a subtree, fresh storage — is then
-    /// compared by [`coverages_overlap`](Self::coverages_overlap) as before, for the pairs that could
-    /// still answer an earlier request. The empty registrations, which no sweep over slots can bring
-    /// together, are sorted by footprint, and one named by two clashing requests gives its later
-    /// request. O(r log r) for r ranges; allocation-free in `scratch` once
-    /// [`reserve_grants`](Self::reserve_grants) secured it for the plan.
+    /// an object are. A subtree — a subregion, the whole region, fresh storage — meets the subtrees and
+    /// the ranges' objects beneath it, so every part looks its subdivision and those around it up among
+    /// the plan's subtrees, which are sorted ([`earliest_subtree`]). The empty registrations, which no
+    /// sweep over slots can bring together, are sorted by footprint, and one named by two clashing
+    /// requests gives its later request. O(p log p) for p parts, whether many requests name them or two;
+    /// allocation-free in `scratch` once [`reserve_grants`](Self::reserve_grants) secured it for the plan.
     fn first_overlap_swept(
         &self,
         requests: &[GrantRequest],
@@ -1772,22 +1847,28 @@ impl AuthorityTables {
             exclusive,
             held,
             empty,
+            subtrees,
             ..
         } = scratch;
         ranges.clear();
         empty.clear();
+        subtrees.clear();
         for (i, request) in requests.iter().enumerate() {
             let lent_exclusively = request.kind != LeaseKind::ReadOnly;
-            for_each_slots(&request.coverage, &mut |slots| {
-                if slots.len > 0 {
-                    ranges.push(PlanRange {
-                        target: slots.object,
-                        first: slots.first,
-                        end: u64::from(slots.first) + u64::from(slots.len),
-                        request: i as u32,
-                        exclusive: lent_exclusively,
-                    });
-                }
+            for_each_part(&request.coverage, &mut |part| match Slots::of(part) {
+                Some(slots) if slots.len > 0 => ranges.push(PlanRange {
+                    target: slots.object,
+                    first: slots.first,
+                    end: u64::from(slots.first) + u64::from(slots.len),
+                    request: i as u32,
+                    exclusive: lent_exclusively,
+                }),
+                Some(_) => {}
+                None => subtrees.extend(self.subtree_of(part).map(|sub| PlanSubtree {
+                    sub,
+                    read_only: !lent_exclusively,
+                    request: i as u32,
+                })),
             });
             self.for_each_empty(request, &mut |id| {
                 empty.push((id, i as u32, lent_exclusively));
@@ -1838,30 +1919,39 @@ impl AuthorityTables {
             }
             start = end;
         }
-        // The pairs with a part that names no slots, those that could still answer an earlier
-        // request than the ranges' did.
+        // A subtree and what lies beneath it meet where the lower one looks up the subdivisions around
+        // it. A request from the one found on can't answer an earlier one.
+        subtrees.sort_unstable();
         for (i, request) in requests.iter().enumerate() {
-            if first.is_some_and(|f| i >= f) {
+            if subtrees.is_empty() || first.is_some_and(|f| i >= f) {
                 break;
             }
+            let read_only = request.kind == LeaseKind::ReadOnly;
             for_each_part(&request.coverage, &mut |part| {
-                if Slots::of(part).is_some() {
-                    return;
-                }
-                for (j, other) in requests.iter().enumerate() {
-                    if first.is_some_and(|f| i.max(j) >= f) {
-                        break;
+                let mut at = match part {
+                    Coverage::Range { sub, len, .. } if *len > 0 => Some(*sub),
+                    _ => self.subtree_of(part),
+                };
+                while let Some(sub) = at {
+                    if let Some(other) = earliest_subtree(subtrees, sub, i as u32, read_only) {
+                        let later = i.max(other as usize);
+                        first = Some(first.map_or(later, |f| f.min(later)));
                     }
-                    if j != i
-                        && clash(request, other)
-                        && self.coverages_overlap(part, &other.coverage)
-                    {
-                        first = Some(i.max(j));
-                    }
+                    at = self.subdivision(sub.tag()).and_then(|r| r.parent);
                 }
             });
         }
         first
+    }
+
+    /// The subdivision at the root of `part`, a subtree with a member; `None` for any other part.
+    fn subtree_of(&self, part: &Coverage) -> Option<SubdivisionId> {
+        match part {
+            Coverage::Subtree(sub) | Coverage::Fresh(sub) => {
+                (!self.is_memberless(*sub)).then_some(*sub)
+            }
+            _ => None,
+        }
     }
 
     /// The issuer's authority over request `i` (B.3 step 1): `Ok(None)` for the owner, the
@@ -2142,7 +2232,7 @@ impl AuthorityTables {
         let n = requests.len();
         self.grants.by_lease.reserve(n);
         self.grants.shared.reserve(n);
-        let (mut parts, mut widest, mut empty) = (0, 0, 0);
+        let (mut parts, mut widest, mut subtrees, mut empty) = (0, 0, 0, 0);
         // The per-region lists, the per-region counts and the range index's trees are created
         // here, so acceptance only pushes onto lists whose capacity this secured.
         for request in requests {
@@ -2158,9 +2248,12 @@ impl AuthorityTables {
                 }
             }
             let mut own = 0;
-            for_each_slots(&request.coverage, &mut |slots| {
-                self.grants.ranges.reserve_tree(slots.hash);
-                own += 1;
+            for_each_part(&request.coverage, &mut |part| match Slots::of(part) {
+                Some(slots) => {
+                    self.grants.ranges.reserve_tree(slots.hash);
+                    own += 1;
+                }
+                None => subtrees += 1,
             });
             parts += own;
             widest = widest.max(own);
@@ -2169,7 +2262,7 @@ impl AuthorityTables {
         self.grants
             .reserve_holders(requests.iter().map(|r| r.holder.0));
         self.grants.ranges.reserve(parts);
-        self.grants.scratch.reserve(parts, widest, empty);
+        self.grants.scratch.reserve(parts, widest, subtrees, empty);
     }
 
     /// Step 4 of B.3, the acceptance point: validates `requests` once more — another holder may
@@ -6847,6 +6940,197 @@ mod tests {
             refused > 60 && accepted > 60,
             "both answers drawn: {refused} refused, {accepted} accepted"
         );
+    }
+
+    /// Registrations of every kind, each with what it covers: what the plans of large unions are drawn
+    /// from. Subregions, some within others, and the whole region; ranges; empty ones; a storage's cells.
+    fn pool(w: &mut World) -> [Vec<(FootprintId, Coverage)>; 4] {
+        let object = |n: i64| Oop::small_integer(100 + n).unwrap();
+        let (mut subregions, mut empty) = (vec![(w.whole, Coverage::Subtree(w.root))], vec![]);
+        let mut held = vec![w.root];
+        for n in 0..24 {
+            let (sub, id) = w.t.register_subregion(1, w.root).unwrap();
+            w.t.note_members(sub, u32::from(n < 16));
+            if n >= 16 {
+                empty.push((id, Coverage::Subtree(sub)));
+                continue;
+            }
+            subregions.push((id, Coverage::Subtree(sub)));
+            held.push(sub);
+            if n < 6 {
+                let (inner, id) = w.t.register_subregion(1, sub).unwrap();
+                w.t.note_members(inner, 1);
+                subregions.push((id, Coverage::Subtree(inner)));
+                held.push(inner);
+            }
+        }
+        let mut ranges = vec![];
+        // Two objects share each hash.
+        for n in 0..12 {
+            let (target, hash) = (object(n), 0x50 + n as u32 / 2);
+            let sub = held[n as usize * 3 % held.len()];
+            for j in 0..6 {
+                for (first, len) in [(5 * j, 1 + j % 3), (5 * j + j % 4, 0)] {
+                    let id = w.t.register_range(1, w.region, hash, 40, first, len);
+                    let slots = (target, hash, first, len);
+                    let id = id.unwrap();
+                    let part = range_request(w, LeaseKind::Exclusive, id, slots, sub, 7);
+                    let part = (id, part.coverage);
+                    if len > 0 { &mut ranges } else { &mut empty }.push(part);
+                }
+            }
+        }
+        let mut cells = vec![];
+        for n in 0..3 {
+            let (storage, manager) = (object(50 + n), Domain::Process(1));
+            let hash = 0x90 + n as u32;
+            let mut add = |id, cells_of| {
+                let coverage = Coverage::SharedCells {
+                    storage,
+                    hash,
+                    cells: cells_of,
+                };
+                cells.push((id, coverage));
+            };
+            for (first, len) in (0..12).map(|j| (3 * j, j % 4)) {
+                let id = w.t.register_storage_ranges(hash, manager, &[(first, len)]);
+                add(id, CellRange::part(first, len));
+            }
+            let id = w.t.shared_storage_footprint(hash, manager);
+            add(id, CellRange::EVERY);
+        }
+        [subregions, ranges, empty, cells]
+    }
+
+    /// A plan of up to `n` requests that name unions of what `pool` has: footprints that do not overlap,
+    /// and `more` that may.
+    fn plan_of_unions(
+        w: &mut World,
+        draws: &mut Draws,
+        pool: &[(FootprintId, Coverage)],
+        (n, more, read_only): (usize, usize, u64),
+    ) -> Vec<GrantRequest> {
+        let mut named: Vec<Vec<(FootprintId, Coverage)>> = vec![vec![]; n];
+        let mut taken: Vec<(FootprintId, Coverage)> = vec![];
+        let mut left = pool.to_vec();
+        while !left.is_empty() {
+            let part = left.swap_remove(draws.below(left.len() as u64) as usize);
+            if !(taken.iter()).any(|(_, t)| w.t.coverages_overlap(t, &part.1)) {
+                named[draws.below(n as u64) as usize].push(part.clone());
+                taken.push(part);
+            }
+        }
+        for _ in 0..more {
+            let part = pool[draws.below(pool.len() as u64) as usize].clone();
+            named[draws.below(n as u64) as usize].push(part);
+        }
+        named.retain(|parts| !parts.is_empty());
+        (named.into_iter().enumerate())
+            .map(|(i, parts)| {
+                let (ids, coverage): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+                let region = w.t.footprint(ids[0]).unwrap().region;
+                let union = w.t.create_union(region, &ids).unwrap();
+                let kind = match draws.below(10) < read_only {
+                    true => LeaseKind::ReadOnly,
+                    false => LeaseKind::Exclusive,
+                };
+                GrantRequest {
+                    coverage: Coverage::Union(coverage),
+                    region: (region == w.region).then_some(region),
+                    manager: region != w.region,
+                    ..request(w, kind, (w.root, union), 100 + i as u64)
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_small_plan_of_large_unions_is_refused_where_the_pairwise_loop_refuses_it() {
+        // §4.16.3, §4.13.4: over random plans of up to 16 requests that name unions of subregions, some
+        // of them within others, of ranges, of empty registrations, of all three and of a storage's
+        // cells, read-only and exclusive, the sweep answers the request that the loop over every
+        // earlier request refuses, or none, and the validation refuses that one. In the room that the
+        // reservation has made the sweep allocates nothing.
+        const PLANS: usize = 200;
+        let mut w = world();
+        let owner = w.owner.clone();
+        let [subregions, ranges, empty, cells] = pool(&mut w);
+        let mixed = [&subregions[..], &ranges, &empty].concat();
+        let kinds = [&subregions, &ranges, &empty, &mixed, &cells];
+        let mut draws = Draws(0x0B0A_2D27);
+        for (kind, pool) in kinds.into_iter().enumerate() {
+            let (mut refused, mut accepted, mut swept) = ([0; 16], 0, 0);
+            for plan_no in 0..PLANS {
+                let n = 2 + draws.below(15) as usize;
+                let shape = (n, draws.below(4) as usize, draws.below(11));
+                let mut plan = plan_of_unions(&mut w, &mut draws, pool, shape);
+                let expected = w.t.first_overlap_pairwise(&plan);
+                w.t.reserve_grants(&plan);
+                let mut scratch = std::mem::take(&mut w.t.grants.scratch);
+                let found = {
+                    let _zone = mt_core::NoAllocZone::enter();
+                    w.t.first_overlap_swept(&plan, &mut scratch)
+                };
+                w.t.grants.scratch = scratch;
+                assert_eq!(found, expected, "kind {kind}, plan {plan_no}: {plan:?}");
+                swept += usize::from(!few_parts(&plan));
+                let verdict = w.t.validate_grants(&owner, &mut plan).verdict;
+                let refusal = verdict.map_err(|r| (r.category, r.request));
+                let same = expected.map_or(Ok(()), |i| Err((ErrorCategory::InvalidFootprint, i)));
+                assert_eq!(refusal, same, "kind {kind}, plan {plan_no}: {plan:?}");
+                match expected {
+                    Some(i) => refused[i] += 1,
+                    None => accepted += 1,
+                }
+            }
+            let positions = refused.iter().filter(|&&n| n > 0).count();
+            assert!(
+                accepted > PLANS / 8 && positions > 8 && swept > PLANS / 2,
+                "kind {kind}: {accepted} accepted, refused at {refused:?}, {swept} swept"
+            );
+        }
+    }
+
+    #[test]
+    fn two_large_unions_are_checked_without_a_look_at_every_pair() {
+        // §4.16.3: a plan of two requests may name as many footprints as a program has registered, and
+        // the tables stay locked while it is checked. What is counted is every look at a part; a
+        // comparison of each with each would take a million.
+        const COUNT: u32 = 1_000;
+        let mut w = world();
+        let (array, hash) = (Oop::small_integer(321).unwrap(), 0x5A);
+        type Part<'a> = &'a dyn Fn(&mut World, u32) -> (FootprintId, Coverage);
+        let range = |w: &mut World, first, len| {
+            let id = w.t.register_range(1, w.region, hash, 1 << 20, first, len);
+            let (id, slots) = (id.unwrap(), (array, hash, first, len));
+            let part = range_request(w, LeaseKind::Exclusive, id, slots, w.a.0, 7);
+            (id, part.coverage)
+        };
+        let kinds: [Part; 3] = [
+            &|w, j| range(w, 4 * j, 0),
+            &|w, j| range(w, 4 * j, 3),
+            &|w, _| {
+                let (sub, id) = w.t.register_subregion(1, w.root).unwrap();
+                w.t.note_members(sub, 1);
+                (id, Coverage::Subtree(sub))
+            },
+        ];
+        for (kind, part) in kinds.into_iter().enumerate() {
+            let plan = [0, 1].map(|n| {
+                let parts = (n * COUNT..(n + 1) * COUNT).map(|j| part(&mut w, j));
+                let (ids, coverage): (Vec<_>, Vec<_>) = parts.unzip();
+                let union = w.t.create_union(w.region, &ids).unwrap();
+                GrantRequest {
+                    coverage: Coverage::Union(coverage),
+                    ..request(&w, LeaseKind::Exclusive, (w.root, union), 7 + u64::from(n))
+                }
+            });
+            LOOKED.set(0);
+            let found = (w.t).first_plan_overlap(&plan, &mut PlanScratch::default());
+            assert_eq!(found, None, "kind {kind}");
+            let looks = LOOKED.get();
+            assert!(looks < 20 * COUNT as usize, "kind {kind}: {looks} looks");
+        }
     }
 
     #[test]

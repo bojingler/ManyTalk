@@ -3434,7 +3434,9 @@ on fifteen workers, two runs each: G.5's 10 µs bodies outside a transaction 9.9
    excludes the access: a waiter re-validates at the return (§4.16.6), and a family refusal's
    decider is one of the excluding positions, whose verdict holds while any of them is live (D.3).
 7. **`PAIRWISE_DIRECT`, 16**: a plan of at most 16 requests keeps the pairwise loop, which costs
-   less than the sweep's sorting there and leaves every small plan's path as it was.
+   less than the sweep's sorting there and leaves every small plan's path as it was. *Since
+   2026-12-27* it is 16 parts and not only 16 requests, and the sweep looks subtrees up in a sorted
+   list (ADR-018's amendment on what a large union costs).
 8. **Found, not changed**: the acceptance clones a union's coverage into its grant
    (`install_grants`, WS-A6's), which allocates, so a plan lending a union has never been
    allocation-free at its acceptance; no test installed one under the guard (this slice's union

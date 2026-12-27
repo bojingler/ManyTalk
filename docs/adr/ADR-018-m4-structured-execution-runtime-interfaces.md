@@ -4761,9 +4761,11 @@ grant holds —, and a region's list keeps only the grants with a part that is n
 step 4's per-object decision finds the grants over the slots it touches in O(log n). **B.3 step
 1:** `validate_grants` checks the plan's pairwise restrictions (§4.16.3) for the whole plan at once
 and answers the request M4's loop over every earlier request refused: a plan of at most 16 requests
-pair by pair as before, a larger one by sorting its ranges by object and first slot and sweeping
+(of at most 16 parts, since the amendment on what a large union costs) pair by pair as before, a
+larger one by sorting its ranges by object and first slot and sweeping
 each object (the earliest overlapping earlier request found in min-heaps by request), the pairs
-with a part that is not a range compared by the overlap rule as before; a request's compatibility
+with a part that is not a range compared by the overlap rule as before (looked up in a sorted list,
+since that amendment); a request's compatibility
 with the live grants reads its region's list and the index over its ranges. Validation, the
 refusals and their order are unchanged; step 2 (`reserve_grants`) also secures the index's nodes
 and the sweep's room, so the acceptance's re-validation and installation allocate nothing, and each
@@ -5896,6 +5898,31 @@ has to change. No image has records of footprints (ADR-017 H), so none has these
 `a_loan_of_unions_within_unions_is_accepted_without_an_allocation` (a debug build); `executor.rs`'s
 `a_loan_covers_what_a_union_names_again_once`; `ConformanceOwnershipTest >>
 testAnEmptyFootprintIsNamedInAUnionAgainAndAgain`, with forty levels. The first and the third count.
+
+## Amendment (B.3: what a large union costs, 2026-12-27)
+
+A union may name as many footprints as a program has registered, and one request may name a union. What
+goes through its parts under the lock of the tables lets every other process wait that registers, lends or
+returns.
+
+**The pairs of a plan** (B.3 step 1, §4.16.3). A plan of at most 16 requests was checked pair by pair, each
+part of the one request against each part of the other, and for empty registrations against their list again,
+once in the validation and once more at the acceptance, under the write lock. So a plan of two unions of n
+footprints took n² steps, in 0.10.0 as well. Now the parts decide (`few_parts`): a plan that names more than
+16 is swept as a plan of many requests is. The sweep compared subtrees pair by pair too, each pair from both
+sides. Now they are sorted by their subdivision, and each part looks its own subdivision and those around it
+up among them (`earliest_subtree`). A plan of up to 16 parts is checked as before. Looks at a part, for one
+check of two unions of n footprints each:
+
+| n | Empty, before | after | Ranges, before | after | Subregions, before | after |
+|---|---|---|---|---|---|---|
+| 100 | 30,301 | 700 | 10,201 | 500 | 10,201 | 1,100 |
+| 1,000 | 3,003,001 | 7,000 | 1,002,001 | 5,000 | 1,002,001 | 11,000 |
+| 3,000 | 27,009,001 | 21,000 | 9,006,001 | 15,000 | 9,006,001 | 33,000 |
+
+The answer is the same, the first request that clashes with an earlier one. `mt-authority`'s
+`a_small_plan_of_large_unions_is_refused_where_the_pairwise_loop_refuses_it` compares the two on random
+plans of every kind of footprint, and `two_large_unions_are_checked_without_a_look_at_every_pair` counts.
 
 ## Amendment: the members of an ended registration (2026-12-27)
 
