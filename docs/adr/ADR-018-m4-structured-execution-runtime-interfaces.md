@@ -5510,7 +5510,9 @@ nobody lost any; the foreign owner went on reading, writing, lending and registe
 3. **Nesting has no bound when a union is formed**, since a program that collects footprints one by one,
    `unionOf: { union. next }`, nests one with each. `leaves` and `AuthorityTables::footprint_is_valid`
    recursed, one stack frame for each level. `leaves` keeps a list now, and the tables ask what the
-   union is made of (the amendment on this below). Lending goes eight deep, as it did (`collect_coverage`).
+   union is made of (the amendment on this below). Lending went eight deep and has no bound any more either
+   (`covered_parts`, a list too; 2026-12-27): it only allows more, and a program that collects a tenth footprint
+   had a valid union that nobody could borrow.
 4. **`unionOf:` reads its Array once**, as the registrations do (the amendment before this one), and
    `BorrowRequest exclusiveEach:` keeps a copy of its sequence, of which `footprint` answers a copy, since
    `fill_child_authority` reads it when a child begins, long after the plan was judged.
@@ -5868,7 +5870,7 @@ from its parts' lists, when a union is formed, where allocating is allowed. The 
 `AuthorityTables::registrations` and have neither a recursion nor a list of their own:
 `footprint_is_valid`, `empty_registrations`, `footprint_names_slot` and `footprint_holds`. `parts` stays, for
 `union_parts` pairs its ids with the descriptor's Array. The two walks over the descriptors, `leaves` and
-`collect_coverage`, need the objects; they pass over a footprint they have seen. Nothing is lost by it: what
+`covered_parts`, need the objects; they pass over a footprint they have seen. Nothing is lost by it: what
 is not empty can be named only once in a union, or it would overlap itself. A loan's coverage is one list
 of these now, where it repeated the unions' nesting.
 

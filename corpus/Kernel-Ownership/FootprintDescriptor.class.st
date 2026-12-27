@@ -53,9 +53,9 @@ FootprintDescriptor class >> unionOf: footprints [
 	"A union footprint over the given nonoverlapping footprints of one region or of one shared storage;
 	InvalidFootprint when they overlap, belong to different ones or are invalid. footprints is an Array,
 	read once, as at: reads it: AccessSuspended while it is lent exclusively. A union can be collected
-	footprint by footprint, FootprintDescriptor unionOf: { union. next }; one within which unions lie more than
-	eight deep is valid but not lent (InvalidFootprint). For many footprints make one union of all: each union
-	keeps a list of what it is made of. A union crosses every boundary, as its parts do."
+	footprint by footprint, FootprintDescriptor unionOf: { union. next }, and is lent however deep unions lie
+	within it. For many footprints make one union of all: each union keeps a list of what it is made of. A
+	union crosses every boundary, as its parts do."
 	<primitive: #footprintUnion>
 	^ InvalidFootprint signal: 'cannot form a union: it takes an Array of valid footprints of one region or one shared storage that do not overlap'
 ]

@@ -229,31 +229,38 @@ ConformanceOwnershipTest >> testAUnionIsWhatItsRecordSays [
 ConformanceOwnershipTest >> testFootprintsCollectedOneByOneFormAUnion [
 	"§4.13.1, §4.13.4: { union. next } nests a union in the next one with each footprint. A chain of twenty
 	is a union like any other: valid, itself, a part of others, refused beside a footprint that it
-	covers, and invalid once one of its ranges is unregistered. To be lent it is nested too deep, more
-	than eight, and always was: InvalidFootprint. A chain is as long as a program makes it."
+	covers, lent and given back, and invalid once one of its ranges is unregistered. A chain is as long as a
+	program makes it, a hundred or a thousand unions, one within the other: §4.13.1 names no bound."
 	| region buffer ranges chain lend var long |
 	region := OwnedRegion create.
 	buffer := region allocateDuring: [ Array new: 20 ].
 	ranges := (1 to: 20) collect: [ :i | region registerRangeOf: buffer from: i length: 1 ].
 	chain := OrderedCollection with: (FootprintDescriptor unionOf: { ranges first }).
 	2 to: 20 do: [ :i | chain add: (FootprintDescriptor unionOf: { chain last. ranges at: i }) ].
-	lend := [ :union |
+	lend := [ :union :asked |
 		TaskScope run: [ :scope |
-			[ scope fork: [ 0 ] under: (BorrowRequest exclusive: union). #lent ]
-				on: InvalidFootprint
-				do: [ :e | e return: #InvalidFootprint ] ] ].
+			| child |
+			child := scope
+				fork: [ Checkpoint await: asked. buffer at: 1 put: (buffer at: 1) + 1. buffer at: 20 put: #written. #lent ]
+				under: (BorrowRequest exclusive: union).
+			self should: [ buffer at: 20 ] raise: AccessSuspended.
+			Checkpoint reach: asked.
+			child value ] ].
+	buffer at: 1 put: 0.
 	self assert: (chain allSatisfy: [ :each | each isValid ]).
 	self assert: chain last = chain last.
 	self deny: chain last = (chain at: 19).
 	self assert: (chain last parts at: 1) == (chain at: 19).
 	self assert: (chain last parts at: 2) == ranges last.
 	self should: [ FootprintDescriptor unionOf: { chain last. ranges first } ] raise: InvalidFootprint.
-	self assert: #lent equals: (lend value: (chain at: 9)).
-	self assert: #InvalidFootprint equals: (lend value: (chain at: 10)).
-	self assert: #InvalidFootprint equals: (lend value: chain last).
+	self assert: #lent equals: (lend value: chain last value: #askedOfTwenty).
 	long := chain last.
-	1 to: 1000 do: [ :i | long := FootprintDescriptor unionOf: { long } ].
-	self assert: long isValid.
+	#(80 askedOfAHundred 900 askedOfAThousand) pairsDo: [ :more :asked |
+		more timesRepeat: [ long := FootprintDescriptor unionOf: { long } ].
+		self assert: long isValid.
+		self assert: #lent equals: (lend value: long value: asked) ].
+	self assert: #(3 written) asArray = { buffer at: 1. buffer at: 20 }.
+	buffer at: 20 put: nil.
 	region unregister: ranges first.
 	self deny: chain last isValid.
 	self deny: long isValid

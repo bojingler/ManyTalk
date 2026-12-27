@@ -61,7 +61,7 @@ compares the two, and looks at each part once, however often it is named. The re
 registrations that the union is made of, through all unions within it, each once. The tables ask these
 (`AuthorityTables::registrations`), so no question to them recurses or allocates; `lenders_of` finds
 by them who has borrowed a registration in whatever union. Unions nest as deep as a
-program makes them; one that is lent is at most eight deep (ADR-018's amendments to B.3 and G.3).
+program makes them, those that are lent too (ADR-018's amendments to B.3 and G.3).
 
 **Registered ranges.** A range is registered by whoever has structural authority over its storage:
 the owner of the region, the manager of a shared region, or the manager of a shared storage, for

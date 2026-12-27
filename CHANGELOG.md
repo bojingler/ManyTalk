@@ -524,6 +524,9 @@ with one of these names is refused when its image is built: give it another name
 - **`FootprintDescriptor unionOf:` takes time in proportion to what it names** (§4.13.1; the same amendment). It compared each
   footprint with each, four and a half million times for 3,000, and went through a union anew for every part that names it. It
   is one step for the rest of the program, which waits for it when memory is collected. In 0.10.0 and before.
+- **A union of footprints can be lent however deep unions lie within it** (§4.13.1; ADR-018's amendment on the parts of a
+  descriptor). A program that collects footprints one by one, `FootprintDescriptor unionOf: { union. next }`, had a valid
+  union, and from the tenth footprint on a borrow of it was refused with `InvalidFootprint`. In 0.10.0 and before.
 
 ### Known limits
 
