@@ -225,6 +225,30 @@ active until the last has gone. A handler
 whose block raised the exception in the first place has not passed it and still runs. After a crossing
 the signal is the reconstruction, at the entry of the transaction.
 
+> **Known cost.** A search is linear in the frames below the signal, however many handler blocks run or
+> handlers stand there. It is not where n handlers have passed an exception and its default action signals
+> another one. Frames that this second signal looks at where nobody takes it (counted on 2026-12-27):
+>
+> | n | 0.10.0 | 0.11.0 |
+> |---|---|---|
+> | 10 | 54 | 823 |
+> | 100 | 504 | 66,658 |
+> | 1,000 | 5,004 | 6,516,508 |
+>
+> *The rule* accounts for n questions: after `pass` even the handler that passed may be asked (§5.5.5), and
+> 0.10.0 asked none of them. *The walks* account for the rest. For each of these handlers `has_only_passed`
+> looks for its blocks from the `on:do:` up to the top, then from the block up to the default action
+> (`has_passed`), and from there down through all the passes to the signal (`signal_from`). One walk would do,
+> from the top down: it comes to a default action first, then to the blocks that have passed, then to their
+> `on:do:`, and can note for each handler whether all its blocks have passed. The note would have to last for
+> the whole search, which goes on at the last handler after each question. It is left out because the case needs
+> a default action that signals, below many handlers that pass.
+>
+> Two other costs grow with n² in 0.10.0 too. `Process::prune_handlers` looks at every handler that runs
+> whenever a method returns, so a search that asks m handlers below n running ones takes about 7 · m · n such
+> looks. And `begin_outer` asks with every `pass` whether the signal can be resumed (`signal_resumable`), which
+> walks back to it: an exception that 1,000 handlers pass one after the other takes a million frames in all.
+
 *A handler that outlives its signal (0.10.0; §5.5.5, §10.8).* A handler from outside a task scope takes a
 signal of a failing body's cleanup, and the body fails again in the handler: the signal ends, the handler goes
 on. If the same exception has an earlier signal outside the scope, that one is live, but it is another handler's.
