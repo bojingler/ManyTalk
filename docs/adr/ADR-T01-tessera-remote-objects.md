@@ -1,12 +1,13 @@
 # ADR-T01: TESSERA on ManyTalk — remote objects: a home as an actor, a request as one turn that evaluates in a transaction it abandons and hands its change to every replica, a third root `RemoteObject`, a reference value that forwards, and TESSERA's canonical encoding with data types for ManyTalk's values
 
-Status: Accepted (2026-11-24 22:39, the administrator), on branch `TESSERA`; its questions decided
+Status: Accepted (2026-11-24 22:39, the administrator); merged into `main` after 0.10.0 (D256). Its
+notes are dated and stay as they were written on the branch `TESSERA`, where the extension was
+developed until then. Its questions were decided
 by the administrator the same day (T10 to T12, section "Decided"): the third root directly under
 `Object` with its form outside the home a stand-in marked by a header bit, the write-set primitive,
-the float type as CBOR's binary64 item. Written for milestone TM0 of the branch's plan; documents
-and the spikes of `tessera/src/Tessera-Spikes` only. Its number is the branch's own, as the branch's
-decisions are T1, T2, …: it gets its ADR number, and they their D-numbers, when the branch merges
-into `main`, which is its outcome (T5).
+the float type as CBOR's binary64 item. Written for milestone TM0 of the extension's plan; documents
+and the spikes of `tessera/src/Tessera-Spikes` only. The record keeps its number, T01, and the
+extension's decisions keep theirs, T1, T2, …, in [decisions.md](../decisions.md).
 Date: 2026-11-24
 Spec: TESSERA v1.6, its fourteenth draft since 2026-12-26 19:07 (its thirteenth from 15:34 that day, its
 twelfth from 2026-12-25 03:15, its eleventh from an hour before, its tenth from 2026-12-24, its ninth from 2026-12-23 12:42, its eighth from that noon,

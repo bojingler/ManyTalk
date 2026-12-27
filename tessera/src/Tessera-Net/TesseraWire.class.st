@@ -159,7 +159,7 @@ TesseraWire class >> textStructure: aText [
 
 { #category : #deliveries }
 TesseraWire class >> entriesFrom: anIndex [
-	"A harness's delivery: the group's committed entries from anIndex on, as the node's voter has them — the checker's evidence (the branch's decision T27; tessera/docs/history-format.md). A node gives it where its server was told to (TesseraNodeServer givesEvidence:)."
+	"A harness's delivery: the group's committed entries from anIndex on, as the node's voter has them — the checker's evidence (TESSERA's decision T27; tessera/docs/history-format.md). A node gives it where its server was told to (TesseraNodeServer givesEvidence:)."
 	^ TesseraTce encode: { 1. 6. anIndex }
 ]
 

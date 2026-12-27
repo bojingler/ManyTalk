@@ -10,22 +10,21 @@ program beside it).
 
 TESSERA was specified as a system of its own. Here it becomes part of ManyTalk: `RemoteObject`, a
 third hierarchy under `Object`, written in ManyTalk on its actors, transactions and structured
-concurrency, with the changes it needs in the kernel and the VM kept small and listed. The work is
-done on branch `TESSERA`, whose outcome is its merge into `main`.
+concurrency, with the changes it needs in the kernel and the VM kept small and listed. It was
+developed on a branch of its own and merged after ManyTalk 0.10.0 (D256).
 
 ## Status
 
-As of 2026-12-25, on the branch `TESSERA`:
+As of 2026-12-27:
 
 - **Phase 0 is built.** Its steps 0a, 0b and 0c are claimed in conformance reports
   ([0a](docs/conformance-0a.md), [0b](docs/conformance-0b.md), [0c](docs/conformance-0c.md)).
-- **The security layer (§6.5) is built and claimed** in the report of 0b, under version 6 of the
+- **The security layer (§6.5) is built and claimed** in the report of 0b, under version 7 of the
   [port's profile](docs/profile.md). It was tested between Macs, a Linux and a Windows machine too.
 - **Not there yet:** a production journal for the outbox (a test journal stands in), changing code through
   a home's log, changing a group's members, more than one group in a deployment, and Phases 1 to 3.
 - **It is new, and not for production**: it has run in tests only. Its limits are in
-  [deploying.md](docs/deploying.md#limits-on-this-branch), among them 8 MiB for a home.
-- **Next** is the merge into `main`.
+  [deploying.md](docs/deploying.md#limits), among them 8 MiB for a home.
 
 What comes next is in [ROADMAP.md](ROADMAP.md), and what each step brought in
 [CHANGELOG.md](CHANGELOG.md).
@@ -78,7 +77,7 @@ ManyTalk bytecode, not `TIS-1` (T1): edition 18's `CODE` vectors are not reprodu
 - [docs/profile.md](docs/profile.md): the port's execution profile MT-P0-1 (§1.3), every bound
   and every difference from TESSERA as written; [docs/edition.md](docs/edition.md), the port's
   edition of the reproducibility part beside edition 18.
-- [claude-code/](claude-code/README.md): the Claude Code plugin `tessera` (the branch's decision
+- [claude-code/](claude-code/README.md): the Claude Code plugin `tessera` (the decision
   T34), which needs ManyTalk's `manytalk` plugin. Its skills `requests`, `modelling`, `testing`
   and `operating` teach the pages above. Both are kept true in the same commit as the code they
   describe (T36), and `python3 -B tessera/tools/plugin_check.py` checks the plugin against the

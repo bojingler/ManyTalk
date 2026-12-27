@@ -230,7 +230,7 @@ TesseraAuthorityTest >> testALeaseIsAStatementOfTypeThirteenForOneHolder [
 
 { #category : #tests }
 TesseraAuthorityTest >> testLeaseRequestsAreRefusedOutsideTheGroup [
-	"§6.4.3 L1714: a lease names one group of the lineage and its holder a voter of it (the port believes the claimed machine ID until TM7, 4f's Q8); R9.3: the request ID is 16 bytes; Appendix A, Restore fencing: the lineage records mechanisms 2 and 3 (L2566)."
+	"§6.4.3 L1714: a lease names one group of the lineage and its holder a voter of it (before TM7 the port believed the claimed machine ID, 4f's Q8); R9.3: the request ID is 16 bytes; Appendix A, Restore fencing: the lineage records mechanisms 2 and 3 (L2566)."
 	| authority |
 	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
 	self should: [ authority requestLease: (self request: 4 id: 1) at: 0 ] raise: TesseraAuthorityRefused.

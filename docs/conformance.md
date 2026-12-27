@@ -55,6 +55,9 @@ without the rows' identifiers, since they show a part of each:
 - F-34.3-428 lends a range of a shared storage; the test lends the whole of one with two slots;
 - F-34.3-706 names a footprint descriptor without a limit; the test has a whole region's.
 
+The extension TESSERA adds no row to this matrix. What it claims it claims under its own specification and its
+own profile, MT-P0-1, in `tessera/docs/conformance-0a.md` to `-0c.md`.
+
 The sections "Stage 4 plan" to "Stage 6 plan" below name these rows, and F-34.3-194, as they were
 planned.
 

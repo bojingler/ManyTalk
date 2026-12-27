@@ -5,7 +5,7 @@ The image runs its simulated scenarios (``TesseraGroupTest exportHistories``) an
 run's history to the Transcript between a line ``>>> tessera-history <name>`` and a line
 ``<<< tessera-history``, in the format of ``tessera/docs/history-format.md``; this script builds
 the project's image, runs that in it, and writes each history to ``<out>/<name>.jsonl``, for
-``TESSERA_HISTORIES`` (TESSERA section 7.1; the branch's decision T27). With ``--every`` it runs
+``TESSERA_HISTORIES`` (TESSERA section 7.1; TESSERA's decision T27). With ``--every`` it runs
 every test of every simulated group case instead (``printEveryCase``), each in a process of its
 own (``exportHistoryOf:selector:``), as the test runner does: a case leaves its world's actors
 behind, and in one process they would pile up. A case that failed is named with ``-failed``; one

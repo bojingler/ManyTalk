@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check TESSERA's Claude Code plugin ``tessera`` against the project it teaches (the branch's
+"""Check TESSERA's Claude Code plugin ``tessera`` against the project it teaches (TESSERA's
 decisions T34 to T36).
 
 The plugin lives in ``tessera/claude-code/``, a marketplace of one plugin:

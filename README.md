@@ -32,6 +32,14 @@ conformance: the [staged-conformance
 statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-010) lists what it leaves
 out, and what the specification requires and it does not meet yet.
 
+Beside the kernel stands **TESSERA**, an extension with remote objects: persistent objects grouped into
+homes, each home with one serial history that a replicated log keeps on three machines, requests that run
+at most once under their key, and honest answers under failure. It follows [a specification of its
+own](spec/TESSERA_foundation_specification.md) (version 1.6) and claims that one's Phases 0a to 0c, its
+security layer among them, under a profile of its own; changing code through a home's log is not built, so
+Phase 0 as a whole is not claimed. It is new and has run in tests only. It is not in a release archive yet:
+the project is `tessera/` in the repository, and `tessera/README.md` begins there.
+
 | Release | Date | What it brought |
 |---|---|---|
 | 0.1 | 2026-10-28 | The reference language (M0 to M7): processes on many cores over one heap, actors, structured execution, transactions, the in-image compiler and the browser |

@@ -266,6 +266,14 @@ administrator's word.
 - The concurrent collector (ADR-030, ADR-030A) is parked, to be reopened if heaps grow well beyond
   the counted ones (D93).
 
+### TESSERA, the extension with remote objects (D256)
+
+Its own roadmap is `tessera/ROADMAP.md` in the repository. What follows the merge is the administrator's to
+order: the restoration of a home from a backup (T44), and `CodeControl`, code as part of a home's state (T61),
+which completes the specification's Phase 0. Two costs are known and left for later: an idle node takes about
+a quarter of a core, and a voter syncs each entry by itself. A release archive holds the extension's specification and
+design record; whether and when it holds the extension is the administrator's decision (T82, T85).
+
 ### Smaller items
 
 Each is recorded in the documents for the stream that next works there:

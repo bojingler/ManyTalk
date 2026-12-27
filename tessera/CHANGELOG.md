@@ -1,11 +1,11 @@
 # TESSERA changelog
 
-What changed in TESSERA on ManyTalk, by milestone, the newest first. TESSERA is developed on the
-branch `TESSERA` and has no release of its own: it reaches ManyTalk's releases with the branch's
-merge into `main` (decision T5), and is maintained there afterwards. Each milestone lists what the
+What changed in TESSERA on ManyTalk, by milestone, the newest first. TESSERA has no release of its
+own. It was developed on the branch `TESSERA` until it was merged into `main` after ManyTalk 0.10.0
+(decisions T5, D256), and is maintained there. Each milestone lists what the
 project `tessera/` gained and, apart, what changed **under the hood** — ManyTalk's kernel, crates
-and commands, the branch's hood items H1 to H14 —, which goes into ManyTalk's own
-[CHANGELOG.md](../CHANGELOG.md) at the merge. The reasons are in the design record
+and commands, the hood items H1 to H14 —, which ManyTalk's own
+[CHANGELOG.md](../CHANGELOG.md) tells by subject. The reasons are in the design record
 [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
 hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
 

@@ -591,7 +591,7 @@ protocol is outside the fault model, as is one whose private key somebody else h
 that were answered may be lost or run twice. Give a credential only to machines you run yourself, keep their
 keys where nobody else can read them, and exclude a machine as soon as you doubt it ("Excluding a machine").
 
-## Limits on this branch
+## Limits
 
 - **TESSERA is new and has run in tests only.** Do not keep anything in it that you have nowhere else.
 - **A node stores 64 MiB** (`TesseraNodeMain quota`), its log and its checkpoints together. A home may take an

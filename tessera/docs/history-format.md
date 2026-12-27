@@ -2,7 +2,7 @@
 
 The image's gate runs (milestone TM2 onward) write what happened in each run as a **history**, and
 a checker written apart from the implementation reads it (TESSERA §7.1: "a checker written
-independently of the implementation"; §7.2's oracle; §7.8's model; the branch's decision T27).
+independently of the implementation"; §7.2's oracle; §7.8's model; TESSERA's decision T27).
 This file is the only interface between the two: the checker is written from the specification
 and this format, never from the Smalltalk.
 

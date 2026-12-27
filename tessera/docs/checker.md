@@ -1,7 +1,7 @@
 # The checker of TESSERA's gate histories (Phase 0a, Phase 0b's staging and Phase 0c)
 
 A checker written apart from the implementation (TESSERA §7.1: "a checker written independently of
-the implementation"; the branch's decision T27): the oracle of §7.2 and the executable model of
+the implementation"; TESSERA's decision T27): the oracle of §7.2 and the executable model of
 §7.8, in Rust, from the specification (`spec/TESSERA_foundation_specification.md`, edition 18's
 `spec/TESSERA-A1-edition-18.md`, and for the status answers 8 and 9 the port's edition MT-1,
 [edition.md](edition.md) §2, decision T40) and the history format

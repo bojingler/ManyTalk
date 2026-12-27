@@ -13,7 +13,7 @@ specification is
 Phases 1 to 3 (an authority home, moves, distributed GC, retained history, forks) and its
 Appendix B are beyond this plan's horizon.
 
-## Where it stands (2026-12-18)
+## Where it stands (2026-12-27)
 
 - TM0 to TM4 are complete. TM4 claims Phase 0a under the port's profile MT-P0-1
   ([docs/profile.md](docs/profile.md)), with the two differences it states (T38): the ledger of
@@ -80,9 +80,7 @@ Appendix B are beyond this plan's horizon.
 - TM7 is complete (2026-12-24 and 25): the security layer, Phase 0b's other half, claimed under the
   profile's version 6 ([docs/conformance-0b.md](docs/conformance-0b.md), 'The trust layer'). Phase 0 as a
   whole waits for `CodeControl` alone (T61).
-- Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
-  merge (T4, T29), and the merge is the final outcome (T5).
-- The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).
+- TM8 is complete: TESSERA is on `main` (D256) and is maintained there (T5).
 
 | Milestone | What it brings | Gate | Status |
 |---|---|---|---|
@@ -94,7 +92,7 @@ Appendix B are beyond this plan's horizon.
 | TM5 | Phase 0b's staging: several homes | §7.8's staging model; §7.2's staging cases | done 2026-12-05 |
 | TM6 | Phase 0c | the outbox lifecycle against the test journal and recipient | done 2026-12-17 |
 | TM7 | The security layer (§6.5), and machines beyond one | the `TS` vectors, the two-peer run and the cases of §7.10 | done 2026-12-25 |
-| TM8 | The merge with `main` | one full check on the exact tree; the hood as separate commits | next; the administrator agreed to it for when TM7 is closed (T71) |
+| TM8 | The merge with `main` | one full check on the exact tree; the hood as separate commits | done after ManyTalk 0.10.0 (T71, D256) |
 
 ## Left open by TM3 and TM4
 
@@ -261,18 +259,18 @@ linked in every `manytalk` (T67, T68), with private keys in files of a directory
 
 ## TM8: the merge with `main`
 
-The administrator agreed on 2026-12-25 that TESSERA merges once the security layer is closed (T71). Main
-is merged in, and one full check passes on the exact tree. The branch also delivers:
+The administrator agreed on 2026-12-25 that TESSERA merges once the security layer is closed (T71), and on
+2026-12-27 to the merge (D256). With it came:
 - the hood as separate commits, each with its ADR amendment;
-- ADR-T01 and the decisions T1 onward, listed for their ADR and D numbers;
+- ADR-T01 and the decisions T1 onward, which keep their numbers;
 - the extension's tests and the run of its two peers in `scripts/check.sh`, under the reference
   executor, two workers and the parallel one; they came with the merge itself, since main's check could
   not run them before (the administrator, 2026-12-15);
 - the hood's entries from [CHANGELOG.md](CHANGELOG.md), copied into ManyTalk's changelog;
-- the `tessera` plugin beside `manytalk`.
+- a paragraph in ManyTalk's README, its roadmap and its conformance statement.
 
-Main and the administrator own the README's status, ManyTalk's roadmap and the conformance
-statement. TESSERA is maintained on `main` afterwards.
+The `tessera` plugin stays in this project, with a marketplace of its own, for as long as a release archive
+does not hold the project (T82).
 
 ## After the merge
 
@@ -303,7 +301,7 @@ Built so far: H1 to H6 and H8 to H14 (see
 
 ## Pages and plugin for application developers
 
-The branch's decisions T34 to T36: the pages in [docs/](docs/), and the Claude Code plugin in
+The decisions T34 to T36: the pages in [docs/](docs/), and the Claude Code plugin in
 [claude-code/](claude-code/README.md). Both are kept true in the same commit as the code they
 describe.
 
@@ -313,11 +311,11 @@ describe.
 | TM3, done | [testing.md](docs/testing.md), [deploying.md](docs/deploying.md) | the skills `testing` and `operating`; the check `tessera/tools/plugin_check.py`, which runs the skills' examples in the project's image |
 | TM4, done | [profile.md](docs/profile.md), [edition.md](docs/edition.md), [modelling.md](docs/modelling.md), [conformance-0a.md](docs/conformance-0a.md) | the skill `modelling` |
 | TM5, TM7, done | updated for staging and for the security layer | updated |
-| TM8 | — | the plugin beside `manytalk`; `manytalk`'s language and concurrency skills told of the third root and the turn |
+| when a release holds the project | — | the plugin beside `manytalk`; `manytalk`'s language and concurrency skills told of the third root and the turn |
 
 ## Open questions on the specification's text
 
-The findings against TESSERA's text that the branch collected for the administrator (ADR-T01's
+The findings against TESSERA's text collected for the administrator (ADR-T01's
 notes of TM2, TM4 and TM5) are answered by v1.6 (2026-12-05), committed unedited; what they ask of
 the port is under 'Left open by TM5'. Those of TM6 and slices 6n and 6o are answered by v1.6's
 second to ninth drafts (2026-12-15 to 23), TM7's first nineteen by its tenth (2026-12-24, with edition
