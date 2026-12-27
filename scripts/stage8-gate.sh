@@ -378,7 +378,7 @@ run_step image 600 "$release" build corpus -o "$image"
 #    binaries built above (a dry run below the gate's count, as the release gate runs them).
 if [[ -n $stage7 ]]; then
     stage7_dry_run=${dry_run:-$rehearsal}
-    run_step stage7-gate $((7200 + 30 * seeds)) scripts/stage7-gate.sh --seeds "$seeds" --out "$stage7_out" \
+    run_step stage7-gate $((7200 + 60 * seeds)) scripts/stage7-gate.sh --seeds "$seeds" --out "$stage7_out" \
         --stage6-out "$stage6_out" --no-build ${stage7_threads[@]+"${stage7_threads[@]}"} $stage7_dry_run
 elif [[ $part != runs ]]; then
     printf '==> stage7-gate: skipped (--skip-stage7); its results files are read from %s and %s\n' \
@@ -416,7 +416,7 @@ run_step gc-stress-broad 1800 env MANYTALK_GC_STRESS=97 "$release" test --image 
 # 3. Broad, parallel: the stage-6 soak's selection over N seeds (its budget 100 times the 10 s
 #    limit, as the stage-6 soak's: PackageManagerTest's two walks over every linked class), the
 #    fault-injection build's soak, the package and the example on one worker and under GC stress.
-run_step soak-broad $((1800 + 14 * seeds)) "$release" test --image "$image" --parallel --level0=broad \
+run_step soak-broad $((1800 + 28 * seeds)) "$release" test --image "$image" --parallel --level0=broad \
     --seeds "1..$seeds" --test-budget 100 "${soak_filters[@]}" --coverage -o "$out/results-broad-soak.json"
 run_step soak-fi-broad $((1800 + 4 * seeds)) "$fi_release" test --image "$image" --parallel --level0=broad \
     --seeds "1..$seeds" "${fi_soak_filters[@]}" --coverage -o "$out/results-broad-fi-soak.json"

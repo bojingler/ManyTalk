@@ -38,8 +38,8 @@ hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so befo
 - **MCP:** `manytalk mcp`, `serve --mcp`, application projects and the Claude Code plugin
   `manytalk` with its guide ([ADR-035](adr/ADR-035-claude-code-mcp.md)).
 
-**On main since 0.9.3** (the CHANGELOG's `[Unreleased]` has each): the Foundation and the Companion of
-2026-12-24, as drafts (D227), and what 0.10.0 takes from them (D221):
+**On main since 0.9.3** (the CHANGELOG's `[0.10.0]` has each): the Foundation and the Companion of
+2026-12-24, as drafts (D227), and what 0.10.0, which is cut from it (D241), takes from them (D221):
 - **Restarts** (§5.5, §18.5; [ADR-040](adr/ADR-040-restarts-and-their-transfers.md)): code around a
   signal offers recoveries, and a handler chooses one, also out of a transaction, which is then
   abandoned.
@@ -63,9 +63,8 @@ hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so befo
   (§§4.9, 4.12 to 4.21).
 
 Main has runtime layout 14 and image format 3, so images are rebuilt; the bytecode format stays 2. Of
-the matrix's 959 rows 720 have tests, 11 are withdrawn, 118 wait as known deviations (stage 10) and 110
-belong to optional facilities that are left out (stage 9). No row planned for 0.10.0 is open. Nothing
-of it has been timed yet (D211).
+the matrix's 959 rows 717 have tests, 11 are withdrawn, 121 wait as known deviations (stage 10) and 110
+belong to optional facilities that are left out (stage 9). No row planned for 0.10.0 is open.
 
 **Released in 0.9.3** (the CHANGELOG's `[0.9.3]` has each), without an optimization (D211), each
 slice reviewed:
@@ -112,18 +111,49 @@ The [README](../README.md) gives the status in short, a line per release.
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
-**0.10.0**, the changes to the Foundation (D221), which main now holds whole (D230 to D240): the version's
-cut, the next full §34.4 baseline (D207), about 5½ hours of a quiet machine, and both release gates.
+**0.10.0**, the changes to the Foundation (D221), which main holds whole (D230 to D240): the version is cut
+(D241), and the full §34.4 baseline (D207) is measured, its three checks held. Repairs that were to follow
+soon after the release went in after the measurement (D254): registrations and unions of footprints, what an
+actor gets of its specification, the causes in a failure's description, a `pass` beside a second signal, and
+Level 0's count of live attempts. What is left are both release gates on the release's commit, and the
+administrator's word.
 
 **0.11** takes up what 0.10.0 leaves:
+- a part of a shared storage that can be lent, first of all (§4.14.1, D247), with the waiting order for each slot
+  and the waiting accesses of the ten cases below; with it, a storage's footprint descriptor that no longer lets
+  its holder read (§7.5), and a control that an actor can use in its later turns (§4.14.4);
+- the other answers of 2026-12-26: footprint descriptors that name what they cover and hold nothing of it, for a
+  failure summary (D248); no handler in between for an error inside a handler's block (D249); parts of a graph that
+  children built (D250); finalizers as an optional facility (D252);
 - `TransactionFailure` for an exception that left a transaction and that nobody handles (D228);
 - the ten cases that D221 puts off, the known deviations of stage 10 among them;
-- the consolidation of the specification into its nine layers, with its one renumbering (D227);
+- an evaluation, in the workspace or over MCP, that waits at its error on request until somebody chooses how it goes
+  on: a restart, a value, the message sent again after its method is defined, or giving up (D243);
+- `#resume` on offer for a `ZeroDivide` outside its process, to answer plans and supervised children (D244);
+- a wait for the next settled child of a task scope, which takes the first result whichever child has it (§10.3, D246);
+- a failed assertion in a child counted as a failure of the test, a real error beside it as an error (D245), and results
+  that name the child and its error;
+- the consolidation of the specification into its nine layers, with its one renumbering (D227, D253);
+- a `^` in a cleanup of a scope that is failing, which never overrides the handler or the restart that is leaving it
+  (§10.8, D251): the runtime drops it in one of the two cases, and the other is repaired;
 - a faster multiplication of large Integers, quadratic today, which also shortens the time in which one
   product holds its worker;
 - for the readings: nested blocks whose answer plans do not apply walk the frames again for each plan,
-  and each offer walks again from the signal, so N nested blocks cost about N²/2 frames; and every
-  signal looks up `isResumable` and takes the locks of two tables (D232).
+  and each offer walks again from the signal, so N nested blocks cost about N²/2 frames;
+- what 0.10.0 costs beside 0.9.3 by instruction counts (217 programs on one worker, half of them within 1 %):
+  - a failure that leaves a task or a transaction, about a fifth more, cause open, and with a payload the
+    count for the size limits (§1.4, §19.8), 1.6 times at 64 elements and 3.2 times at 1,024: its working
+    lists start empty for each failure;
+  - signals sent on through 100 nested handlers and more, up to twice at 1,000: `pass` looks for a signal
+    that it doesn't use, `outer` walks the frames again;
+  - a cleanup that a return runs, which looks for a boundary down to the bottom of the stack;
+  - `awaitOutcome` of a failure and an allocation in a region's `allocateDuring:` with the JIT, a quarter more;
+- what the baseline found beside those: an interpreted loop on two workers or more takes up to 1.6 times 0.9.3's
+  cycles for the same instructions, where its data lie badly in memory, which data is open; a capture plan made
+  without a child, 1.47 times; commits of many threads on disjoint cells, 14 % fewer a second;
+- two rows of the benches that cannot run whole on 0.10.0: `tx_costs --only retry` steps a process by hand and
+  meets the wait for the token (§16.8.2), and `sched_costs --only horizon` runs each test three times in a session,
+  which two tests of `ConformanceWaitingAttemptTest` cannot do, their checkpoints staying passed.
 
 **After 0.10.0** (D211), the readings and the optimizations that wait:
 - **A timed night on the administrator's Windows machine**: ADR-039 H's rows, a park and a wake, a
@@ -138,7 +168,7 @@ cut, the next full §34.4 baseline (D207), about 5½ hours of a quiet machine, a
 | 1 | The JIT's next slices: the cost per entry into compiled code and per callback | ADR-036 B.3 and its notes of WS-J6 and WS-J6b | J6 and J6b done; the three §34.4 checks bind with the JIT on since 0.9.0 (D206) and hold | the slice's readings |
 | 2 | Round L, the everyday library: L1a (objects, reflection, exceptions, numbers, printing, `assert`, `Random`, `ScaledDecimal`, `Point`), then L1c (`Bag`, `SortedCollection`, `Stack`, collections, strings, streams), L1b (`allInstances` within what the caller may see), L3 (date and time), L6 (encodings, Markdown); files and a network client after the TESSERA branch's merge | [library-audit.md](library-audit.md); an ADR for `allInstances`, one for files | L0, L1a (with `ScaledDecimal`) and L1c done; L1b next, an ADR first | the TESSERA branch's merge for files, the network and moving `SystemClock` |
 | 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
-| 4 | The tuning after the collector and the JIT, D38's 5× among it, an open target bound to no release (D208; an iteration inside a transaction costs what it did at 0.7.0, D172) | the engine plan, section 4 | after J5 | readings after both (D82) |
+| 4 | The tuning after the collector and the JIT, D38's 5× among it, an open target bound to no release (D208, D242; an iteration inside a transaction costs what it did at 0.7.0, D172) | the engine plan, section 4 | after J5 | readings after both (D82) |
 | 5 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
 | 6 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
 | 7 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |
@@ -225,7 +255,7 @@ cut, the next full §34.4 baseline (D207), about 5½ hours of a quiet machine, a
   - persisted non-quiescent images;
   - a Linux VM;
   - Unicode text: character properties, case mapping and normalisation (D168);
-  - debugger edit and restart.
+  - the debugger, with edit and restart (§31; the error-report viewer stands in for it until then, D37, D243).
 
   Its parcels supply the larger corpus the levers want.
 
@@ -249,6 +279,13 @@ Each is recorded in the documents for the stream that next works there:
   primitives too and has to be timed.
 - **A child's default lease beneath a quota under `--low-latency`** (0.9.3's known limit; ADR-018
   C.6): the local route doesn't look at the quota.
+- **Shared regions and the footprints of shared storages never retire** (ADR-019's notes of
+  WS-A9.4; 0.10.0's known limit): a region keeps its record, its tag and its control, a footprint
+  of a storage its record, for the session. In 0.10.0's gate, whose tests make many, the simple
+  tests of the soak's second half took three times as long: every batch that retires a region
+  walks all footprint records (`AuthorityTables::retire`). A collection that finds no control and
+  no descriptor could retire both, as it reclaims a shared storage; an index of the footprints by
+  region would end the walk.
 - **What `--level0` runs ahead of a pending error** (0.9.3's known limit; §2.6): an allocation that
   cannot succeed, and a loop without a barrier.
 - **A lease returned inside a nested selection** (RV-RG): the end of the inner `select:during:`
@@ -261,16 +298,10 @@ Each is recorded in the documents for the stream that next works there:
 - **The abort boundary's copy of a payload** (`Encoder::copy_out`, WS-EQ's probes): a shared part is
   copied once for each path to it, so `v -> v` 13 times exceeds `payload_nodes` and the exception
   arrives as `TransactionFailure`; a map from the original to its copy would keep the sharing.
-- **Unions of footprints nested without a bound** (WS-RG; ADR-018's amendment): the walk over a
-  union's parts recurses, so 60 000 `unionOf:` nested in each other, which take minutes to make, end
-  the native stack; 20 000 do not. An explicit stack, as WS-EQ gave the comparison of values.
 - **Two small ones beside WS-RG's repairs**: the boundary engine admits an instance of a protocol
   class before it looks at the tag, so an imitated one crosses and is refused only by the
   primitives; `Warning >> defaultAction` writes on the `Transcript` under the program's selection
   and is refused in a sealed region.
-- **The failure export and a candidate's turn** (WS-RA, not examined): `Encoder::readable` takes
-  `AccessFault::Turn`, a candidate that meets a preceding position's grant, for an unreadable field,
-  without a witness entry; and the export reads an exception's cause that is still lent to a child.
 - **The browser's word of a gap after a class change** (ADR-035's notes of slice WS-MV1): a flush of
   the change notifier between a class sequence's advances of the epoch and its one record reports a
   gap first, and the page's reload takes the place of its own "Defined …". Its compare view may then
@@ -479,15 +510,7 @@ Each is recorded in the documents for the stream that next works there:
 
 ## Open questions for the administrator
 
-Four on the Foundation, none of which 0.10.0 waits for; until they are decided, what is built stays:
-- **Which handlers an error inside a handler block reaches** (§5.5.5): in ManyTalk also those between the
-  handler and the signal, by the ANSI rule not.
-- **Subregions over objects that children built**, once the children's leases have been returned
-  (§4.13.2): refused today.
-- **Footprint descriptors of ranges, subregions and shared storage in an offer's summary** (§19.12.3):
-  withheld today; the cure changes a layout.
-- **Lending a part of a shared storage** (§4.14.2 speaks of it, and no protocol does it): it belongs with
-  the waiting accesses (§4.14.5).
+None on the Foundation: the four that stood here are decided (D247 to D250) and come with 0.11.
 - **The decision queue:** no question in it is open. Its thirteen items are decided
   ([decisions.md](decisions.md), "The decision queue").
 

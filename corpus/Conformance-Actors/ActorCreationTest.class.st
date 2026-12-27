@@ -12,6 +12,10 @@ ActorSpec carries its argument, and the result of the method is the receiver of 
   while the script holds the initialization at its start; the initialization runs all the same and
   the actor serves.
 
+Without an identifier of its own (§15.12.1, §15.1, §4.15.6; ADR-017's amendment to E.1): the creation
+reads its ActorSpec once, with the creator's authority, and what it has judged is what the actor gets.
+A spec need not be completed for that, and one that is not may change meanwhile.
+
 Both executors run every test."
 Class {
 	#name : #ActorCreationTest,
@@ -171,4 +175,86 @@ ActorCreationTest >> testAnActorOutlivesACancelledCreator [
 			self waitUntil: [ self isProcessNamed: 'creator583' waitingOn: #future ].
 			creator cancel.
 			self assert: creator awaitOutcome isCancelled ]
+]
+
+{ #category : #tasks }
+ActorCreationTest class >> specNamed: aString reporter: aReporter arguments: anObject [
+	"A specification that is not completed: ordinary storage of the running process."
+	^ ActorSpec basicNew
+		setName: aString capacity: nil admission: nil pool: nil priority: nil reporter: aReporter arguments: anObject;
+		yourself
+]
+
+{ #category : #tasks }
+ActorCreationTest class >> outcomeOfCreatingFrom: aSpec [
+	"The reference of a new actor, or the name of the error."
+	^ [ (Actor spawn: ConformanceActorProbe with: aSpec) reference ] on: Error do: [ :e | e return: e class name asSymbol ]
+]
+
+{ #category : #tasks }
+ActorCreationTest class >> creationsWhileLending: anIndex of: aSpec holding: anObject asked: anInteger [
+	"Lend the slot anIndex of aSpec, fresh storage of the running child, to a child of its own, which puts
+	41, an Array of its own and anObject there in turn. Create from aSpec anInteger times meanwhile.
+	Answers what came of it, and first what came of the borrower's own attempt: it may read that one slot
+	alone."
+	| lent flag |
+	lent := (AllocationDomain defaultLease temporarySlotsOf: aSpec indices: (Array with: anIndex)) first.
+	flag := SharedStorage size: 2 initial: 0.
+	^ TaskScope run: [ :scope | | borrower outcomes |
+		borrower := scope
+			fork: [ | mine |
+				mine := Array with: 41.
+				flag at: 1 put: 1.
+				[ (flag at: 2) = 0 ] whileTrue: [
+					aSpec instVarAt: anIndex put: 41.
+					aSpec instVarAt: anIndex put: mine.
+					aSpec instVarAt: anIndex put: anObject ].
+				ActorCreationTest outcomeOfCreatingFrom: aSpec ]
+			under: (BorrowRequest exclusive: lent).
+		[ (flag at: 1) = 0 ] whileTrue: [ Processor yield ].
+		outcomes := ((1 to: anInteger) collect: [ :i | self outcomeOfCreatingFrom: aSpec ]) asArray.
+		flag at: 2 put: 1.
+		scope join.
+		(Array with: borrower value) , outcomes ]
+]
+
+{ #category : #tests }
+ActorCreationTest >> testALentFieldOfASpecificationIsNotRead [
+	"Its name and its arguments, one after the other. The spec names its reporter, so that Actor
+	spawn:with: hands it to the runtime as it is, and that slot is not lent. After the return the same spec
+	creates an actor."
+	| log name answers actor |
+	log := self newLog.
+	name := 'lentField'.
+	answers := TaskScope run: [ :scope | | creator |
+		creator := scope fork: [ | tests spec ofName ofArguments |
+			tests := ActorCreationTest.
+			spec := tests specNamed: name reporter: Actor defaultReporter arguments: log.
+			ofName := tests creationsWhileLending: 1 of: spec holding: name asked: 50.
+			ofArguments := tests creationsWhileLending: 7 of: spec holding: log asked: 50.
+			{ ofName asReadOnlyCopy. ofArguments asReadOnlyCopy. tests outcomeOfCreatingFrom: spec } asReadOnlyCopy ].
+		scope join.
+		creator value ].
+	1 to: 2 do: [ :field | | outcomes |
+		outcomes := answers at: field.
+		self assert: 51 equals: outcomes size.
+		self assert: #OwnershipError equals: (outcomes at: 1).
+		2 to: 51 do: [ :i | self assert: #AccessSuspended equals: (outcomes at: i) ] ].
+	actor := answers at: 3.
+	self assert: name equals: actor name.
+	actor send: #note: with: #created.
+	self settle: actor.
+	self assert: #(#created) asArray equals: (self entriesOf: log)
+]
+
+{ #category : #tests }
+ActorCreationTest >> testASpecificationThatIsNotCompletedCreatesAnActor [
+	"With a reporter, and without one."
+	{ Actor defaultReporter. nil } do: [ :reporter | | log actor |
+		log := self newLog.
+		actor := self class outcomeOfCreatingFrom: (self class specNamed: 'raw' reporter: reporter arguments: log).
+		self assert: 'raw' equals: actor name.
+		actor send: #note: with: #created.
+		self settle: actor.
+		self assert: #(#created) asArray equals: (self entriesOf: log) ]
 ]

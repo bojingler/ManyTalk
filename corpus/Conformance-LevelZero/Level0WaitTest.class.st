@@ -6,8 +6,13 @@ buffered. So a wait is a barrier: the attempts are resolved before the process w
 are barriers by their primitive (E.1); these are the others, an access that another transaction's
 grant keeps waiting (§4.16.6), by a primitive or by a bytecode. write:to:beside: and its two sends
 are the body of a test of the binary (level0.rs in manytalk): behind a barrier the wait of a host
-call is met beside an attempt that nobody wants. The holder of the grant gives up
-after 20000 looks, so that a test fails and does not hang. Checks beside the matrix, no rows."
+call is met beside an attempt that nobody wants.
+
+The holder of a grant tells a fault from a late reader. It looks at the reader's row now and then,
+and a reader that waits for the access before it has set the flag is the fault, answered at once. A
+reader that merely comes late, because the system runs its worker late, is waited for: the holder
+gives up only after patience looks, so that a test fails and does not hang. Checks beside the matrix,
+no rows."
 Class {
 	#name : #Level0WaitTest,
 	#superclass : #Level0Case,
@@ -15,13 +20,34 @@ Class {
 }
 
 { #category : #bodies }
+Level0WaitTest class >> patience [
+	"How often a holder looks before it gives up. A look and its yield take a fraction of a
+	microsecond on an idle worker, so this is one or two seconds, where the system may well set a
+	thread aside for ten milliseconds."
+	^ 4000000
+]
+
+{ #category : #bodies }
+Level0WaitTest class >> isWaiting: aString [
+	"Whether the process named aString waits for an access. The answer costs a list of all processes,
+	so a holder asks for it at few of its looks."
+	^ RuntimeDiagnostics processes anySatisfy: [ :row |
+		(row at: 2) = aString and: [ (row at: 5) == #access ] ]
+]
+
+{ #category : #bodies }
 Level0WaitTest class >> holdUntil: aFlag [
-	"Hold the grant until aFlag's cell is 1, and answer #held; #gaveUp after 20000 looks."
+	"Hold the grant until aFlag's cell is 1, and answer #held. Answer #readerWaits when the process
+	named 'reader' waits for the access and the cell, read after its row, is still 0: what should have
+	come before the wait has not. A reader may set the cell between a look at it and one at the row,
+	and then it waits rightly. #gaveUp after patience looks."
 	| var looks |
 	looks := 0.
 	[ (aFlag at: 1) = 1 ] whileFalse: [
 		looks := looks + 1.
-		looks = 20000 ifTrue: [ ^ #gaveUp ].
+		(looks \\ 1000 = 0 and: [ (self isWaiting: 'reader') and: [ (aFlag at: 1) = 0 ] ])
+			ifTrue: [ ^ #readerWaits ].
+		looks = self patience ifTrue: [ ^ #gaveUp ].
 		Processor yield ].
 	^ #held
 ]
@@ -29,21 +55,22 @@ Level0WaitTest class >> holdUntil: aFlag [
 { #category : #bodies }
 Level0WaitTest class >> holdUntilWaiting: aString [
 	"Hold the grant until the process named aString waits for an access, and answer #held; #gaveUp after
-	20000 looks."
+	patience looks."
 	| var looks |
 	looks := 0.
-	[ RuntimeDiagnostics processes anySatisfy: [ :row |
-		(row at: 2) = aString and: [ (row at: 5) == #access ] ] ] whileFalse: [
-			looks := looks + 1.
-			looks = 20000 ifTrue: [ ^ #gaveUp ].
-			Processor yield ].
+	[ looks \\ 100 = 0 and: [ self isWaiting: aString ] ] whileFalse: [
+		looks := looks + 1.
+		looks = self patience ifTrue: [ ^ #gaveUp ].
+		Processor yield ].
 	^ #held
 ]
 
 { #category : #bodies }
-Level0WaitTest class >> awaitGrant [
-	"Go on once a transaction has lent something. The Array is the task's first allocation: a
-	process issues an attempt only once its home region exists (ADR-022 C.1 item 3)."
+Level0WaitTest class >> awaitGrantAs: aString [
+	"Take the name aString, by which the holder of the grant finds this process, and go on once a
+	transaction has lent something. The Array is the task's first allocation: a process issues an
+	attempt only once its home region exists (ADR-022 C.1 item 3)."
+	Processor activeProcess name: aString.
 	Array new: 1.
 	[ RuntimeDiagnostics leases anySatisfy: [ :row | (row at: 2) == #transactionLocal ] ]
 		whileFalse: [ Processor yield ]
@@ -53,7 +80,7 @@ Level0WaitTest class >> awaitGrant [
 Level0WaitTest class >> refusedBeforeTheCellOf: aStorage telling: aFlag [
 	"A copy past the end, which signals, before the read of a cell that a transaction has lent. The
 	read is never made, and the handler lets the transaction go on."
-	self awaitGrant.
+	self awaitGrantAs: 'reader'.
 	^ [ 'abc' copyFrom: 5 to: 9. aStorage at: 1 ]
 		on: SubscriptOutOfBounds
 		do: [ :e | aFlag at: 1 put: 1. e return: #refused ]
@@ -62,7 +89,7 @@ Level0WaitTest class >> refusedBeforeTheCellOf: aStorage telling: aFlag [
 { #category : #bodies }
 Level0WaitTest class >> refusedBeforeTheFieldOf: aFixture telling: aFlag [
 	"As refusedBeforeTheCellOf:telling:, before the read of a field by a bytecode."
-	self awaitGrant.
+	self awaitGrantAs: 'reader'.
 	^ [ 'abc' copyFrom: 5 to: 9. aFixture datum ]
 		on: SubscriptOutOfBounds
 		do: [ :e | aFlag at: 1 put: 1. e return: #refused ]
@@ -71,7 +98,7 @@ Level0WaitTest class >> refusedBeforeTheFieldOf: aFixture telling: aFlag [
 { #category : #bodies }
 Level0WaitTest class >> refusedBeforeTheSlotOf: aFixture telling: aFlag [
 	"As refusedBeforeTheCellOf:telling:, before the read of a field by a primitive."
-	self awaitGrant.
+	self awaitGrantAs: 'reader'.
 	^ [ 'abc' copyFrom: 5 to: 9. aFixture instVarAt: 1 ]
 		on: SubscriptOutOfBounds
 		do: [ :e | aFlag at: 1 put: 1. e return: #refused ]
@@ -82,7 +109,7 @@ Level0WaitTest class >> tellBeforeTheCellOf: aStorage telling: aFlag [
 	"A write that lets the transaction go on, beside an attempt and before the read of a cell that
 	the transaction has lent: under broader Level 0 the write is buffered."
 	| sum |
-	self awaitGrant.
+	self awaitGrantAs: 'reader'.
 	sum := Level0Fixture slowPure: 3.
 	aFlag at: 1 put: 1.
 	^ (aStorage at: 1) + sum
@@ -93,8 +120,7 @@ Level0WaitTest class >> sumOfTheCellOf: aStorage [
 	"The read of a cell that a transaction has lent, beside an attempt that will be accepted. The process
 	takes the name 'sum'."
 	| sum |
-	Processor activeProcess name: 'sum'.
-	self awaitGrant.
+	self awaitGrantAs: 'sum'.
 	sum := Level0Fixture slowPure: 3.
 	^ (aStorage at: 1) + sum
 ]
@@ -139,7 +165,8 @@ Level0WaitTest >> cellOf40 [
 { #category : #support }
 Level0WaitTest >> assertHeld: aRequest until: aFlag while: aTask answers: anObject [
 	"A transaction lends what aRequest names to a child, which holds it until aFlag's cell is 1.
-	Fail unless the child saw that, and aTask answers anObject and leaves no attempt behind."
+	Fail unless the child saw that, and aTask, whose process is named 'reader', answers anObject and
+	leaves no attempt behind."
 	| answers |
 	answers := Transaction atomic: [
 		#(1) parallelCollect: [ :i | Level0WaitTest holdUntil: aFlag ] under: aRequest ].

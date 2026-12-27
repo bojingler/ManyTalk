@@ -150,8 +150,17 @@ Everything in §5.5.5 and §5.5.6 is read from that one rule (`Process::signal_o
 | `outer`, non-resumable | `pass` |
 | Is the signal active? | There is such a frame in this process; else `CannotReturn` |
 
-A `pass` frame always has its signal beneath it, because the passing handler runs for the innermost
-signal frame of the exception. So the frames need no reference to one another.
+A `pass` frame always has its signal beneath it: that of the innermost handler of the exception which runs below
+it and has not ended. So the frames need no reference to one another. *Corrected on 2026-12-27:* this
+said the innermost signal, and that can be a later one. The handler signals the exception again, the default
+action of that signal runs a handler of what it signals itself, or its search runs a predicate, and there the
+exception is passed. The value went to the later signal, and the handler block went on after its `pass`. Now the
+walk passes over the signals above the `on:do:` of the handler, or of the predicate, whose code sends
+(`Process::signal_from`). A default action that sends `pass`, itself or in a handler that it has set up, is no
+such code. The text does not speak of it. It keeps its own signal, which lasts as long as the action does
+(§5.5.6), and the handlers below the running one are asked; where none runs, it is `CannotReturn`.
+`resignalAs:` is relative to the handler too and goes to the same signal (`Process::signal_handled`). `resume:`
+and the restarts go by the innermost signal, as while an `outer` lasts (§5.5.5).
 
 **The standard restart** is not a frame. It is visible exactly when *e* is resumable and no
 reconstruction (`Interpreter::non_resumable_kind`), it takes one argument, and `invokeRestart:
@@ -198,8 +207,12 @@ and has not ended decides.**
   and the one before it decides, with its signal (§18.4, the table on what an exit ends).
 
 `signal_of` sees this on its one walk, at the ended `HandlerRun` frame, which names its handler, and stops
-there. `signal_passed_by` looks for a signal in the same way. `goes_on_with` only counts the signals above a
-delivery and needs no such rule.
+there. `signal_passed_by` looks for a signal in the same way, and so does `goes_on_with`, which asks whether a
+search belongs to the first signal of the exception above a delivery. *Corrected on 2026-12-27:* it
+counted the signals there and wanted one. After an exit the frames of a second signal are still on the stack
+while a cleanup block runs, and a `pass` of the first one there asked a handler that is passed over (§18.5).
+*Rejected:* to count the live ones. The delivering signal can have ended too, and a new `signal` in the cleanup
+block would pass for it.
 
 ### D. Inspection
 
@@ -408,8 +421,8 @@ Built: A to E, without step 3 of E. What the sections above leave open:
   `#resume` and the exception `isResumable`; the runtime adds that it is no reconstruction, and the
   transfer is `Pending::Resume` to the signal's frame. `exceptionRestarts` answers the runtime's half
   as its first element.
-- **Every search for a signal's frame is `signal_of`**: `resume:`, `resignalAs:`, `primAnswer:`, the
-  inspection and the invocation. `return:`, `retry`, `retryUsing:`, `pass` and `outer` look up the
+- **Every search for a signal's frame is `signal_of`**: `resume:`, `primAnswer:`, the inspection and the
+  invocation; that of `resignalAs:` since 2026-12-27 `signal_handled` (section B). `return:`, `retry`, `retryUsing:`, `pass` and `outer` look up the
   active handler (`find_handler`), as before, and `resignalAs:` does so first: without a running
   handler it goes nowhere, although the signal may be active (§5.5.5). `Pending::Resume` names that
   frame (`signal`, in place of `run`), which may be the activation of a default action.
@@ -503,7 +516,7 @@ same for completions, whose machinery this is.
 ## Questions on the text, and how they were settled
 
 The readings below are what is built. The administrator approved the wording for 1 to 3, 5, 6 and 8 on
-2026-12-25, and the text says it now. The seventh is still a question of the text.
+2026-12-25, and the text says it now. The seventh was decided on 2026-12-26, for 0.11.
 
 1. **§5.5.5, a default action that returns after a non-resumable exception was forwarded.** The text
    gives the `outer` expression that value "for a resumable exception" and is silent on the other
@@ -542,6 +555,7 @@ The readings below are what is built. The administrator approved the wording for
    asks the handlers between the first signal point and that `on:do:`, which the first search has
    passed. The text does not decide it. *Settled for 0.10.0:* unchanged. R2 pins today's behaviour
    with a test whose comment says that it is no rule of the text.
+   *Decided for 0.11* (D249): the ANSI rule; the handlers in between are not asked.
 8. **§18.5, the receiver of a carried block that is itself a block of the scope.** The table has the
    receiver "extracted as an argument is", and the second rule below it counts a receiver that is a
    block with what can be exported; the last rule names only "the blocks that its bindings hold".

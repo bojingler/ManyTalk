@@ -1091,28 +1091,6 @@ impl Interpreter {
         Ok(copy)
     }
 
-    /// As [`copy_array`](Self::copy_array) for a copy the runtime makes for its own protocol —
-    /// the parts of a registration's descriptor (ADR-018 C.2) —: in the process's home region
-    /// whatever allocation domain is selected, so a registration made under a lease cannot fail
-    /// after its effect.
-    pub fn copy_runtime_array(
-        &mut self,
-        heap: &mut Heap,
-        process: &mut Process,
-        array: Oop,
-        len: usize,
-    ) -> Result<Oop, VmError> {
-        self.scratch.push(array);
-        let copy = self.new_runtime_array(heap, process, len);
-        let array = self.scratch.pop().expect("pushed above");
-        let copy = copy?;
-        for i in 0..len {
-            let v = rt_slot(heap, array, i)?;
-            rt_set_slot(heap, copy, i, v)?;
-        }
-        Ok(copy)
-    }
-
     /// The arity a selector Symbol implies: keyword selectors count their colons, binary
     /// selectors take one argument, unary selectors none.
     pub fn selector_arity(&self, heap: &Heap, selector: Oop) -> Result<usize, VmError> {

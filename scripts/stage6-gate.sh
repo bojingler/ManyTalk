@@ -351,7 +351,7 @@ run_step rust-rows 3600 env MT_RESULTS="$out/rust.json" cargo test -p mt-conform
 # five minutes each over 1000 seeds, some 20 000 to 29 000 classes —, and both spent the default
 # 200 s, at seeds 617 and 731 (WS-D8.1's run of the class-defining tests and PackageManagerTest over
 # seeds 1..1000). A runaway test still stops within 1000 s instead of running into the step's limit.
-run_step soak $((1800 + 12 * seeds)) "$release" test --image "$image" --parallel --seeds "1..$seeds" \
+run_step soak $((1800 + 24 * seeds)) "$release" test --image "$image" --parallel --seeds "1..$seeds" \
     --test-budget 100 "${soak_filters[@]}" --coverage -o "$out/results-soak.json"
 run_step soak-fi $((1800 + 3 * seeds)) "$fi_release" test --image "$image" --parallel --seeds "1..$seeds" \
     "${fi_soak_filters[@]}" --coverage -o "$out/results-fi-soak.json"

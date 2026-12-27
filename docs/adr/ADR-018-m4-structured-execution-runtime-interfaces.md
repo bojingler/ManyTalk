@@ -483,7 +483,8 @@ sub-lease) and refuse everyone else, the manager included, with `OwnershipError`
 return restores every orec to `Unlocked(saved_version + 1)`, so versions only grow and M5's TL2
 validation sees the change. This is ADR-006 hook 6's `Granted` orec in use; M5's
 transaction-local grants reuse the encoding and the `PENDING_EXTERNAL` bit for the waits of
-§4.16.6. Cell-range footprints over shared storage are not provided in M4 (open question).
+§4.16.6. Cell-range footprints over shared storage are not provided in M4 (question 7; a known
+deviation since 0.10.0, D247).
 
 #### B.6 Return: explicit and mandatory, allocation-free, without a stop (§4.16.1–4.16.2)
 
@@ -1964,7 +1965,8 @@ Questions with defaults that need no decision unless a stream raises them:
 
 7. **Cell ranges of shared storage** (B.5): whole storage only; per-cell `Granted` orecs make ranges
    a registration change, not a layout change.
-   *Closed:* whole storage only, as built.
+   *Closed:* whole storage only, as built. *Open again since 2026-12-26 (D247):* the specification means a
+   part of the storage too (§4.14.1, §20.13.2); built in 0.11, a known deviation until then.
 8. **Endpoint capacity and transfer collections** (F.5): one endpoint record per position;
    compacting them like invocations if a use needs more than `--ledger-endpoints`.
    *Closed:* one record per position, as built.
@@ -5405,3 +5407,138 @@ waited for answer plans (§19.12.6) and is tested since they are taken (ADR-041 
 `testAnEmptyOperationIsRefusedWhereNoChildWouldBeAccepted`), `SelectedRegionTest`
 (`testChildrenAreNotAcceptedIntoARegionHandedOver`), and `growth_excluded`'s unit test in
 `mt-authority`'s `fresh.rs`.
+
+## Amendment (C.8: a range over a live default allocation lease, 2026-12-26)
+
+C.8 refuses a registration with `BorrowConflict` while a grant **or an allocation lease** covers the
+object. A default allocation lease has no grant entry (A9.1), and `AuthorityTables::storage_lent_by`
+asks the grants alone. So `registerRangeOf:from:length:` and `registerDisjointRanges:` accepted an
+object that a running child had allocated by default and installed in the owner's graph. The range
+could then be lent: the borrower was admitted by its grant and the child by its lease, two
+executions at one slot, which §4.21.5 excludes.
+
+`registration_conflict` in `mt-interp`'s `ownership.rs` now asks `AuthorityTables::ordinary_lease_over`
+first, which walks the object's subdivisions as the barrier's fresh-storage verdict does (B.4 step 2)
+and finds explicit and default leases alike. What that leaves, borrows and the leases of another
+transaction, `lent_storage_conflict` answers as before. An access, an allocation and a send do nothing
+more than they did.
+
+*The rest of C.8 has no such gap.* A borrow of the whole region, a union with it and `TransferUnit
+define:` count the region's default leases (`default_lease_count`); a temporary footprint needs the
+issuer's own fresh storage (`check_temporaries`); a subregion takes members with the root's tag alone;
+`basicResize:`, a copy and the reflective accessors pass the barrier, which answers `AccessSuspended`.
+
+**Test.** `ConformanceDefaultAllocationTest >>
+testARangeOfAChildsStorageIsNotLentWhileTheChildRuns`, for both kinds of lease; `mt-authority`'s
+`a_live_lease_covers_what_was_allocated_under_it_until_the_outermost_has_ended`.
+
+## Amendment (B.3, C.8: the arguments of a registration are read once, 2026-12-26)
+
+`regionRegisterSubregion` and `regionRegisterDisjointRanges` take an Array, the second one with an
+Array for each range. They read both with `rt_slot`, the runtime's own read, which asks for no
+authority, and they read them again after the checks: the ranges after an allocation, the subregion
+inside the quiescence round of a shared region, once more to retag the members and once more for the
+descriptor's `PARTS`. An Array may change in between without any safepoint. The borrower of its slot
+runs on another worker, and an Array in a shared region is anybody's to write. `set_tag` then met an
+object that no check had seen: an object of another region or a class got the subregion's tag, a
+completed value lost its immutability, and a SmallInteger, which has no header, ended the VM.
+
+**Rule.** A primitive that acts on what an argument Array holds reads it once, through the barrier with
+the caller's authority (`primitives::read_arguments`), before it checks anything. The copy is what it
+checks and what it acts on. It lies in `Interpreter::scratch` across every allocation and every round, as
+any oop does there. So a lent argument is `AccessSuspended`, a foreign one `OwnershipError`, and behind
+another transaction's local grant the caller waits (ADR-019 F.3), all before any effect. Inside the round
+of a shared region `register_members` checks the tags of the copy again, since the members themselves may
+have moved to another subregion meanwhile.
+
+Asking for authority alone would not do, since no borrow protects an Array of a shared region, nor would
+the copy alone: the owner would act on what §4.15.6 denies it to read. An access, an allocation and a send
+do nothing more than they did; the primitives read one Array through the barrier where they read it twice
+or more without.
+
+**Tests.** `ConformanceBorrowTest >>
+testTheArgumentsOfARegistrationAreReadWithTheOwnersAuthority`, without a race, on both executors;
+`mt-conformance`'s `argument_arrays.rs`, where another worker writes one of six kinds of things into the
+Array at the first stop inside the primitive; `tx_grants.rs`'s
+`a_registration_waits_for_the_array_it_is_given`.
+
+## Amendment (A.2, B.3, G.3: the parts of a descriptor, 2026-12-26)
+
+A descriptor's `PARTS` was an ordinary Array of the home region that `FootprintDescriptor >> parts` handed
+out, though the descriptor itself is read-only (A.2). For a union the runtime reads it: `leaves`, when it
+forms a further union, and `descriptor_coverage`, when the union is lent. The record in the tables names the
+parts too, and nothing compared the two. A union put into its own parts made `leaves` recurse until the
+stack ended, and the process with it. A foreign region's footprint, or a shared storage's, was lent
+without the question whether the issuer may lend it, which is asked for the union's region alone. The barrier
+looks a grant up by the region of the object's tag, so nobody got access to anything by such a loan and
+nobody lost any; the foreign owner went on reading, writing, lending and registering.
+
+1. **`parts` answers a copy**, a union's and a subregion's, made in the process's own region whatever
+   domain is selected. The Array in the descriptor stays what it was, with the tag of the home region, so
+   the boundary engine refuses what it refused: nothing new is admitted. (A read-only Array would be
+   judged by what it holds, rule 2, and a child could then capture the union that its plan lends it.) A
+   process that may not read the Array gets the Array itself, as it did, and can ask it for its size.
+2. **The record says what a union is.** `union_parts` compares each part with the id that the record names at
+   its place; a union for which they differ, by a store through reflection, describes nothing
+   (`InvalidFootprint`). A part's record is older than the union's, so the walk ends.
+3. **Nesting has no bound when a union is formed**, since a program that collects footprints one by one,
+   `unionOf: { union. next }`, nests one with each. `leaves` and `AuthorityTables::footprint_is_valid`
+   recursed, one stack frame for each level. `leaves` keeps a list now, and the tables ask what the
+   union is made of (the amendment on this below). Lending goes eight deep, as it did (`collect_coverage`).
+4. **`unionOf:` reads its Array once**, as the registrations do (the amendment before this one), and
+   `BorrowRequest exclusiveEach:` keeps a copy of its sequence, of which `footprint` answers a copy, since
+   `fill_child_authority` reads it when a child begins, long after the plan was judged.
+
+*What else a descriptive object hands out and the runtime reads later* (by reading): nothing.
+`TransferUnit` and `RegionDescriptor` hold ids and each other, `AllocationRequest` a region's or a lease's
+protected handle and values, `CapturePlan` read-only Arrays or answers a copy (`exposed:`), `AnswerPlan`
+rows that the runtime made read-only. `ActorSpec >> arguments` answers the object itself, which the
+creation of an actor judges for sharing.
+
+**Tests**, which fail without the change: `ConformanceOwnershipTest >>
+testWhatADescriptorIsMadeOfDoesNotChange` and `testAUnionIsWhatItsRecordSays`;
+`ConformanceDisjointPlanTest >> testAPlanKeepsTheFootprintsItWasMadeWith`; `argument_arrays.rs`'s
+`a_union_is_formed_of_the_footprints_that_were_checked`. What stays as it was is in
+`testFootprintsCollectedOneByOneFormAUnion` and `testABorrowerAsksItsFootprintForItsPartsAlone`.
+
+## Amendment (B.3, G.3: what a union is made of, 2026-12-27)
+
+The parts of a union may not overlap, and an empty registration overlaps nothing, itself included (§4.13.4).
+So a union may name an empty range twice, a further union that one twice, and so on. Every walk went from
+part to part and came to each once for every path to it: the validity, the disjointness that `unionOf:`
+checks, the coverage of a loan, the empty registrations that a plan names, and what the boundary engine asks.
+Each level doubles that. Forty lines of a program were enough to occupy the runtime for hours, under the
+lock of the tables, and nine levels with a wide Array for a loan. And the walk for the
+validity kept a list since the amendment on the parts of a descriptor, though the acceptance of a loan
+asks it (`install_grants`), which allocates nothing after the reservation (B.3 step 4, §27.6).
+
+**The record keeps what a union is made of** (`FootprintRecord::registrations`): the ranges, subregions and
+storages it comes to through its parts, each once, in the order of their ids. `add_footprint` puts it together
+from its parts' lists, when a union is formed, where allocating is allowed. The tables' questions go through
+`AuthorityTables::registrations` and have neither a recursion nor a list of their own:
+`footprint_is_valid`, `empty_registrations` and `footprint_holds`. `parts` stays, for
+`union_parts` pairs its ids with the descriptor's Array. The two walks over the descriptors, `leaves` and
+`collect_coverage`, need the objects; they pass over a footprint they have seen. Nothing is lost by it: what
+is not empty can be named only once in a union, or it would overlap itself. A loan's coverage is one list
+of these now, where it repeated the unions' nesting.
+
+**Who has borrowed a registration** (`lenders_of`) is found by the same list. The search looked at the parts of
+the union that was lent and not at those of a union among them, so `unregister:` ended a registration
+that was lent in a union within a union. The loan went on, since its coverage decides about access, but
+§4.13.5 wants `BorrowConflict`.
+
+A registration keeps its id for good, and once it has ended the id answers invalid (G.3), so the list never
+has to change. No image has records of footprints (ADR-017 H), so none has these lists.
+
+> **Known cost.** A union's list is as long as the registrations it is made of, and it stays as long as the
+> records of its region: for an owned region until its owner has ended, and for a shared region, which never
+> retires, until the program ends. A program that collects n footprints one by one keeps n unions and about
+> n²/2 ids of four bytes in all: 2 MB for a thousand, 200 MB for ten thousand. One union of all of them costs
+> n. It took n² steps before as well.
+
+**Tests:** `mt-authority`'s `a_union_asks_each_registration_once_however_often_it_is_named` and
+`a_loan_of_unions_within_unions_is_accepted_without_an_allocation` (a debug build); `executor.rs`'s
+`a_loan_covers_what_a_union_names_again_once`; `ConformanceOwnershipTest >>
+testAnEmptyFootprintIsNamedInAUnionAgainAndAgain`, with forty levels. The first and the third count. For
+the search `mt-authority`'s `a_registration_is_lent_through_unions_of_unions` and `BorrowTest >>
+testWhatIsLentInAUnionOfUnionsStaysRegistered`.

@@ -551,6 +551,10 @@ impl Interpreter {
     /// and for an exhaustion after a release (F.2, cause `Exhausted`). Answers the recovered
     /// slot's issuing frame, `None` when no unreleased segment's slot was found (then the
     /// unreleased stores are undone and the chain closed all the same, the review's N1).
+    ///
+    /// Unlike a resolution it does not wait for the frontier's attempt, which a worker may run on
+    /// until the slot is freed. How that attempt ended is therefore asked once, by
+    /// [`level0_chain_recover`](Self::level0_chain_recover).
     fn level0_chain_recover_from_frontier(
         &mut self,
         heap: &mut Heap,
@@ -580,13 +584,8 @@ impl Interpreter {
         };
         let frame = table.with_issue(slot, |issue| issue.frame);
         let current = table.with_issue(slot, |issue| issue.code_epoch) == self.code_epoch();
-        // The review's N3 (WS-L2.1's finding 11; slice WS-L2.3): a frontier slot its callee
-        // dropped is counted as the resolution counts it — its cause, `liveAttempts` lowered —
-        // and teaches the method its drop (H.2), before the recovery frees it.
-        if table.state(slot) == Level0State::Dropped {
-            let dropped = table.cause(slot);
-            self.level0_count_drop(dropped, table, slot, heap);
-        }
+        // Only `Done` is final here. A slot in any other state may still be dropped by the worker
+        // that runs it, so the recovery counts that attempt's end where it frees the slot.
         let result = if table.state(slot) == Level0State::Done && current {
             self.level0_pass_chain(heap, process, crate::level0::ACCEPTED);
             self.level0_accept_slot(heap, process, table, slot)
@@ -886,6 +885,12 @@ impl Interpreter {
     /// there. Then `#level0Recovered` (R.2) and `#level0Rewound` when the send was rewound to, a
     /// hold at either parking the owner under its checkpoint's frame. Recovery runs no `ensure:`
     /// block and no handler and keeps the process's identity (Companion §2.2).
+    ///
+    /// **Who counts slot *k*'s attempt** (ADR-028's amendment of D.4). Each attempt leaves
+    /// `liveAttempts` once. The caller has counted it where `cause` says how it ended — a callee's
+    /// drop, a stale epoch — and where `result` is its accepted answer. Under `Barrier` and
+    /// `Exhausted` nobody has looked at it, and it may end while the recovery runs: it is counted
+    /// here, by the same look at the slot that decides how it is freed.
     pub(crate) fn level0_chain_recover(
         &mut self,
         heap: &mut Heap,
@@ -961,9 +966,21 @@ impl Interpreter {
             }
             (_, None) => {
                 self.level0_restore(process, table, slot);
+                #[cfg(test)]
+                if let Some(step) = tests::BEFORE_THE_LOOK.take() {
+                    step();
+                }
+                let uncounted = matches!(cause, RecoverCause::Barrier | RecoverCause::Exhausted);
+                // One look: a worker may drop the attempt between two of them.
                 if table.state(slot) == Level0State::Dropped {
+                    if uncounted {
+                        // As the resolution counts it (the review's N3): the drop with its cause,
+                        // the gauge, and the lesson for the method (H.2).
+                        let dropped = table.cause(slot);
+                        self.level0_count_drop(dropped, table, slot, heap);
+                    }
                     table.free(slot);
-                } else if matches!(cause, RecoverCause::Barrier | RecoverCause::Exhausted) {
+                } else if uncounted {
                     // The frontier's attempt still without an outcome: dropped, and its send
                     // executed inline once.
                     self.level0_abandon(heap, table, slot, DropCause::Cancelled);
@@ -1278,8 +1295,16 @@ impl Interpreter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mt_heap::HeapConfig;
-    use mt_process::ProcessKind;
+    use mt_core::{ClassIndex, WorkerId};
+    use mt_heap::{AllocRequest, HeapConfig, RootSet};
+    use mt_process::{Level0Ref, ProcessKind};
+
+    thread_local! {
+        /// What the next recovery of this thread runs before its look at the slot, in place of a
+        /// step of the worker that runs the attempt.
+        pub(super) static BEFORE_THE_LOOK: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+            const { std::cell::Cell::new(None) };
+    }
 
     fn process(pid: u64) -> Process {
         Process::new(
@@ -1299,19 +1324,22 @@ mod tests {
         Box::new(p)
     }
 
-    #[test]
-    fn a_dropped_slot_at_the_frontier_is_counted_when_a_barrier_recovers_it() {
-        // WS-L2.1's finding 11 (the review's N3; slice WS-L2.3): the frontier recovery both a
-        // barrier inside a primitive and an exhaustion after a release use frees a `Dropped`
-        // slot, whose drop the helper published and no resolution has seen. The recovery counts
-        // it — the drop by its cause, the live gauge lowered —, as the resolution does; without
-        // that `liveAttempts` drifted up by one per such recovery.
-        let mut heap = Heap::new(HeapConfig {
+    /// An owner with an open chain of one segment, whose slot 0 a worker has claimed, and the live
+    /// gauge raised as the issue raises it: with the slot's reference and the shell the worker runs.
+    fn chain_of_one() -> (
+        Heap,
+        Interpreter,
+        Process,
+        Arc<Level0Table>,
+        Level0Ref,
+        Box<Process>,
+    ) {
+        let heap = Heap::new(HeapConfig {
             initial_words: 1 << 12,
             max_words: 1 << 16,
             ..HeapConfig::default()
         });
-        let mut interp = Interpreter::new(&heap);
+        let interp = Interpreter::new(&heap);
         let mut owner = process(7);
         let frame = owner.push_frame(mt_process::Frame::new(
             mt_process::FrameKind::Method,
@@ -1326,8 +1354,6 @@ mod tests {
             issue.layer = 0;
         });
         let running = table.claim(reference, false).expect("claimed");
-        table.drop_attempt(reference, running, DropCause::Guard);
-        assert_eq!(table.state(0), Level0State::Dropped);
         let mut chain = Box::new(Attempt::new(
             AttemptId(11),
             FrameRef::default(),
@@ -1349,11 +1375,23 @@ mod tests {
         });
         owner.attempt = Some(chain);
         owner.level0 = Some(Arc::clone(&table));
-        // The issue raised the live gauge.
         let counters = interp.world.level0_counters().worker(interp.worker);
         counters
             .live_attempts
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        (heap, interp, owner, table, reference, running)
+    }
+
+    #[test]
+    fn a_dropped_slot_at_the_frontier_is_counted_when_a_barrier_recovers_it() {
+        // WS-L2.1's finding 11 (the review's N3; slice WS-L2.3): the frontier recovery both a
+        // barrier inside a primitive and an exhaustion after a release use frees a `Dropped`
+        // slot, whose drop the helper published and no resolution has seen. The recovery counts
+        // it — the drop by its cause, the live gauge lowered —, as the resolution does; without
+        // that `liveAttempts` drifted up by one per such recovery.
+        let (mut heap, mut interp, mut owner, table, reference, running) = chain_of_one();
+        table.drop_attempt(reference, running, DropCause::Guard);
+        assert_eq!(table.state(0), Level0State::Dropped);
         assert_eq!(
             interp.level0_chain_recover_frontier(&mut heap, &mut owner),
             Step::ModeSwitch
@@ -1363,6 +1401,64 @@ mod tests {
         assert_eq!(sum[13], 0, "liveAttempts lowered");
         assert_eq!(sum[16], 1, "one recovery");
         assert_eq!(table.state(0), Level0State::Free, "the slot freed");
+        assert!(!owner.level0_chain_open(), "the chain closed");
+    }
+
+    #[test]
+    fn a_recovery_counts_the_drop_it_finds_and_teaches_the_method() {
+        // ADR-028's amendment of D.4: under `Barrier` nobody has looked at the attempt before the
+        // recovery frees its slot. It takes the drop with its own cause, and the method is
+        // suppressed as after any drop (H.2).
+        let (mut heap, mut interp, mut owner, table, reference, running) = chain_of_one();
+        // Any object stands for the method, which a lesson knows by its identity hash.
+        let request = AllocRequest::pointers(ClassIndex::new(2).unwrap(), 0);
+        let method = heap
+            .alloc(WorkerId(0), &mut RootSet::new(), request)
+            .unwrap();
+        table.with_issue(0, |issue| {
+            issue.method = method;
+            issue.class_key = 5;
+            issue.selector_hash = 9;
+        });
+        table.drop_attempt(reference, running, DropCause::Exception);
+        interp.level0_chain_recover(
+            &mut heap,
+            &mut owner,
+            &table,
+            0,
+            RecoverCause::Barrier,
+            None,
+        );
+        let sum = interp.world.level0_counters().snapshot();
+        assert_eq!((sum[3], sum[5]), (1, 1), "the drop and its cause");
+        assert_eq!(sum[13], 0, "liveAttempts lowered");
+        assert_eq!((table.state(0), table.live()), (Level0State::Free, 0));
+        let method_hash = heap.ident_hash(method);
+        let predictor = interp.level0_predictor();
+        let at = predictor.find(5, 9, method_hash).expect("a record");
+        assert_eq!(predictor.records[at].suppression(), Some(false));
+    }
+
+    #[test]
+    fn an_attempt_dropped_while_a_barrier_recovers_it_is_counted_once() {
+        // The worker drops the attempt after the frontier's recovery has begun and before the slot
+        // is freed, as a send does that signals just as its owner meets an error (ADR-022 C.8 as
+        // amended). Two looks at the slot, one that counted and one that freed, let it go
+        // uncounted.
+        let (mut heap, mut interp, mut owner, table, reference, running) = chain_of_one();
+        let worker = Arc::clone(&table);
+        BEFORE_THE_LOOK.set(Some(Box::new(move || {
+            worker.drop_attempt(reference, running, DropCause::Exception);
+        })));
+        assert_eq!(
+            interp.level0_chain_recover_frontier(&mut heap, &mut owner),
+            Step::ModeSwitch
+        );
+        assert!(BEFORE_THE_LOOK.take().is_none(), "the worker had its step");
+        let sum = interp.world.level0_counters().snapshot();
+        assert_eq!((sum[3], sum[5]), (1, 1), "the drop and its cause");
+        assert_eq!(sum[13], 0, "liveAttempts lowered");
+        assert_eq!((table.state(0), table.live()), (Level0State::Free, 0));
         assert!(!owner.level0_chain_open(), "the chain closed");
     }
 

@@ -2,7 +2,9 @@
 ADR-020 I.1, I.2, D.3, R.1–R.2): transaction order does not override the accepted disjoint plan.
 The fixture — two shared reference slots, registered singleton footprints for them and the
 complete disjoint plan — is ConformanceAuthorityPlanFixture's, created outside the transaction;
-the body is §20.13.2's verbatim but for the plan's one under: argument (ADR-013). It runs under
+the body is §20.13.2's verbatim but for the plan's one under: argument (ADR-013). The two slots are
+those of an Array in a shared region: a SharedStorage lends only as a whole, so the test shows the
+row's rule and not yet the row, a known deviation (#'lending a part of a shared storage'). It runs under
 both executors: the answer does not depend on the physical order (ADR-020 R.2), and the reference
 executor runs C0 before C1 in enumeration order, as §20.13.2 asks.
 
@@ -17,7 +19,6 @@ Class {
 
 { #category : #tests }
 ConformanceAuthorityPlanTest >> testTransactionOrderDoesNotOverrideTheAcceptedPlan [
-	<conforms: 'R-20.13.2-01'>
 	<conforms: 'F-34.3-254'>
 	| fixture storage disjointPlan answers |
 	"§20.13.2 'Required executable counterexample' (§20.13.1: 'Transaction order determines which

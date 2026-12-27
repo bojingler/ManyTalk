@@ -156,7 +156,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRollbackTest>>testAllocationDomainRestoredAcrossARetry"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-015"
@@ -176,7 +176,7 @@ source = "spec/foundation_specification.md:14554"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceDisjointPlanTest>>testAnEmptyRangeIsLentBesideItsWholeObject"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-236"
@@ -186,7 +186,7 @@ source = "spec/foundation_specification.md:14555"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceDisjointPlanTest>>testAnEmptyRangeIsNotLentTwiceInOnePartition"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-016"
@@ -266,7 +266,7 @@ source = "spec/foundation_specification.md:14563"
 class = "B"
 stage = 1
 tests = ["Conformance-TransactionLocal.ConformanceLeaseReturnTest>>testAnOrdinaryLeaseIsNotReturnedInsideATransaction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-238"
@@ -276,7 +276,7 @@ source = "spec/foundation_specification.md:14564"
 class = "B"
 stage = 1
 tests = ["Conformance-TransactionLocal.ConformanceLeaseReturnTest>>testAReturnedLeaseIsRefusedInsideATransaction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-239"
@@ -286,7 +286,7 @@ source = "spec/foundation_specification.md:14565"
 class = "B"
 stage = 1
 tests = ["Conformance-TransactionLocal.ConformanceLeaseReturnTest>>testATransactionLocalLeaseIsNotReturnedByItsCallback"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-240"
@@ -296,7 +296,7 @@ source = "spec/foundation_specification.md:14566"
 class = "B"
 stage = 1
 tests = ["Conformance-TransactionLocal.ConformanceLeaseReturnTest>>testAnOrdinaryLeaseOutlastsAnAbort"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-241"
@@ -307,7 +307,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Conformance-TransactionLocal.ConformanceLeaseReturnTest>>testAnOrdinaryLeaseOutlastsAnInternalRetry"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-242"
@@ -317,7 +317,7 @@ source = "spec/foundation_specification.md:14568"
 class = "B"
 stage = 1
 tests = ["Conformance-TransactionLocal.ConformanceLeaseReturnTest>>testAnOrdinaryLeaseOutlastsAPublication"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-243"
@@ -327,7 +327,7 @@ source = "spec/foundation_specification.md:14569"
 class = "B"
 stage = 1
 tests = ["Conformance-TransactionLocal.ConformanceLeaseReturnTest>>testAWriteWaitsForTheReturnOfAReadOnlyLease"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-244"
@@ -337,7 +337,7 @@ source = "spec/foundation_specification.md:14570"
 class = "B"
 stage = 1
 tests = ["Conformance-TransactionLocal.ConformanceLeaseReturnTest>>testAReturnWaitsForADescendantsTransaction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-245"
@@ -347,7 +347,7 @@ source = "spec/foundation_specification.md:14571"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testAnExclusiveGrantReturnsUnderAnOpenTransaction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-246"
@@ -357,7 +357,7 @@ source = "spec/foundation_specification.md:14572"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testAReadOnlyGrantReturnsUnderAnOpenTransaction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-247"
@@ -368,7 +368,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Kernel-Tests.TransactionTest>>testARedefinedConstantRetriesTheTransaction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-248"
@@ -390,7 +390,7 @@ source = "spec/foundation_specification.md:14575"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testAnAllocationLeaseReturnsUnderAnOpenTransaction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-250"
@@ -400,7 +400,7 @@ source = "spec/foundation_specification.md:14576"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testNoTransactionHoldsARefusalAndTheAccessSucceeding"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-251"
@@ -411,7 +411,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testAnAttemptThatMetARefusalIsNotEstablishedAfterTheReturn"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-252"
@@ -421,7 +421,7 @@ source = "spec/foundation_specification.md:14578"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testAWriteIsNeverRefusedAndThenDoneInItsHandler"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-253"
@@ -431,7 +431,7 @@ source = "spec/foundation_specification.md:14579"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testNoTransactionIsEstablishedWhileABorrowOfWhatItReadIsLive"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-023"
@@ -461,7 +461,7 @@ source = "spec/foundation_specification.md:14582"
 class = "B"
 stage = 1
 tests = ["Conformance-TransactionLocal.ConformanceAuthorityPlanTest>>testTransactionOrderDoesNotOverrideTheAcceptedPlan"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-025"
@@ -492,7 +492,7 @@ source = "spec/foundation_specification.md:14585"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testASealedSelectedRegionRefusesOrdinaryAllocations"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-256"
@@ -502,7 +502,7 @@ source = "spec/foundation_specification.md:14586"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testFailuresAreReportedByTheirOwnExceptionsInASealedRegion"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-257"
@@ -512,7 +512,7 @@ source = "spec/foundation_specification.md:14587"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testAllocationSucceedsAgainOnceTheUnitIsDissolved"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-258"
@@ -522,7 +522,7 @@ source = "spec/foundation_specification.md:14588"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testATransferredSelectedRegionRefusesItsPreviousOwner"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-259"
@@ -532,7 +532,7 @@ source = "spec/foundation_specification.md:14589"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testUnderNestedSelectionsABlockAndAnExceptionBelongToNeitherRegion"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-260"
@@ -542,7 +542,7 @@ source = "spec/foundation_specification.md:14590"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testABlockStoredInTheRegionKeepsItFromATransfer"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-261"
@@ -552,7 +552,7 @@ source = "spec/foundation_specification.md:14591"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testAVariableStaysWithItsBlocksCreatorWhenTheRegionGoes"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-262"
@@ -562,7 +562,7 @@ source = "spec/foundation_specification.md:14592"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testAnExclusiveBorrowLeavesTheOwnersVariablesAlone"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-263"
@@ -572,7 +572,7 @@ source = "spec/foundation_specification.md:14593"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testAnOwnedRegionLentExclusivelyRefusesItsOwner"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-264"
@@ -582,7 +582,7 @@ source = "spec/foundation_specification.md:14594"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testASharedRegionLentExclusivelyRefusesEveryOtherExecution"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-265"
@@ -592,7 +592,7 @@ source = "spec/foundation_specification.md:14595"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testTheHolderAllocatesUnderAnExclusiveBorrowAlone"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-266"
@@ -602,7 +602,7 @@ source = "spec/foundation_specification.md:14596"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testAReadOnlyBorrowOfTheWholeRegionRefusesItsOwner"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-267"
@@ -634,7 +634,7 @@ source = "spec/foundation_specification.md:14599"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceRedelegationTest>>testSealingAndLeasesExcludeEachOther"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-270"
@@ -712,7 +712,7 @@ source = "spec/foundation_specification.md:14606"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.WeakReferencesTest>>testASlotIsClearedOnlyWhenNothingElseReachesItsReferent"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-277"
@@ -858,7 +858,7 @@ class = "I"
 applies_to = "collection timing"
 stage = 1
 tests = ["Conformance-Execution.WeakReferencesTest>>testAYieldedReferentIsClearedOnceItsTemporaryIsRebound"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-290"
@@ -914,7 +914,7 @@ source = "spec/foundation_specification.md:14624"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.WeakReferencesTest>>testAWeakReferenceIsMadeAndReadInATransaction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-295"
@@ -1302,7 +1302,7 @@ class = "I"
 applies_to = "collection timing"
 stage = 1
 tests = ["Conformance-Execution.WeakReferencesTest>>testACallableAndAPlanHoldWhatTheyCarry"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-329"
@@ -1335,7 +1335,7 @@ source = "spec/foundation_specification.md:14661"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.WeakReferencesTest>>testAPublishedReferentAgreesAfterACollectionBeforeTheCommit", "Conformance-Execution.WeakReferencesTest>>testAPublishedReferentAgreesWithItsWeakSlot"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-332"
@@ -1384,7 +1384,7 @@ class = "I"
 applies_to = "collection timing: transactional retention"
 stage = 1
 tests = ["Conformance-Execution.WeakReferencesTest>>testAReferentNoTransactionDeliveredIsCleared"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-336"
@@ -1466,7 +1466,7 @@ source = "spec/foundation_specification.md:14673"
 class = "B"
 stage = 1
 tests = ["Conformance-Transfer.ConformanceTransferTest>>testAReadyResultIsClaimableHoweverLate"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-033"
@@ -1620,7 +1620,7 @@ source = "spec/foundation_specification.md:14688"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testAnAnsweredCallbackHandsOverAUnit"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-339"
@@ -1630,7 +1630,7 @@ source = "spec/foundation_specification.md:14689"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testAnAnswerSuppliesNoStorage"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-340"
@@ -1640,7 +1640,7 @@ source = "spec/foundation_specification.md:14690"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testARestartThatAnswersAnOrdinaryValueFailsTheContract"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-341"
@@ -1650,7 +1650,7 @@ source = "spec/foundation_specification.md:14691"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testOneHandoffFollowsTheAnswer"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-342"
@@ -1660,7 +1660,7 @@ source = "spec/foundation_specification.md:14692"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testADeclinedOfferFailsTheCollection"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-343"
@@ -1670,7 +1670,7 @@ source = "spec/foundation_specification.md:14693"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testAHandlerThatLeavesDiscardsEveryUnitFirst"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-344"
@@ -1680,7 +1680,7 @@ source = "spec/foundation_specification.md:14694"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testASiblingsFailureWithdrawsTheOffer"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-345"
@@ -1690,7 +1690,7 @@ source = "spec/foundation_specification.md:14695"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testATurnAnswersAnOffer"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-346"
@@ -1700,7 +1700,7 @@ source = "spec/foundation_specification.md:14696"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testTheOperationAgainUnderAPlanBuildsEveryUnitAnew"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-047"
@@ -1760,7 +1760,7 @@ source = "spec/foundation_specification.md:14702"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.IdentityEqualityTest>>testAnIdentityObjectEqualsNoValue"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-348"
@@ -1770,7 +1770,7 @@ source = "spec/foundation_specification.md:14703"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.IdentityEqualityTest>>testAnIdentityObjectEqualsNoValueThroughSuperAndReflection"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-349"
@@ -1780,7 +1780,7 @@ source = "spec/foundation_specification.md:14704"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.IdentityEqualityTest>>testAHashedCollectionKeepsTheBranchesApart"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-350"
@@ -1790,7 +1790,7 @@ source = "spec/foundation_specification.md:14705"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.IdentityEqualityTest>>testNoClassDefinesAProtectedSelector"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-351"
@@ -1800,7 +1800,7 @@ source = "spec/foundation_specification.md:14706"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.IdentityEqualityTest>>testTheNegationsNegate"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-352"
@@ -1810,7 +1810,7 @@ source = "spec/foundation_specification.md:14707"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.IdentityEqualityTest>>testNotEqualNegatesTheReceiversEquality"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-353"
@@ -1820,7 +1820,7 @@ source = "spec/foundation_specification.md:14708"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.IdentityEqualityTest>>testNotEqualNeedsABoolean"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-354"
@@ -1830,7 +1830,7 @@ source = "spec/foundation_specification.md:14709"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.IdentityEqualityTest>>testSuperNotEqualNegatesTheReceiversOwnEquality"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-355"
@@ -1840,7 +1840,7 @@ source = "spec/foundation_specification.md:14710"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.IdentityEqualityTest>>testSuperOfAProtectedSelectorIsTheSendToSelf"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-356"
@@ -1850,7 +1850,7 @@ source = "spec/foundation_specification.md:14711"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.IdentityEqualityTest>>testReflectiveQueriesAboutProtectedSelectors"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-357"
@@ -1860,7 +1860,7 @@ source = "spec/foundation_specification.md:14712"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.IdentityEqualityTest>>testReflectiveQueriesAboutAnIdentityClassesOwnEquality"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-052"
@@ -1890,7 +1890,7 @@ source = "spec/foundation_specification.md:14715"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.ValueEqualityTest>>testCompletionChecksFieldsOutsideTheKey"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-359"
@@ -1900,7 +1900,7 @@ source = "spec/foundation_specification.md:14716"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.ValueEqualityTest>>testSixtyFourSharedLevelsCompareAndHash"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-360"
@@ -1910,7 +1910,7 @@ source = "spec/foundation_specification.md:14717"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceValueSizeTest>>testASharedValueCrossesAndIsExportedIntact"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-361"
@@ -1920,7 +1920,7 @@ source = "spec/foundation_specification.md:14718"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceValueSizeTest>>testEqualValuesAreExportedAlikeHoweverTheyWereBuilt"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-362"
@@ -1930,7 +1930,7 @@ source = "spec/foundation_specification.md:14719"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceValueSizeTest>>testEqualValuesAreExportedAlikeHoweverTheyWereBuilt"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-363"
@@ -1940,7 +1940,7 @@ source = "spec/foundation_specification.md:14720"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceValueSizeTest>>testAPayloadCountsEqualComponentsOnce"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-364"
@@ -1950,7 +1950,7 @@ source = "spec/foundation_specification.md:14721"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceValueSizeTest>>testANumberCountsItsBits"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-365"
@@ -1960,7 +1960,7 @@ source = "spec/foundation_specification.md:14722"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceValueSizeTest>>testANumberCountsItsBits"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-366"
@@ -1970,7 +1970,7 @@ source = "spec/foundation_specification.md:14723"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceValueSizeTest>>testIntegersCountAlikeHoweverTheyWereComputed"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-367"
@@ -1980,7 +1980,7 @@ source = "spec/foundation_specification.md:14724"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.ValueEqualityTest>>testFortySharedLevelsAreHeld"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-054"
@@ -2222,7 +2222,7 @@ source = "spec/foundation_specification.md:14747"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.ConformanceCoreValuesTest>>testMaxAndMinAnswerAnOperand"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-231"
@@ -2265,7 +2265,7 @@ source = "spec/foundation_specification.md:14751"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.ConformanceCoreValuesTest>>testCoreValuesBehaveAsValues"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-370"
@@ -2275,7 +2275,7 @@ source = "spec/foundation_specification.md:14752"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.ConformanceCoreValuesTest>>testValuesMadeAtRunTimeAreTheLiterals"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-371"
@@ -2285,7 +2285,7 @@ source = "spec/foundation_specification.md:14753"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.ArrayLiteralTest>>testLiteralsWithEqualElementsAreOneValue"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-372"
@@ -2295,7 +2295,7 @@ source = "spec/foundation_specification.md:14754"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.ArrayLiteralTest>>testAResultCollectionEqualsNoLiteral"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-373"
@@ -2305,7 +2305,7 @@ source = "spec/foundation_specification.md:14755"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.ArrayLiteralTest>>testALiteralCrossesEveryBoundaryAsItself"]
-status = "planned"
+status = "passing"
 notes = "The clause on instance enumeration has no subject: ManyTalk provides none (§28.4 requires it only where a corpus offers it)."
 
 [[requirement]]
@@ -2316,7 +2316,7 @@ source = "spec/foundation_specification.md:14756"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.ArrayLiteralTest>>testABraceExpressionMakesANewArrayEachTime"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-375"
@@ -2326,7 +2326,7 @@ source = "spec/foundation_specification.md:14757"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.ArrayLiteralTest>>testTheCoreDomainsStayDistinct"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-376"
@@ -2336,7 +2336,7 @@ source = "spec/foundation_specification.md:14758"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.ArrayLiteralTest>>testAStringBuilderIsAnIdentityObject"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-377"
@@ -2346,7 +2346,7 @@ source = "spec/foundation_specification.md:14759"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.IdentityEqualityTest>>testAClassIsAnIdentityObject"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-378"
@@ -2356,7 +2356,7 @@ source = "spec/foundation_specification.md:14760"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.IdentityEqualityTest>>testAnExceptionIsAnIdentityObject"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-379"
@@ -2366,7 +2366,7 @@ source = "spec/foundation_specification.md:14761"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.ConformanceCoreValuesTest>>testCoreValuesArriveAsThemselves"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-191"
@@ -2411,7 +2411,7 @@ source = "spec/foundation_specification.md:14765"
 class = "B"
 stage = 1
 tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testARecursiveConstructionThreeLevelsDeep"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-381"
@@ -2421,7 +2421,7 @@ source = "spec/foundation_specification.md:14766"
 class = "B"
 stage = 1
 tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testACounterFollowsTheFamilysLogicalOrder", "Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testACounterFollowsTheLogicalOrderWithMembersAhead"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-382"
@@ -2431,7 +2431,7 @@ source = "spec/foundation_specification.md:14767"
 class = "B"
 stage = 1
 tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testAHandledGrandchildFailureStaysInItsMember"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-383"
@@ -2441,7 +2441,7 @@ source = "spec/foundation_specification.md:14768"
 class = "B"
 stage = 1
 tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testAnEscapingGrandchildFailureDiscardsItsMember"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-384"
@@ -2451,7 +2451,7 @@ source = "spec/foundation_specification.md:14769"
 class = "B"
 stage = 1
 tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testACancelledMembersGrandchildrenSettleFirst", "Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testACandidateWaitingAtItsCollectionIsCancelled"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-385"
@@ -2461,7 +2461,7 @@ source = "spec/foundation_specification.md:14770"
 class = "B"
 stage = 1
 tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testAFailureDiscardsWhatItEscapesAtEachLevel"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-386"
@@ -2471,7 +2471,7 @@ source = "spec/foundation_specification.md:14771"
 class = "B"
 stage = 1
 tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testTheNestedExample"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-387"
@@ -2495,7 +2495,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testAnInvalidatedNestedFailureTakesItsRecoveryAlong"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-389"
@@ -2506,7 +2506,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testANestedDerivedCancellationGoesWithARetry", "Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testANestedDerivedCancellationGoesWithItsMembersReexecution"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-195"
@@ -2561,7 +2561,7 @@ source = "spec/foundation_specification.md:14779"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAbortBoundaryTest>>testAWarningSignalledAgainStaysInside", "Conformance-Transactions.ConformanceResignalTest>>testTheHandlerGoesOnAndTheTransactionCommits"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-390"
@@ -2571,7 +2571,7 @@ source = "spec/foundation_specification.md:14780"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testReturnInsideATransactionAbandonsIt"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-391"
@@ -2581,7 +2581,7 @@ source = "spec/foundation_specification.md:14781"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testRetryAndResumeInsideATransactionAbandonIt"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-392"
@@ -2591,7 +2591,7 @@ source = "spec/foundation_specification.md:14782"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testAnObjectOfTheTransactionCannotBeReturned"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-393"
@@ -2601,7 +2601,7 @@ source = "spec/foundation_specification.md:14783"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceTransferredBlockTest>>testAReplacementBlockThatUsesItsReceiverAlone"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-394"
@@ -2611,7 +2611,7 @@ source = "spec/foundation_specification.md:14784"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceTransferredBlockTest>>testAReplacementBlockReadsWhatTheTransactionRead"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-395"
@@ -2621,7 +2621,7 @@ source = "spec/foundation_specification.md:14785"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testAReplacementBlockOverAnObjectOfTheTransactionIsRefused"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-396"
@@ -2631,7 +2631,7 @@ source = "spec/foundation_specification.md:14786"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceTransferredBlockTest>>testABlockFromBeforeAndALiteralAsAnArgument"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-397"
@@ -2641,7 +2641,7 @@ source = "spec/foundation_specification.md:14787"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceTransferredBlockTest>>testTwoArgumentsOfARestartShareATemporary"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-398"
@@ -2651,7 +2651,7 @@ source = "spec/foundation_specification.md:14788"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testPassAndOuterInsideATransactionDiscardIt"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-399"
@@ -2661,7 +2661,7 @@ source = "spec/foundation_specification.md:14789"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testOnlyASignalReachesAHandlerAroundTheTransaction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-400"
@@ -2671,7 +2671,7 @@ source = "spec/foundation_specification.md:14790"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testOuterHasTheAnsweredValue"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-401"
@@ -2681,7 +2681,7 @@ source = "spec/foundation_specification.md:14791"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testARestartAroundOuterIsChosen"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-402"
@@ -2691,7 +2691,7 @@ source = "spec/foundation_specification.md:14792"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testASignalFromOutsideHasNoOfferInside"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-403"
@@ -2701,7 +2701,7 @@ source = "spec/foundation_specification.md:14793"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testOuterWithoutAnApplicableEntry"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-404"
@@ -2711,7 +2711,7 @@ source = "spec/foundation_specification.md:14794"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testAHandlerOfTheTransactionAbandonsTheChildAlone"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-197"
@@ -2758,7 +2758,7 @@ source = "spec/foundation_specification.md:14800"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.WeakReferencesTest>>testAClearedReferentIsYieldedByNoLaterRead"]
-status = "planned"
+status = "passing"
 notes = "The clause on instance enumeration has no subject: ManyTalk provides none (§28.4 requires it only where a corpus offers it)."
 
 [[requirement]]
@@ -2809,7 +2809,7 @@ source = "spec/foundation_specification.md:14808"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceCollectionTest>>testAnInadmissibleOperandFailsItsProducer"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-406"
@@ -2819,7 +2819,7 @@ source = "spec/foundation_specification.md:14809"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceCollectionTest>>testParentRecoveryFindsTheEstablishedSiblingOfAnInadmissibleOperand"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-407"
@@ -2830,7 +2830,7 @@ class = "I"
 applies_to = "resource-failure injection"
 stage = 1
 tests = ["Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAFailedOperandDeliveryIsAnOperationLevelFailure"]
-status = "planned"
+status = "passing"
 notes = "A fault-injection row: its test belongs in Conformance-Exhaustion, which the stage-6 gate runs in the fault-injection build in both modes and judges with stages 1 to 6."
 
 [[requirement]]
@@ -2891,7 +2891,7 @@ source = "spec/foundation_specification.md:14816"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceFailureExitTest>>testANonLocalReturnFromAFailingBodyIsNotPerformed", "Conformance-Transactions.ConformanceFailureExitTest>>testATransferOutOfAFailingBodyBringsNothingBack", "Conformance-Transactions.ConformanceFailureExitTest>>testTheBodyOfATaskScopeEndsAsFarAsTheScope"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-832"
@@ -2901,7 +2901,7 @@ source = "spec/foundation_specification.md:14817"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceFailureExitTest>>testWhatAHandlerOutsideTheScopeIsOffered"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-835"
@@ -2911,7 +2911,7 @@ source = "spec/foundation_specification.md:14818"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceFailureExitTest>>testAHandlerOutsideTheScopeLeavesInThreeWays", "Conformance-Transactions.ConformanceFailureExitTest>>testAReturnOfTheCleanupsOwnHandlerIsNotPerformed"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-836"
@@ -2921,7 +2921,7 @@ source = "spec/foundation_specification.md:14819"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceFailureExitTest>>testTheFailureOfABodyCancelsItsScopeAndNotItsOwner"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-837"
@@ -2931,7 +2931,7 @@ source = "spec/foundation_specification.md:14820"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceFailureExitTest>>testSuchAReturnWaitsForTheChildren", "Conformance-Transactions.ConformanceFailureExitTest>>testTheFailureOfABodyCancelsItsScopeAndNotItsOwner"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-076"
@@ -2982,7 +2982,7 @@ source = "spec/foundation_specification.md:14825"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceCollectionTest>>testAnInadmissibleCaptureIsRejectedOverEmptyInput"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-409"
@@ -2992,7 +2992,7 @@ source = "spec/foundation_specification.md:14826"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceCollectionTest>>testAnInvalidPlanIsRejectedOverEmptyInput"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-410"
@@ -3002,7 +3002,7 @@ source = "spec/foundation_specification.md:14827"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceCollectionTest>>testTheInitialValueIsValidatedOverEmptyInput"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-210"
@@ -3022,7 +3022,7 @@ source = "spec/foundation_specification.md:14829"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopeTest>>testAForkAfterASiblingsFailureIsAcceptedAndDoesNotBegin"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-412"
@@ -3032,7 +3032,7 @@ source = "spec/foundation_specification.md:14830"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopeTest>>testTheOwnerCancelsAScopeWithoutChildren"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-413"
@@ -3042,7 +3042,7 @@ source = "spec/foundation_specification.md:14831"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopeTest>>testTheOwnerCancelsAfterItsOnlyChildSucceeded"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-414"
@@ -3052,7 +3052,7 @@ source = "spec/foundation_specification.md:14832"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopeTest>>testTheOwnerTakesTheFirstResultAndCancelsTheRest"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-415"
@@ -3062,7 +3062,7 @@ source = "spec/foundation_specification.md:14833"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopeTest>>testAScopeItsOwnerCancelledIsLeftWithoutAJoin"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-416"
@@ -3072,7 +3072,7 @@ source = "spec/foundation_specification.md:14834"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopeTest>>testTheOwnersHandlersAndRestartsStayInForceAfterItCancelledTheScope"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-417"
@@ -3082,7 +3082,7 @@ source = "spec/foundation_specification.md:14835"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopeTest>>testAFailingCleanupInAScopeItsOwnerCancelledIsSignalled"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-418"
@@ -3092,7 +3092,7 @@ source = "spec/foundation_specification.md:14836"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopeTest>>testTheOwnersOwnCancellationPassesAScopeItCancelled"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-419"
@@ -3114,7 +3114,7 @@ source = "spec/foundation_specification.md:14838"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopeTest>>testAForkAfterTheOwnersCancelDoesNotBegin"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-421"
@@ -3124,7 +3124,7 @@ source = "spec/foundation_specification.md:14839"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopeTest>>testACancelAfterTheScopeSettledChangesNothing"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-422"
@@ -3134,7 +3134,7 @@ source = "spec/foundation_specification.md:14840"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopeTest>>testTheSameAfterTheOwnerHandledTheFailedChildsNoResult"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-423"
@@ -3144,7 +3144,7 @@ source = "spec/foundation_specification.md:14841"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopeTest>>testAForkIsAcceptedAfterASiblingsFailureWasEstablishedMeanwhile", "Conformance-Structured.ConformanceScopeTest>>testAForkIsAcceptedBeforeASiblingsFailureIsEstablished"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-211"
@@ -3164,7 +3164,7 @@ source = "spec/foundation_specification.md:14843"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopeTest>>testCleanupFailingDuringCancellationSettlementIsDelivered"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-425"
@@ -3174,7 +3174,7 @@ source = "spec/foundation_specification.md:14844"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopeTest>>testTheFailureHandlerRunsAndTheOwnerContinues"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-426"
@@ -3184,7 +3184,7 @@ source = "spec/foundation_specification.md:14845"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopeTest>>testAScopeFailureFoundAtExitByACancelledOwner"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-427"
@@ -3194,7 +3194,7 @@ source = "spec/foundation_specification.md:14846"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceCollectionTest>>testACollectionsFailureEndsACancelledInvoker"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-212"
@@ -3290,9 +3290,10 @@ group = "Transaction-local grants, waiting accesses, and shared storage"
 text = "a transaction that has read a shared cell, then lends a range of shared storage to a closed child under a transaction-local grant, after a publication of another execution rewrote both the cell and the range: the child never continuing with both the earlier datum and the range’s new contents (§3.4.1)"
 source = "spec/foundation_specification.md:14858"
 class = "B"
-stage = 1
-tests = ["Conformance-TransactionLocal.ConformanceLocalGrantTest>>testALentRangeNeverJoinsAnEarlierRead"]
-status = "planned"
+stage = 10
+awaits = "lending a part of a shared storage"
+tests = []
+status = "missing"
 
 [[requirement]]
 id = "F-34.3-087"
@@ -3346,7 +3347,7 @@ source = "spec/foundation_specification.md:14863"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceProgressTest>>testATransactionPublishesBesideWritersOfItsNeighbours"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-430"
@@ -3356,7 +3357,7 @@ source = "spec/foundation_specification.md:14864"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRollbackTest>>testEveryForcedRetryRestartsFromZero"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-431"
@@ -3367,7 +3368,7 @@ class = "I"
 applies_to = "internal retry: unattributed discard"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceProgressTest>>testStatedDiscardsOfAQuiescentTransactionShowNowhere"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-432"
@@ -3378,7 +3379,7 @@ class = "I"
 applies_to = "Level 0"
 stage = 8
 tests = ["Conformance-LevelZero.Level0ProgressTest>>testSpeculativeAccessesDoNotDiscardATransactionForever"]
-status = "planned"
+status = "passing"
 notes = "Runs only under --level0=broad, so the stage-8 gate requires it."
 
 [[requirement]]
@@ -3389,7 +3390,7 @@ source = "spec/foundation_specification.md:14867"
 class = "B"
 stage = 1
 tests = ["Conformance-TransactionLocal.ConformanceLocalGrantTest>>testLocalGrantsAppearOnlyAsDiagnostics"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-091"
@@ -3462,7 +3463,7 @@ source = "spec/foundation_specification.md:14874"
 class = "B"
 stage = 1
 tests = ["Conformance-SharedAccess.ConformanceSuspendedAccessTest>>testWaitingWritesProceedInTheOrderTheyBeganWaiting"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-436"
@@ -3582,7 +3583,7 @@ source = "spec/foundation_specification.md:14885"
 class = "B"
 stage = 1
 tests = ["Conformance-SharedAccess.ConformanceSuspendedAccessTest>>testAWaitingAccessOfATransactionIsPublishedWithIt"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-447"
@@ -3592,7 +3593,7 @@ source = "spec/foundation_specification.md:14886"
 class = "B"
 stage = 1
 tests = ["Kernel-Tests.AwaitAccessTest>>testCancellationWhileWaitingAtTheRetryPointEndsTheTransactionAtItsEntryState"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-448"
@@ -3602,7 +3603,7 @@ source = "spec/foundation_specification.md:14887"
 class = "B"
 stage = 1
 tests = ["Conformance-TransactionLocal.ConformanceWaitingAttemptTest>>testTheHolderReachesAStorageThatTheWaitingTransactionHeld"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-449"
@@ -3612,7 +3613,7 @@ source = "spec/foundation_specification.md:14888"
 class = "B"
 stage = 1
 tests = ["Conformance-TransactionLocal.ConformanceWaitingAttemptTest>>testAnInvocationThatAwaitsAnOperandKeepsNoStorage"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-450"
@@ -3622,7 +3623,7 @@ source = "spec/foundation_specification.md:14889"
 class = "B"
 stage = 1
 tests = ["Conformance-TransactionLocal.ConformanceWaitingAttemptTest>>testALaterCallbackKeepsNoStorageWhileAnEarlierOneWaits"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-451"
@@ -3632,7 +3633,7 @@ source = "spec/foundation_specification.md:14890"
 class = "B"
 stage = 1
 tests = ["Conformance-TransactionLocal.ConformanceWaitingAttemptTest>>testTheHolderPublishesWhileAnotherTransactionWaits"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-452"
@@ -3642,7 +3643,7 @@ source = "spec/foundation_specification.md:14891"
 class = "B"
 stage = 1
 tests = ["Conformance-TransactionLocal.ConformanceWaitingAttemptTest>>testTheHolderWritesWhatTheWaitingTransactionWrote"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-453"
@@ -3652,7 +3653,7 @@ source = "spec/foundation_specification.md:14892"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testAWaitingReadNeverMixesTheFlagAndTheSlotOfABorrow"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-454"
@@ -3662,7 +3663,7 @@ source = "spec/foundation_specification.md:14893"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAuthorityViewTest>>testAWaitingReadNeverFindsAValueReplacedUnderTheBorrow"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-455"
@@ -3672,7 +3673,7 @@ source = "spec/foundation_specification.md:14894"
 class = "B"
 stage = 1
 tests = ["Conformance-TransactionLocal.ConformanceWaitingAttemptTest>>testAnUnrelatedTransactionPublishesDuringTheWait"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-456"
@@ -3695,7 +3696,7 @@ source = "spec/foundation_specification.md:14896"
 class = "B"
 stage = 1
 tests = ["Conformance-TransactionLocal.ConformanceWaitingAttemptTest>>testAThirdProcessReachesTheStorageWhileTheGrantIsKept"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-458"
@@ -3738,7 +3739,7 @@ source = "spec/foundation_specification.md:14900"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testAValueWithAnOwnedReferenceCompletesUnderTheSelection"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-226"
@@ -3778,7 +3779,7 @@ source = "spec/foundation_specification.md:14904"
 class = "B"
 stage = 1
 tests = ["Conformance-ClosedChildren.ConformanceWitnessTest>>testALaterMemberReadsAnObjectTheTransactionAllocated"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-461"
@@ -3789,7 +3790,7 @@ class = "I"
 applies_to = "provisional execution"
 stage = 1
 tests = ["Conformance-ClosedChildren.ConformanceWitnessTest>>testACandidatesReadOfAnUnpublishedObjectIsDiscarded"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-462"
@@ -3799,7 +3800,7 @@ source = "spec/foundation_specification.md:14906"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testATransactionNeverCombinesAnEarlierDatumWithTheBindingOfALaterPublication"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-463"
@@ -3809,7 +3810,7 @@ source = "spec/foundation_specification.md:14907"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testAnOrdinaryReaderNeverSeesTheBindingAheadOfTheTransactionsOtherWrites"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-464"
@@ -3819,7 +3820,7 @@ source = "spec/foundation_specification.md:14908"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testATentativeFirstStoreIsTheTransactionsUntilItPublishes"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-465"
@@ -3829,7 +3830,7 @@ source = "spec/foundation_specification.md:14909"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testATentativeFirstStoreIsTheTransactionsUntilItPublishes"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-466"
@@ -3839,7 +3840,7 @@ source = "spec/foundation_specification.md:14910"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testATentativeFirstStoreIsTheTransactionsUntilItPublishes"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-467"
@@ -3849,7 +3850,7 @@ source = "spec/foundation_specification.md:14911"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testAClosedChildsDiscardedFirstStoreLeavesTheBindingUnboundForTheParent"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-468"
@@ -3860,7 +3861,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testATransactionWhoseTentativeStoreLostFailsBeforeEffectWhenItExecutesAgain"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-469"
@@ -3870,7 +3871,7 @@ source = "spec/foundation_specification.md:14913"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testARuleThatFailsAfterAnotherStoreWonFailsItsOwnReader"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-470"
@@ -3880,7 +3881,7 @@ source = "spec/foundation_specification.md:14914"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testARuleOutsideATransactionThatLostKeepsItsWritesAndLosesItsResult"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-471"
@@ -3891,7 +3892,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testARuleInsideATransactionThatLostLeavesNoWrite"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-472"
@@ -3901,7 +3902,7 @@ source = "spec/foundation_specification.md:14916"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testAReadWithoutARuleSignalsUnboundBindingAndStoresNothing"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-473"
@@ -3911,7 +3912,7 @@ source = "spec/foundation_specification.md:14917"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testNilIsAFirstBinding"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-474"
@@ -3921,7 +3922,7 @@ source = "spec/foundation_specification.md:14918"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testTheBoundTestEvaluatesNoRule"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-475"
@@ -3931,7 +3932,7 @@ source = "spec/foundation_specification.md:14919"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testARuleThatReadsItsOwnUnboundBindingReceivesRecursiveInitialization"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-476"
@@ -3941,7 +3942,7 @@ source = "spec/foundation_specification.md:14920"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testARuleThatHandlesRecursiveInitializationBindsItsResult"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-477"
@@ -3951,7 +3952,7 @@ source = "spec/foundation_specification.md:14921"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testTwoRulesThatReadEachOthersBindingsReceiveItWhereTheCycleCloses"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-478"
@@ -3961,7 +3962,7 @@ source = "spec/foundation_specification.md:14922"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testAStructuredChildOfTheRuleIsPartOfItsEvaluation", "Conformance-Transactions.ConformanceInitializationRuleTest>>testAnotherProcessEvaluatesTheRuleItself"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-479"
@@ -3971,7 +3972,7 @@ source = "spec/foundation_specification.md:14923"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testARuleThatStoresIntoItsOwnBindingAnswersTheStoredValue"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-480"
@@ -3981,7 +3982,7 @@ source = "spec/foundation_specification.md:14924"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testAnOwnStoreDiscardedWithAClosedChildLeavesTheRulesResult"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-481"
@@ -3991,7 +3992,7 @@ source = "spec/foundation_specification.md:14925"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testARuleWithAnExternalEffectIsRefusedWhoeverReadsFirst"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-482"
@@ -4001,7 +4002,7 @@ source = "spec/foundation_specification.md:14926"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testARulesStructuredChildIsRefusedTheSameAndAHandledRefusalLetsTheResultStore"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-483"
@@ -4011,7 +4012,7 @@ source = "spec/foundation_specification.md:14927"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testATaskScopeAndATransferCollectionAreRefusedInARule"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-484"
@@ -4045,7 +4046,7 @@ source = "spec/foundation_specification.md:14930"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testAnInitializationWithAnEffectIsAStoreOfOrdinaryCode"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-487"
@@ -4055,7 +4056,7 @@ source = "spec/foundation_specification.md:14931"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testANestedReadOutsideATransactionAnswersAnotherProcesssStore"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-488"
@@ -4065,7 +4066,7 @@ source = "spec/foundation_specification.md:14932"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testNoTransactionContinuesFromItsRuleWithAnotherProcesssStore"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-489"
@@ -4076,7 +4077,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testANestedReadOfAnAttemptNeverCombinesTheAcceptedValueWithItsView"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-490"
@@ -4086,7 +4087,7 @@ source = "spec/foundation_specification.md:14934"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceWriteOnceTest>>testATransactionThatSawTheBindingUnboundDoesNotPublishAfterItWasBound"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-491"
@@ -4096,7 +4097,7 @@ source = "spec/foundation_specification.md:14935"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testEachProcessEvaluatesTheRuleAtItsFirstRead"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-492"
@@ -4106,7 +4107,7 @@ source = "spec/foundation_specification.md:14936"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testAStoreAndANilResultInitializeTheBinding"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-493"
@@ -4116,7 +4117,7 @@ source = "spec/foundation_specification.md:14937"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testAnExternalEffectIsPerformedOutsideATransactionAndRefusedInsideOne"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-494"
@@ -4126,7 +4127,7 @@ source = "spec/foundation_specification.md:14938"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testAnInitializationEndsAsItsTransactionDoes"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-495"
@@ -4137,7 +4138,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testAnExecutionThatRunsAgainEvaluatesTheRuleAgain"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-496"
@@ -4147,7 +4148,7 @@ source = "spec/foundation_specification.md:14940"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testAClosedChildsDiscardedInitializationIsUndoneForTheParent"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-497"
@@ -4157,7 +4158,7 @@ source = "spec/foundation_specification.md:14941"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testARuleLeftByAnExceptionStoresNothing"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-498"
@@ -4167,7 +4168,7 @@ source = "spec/foundation_specification.md:14942"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testARuleThatReadsItsOwnBindingReceivesRecursiveInitialization"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-499"
@@ -4177,7 +4178,7 @@ source = "spec/foundation_specification.md:14943"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testARuleThatStoresIntoItsOwnBindingAnswersTheStoredValue"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-500"
@@ -4187,7 +4188,7 @@ source = "spec/foundation_specification.md:14944"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testAReadInsideAWriteOnceRuleIsHeldToItsRestriction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-501"
@@ -4197,7 +4198,7 @@ source = "spec/foundation_specification.md:14945"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceProcessLocalTest>>testEachTurnOfAnActorEvaluatesTheRule"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-502"
@@ -4259,7 +4260,7 @@ source = "spec/foundation_specification.md:14954"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceAllocationLeaseReturnTest>>testADefaultLeaseIsNeverReturnedExplicitly"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-504"
@@ -4269,7 +4270,7 @@ source = "spec/foundation_specification.md:14955"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceAllocationLeaseReturnTest>>testALeaseIsNotReturnedInsideItsOwnBody"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-505"
@@ -4279,7 +4280,7 @@ source = "spec/foundation_specification.md:14956"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceAllocationLeaseReturnTest>>testALeaseIsNotReturnedWhileADescendantsObjectRuns"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-506"
@@ -4289,7 +4290,7 @@ source = "spec/foundation_specification.md:14957"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceAllocationLeaseReturnTest>>testTheHoldersOwnBlockReturnsTheLease"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-507"
@@ -4299,7 +4300,7 @@ source = "spec/foundation_specification.md:14958"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testABlockOfTheBodyClosesOverPrivateState"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-508"
@@ -4309,7 +4310,7 @@ source = "spec/foundation_specification.md:14959"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testAMessageNotUnderstoodInTheBodyNamesAPrivateReceiver"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-509"
@@ -4319,7 +4320,7 @@ source = "spec/foundation_specification.md:14960"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testExecutableStateIsNotStoredUnderTheLease"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-510"
@@ -4329,7 +4330,7 @@ source = "spec/foundation_specification.md:14961"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceAllocationLeaseReturnTest>>testABlockOfTheBodyRunsAfterTheReturn"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-511"
@@ -4339,7 +4340,7 @@ source = "spec/foundation_specification.md:14962"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testAnExceptionBuiltInTheBodyIsTheChildsOwn"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-512"
@@ -4349,7 +4350,7 @@ source = "spec/foundation_specification.md:14963"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testAnExceptionBuiltInTheBodyOutlastsTheLease"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-513"
@@ -4359,7 +4360,7 @@ source = "spec/foundation_specification.md:14964"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testAnExceptionIsStoredAsAReferenceToTheWorkingDomain"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-514"
@@ -4369,7 +4370,7 @@ source = "spec/foundation_specification.md:14965"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testFailedChecksReportFromOneDomain"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-515"
@@ -4379,7 +4380,7 @@ source = "spec/foundation_specification.md:14966"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceAllocationLeaseReturnTest>>testTheOwnerReachesTheSurvivorsAfterTheReturn"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-516"
@@ -4389,7 +4390,7 @@ source = "spec/foundation_specification.md:14967"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testADefaultAllocationIsLinkedUnderTheLease"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-517"
@@ -4399,7 +4400,7 @@ source = "spec/foundation_specification.md:14968"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testAnotherDomainsDefaultAllocationIsNotLinkedUnderTheLease"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-096"
@@ -4559,7 +4560,7 @@ source = "spec/foundation_specification.md:14984"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceForeignBlockTest>>testAPlainBlockRunsAsTheEvaluatingProcesss"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-519"
@@ -4569,7 +4570,7 @@ source = "spec/foundation_specification.md:14985"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceForeignBlockTest>>testABlockWithANonLocalReturnIsRefusedBeforeItsBody"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-520"
@@ -4591,7 +4592,7 @@ source = "spec/foundation_specification.md:14987"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceForeignBlockTest>>testAReflectiveAccessToAnothersCellIsRefused"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-522"
@@ -4601,7 +4602,7 @@ source = "spec/foundation_specification.md:14988"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceForeignBlockTest>>testAReachedBlockIsNoDataForABoundary"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-523"
@@ -4611,7 +4612,7 @@ source = "spec/foundation_specification.md:14989"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testASharedRegionRefusesABlockCreatedWhileItIsSelected"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-524"
@@ -4632,7 +4633,7 @@ source = "spec/foundation_specification.md:14991"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testABlockUnderASharedSelectionCapturesPrivateStorage"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-526"
@@ -4642,7 +4643,7 @@ source = "spec/foundation_specification.md:14992"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testASharedSelectionRelaxesNoCaptureOfASafeCallable"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-527"
@@ -4652,7 +4653,7 @@ source = "spec/foundation_specification.md:14993"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testASafeCallableMadeUnderTheSelectionIsStoredAndInvokedElsewhere"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-528"
@@ -4662,7 +4663,7 @@ source = "spec/foundation_specification.md:14994"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testAPrivateReceiverIsReportedUnderASharedSelection"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-529"
@@ -4672,7 +4673,7 @@ source = "spec/foundation_specification.md:14995"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testAConstructedExceptionIsNoObjectOfTheSharedRegion"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-530"
@@ -4682,7 +4683,7 @@ source = "spec/foundation_specification.md:14996"
 class = "B"
 stage = 1
 tests = ["Conformance-Borrowing.ConformanceSelectedRegionTest>>testWhatTheConstructorOfAnExceptionAllocatesFollowsTheSelection"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-531"
@@ -4692,7 +4693,7 @@ source = "spec/foundation_specification.md:14997"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceDefaultAllocationTest>>testACapabilityOfASettledChildGrantsItsInvokerNothing"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-532"
@@ -4702,7 +4703,7 @@ source = "spec/foundation_specification.md:14998"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceDefaultAllocationTest>>testAPrivateResultFailsButInsideAnArrayStaysOutOfReach"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-533"
@@ -4712,7 +4713,7 @@ source = "spec/foundation_specification.md:14999"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceDefaultAllocationTest>>testAResultAnotherChildStillBorrowsIsSuspended"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-534"
@@ -4722,7 +4723,7 @@ source = "spec/foundation_specification.md:15000"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceDefaultAllocationTest>>testACapabilityOfASettledChildGrantsItsInvokerNothing"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-535"
@@ -4732,7 +4733,7 @@ source = "spec/foundation_specification.md:15001"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceDefaultAllocationTest>>testStorageLentToADescendantStaysExcludedFromTheInvoker"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-536"
@@ -4742,7 +4743,7 @@ source = "spec/foundation_specification.md:15002"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceTransferCollectionTest>>testACallbackHoldsADefaultLeaseAndReachesNothingOfItsInvoker"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-537"
@@ -4752,7 +4753,7 @@ source = "spec/foundation_specification.md:15003"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceTransferCollectionTest>>testASharedRegionHoldsNoUnits"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-538"
@@ -4774,7 +4775,7 @@ source = "spec/foundation_specification.md:15005"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceTransferCollectionTest>>testARegionOfTheInvokerHoldsTheUnits"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-540"
@@ -4784,7 +4785,7 @@ source = "spec/foundation_specification.md:15006"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceTransferCollectionTest>>testASealedRegionIsRefusedBeforeAnyCallback"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-541"
@@ -4794,7 +4795,7 @@ source = "spec/foundation_specification.md:15007"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceTransferCollectionTest>>testALentRegionIsRefusedUntilItsBorrowReturns"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-542"
@@ -4804,7 +4805,7 @@ source = "spec/foundation_specification.md:15008"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceTransferOfferTest>>testAHandlerThatSealsTheSelectedRegion"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-543"
@@ -4814,7 +4815,7 @@ source = "spec/foundation_specification.md:15009"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceDefaultAllocationTest>>testStructuredOperationsNeedNoPlanUnderASharedRegion"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-544"
@@ -4846,7 +4847,7 @@ source = "spec/foundation_specification.md:15012"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceDefaultAllocationTest>>testPrivateAllocationUnderASharedRegionStaysPrivate"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-547"
@@ -4856,7 +4857,7 @@ source = "spec/foundation_specification.md:15013"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testAnIneligibleAllocationRequestEstablishesNothing"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-548"
@@ -4990,7 +4991,7 @@ source = "spec/foundation_specification.md:15029"
 class = "B"
 stage = 1
 tests = ["Kernel-Tests.CleanupCancellationTest>>testACancelledProducersValueInTheCleanup"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-552"
@@ -5000,7 +5001,7 @@ source = "spec/foundation_specification.md:15030"
 class = "B"
 stage = 1
 tests = ["Kernel-Tests.CleanupCancellationTest>>testACancelledProducersValueFailsACancellationsCleanup"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-553"
@@ -5010,7 +5011,7 @@ source = "spec/foundation_specification.md:15031"
 class = "B"
 stage = 1
 tests = ["Kernel-Tests.CleanupCancellationTest>>testACancelledProducersOutcomeInTheCleanup"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-113"
@@ -5082,7 +5083,7 @@ source = "spec/foundation_specification.md:15041"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ActorMailboxTest>>testCancellationBeforeAcceptanceLeavesTheWaitingSendUnaccepted"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-555"
@@ -5092,7 +5093,7 @@ source = "spec/foundation_specification.md:15042"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ActorMailboxTest>>testAcceptanceBeforeCancellationKeepsTheAcceptedMessage"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-556"
@@ -5102,7 +5103,7 @@ source = "spec/foundation_specification.md:15043"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ActorMailboxTest>>testAcceptanceAndCancellationRace"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-557"
@@ -5134,7 +5135,7 @@ source = "spec/foundation_specification.md:15046"
 class = "B"
 stage = 1
 tests = ["Kernel-Tests.ActorTest>>testEnvelopesAreAllOrNone"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-560"
@@ -5254,7 +5255,7 @@ source = "spec/foundation_specification.md:15057"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ActorMailboxTest>>testCancellingAQueuedRequestLeavesItsUnitWithTheActor"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-571"
@@ -5330,7 +5331,7 @@ source = "spec/foundation_specification.md:15064"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ActorCreationTest>>testTheInitializerIsTheFirstTurnAndMessagesWaitBehindIt"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-578"
@@ -5373,7 +5374,7 @@ source = "spec/foundation_specification.md:15068"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ActorCreationTest>>testCreationInsideATransactionHasNoEffect"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-582"
@@ -5383,7 +5384,7 @@ source = "spec/foundation_specification.md:15069"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceTransactionEffectTest>>testTaskScopesAreRefusedInsideATransaction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-583"
@@ -5393,7 +5394,7 @@ source = "spec/foundation_specification.md:15070"
 class = "B"
 stage = 1
 tests = ["Conformance-Actors.ActorCreationTest>>testAnActorOutlivesACancelledCreator", "Conformance-Actors.ActorCreationTest>>testAnActorOutlivesACreatorThatEnds"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-584"
@@ -5713,7 +5714,7 @@ source = "spec/foundation_specification.md:15135"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceContextTest>>testTheChainOfAChildEndsAtItsOwnBody", "Conformance-Transactions.ConformanceContextTest>>testTheSenderChainIsTheProcesssOwn"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-599"
@@ -5723,7 +5724,7 @@ source = "spec/foundation_specification.md:15136"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceContextTest>>testARetriedAttemptReadsNothingOfTheDiscardedOne", "Conformance-Transactions.ConformanceContextTest>>testReadsInsideATransactionAnswerTheAttemptsView", "Conformance-Transactions.ConformanceContextTest>>testReadsThroughALiveContextAnswerCurrentValues"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-600"
@@ -5788,7 +5789,7 @@ source = "spec/foundation_specification.md:15142"
 class = "B"
 stage = 1
 tests = ["Conformance-Values.ConformanceCoreValuesTest>>testACopyOfAValueIsTheValue"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-606"
@@ -5798,7 +5799,7 @@ source = "spec/foundation_specification.md:15143"
 class = "B"
 stage = 1
 tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testACopyIsANewObjectWithTheSameFields"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-607"
@@ -5808,7 +5809,7 @@ source = "spec/foundation_specification.md:15144"
 class = "B"
 stage = 1
 tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testACopyHoldsTheSameCapabilityAndTheSameHandle"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-608"
@@ -5818,7 +5819,7 @@ source = "spec/foundation_specification.md:15145"
 class = "B"
 stage = 1
 tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testACopyThatFailsCreatesNoObject"]
-status = "planned"
+status = "passing"
 notes = "The clause on instance enumeration has no subject: ManyTalk provides none (§28.4 requires it only where a corpus offers it)."
 
 [[requirement]]
@@ -5829,7 +5830,7 @@ source = "spec/foundation_specification.md:15146"
 class = "B"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testACopyUnderALeaseIsAcceptedWholeOrNotAtAll"]
-status = "planned"
+status = "passing"
 notes = "The clause on instance enumeration has no subject: ManyTalk provides none (§28.4 requires it only where a corpus offers it)."
 
 [[requirement]]
@@ -5895,7 +5896,7 @@ source = "spec/foundation_specification.md:15152"
 class = "B"
 stage = 1
 tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testACopyNeverWaitsForABorrowOfItsDestination"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-616"
@@ -5905,7 +5906,7 @@ source = "spec/foundation_specification.md:15153"
 class = "B"
 stage = 1
 tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testACopyThatFailedInATransactionLeavesItsCommitAlone"]
-status = "planned"
+status = "passing"
 notes = "The clause on instance enumeration has no subject: ManyTalk provides none (§28.4 requires it only where a corpus offers it)."
 
 [[requirement]]
@@ -5916,7 +5917,7 @@ source = "spec/foundation_specification.md:15154"
 class = "B"
 stage = 1
 tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testACopyWhoseHookFailsLeavesAWholeObject"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-618"
@@ -5970,7 +5971,7 @@ source = "spec/foundation_specification.md:15159"
 class = "B"
 stage = 1
 tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testADescendingCopyKeepsFuturesAndActors"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-623"
@@ -5980,7 +5981,7 @@ source = "spec/foundation_specification.md:15160"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.ConformanceRestartTest>>testACopyMadeInAHandlerIsNoSignal"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-624"
@@ -5990,7 +5991,7 @@ source = "spec/foundation_specification.md:15161"
 class = "B"
 stage = 1
 tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testACopyInATransactionIsTheAttempts"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-625"
@@ -6000,7 +6001,7 @@ source = "spec/foundation_specification.md:15162"
 class = "B"
 stage = 1
 tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testARawInstanceIsAnEmptyObjectOfItsDomain"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-134"
@@ -6031,7 +6032,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Conformance-Allocation.ConformanceTransactionalAllocationTest>>testTemporaryFootprintsDieWithTheirLeaseAndTheRetry"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-136"
@@ -6083,7 +6084,7 @@ class = "I"
 applies_to = "resource-failure injection"
 stage = 8
 tests = ["Conformance-Exhaustion.ConformanceExhaustionTest>>testASendAtExhaustionIsAResourceFailureBeforeAcceptance", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAWaitingSendDoesNotWaitForRuntimeResources", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeEndpointAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeRegionAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeSharedStorageAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureAfterChildAcceptanceSettlesSafely", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnAdmissionFailureAfterAPublishedEffectPreservesThePrefix", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnApplicationFailureAfterAPublishedEffectIsSignalledAfterIt", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAFailedOperandDeliveryIsAnOperationLevelFailure", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testCollectionAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testHandoffAssemblyFailureClaimsNothingAndDiscardsEveryUnit", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testNestedLeaseReturnCompletesUnderAnInjectedProbe", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testScopeAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testAMembersEncodingExhaustionLeavesAMinimalEntry", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionDeliversTheReservedFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionDeliversTheReservedFailure", "mt-conformance::lease_rows::nested_return_allocates_nothing"]
-status = "planned"
+status = "passing"
 notes = "Re-staged 4 -> 8 (ADR-018 review): every scenario of §27.6.10 includes row 3 (stage 5) and row 6 (stage 8). Rows 1 and 2 passed at stage 2; rows 4, 5 and 7 are stage 4 as X-27.6.10-04, -05 and -07. Revision of 2026-12-24: §27.6.10 has two more scenarios (X-27.6.10-09 and X-27.6.10-10) without a test, so the row is planned again until its tests include theirs."
 
 [[requirement]]
@@ -6225,7 +6226,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Conformance-SafeCallables.ConformanceTransactionalCallableTest>>testACallableBuiltInARetriedAttemptIsDiscarded"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-156"
@@ -6568,7 +6569,7 @@ source = "spec/foundation_specification.md:15233"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.ConformanceRestartTest>>testAHandlerChoosesANamedRestart"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-629"
@@ -6578,7 +6579,7 @@ source = "spec/foundation_specification.md:15234"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.ConformanceRestartTest>>testTheInnermostOfSeveralRestartsWithOneNameIsChosen"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-630"
@@ -6588,7 +6589,7 @@ source = "spec/foundation_specification.md:15235"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.ConformanceRestartTest>>testTheStandardRestartIsResume"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-631"
@@ -6598,7 +6599,7 @@ source = "spec/foundation_specification.md:15236"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.ConformanceRestartTest>>testAnApplicationsResumeAroundASignalThatIsNotResumable"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-632"
@@ -6608,7 +6609,7 @@ source = "spec/foundation_specification.md:15237"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.ConformanceRestartTest>>testTheStandardRestartShadowsAnApplicationsResume"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-633"
@@ -6618,7 +6619,7 @@ source = "spec/foundation_specification.md:15238"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.ConformanceRestartTest>>testAResumptionReturnsAtTheOuterExpression"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-634"
@@ -6628,7 +6629,7 @@ source = "spec/foundation_specification.md:15239"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.ConformanceRestartTest>>testAResumptionAfterPassReturnsAtTheSignal"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-635"
@@ -6638,7 +6639,7 @@ source = "spec/foundation_specification.md:15240"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.ConformanceRestartTest>>testAResumptionAfterOuterHasReturnedIsOfTheFirstSignal"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-636"
@@ -6648,7 +6649,7 @@ source = "spec/foundation_specification.md:15241"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.ConformanceRestartTest>>testOuterOfAnExceptionThatIsNotResumableIsPass"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-637"
@@ -6658,7 +6659,7 @@ source = "spec/foundation_specification.md:15242"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.ConformanceRestartTest>>testARestartAroundOuterIsVisibleAndOneAroundPassIsNot"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-638"
@@ -6668,7 +6669,7 @@ source = "spec/foundation_specification.md:15243"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.ConformanceRestartTest>>testAHandlerAroundAForwardingIsAskedOnlyByASecondSignal"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-639"
@@ -6678,7 +6679,7 @@ source = "spec/foundation_specification.md:15244"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.ConformanceRestartTest>>testASecondSignalDoesNotSeeTheFirstOnesResume"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-640"
@@ -6688,7 +6689,7 @@ source = "spec/foundation_specification.md:15245"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.ConformanceRestartTest>>testTheFirstSignalStaysResumableWhileTheSecondIsHandled"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-641"
@@ -6698,7 +6699,7 @@ source = "spec/foundation_specification.md:15246"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testTheOfferOfASecondSignalAndTheFirstOnesResume"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-642"
@@ -6708,7 +6709,7 @@ source = "spec/foundation_specification.md:15247"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.ConformanceRestartTest>>testAChoiceThatIsNotThereUnwindsNothing"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-643"
@@ -6718,7 +6719,7 @@ source = "spec/foundation_specification.md:15248"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testAChildSeesNoRestartOfItsCreator"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-644"
@@ -6729,7 +6730,7 @@ class = "I"
 applies_to = "inlining and helping"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testACallbackSeesNoRestartOfItsCreator"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-645"
@@ -6739,7 +6740,7 @@ source = "spec/foundation_specification.md:15250"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testTheRestartsOfAnotherProcessesExceptionAreNotReached"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-646"
@@ -6749,7 +6750,7 @@ source = "spec/foundation_specification.md:15251"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testACancellationConsultsNoRestart"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-647"
@@ -6760,7 +6761,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testARetryDiscardsEstablishmentsAndChoices"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-648"
@@ -6770,7 +6771,7 @@ source = "spec/foundation_specification.md:15253"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testAChoiceBeyondTheBoundaryAbandonsTheScope"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-649"
@@ -6780,7 +6781,7 @@ source = "spec/foundation_specification.md:15254"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testAnArgumentThatCannotLeaveIsRefused"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-650"
@@ -6790,7 +6791,7 @@ source = "spec/foundation_specification.md:15255"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testARestartOfADiscardedTransactionIsNotInvoked"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-651"
@@ -6800,7 +6801,7 @@ source = "spec/foundation_specification.md:15256"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testATransferThroughAChildAndItsTransaction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-652"
@@ -6810,7 +6811,7 @@ source = "spec/foundation_specification.md:15257"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testTheArgumentsAreFixedAtTheChoice"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-653"
@@ -6820,7 +6821,7 @@ source = "spec/foundation_specification.md:15258"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testACleanupThatHandlesItsSignalLeavesTheTransfer"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-654"
@@ -6830,7 +6831,7 @@ source = "spec/foundation_specification.md:15259"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testARestartOfTheTransactionChosenInAChild"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-655"
@@ -6840,7 +6841,7 @@ source = "spec/foundation_specification.md:15260"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testWhatTheChildReadIsEvidenceForTheRestartsBlock"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-656"
@@ -6851,7 +6852,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testWhatTheChildReadIsEvidenceForTheRestartsBlock"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-657"
@@ -6862,7 +6863,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testWhatTheInnerChildReadIsEvidenceForAReplacedTransfer"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-658"
@@ -6872,7 +6873,7 @@ source = "spec/foundation_specification.md:15263"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testAFailingCleanupOfTheChildIsTheTransactions"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-659"
@@ -6882,7 +6883,7 @@ source = "spec/foundation_specification.md:15264"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testAFailingCleanupOfTheTransactionLeavesTheRestart"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-660"
@@ -6892,7 +6893,7 @@ source = "spec/foundation_specification.md:15265"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testAReturnOutOfTheTransactionsCleanupIsNotPerformed"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-661"
@@ -6902,7 +6903,7 @@ source = "spec/foundation_specification.md:15266"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testAReturnOutOfTheChildsCleanupIsNotPerformed"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-662"
@@ -6912,7 +6913,7 @@ source = "spec/foundation_specification.md:15267"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAbortiveExitTest>>testANonLocalReturnOutOfACleanupKeepsNothing"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-663"
@@ -6922,7 +6923,7 @@ source = "spec/foundation_specification.md:15268"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAbortiveExitTest>>testAReturnWithAnInnerOrADeadHomeIsNotPerformedEither"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-664"
@@ -6932,7 +6933,7 @@ source = "spec/foundation_specification.md:15269"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAbortiveExitTest>>testAReturnWithinTheCleanupIsPerformed"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-665"
@@ -6942,7 +6943,7 @@ source = "spec/foundation_specification.md:15270"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAbortiveExitTest>>testAHandlerOfTheScopeIsNotAskedForACleanupsSignal", "Conformance-Transactions.ConformanceAnsweredTransactionTest>>testAPlanThatDoesNotApplyLetsNoTransactionCommit"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-666"
@@ -6952,7 +6953,7 @@ source = "spec/foundation_specification.md:15271"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAbortiveExitTest>>testAHandlerWithinTheCleanupHandlesItsSignal"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-667"
@@ -6962,7 +6963,7 @@ source = "spec/foundation_specification.md:15272"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testAnAbortiveExitsCleanupSeesNoRestartOfTheScope"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-668"
@@ -6972,7 +6973,7 @@ source = "spec/foundation_specification.md:15273"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testAReturnInACleanupReplacesTheCrossingFailure"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-669"
@@ -6982,7 +6983,7 @@ source = "spec/foundation_specification.md:15274"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testEveryCompletionInACleanupReplacesTheExit"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-670"
@@ -6992,7 +6993,7 @@ source = "spec/foundation_specification.md:15275"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testPassInACleanupReplacesTheExit"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-671"
@@ -7002,7 +7003,7 @@ source = "spec/foundation_specification.md:15276"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAbortiveExitTest>>testACompletionOfAnEndedHandlerTransfersNoControl", "Conformance-Transactions.ConformanceAbortiveExitTest>>testAnUnhandledCompletionOfAnEndedHandlerReplacesTheExit"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-672"
@@ -7012,7 +7013,7 @@ source = "spec/foundation_specification.md:15277"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAbortiveExitTest>>testAnEnclosingTransactionGoesOnWithoutTheChild"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-673"
@@ -7022,7 +7023,7 @@ source = "spec/foundation_specification.md:15278"
 class = "B"
 stage = 1
 tests = ["Kernel-Tests.CleanupCancellationTest>>testANonLocalReturnOutOfACancelledTransaction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-833"
@@ -7032,7 +7033,7 @@ source = "spec/foundation_specification.md:15279"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceFailureExitTest>>testANonLocalReturnIsNotPerformed"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-834"
@@ -7042,7 +7043,7 @@ source = "spec/foundation_specification.md:15280"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceFailureExitTest>>testTheSameReturnWhereAHandlerTakesTheFailure"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-674"
@@ -7052,7 +7053,7 @@ source = "spec/foundation_specification.md:15281"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testACancellationsCleanupSeesNoRestartFromBefore"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-675"
@@ -7062,7 +7063,7 @@ source = "spec/foundation_specification.md:15282"
 class = "B"
 stage = 1
 tests = ["Kernel-Tests.CleanupCancellationTest>>testNoHandlerOutsideTheCleanupIsAsked"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-676"
@@ -7072,7 +7073,7 @@ source = "spec/foundation_specification.md:15283"
 class = "B"
 stage = 1
 tests = ["Kernel-Tests.CleanupCancellationTest>>testTheCleanupOfAHandlerFindsItsExceptionNotActive"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-677"
@@ -7082,7 +7083,7 @@ source = "spec/foundation_specification.md:15284"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testACancelledTransactionsCleanupSeesNoRestartBeyondIt"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-678"
@@ -7092,7 +7093,7 @@ source = "spec/foundation_specification.md:15285"
 class = "B"
 stage = 1
 tests = ["Kernel-Tests.AwaitAccessTest>>testARequestDoesNotEndTheWaitOfACleanup"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-679"
@@ -7102,7 +7103,7 @@ source = "spec/foundation_specification.md:15286"
 class = "B"
 stage = 1
 tests = ["Kernel-Tests.AwaitAccessTest>>testASecondRequestDoesNotEndTheWaitOfACancellationsCleanup"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-680"
@@ -7112,7 +7113,7 @@ source = "spec/foundation_specification.md:15287"
 class = "B"
 stage = 1
 tests = ["Kernel-Tests.CleanupCancellationTest>>testARequestInTheCleanupAfterANormalEnd"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-681"
@@ -7122,7 +7123,7 @@ source = "spec/foundation_specification.md:15288"
 class = "B"
 stage = 1
 tests = ["Kernel-Tests.CleanupCancellationTest>>testAJoinOfACancelledScopeEndsItsCleanup"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-838"
@@ -7132,7 +7133,7 @@ source = "spec/foundation_specification.md:15289"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopeTest>>testAJoinInACancelledBodysCleanupDeliversTheCancellation"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-828"
@@ -7154,7 +7155,7 @@ source = "spec/foundation_specification.md:15291"
 class = "B"
 stage = 1
 tests = ["Kernel-Tests.TaskScopeTest>>testAJoinInsideACleanupLeavesTheRequestPending"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-683"
@@ -7164,7 +7165,7 @@ source = "spec/foundation_specification.md:15292"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testACancellationDuringAChoiceWaitsForItsCleanup"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-684"
@@ -7174,7 +7175,7 @@ source = "spec/foundation_specification.md:15293"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testACancellationAbandonsTheOfferOfACleanupBlock"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-685"
@@ -7184,7 +7185,7 @@ source = "spec/foundation_specification.md:15294"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testAnotherOfferInACleanupBlockReplacesTheTransfer"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-686"
@@ -7194,7 +7195,7 @@ source = "spec/foundation_specification.md:15295"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testLeavingWithdrawsAnotherOffer"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-687"
@@ -7204,7 +7205,7 @@ source = "spec/foundation_specification.md:15296"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testACleanupBlockOfACancelledChildMakesNoLiveOffer"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-688"
@@ -7215,7 +7216,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Kernel-Tests.TransactionTest>>testACleanupAroundTheTransactionDefersTheCancellationBeyondTheRetry", "Kernel-Tests.TransactionTest>>testAConflictInACleanupAfterANormalEndLeavesNoMask"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-689"
@@ -7226,7 +7227,7 @@ class = "I"
 applies_to = "resource-failure injection"
 stage = 1
 tests = ["Conformance-Exhaustion.ConformanceTransferExhaustionTest>>testATransferAllocatesNothingAfterItsFirstRollback", "Conformance-Exhaustion.ConformanceTransferExhaustionTest>>testEveryShortageOfAnExtractionIsReportedAtTheSend"]
-status = "planned"
+status = "passing"
 notes = "A fault-injection row: its test belongs in Conformance-Exhaustion, which the stage-6 gate runs in the fault-injection build in both modes and judges with stages 1 to 6. ManyTalk builds the operands before anything unwinds, so it does not have the path (ADR-040 F.3, question 4): the tests show that every shortage is reported at the point of call and that nothing is allocated between the first rollback and the start of the block."
 
 [[requirement]]
@@ -7237,7 +7238,7 @@ source = "spec/foundation_specification.md:15299"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testALocalRestartIsNeverOffered"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-691"
@@ -7247,7 +7248,7 @@ source = "spec/foundation_specification.md:15300"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferTest>>testALocalInnerRestartHidesAnOfferableOuterOne"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-692"
@@ -7257,7 +7258,7 @@ source = "spec/foundation_specification.md:15301"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferTest>>testAfterTheInnerExtentTheOuterRestartIsOffered"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-693"
@@ -7267,7 +7268,7 @@ source = "spec/foundation_specification.md:15302"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferTest>>testAnOfferableInnerRestartHidesALocalOuterOne"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-694"
@@ -7277,7 +7278,7 @@ source = "spec/foundation_specification.md:15303"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferTest>>testOfTwoOfferableRestartsTheInnerIsBound"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-695"
@@ -7287,7 +7288,7 @@ source = "spec/foundation_specification.md:15304"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testAResumeThatIsNotOfferedHidesTheName"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-696"
@@ -7297,7 +7298,7 @@ source = "spec/foundation_specification.md:15305"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testTheReceiversRestartIsChosenUnderAnOfferedName"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-697"
@@ -7307,7 +7308,7 @@ source = "spec/foundation_specification.md:15306"
 class = "B"
 stage = 1
 tests = ["Conformance-Execution.ConformanceRestartDeclarationTest>>testAnUnsupportedKindIsRefusedBeforeTheBlockRuns"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-698"
@@ -7317,7 +7318,7 @@ source = "spec/foundation_specification.md:15307"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testNothingOfTheProgramRunsWhileAnOfferIsMade"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-699"
@@ -7327,7 +7328,7 @@ source = "spec/foundation_specification.md:15308"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testAChildsFailureKeepsWhatItsSummaryLeavesOut"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-700"
@@ -7337,7 +7338,7 @@ source = "spec/foundation_specification.md:15309"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testAChildsFailureKeepsWhatItsSummaryLeavesOut"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-701"
@@ -7347,7 +7348,7 @@ source = "spec/foundation_specification.md:15310"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceFallbackOfferTest>>testAFailureInsideTheFailureOfAnOperation", "Conformance-Schemas.ConformanceFallbackOfferTest>>testAFailureThatLeavesAProcess", "Conformance-Schemas.ConformanceFallbackOfferTest>>testAFailureThatLeavesATransaction", "Conformance-Schemas.ConformanceFallbackOfferTest>>testAnOfferAtTheWaitOfEveryFacility", "Conformance-Schemas.ConformanceFallbackOfferTest>>testAnOfferOfAWaitingChild", "Conformance-Schemas.ConformanceFallbackOfferTest>>testTheResumeOfTheSignal"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-702"
@@ -7357,7 +7358,7 @@ source = "spec/foundation_specification.md:15311"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testASummaryKnowsTheClass"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-703"
@@ -7367,7 +7368,7 @@ source = "spec/foundation_specification.md:15312"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testAnOfferCrossesWhereItsFailureDoesNot"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-704"
@@ -7377,7 +7378,7 @@ source = "spec/foundation_specification.md:15313"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferTest>>testAPendingOfferShowsTheSummaryOnly"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-705"
@@ -7387,7 +7388,7 @@ source = "spec/foundation_specification.md:15314"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testASummaryLeavesOutWhatGivesAccess"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-706"
@@ -7395,9 +7396,10 @@ group = "Restarts and restart offers"
 text = "a failure summary including a region descriptor, a footprint descriptor, and a class reference that the exception carries, each `==` to the original, its holder gaining no access to the region or to the registered storage, and the same summary withholding a region control capability and a borrow lease"
 source = "spec/foundation_specification.md:15315"
 class = "B"
-stage = 1
-tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testASummaryKeepsDescriptorsAndClasses"]
-status = "planned"
+stage = 10
+awaits = "footprint descriptors in a failure summary"
+tests = []
+status = "missing"
 
 [[requirement]]
 id = "F-34.3-707"
@@ -7407,7 +7409,7 @@ source = "spec/foundation_specification.md:15316"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testAnOfferPermitsNothing"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-708"
@@ -7417,7 +7419,7 @@ source = "spec/foundation_specification.md:15317"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferTest>>testAnAnswerPassesACapabilityAndNothingElse"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-709"
@@ -7427,7 +7429,7 @@ source = "spec/foundation_specification.md:15318"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testAPlanWhoseArgumentMayNotGoIsRefused"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-710"
@@ -7437,7 +7439,7 @@ source = "spec/foundation_specification.md:15319"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testAnAnsweredCallbackCancelsNobody"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-711"
@@ -7447,7 +7449,7 @@ source = "spec/foundation_specification.md:15320"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testABoundIsOfOneEvaluation"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-712"
@@ -7457,7 +7459,7 @@ source = "spec/foundation_specification.md:15321"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testABoundIsAnIntegerOfAtLeastOne"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-713"
@@ -7467,7 +7469,7 @@ source = "spec/foundation_specification.md:15322"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testAClassSelectsItsSubclasses"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-714"
@@ -7477,7 +7479,7 @@ source = "spec/foundation_specification.md:15323"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testASubclassDefinedLaterIsSelected"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-715"
@@ -7487,7 +7489,7 @@ source = "spec/foundation_specification.md:15324"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testASetSelectsItsClassesAndOrderDecides"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-716"
@@ -7497,7 +7499,7 @@ source = "spec/foundation_specification.md:15325"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testATagSelectsItsClassAlone"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-717"
@@ -7507,7 +7509,7 @@ source = "spec/foundation_specification.md:15326"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testAnExactClassSelectsItselfAlone"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-718"
@@ -7517,7 +7519,7 @@ source = "spec/foundation_specification.md:15327"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testAPlanDerivedFromALapsedOffer"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-719"
@@ -7527,7 +7529,7 @@ source = "spec/foundation_specification.md:15328"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testAClassWithoutASchemaIsSelected"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-720"
@@ -7537,7 +7539,7 @@ source = "spec/foundation_specification.md:15329"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testMatchingRunsNoApplicationCode"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-721"
@@ -7547,7 +7549,7 @@ source = "spec/foundation_specification.md:15330"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testASelectorIsOfOneOfFiveKinds"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-722"
@@ -7557,7 +7559,7 @@ source = "spec/foundation_specification.md:15331"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testABoundCountsAcrossTheClassesOfAnEntry"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-723"
@@ -7568,7 +7570,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testARetryRestoresTheCount"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-724"
@@ -7578,7 +7580,7 @@ source = "spec/foundation_specification.md:15333"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testHandlersInsideComeFirst"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-725"
@@ -7588,7 +7590,7 @@ source = "spec/foundation_specification.md:15334"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testAPlanIsNotInherited"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-726"
@@ -7598,7 +7600,7 @@ source = "spec/foundation_specification.md:15335"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testAnInScopeRestartLetsTheTransactionCommit"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-727"
@@ -7608,7 +7610,7 @@ source = "spec/foundation_specification.md:15336"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testAPlanWithoutAnApplicableEntryChangesNothing"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-728"
@@ -7618,7 +7620,7 @@ source = "spec/foundation_specification.md:15337"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testThePlanOfAFlattenedBlock"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-729"
@@ -7628,7 +7630,7 @@ source = "spec/foundation_specification.md:15338"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testAFlattenedBlockWithoutAnApplicableEntry"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-830"
@@ -7638,7 +7640,7 @@ source = "spec/foundation_specification.md:15339"
 class = "B"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceAnsweredTransactionTest>>testAnExceptionPassedOutOfAChildInAFlattenedBlock", "Conformance-Transactions.ConformanceAnsweredTransactionTest>>testAnExceptionPassedOutOfAChildInAGovernedChild"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-730"
@@ -7649,7 +7651,7 @@ class = "I"
 applies_to = "provisional execution"
 stage = 1
 tests = ["Conformance-ClosedChildren.ConformanceChildRecoveryTest>>testAnEntryAppliedInAStaleChildLeavesNoTrace"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-731"
@@ -7659,7 +7661,7 @@ source = "spec/foundation_specification.md:15341"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferTest>>testAChildWaitsAtItsSignalPointUntilItIsAnswered"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-732"
@@ -7669,7 +7671,7 @@ source = "spec/foundation_specification.md:15342"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferTest>>testAnInvalidAnswerLeavesTheOfferPending"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-733"
@@ -7679,7 +7681,7 @@ source = "spec/foundation_specification.md:15343"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferTest>>testOnlyTheSupervisingProcessAnswers"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-734"
@@ -7689,7 +7691,7 @@ source = "spec/foundation_specification.md:15344"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferTest>>testAnOfferNobodyHandlesIsDeclined"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-735"
@@ -7699,7 +7701,7 @@ source = "spec/foundation_specification.md:15345"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferTest>>testAHandlerThatLeavesLeavesTheOfferPending"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-736"
@@ -7709,7 +7711,7 @@ source = "spec/foundation_specification.md:15346"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testLeavingACollectionSettlesEveryInvocationFirst"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-737"
@@ -7719,7 +7721,7 @@ source = "spec/foundation_specification.md:15347"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testTheExitOfAScopesBodyAbandonsTheOffer"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-839"
@@ -7729,7 +7731,7 @@ source = "spec/foundation_specification.md:15348"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopeBodyOfferTest>>testTheSupervisingProcessIsAskedBeforeTheBodyFails"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-840"
@@ -7739,7 +7741,7 @@ source = "spec/foundation_specification.md:15349"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopePlanTest>>testThePlanOfAScopesBodyAnswersForIt"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-841"
@@ -7749,7 +7751,7 @@ source = "spec/foundation_specification.md:15350"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopePlanTest>>testThePlansOfNestedScopes"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-842"
@@ -7759,7 +7761,7 @@ source = "spec/foundation_specification.md:15351"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceScopePlanTest>>testThePlanInACleanupBlockOfTheFailingBody"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-738"
@@ -7769,7 +7771,7 @@ source = "spec/foundation_specification.md:15352"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testAnAnswerAndACancellationAreOrdered"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-739"
@@ -7779,7 +7781,7 @@ source = "spec/foundation_specification.md:15353"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testAFailedSiblingCancelsAWaitingChild"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-740"
@@ -7789,7 +7791,7 @@ source = "spec/foundation_specification.md:15354"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testTheEndOfTheSupervisingProcessAbandonsTheOffer"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-741"
@@ -7799,7 +7801,7 @@ source = "spec/foundation_specification.md:15355"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferTest>>testOtherObserversGetNoOffer"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-742"
@@ -7809,7 +7811,7 @@ source = "spec/foundation_specification.md:15356"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferTest>>testAnOfferAsDataSignalsNothing"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-743"
@@ -7819,7 +7821,7 @@ source = "spec/foundation_specification.md:15357"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceSupervisedProducerTest>>testTheReceiverIsTheCreatorsOwn"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-744"
@@ -7829,7 +7831,7 @@ source = "spec/foundation_specification.md:15358"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceSupervisedProducerTest>>testAReadyEndpointIsReportedWithoutItsResult"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-745"
@@ -7839,7 +7841,7 @@ source = "spec/foundation_specification.md:15359"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceSupervisedProducerTest>>testAnOfferIsDeliveredAtTheWaitOfClaim"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-746"
@@ -7849,7 +7851,7 @@ source = "spec/foundation_specification.md:15360"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceSupervisedProducerTest>>testAbandonmentWithdrawsTheOffer"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-747"
@@ -7859,7 +7861,7 @@ source = "spec/foundation_specification.md:15361"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceSupervisedProducerTest>>testAnAnswerBeforeTheAbandonmentTakesEffect"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-748"
@@ -7869,7 +7871,7 @@ source = "spec/foundation_specification.md:15362"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceSupervisedProducerTest>>testAfterTheAbandonmentNoOfferIsMade"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-749"
@@ -7879,7 +7881,7 @@ source = "spec/foundation_specification.md:15363"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testNothingIsAnsweredInsideATransaction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-750"
@@ -7889,7 +7891,7 @@ source = "spec/foundation_specification.md:15364"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testATransactionsCollectionTakesNoChannel"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-751"
@@ -7899,7 +7901,7 @@ source = "spec/foundation_specification.md:15365"
 class = "B"
 stage = 1
 tests = ["Conformance-Structured.ConformanceOfferEndingTest>>testAnAnsweredReExecutionIsANewExecution"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-752"
@@ -7910,7 +7912,7 @@ class = "I"
 applies_to = "resource-failure injection"
 stage = 1
 tests = ["Conformance-Exhaustion.ConformanceOfferExhaustionTest>>testAnOfferThatCannotBeDescribedIsNotSilentlyMissing"]
-status = "planned"
+status = "passing"
 notes = "A fault-injection row: its test belongs in Conformance-Exhaustion, which the stage-6 gate runs in the fault-injection build in both modes and judges with stages 1 to 6."
 
 [[requirement]]
@@ -9061,7 +9063,7 @@ text = "At operand delivery in a reduction → An operation-level failure: the c
 source = "spec/foundation_specification.md:12909"
 stage = 1
 tests = ["Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAFailedOperandDeliveryIsAnOperationLevelFailure"]
-status = "planned"
+status = "passing"
 notes = "A fault-injection row: its test belongs in Conformance-Exhaustion, which the stage-6 gate runs in the fault-injection build in both modes and judges with stages 1 to 6."
 
 [[requirement]]
@@ -9344,7 +9346,7 @@ text = "A handler choosing a named restart within one process, with `ensure:` cl
 source = "spec/foundation_specification.md:14247"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example31NamedRestart>>testAHandlerChoosesHowTheLookupGoesOn"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-32"
@@ -9353,7 +9355,7 @@ text = "An answer plan completing failed callbacks of a parallel collection with
 source = "spec/foundation_specification.md:14248"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example32PlannedCallbacks>>testThePlanCompletesTheCallbacksThatFail"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-33"
@@ -9362,7 +9364,7 @@ text = "A supervised task-scope child suspended at its signal point while the sc
 source = "spec/foundation_specification.md:14249"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example33SupervisedChild>>testTheOwnerAnswersAndTheChildGoesOn", "Examples-ProgrammingModel.Example33SupervisedChild>>testTheOwnerDeclinesAndTheChildFails"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-34"
@@ -9371,7 +9373,7 @@ text = "An answer plan choosing an in-scope restart at an abort boundary, so tha
 source = "spec/foundation_specification.md:14250"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example34PlanAtAnAbortBoundary>>testThePlanKeepsTheTransaction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-35"
@@ -9380,7 +9382,7 @@ text = "Answered re-execution of a transaction from the lapsed offer of its reco
 source = "spec/foundation_specification.md:14251"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example35AnsweredReexecution>>testTheLapsedOfferMakesThePlanOfASecondExecution"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-36"
@@ -9389,7 +9391,7 @@ text = "A restart beyond an abort boundary chosen from inside the transaction, a
 source = "spec/foundation_specification.md:14252"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example36RestartOutOfATransaction>>testAnOrderIsPostedOrRefusedAsAWhole"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-37"
@@ -9398,7 +9400,7 @@ text = "An offerable restart hidden from an offer by an inner local restart with
 source = "spec/foundation_specification.md:14253"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example37HiddenOffer>>testTheInnerRestartHidesTheName"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-38"
@@ -9407,7 +9409,7 @@ text = "A failure whose reconstructed exception retains a process-owned referenc
 source = "spec/foundation_specification.md:14254"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example38WithheldLedger>>testTheHandlerGetsTheLedgerAndTheSummaryDoesNot"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-39"
@@ -9416,7 +9418,7 @@ text = "The wrapped private result: a callback result that is rejected when it i
 source = "spec/foundation_specification.md:14255"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example39WrappedPrivateResult>>testTheWrappedPrivateResult"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-40"
@@ -9425,7 +9427,7 @@ text = "A cleanup block that waits while cancellation is requested for its proce
 source = "spec/foundation_specification.md:14256"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example40CleanupWaits>>testTheWaitAndTheCleanupCompleteBeforeTheCancellation"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-41"
@@ -9434,7 +9436,7 @@ text = "A handler for a scope failure that runs when a child fails, and that doe
 source = "spec/foundation_specification.md:14257"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example41ScopeFailureHandler>>testTheHandlerRunsForAFailedChildAndNotForACancelledOwner"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-42"
@@ -9474,7 +9476,7 @@ text = "A field-for-field copy that fails, beside a `copy` whose hook fails afte
 source = "spec/foundation_specification.md:14261"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example45CopyThatFails>>testACopyThatFailsAndAHookThatFailsAfterACopy"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-46"
@@ -9493,7 +9495,7 @@ text = "A cleanup block that observes a cancelled producer with `value`, beside 
 source = "spec/foundation_specification.md:14263"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example47ObservingInACleanup>>testValueEndsTheCleanupAndAwaitOutcomeDoesNot"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-48"
@@ -9522,7 +9524,7 @@ text = "An enclosing handler that resumes an exception forwarded with `outer`, b
 source = "spec/foundation_specification.md:14266"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example50OuterAndPass>>testTheResumptionArrivesInTheForwardingHandlerOrAtTheSignal"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-51"
@@ -9531,7 +9533,7 @@ text = "A handler that enters a transaction and performs `return:` or `retry` in
 source = "spec/foundation_specification.md:14267"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example51HandlerLeavesItsTransaction>>testCompletingInsideTheTransactionAbandonsItAndAfterItPublishes"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-52"
@@ -9550,7 +9552,7 @@ text = "An owner that observes the result of one child, cancels the scope, joins
 source = "spec/foundation_specification.md:14269"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example53OwnerCancelsItsScope>>testTheOwnersCancelIsContainedAndItsOwnCancellationIsNot"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-54"
@@ -9569,7 +9571,7 @@ text = "A process-local binding whose initialization rule performs an external e
 source = "spec/foundation_specification.md:14271"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example55RuleWithAnEffect>>testTheFirstReadOutsideAndInsideATransaction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-56"
@@ -9578,7 +9580,7 @@ text = "A handler that enters a transaction governed by an answer plan and forwa
 source = "spec/foundation_specification.md:14272"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example56OuterAndPassUnderAPlan>>testThePlanAnswersOuterAndNotPass"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-57"
@@ -9587,7 +9589,7 @@ text = "A handler that enters a transaction and performs `retryUsing:` with a bl
 source = "spec/foundation_specification.md:14273"
 stage = 1
 tests = ["Conformance-Transactions.ConformanceTransferredBlockTest>>testAReplacementBlockReadsWhatTheTransactionRead"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-58"
@@ -9616,7 +9618,7 @@ text = "A program that survives an error with `on: Error do: [ :e | e return: ni
 source = "spec/foundation_specification.md:14276"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example60SurvivingAnError>>testABlockForWhatIsOnItsWayOutDoesNot", "Examples-ProgrammingModel.Example60SurvivingAnError>>testAHandlerSavesTheProgram", "Examples-ProgrammingModel.Example60SurvivingAnError>>testAnOwnerSurvivesItsScope"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "R-1-01"
@@ -9644,7 +9646,7 @@ text = "An abort restores no physical snapshot: a value that another process wri
 source = "spec/foundation_specification.md:9781"
 stage = 5
 tests = ["Conformance-Transactions.ConformanceRetryTest>>testAChildsSnapshotIsUntouchedByTheParentsAbort", "Conformance-Transactions.ConformanceRetryTest>>testAnotherWritersValueStandsAfterAnAbort"]
-status = "planned"
+status = "passing"
 notes = "Hand-selected with the revision of 2026-12-24; its tests were F-34.3-198's, which became feature-conditional."
 
 [[requirement]]
@@ -9654,7 +9656,7 @@ text = "Borrowing an object that a lexical cell refers to does not lend the cell
 source = "spec/foundation_specification.md:5068"
 stage = 4
 tests = ["Conformance-Closures.ConformanceClosuresTest>>testBorrowingACellsReferentIsNotBorrowingTheCell"]
-status = "planned"
+status = "passing"
 notes = "Hand-selected with the revision of 2026-12-24; its tests were F-34.3-040's, which became feature-conditional."
 
 [[requirement]]
@@ -9671,9 +9673,10 @@ id = "R-20.13.2-01"
 group = "normative-examples"
 text = "Required executable counterexample: transaction order does not override the accepted disjoint plan; answers = #(#denied #updated) and (storage at: 2) = 99 with all grants accepted before either callback begins"
 source = "spec/foundation_specification.md:11893"
-stage = 6
-tests = ["Conformance-TransactionLocal.ConformanceAuthorityPlanTest>>testTransactionOrderDoesNotOverrideTheAcceptedPlan"]
-status = "passing"
+stage = 10
+awaits = "lending a part of a shared storage"
+tests = []
+status = "missing"
 
 [[requirement]]
 id = "R-23.7.5-01"
@@ -9818,7 +9821,7 @@ text = "Condition waits are an optional capability the statement leaves out: the
 source = "spec/foundation_specification.md:9268"
 stage = 1
 tests = ["Conformance-Statement.StagedConformanceTest>>testAWaitingTransactionIsRefusedBeforeEffect"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "R-21.1-10"
@@ -9827,7 +9830,7 @@ text = "The statement names the implementation paths of §34.3 and their variant
 source = "spec/foundation_specification.md:14402"
 stage = 1
 tests = ["Conformance-Statement.StagedConformanceTest>>testTheStatementNamesItsPathsWhatItLeavesOutAndItsDeviations"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "R-28.4-01"

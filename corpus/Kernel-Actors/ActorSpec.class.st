@@ -22,7 +22,9 @@ actorSpawn primitive reads by position (mt_core::layout::actor_spec).
 
 ActorSpec build: [ :spec | spec name: 'ledger'; capacity: 16; admission: #wait ] is the cascade
 form over an ActorSpecBuilder (ADR-013 §2, like CapturePlan build:). Every field is part of my
-equality key. Being a value I cross boundaries when my fields do."
+equality key. Being a value I cross boundaries when my fields do. An instance that is not
+completed is its maker's own storage; it spawns an actor too, which has my fields as they were
+read, once, when it was created."
 Class {
 	#name : #ActorSpec,
 	#superclass : #ValueObject,
