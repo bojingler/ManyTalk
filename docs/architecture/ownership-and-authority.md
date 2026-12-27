@@ -63,6 +63,12 @@ registrations that the union is made of, through all unions within it, each once
 by them who has borrowed a registration in whatever union. Unions nest as deep as a
 program makes them, those that are lent too (ADR-018's amendments to B.3 and G.3).
 
+A union may name thousands, and whoever registers, lends or returns waits while a plan is checked under the
+lock of the tables. So nothing there compares each part with each once a plan names more than 16: the
+plan's own parts are swept, and what the issuer has borrowed and what else is lent in the region is looked up in
+sorted lists (`first_overlap_swept`, `SortedParts`). A live grant's parts are one flat list, and the
+range index finds each by its place (ADR-018's amendment on what a large union costs).
+
 **Registered ranges.** A range is registered by whoever has structural authority over its storage:
 the owner of the region, the manager of a shared region, or the manager of a shared storage, for
 whose slots the storage's control registers them (§4.14.1; ADR-018's amendment on the ranges of a

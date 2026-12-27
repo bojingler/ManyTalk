@@ -5726,7 +5726,7 @@ changed. The transactions waiting at their retry point are woken whatever their 
 
 Where two children read the same union of n ranges, the first return asks for every cell whether the other
 loan covers it. The index finds the other loan and its range (the amendment on what a large union costs says
-how), so the return takes time in proportion to n.
+how), so the return takes time in proportion to the cells.
 
 **What a loan costs a transaction.** The versions of the grants stay one pair for each storage (ADR-019's
 amendment "Refusals and grants in an attempt's view"). An attempt that has written slot 5 is discarded when
@@ -5924,8 +5924,9 @@ that it is delegated from are left out before that comparison now and not after 
 `what_a_holder_of_many_parts_may_lend_on_is_found_as_by_a_comparison_with_each` compares the two ways on random
 loans.
 
-**Forming a union** (§4.13.1, G.3). `unionOf:` holds no lock, but it is one primitive, and a stop of the
-world waits for its end. It compared each leaf of a part with those of all parts before, n²/2 for n
+**Forming a union** (§4.13.1, G.3). `unionOf:` compares its parts without the lock of the tables, which it takes
+for the union's record alone, in proportion to the registrations beneath it. But it is one primitive, and a stop
+of the world waits for its end. It compared each leaf of a part with those of all parts before, n²/2 for n
 footprints. They are sorted now (`parts_are_disjoint`). And it walked through what is beneath each part anew:
 a graph of unions, each of all w unions of the level below, took w³ steps for every level. One list for the
 whole call says now under which part a footprint was met first (`Leaves`). What a later part names again overlaps
@@ -5948,6 +5949,21 @@ takes at most twice the size of the graph.
 `the_parts_of_a_union_are_disjoint_where_a_comparison_of_each_with_each_says_so` compares the sorting with
 the old comparison.
 
+**Beside another loan** (B.3 step 1, §4.11.3). A request was compared with each live loan of its region that has a
+part which is no range, each part with each, and one that names a subregion with the loans of ranges too. So a
+union of n subregions beside another loan of n took n² steps, twice, in 0.10.0 as well. Where a request
+names more than 16 parts they are sorted once (`SortedParts::fill_asked`, the list that lending on is looked up in),
+and each part of a live loan is looked up among them: its slots, its subdivision and those around it, and
+among the subdivisions around the request's parts. The grants that it meets are the same and in the same
+order: `the_live_grants_that_a_large_request_meets_are_those_of_a_comparison_with_each`. Comparisons before and
+lookups after, for one check of the second loan, each a union of n:
+
+| n | Before | Subregions beside subregions | Ranges beside subregions, either first |
+|---|---|---|---|
+| 100 | 10,101 | 500 | 400 |
+| 1,000 | 1,001,001 | 5,000 | 4,000 |
+| 3,000 | 9,003,001 | 15,000 | 12,000 |
+
 **A part and its number** (B.2, B.4 step 4; ADR-022 J row 4). A node of the range index names its part by a
 number. That was counted by going through the loan's unions (`nth_slots`), at each hit, and who needed the
 part went through the loan once more. So whatever met n parts of a loan of n parts took n² steps: lending on a union
@@ -5969,7 +5985,9 @@ Nothing new, but it stood in several places and nowhere as a whole:
 1. **A grant over the cells of a shared storage, or over a shared region, appears only in a stop of the
    world.** One over an owned region appears without a stop, but it changes the verdicts of its issuer alone: who
    else reaches the storage does so by a loan, and a grant that would take something from that one is refused.
-   The issuer accepts it itself and empties its own caches.
+   The issuer accepts it itself and empties its own caches. In a sequential lending (B.7) the loan appears
+   anew for each invocation, by the worker that starts it. The issuer has emptied its caches when the
+   operation was admitted, and until the operation ends it waits in the join.
 2. **No safepoint lies between a verdict and the access that goes by it.** So no stop of the world, and no new
    grant, can fall between the two. Where a process has to wait there, it asks anew.
 3. **A return can come at any moment, and it makes the accesses of all others freer.** A verdict that admits
