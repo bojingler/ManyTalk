@@ -175,3 +175,18 @@ TesseraExampleTest >> testAnAttemptAfterALookupIsNotAnsweredByIt [
 	self assert: after isCommitted.
 	self assert: after receipt equals: committed receipt
 ]
+
+{ #category : #tests }
+TesseraExampleTest >> testTheWalkTellsItsSevenSteps [
+	"TesseraExampleDeployment walk, the first command of TESSERA's README after the installation: it reads the log's records, so that a change of their form shows here."
+	| lines digest |
+	lines := OrderedCollection new.
+	digest := TesseraExampleDeployment walkSaying: [ :line | lines add: line ].
+	self assert: digest size equals: 96.
+	self assert: lines size equals: 7.
+	1 to: 7 do: [ :i | self assert: ((lines at: i) startsWith: i printString , '. ') ].
+	self assert: ((lines at: 2) includesSubstring: 'Alice: committed, answer 0. Bob: rejected').
+	self assert: ((lines at: 3) includesSubstring: 'Alice: committed, answer 0, the same receipt: true. Bob: rejected').
+	self assert: ((lines at: 4) includesSubstring: '1 -> 0') description: 'the sale''s new version: count, field 1, is 0'.
+	self assert: ((lines at: 6) includesSubstring: 'the same state digest: true')
+]
