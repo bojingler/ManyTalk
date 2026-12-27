@@ -210,6 +210,7 @@ pub mod retirement;
 pub mod rules;
 pub mod runtime;
 pub mod send;
+mod storage_descriptors;
 pub mod structured;
 pub mod subclasses;
 pub mod traits;
@@ -230,6 +231,7 @@ use mt_sched::{Mode, Scheduler};
 use mt_values::{KnownClasses, Values};
 
 use non_resumable::IdentitySet;
+use storage_descriptors::StorageDescriptors;
 
 pub use allocation::{LeaseHandle, PlanRefusal};
 pub use executor::{Executor, Run};
@@ -580,10 +582,10 @@ pub struct World {
     /// takes no entry: its class is of the boundary kind (`exceptionResume`), so the reservation
     /// every attempt's entry keeps is delivered without allocating.
     boundary_non_resumable: IdentitySet,
-    /// The descriptors of the footprints of shared storages, whole or a range, held weakly: what the end
-    /// of a manager has to find, since no list of its registrations is sure to be left
-    /// (`retirement`).
-    storage_descriptors: IdentitySet,
+    /// The descriptors of the footprints of shared storages, whole or a range, held weakly and by the
+    /// storage's manager: what the end of a manager has to find, since no list of its registrations is
+    /// sure to be left (`retirement`).
+    storage_descriptors: StorageDescriptors,
     /// The governor `faultInject` installed for the running block.
     fault_scope: Mutex<Option<Arc<CountingGovernor>>>,
     /// The retirement batches of the session (ADR-018 G.3; [`retirement`]).
@@ -714,7 +716,7 @@ impl World {
             pending_count: AtomicUsize::new(0),
             non_resumable: IdentitySet::new(),
             boundary_non_resumable: IdentitySet::new(),
-            storage_descriptors: IdentitySet::new(),
+            storage_descriptors: StorageDescriptors::new(),
             fault_scope: Mutex::new(None),
             retirement: retirement::RetirementState::default(),
             sequential: Mutex::new(HashMap::new()),
@@ -1038,7 +1040,7 @@ impl World {
                 family.trace(visitor);
             }
         }
-        // The weak tables themselves, not their entries (`IdentitySet`), the code table's methods
+        // The weak tables themselves, not their entries (`WeakTable`), the code table's methods
         // among them (ADR-036 B.2; slice WS-J1b).
         self.non_resumable.trace(visitor);
         self.boundary_non_resumable.trace(visitor);

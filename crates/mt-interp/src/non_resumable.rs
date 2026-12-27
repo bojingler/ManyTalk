@@ -78,8 +78,7 @@ const FEWEST_PLACES: usize = 16;
 /// object a discard takes away is cleared by the next collection like any dead one.
 #[derive(Debug)]
 pub(crate) struct IdentitySet {
-    /// The table, or [`Oop::NULL`] before the first entry.
-    table: AtomicU64,
+    table: WeakTable,
     /// Held by whoever writes the table: how many of its places are not [`EMPTY`].
     taken: Mutex<usize>,
 }
@@ -87,7 +86,7 @@ pub(crate) struct IdentitySet {
 impl IdentitySet {
     pub(crate) fn new() -> IdentitySet {
         let set = IdentitySet {
-            table: AtomicU64::new(Oop::NULL.raw()),
+            table: WeakTable::new(),
             taken: Mutex::new(0),
         };
         // A lazily initialised std lock is touched here, never first inside a settlement.
@@ -97,7 +96,7 @@ impl IdentitySet {
 
     /// The table, with the contents that it was installed with.
     fn table(&self) -> Oop {
-        Oop::from_raw(self.table.load(Ordering::Acquire))
+        self.table.get()
     }
 
     /// The writer's hold on the table.
@@ -165,17 +164,8 @@ impl IdentitySet {
                 }
             }
         }
-        self.table.store(table.raw(), Ordering::Release);
+        self.table.install(table);
         *taken = live;
-    }
-
-    /// Calls `f` for every entry that no collection has cleared.
-    pub(crate) fn for_each(&self, heap: &SharedHeap, f: impl FnMut(Oop)) {
-        let _taken = self.write();
-        let table = self.table();
-        if !table.is_null() {
-            entries(heap, table).for_each(f);
-        }
     }
 
     /// How many entries no collection has cleared.
@@ -188,17 +178,43 @@ impl IdentitySet {
         entries(heap, table).count()
     }
 
+    /// Visits the table, not its entries ([`WeakTable::trace`]).
+    pub(crate) fn trace(&self, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.table.trace(visitor);
+    }
+}
+
+/// Where the session holds a weak table of its own, a root of the world: a runtime-protected object of
+/// format `Weak`, or [`Oop::NULL`] before the first entry.
+#[derive(Debug)]
+pub(crate) struct WeakTable(AtomicU64);
+
+impl WeakTable {
+    pub(crate) fn new() -> WeakTable {
+        WeakTable(AtomicU64::new(Oop::NULL.raw()))
+    }
+
+    /// The table, with the contents that it was installed with.
+    pub(crate) fn get(&self) -> Oop {
+        Oop::from_raw(self.0.load(Ordering::Acquire))
+    }
+
+    /// Puts `table` in the place of the current one, for its writer, who holds the lock.
+    pub(crate) fn install(&self, table: Oop) {
+        self.0.store(table.raw(), Ordering::Release);
+    }
+
     /// Visits the table, not its entries. Stores only what a collection has moved: a visit that only
     /// reads runs beside the other workers, one of which may be replacing the table.
     pub(crate) fn trace(&self, visitor: &mut dyn FnMut(&mut Oop)) {
-        let before = self.table();
+        let before = self.get();
         if before.is_null() {
             return;
         }
         let mut table = before;
         visitor(&mut table);
         if table != before {
-            self.table.store(table.raw(), Ordering::Release);
+            self.install(table);
         }
     }
 }
@@ -237,7 +253,7 @@ fn entries(heap: &SharedHeap, table: Oop) -> impl Iterator<Item = Oop> + '_ {
 
 /// The places of a table that `live` entries fill to a quarter at most: as many again fit before the
 /// next one.
-fn places_for(live: usize) -> usize {
+pub(crate) fn places_for(live: usize) -> usize {
     (4 * live).next_power_of_two().max(FEWEST_PLACES)
 }
 
@@ -300,23 +316,30 @@ impl Interpreter {
         if !exception.is_reference() {
             return Ok(exception);
         }
-        self.record_weakly(heap, process, exception, |interp| {
-            interp.non_resumable_set(kind)
-        })
+        self.record_weakly(
+            heap,
+            process,
+            exception,
+            |interp, exception| {
+                (interp.non_resumable_set(kind)).insert(&interp.shared_heap, exception)
+            },
+            |interp, table| (interp.non_resumable_set(kind)).replace(&interp.shared_heap, table),
+        )
     }
 
-    /// Records `object`, a reference, in the weak set that `set` answers. A table without room is
-    /// replaced, which allocates in `process`'s context: a GC point, across which `object` is rooted;
-    /// answers its current oop.
+    /// Records `object`, a reference, in a weak table of the session's: `insert` adds it or answers how
+    /// many places a new table needs, and `replace` installs that. It is allocated in `process`'s context:
+    /// a GC point, across which `object` is rooted; answers its current oop.
     pub(crate) fn record_weakly(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         object: Oop,
-        set: impl Fn(&Interpreter) -> &IdentitySet,
+        insert: impl Fn(&Interpreter, Oop) -> Result<(), usize>,
+        replace: impl Fn(&Interpreter, Oop),
     ) -> Result<Oop, VmError> {
         let mut object = object;
-        while let Err(places) = set(self).insert(&self.shared_heap, object) {
+        while let Err(places) = insert(self, object) {
             // No lock is held across the allocation: a collection waits for every worker, one that
             // waits for the lock among them. The table is the session's, so inside a transaction's
             // attempt it is allocated outside the attempt's chunks (ADR-019 C.6): an abort's discard
@@ -333,7 +356,7 @@ impl Interpreter {
                 });
             object = self.scratch[mark];
             self.scratch.truncate(mark);
-            set(self).replace(&self.shared_heap, table?);
+            replace(self, table?);
         }
         Ok(object)
     }

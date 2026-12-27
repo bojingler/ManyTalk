@@ -1,7 +1,8 @@
 # 3. Ownership and authority
 
 **Modules:** `crates/mt-authority` · `crates/mt-interp/src/primitives/ownership.rs` ·
-`crates/mt-interp/src/local_grants.rs` · `corpus/Kernel-Ownership`
+`crates/mt-interp/src/local_grants.rs` · `crates/mt-interp/src/storage_descriptors.rs` ·
+`corpus/Kernel-Ownership`
 
 Authority is a function of (current logical process, storage tag, operation), never of the
 reference. Every object carries its subdivision's tag in H1 from allocation; the authority tables
@@ -72,8 +73,9 @@ names what it covers in a slot that no program reads and no boundary asks for, s
 everywhere, and `target` and `parts` answer from it only whoever may reach the footprint. The
 registration's end empties the slot, so a kept descriptor holds nothing (ADR-018's amendment on what
 a descriptor holds). A shared storage belongs to no region that could retire, so the records of its
-footprints go when its manager has ended. No registration lives on in an image, and a restored
-session never issues the number of a saved footprint again.
+footprints go when its manager has ended, and the retirement batch empties their descriptors, which
+the session holds weakly for it, by manager (`mt_interp::storage_descriptors`). No registration
+lives on in an image, and a restored session never issues the number of a saved footprint again.
 
 **Another process's block.** A block reached through storage is checked at its activation, and only
 where the process of its outer context is another (`Interpreter::admit_foreign`, §6.8.11): refused

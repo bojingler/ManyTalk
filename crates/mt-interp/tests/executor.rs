@@ -2033,6 +2033,31 @@ fn the_footprints_of_a_storage_retire_with_its_manager() {
     assert_eq!(valid.count(), 40, "a whole footprint and a range of each");
 }
 
+/// ADR-018 G.3 and its amendment on what a descriptor holds: what a batch does for the managers of shared
+/// storages that have ended grows with what they had described, and not with what a living one keeps. The
+/// descriptors that it looks at are counted; nothing is timed.
+#[test]
+fn a_batch_looks_at_the_descriptors_of_the_managers_that_have_ended() {
+    for kept in [1, 1_000, 100_000] {
+        for ending in [1, 256] {
+            let mut s = Session::open(1, None);
+            let source = format!(
+                "| control kept ended |
+                 control := SharedStorage managedSize: 1 initial: 0.
+                 kept := (1 to: {kept}) collect: [ :i | control footprint ].
+                 ended := (1 to: {ending}) collect: [ :i |
+                     [ (SharedStorage managedSize: 1 initial: 7) footprint ] future value ].
+                 RuntimeDiagnostics collectGarbage.
+                 (kept count: [ :each | each target notNil ])
+                     + (ended count: [ :each | each target isNil ])"
+            );
+            assert_eq!(s.int(&source), kept + ending, "told and not told");
+            let looked_at = s.interp.retirement().descriptors();
+            assert_eq!(looked_at, ending as u64, "{kept} kept, {ending} ended");
+        }
+    }
+}
+
 /// §4.13.4 "Empty footprints", §4.16.3: a union may name an empty registration, or a union of these, as
 /// often as a program likes. The coverage of a loan has each once, here through eight unions that name
 /// the one within them twice.

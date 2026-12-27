@@ -5797,8 +5797,18 @@ ended owners stays until somebody asks for a collection, the image is idle, or a
 regions do.
 
 *A shared storage* has no list that is sure to be there: only the program holds its control. The session
-records the descriptors of storages weakly (`World::storage_descriptors`, an `IdentitySet` as the
-non-resumable exceptions have), and the batch empties those whose manager has ended.
+records the descriptors of storages weakly and by the storage's manager (`World::storage_descriptors`,
+`mt_interp::storage_descriptors`), and the batch empties those whose manager has ended.
+
+**What a batch does for them grows with what has ended**, since it runs on one worker and without a safepoint.
+The descriptors first lay in an `IdentitySet`, as the non-resumable exceptions do, and a batch in which one
+manager had ended went over all of them, and for each through the managers of the batch. With 100,000
+descriptors kept by a living manager and 256 managers ending with one each, a batch looked at 100,256
+descriptors and compared 25,665,536 managers. Now the table is filled from the first place on, and beside it
+stands which places are each manager's. The batch looks at 256 descriptors, and at those only. A place is
+given out once, and a full table is replaced by one for what lives, so neither the table nor the lists grow
+with the descriptors that have died. `RetirementState::descriptors` counts what the batches look at
+(`a_batch_looks_at_the_descriptors_of_the_managers_that_have_ended` in `executor.rs`).
 
 > **Known limit.** The descriptor of a shared storage's footprint, whole or a range, holds the storage until its
 > manager has ended. A supervisor that keeps an old offer whose summary has such a descriptor keeps the

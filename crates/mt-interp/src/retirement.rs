@@ -67,7 +67,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use mt_core::ActorId;
 
 use crate::Interpreter;
-use crate::primitives::{release_all_covered, release_covered_of};
+use crate::primitives::{release_all_covered, release_covered};
 
 /// The fewest forgotten pids that start a batch of their own.
 pub const PROCESS_BATCH: usize = 256;
@@ -92,6 +92,8 @@ pub struct RetirementState {
     retired: AtomicU64,
     /// Batches run in this session.
     batches: AtomicU64,
+    /// Descriptors of shared storages' footprints that the batches looked at.
+    descriptors: AtomicU64,
     /// The batches running now — one at a time while the backlog is under two thresholds (ADR-018
     /// G.4, WS-A7 slice A7.3: with fifteen workers settling a million invocations a second,
     /// workers that all found a batch due took the slot table's shard locks in turn, each batch
@@ -108,6 +110,7 @@ impl Default for RetirementState {
             scanned_reclaims: AtomicU64::new(0),
             retired: AtomicU64::new(0),
             batches: AtomicU64::new(0),
+            descriptors: AtomicU64::new(0),
             running: AtomicUsize::new(0),
         }
     }
@@ -123,9 +126,21 @@ impl RetirementState {
     pub fn batches(&self) -> u64 {
         self.batches.load(Ordering::Relaxed)
     }
+
+    /// Descriptors of shared storages' footprints that the batches have looked at so far in this session,
+    /// to take from those of ended managers what they covered. It is to grow with these alone, and not
+    /// with what others keep.
+    pub fn descriptors(&self) -> u64 {
+        self.descriptors.load(Ordering::Relaxed)
+    }
 }
 
 impl Interpreter {
+    /// The session's retirement bookkeeping.
+    pub fn retirement(&self) -> &RetirementState {
+        &self.world.retirement
+    }
+
     /// Registers the authority tables' part in every later full collection with the session's
     /// heap (ADR-022 J row 5; [`mt_heap::SharedHeap::set_collection_hooks`]): the tag census and
     /// the reissue of the retired tags it proves absent, every authority cache flushed inside the
@@ -250,18 +265,20 @@ impl Interpreter {
     /// Takes from the descriptors of the registrations that have ended with their owners what they
     /// covered, so that whoever keeps one, a lapsed offer's summary for example, holds nothing of the
     /// owner's by it (§4.12.4, §19.12.3): those in the lists of the regions retired, and those of the
-    /// shared storages whose managers have ended, which the session records weakly
+    /// shared storages whose managers have ended, which the session records weakly, by manager
     /// (`World::storage_descriptors`). There is no safepoint between the retirement, which leaves the
-    /// controls without a root, and this.
+    /// controls without a root, and this, so the work grows with what has ended and not with what others
+    /// keep.
     fn release_ended_registrations(&self, retired: &mt_authority::Retired) {
         for &control in &retired.controls {
             release_all_covered(&self.shared_heap, control);
         }
-        if !retired.managers.is_empty() {
-            let managers = &retired.managers;
-            (self.world.storage_descriptors).for_each(&self.shared_heap, |descriptor| {
-                release_covered_of(&self.shared_heap, descriptor, managers);
-            });
+        for &manager in &retired.managers {
+            let looked_at =
+                (self.world.storage_descriptors).take(&self.shared_heap, manager, |descriptor| {
+                    release_covered(&self.shared_heap, descriptor)
+                });
+            (self.world.retirement.descriptors).fetch_add(looked_at as u64, Ordering::Relaxed);
         }
     }
 }

@@ -813,7 +813,7 @@ fn range_of(heap: &Heap, descriptor: Oop) -> Result<Option<(Oop, i64, i64)>, VmE
 /// Takes from the descriptor of a registration that has ended what it covered: whoever keeps it holds
 /// nothing by it (§4.12.4, §19.12.3). Runtime bookkeeping, outside every attempt: the registrations end
 /// where a transaction can't be (`unregister:`, `basicResize:`), or with their owner.
-fn release_covered(heap: &SharedHeap, descriptor: Oop) {
+pub(crate) fn release_covered(heap: &SharedHeap, descriptor: Oop) {
     heap.set_slot(descriptor, fd::PLACEHOLDER_COVERED, heap.nil());
 }
 
@@ -821,19 +821,6 @@ fn release_covered(heap: &SharedHeap, descriptor: Oop) {
 /// left alone (`Tag::VALUE`): it is shorter and has no such slot.
 pub(crate) fn release_saved(heap: &SharedHeap, descriptor: Oop) {
     if heap.tag(descriptor) == Tag::VALUE && heap.len(descriptor) >= fd::PLACEHOLDER_SLOT_COUNT {
-        release_covered(heap, descriptor);
-    }
-}
-
-/// The same for the descriptor of a footprint of a shared storage that one of `managers` managed.
-pub(crate) fn release_covered_of(heap: &SharedHeap, descriptor: Oop, managers: &[Domain]) {
-    use mt_core::layout::shared_storage_object as so;
-    let storage = heap.slot(descriptor, fd::PLACEHOLDER_COVERED);
-    if storage != heap.nil()
-        && (heap.slot(storage, so::MANAGER).small_integer_value())
-            .and_then(Domain::from_manager_payload)
-            .is_some_and(|manager| managers.contains(&manager))
-    {
         release_covered(heap, descriptor);
     }
 }
@@ -3728,21 +3715,28 @@ pub fn shared_storage_footprint(
             id,
         },
     )?;
-    let descriptor = record_storage_descriptor(interp, heap, process, descriptor)?;
+    let descriptor = record_storage_descriptor(interp, heap, process, descriptor, manager)?;
     Ok(PrimResult::Return(descriptor))
 }
 
-/// Records the descriptor of a shared storage's footprint, whole or a range, for the end of the storage's
-/// manager (`World::storage_descriptors`), and answers its current oop: a GC point.
+/// Records the descriptor of a shared storage's footprint, whole or a range, for the end of `manager`, the
+/// storage's (`World::storage_descriptors`), and answers its current oop: a GC point.
 fn record_storage_descriptor(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     descriptor: Oop,
+    manager: Domain,
 ) -> Result<Oop, VmError> {
-    interp.record_weakly(heap, process, descriptor, |interp| {
-        &interp.world.storage_descriptors
-    })
+    interp.record_weakly(
+        heap,
+        process,
+        descriptor,
+        |interp, descriptor| {
+            (interp.world.storage_descriptors).insert(&interp.shared_heap, descriptor, manager)
+        },
+        |interp, table| (interp.world.storage_descriptors).replace(&interp.shared_heap, table),
+    )
 }
 
 /// `SharedStorageControl >> registerRangeFrom:length:` (`sharedStorageRegisterRange`; §4.14.1 under
@@ -3894,7 +3888,7 @@ fn register_storage_ranges(
         return signal.map(Err);
     }
     let mark = interp.scratch.len();
-    let made = make_storage_ranges(interp, heap, process, call, storage, ranges);
+    let made = make_storage_ranges(interp, heap, process, call, control, ranges);
     if let Err(e) = made {
         interp.scratch.truncate(mark);
         return Err(e);
@@ -3928,14 +3922,14 @@ fn make_storage_ranges(
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
-    storage: Oop,
+    control: StorageControl,
     ranges: &[(i64, i64)],
 ) -> Result<(), VmError> {
     let class = interp
         .global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)
         .ok_or(VmError::MissingClass("FootprintDescriptor"))?;
     let base = interp.scratch.len();
-    interp.scratch.push(storage);
+    interp.scratch.push(control.storage);
     let kind = interp.intern(heap, process, b"range")?;
     interp.scratch.push(kind);
     // A runtime-made result of the registration protocol, in the home region whatever is selected
@@ -3961,7 +3955,8 @@ fn make_storage_ranges(
         ] {
             rt_set_slot(heap, descriptor, slot, value)?;
         }
-        let descriptor = record_storage_descriptor(interp, heap, process, descriptor)?;
+        let descriptor =
+            record_storage_descriptor(interp, heap, process, descriptor, control.manager)?;
         interp.scratch.push(descriptor);
     }
     interp.scratch.drain(base..base + 2);
