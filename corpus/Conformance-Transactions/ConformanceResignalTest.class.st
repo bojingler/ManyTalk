@@ -212,6 +212,72 @@ ConformanceResignalTest >> testAnExceptionWhoseOwnSignalForwardsItLeavesATransac
 ]
 
 { #category : #tests }
+ConformanceResignalTest >> testAPassInACleanupBlockGoesOnBelowTheForwardingHandler [
+	"§18.5: the exception has left the transaction with pass or outer, and the handler that its class establishes in
+	signal has it. That one signals it again, in a task scope whose body fails, and passes it in a cleanup block: the
+	first signal, for the second one has ended. So the handler that the forwarding one has set up around the
+	transaction is not asked, as it is not without the second signal. A signal in the cleanup block is another one
+	and does ask it."
+	#(#pass #outer) do: [ :how |
+		#(#('passes' #outside) #('signals' #between)) do: [ :row |
+			self
+				assert: row last
+				equals: ([ [ ConformanceInsistingSignal signal: row first ]
+					on: ConformanceInsistingSignal
+					do: [ :e |
+						[ Transaction atomic: [ self forward: e with: how ] ]
+							on: ConformanceInsistingSignal
+							do: [ :between | between return: #between ] ] ]
+								on: ConformanceInsistingSignal
+								do: [ :e | e return: #outside ]) ] ]
+]
+
+{ #category : #tests }
+ConformanceResignalTest >> testAPassDuringTheSecondSignalIsOneOfTheFirst [
+	"§5.5.5: pass concerns 'the signal that the passing handler was handling', though the exception is in another one
+	meanwhile. The search of that one asks a predicate, which passes the exception. The first signal expression has
+	the value, that of the default action or of a resumption by an enclosing handler, and the handler does not go on.
+	Nor does it after a transaction that the exception has left: that one is lost (§18.2)."
+	| var passing var answer |
+	{ [ :e | e pass ] -> #first. [ :e | Transaction atomic: [ e pass ] ] -> #lost } do: [ :leaving |
+		answer := [ [ (ConformanceAnsweringWarning signal: 'again') -> #first ]
+			on: ConformanceAnsweringWarning
+			do: [ :e |
+				[ e signal ]
+					on: (ConformanceSelectingBlock selecting: [ :any | any == e ifTrue: [ leaving key value: e ]. false ])
+					do: [ :n | nil ].
+				#wentOn -> #handler ] ]
+					on: TransactionFailure
+					do: [ :e | e return: #default -> #lost ].
+		self assert: #default -> leaving value equals: answer ].
+	passing := false.
+	answer := [ [ (ConformanceAnsweringWarning signal: 'again') -> #first ]
+		on: ConformanceAnsweringWarning
+		do: [ :e |
+			[ e signal ] on: (ConformanceSelectingBlock selecting: [ :again | passing := true. e pass ]) do: [ :n | nil ].
+			#wentOn -> #handler ] ]
+				on: (ConformanceSelectingBlock selecting: [ :e | passing ])
+				do: [ :e | e resume: 42 ].
+	self assert: 42 -> #first equals: answer
+]
+
+{ #category : #tests }
+ConformanceResignalTest >> testAnEnclosingHandlerResumesTheSignalThatADefaultActionPasses [
+	"The default action of the second signal passes it, while the handler of the first runs further out. The enclosing
+	handler, which has declined the second signal, is asked again and resumes that one: the handler goes on."
+	| var asked |
+	asked := 0.
+	self
+		assert: 42 -> #wentOn
+		equals: ([ [ (ConformancePassingWarning signal: 'passed') -> #first ]
+			on: ConformancePassingWarning
+			do: [ :e | e signal -> #wentOn ] ]
+				on: (ConformanceSelectingBlock selecting: [ :e | asked := asked + 1. asked = 2 ])
+				do: [ :e | e resume: 42 ]).
+	self assert: 2 equals: asked
+]
+
+{ #category : #tests }
 ConformanceResignalTest >> testWhomASignalAgainAsksAfterAForwarding [
 	"A handler leaves a child with pass or outer, under a handler that it has established around the child. That
 	one is not asked, for it does not enclose the forwarding (§18.5). An outer handler receives the

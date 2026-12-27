@@ -257,6 +257,24 @@ ConformanceHandlerSearchTest >> testTheHandlerThatPassedIsAsked [
 ]
 
 { #category : #tests }
+ConformanceHandlerSearchTest >> testTheHandlerThatPassesDuringASecondSignalIsAsked [
+	"It has signalled its exception again. The default action signals a Notification, and the handler that the block
+	has set up for that one passes the exception: the first signal (§5.5.5). The default action runs again, for
+	that signal. What it signals now asks the handler that has passed, and not the one within its block."
+	| log |
+	log := OrderedCollection new.
+	self assert: 7 equals: ([
+		(ConformanceChosenException resumable: true defaultAction: [ log add: (Notification signal). 7 ]) signal ]
+			on: Exception
+			do: [ :e |
+				log add: e class name asSymbol.
+				e class == Notification ifTrue: [ e resume: 3 ].
+				[ e signal ] on: Notification do: [ :n | log add: #within. e pass ].
+				#wentOn ]).
+	self assert: #(#ConformanceChosenException #within #Notification 3) asArray equals: log asArray
+]
+
+{ #category : #tests }
 ConformanceHandlerSearchTest >> testTheHandlerThatPassedGoesOnRunning [
 	"A restart within the block that has passed is chosen for what the default action signals. The action is over
 	then, and the block goes on: its handler runs, and is not asked for the first exception, which it passes from
