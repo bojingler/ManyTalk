@@ -556,6 +556,10 @@ with one of these names is refused when its image is built: give it another name
   comes, looks again or leaves goes through the queue of the storage. Beside other workers 3,000 of them that wait for as
   many slots take some three million steps to come and go, and others that lend or return wait meanwhile. A hundred
   take a few thousand. In 0.10.0 too.
+- **Two transactions that each lend thousands of parts hold up others while somebody waits for one of the loans** (§4.16.6),
+  from a transaction of its own or at an object of a region. The parts of the one are compared with those of the other, each
+  with each, also where they belong to different storages: 18 million comparisons for two unions of 3,000, and two million for
+  1,000. Lend fewer and larger parts within a transaction (ADR-019's amendment on a turn for each slot). In 0.10.0 too.
 - **The new specification is not met as a whole**: the 95 known deviations and the facilities left out are in
   [the staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-010).
 - **An answer plan cannot resume an error or a warning of ManyTalk's own classes**, such as `ZeroDivide`: a plan and a

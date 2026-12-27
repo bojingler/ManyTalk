@@ -6022,6 +6022,11 @@ itself (`visit_parts_over`). Steps for a union of n ranges of one cell each:
 | 1,000 | 500,500 | 1,000 | 3,004,001 | 4,001 |
 | 3,000 | 4,501,500 | 3,000 | 27,012,001 | 12,001 |
 
+**Against a model** (*added 2026-12-28*). `grants::lent_unions` holds random loans of unions, lent, lent on and given
+back, against sets of slots that know nothing of an index or a sorted list. It asks each plan twice, and
+something may end, return or be lent between the two. The other random tests compare the lookups with the
+comparison of each with each, so they would not notice a fault in the overlap rule itself.
+
 ## Amendment: what a verdict rests on once the lock is released (2026-12-27)
 
 A verdict is made under the lock of the tables, and what it allows happens after the lock has been released.

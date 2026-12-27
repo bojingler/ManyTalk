@@ -6447,6 +6447,19 @@ together, from the first that waits to the last that leaves, and, after the plus
 The tree costs more up to some hundred waiters, and it pays from about a thousand on. A storage has a handful as a
 rule. A list for few and a tree for many would be two implementations of one rule of fairness.
 
+> **Known cost: large loans in two transactions** (*counted 2026-12-28*; §4.16.6, ADR-020 I.5). A plan of a
+> transaction asks each pending count whether what is waited for overlaps it (`pending_conflict`), once in the
+> validation and once in the acceptance, under the lock of the tables. The parts of the plan are compared with those of the loan
+> that somebody waits for, each with each, although the two may be loans of storages that have nothing to do with
+> each other. A union of 1,000 beside a loan of 1,000 takes 1,001,001 comparisons each time, one of 3,000 beside
+> 3,000 takes 9,003,001.
+>
+> It takes two transactions that lend that many parts to their members at the same time, and somebody who waits for
+> one of the loans from a transaction or at an object of a region. An access outside a transaction that waits
+> for a cell of a storage costs one look for each part of the plan, and the same union is found at its first part. The
+> sorted list of a request (`SortedParts`, ADR-018) would do here what it does beside a live loan. It is not built,
+> since no program is known that needs it.
+
 *Layout.* `RetryWait::Grants` gains the slot; `NativeKind` stays 48 bytes.
 
 Tests: in `mt-authority`, `grants::waiting_order`: a return over 100 slots, a queue that is freed
