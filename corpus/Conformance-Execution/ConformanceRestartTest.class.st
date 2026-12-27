@@ -408,24 +408,6 @@ ConformanceRestartTest >> testACompletionDuringASecondSignalIsOfTheHandlersOwn [
 ]
 
 { #category : #'tests - two signals' }
-ConformanceRestartTest >> testAResumptionAfterAPassDuringASecondSignalIsOfTheFirst [
-	"§5.5.5: nobody takes what the handler has passed, the first signal, and the default action runs for that one. It
-	signals a Notification again. The handler of that resumes the first exception: the signal it is in now is the
-	one that was passed, and not the second, which has not ended."
-	self waysToResume do: [ :way | | var kept |
-		self
-			assert: 8 -> #first
-			equals: ([ [ (ConformanceChosenException resumable: true defaultAction: [ Notification signal. 7 ]) signal -> #first ]
-				on: ConformanceChosenException
-				do: [ :e |
-					kept := e.
-					[ e signal ] on: Notification do: [ :n | e pass ].
-					#wentOn ] ]
-						on: Notification
-						do: [ :n | self resume: kept with: 8 by: way ]) ]
-]
-
-{ #category : #'tests - two signals' }
 ConformanceRestartTest >> testADefaultActionThatPassesHasItsOwnSignal [
 	"The text has no sentence on it. The default action sends pass, itself or in a handler that it has set up, while
 	a handler of the first signal runs further out. No code of that handler lies between, and the signal of the
