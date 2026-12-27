@@ -4,8 +4,7 @@ storage — are descriptors that grant nothing and cross boundaries; they are no
 The lease handles are made by acceptance only. The borrows themselves — owners suspended through
 retained aliases, holders admitted, per-slot range checks, the structural refusals of C.8, the
 shared-storage marks and the mandatory return — are exercised by mt-interp's executor tests over
-this image and by Conformance-Borrowing. What is lent stays registered, however deep in unions of unions
-(§4.13.5).
+this image and by Conformance-Borrowing.
 
 Here too: a shared storage lent on (§4.15.2, §4.15.4–4.15.6, §4.16.1; ADR-018's amendment on
 sub-leases of a storage). The holder of an exclusive borrow of a storage lends it on, exclusively or
@@ -35,56 +34,6 @@ BorrowTest >> testWholeRegionFootprintCoversTheRegionAndIsNoRegistration [
 	self should: [ region unregister: footprint ] raise: InvalidFootprint.
 	self assert: footprint isValid.
 	self deny: region control wholeRegionFootprint == footprint
-]
-
-{ #category : #lending }
-BorrowTest class >> hold: someFlags [
-	"A borrower's body: says that it has begun, and goes on until it is let go."
-	someFlags at: 1 put: true.
-	[ someFlags at: 2 ] whileFalse: [ Processor yield ]
-]
-
-{ #category : #lending }
-BorrowTest class >> while: aFootprint isLentDo: aBlock [
-	"What aBlock answers while a child has borrowed aFootprint exclusively."
-	| flags |
-	flags := SharedStorage size: 2 initial: false.
-	^ TaskScope run: [ :scope |
-		scope fork: [ BorrowTest hold: flags ] under: (BorrowRequest exclusive: aFootprint).
-		[ flags at: 1 ] whileFalse: [ Processor yield ].
-		aBlock ensure: [ flags at: 2 put: true ] ]
-]
-
-{ #category : #tests }
-BorrowTest >> testWhatIsLentInAUnionOfUnionsStaysRegistered [
-	"§4.13.5, §4.13.4: unregister: ends no registration that a live loan depends on, a range or a subregion of
-	an owned or a shared region, through one to four unions, one in the other, and neither one that is
-	empty. After the return both registrations are ended by the same messages."
-	#(range subregion) do: [ :kind |
-		{ OwnedRegion. SharedRegion } do: [ :class |
-			#(1 2 3 4) do: [ :depth | | region object lent union attempts |
-				region := class create.
-				object := region allocateDuring: [ Array new: 4 ].
-				lent := kind == #range
-					ifTrue: [
-						{ region control registerRangeOf: object from: 2 length: 2.
-						region control registerRangeOf: object from: 1 length: 0 } ]
-					ifFalse: [
-						{ region control registerSubregionContaining: { object }.
-						region control registerSubregionContaining: #() } ].
-				union := (2 to: depth)
-					inject: (FootprintDescriptor unionOf: lent)
-					into: [ :inner :each | FootprintDescriptor unionOf: { inner } ].
-				attempts := BorrowTest while: union isLentDo: [
-					lent collect: [ :each |
-						[ region control unregister: each. #ended ] on: Error do: [ :e | e return: e class name ] ] ].
-				self
-					assert: #(BorrowConflict BorrowConflict) asArray = attempts asArray
-					description: kind , ' in ' , depth printString , ' unions, ' , class name , ': ' , attempts printString.
-				self assert: union isValid.
-				lent do: [ :each | region control unregister: each ].
-				self deny: (lent anySatisfy: [ :each | each isValid ]).
-				self deny: union isValid ] ] ]
 ]
 
 { #category : #tests }

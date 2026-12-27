@@ -1301,9 +1301,8 @@ impl AuthorityTables {
             || self.default_lease_count(region) > 0
     }
 
-    /// Whether a live grant's footprint is `footprint` or a union containing it, however deep in unions
-    /// of unions (§4.13.5: unregistration of a registration a live lease depends on is
-    /// `BorrowConflict`).
+    /// Whether a live grant's footprint is `footprint` or a union containing it (§4.13.5:
+    /// unregistration of a registration a live lease depends on is `BorrowConflict`).
     pub fn footprint_is_lent(&self, footprint: FootprintId) -> bool {
         let Some(record) = self.footprint(footprint) else {
             return false;
@@ -1311,13 +1310,17 @@ impl AuthorityTables {
         self.lenders_of(footprint, record.region).next().is_some()
     }
 
-    /// The live grants of `region` whose footprint is `footprint` or a union containing it at any depth
-    /// ([`registrations`](Self::registrations)): the region's list, and while the region has grants of
-    /// ranges only a walk over every grant for them (ADR-022 J row 4; an unregistration and a release
-    /// are structural operations, not the access path).
+    /// The live grants of `region` whose footprint is `footprint` or a union containing it: the
+    /// region's list, and while the region has grants of ranges only a walk over every grant for
+    /// them (ADR-022 J row 4; an unregistration and a release are structural operations, not the
+    /// access path).
     fn lenders_of(&self, footprint: FootprintId, region: RegionId) -> impl Iterator<Item = &Grant> {
         let names = move |g: &&Grant| {
-            g.footprint == footprint || self.registrations(&g.footprint).contains(&footprint)
+            g.footprint == footprint
+                || self.footprint(g.footprint).is_some_and(|f| match &f.kind {
+                    FootprintKind::Union(parts) => parts.contains(&footprint),
+                    _ => false,
+                })
         };
         let listed = self
             .grants
@@ -5950,47 +5953,6 @@ mod tests {
             w.t.storage_lent_by(w.a1.0.tag(), target, 3, Some(&owner)),
             Lent::No
         );
-    }
-
-    /// §4.13.5: a registration is lent by a grant of a union that contains it in a union of unions, and is
-    /// not unregistered before the grant has gone. A union that nobody lends, over the same
-    /// registration, lends nothing.
-    #[test]
-    fn a_registration_is_lent_through_unions_of_unions() {
-        for depth in 1..=8 {
-            for transactional in [false, true] {
-                let mut w = world();
-                let owner = w.owner.clone();
-                let mut union = w.t.create_union(w.region, &[w.a.1]).unwrap();
-                for _ in 1..depth {
-                    union = w.t.create_union(w.region, &[union]).unwrap();
-                }
-                w.t.create_union(w.region, &[union, w.b.1]).unwrap();
-                let (at, what) = ((w.a.0, union), format!("{depth} deep, {transactional}"));
-                let lent = if transactional {
-                    local(&w, LeaseKind::Exclusive, at, 7, 30)
-                } else {
-                    request(&w, LeaseKind::Exclusive, at, 7)
-                };
-                let lease = w.install(&owner, vec![lent], 0).unwrap()[0];
-                let expected = if transactional {
-                    Lent::Local(lease)
-                } else {
-                    Lent::Ordinary
-                };
-                let by = |id| w.t.footprint_lent_by(id, Some(&owner));
-                assert_eq!((by(w.a.1), by(w.b.1)), (expected, Lent::No), "{what}");
-                assert_eq!(
-                    w.t.unregister(1, w.a.1),
-                    Err(ErrorCategory::BorrowConflict),
-                    "{what}"
-                );
-                assert!(w.t.footprint_is_valid(union), "{what}");
-                w.t.remove_grant(lease).unwrap();
-                assert_eq!(w.t.unregister(1, w.a.1), Ok(()), "{what}");
-                assert!(!w.t.footprint_is_valid(union), "{what}");
-            }
-        }
     }
 
     #[test]

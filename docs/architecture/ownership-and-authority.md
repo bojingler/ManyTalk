@@ -47,8 +47,7 @@ from that copy, which is rooted in `Interpreter::scratch` (ADR-018's amendment t
 descriptors, since the tables hold no objects. Whoever walks over the parts goes through `union_parts`, which
 compares the two, and looks at each part once, however often it is named. The record also keeps the
 registrations that the union is made of, through all unions within it, each once. The tables ask these
-(`AuthorityTables::registrations`), so no question to them recurses or allocates; `lenders_of` finds
-by them who has borrowed a registration in whatever union. Unions nest as deep as a
+(`AuthorityTables::registrations`), so no question to them recurses or allocates. Unions nest as deep as a
 program makes them; one that is lent is at most eight deep (ADR-018's amendments to B.3 and G.3).
 
 **Another process's block.** A block reached through storage is checked at its activation, and only
