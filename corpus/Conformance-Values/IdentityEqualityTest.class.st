@@ -74,7 +74,8 @@ IdentityEqualityTest >> testAnIdentityObjectEqualsNoValue [
 
 { #category : #tests }
 IdentityEqualityTest >> testAnObjectThatAgreesWithEverythingEqualsNoStandIn [
-	"§1.12 (F-34.3-898): with a stand-in on either side = answers what == answers and ~= the negation. The =
+	<conforms: 'F-34.3-898'>
+	"§1.12: with a stand-in on either side = answers what == answers and ~= the negation. The =
 	of the other object's class is not activated, through perform: and super neither, a class's own = that
 	sends super = among them. And nothing is sent: the stand-in's class has no route, so that a message
 	passed on signals RemoteRouteMissing."

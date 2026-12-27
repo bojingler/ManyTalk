@@ -3696,11 +3696,11 @@ rows that wait for it. `docs/coverage.md` lists the rows.
 - **nested subregions** (§4.13.1): 1 row — a subregion registered within another; there is no operation
   for it, and `registerSubregionContaining:` refuses a member of a registered subregion with
   `InvalidFootprint`
-- **homes of remote objects** (§1.12, §15.13): 8 rows — the kernel image has `RemoteObject` and the
-  stand-ins, with what these answer themselves (`F-34.3-889`, `F-34.3-901`), and no home: a message that a
-  stand-in passes on signals `RemoteRouteMissing`. TESSERA (`tessera/`) brings the homes. Its suite, which
-  `scripts/check.sh` runs, has the tests of `F-34.3-890` and `F-34.3-891`; what the other six ask for is not met
-  yet. The matrix says for each row what shows it or what is missing
+- **homes of remote objects** (§1.12, §15.13): 7 rows — the kernel image has `RemoteObject` and the
+  stand-ins, with what these answer themselves (`F-34.3-889`, `F-34.3-898`, `F-34.3-901`), and no home: a
+  message that a stand-in passes on signals `RemoteRouteMissing`. TESSERA (`tessera/`) brings the homes. Its
+  suite, which `scripts/check.sh` runs, has the tests of `F-34.3-890`, `F-34.3-891` and `F-34.3-895`; what the
+  other four ask for is not met yet. The matrix says for each row what shows it or what is missing
 - **kept waiting attempt** (§4.14.2, §34.3): 2 rows — a variant of the internal retry that ManyTalk
   does not use
 - **transactional clearing** (§28.4, §34.3): 2 rows — a variant of the collection's timing that

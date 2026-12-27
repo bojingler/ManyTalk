@@ -765,14 +765,13 @@ D-numbers at the merge):
   object ID is its OID, two references to it are `==` exactly when the OIDs are the same, and a stand-in is no
   object of its own. The Foundation cites TESSERA under "Status and purpose". Its §1.12 has the rules of stand-ins,
   as D.3 to D.5 have them, and §28.7.4 what an image holds of one.
-  *Decided 2026-12-28* (the administrator), **not built yet**: `=` compares identity where either side is a
-  stand-in, and its `hash` answers `identityHash` (§1.12, §1.7.4; D.3 passes `=` on). A stand-in that a turn stores
-  in a field is `==` to a new one for the same object in later turns too, and a turn's reference to its own object
-  is `==` to `self` (§1). No application code gets the actor reference of a home (§15.7; D.6). In the turn of a home
-  no handler of the turn's own code takes a rejection, an instruction for the outbox or a freezing (§15.13; C.8,
-  C.9, D.9). The hash of a remote object is its OID's from the first question on (§2.2; B.4). An `Array` that a turn
-  has frozen and changes is found, and so is one in the staged copy of another home's object (§1.13; C.9, D.11). An
-  image does not continue a home, nor a caller's session (§28.7.4; D.6).
+  *Decided 2026-12-28* (the administrator), **not built yet**: a stand-in that a turn stores in a field is `==` to a
+  new one for the same object in later turns too, and a turn's reference to its own object is `==` to `self` (§1).
+  No application code gets the actor reference of a home (§15.7; D.6). In the turn of a home no handler of the
+  turn's own code takes a rejection, an instruction for the outbox or a freezing (§15.13; C.8, C.9, D.9). The hash
+  of a remote object is its OID's from the first question on (§2.2; B.4). An `Array` that a turn has frozen and
+  changes is found, and so is one in the staged copy of another home's object (§1.13; C.9, D.11). An image does not
+  continue a home, nor a caller's session (§28.7.4; D.6).
 - **T11, the write set:** `Transaction class >> writtenObjects` in TM1 (H2).
 - **T12, the float type:** CBOR's binary64 item (E.2).
 - **T18, blocks (2026-11-25):** "Hood item now, in TM1": H10 (F), the block form D.10.

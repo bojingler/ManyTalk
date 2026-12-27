@@ -3011,7 +3011,7 @@ stage = 9
 awaits = "homes of remote objects"
 tests = []
 status = "missing"
-notes = "Not met yet: a stand-in passes = on to the home."
+notes = "TESSERA's suite shows it: Tessera-Requests-Tests.TesseraRequestsTest>>testObjectsEqualAtTheirHomeDifferThroughTheirStandIns."
 
 [[requirement]]
 id = "F-34.3-896"
@@ -3046,11 +3046,9 @@ text = "a local object whose class answers `true` to every `=`, compared with a 
 source = "spec/foundation_specification.md:15013"
 class = "F"
 applies_to = "remote objects"
-stage = 9
-awaits = "homes of remote objects"
-tests = []
-status = "missing"
-notes = "Not met yet: a stand-in passes = on to the home, and a local object's own = decides against a stand-in."
+stage = 1
+tests = ["Conformance-Values.IdentityEqualityTest>>testAnObjectThatAgreesWithEverythingEqualsNoStandIn"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-899"
