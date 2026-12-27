@@ -895,7 +895,7 @@ A stand-in confers no authority. Any execution can make one from an OID, and §8
 
 For the primitives of TESSERA §1.1.3, a value counts as deeply immutable only if every identity reference that it embeds, directly or through its components (§1.4), leads to a deeply immutable remote object. Any other value is treated as the mutable object that it reaches: `isDeeplyImmutable` answers `false` for it, and a graph that reaches it is not frozen.
 
-A store into a frozen temporary, or into a deeply immutable object of the home, is not refused at the store. It is found when the evaluation ends, from what the turn would publish, and the turn is then recorded as `Rejected(ImmutabilityViolation)`. TESSERA §1.1.3 refuses at the store. The two differ where the turn restores the content before it ends, which is not found, and where the turn ends in another way first, which then decides its outcome.
+A store into a frozen temporary, into a deeply immutable object of the home, or into the staged copy of another home's object is not refused at the store. It is found when the evaluation ends, from what the turn would publish, and for a staged copy from a comparison with what was staged. The turn is then recorded as `Rejected(ImmutabilityViolation)`. TESSERA §1.1.3 refuses at the store. The two differ where the turn restores the content before it ends, which is not found, and where the turn ends in another way first, which then decides its outcome.
 
 ---
 
@@ -940,7 +940,7 @@ For an identity receiver, `identityHash` answers this hash. It is a protected op
 
 A remote object that a turn creates and publishes is one object before and after the turn. The allocation of the evaluation is discarded with its transaction (§19.5). The object that its home then holds has the same OID, and with it the same identity and the same `identityHash` (§2.2).
 
-This holds for remote objects alone. An identity object of another class that a remote object holds is private to its home, and it has identity within one evaluation only. Its `identityHash` and its object ID may differ from one turn to the next and from one replica of the home to another, and a program does not keep either in the state of a home.
+This holds for remote objects alone. An identity object of another class that a remote object holds is private to its home, and it has identity within one evaluation only. Notwithstanding §2.1 and the rules above, its `identityHash` and its object ID may differ from one turn to the next and from one replica of the home to another, and a program does not keep either in the state of a home.
 
 ### 2.3 Hash finalization is not publication
 
@@ -7958,6 +7958,8 @@ None of the steps above takes place, because nothing is left for them: no messag
 
 An actor that is to remain while the program does not use it is kept by a reference that stays held: in a global binding, or in the state of a process or of an actor that is itself kept. An actor whose end must release its resources at a definite point is terminated.
 
+**Actors that serve a home:** As long as this system serves the home through it, such an actor is not an actor that nothing can reach, whatever references are held: it is a root of logical reachability. A stand-in can be made from an OID (TESSERA §6.3), and it reaches the home without an actor reference. Its termination ends the service of one replica. It deletes neither the home nor an object of it, and a stand-in for such an object remains valid (TESSERA §1.1.2).
+
 No actor reference to an actor that serves a home is given to application code. A home is addressed through stand-ins alone, and it has no mailbox that an application can send to (TESSERA §1.1.5).
 
 ### 15.8 Ownership after termination
@@ -8427,7 +8429,7 @@ A program that must know whether its initializer began lets the initializer say 
 
 ### 15.13 The turn of a home
 
-In the turn of a home, a rejection that TESSERA records for the turn is decided where its condition arises (TESSERA §1.1.4). A handler in the code of the turn may run for its signal. Whatever that handler does, the turn ends as rejected, and nothing that the code did afterwards is recorded.
+In the turn of a home, notwithstanding §18.1, a rejection that TESSERA records for the turn is decided where its condition arises (TESSERA §1.1.4). A handler in the code of the turn may run for its signal. Whatever that handler does, the turn ends as rejected, and nothing that the code did afterwards is recorded. A store into an immutable object is the one exception: it is found when the evaluation ends (§1.13).
 
 The operations by which the code of a turn addresses its own turn are not signals for the handlers of that code: the outbox, the three primitives of TESSERA §1.1.3, and the read of a staged object. No handler in the code of the turn accepts or resumes one.
 
