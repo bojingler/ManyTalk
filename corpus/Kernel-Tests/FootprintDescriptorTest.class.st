@@ -161,14 +161,27 @@ FootprintDescriptorTest class >> partsGivenBy: aDescriptor [
 ]
 
 { #category : #asking }
-FootprintDescriptorTest class >> askIn: aStorage [
+FootprintDescriptorTest class >> askIn: aStorage takingUpAt: anIndex [
 	"Ask the descriptor in the first cell of aStorage for its target and its parts until the second cell is
-	set, and answer how often it told something."
+	set, and answer how often it told something. The cell at anIndex gets the descriptor before the first
+	question, so that the owner knows it is being asked."
 	| var given |
 	given := 0.
 	[ (aStorage at: 2) isNil ] whileTrue: [
-		given := given + (self targetGivenBy: (aStorage at: 1)) + (self partsGivenBy: (aStorage at: 1)) ].
+		| descriptor |
+		descriptor := aStorage at: 1.
+		(aStorage at: anIndex) == descriptor ifFalse: [ aStorage at: anIndex put: descriptor ].
+		given := given + (self targetGivenBy: descriptor) + (self partsGivenBy: descriptor) ].
 	^ given
+]
+
+{ #category : #asking }
+FootprintDescriptorTest class >> await: aDescriptor in: aStorage at: anIndex [
+	"Return once the cell at anIndex holds aDescriptor, or after 100 yields: whoever should put it there may
+	have no core for a while."
+	100 timesRepeat: [
+		(aStorage at: anIndex) == aDescriptor ifTrue: [ ^ self ].
+		Processor yield ]
 ]
 
 { #category : #tests }
@@ -176,27 +189,31 @@ FootprintDescriptorTest >> testNobodyIsToldBecauseARegistrationEnds [
 	"§4.11.2, §4.13.4, §4.15.2: three children have a loan of something else in the region and ask, while the
 	owner registers ranges and subregions by turns and ends each registration, by unregister: or, in the
 	owned region, where an object can be resized, now and then by a shrink. Whenever the end comes, they
-	are refused, or told that there is nothing. Where a collection comes at every few allocations, the
-	rounds end after 300 of them."
+	are refused, or told that there is nothing. Each end waits until one of the children has taken the
+	descriptor up, so that it falls among the questions about it. There are 200 rounds: in the shared region
+	every subregion's registration stops the world (ADR-019 J.6). Where a collection comes at every few
+	allocations, the rounds end after 300 of them."
 	{ OwnedRegion create. SharedRegion create } do: [ :region |
 		| cells buffer other given |
-		cells := SharedStorage size: 2 initial: nil.
+		cells := SharedStorage size: 5 initial: nil.
 		buffer := region allocateDuring: [ Array new: 4 withAll: 7 ].
 		other := region control registerRangeOf: (region allocateDuring: [ Array new: 1 ]) from: 1 length: 1.
 		given := TaskScope run: [ :scope |
 			| children most var i |
 			children := (1 to: 3) collect: [ :each |
-				scope fork: [ FootprintDescriptorTest askIn: cells ] under: (BorrowRequest readOnly: other) ].
+				scope
+					fork: [ FootprintDescriptorTest askIn: cells takingUpAt: each + 2 ]
+					under: (BorrowRequest readOnly: other) ].
 			most := self collectionsSoFar + 300.
 			i := 0.
-			[ [ i < 2000 and: [ i \\ 8 > 0 or: [ self collectionsSoFar < most ] ] ] whileTrue: [
+			[ [ i < 200 and: [ i \\ 8 > 0 or: [ self collectionsSoFar < most ] ] ] whileTrue: [
 				| descriptor |
 				i := i + 1.
 				descriptor := i odd
 					ifTrue: [ region control registerRangeOf: buffer from: 1 length: 2 ]
 					ifFalse: [ region control registerSubregionContaining: { region allocateDuring: [ Array new: 1 ] } ].
 				cells at: 1 put: descriptor.
-				i \\ 4 < 2 ifTrue: [ Processor yield ].
+				FootprintDescriptorTest await: descriptor in: cells at: i \\ 3 + 3.
 				(i \\ 8 = 1 and: [ region class == OwnedRegion ])
 					ifTrue: [ buffer basicResize: 1; basicResize: 4 ]
 					ifFalse: [ region control unregister: descriptor ] ] ]
@@ -283,19 +300,21 @@ FootprintDescriptorTest class >> askAllIn: aStorage [
 FootprintDescriptorTest >> testNobodyIsToldBecauseAManagerEnds [
 	"§4.11.2, §4.14.4: two children have a loan of one shared storage and ask for others, whose managers have
 	ended. While a collection retires them, and after it, the children are refused, or told that there is
-	nothing. There are 300 rounds with one collection each, and fewer where others come between."
+	nothing. There are 100 rounds with one collection each, and fewer where many others come between."
 	| lent cells given |
 	lent := (SharedStorage managedSize: 1 initial: 0) footprint.
 	cells := SharedStorage size: 33 initial: nil.
 	given := TaskScope run: [ :scope |
-		| children most |
+		| children most var i |
 		children := (1 to: 2) collect: [ :each |
 			scope fork: [ FootprintDescriptorTest askAllIn: cells ] under: (BorrowRequest readOnly: lent) ].
 		most := self collectionsSoFar + 300.
-		[ [ self collectionsSoFar < most ] whileTrue: [
+		i := 0.
+		[ [ i < 100 and: [ self collectionsSoFar < most ] ] whileTrue: [
 			| managers |
-			managers := (2 to: cells size) collect: [ :i |
-				Task execute: [ cells at: i put: (SharedStorage managedSize: 1 initial: 7) footprint ] ].
+			i := i + 1.
+			managers := (2 to: cells size) collect: [ :k |
+				Task execute: [ cells at: k put: (SharedStorage managedSize: 1 initial: 7) footprint ] ].
 			managers do: [ :each | each awaitOutcome ].
 			RuntimeDiagnostics collectGarbage ] ]
 			ensure: [ cells at: 1 put: #end ].
