@@ -672,7 +672,8 @@ RemoteStandInTest >> testInlinedControlRefusesAStandIn [
 
 { #category : #tests }
 RemoteStandInTest >> testAWeakStructureRefusesAStandIn [
-	"Two stand-ins of one object are ==, so the lifetime of one says nothing of the other: a weak slot
+	<conforms: 'F-34.3-901'>
+	"§28.4: two stand-ins of one object are ==, so the lifetime of one says nothing of the other: a weak slot
 	and an ephemeron's key refuse a stand-in as they refuse a value (ADR-023 A.3, D47), and the
 	structure stays as it was."
 	| standIn set dictionary array |

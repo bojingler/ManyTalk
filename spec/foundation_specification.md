@@ -53,6 +53,10 @@ The two documents are published and revised together. Neither is complete withou
 
 **TESSERA:** The specification of TESSERA, version 1.6, is cited here as TESSERA. It defines persistent objects, their homes, and the requests made to them. In this document it concerns only instances of subclasses of `RemoteObject`. A home in its sense is not the home activation of a non-local return (§5.4).
 
+A home is served by actors (§13), at least one for each of its replicas, and it is none of them. What §§13 to 15 state of an actor, they state of each of these actors and not of the home.
+
+TESSERA uses several words of this document in senses of its own. Its image is the whole of a deployment's homes, and its restoration is the activation of a backup as a new recovery lineage; neither is an image or a restoration of §28.7. Its publication is the transition that makes an object persistent, its commit is the acceptance of a log entry, and its turn is the evaluation of one request at a home. Where this document means one of these, it names TESSERA.
+
 #### Division of rules
 
 > Each rule has one normative statement, in one of the two documents. Where the other document repeats it, the repetition is a summary and cites its source.
@@ -487,6 +491,7 @@ A class that needs an inequality other than the negation of its equality offers 
 | Argument `b` | Outcome |
 |---|---|
 | A value | `false`. No method of the receiver’s class is activated |
+| A stand-in, or any identity object where the receiver is a stand-in | `a == b`. No `=` method is activated (§1.12) |
 | An identity object | The `=` method that the receiver’s class defines or inherits is activated with `b`. The default of `IdentityObject` answers `a == b` |
 
 The check:
@@ -870,9 +875,23 @@ Outside a transaction, a message so passed is a strict query (TESSERA §1.1.4). 
 
 Inside a transaction nothing is sent to a home. A message that the stand-in does not answer itself fails before effect, notwithstanding §16.6 with the error that the corpus names for an undeclared read. A keyed request signals `TransactionEffectError` before effect. In the turn of a home, a deeply immutable object of another home that the request declared for reading is read from what was staged (TESSERA §1.2).
 
-For a stand-in, `a = b` answers `a == b`, and `hash` answers `identityHash`. The `=` and `hash` methods of its class are not activated, and nothing is sent. They decide only within the home, so two objects can be `=` there while their stand-ins are not. A class whose objects are to be compared by content from outside offers a selector of its own.
+Where `a` or `b` is a stand-in, `a = b` answers `a == b`, and the `hash` of a stand-in is its `identityHash`. No `=` or `hash` method of a class is activated, and nothing is sent. Those methods decide only between objects in their home, so two objects can be `=` there while their stand-ins are not. A class whose objects are to be compared by content from outside offers a selector of its own.
+
+A message that a stand-in passes on is not evaluated in the sender's process. Its arguments and its answer cross a boundary under §7. Each is a value or a stand-in, and anything else is refused before the message is sent, or in place of the answer. The method runs in a turn of the home, with the handlers, restarts, and dynamic bindings of that turn (§13.3) and with none of the sender's (§6.5). A failure in it is an outcome of that turn. The sender receives it as a signal at the send, which cannot be resumed.
+
+A value that crosses to or from a home, or that a home keeps, arrives `==` to the value that was sent (§1.2). A value that the encoding of a home cannot carry so is refused before effect. It is never replaced by an equal value of another class, scale, or sign.
+
+A keyed request is no transaction of its sender. Its block is a clean block, which is evaluated in a turn of the home from copies of the values that it captured. §17.2 does not apply to it, and a failure in it crosses no abort boundary into the sender (§18.2): it is the recorded outcome of the request (TESSERA §1.4).
+
+Cancellation of a sender that waits for the answer of a keyed request does not withdraw the request. The request may still be recorded, and its fate is learned under the same key (TESSERA §0.2).
+
+A message that a stand-in passes to a home, and a keyed request, are external effects (§30.1). Level 0 settles the preceding execution before either (§22.6).
+
+A stand-in confers no authority. Any execution can make one from an OID, and §8.11 does not apply to it. Whether a query or a keyed request is admitted is decided at the home (TESSERA §6.3).
 
 ### 1.13 Deeply immutable remote objects
+
+**Deeply immutable remote object:** A remote object that was published with TESSERA's immutable flag, and whose references all lead to such objects (TESSERA §1.1.3). It is an identity object with immutable content, and no value (§1.11). It has an OID, it is `==` only to itself, and it crosses a boundary as a stand-in. It is not thereby a deeply shareable value, and a deeply shareable value is not thereby deeply immutable.
 
 For the primitives of TESSERA §1.1.3, a value counts as deeply immutable only if every identity reference that it embeds, directly or through its components (§1.4), leads to a deeply immutable remote object. Any other value is treated as the mutable object that it reaches: `isDeeplyImmutable` answers `false` for it, and a graph that reaches it is not frozen.
 
@@ -5776,6 +5795,7 @@ Containers and value wrappers do not exempt embedded references.
 Validation follows value representations until reaching a defined boundary protocol, such as:
 
 - actor reference;
+- stand-in for a remote object (§1.12);
 - shared reference;
 - immutable handle;
 - ownership-transfer envelope (§15.11);
@@ -7938,6 +7958,8 @@ None of the steps above takes place, because nothing is left for them: no messag
 
 An actor that is to remain while the program does not use it is kept by a reference that stays held: in a global binding, or in the state of a process or of an actor that is itself kept. An actor whose end must release its resources at a definite point is terminated.
 
+No actor reference to an actor that serves a home is given to application code. A home is addressed through stand-ins alone, and it has no mailbox that an application can send to (TESSERA §1.1.5).
+
 ### 15.8 Ownership after termination
 
 Termination does not return accepted transfers.
@@ -8408,6 +8430,8 @@ A program that must know whether its initializer began lets the initializer say 
 In the turn of a home, a rejection that TESSERA records for the turn is decided where its condition arises (TESSERA §1.1.4). A handler in the code of the turn may run for its signal. Whatever that handler does, the turn ends as rejected, and nothing that the code did afterwards is recorded.
 
 The operations by which the code of a turn addresses its own turn are not signals for the handlers of that code: the outbox, the three primitives of TESSERA §1.1.3, and the read of a staged object. No handler in the code of the turn accepts or resumes one.
+
+The evaluation of a turn changes nothing but what its change records: the remote objects of its home, and what they hold. A store into any other storage, such as a global binding, shared storage, or state of the home's process, is discarded with the evaluation, whether the turn is recorded as committed or as rejected.
 
 ---
 
@@ -13487,6 +13511,14 @@ An implementation needs no traversal of the storage of another domain to answer 
 
 The selectors are a corpus choice, as in §4.11.4. A corpus that provides `allInstances`, an iteration over all objects, or a search for referrers provides them with this meaning, and its documentation states that their answer is confined to the caller’s own storage.
 
+#### Values and stand-ins
+
+A weak reference that names a value or a stand-in is rejected before effect with `InvalidArgument`: neither has a lifetime of its own. So is a finalizer registration that names one, where finalizers are provided.
+
+A stand-in is a holder of nothing at the home of its object. Whether a remote object still exists is decided by its home (TESSERA §4), and logical reachability in this system (§4.12.4) does not bear on it.
+
+An enumeration yields no stand-in, as it yields no value.
+
 #### Finalizer execution
 
 Finalizers are an optional capability (Conformance). An implementation that does not provide them rejects every registration before effect with `CapabilityUnavailable` (§4.11.4), whatever its arguments are. Where they are provided, every rule of this document on finalizers and their registrations is normative. Weak references are required of every implementation.
@@ -13857,7 +13889,11 @@ A stand-in is saved as its class, its OID, and its timeline. In a restoration it
 
 **Homes:** A home is not continued by a restoration. An actor that served a home at the cut serves nothing in a restoration: it allocates no OID and no effect ID, admits no request, answers no query, and proposes nothing, until the home has been recovered from its own log (TESSERA §5.1) or activated as a new recovery lineage (TESSERA §6.4.3). The same holds for an actor that serves the identity authority, the directory, or the journal: in a restoration it gives out nothing and records nothing until it has been recovered by its own protocol. The saving system is not affected. A stand-in in the saving system and one in a restoration denote one object, at its home, and what one of the systems does to it the other observes. A remote object is the one exception to the rule that an object of one system is not an object of another (§28.7.5).
 
+A session at a home (TESSERA §1.4) is external state, and its handle is stale in a restoration: no new key is issued under it there. A key that was issued before the cut keeps its meaning.
+
 **Operations in progress:** An execution that is inside an external operation at the cut is saved at the call. In the saving system the operation completes as if no save had occurred. In a restoration it ends at the call with the failure that its contract names for a restoration, or it is performed again where the contract declares repetition safe (§30.3). What it effected before the cut has happened once, outside both systems.
+
+A query that is in progress at the cut is performed again in a restoration, as a new invocation. A keyed request that is in progress at the cut is sent again under its key. That is safe, because a key runs at most once (TESSERA §0.2).
 
 **Finalizers:** A registration is saved with its state (§28.7.2). A finalizer that releases an external resource can therefore run in the saving system and in each restoration. In a restoration it finds a stale handle and releases nothing. A finalizer runs at most once in each system (§28.4).
 
@@ -14968,6 +15004,10 @@ Conformance testing must cover combinations, including:
 - **F** (remote objects) two objects that their class makes `=` by content: `=` in their home, not `=` through their stand-ins, and a `Set` of the stand-ins holding both;
 - **F** (remote objects) a store into a frozen `Array` that is not undone in the same turn: the turn recorded as rejected;
 - **F** (remote objects; image save and restore) two systems started from an image that holds a home: neither serving the home or giving out an OID before it has been recovered;
+- **F** (remote objects) a local object whose class answers `true` to every `=`, compared with a stand-in in both directions: `false` both times, the method not activated, and nothing sent;
+- **F** (remote objects) a stand-in that a turn stores in a field being `==` to a new stand-in for the same object, in that turn and in a later one; and a reference that a turn makes to its own object being `==` to `self`;
+- **B** a weak reference to a value being rejected with `InvalidArgument`;
+- **F** (remote objects) a weak reference to a stand-in being rejected with `InvalidArgument`;
 - **F** (live shared lexical bindings) transactional captured cell written by another process between snapshot and abort (§17.2’s no-physical-snapshot rule);
 - **F** (replay) replay divergence handling and cancellation-observation-point fidelity;
 - **B** an allocation whose weak references a collection has cleared being yielded by no later weak-reference read or instance enumeration.

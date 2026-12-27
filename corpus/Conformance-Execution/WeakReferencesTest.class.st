@@ -297,6 +297,7 @@ WeakReferencesTest >> testASlotIsClearedOnlyWhenNothingElseReachesItsReferent [
 { #category : #tests }
 WeakReferencesTest >> testAStoreIntoAWeakSlotRefusesAValue [
 	<conforms: 'R-28.4-03'>
+	<conforms: 'F-34.3-900'>
 	"D47: a store into a weak slot refuses a value — an immediate, true, false, a String, a Symbol,
 	a completed value, one embedding an identity object — with InvalidArgument before any change,
 	at:put:, basicAt:put: and the constructors alike, decided by the value's branch (no value is
