@@ -985,6 +985,12 @@ tail_tessera_parallel() {
     step "done"
 }
 tail_tessera_peers() {
+    # The second peer calls the OpenSSL of Python's own ssl module, 3.5 or later with the
+    # post-quantum algorithms, by its functions' names: Python for Windows does not export them.
+    if [[ $windows_tree -eq 1 ]]; then
+        step "TESSERA's two peers: not run on Windows, whose Python gives no access to its OpenSSL"
+        return 0
+    fi
     step "TESSERA's two peers (tessera/tools/two_peer_run.py; TESSERA §7.10)"
     python3 -B tessera/tools/two_peer_run.py --manytalk ./target/release/manytalk \
         --image "$tessera_image" --jobs 4

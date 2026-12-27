@@ -137,7 +137,7 @@ class Example(unittest.TestCase):
 class Borrowed(unittest.TestCase):
     def test_what_the_two_peer_run_lends_is_there(self):
         """M3-11 takes names from two_peer_run.py: one that is gone shows here, not in a run."""
-        text = (TOOLS / "machines_run.py").read_text()
+        text = (TOOLS / "machines_run.py").read_text(encoding="utf-8")
         names = set(re.findall(r"\btwo_peers\.(\w+)", text))
         self.assertIn("PORT_OPENS", names)
         self.assertEqual([], [name for name in names if not hasattr(runs.two_peers, name)])
