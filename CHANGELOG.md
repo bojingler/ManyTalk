@@ -526,6 +526,9 @@ with one of these names is refused when its image is built: give it another name
   Each access to an object of which a range is lent went through the whole loan twice, so a child with a union of 3,000 ranges
   that wrote each slot once took eighteen million steps, and others that registered, lent or returned waited. In 0.10.0 and
   before.
+- **What a child captures of a large union is looked up once** (§6.8.7; the same amendment). Starting a child that captures
+  two Arrays, each lent to it in 1,000 ranges of one union, took two million steps, and one that captures 1,000 objects, a
+  range of each lent to it, 500 million. In 0.10.0 and before.
 - **The return of a loan does not search the others** (§4.16.1; the same amendment). It went through all the loans of its
   region, or all those over shared storages, so 3,000 that lived at once took two million steps to return. In 0.10.0 and
   before.

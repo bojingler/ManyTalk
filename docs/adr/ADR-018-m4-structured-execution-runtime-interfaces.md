@@ -5993,6 +5993,21 @@ over its slot already.
 > remembers a read, since what is stored is judged each time. So n writes into a union of n subregions take
 > n²/2 steps. One subregion that contains all the objects has one part, and ranges are found by the index.
 
+**What a child may capture** (B.4, `validate_structured`). A captured object may lie in what the plan lends
+the child. A union had an entry for each of its ranges, and for each entry all registrations of the union
+were gone through, for each captured object. What the plan lends is made into two sorted lists now
+(`LentStorage`), the objects of which it lends ranges and the subdivisions that it lends whole. A captured object is looked up
+in the first, and its subdivision with those around it in the second. The coverage of the plan's requests says
+both, so no registration is read, and the entries of A.7 (`CoveredFootprint`) are gone. What a collection
+lends to all its invocations is sorted once.
+
+Registrations looked at when a child starts, before, and lookups in the two lists after:
+
+| n | Two Arrays, n ranges of each: before | after | n objects, a range of each: before | after | n objects, a subregion around each: before | after |
+|---|---|---|---|---|---|---|
+| 100 | 20,504 | 406 | 500,252 | 402 | 5,253 | 403 |
+| 1,000 | 2,005,004 | 4,006 | 500,002,502 | 4,002 | 502,503 | 4,003 |
+
 **A part and its number** (B.2, B.4 step 4; ADR-022 J row 4). A node of the range index names its part by a
 number. That was counted by going through the loan's unions (`nth_slots`), at each hit, and who needed the
 part went through the loan once more. So whatever met n parts of a loan of n parts took n² steps: lending on a union

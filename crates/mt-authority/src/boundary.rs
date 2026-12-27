@@ -127,9 +127,8 @@ use mt_core::layout::{
 use mt_core::{ActorId, AttemptId, Branch, ClassIndex, Oop, Pid, Tag};
 use mt_heap::Heap;
 
-use crate::tables::{
-    AuthorityTables, Domain, FootprintId, FootprintKind, Principal, RegionId, RetiredKind,
-};
+use crate::grants::Coverage;
+use crate::tables::{AuthorityTables, Domain, Principal, RegionId, RetiredKind, SubdivisionId};
 use crate::tm::{Decided, Decider};
 
 /// The decider of a boundary verdict (ADR-020 D.3, A.3; slices M6.0 and WS-A10.1): what the
@@ -567,10 +566,10 @@ enum Extra<'a> {
     /// allocation lease's storage; the reference goes to that invoker.
     Borrowed(u64),
     /// [`validate_structured`]: storage in a footprint of the accepted plan.
-    Plan(&'a [CoveredFootprint]),
+    Plan(&'a [&'a LentStorage]),
     /// [`validate_store_into`]: nothing more; the reference goes into storage of this
     /// subdivision.
-    Store(crate::tables::SubdivisionId),
+    Store(SubdivisionId),
 }
 
 /// Whether `extra` admits the identity object `oop` (tagged `tag`): its storage lies in what the
@@ -591,11 +590,9 @@ fn extra_admits(
             tables
                 .grants_held_by(pid)
                 .any(|g| tables.grant_covers_object(g, tag, oop, hash))
-                || tables.default_covers(mt_core::Pid(pid), crate::tables::SubdivisionId(tag.0))
+                || tables.default_covers(mt_core::Pid(pid), SubdivisionId(tag.0))
         }
-        Extra::Plan(coverage) => coverage.iter().any(|covered| {
-            footprint_holds(heap, tables, covered.footprint, covered.target, oop, tag)
-        }),
+        Extra::Plan(lent) => lent.iter().any(|lent| lent.holds(tables, oop, tag)),
     }
 }
 
@@ -612,31 +609,6 @@ fn note_escape(tables: &AuthorityTables, tag: Tag, extra: Extra<'_>) {
         Extra::Store(target) => Some(target),
     };
     tables.note_escape(tag, target);
-}
-
-/// Whether the storage of `oop` (tagged `tag`) lies in footprint `id` (§4.13.1): a subregion or a
-/// whole region containing its subdivision, a range of it — `target` confirming the range's
-/// object by identity (B.2) — or a part of a union.
-fn footprint_holds(
-    heap: &Heap,
-    tables: &AuthorityTables,
-    id: FootprintId,
-    target: Oop,
-    oop: Oop,
-    tag: Tag,
-) -> bool {
-    let sub = crate::tables::SubdivisionId(tag.0);
-    let holds = |id: &FootprintId| match tables.footprint(*id).map(|record| &record.kind) {
-        Some(FootprintKind::Subregion(s) | FootprintKind::WholeRegion(s)) => {
-            tables.sub_within(sub, *s)
-        }
-        Some(FootprintKind::Range { object_hash, .. }) => {
-            oop == target && heap.ident_hash(oop) == *object_hash
-        }
-        // A shared storage's cells are no identity object's storage.
-        _ => false,
-    };
-    tables.registrations(&id).iter().any(holds)
 }
 
 /// What the classification of one reference tells the walk to do next.
@@ -869,7 +841,7 @@ pub fn validate_store_into(
             value,
             recipient,
             Mode::RepeatedSharing,
-            Extra::Store(crate::tables::SubdivisionId(target.0)),
+            Extra::Store(SubdivisionId(target.0)),
         )
         .map_err(|violation| {
             if kinds.is_plan_element(heap, value) {
@@ -949,19 +921,47 @@ fn walk(
     Ok(())
 }
 
-/// One footprint an accepted plan grants a structured child (ADR-018 B.4, A.7), as
-/// [`validate_structured`] reads it: the registration, the target of a range (identity-confirmed,
-/// B.2: an identity hash alone is not unique; `Oop::NULL` for any other footprint) and whether
-/// the grant is read-only — a read-only footprint granted to every invocation covers each of
-/// them. Built before acceptance from the plan's requests.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CoveredFootprint {
-    /// The registered footprint.
-    pub footprint: FootprintId,
-    /// The target object of a range footprint, or `Oop::NULL`.
-    pub target: Oop,
-    /// Whether the grant is read-only.
-    pub read_only: bool,
+/// What an accepted plan lends a structured child, as [`validate_structured`] asks about it (ADR-018
+/// B.4, A.7): the objects of which it lends ranges and the subdivisions that it lends whole, each once
+/// and in order, so that a captured object is looked up, however many parts the plan names. Made
+/// before the acceptance from the coverage of the plan's requests, in which an object is confirmed by
+/// identity (B.2). Its oops are no roots: nothing may allocate between its making and the last verdict.
+#[derive(Clone, Debug, Default)]
+pub struct LentStorage {
+    objects: Vec<Oop>,
+    subdivisions: Vec<SubdivisionId>,
+}
+
+impl LentStorage {
+    /// What `coverages` cover together.
+    pub fn of<'a>(coverages: impl Iterator<Item = &'a Coverage>) -> LentStorage {
+        let mut lent = LentStorage::default();
+        coverages.for_each(|coverage| lent.add(coverage));
+        lent.objects.sort_unstable();
+        lent.objects.dedup();
+        lent.subdivisions.sort_unstable();
+        lent.subdivisions.dedup();
+        lent
+    }
+
+    fn add(&mut self, coverage: &Coverage) {
+        match coverage {
+            Coverage::Range { target, .. } => self.objects.push(*target),
+            Coverage::Subtree(sub) => self.subdivisions.push(*sub),
+            Coverage::Union(parts) => parts.iter().for_each(|part| self.add(part)),
+            // A shared storage's cells are no identity object's storage, and no borrow is of fresh one.
+            Coverage::SharedCells { .. } | Coverage::Fresh(_) => {}
+        }
+    }
+
+    /// Whether the storage of `oop` (tagged `tag`) lies in it (§4.13.1): a range of the object, or a
+    /// subdivision around its own.
+    fn holds(&self, tables: &AuthorityTables, oop: Oop, tag: Tag) -> bool {
+        self.objects.binary_search(&oop).is_ok()
+            || !self.subdivisions.is_empty()
+                && (tables.subdivisions_around(Some(SubdivisionId(tag.0))))
+                    .any(|sub| self.subdivisions.binary_search(&sub).is_ok())
+    }
 }
 
 /// Validates the result of a structured child for its `invoker` (ADR-018 B.4, E.7, F.4): judged
@@ -999,19 +999,17 @@ pub fn validate_result(
 }
 
 /// Validates a structured child's captures, arguments and dynamic bindings (ADR-018 B.4, F.2,
-/// E.9): the verdicts of [`Recipient::Child`], except that a reference whose storage lies in a
-/// footprint of `coverage` — what the accepted plan grants that child, read-only footprints
+/// E.9): the verdicts of [`Recipient::Child`], except that a reference whose storage lies in
+/// one of `lent` — what the accepted plan grants that child, read-only footprints
 /// granted to every invocation included — passes and stops the walk (§6.8.7: "an accepted
 /// authority plan may authorize captures of storage within its borrowed footprints"; §7.2
-/// "scoped borrow"). A range footprint's object is confirmed by the entry's `target`; a union's
-/// range parts by the same `target`, so a union of ranges over several objects is passed as one
-/// entry per part. Answers the verdict with its decider (ADR-020 D.3).
+/// "scoped borrow"). Answers the verdict with its decider (ADR-020 D.3).
 pub fn validate_structured(
     heap: &Heap,
     tables: &crate::shared_tables::SharedTables,
     root: Oop,
     child: Pid,
-    coverage: &[CoveredFootprint],
+    lent: &[&LentStorage],
 ) -> Decided<Result<(), Violation>> {
     // ADR-037 C.4 (slice WS-Y3): a crossing escapes the value's closure (rule 0's in O(1)).
     heap.local_escape(root);
@@ -1026,7 +1024,7 @@ pub fn validate_structured(
         root,
         Recipient::Child(child),
         Mode::RepeatedSharing,
-        Extra::Plan(coverage),
+        Extra::Plan(lent),
     ))
 }
 
@@ -1979,7 +1977,7 @@ mod tests {
     fn structured_entry_points_without_coverage_answer_the_child_verdicts() {
         // ADR-018 A.7, B.4: without grants validate_result is Recipient::Child plus the
         // invoker's own domain; validate_structured is Recipient::Child when no footprint of its
-        // coverage holds the object (here a footprint id the tables never issued).
+        // coverage holds the object (here one that has ended).
         let mut w = World::new();
         let (tag_a, tag_b) = (w.tag_a(), w.tag_b());
         let in_a = w.object(THING, tag_a, &[]);
@@ -2042,13 +2040,9 @@ mod tests {
                 decider
             );
         }
-        let coverage = [CoveredFootprint {
-            footprint: FootprintId(0),
-            target: in_a,
-            read_only: true,
-        }];
+        let lent = LentStorage::of([Coverage::ENDED].iter());
         let structured = [in_a, in_b, value_a, closure, in_actor]
-            .map(|root| validate_structured(&heap, &tables, root, Pid(9), &coverage).verdict);
+            .map(|root| validate_structured(&heap, &tables, root, Pid(9), &[&lent]).verdict);
         assert_eq!(structured, child_verdicts);
         assert_eq!(
             validate_structured(&heap, &tables, Oop::small_integer(1).unwrap(), Pid(9), &[])
@@ -2191,18 +2185,39 @@ mod tests {
         let mut w = World::new();
         let tag_a = w.tag_a();
         let root_a = crate::tables::SubdivisionId(tag_a.0);
-        let (sub, sub_fp) = w.tables.register_subregion(1, root_a).unwrap();
+        let (sub, _) = w.tables.register_subregion(1, root_a).unwrap();
+        let (inner, _) = w.tables.register_subregion(1, sub).unwrap();
+        let (beside, _) = w.tables.register_subregion(1, root_a).unwrap();
         let in_sub = w.object(THING, sub.tag(), &[]);
+        let in_inner = w.object(THING, inner.tag(), &[]);
+        let in_beside = w.object(THING, beside.tag(), &[]);
         let target = w.object(ARRAY, tag_a, &[Oop::NULL, Oop::NULL]);
         let twin = w.object(ARRAY, tag_a, &[Oop::NULL, Oop::NULL]);
-        let range_fp = w
-            .tables
-            .register_range(1, w.a, w.heap.ident_hash(target), 2, 1, 1)
-            .unwrap();
-        let union = w.tables.create_union(w.a, &[sub_fp, range_fp]).unwrap();
-        let whole = w.tables.whole_region_footprint(1, w.a).unwrap();
+        let range = |target, first| Coverage::Range {
+            target,
+            hash: 0x44,
+            first,
+            len: 1,
+            layout: 0,
+            sub: root_a,
+        };
+        let of_target = [range(target, 0), range(target, 1)];
+        let of_twin = range(twin, 0);
         let plain = w.object(THING, tag_a, &[]);
         let wrapped = w.value(&[in_sub]);
+        // Many of both, lent in the order opposite to the one in which they were made.
+        let ranged: Vec<_> = (0..9)
+            .map(|_| w.object(ARRAY, tag_a, &[Oop::NULL]))
+            .collect();
+        let inside: Vec<_> = (0..9)
+            .map(|_| {
+                let (sub, _) = w.tables.register_subregion(1, root_a).unwrap();
+                (sub, w.object(THING, sub.tag(), &[]))
+            })
+            .collect();
+        let ranges = ranged.iter().map(|&object| range(object, 0));
+        let subregions = inside.iter().map(|&(sub, _)| Coverage::Subtree(sub));
+        let many = Coverage::Union(ranges.chain(subregions).rev().collect());
         let World {
             heap,
             mut tables,
@@ -2211,37 +2226,50 @@ mod tests {
         } = w;
         tables.set_boundary_kinds(kinds);
         let tables = crate::shared_tables::SharedTables::from_tables(tables);
-        let covered = |footprint, target| CoveredFootprint {
-            footprint,
-            target,
-            read_only: false,
-        };
-        let check = |root, coverage: &[CoveredFootprint]| {
-            validate_structured(&heap, &tables, root, Pid(9), coverage).verdict
+        let check = |root, lent: &[&Coverage]| {
+            let each: Vec<_> = (lent.iter())
+                .map(|&coverage| LentStorage::of(std::iter::once(coverage)))
+                .collect();
+            let apart: Vec<_> = each.iter().collect();
+            let apart = validate_structured(&heap, &tables, root, Pid(9), &apart).verdict;
+            let together = LentStorage::of(lent.iter().copied());
+            let verdict = validate_structured(&heap, &tables, root, Pid(9), &[&together]).verdict;
+            assert_eq!(verdict, apart, "in one or in several");
+            verdict
         };
         let refused = Err(Violation::ProcessOwned { tag: tag_a });
-        assert_eq!(check(in_sub, &[covered(sub_fp, Oop::NULL)]), Ok(()));
-        assert_eq!(
-            check(wrapped, &[covered(sub_fp, Oop::NULL)]),
-            Ok(()),
-            "inside a value"
+        let subregion = Coverage::Subtree(sub);
+        assert_eq!(check(in_sub, &[&subregion]), Ok(()));
+        assert_eq!(check(in_inner, &[&subregion]), Ok(()), "beneath it");
+        assert_eq!(check(wrapped, &[&subregion]), Ok(()), "inside a value");
+        assert_eq!(check(plain, &[&subregion]), refused);
+        assert!(check(in_beside, &[&subregion]).is_err(), "beside it");
+        assert!(
+            check(in_sub, &[&Coverage::Subtree(inner)]).is_err(),
+            "around it"
         );
-        assert_eq!(check(plain, &[covered(sub_fp, Oop::NULL)]), refused);
-        assert_eq!(check(target, &[covered(range_fp, target)]), Ok(()));
+        assert_eq!(check(target, &[&of_target[0]]), Ok(()));
         assert_eq!(
-            check(twin, &[covered(range_fp, target)]),
+            check(twin, &[&of_target[0]]),
             refused,
             "another object is not the range's"
         );
+        assert_eq!(check(target, &[&of_twin]), refused, "confirmed by identity");
+        let [first, second] = of_target;
+        let union = Coverage::Union(vec![second, Coverage::Subtree(sub), first]);
+        for lent in [&[&union][..], &[&of_twin, &union]] {
+            assert_eq!(
+                [in_sub, in_inner, target].map(|o| check(o, lent)),
+                [Ok(()); 3]
+            );
+            assert!([plain, in_beside].iter().all(|&o| check(o, lent).is_err()));
+        }
+        assert_eq!(check(twin, &[&union]), refused);
+        let mut lent = (ranged.into_iter()).chain(inside.into_iter().map(|(_, object)| object));
+        assert!(lent.all(|object| check(object, &[&many]).is_ok()));
+        assert_eq!([target, plain].map(|o| check(o, &[&many])), [refused; 2]);
         assert_eq!(
-            check(target, &[covered(range_fp, twin)]),
-            refused,
-            "confirmed by identity"
-        );
-        assert_eq!(check(in_sub, &[covered(union, target)]), Ok(()));
-        assert_eq!(check(target, &[covered(union, target)]), Ok(()));
-        assert_eq!(
-            check(plain, &[covered(whole, Oop::NULL)]),
+            check(plain, &[&Coverage::Subtree(root_a)]),
             Ok(()),
             "the whole region"
         );

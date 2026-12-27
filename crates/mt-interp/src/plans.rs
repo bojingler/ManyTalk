@@ -28,9 +28,9 @@
 //! under one write lock of the tables; when a grant covers shared storage, inside a world stop
 //! that sets the storage's marks, so every other `SharedReference` writer is suspended.
 //!
-//! **The coverage** of a child's captures and inputs ([`Requests::coverage_of`], B.4): the
-//! footprints the plan grants that child, the operation's read-only ones and a sequential
-//! lending's footprint, each as `mt_authority::boundary::CoveredFootprint`s.
+//! **The coverage** of a child's captures and inputs (B.4): what the plan lends that child
+//! ([`Requests::lent_to`]), and what the operation lends all of them, in a sequential lending
+//! too ([`Requests::lent_to_all`]).
 //!
 //! **Handles** ([`Interpreter::plan_child_authority`], E.1): a `BorrowLease` per borrow and an
 //! `AllocationLease` per allocation lease, made when the child materialises, after the
@@ -54,10 +54,10 @@
 //! (B.8), so the trusted stores into a `ChildAuthority` and its lease handles keep `rt_set_slot`,
 //! which a debug build holds to that.
 
-use mt_authority::boundary::CoveredFootprint;
+use mt_authority::boundary::LentStorage;
 use mt_authority::{
     AccessFault, AllocationGrantRequest, AllocationRefusal, AllocationRefusalKind,
-    AuthorityContext, Coverage, GrantRefusal, GrantRequest, Ground, LocalConflict,
+    AuthorityContext, GrantRefusal, GrantRequest, Ground, LocalConflict,
 };
 use mt_core::layout::{
     allocation_lease as al, allocation_request as ar, borrow_lease as bl, borrow_request as br,
@@ -522,25 +522,18 @@ impl Requests {
         self.borrows.len() + self.allocations.len()
     }
 
-    /// The footprints the captures and inputs of child or position `position` may lie in
-    /// (ADR-018 B.4, `validate_structured`): its own borrows, the operation's read-only ones and
-    /// a sequential lending's footprint, which every invocation borrows in turn. `None` asks for
-    /// the common template of a collection, which every invocation shares: the operation's and
-    /// the sequential lending's footprints only.
-    pub fn coverage_of(&self, position: Option<u32>) -> Vec<CoveredFootprint> {
-        let mut out = Vec::new();
-        for request in &self.borrows[..self.operation] {
-            covered(request, &mut out);
-        }
-        if let Some(position) = position {
-            for j in self.borrows_of(position) {
-                covered(&self.borrows[self.operation + j], &mut out);
-            }
-        }
-        if let Some(request) = &self.sequential {
-            covered(request, &mut out);
-        }
-        out
+    /// What the captures and inputs of every child or position may lie in (ADR-018 B.4,
+    /// `validate_structured`): the operation's read-only footprints and a sequential lending's, which
+    /// every invocation borrows in turn.
+    pub fn lent_to_all(&self) -> LentStorage {
+        let lent = (self.borrows[..self.operation].iter()).chain(&self.sequential);
+        LentStorage::of(lent.map(|request| &request.coverage))
+    }
+
+    /// What those of `position` may lie in besides: its own borrows.
+    pub fn lent_to(&self, position: u32) -> LentStorage {
+        let own = self.borrows_of(position).map(|j| self.operation + j);
+        LentStorage::of(own.map(|j| &self.borrows[j].coverage))
     }
 
     /// Pushes every oop the requests hold onto the interpreter's scratch holder (a root) and
@@ -562,36 +555,6 @@ impl Requests {
                 at += 1;
             });
         }
-    }
-}
-
-/// The footprint entries of `request` for `validate_structured`: one per range part of its
-/// coverage (the target confirming the object), else one for the footprint.
-fn covered(request: &GrantRequest, out: &mut Vec<CoveredFootprint>) {
-    let read_only = request.kind == LeaseKind::ReadOnly;
-    let mut targets = Vec::new();
-    collect_targets(&request.coverage, &mut targets);
-    if targets.is_empty() {
-        out.push(CoveredFootprint {
-            footprint: request.footprint,
-            target: Oop::NULL,
-            read_only,
-        });
-    }
-    for target in targets {
-        out.push(CoveredFootprint {
-            footprint: request.footprint,
-            target,
-            read_only,
-        });
-    }
-}
-
-fn collect_targets(coverage: &Coverage, out: &mut Vec<Oop>) {
-    match coverage {
-        Coverage::Range { target, .. } => out.push(*target),
-        Coverage::Union(parts) => parts.iter().for_each(|p| collect_targets(p, out)),
-        _ => {}
     }
 }
 

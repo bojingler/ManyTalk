@@ -105,7 +105,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use mt_authority::boundary::{Violation, validate_result, validate_structured};
+use mt_authority::boundary::{LentStorage, Violation, validate_result, validate_structured};
 use mt_authority::{Principal, RegionId, UnitId};
 use mt_core::layout::{
     cancellation_description, child_authority, failure_description, scoped_result,
@@ -917,9 +917,9 @@ fn fork_blocks(
         };
         // One plan for the whole operation: it supervises all of them or none.
         supervised = snapshot.supervised;
-        let coverage = requests.coverage_of(Some(i as u32));
+        let lent = [&requests.lent_to_all(), &requests.lent_to(i as u32)];
         let verdict = |interp: &Interpreter, heap: &Heap, value: Oop| {
-            validate_structured(heap, &interp.authority, value, pid, &coverage).verdict
+            validate_structured(heap, &interp.authority, value, pid, &lent).verdict
         };
         let built = match capture::build_template_structured(
             interp, heap, process, closure, &snapshot, &verdict,
@@ -3184,26 +3184,26 @@ fn judge_operation(
     // sequential lending's — passes for all of them; one that is not must lie in each
     // invocation's own footprints (`exclusiveEach:` ranges of one Array, say), checked position
     // by position.
-    let common = requests.coverage_of(None);
+    let common = requests.lent_to_all();
     let per_position = !requests.borrow_holders.is_empty();
     // `exclusiveEach:` with no footprint, as empty input asks for it, does not say which storage
     // it would lend: a capture or a leaf of the issuer's own storage is what such a plan covers
     // for every other input, so it is not refused here. Every other violation is.
     let coverable = requests.lends_to_no_position;
-    let judge = |interp: &Interpreter, heap: &Heap, value: Oop, pid: Pid, coverage: &[_]| {
-        match validate_structured(heap, &interp.authority, value, pid, coverage).verdict {
+    let judge = |interp: &Interpreter, heap: &Heap, value: Oop, pid: Pid, lent: &[&LentStorage]| {
+        match validate_structured(heap, &interp.authority, value, pid, lent).verdict {
             Err(Violation::ProcessOwned { .. } | Violation::ActorOwned) if coverable => Ok(()),
             verdict => verdict,
         }
     };
     let verdict = |interp: &Interpreter, heap: &Heap, value: Oop| {
-        let shared = judge(interp, heap, value, base, &common);
+        let shared = judge(interp, heap, value, base, &[&common]);
         if shared.is_ok() || !per_position {
             return shared;
         }
         (0..count).try_for_each(|p| {
             let pid = Pid(base.0 + u64::from(p));
-            judge(interp, heap, value, pid, &requests.coverage_of(Some(p)))
+            judge(interp, heap, value, pid, &[&common, &requests.lent_to(p)])
         })
     };
     let built =
@@ -3235,11 +3235,12 @@ fn judge_operation(
     };
     // Each leaf is crossing data for the invocation that takes it (§7.1, F.2).
     requests.refresh(interp, roots);
+    let common = requests.lent_to_all();
     for (leaf, &consumer) in consumers.iter().enumerate() {
         let value = interp.scratch[mark + leaf];
-        let coverage = requests.coverage_of(Some(consumer));
+        let lent = [&common, &requests.lent_to(consumer)];
         let pid = Pid(base.0 + u64::from(consumer));
-        if let Err(violation) = judge(interp, heap, value, pid, &coverage) {
+        if let Err(violation) = judge(interp, heap, value, pid, &lent) {
             return Err(interp.signal_well_known_from_primitive(
                 heap,
                 process,

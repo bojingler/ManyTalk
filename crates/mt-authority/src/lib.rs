@@ -289,8 +289,8 @@ pub use barrier::{
 };
 pub use batch::{BATCH_TAGS, SubdivisionBatch};
 pub use boundary::{
-    BoundaryKinds, CoveredFootprint, Mode, Recipient, Violation, validate_result,
-    validate_store_into, validate_structured,
+    BoundaryKinds, LentStorage, Mode, Recipient, Violation, validate_result, validate_store_into,
+    validate_structured,
 };
 pub use context::{Access, AuthorityContext, CACHE_WAYS, DefaultLease, Selection};
 pub use fresh::{

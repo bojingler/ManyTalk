@@ -2174,7 +2174,7 @@ impl AuthorityTables {
     }
 
     /// `sub` and the subdivisions around it, outwards.
-    fn subdivisions_around(
+    pub(crate) fn subdivisions_around(
         &self,
         sub: Option<SubdivisionId>,
     ) -> impl Iterator<Item = SubdivisionId> {
