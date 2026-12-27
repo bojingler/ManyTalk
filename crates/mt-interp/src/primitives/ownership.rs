@@ -31,8 +31,6 @@
 //! execution and a cached shared verdict must not outlive the install; `basicResize:` refuses a
 //! shared region's object, and `transferUnitDefine` (`mt-facilities`) the region itself.
 
-use std::collections::HashSet;
-
 use mt_authority::precedence::Mark;
 use mt_authority::shared as cells;
 use mt_authority::tm::Decided;
@@ -1496,24 +1494,18 @@ enum Leaf {
 /// The leaves of `descriptor`, a union's by the parts its record names ([`union_parts`]), into `out`;
 /// `false` for anything that has none in a region. A union may lie within unions as deep as a program
 /// has nested them, one more with each footprint it collects, so the walk keeps the parts it has still
-/// to look at in a list of its own. It looks at each once: what a union names twice are empty
-/// registrations or unions of these, and following each path to them would take twice as long with
-/// every union around it.
+/// to look at in a list of its own.
 fn leaves(
     interp: &Interpreter,
     heap: &Heap,
     descriptor: Oop,
     out: &mut Vec<Leaf>,
 ) -> Result<bool, VmError> {
-    let mut seen = HashSet::new();
     let mut pending = vec![descriptor];
     while let Some(descriptor) = pending.pop() {
         let Some(id) = footprint_of(interp, heap, descriptor) else {
             return Ok(false);
         };
-        if !seen.insert(id) {
-            continue;
-        }
         let Some(record) = interp.authority.footprint(id) else {
             return Ok(false);
         };
@@ -1861,16 +1853,7 @@ impl Interpreter {
             .and_then(|r| rt_int(heap, r, region_descriptor_object::PLACEHOLDER_REGION_ID).ok())
             .and_then(|id| u32::try_from(id).ok())
             .map(RegionId);
-        let mut parts = Vec::new();
-        self.collect_coverage(heap, descriptor, 0, &mut HashSet::new(), &mut parts)?;
-        let coverage = match self
-            .authority
-            .footprint(footprint)
-            .map(|record| record.kind)
-        {
-            Some(FootprintKind::Union(_)) => Coverage::Union(parts),
-            _ => parts.pop()?,
-        };
+        let coverage = self.descriptor_coverage(heap, descriptor, 0)?;
         let manager = match coverage {
             Coverage::SharedCells { storage } => rt_int(
                 heap,
@@ -1889,27 +1872,13 @@ impl Interpreter {
         })
     }
 
-    /// Adds to `out` what `descriptor` covers, a union's parts through the unions among them, to a
-    /// bounded depth. What `seen` has already is passed over: no two parts of a union overlap, so a
-    /// footprint named again covers nothing.
-    fn collect_coverage(
-        &self,
-        heap: &Heap,
-        descriptor: Oop,
-        depth: usize,
-        seen: &mut HashSet<FootprintId>,
-        out: &mut Vec<Coverage>,
-    ) -> Option<()> {
+    /// The coverage of one descriptor (a union's parts recursively, to a bounded depth).
+    fn descriptor_coverage(&self, heap: &Heap, descriptor: Oop, depth: usize) -> Option<Coverage> {
         let id = footprint_of(self, heap, descriptor)?;
-        if !seen.insert(id) {
-            return Some(());
-        }
-        let ended = Coverage::Union(Vec::new());
         let Some(record) = self.authority.footprint(id) else {
-            out.push(ended);
-            return Some(());
+            return Some(Coverage::Union(Vec::new()));
         };
-        out.push(match record.kind {
+        Some(match record.kind {
             FootprintKind::Subregion(sub) | FootprintKind::WholeRegion(sub) => {
                 Coverage::Subtree(sub)
             }
@@ -1920,17 +1889,16 @@ impl Interpreter {
                 ..
             } => {
                 let target = rt_slot(heap, descriptor, fd::PLACEHOLDER_TARGET).ok()?;
-                if target.is_reference() {
-                    Coverage::Range {
-                        target,
-                        hash: heap.ident_hash(target),
-                        first,
-                        len,
-                        layout: layout_ver,
-                        sub: SubdivisionId(heap.tag(target).0),
-                    }
-                } else {
-                    ended
+                if !target.is_reference() {
+                    return Some(Coverage::Union(Vec::new()));
+                }
+                Coverage::Range {
+                    target,
+                    hash: heap.ident_hash(target),
+                    first,
+                    len,
+                    layout: layout_ver,
+                    sub: SubdivisionId(heap.tag(target).0),
                 }
             }
             FootprintKind::SharedStorage { storage_hash } => {
@@ -1941,20 +1909,21 @@ impl Interpreter {
                     .filter(|s| s.is_reference() && heap.ident_hash(*s) == storage_hash);
                 match storage {
                     Some(storage) => Coverage::SharedCells { storage },
-                    None => ended,
+                    None => Coverage::Union(Vec::new()),
                 }
             }
             FootprintKind::Union(ids) => {
                 if depth > 8 {
                     return None;
                 }
-                for part in union_parts(self, heap, descriptor, &ids)? {
-                    self.collect_coverage(heap, part, depth + 1, seen, out)?;
+                let parts = union_parts(self, heap, descriptor, &ids)?;
+                let mut coverages = Vec::with_capacity(parts.len());
+                for part in parts {
+                    coverages.push(self.descriptor_coverage(heap, part, depth + 1)?);
                 }
-                return Some(());
+                Coverage::Union(coverages)
             }
-        });
-        Some(())
+        })
     }
 
     /// Step 1 of a compound acceptance (ADR-018 B.3): validates a plan's resolved borrow

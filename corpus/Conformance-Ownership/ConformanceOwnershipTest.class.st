@@ -3,7 +3,7 @@ creation (§4.12.1), the allocation domain and its restoration on normal return,
 non-local return (§4.12.2), all-or-none batch registration of ranges (§4.13.3, F-34.3-015) and
 the invalidation of range descriptors by a structural mutation of the containing object
 (§4.13.4, F-34.3-016; the mutation is Object>>basicResize:), and empty footprints, which overlap
-nothing (§4.13.4), so that a union may name one again and again. Membership of an object in a region
+nothing (§4.13.4). Membership of an object in a region
 is observed through registration: registering a range of a non-member fails with
 InvalidFootprint. The registrations a region currently holds are observed with
 registeredFootprints, an owner-only inspection."
@@ -270,34 +270,6 @@ ConformanceOwnershipTest >> testFootprintsCollectedOneByOneFormAUnion [
 	region unregister: ranges first.
 	self deny: chain last isValid.
 	self deny: long isValid
-]
-
-{ #category : #tests }
-ConformanceOwnershipTest >> testAnEmptyFootprintIsNamedInAUnionAgainAndAgain [
-	"§4.13.4 'Empty footprints': an empty range overlaps nothing, itself included, so a union names it, or a
-	union of it, twice. Forty such unions, one within the other, name it more often than anybody could count,
-	and nine that name the one within them a hundred times are lent. Each of them is looked at once."
-	| region buffer none one var union |
-	region := OwnedRegion create.
-	buffer := region allocateDuring: [ Array new: 2 ].
-	none := region registerRangeOf: buffer from: 1 length: 0.
-	one := region registerRangeOf: buffer from: 1 length: 1.
-	union := none.
-	1 to: 40 do: [ :i | union := FootprintDescriptor unionOf: { union. union } ].
-	self assert: union isValid.
-	self assert: (FootprintDescriptor unionOf: { union. one. union }) isValid.
-	self should: [ FootprintDescriptor unionOf: { one. union. one } ] raise: InvalidFootprint.
-	union := none.
-	1 to: 8 do: [ :i | union := FootprintDescriptor unionOf: (Array new: 100 withAll: union) ].
-	union := FootprintDescriptor unionOf: { union. one }.
-	TaskScope run: [ :scope |
-		(scope fork: [ buffer at: 1 put: #written ] under: (BorrowRequest exclusive: union)) value.
-		self
-			should: [ scope fork: [ 0 ] under: (BorrowRequest exclusive: union) , (BorrowRequest exclusive: none) ]
-			raise: InvalidFootprint ].
-	self assert: #written equals: (buffer at: 1).
-	region unregister: none.
-	self deny: union isValid
 ]
 
 { #category : #tests }

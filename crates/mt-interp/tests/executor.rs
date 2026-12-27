@@ -1829,29 +1829,6 @@ fn idle_actors_travel_in_the_image() {
     );
 }
 
-/// §4.13.4 "Empty footprints", §4.16.3: a union may name an empty registration, or a union of these, as
-/// often as a program likes. The coverage of a loan has each once, here through eight unions that name
-/// the one within them twice.
-#[test]
-fn a_loan_covers_what_a_union_names_again_once() {
-    let mut s = Session::open(1, None);
-    let (run, _) = s.eval(
-        "| r a none one var u | r := OwnedRegion create. a := r allocateDuring: [ Array new: 2 ].
-         none := r registerRangeOf: a from: 1 length: 0. one := r registerRangeOf: a from: 1 length: 1.
-         u := FootprintDescriptor unionOf: { none. none }.
-         1 to: 7 do: [ :i | u := FootprintDescriptor unionOf: { u. u } ].
-         ^ FootprintDescriptor unionOf: { u. one. none }",
-    );
-    let Run::Done(union) = run else {
-        panic!("{run:?}")
-    };
-    let resolved = s.interp.footprint_coverage(&s.heap, union).unwrap();
-    let mt_authority::Coverage::Union(parts) = resolved.coverage else {
-        panic!("a union: {:?}", resolved.coverage)
-    };
-    assert_eq!(parts.len(), 2, "{parts:?}");
-}
-
 /// ADR-017 amendment "M4 slice 0": a terminated actor's record is reclaimed once its last turn
 /// is done with, and the next spawn reuses its slot under the next generation. The unit an
 /// envelope moved into the reclaimed actor keeps that actor's id as its domain, so a turn of the
