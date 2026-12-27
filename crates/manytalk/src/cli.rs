@@ -1880,8 +1880,11 @@ impl Roots {
             ExitCode::from(1)
         };
         let resolved = crate::project::resolve(project).map_err(fail)?;
-        for root in resolved.iter().map(|p| &p.kernel).chain(roots) {
-            crate::session::check_kernel_layout(root).map_err(fail)?;
+        if let Some(project) = &resolved {
+            project.check_kernel().map_err(fail)?;
+        }
+        for root in roots {
+            crate::session::check_kernel_layout(root, None).map_err(fail)?;
         }
         match resolved {
             Some(resolved) => Ok(Roots {

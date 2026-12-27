@@ -378,10 +378,11 @@ fn a_corpus_of_another_runtime_layout_is_built_by_no_command() {
                     mt_core::layout::RUNTIME_LAYOUT_VERSION
                 ),
                 "take the corpus/ that came with this binary",
-                "`--kernel <corpus>` with `--project`",
+                "`--kernel \"path/to/corpus\"`",
             ] {
                 assert!(err.contains(part), "{name}, {args:?}: {part}: {err}");
             }
+            assert!(!err.contains(" away"), "{name}, {args:?}: {err}");
             for image in [
                 "new.mtimage",
                 "build/kernel.mtimage",
@@ -403,6 +404,105 @@ fn a_corpus_of_another_runtime_layout_is_built_by_no_command() {
                 stderr(&output)
             );
         }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// What the refusal of an old `corpus/` tells its reader to do works when pasted: the command between
+/// its backquotes, given to a shell as it stands, and the `--kernel` it names, both with a space in
+/// the path; and moving the folder away, which the message offers where the command searched for the
+/// kernel and not where the command line named it. After each of them `run` answers.
+#[cfg(unix)]
+#[test]
+fn the_way_out_of_an_old_corpus_works_as_the_message_has_it() {
+    let corpus = corpus_dir();
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let root = scratch("way-out");
+    // The archive's layout without its image, in a folder whose name has a space.
+    let bundle = root.join("many talk");
+    let exe = install_binary(&bundle);
+    copy_dir(&corpus, &bundle.join("corpus"));
+    let own = bundle.canonicalize().unwrap().join("corpus");
+    let old_corpus = |cwd: &Path| {
+        std::fs::create_dir_all(cwd.join("corpus/Kernel-Objects")).unwrap();
+        std::fs::write(
+            cwd.join("corpus/Kernel-Objects/package.st"),
+            "Package { #name : #'Kernel-Objects' }\n",
+        )
+        .unwrap();
+    };
+    let refused = |cwd: &Path, args: &[&str]| {
+        let output = run_in(&exe, cwd, None, args);
+        let err = stderr(&output);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {err}");
+        assert!(err.contains("belong to another version"), "{args:?}: {err}");
+        err
+    };
+    // What stands between two backquotes and begins with `start`.
+    let quoted = |err: &str, start: &str| {
+        err.split('`')
+            .find(|part| part.starts_with(start))
+            .unwrap_or_else(|| panic!("no {start}: {err}"))
+            .to_string()
+    };
+    let paste = |cwd: &Path, line: &str| {
+        let path = format!("{}:/usr/bin:/bin", bundle.display());
+        let output = common::command_at("/bin/sh")
+            .args(["-c", line])
+            .current_dir(cwd)
+            .env("PATH", path)
+            .env_remove("MANYTALK_IMAGE")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{line}: {}", stderr(&output));
+        stdout(&output)
+    };
+    let run = &["run", "--eval", "3 + 4"][..];
+
+    // The build, pasted; then the command that was refused.
+    let cwd = root.join("build it");
+    old_corpus(&cwd);
+    let err = refused(&cwd, run);
+    let line = quoted(&err, "manytalk build ");
+    assert!(line.contains(&*own.display().to_string()), "{line}");
+    paste(&cwd, &line);
+    assert_eq!(stdout(&run_in(&exe, &cwd, None, run)), "7\n");
+
+    // A project, with the option added to the command that was refused; then without it.
+    let cwd = root.join("project");
+    old_corpus(&cwd);
+    copy_dir(&corpus.join("../examples/shapes/src"), &cwd.join("app/src"));
+    std::fs::write(cwd.join("app/project.st"), "Project { #name : 'App' }\n").unwrap();
+    let project = &["run", "--project", "app", "--eval", "3 + 4"][..];
+    let err = refused(&cwd, project);
+    assert!(
+        err.contains("/corpus away, and this command finds"),
+        "{err}"
+    );
+    let kernel = quoted(&err, "--kernel ");
+    let line = format!("manytalk run --project app {kernel} --eval '3 + 4'");
+    assert_eq!(paste(&cwd, &line), "7\n");
+
+    // The folder moved away: offered where the command searched, and true there.
+    for named in [
+        &["build", "corpus", "-o", "new.mtimage"][..],
+        &["build", "--project", "app", "--kernel", "corpus"],
+    ] {
+        let err = refused(&cwd, named);
+        assert!(!err.contains(" away"), "{named:?}: {err}");
+    }
+    let err = refused(&cwd, run);
+    assert!(
+        err.contains("/corpus away, and this command finds"),
+        "{err}"
+    );
+    std::fs::rename(cwd.join("corpus"), cwd.join("old corpus")).unwrap();
+    for args in [run, project] {
+        let output = run_in(&exe, &cwd, None, args);
+        assert_eq!(stdout(&output), "7\n", "{args:?}: {}", stderr(&output));
     }
     let _ = std::fs::remove_dir_all(&root);
 }

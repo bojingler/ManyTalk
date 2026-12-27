@@ -87,8 +87,10 @@ layout they are written for (`corpus/Kernel-Objects/runtime-layout.st`; ADR-005'
 16), and sources that name none are older. When it is not this binary's, `build`, `verify` and every
 command that would build an image itself, also under `--project`, stop with exit 1 and write
 nothing. The search does not go on to the next place. The message names the folder, both layouts and
-the way out: the `corpus/` that came with this binary, given to `manytalk build` or, with
-`--project`, to `--kernel`. `lint`, `convert` and `inspect` read such sources as before.
+the way out, in commands that can be pasted: `manytalk build` with the `corpus/` that came with this
+binary, or with `--project` the `--kernel` to add. Where the command found the folder by its search,
+and the search would go on to the binary's own, moving the folder away helps too, and the message
+says so. `lint`, `convert` and `inspect` read such sources as before.
 
 #### A checkout's binary
 

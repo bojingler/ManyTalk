@@ -2298,11 +2298,25 @@ pub const KERNEL_ROOT_PACKAGE: &str = "Kernel-Objects";
 /// unknown file and ignores an unknown key: so an older binary does not build these sources either.
 pub const RUNTIME_LAYOUT_FILE: &str = "runtime-layout.st";
 
-/// The runtime layout the kernel's sources under `root` are written for: `None` when they name none,
-/// as those from before layout 16. Whoever builds a kernel compares it with
-/// `mt_core::layout::RUNTIME_LAYOUT_VERSION`; reading, checking and converting sources does not.
-pub fn read_runtime_layout(root: &Path) -> Result<Option<u16>> {
-    let path = root.join(KERNEL_ROOT_PACKAGE).join(RUNTIME_LAYOUT_FILE);
+/// The directory under `root` that holds [`KERNEL_ROOT_PACKAGE`], found by the `#name` in its
+/// `package.st` as the reader finds it, whatever the directory is called; `None` when `root` holds no
+/// kernel. A manifest that does not parse is passed over: reading the packages reports it.
+pub fn kernel_root_package(root: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(root).ok()?;
+    entries.filter_map(|e| Some(e.ok()?.path())).find(|dir| {
+        let manifest = dir.join("package.st");
+        read_text(&manifest)
+            .and_then(|text| parse_package(&manifest, &text))
+            .is_ok_and(|package| package.name == KERNEL_ROOT_PACKAGE)
+    })
+}
+
+/// The runtime layout the kernel's sources are written for whose root package is in `package`
+/// ([`kernel_root_package`]): `None` when they name none, as those from before layout 16. Whoever
+/// builds a kernel compares it with `mt_core::layout::RUNTIME_LAYOUT_VERSION`; reading, checking and
+/// converting sources does not.
+pub fn read_runtime_layout(package: &Path) -> Result<Option<u16>> {
+    let path = package.join(RUNTIME_LAYOUT_FILE);
     if !path.is_file() {
         return Ok(None);
     }

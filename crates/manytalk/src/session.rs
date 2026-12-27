@@ -61,7 +61,7 @@ use mt_interp::{Interpreter, PrimitiveRegistry, Run, Step, VmError};
 use mt_ledger::{Capacities, Ledger};
 use mt_process::Process;
 use mt_sched::{Clock, DEFAULT_QUANTUM, DEFAULT_WEIGHTS, Mode, Scheduler};
-use mt_syntax::tonel::{KERNEL_ROOT_PACKAGE, read_runtime_layout};
+use mt_syntax::tonel::{kernel_root_package, read_runtime_layout};
 use mt_values::Values;
 
 use crate::host::{CliHost, HostSettings, NetPool, ReportSink};
@@ -1473,46 +1473,68 @@ impl From<Run> for Outcome {
 /// `verify`, asks here before it plans; `lint`, `convert` and `inspect` only read sources and don't.
 ///
 /// The message names the folder and leads to the right one, since "rebuild it with `manytalk
-/// build`", which an old image is refused with, may be how its reader came here.
-pub fn check_kernel_layout(root: &Path) -> Result<(), String> {
-    if !root.join(KERNEL_ROOT_PACKAGE).join("package.st").is_file() {
+/// build`", which an old image is refused with, may be how its reader came here. `next` is the
+/// corpus that a search which found `root` comes to when `root` is gone, `None` for a folder that
+/// the command line names: only where `next` is this binary's own does moving `root` away help.
+pub fn check_kernel_layout(root: &Path, next: Option<PathBuf>) -> Result<(), String> {
+    let Some(package) = kernel_root_package(root) else {
         return Ok(());
-    }
-    let layout = read_runtime_layout(root).map_err(|error| error.to_string())?;
+    };
+    let layout = read_runtime_layout(&package).map_err(|error| error.to_string())?;
     if layout == Some(RUNTIME_LAYOUT_VERSION) {
         return Ok(());
     }
-    let own = executable_dir()
-        .and_then(|dir| find_corpus_from(Path::new(""), Some(&dir)))
-        .map(|(corpus, _)| corpus)
-        .filter(|corpus| {
-            matches!(read_runtime_layout(corpus), Ok(Some(l)) if l == RUNTIME_LAYOUT_VERSION)
-        });
-    Err(wrong_kernel_layout(root, layout, own.as_deref()))
+    let own = own_corpus().filter(|corpus| {
+        kernel_root_package(corpus).is_some_and(|package| {
+            matches!(read_runtime_layout(&package), Ok(Some(l)) if l == RUNTIME_LAYOUT_VERSION)
+        })
+    });
+    let moving_helps = own.is_some() && own == next;
+    Err(wrong_kernel_layout(
+        root,
+        layout,
+        own.as_deref(),
+        moving_helps,
+    ))
 }
 
-/// The refusal of [`check_kernel_layout`]: `layout` is what the sources under `root` name, and `own`
-/// the corpus that belongs to this binary, when there is one beside it.
-fn wrong_kernel_layout(root: &Path, layout: Option<u16>, own: Option<&Path>) -> String {
+/// The corpus that came with this binary: the one next to the executable, or its cargo checkout's.
+/// It is also where [`find_corpus`] goes on to when the working directory has none.
+pub fn own_corpus() -> Option<PathBuf> {
+    find_corpus_from(Path::new(""), executable_dir().as_deref()).map(|(corpus, _)| corpus)
+}
+
+/// The refusal of [`check_kernel_layout`]: `layout` is what the sources under `root` name, `own` the
+/// corpus that belongs to this binary, when there is one beside it, and `moving_helps` says that the
+/// same command takes `own` once `root` is gone. The commands in it can be pasted into a shell: a
+/// path is in double quotes, which `sh`, PowerShell and `cmd` know, and the image goes where the
+/// next command looks for it.
+fn wrong_kernel_layout(
+    root: &Path,
+    layout: Option<u16>,
+    own: Option<&Path>,
+    moving_helps: bool,
+) -> String {
     let theirs = match layout {
         Some(layout) => format!("are written for runtime layout {layout}"),
         None => "name no runtime layout, so they are older than layout 16".to_string(),
     };
     let (place, corpus) = match own {
-        Some(own) => (
-            format!("this binary's own are in {}", own.display()),
-            own.display().to_string(),
-        ),
+        Some(own) => ("build this binary's own", own.display().to_string()),
         None => (
-            "take the corpus/ that came with this binary".to_string(),
-            "<corpus>".to_string(),
+            "take the corpus/ that came with this binary, with its path for path/to/corpus",
+            "path/to/corpus".to_string(),
         ),
     };
+    let root = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
+    let root = root.display();
+    let moved = if moving_helps {
+        format!("; or move {root} away, and this command finds this binary's own")
+    } else {
+        String::new()
+    };
     format!(
-        "the kernel's sources in {} belong to another version of ManyTalk: they {theirs}, and this binary has runtime layout {RUNTIME_LAYOUT_VERSION}; {place}: `manytalk build {corpus} -o <image>`, or `--kernel {corpus}` with `--project`",
-        std::path::absolute(root)
-            .unwrap_or_else(|_| root.to_path_buf())
-            .display()
+        "the kernel's sources in {root} belong to another version of ManyTalk: they {theirs}, and this binary has runtime layout {RUNTIME_LAYOUT_VERSION}; {place}: `manytalk build \"{corpus}\" -o {DEFAULT_IMAGE}`, or with `--project` add `--kernel \"{corpus}\"`{moved}"
     )
 }
 
@@ -1565,7 +1587,10 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
                 IMAGE_ENV, DEFAULT_IMAGE, BUNDLED_IMAGE, DEFAULT_CORPUS
             )
         })?;
-    check_kernel_layout(&corpus)?;
+    check_kernel_layout(
+        &corpus,
+        executable_dir().map(|dir| dir.join(DEFAULT_CORPUS)),
+    )?;
     errln!(
         "manytalk {command}: {} does not exist; building it from {}/",
         path.display(),
@@ -2530,39 +2555,84 @@ mod tests {
     #[test]
     fn the_kernels_sources_name_the_runtime_layout() {
         let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+        let package = kernel_root_package(&corpus).expect("corpus/ holds the kernel");
         assert_eq!(
-            read_runtime_layout(&corpus).unwrap(),
+            read_runtime_layout(&package).unwrap(),
             Some(RUNTIME_LAYOUT_VERSION),
             "corpus/Kernel-Objects/runtime-layout.st must have the number of \
              mt_core::layout::RUNTIME_LAYOUT_VERSION. Whoever changes the runtime layout writes the \
              new number there in the same commit (ADR-005's note on runtime layout 16); a merge of \
              two layouts gives both places the number of the merged one"
         );
-        assert_eq!(check_kernel_layout(&corpus), Ok(()));
+        assert_eq!(check_kernel_layout(&corpus, None), Ok(()));
     }
 
-    /// The refusal leads on: the folder, both numbers, and where the right sources are.
+    /// The refusal leads on: the folder, both numbers, where the right sources are, and that moving
+    /// the folder away helps, where it does. No placeholder that a shell would read as a redirection.
     #[test]
     fn a_kernel_of_another_layout_is_refused_with_the_way_out() {
         let old = std::env::temp_dir().join("old/corpus");
-        let err = wrong_kernel_layout(&old, None, None);
+        let own = Path::new("/opt/many talk/corpus");
+        let alone = wrong_kernel_layout(&old, None, None, false);
+        let named = wrong_kernel_layout(&old, Some(14), Some(own), false);
+        let found = wrong_kernel_layout(&old, Some(14), Some(own), true);
         for part in [
-            &*old.display().to_string(),
+            &*format!("the kernel's sources in {} belong to", old.display()),
             "name no runtime layout, so they are older than layout 16",
             &format!("this binary has runtime layout {RUNTIME_LAYOUT_VERSION}"),
-            "take the corpus/ that came with this binary: `manytalk build <corpus> -o <image>`",
-            "or `--kernel <corpus>` with `--project`",
+            "take the corpus/ that came with this binary",
+            "`manytalk build \"path/to/corpus\" -o build/kernel.mtimage`",
+            "`--kernel \"path/to/corpus\"`",
         ] {
-            assert!(err.contains(part), "{part}: {err}");
+            assert!(alone.contains(part), "{part}: {alone}");
         }
-        let err = wrong_kernel_layout(&old, Some(14), Some(Path::new("/opt/m/corpus")));
         for part in [
             "are written for runtime layout 14",
-            "this binary's own are in /opt/m/corpus: `manytalk build /opt/m/corpus -o <image>`",
-            "or `--kernel /opt/m/corpus` with `--project`",
+            "`manytalk build \"/opt/many talk/corpus\" -o build/kernel.mtimage`",
+            "`--kernel \"/opt/many talk/corpus\"`",
         ] {
-            assert!(err.contains(part), "{part}: {err}");
+            assert!(named.contains(part), "{part}: {named}");
+            assert!(found.contains(part), "{part}: {found}");
         }
+        let moved = format!("move {} away", old.display());
+        assert!(found.contains(&moved), "{found}");
+        for err in [&alone, &named] {
+            assert!(!err.contains("move "), "{err}");
+        }
+        for err in [alone, named, found] {
+            assert!(!err.contains(['<', '>']), "{err}");
+        }
+    }
+
+    /// The kernel is found by its root package's `#name`, as the reader finds it, and not by the
+    /// name of a folder.
+    #[test]
+    fn a_kernel_is_known_by_the_name_of_its_package() {
+        let root = std::env::temp_dir().join(format!("manytalk-kernel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |path: &str, text: &str| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "other/Kernel-Objects/package.st",
+            "Package { #name : #App }",
+        );
+        assert_eq!(check_kernel_layout(&root.join("other"), None), Ok(()));
+        let kernel = root.join("kernel");
+        write(
+            "kernel/Renamed/package.st",
+            "Package { #name : #'Kernel-Objects' }",
+        );
+        let err = check_kernel_layout(&kernel, None).unwrap_err();
+        assert!(err.contains("name no runtime layout"), "{err}");
+        write(
+            "kernel/Renamed/runtime-layout.st",
+            &format!("RuntimeLayout {{ #version : {RUNTIME_LAYOUT_VERSION} }}"),
+        );
+        assert_eq!(check_kernel_layout(&kernel, None), Ok(()));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Slice WS-J1c (the re-review of ae6551b6): `MANYTALK_GC_STRESS` takes a whole number, and

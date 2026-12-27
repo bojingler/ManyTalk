@@ -920,9 +920,9 @@ in the working directory is enough for that, since the search takes it first (AD
   position; that finds a missing slot and nothing else.
 - **Who compares:** `session::check_kernel_layout`, wherever a kernel is built (`build`, with and
   without `--project`; `run`, `test`, `serve` and `mcp` when they build an image themselves) and in
-  `verify`. Sources without the file are older. A root without `Kernel-Objects` is no kernel and is
-  not refused. The planner compares nothing, so the small corpora of the crates' tests need no
-  number. `lint`, `convert` and `inspect` only read.
+  `verify`. Sources without the file are older. A root without a package named `Kernel-Objects`,
+  whatever its folder is called, is no kernel and is not refused. The planner compares nothing, so
+  the small corpora of the crates' tests need no number. `lint`, `convert` and `inspect` only read.
 - **It is a file and no key of `package.st`,** because of the other direction: a binary of layout 14
   passes over a key that it does not know, and over primitives that it does not have, and builds
   these sources without a word. It refuses a `.st` file that is neither `package.st` nor a class's
