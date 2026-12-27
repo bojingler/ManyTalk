@@ -150,7 +150,7 @@ with one of these names is refused when its image is built: give it another name
   #(1 2) parallelDo: [ :i | storage at: i put: i ] under: (BorrowRequest exclusiveEach: slots).
   ```
 
-  While the invocations run, slot 1 is the first one's alone: `storage at: 1` is `AccessSuspended`
+  Until the first invocation has ended, slot 1 belongs to it alone: `storage at: 1` is `AccessSuspended`
   for the second and for everybody else. Slot 3 stays everybody's, and an access to it waits for no
   lock. The holder of an exclusive loan that permits it (`delegation: #partition`) lends a range on
   and gets it back. A waiting access waits for the loans of its own slot alone. `FootprintDescriptor

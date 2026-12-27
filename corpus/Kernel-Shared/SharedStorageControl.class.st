@@ -20,7 +20,7 @@ answers 2 and then false. A storage never changes its size, so nothing but unreg
 registration.
 
 What I lend is the whole storage by my footprint, or a registered range, or a union of ranges. Each
-invocation here has a slot of its own, and none reaches the other's (AccessSuspended):
+invocation here has a slot of its own, which nobody else reaches until it has ended (AccessSuspended):
 
 	storage := control readWrite.
 	slots := control registerDisjointRanges: #( #(1 1) #(2 1) ).

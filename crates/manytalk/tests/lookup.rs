@@ -39,6 +39,18 @@ fn install_binary(dir: &Path) -> PathBuf {
     exe
 }
 
+/// `corpus/` in `cwd` as the program shows it that runs there: under the name that the system gives it
+/// for its working directory. On Unix no link is left in that name; on Windows it is the path that the
+/// program was started in, without the prefix that `canonicalize` puts before it.
+fn shown_corpus(cwd: &Path) -> PathBuf {
+    let cwd = if cfg!(windows) {
+        std::path::absolute(cwd).unwrap()
+    } else {
+        cwd.canonicalize().unwrap()
+    };
+    cwd.join("corpus")
+}
+
 /// Runs `args` with the binary at `exe` from the working directory `cwd`; `MANYTALK_IMAGE` is
 /// removed from the environment unless `image_env` sets it.
 fn run_in(exe: &Path, cwd: &Path, image_env: Option<&Path>, args: &[&str]) -> Output {
@@ -357,7 +369,7 @@ fn a_corpus_of_another_runtime_layout_is_built_by_no_command() {
                 std::fs::write(&layout, format!("RuntimeLayout {{ #version : {n} }}\n")).unwrap();
             }
         }
-        let folder = cwd.canonicalize().unwrap().join("corpus");
+        let folder = shown_corpus(&cwd);
         for args in [
             &["build", "corpus", "-o", "new.mtimage"][..],
             &["build", "corpus", "app/src", "-o", "new.mtimage"],

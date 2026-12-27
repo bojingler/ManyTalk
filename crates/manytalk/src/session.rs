@@ -2680,7 +2680,8 @@ mod tests {
     /// the folder away helps, where it does. No placeholder that a shell would read as a redirection.
     #[test]
     fn a_kernel_of_another_layout_is_refused_with_the_way_out() {
-        let old = std::env::temp_dir().join("old/corpus");
+        // As the message shows it, with this system's separators.
+        let old = std::path::absolute(std::env::temp_dir().join("old/corpus")).unwrap();
         let own = Path::new("/opt/many talk/corpus");
         let line = |corpus: Word| {
             let image = Word::Path(Path::new(DEFAULT_IMAGE));
