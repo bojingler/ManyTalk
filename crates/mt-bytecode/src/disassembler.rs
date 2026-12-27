@@ -35,6 +35,11 @@ use crate::model::{CaptureKind, CompiledBlock, CompiledMethod, Literal, TempDecl
 use crate::opcode::Instruction;
 
 /// Disassembles a method and all of its blocks.
+///
+/// **The text is part of a lasting identity.** TESSERA names the code of a block request by a hash over
+/// it (`tessera/docs/edition.md`, section 3), which a home records with the request. So a change of a
+/// single character here makes a request sent again after an update look like another one under the
+/// same key: it needs a new version of TESSERA's profile and its edition.
 pub fn disassemble_method(method: &CompiledMethod) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "method {}", method.reference());

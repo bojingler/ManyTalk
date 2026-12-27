@@ -847,6 +847,9 @@ another actor; three kernel rows do it (`blockCleanRefusal`, `blockCleanParts`,
   frames in literal order, a block before the blocks nested in it: the order the disassembler
   (`disassemble_method`) lists them. A block literal is never shared between two slots
   (`literal_index`), so the index is unique; an inlined form's block is none.
+- **The disassembly's text lasts.** TESSERA hashes it into the code identity of a block request, which
+  a home records (`tessera/docs/edition.md`, section 3): a change of the text, as of an instruction's
+  mnemonic, needs a new version of TESSERA's profile.
 - **A rebuilt closure** is a `BlockClosure` of the three slots `createBlock` fills, allocated where
   `createBlock` allocates one (ADR-018 C.2): `COMPILED_BLOCK` the block; `OUTER_CONTEXT` the
   innermost of one fresh runtime-protected `Context` per scope level the manifest names, chained
