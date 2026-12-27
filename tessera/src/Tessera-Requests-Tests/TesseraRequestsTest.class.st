@@ -345,6 +345,16 @@ TesseraRequestsTest >> testWhatBreaksImmutabilityAbortsTheTurn [
 ]
 
 { #category : #tests }
+TesseraRequestsTest >> testAStoreIntoAnyFrozenCollectionAbortsTheTurn [
+	"TESSERA §1.1.3, 'Freezing happens at the send'; F-34.3-896: a store into a temporary that the turn froze is Rejected(ImmutabilityViolation), null, whatever the kernel's collection — a plain Array, alone, copied, in another Array or held by an object, was compared with itself and its new content published under the flag. A store that the turn undoes before it ends is not found (the port's profile, difference 10)."
+	| missed |
+	missed := #(#array #copiedArray #innerArray #heldArray #orderedCollection #set #dictionary #byteBuffer) reject: [ :kind |
+		(self rejectionOf: [ self on: root request: kind asString send: #storeIntoFrozen: with: { kind } ]) = #(4 nil) asArray ].
+	self assert: missed isEmpty description: 'a store was not found in a frozen ' , missed printString.
+	self assert: (self on: root request: 'undone' send: #storeIntoFrozen: with: { #undone }) equals: #undone
+]
+
+{ #category : #tests }
 TesseraRequestsTest >> testDeeplyImmutableCopy [
 	"TESSERA §1.1.3, §7.2's object-model cases: deeplyImmutableCopy yields new objects under new OIDs, shares the parts already deeply immutable, is published with the flag, and does not change when the original is later mutated."
 	| widget catalog copy shared |

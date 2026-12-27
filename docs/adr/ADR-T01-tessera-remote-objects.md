@@ -257,7 +257,9 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    children are no longer the same objects (`==`), or whose bytes changed, is
    `Rejected(ImmutabilityViolation)` with `null`, and a published deeply immutable object whose
    version changed is rejected naming it; a store of an equal value is not seen, since it changes
-   nothing that is published (G item 10). The turn records its first violation in its
+   nothing that is published (G item 10). (*Amended 2026-12-28:* what the commit compares is a copy
+   of an Array's elements; until then it held the Array itself, so that no store into a frozen Array,
+   or into a staged object's Array, was ever found.) The turn records its first violation in its
    `TesseraTurn` before it signals `TesseraImmutabilityViolation`, so a handler of the
    application that swallows the signal does not keep the turn from aborting. In TM1 a referent
    or receiver of another home is `Rejected(UndeclaredRead)`, as an undeclared send is; the

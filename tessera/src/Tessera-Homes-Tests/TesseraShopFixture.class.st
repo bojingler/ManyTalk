@@ -173,6 +173,24 @@ TesseraShopFixture >> publishNewThenRestock: aLabel [
 ]
 
 { #category : #immutability }
+TesseraShopFixture >> storeIntoFrozen: aKind [
+	"A store into what publishDeeplyImmutable or deeplyImmutableCopy froze earlier in the turn, a collection of the kind that aKind names (testAStoreIntoAnyFrozenCollectionAbortsTheTurn); #undone stores the old content back."
+	aKind = #array ifTrue: [ { 1. 2 } publishDeeplyImmutable at: 1 put: 0 ].
+	aKind = #copiedArray ifTrue: [ { 1. 2 } deeplyImmutableCopy at: 1 put: 0 ].
+	aKind = #innerArray ifTrue: [ | inner |
+		inner := { 1. 2 }.
+		{ inner. 3 } publishDeeplyImmutable.
+		inner at: 1 put: 0 ].
+	aKind = #heldArray ifTrue: [ (TesseraItemFixture label: { 1. 2 } count: 1) publishDeeplyImmutable label at: 1 put: 0 ].
+	aKind = #orderedCollection ifTrue: [ (OrderedCollection with: 1) publishDeeplyImmutable add: 2 ].
+	aKind = #set ifTrue: [ (Set with: 1) publishDeeplyImmutable add: 2 ].
+	aKind = #dictionary ifTrue: [ (Dictionary new at: #a put: 1; yourself) publishDeeplyImmutable at: #a put: 2 ].
+	aKind = #byteBuffer ifTrue: [ (ByteBuffer new: 2) publishDeeplyImmutable at: 1 put: 7 ].
+	aKind = #undone ifTrue: [ { 1. 2 } publishDeeplyImmutable at: 1 put: 0; at: 1 put: 1 ].
+	^ aKind
+]
+
+{ #category : #immutability }
 TesseraShopFixture >> publishItem: aLabel [
 	"publishDeeplyImmutable sent to a published mutable item: no in-place conversion."
 	^ (items at: aLabel) publishDeeplyImmutable
@@ -402,6 +420,13 @@ TesseraShopFixture >> relabel: aShelf [
 ]
 
 { #category : #staging }
+TesseraShopFixture >> emptyFirstOf: aShelf [
+	"A store into the Array that a shelf of another home holds, deeply immutable where it was staged; answers what the turn then reads there (TesseraStagingTest)."
+	aShelf contents at: 1 put: nil.
+	^ aShelf contents at: 1
+]
+
+{ #category : #staging }
 TesseraShopFixture >> publishShelfHolding: anObject [
 	"A new shelf whose contents are anObject, published deeply immutable: a frozen graph whose reference to an object of another home takes that object's flag from what was staged (TESSERA §1.1.3; TesseraStagingTest)."
 	^ (TesseraShelfFixture label: 'holder' contents: anObject) publishDeeplyImmutable
@@ -492,6 +517,12 @@ TesseraShopFixture >> relabelKept [
 	"A store into the shelf keep: kept, which a query reads from its staged copy (TESSERA §1.1.4, R5.6: a query that would store stops with MutationRequiresRequest; TesseraDeclaredQueryTest, TM5's slice 5h1)."
 	large setLabel: 'relabelled' contents: large contents.
 	^ true
+]
+
+{ #category : #staging }
+TesseraShopFixture >> emptyFirstOfKept [
+	"emptyFirstOf: the shelf keep: kept, which a query reads from its staged copy (TesseraDeclaredQueryTest)."
+	^ self emptyFirstOf: large
 ]
 
 { #category : #staging }

@@ -27,6 +27,16 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   is installed. What that takes of a processor core depends on the core that the system gives a small load: on one Mac
   between 12 and 24 % were measured, and between 31 and 45 % before.
 
+### Repairs after the cases of ManyTalk 0.11 (2026-12-28)
+
+- **A store into a frozen `Array` is found.** The home compares what a turn froze with what it holds when the turn ends;
+  for a plain `Array` it compared the Array with itself. So `anArray publishDeeplyImmutable at: 1 put: 0` was committed,
+  and the new content was published with the immutable flag; the same for an Array that another frozen object holds, and
+  for a copy. A store into an Array of another home's object, which the turn or the query reads from a staged copy, was
+  not found either: nothing of it was published, but the turn went on with the changed content. Both are
+  `Rejected(ImmutabilityViolation)` now, and such a query stops with `MutationRequiresRequest`. It was so since the first
+  version; the other collections, a remote object's fields and a `ByteBuffer` were always compared rightly.
+
 ### With the merge into main (2026-12-27)
 
 - **A default action that leaves its handler is a rejection.** An application's Warning whose default action ends with

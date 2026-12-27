@@ -353,8 +353,9 @@ record is ADR-T01 (its section G, and the notes of each milestone).
 8. **Hashes per image:** a hashed collection is encoded by its contents and rebuilt on each
    replica; its iteration order is no part of a home's state.
 9. A request whose block names code its home does not hold is malformed.
-10. A store into a frozen temporary or a published deeply immutable object is found at the
-    commit, not refused at the store: a store of an equal value goes unseen.
+10. A store into a frozen temporary, a published deeply immutable object or a staged copy is found
+    when the evaluation ends, not refused at the store: a store of an equal value goes unseen, and so
+    does one that the turn undoes before it ends; a turn that fails first is recorded with its failure.
 11. **Private allocation** is not enforced; the heap's own limits stand in for the bound.
 12. **Effects:** "64 KiB in total" is the sum of a request's encoded instructions; passing it is
     `LimitExceeded(effectBytes)`, the port's name, as `effectsPerRequest`, `resultBytes` and

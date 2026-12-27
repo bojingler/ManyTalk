@@ -392,6 +392,19 @@ TesseraStagingTest >> testAStoreIntoAStagedObjectIsAnImmutabilityViolation [
 ]
 
 { #category : #tests }
+TesseraStagingTest >> testAStoreIntoAStagedArrayIsAnImmutabilityViolation [
+	"§1.1.3 and §1.2 rule 5: the Array that the staged catalogue holds is as immutable as the catalogue. A turn that stores into it is recorded Rejected(ImmutabilityViolation), naming the Array, an object of the first home that is not the catalogue; it had committed, having read its own store."
+	| catalogue rejected reference |
+	catalogue := self publishCatalogue.
+	rejected := self submitToSecond: (self atSecond: #emptyFirstOf: with: { catalogue } reading: { catalogue } testing: #() token: 'w2').
+	self assert: (rejected notNil and: [ rejected isRejected ]) description: 'not rejected: ' , rejected printString.
+	self assert: rejected reason equals: 4.
+	reference := TesseraValues valueOf: (rejected outcomeRecord at: 3).
+	self assert: (TesseraOids homeOf: reference oid) equals: configuration home.
+	self deny: reference oid = catalogue oid
+]
+
+{ #category : #tests }
 TesseraStagingTest >> testAFrozenGraphTakesAReferentsFlagFromWhatWasStaged [
 	"§1.1.3, 'The frozen graph must be closed over immutable objects' (TM5's slice 5b4): a turn that publishes a shelf holding an object of another home takes that object's flag from what was staged — the catalogue declared for testing alone may be held, and the shelf is published —; held, the first home's mutable root declared for testing is Rejected(ImmutabilityViolation), naming it, and the catalogue declared by nothing Rejected(UndeclaredRead)."
 	| catalogue held mutable undeclared |

@@ -591,9 +591,11 @@ TesseraHome >> freeze: anObject in: aTurn [
 
 { #category : #immutability }
 TesseraHome >> snapshotOf: anObject [
-	"What a frozen temporary holds, to be compared at the commit: its children, or a ByteBuffer's bytes (told by its class, read without a message to it)."
+	"What a frozen temporary, or a staged object's copy, holds, to be compared at the commit: its children, or a ByteBuffer's bytes (told by its class, read without a message to it). The children of an Array are the Array itself (TesseraObjectCodec childrenOf:), so a copy is taken: compared with itself it would never have changed."
+	| children |
 	(codec is: anObject kindOf: ByteBuffer) ifTrue: [ ^ { anObject asByteArray } ].
-	^ (codec childrenOf: anObject) asArray
+	children := codec childrenOf: anObject.
+	^ children == anObject ifTrue: [ children copy ] ifFalse: [ children ]
 ]
 
 { #category : #immutability }
