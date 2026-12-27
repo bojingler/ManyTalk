@@ -240,7 +240,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   other value is meant, put it into the handler's own `^`. So it is in a cleanup block of a handler that has
   passed the signal on to that one with `pass` or `outer`. And in a cleanup block within a further
   `TaskScope run:` that the cleanup block of the body has opened: there the handler's transfer was lost, and
-  the `ScopeFailure` came. Unchanged: where no body is failing, and once the scope has been left, the later `^`
+  the `ScopeFailure` came. And between two failing bodies, the inner scope in a cleanup block of the outer one
+  (F-34.3-870): a restart leaves both, and a handler within that cleanup block takes a signal of the inner body
+  and has a `^` that would leave the block. 0.10.0 dropped the `^` and the restart with it, and the outer
+  body's `ScopeFailure` came. The restart goes on now, and its block is evaluated. Unchanged: where no body is failing, and once the scope has been left, the later `^`
   replaces the earlier exit; a `^` that stays in a method which the cleanup block calls is performed; and so is
   the `^` of a handler outside the cleanup block that takes a signal of it.
 - **0.9.3 accepted** (D218) and released; the roadmap moves to 0.10.0.

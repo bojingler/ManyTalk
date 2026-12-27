@@ -1025,6 +1025,88 @@ ConformanceFailureExitTest >> testNoReturnReplacesATransferThatLeavesAFailingBod
 	self assert: 3 equals: (self arrivalsAt: #around)
 ]
 
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> failTheInnerBody: aCase signalling: aClass noting: aLog [
+	"The body of a scope fails. Its first cleanup block chooses the restart #out, but not in the case #noRestart. The
+	second one signals an aClass, and a third one remains."
+	^ TaskScope run: [ :inner |
+		[ [ [ KeyNotFound signal ] ensure: [
+			aLog add: #innerFirst.
+			aCase == #noRestart ifFalse: [
+				[ Warning signal ] on: Warning do: [ :e | e invokeRestart: #out ] ] ] ]
+					ensure: [ aLog add: #innerSecond. aClass new signal. aLog add: #afterTheSignal ] ]
+						ensure: [ aLog add: #innerThird ] ]
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> returnWithin: aBlock from: aClass noting: aLog [
+	"The home of the ^ is this activation."
+	aBlock on: aClass do: [ :e | aLog add: #handler. ^ 8 ].
+	^ 9
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> failTwoBodies: aCase signalling: aClass noting: aLog [
+	"The body of a scope fails, and in its first cleanup block that of an inner one. A handler between the two takes what
+	the inner one signals, and returns with ^: out of the outer cleanup block, but in the case #within only to a method
+	that this block has called. The restart lies outside both scopes, in the case #targetWithin in that block."
+	| restarting failing handling |
+	restarting := [ :aBlock | aBlock withRestart: #out do: [ aLog add: #restart. 5 ] ].
+	failing := [ self failTheInnerBody: aCase signalling: aClass noting: aLog ].
+	handling := [ failing on: aClass do: [ :e | aLog add: #handler. ^ 8 ] ].
+	^ restarting value: [ TaskScope run: [ :outer |
+		[ [ ZeroDivide signal ] ensure: [
+			aLog add: #outerFirst.
+			aCase == #within
+				ifTrue: [ aLog add: (self returnWithin: failing from: aClass noting: aLog) ]
+				ifFalse: [ aCase == #targetWithin ifTrue: [ restarting value: handling ] ifFalse: handling ].
+			aLog add: #outerWentOn ] ]
+				ensure: [ aLog add: #outerSecond ] ] ]
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> endOfTwoBodies: aCase signalling: aClass [
+	"What the expression answers, or the class of the cause of its ScopeFailure, and what has run, in order."
+	| log answer |
+	log := OrderedCollection new.
+	answer := [ self failTwoBodies: aCase signalling: aClass noting: log ]
+		on: ScopeFailure
+		do: [ :e | e return: e cause class name asSymbol ].
+	^ { answer. log asArray }
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testARestartLeavesTwoFailingBodiesWithAHandlerBetween [
+	<conforms: 'F-34.3-870'>
+	"§10.8: the restart leaves both scopes. The handler lies within the cleanup block of the outer body, and its return
+	cannot leave that one: it is not performed and does not take the place of the restart. A return to a method that
+	this cleanup block has called is performed: the restart has been replaced, and the outer body goes on failing. An
+	Error, in contrast, takes the place of the restart before any handler is asked, and the inner scope fails."
+	{ Warning. ConformanceSignallingException } do: [ :class |
+		self
+			assert: { 5. #(#outerFirst #innerFirst #innerSecond #handler #innerThird #outerSecond #restart) asArray }
+			equals: (self class endOfTwoBodies: #leaving signalling: class).
+		self
+			assert: {
+				#ZeroDivide.
+				#(#outerFirst #innerFirst #innerSecond #handler #innerThird 8 #outerWentOn #outerSecond) asArray }
+			equals: (self class endOfTwoBodies: #within signalling: class) ].
+	self
+		assert: { #ScopeFailure. #(#outerFirst #innerFirst #innerSecond #innerThird #outerSecond) asArray }
+		equals: (self class endOfTwoBodies: #leaving signalling: InvalidArgument)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testAReturnBetweenTwoFailingBodiesWithoutARestartOutOfBoth [
+	"The limit of the last test: no transfer leaves the outer scope. The restart lies within the cleanup block of the
+	outer body, or the inner body only fails. The return leaves the inner scope and ends that cleanup block, and the
+	outer body goes on failing."
+	#(#targetWithin #noRestart) do: [ :case |
+		self
+			assert: { #ZeroDivide. #(#outerFirst #innerFirst #innerSecond #handler #innerThird #outerSecond) asArray }
+			equals: (self class endOfTwoBodies: case signalling: Warning) ]
+]
+
 { #category : #'tests - a task scope' }
 ConformanceFailureExitTest >> testTheSameForHandlersThatPassTheSignalOn [
 	"§10.8: 'It holds for the cleanup blocks of the handler whose transfer it is and of a handler that has passed the
