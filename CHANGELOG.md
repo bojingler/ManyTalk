@@ -66,8 +66,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   descriptors, and the old ones stay invalid. A range registered within a member stays registered through
   both steps. While it is lent, a registration that names the member is `BorrowConflict`. The Foundation makes
   a subregion within a subregion an optional capability (§4.13.1), and ManyTalk leaves it out: a member of a
-  subregion that is still registered is `InvalidFootprint` as before. A program may have as many phases as it
-  likes: the runtime keeps nothing of an ended subregion whose members have all been registered anew.
+  subregion that is still registered is `InvalidFootprint` as before. The work of a phase does
+  not grow with the number of phases before it: of an ended subregion whose members have all been registered
+  anew the runtime keeps no more than a number, one of 2³². The numbers come back when the region's owner has
+  ended, those of a shared region when the program ends.
 - **The owner of a task scope cancels it and goes on: `TaskScope >> cancel`** (§10.5, §10.7, §10.8;
   F-34.3-412 to F-34.3-418, F-34.3-420, F-34.3-421, F-34.3-425; ADR-018's
   amendment). To take the first result and stop the rest, write `result := first value. scope
