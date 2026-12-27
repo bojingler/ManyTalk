@@ -205,6 +205,6 @@ writes, not with the size of its home ([modelling.md](modelling.md)).
 - [answers.md](answers.md): every answer and the caller's next step.
 - [modelling.md](modelling.md): what a home may hold, what crosses, deep immutability, the
   collections' hashed order, and what a turn costs.
-- The project's [README](../README.md): the packages and the milestones.
+- [development.md](development.md): TESSERA's packages, its claims and its tests.
 - [history-format.md](history-format.md) and [checker.md](checker.md): the histories the gate runs
   write and the checker written apart that reads them.

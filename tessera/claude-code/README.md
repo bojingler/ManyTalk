@@ -8,7 +8,12 @@ and teaches the workflow and the language, and `tessera` works through that imag
 
 ## Installing
 
-Add both marketplaces once, then install both plugins in the application's project:
+A project of its own can't build on TESSERA yet (ManyTalk's `--project` knows the kernel and one project). So the
+application's packages go into `tessera/src` beside TESSERA's, on a branch of your own, and the directory `tessera/` of
+the checkout is the project in which you install the plugins and start Claude Code. Every `--project .` in the skills
+is meant there.
+
+Add both marketplaces once, then install both plugins in that directory:
 
 ```sh
 claude plugin marketplace add <checkout>/claude-code

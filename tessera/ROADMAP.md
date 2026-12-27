@@ -248,7 +248,7 @@ linked in every `manytalk` (T67, T68), with private keys in files of a directory
 
 **Left for later**, since both are about speed and change no answer:
 
-- **A node that nobody asks for anything takes about half a processor core.** Its loop starts a pass
+- **A node that nobody asks for anything takes about a quarter of a processor core.** Its loop starts a pass
   every 5 ms (`TesseraNodeLoop passMillis`) to look at the inboxes of its replicas, since the wait
   for its connections does not end when one of them gets something. A wait that both end would let
   it sleep until its next heartbeat.
@@ -289,14 +289,16 @@ Left by the review of ManyTalk 0.10.0's new features (2026-12-26; ADR-T01's last
 - **A `hash` of an application's class that never ends** holds up the application of an entry, where no work
   bound counts. One that fails is caught.
 
+- **An application in a project of its own.** ManyTalk's `--project` builds one project over the kernel, so an
+  application's packages lie beside TESSERA's for now ([README.md](README.md), "First steps"). ManyTalk plans for 0.11
+  that a project names the projects it builds on.
+
 ## Hood items still to build
 
-Built so far: H1 to H6 and H8 to H14 (see
-[CHANGELOG.md](CHANGELOG.md)).
+Built so far: H1 to H14 (see [CHANGELOG.md](CHANGELOG.md)).
 
 | Item | What | When |
 |---|---|---|
-| H7 | Waiting on many long-lived peer links without one pool thread each | on evidence |
 | optional | Identity by OID inside `==`; a strict gate on diagnostics in a turn; a reply hook converting residents | on evidence |
 
 ## Pages and plugin for application developers

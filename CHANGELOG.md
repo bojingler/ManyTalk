@@ -23,10 +23,10 @@ command to run, `manytalk build`; and 0.10 refuses an image of this version.
 - **It is an application project in this repository**, `tessera/`, built over the kernel with `--project`.
   A kernel image holds none of its classes. The release archive holds TESSERA's specification and design
   record, and `manytalk` the parts under the hood, but not the project itself: that is in ManyTalk's
-  repository on GitHub, in the directory `tessera/` under the release's tag. Its own changelog
-  (`tessera/CHANGELOG.md`) tells how it came about, its roadmap (`tessera/ROADMAP.md`) what is left, and
-  its pages for developers begin with the guide (`tessera/docs/guide.md`). A Claude Code plugin of its
-  own, `tessera`, stands beside `manytalk`.
+  repository on GitHub, in the directory `tessera/` under the release's tag. Its README
+  (`tessera/README.md`) tells how to install it, the first steps and which guides there are; its changelog
+  (`tessera/CHANGELOG.md`) how it came about, and its roadmap (`tessera/ROADMAP.md`) what is left. A Claude
+  Code plugin of its own, `tessera`, stands beside `manytalk`.
 
 What it needed under the hood is part of ManyTalk (the design record
 [ADR-T01](docs/adr/ADR-T01-tessera-remote-objects.md), whose table F names each item). It brings new classes

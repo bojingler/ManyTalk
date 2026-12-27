@@ -143,3 +143,6 @@ the home's `TesseraResponse` itself. [references/answers.md](references/answers.
 Test a request the way TESSERA's own tests do: the request, its retry under the same ID (the same
 receipt, no second effect), a rejection that stays rejected, a query after it. Run them in the
 image (`run_tests`), then from the files with `manytalk test --project .` (`manytalk:testing`).
+
+A project of its own can't build on TESSERA yet: the application's packages lie in `tessera/src` beside
+TESSERA's, and `--project .` is meant in the directory `tessera/`.
