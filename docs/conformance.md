@@ -3647,6 +3647,9 @@ rows that wait for it. `docs/coverage.md` lists the rows.
   (`R-6.8.5-01`)
 - **cancellation of a scope child** (§8.11.4, §8.11.5, §10.5): 2 rows — a capability that cancels one
   child of a scope, and through it the scope and the owner
+- **nested subregions** (§4.13.1): 1 row — a subregion registered within another; there is no operation
+  for it, and `registerSubregionContaining:` refuses a member of a registered subregion with
+  `InvalidFootprint`
 - **kept waiting attempt** (§4.14.2, §34.3): 2 rows — a variant of the internal retry that ManyTalk
   does not use
 - **transactional clearing** (§28.4, §34.3): 2 rows — a variant of the collection's timing that

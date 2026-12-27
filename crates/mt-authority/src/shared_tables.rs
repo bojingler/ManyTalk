@@ -548,6 +548,11 @@ impl SharedTables {
         self.write().register_subregion(principal, parent)
     }
 
+    /// [`AuthorityTables::members_leave`].
+    pub fn members_leave(&self, tag: Tag) {
+        self.write().members_leave(tag);
+    }
+
     /// [`AuthorityTables::note_memberless`].
     pub fn note_memberless(&self, sub: SubdivisionId) {
         self.write().note_memberless(sub);

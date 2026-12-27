@@ -5552,8 +5552,8 @@ mutable cell and without a `^`, with its own authority alone. It gains access to
 answer is ever wanted, a member that is a block can move into a fresh subdivision of the same ended
 lease beneath the subregion.
 
-**After `unregister:`** the members keep the subdivision of the former registration, as an owner's own
-objects always did (§4.13.5 says nothing of it), and cannot be registered in another. Their ranges can.
+**After `unregister:`** the members can be registered in other subregions (the amendment on the members of an
+ended registration).
 
 **Tests.** `ConformanceBuiltPartsTest`; `mt-authority`'s
 `what_a_lease_allocated_is_a_direct_member_of_its_destination`; `mt-conformance`'s
@@ -5848,3 +5848,47 @@ has to change. No image has records of footprints (ADR-017 H), so none has these
 `a_loan_of_unions_within_unions_is_accepted_without_an_allocation` (a debug build); `executor.rs`'s
 `a_loan_covers_what_a_union_names_again_once`; `ConformanceOwnershipTest >>
 testAnEmptyFootprintIsNamedInAUnionAgainAndAgain`, with forty levels. The first and the third count.
+
+## Amendment: the members of an ended registration (2026-12-27)
+
+A member of a subregion kept the subdivision of the registration after `unregister:`, and no other subregion
+took it: `registerSubregionContaining:` was `InvalidFootprint` for it for good, while a range of it could be
+registered. A program that divides its data anew for each phase met that in the second one. §4.13.5 says now
+that the members belong from the same acceptance to the subdivision that then encloses the ended one, and
+that they may be registered anew, together or apart.
+
+**Nothing moves at `unregister:`.** The members keep the tag of the ended subregion, and that subdivision, which
+is no longer valid, counts as bookkeeping of the runtime from then on, as a lease's fresh one does (C.4, C.8):
+`AuthorityTables::is_direct_member` passes over it. So the acceptance stays the one step in the tables that ends
+the registration. There is no list of members to walk, which the descriptor has given up by then, no write to
+an object, and no round for a shared region. The next registration writes the tags, as every one does. It
+checks each member's live leases and loans as before, so a member whose range is lent is `BorrowConflict`
+until the loan has returned. A range is found by its object and not by the tag, and stays registered through
+both.
+
+**What an attempt has read.** A transaction records what it read of a shared region's object under the object's
+tag, with the state of the grants over that subdivision (ADR-019's amendment on refusals and grants in an
+attempt's view). The next registration takes the object out of the ended subdivision, which no later grant
+concerns, so a loan in the new subregion would not have reached the record: the transaction could commit
+with a read of the slot and a read of something the borrower wrote under the loan. The registration
+therefore changes the state of every subdivision that its members leave (`AuthorityTables::members_leave`),
+in the round that writes the tags. Until now the members could only leave the root, for which
+`register_subregion` did it. An owned region needs none: nobody but the owner reads its objects, and it
+registers nothing inside a transaction.
+
+**The old descriptor** stays invalid. Its footprint id is never issued again (G.3), whatever is registered since.
+
+**Nested subregions** are an optional capability (§4.13.1) that ManyTalk leaves out: the corpus registers under
+the root alone, and no operation names another parent. The tables take one, and the rule holds there: an
+inner subregion stays registered when the outer one ends, and its members belong to the region once it has
+ended as well.
+
+> **Known cost.** An ended subregion's subdivision and its tag stay until the region ends, since objects may
+> carry the tag. A program with many phases collects one for each subregion it has registered. A loan of a
+> whole shared region changes the state of each of them (`grants_change_beneath`). They could go when their last
+> member has left; no program has needed it yet, and nothing was measured.
+
+**Tests.** `ConformanceFormerMemberTest` (F-34.3-867, F-34.3-868, many rounds, and a stranger's transactions
+meanwhile); `ConformanceAuthorityViewTest >> testAReadGivesWayToALoanInANewSubregion`; `mt-authority`'s
+`the_members_of_an_ended_subregion_belong_to_the_one_around_it`, with nested ones; `executor.rs`'s
+`an_image_saved_before_former_members_are_registered_anew`.

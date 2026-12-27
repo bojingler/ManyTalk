@@ -1301,9 +1301,9 @@ fn register_ranges(
 /// `RegionControl >> registerSubregionContaining:` (§4.13.2): distinct direct members of the
 /// region's root subdivision move to a fresh child subdivision (their H1 tag is rewritten under
 /// the quiescence handshake, a no-op with one worker). What was allocated under an allocation lease
-/// into the region is such a member too, whichever fresh subdivision it carries
-/// (`AuthorityTables::is_direct_member`), and is refused only while a lease covers it
-/// ([`registration_conflict`]).
+/// into the region is such a member too, whichever fresh subdivision it carries, and so is a member of
+/// a subregion that has been unregistered (`AuthorityTables::is_direct_member`). Either is refused only
+/// while a lease or a loan covers it ([`registration_conflict`]).
 ///
 /// The argument is read once, by the caller's authority, as in
 /// [`region_register_disjoint_ranges`]; the members that were checked are the ones that move, across
@@ -1456,6 +1456,13 @@ fn register_members(
     if let Ok((subdivision, _)) = registered {
         if members.is_empty() {
             interp.authority.note_memberless(subdivision);
+        }
+        // What an attempt has read of an object, it has read under the tag that the object leaves.
+        let mut left: Vec<u32> = members.iter().map(|&member| heap.tag(member).0).collect();
+        left.sort_unstable();
+        left.dedup();
+        for tag in left {
+            interp.authority.members_leave(Tag(tag));
         }
         for &member in members {
             heap.set_tag(member, subdivision.tag());

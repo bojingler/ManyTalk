@@ -291,8 +291,8 @@ pub struct Subdivision {
     /// Live range *grants* (borrows of ranges, M4) over members of this subdivision; while
     /// non-zero the subdivision leaves the cached fast path. Registrations never touch it.
     pub range_grants: u32,
-    /// Whether the registration is still valid (an unregistered subdivision keeps its tag but
-    /// grants nothing narrower than its parent).
+    /// Whether the registration is still valid. An unregistered subregion's members keep its tag, but it
+    /// grants nothing narrower than its parent, whose direct members they are (§4.13.5).
     pub valid: bool,
     /// How many of `children` retired since the list was last compacted (ADR-018 A9.1: a
     /// retired default subdivision leaves its parent's list lazily, so retiring stays O(1)
@@ -2634,6 +2634,16 @@ impl AuthorityTables {
         Ok((sub, id))
     }
 
+    /// The objects tagged `tag` leave their subdivision for a subregion just registered, in the round that
+    /// registers it. What an attempt read of the grants over them in a shared region, it read under this
+    /// tag (§3.4.1, §4.14.2): a former member's is that of the subregion that has ended, which no later
+    /// grant concerns. So the state of its grants changes once more, and the attempt looks again.
+    pub fn members_leave(&mut self, tag: Tag) {
+        if self.shared_region_of_tag(tag).is_some() {
+            self.grants_change(GrantSubject::Subdivision(tag), false);
+        }
+    }
+
     /// Marks the subregion `sub`, just registered, as one without a member
     /// ([`Subdivision::memberless`]): its caller, which moves the members, has none to move, and
     /// a registered subregion never gains one (§4.13.2). Before anyone can lend it.
@@ -2852,8 +2862,9 @@ impl AuthorityTables {
     /// `InvalidFootprint` for an unknown, already invalid, union or whole-region footprint,
     /// `BorrowConflict` while a live lease depends on it (§4.13.5: unregistration does not revoke
     /// an accepted borrow; ADR-018 C.8). The record is freed at once (ADR-018 G.3): its id answers
-    /// invalid from then on and is never issued again; a subregion's subdivision stays, its
-    /// members keep its tag.
+    /// invalid from then on and is never issued again. The members of a subregion keep its tag, and
+    /// its subdivision stays for that, ended: they are direct members of the one around it again
+    /// ([`is_direct_member`](Self::is_direct_member)), without a write to any of them.
     pub fn unregister(
         &mut self,
         principal: impl Into<Principal>,

@@ -1904,6 +1904,42 @@ fn a_descriptor_holds_nothing_in_an_image() {
     }
 }
 
+/// §4.13.5, ADR-017 H: an image that is saved between the unregistration of a subregion and the next
+/// registration of its members. No region with a control lives on in an image, so the opened session
+/// refuses the registration, as it does for any object of such a region, and the old descriptor is no
+/// valid one there either, whatever has been registered since.
+#[test]
+fn an_image_saved_before_former_members_are_registered_anew() {
+    let mut s = Session::open(1, None);
+    let make =
+        "((Actor spawn: SharedStorageManagerFixture) reference request: #endASubregion) value";
+    assert_eq!(s.int(make), 1);
+    s.drain();
+    let keeper = s.interp.ledger.actor_ids()[0];
+    let bytes = s.save();
+    let ask = |s: &mut Session| {
+        let method = s.compile("(self request: #registerTheFormerMembers) value");
+        let actor = s.interp.ledger.with_actor(keeper, |r| r.reference).unwrap();
+        let process = s.interp.spawn(&mut s.heap, actor, method, &[]).unwrap();
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        let pid = executor.admit(process).expect("admitted");
+        match executor.run_until(pid, Some(50_000_000), None) {
+            Run::Done(v) => v.small_integer_value().expect("a SmallInteger"),
+            other => panic!("{other:?}"),
+        }
+    };
+    let mut s = Session::open_bytes(&bytes, 1, None);
+    let other = "| r | r := SharedRegion create.
+        (r control registerSubregionContaining: { r allocateDuring: [ Array new: 1 ] }) isValid ifTrue: [ 1 ] ifFalse: [ 0 ]";
+    assert_eq!(s.int(other), 1);
+    assert_eq!(ask(&mut s), 0);
+    // Not saved, the same actor registers them in its next turn.
+    let mut s = Session::open(1, None);
+    assert_eq!(s.int(make), 1);
+    s.drain();
+    assert_eq!(ask(&mut s), 1);
+}
+
 /// ADR-018 G.3, §4.14.4: the records of a shared storage's footprints, whole and ranges, go with the
 /// process that managed it, and `isValid` answers as before.
 #[test]

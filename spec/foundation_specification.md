@@ -92,7 +92,7 @@ A staged implementation may expose a declared subset. It must:
 3. Preserve all semantic prerequisites of the facilities it exposes.
 4. Not describe a restricted subset as full baseline conformance.
 
-Replay, condition waits (§16.9), image save and restore (§28.7), a cancellation capability for one child of a task scope (§8.11.4), unrestricted native integration, public `become:`, and graph-promotion facilities are optional extensions unless explicitly identified otherwise.
+Replay, condition waits (§16.9), image save and restore (§28.7), nested subregions (§4.13.1), a cancellation capability for one child of a task scope (§8.11.4), unrestricted native integration, public `become:`, and graph-promotion facilities are optional extensions unless explicitly identified otherwise.
 
 Full baseline conformance includes:
 
@@ -2028,7 +2028,7 @@ No outcome combines a hold with a decision. A point of decision does not treat a
 
 Every allocation belongs to one region and one leaf subdivision of that region.
 
-A region may have a registration tree of subregions. A registered range identifies storage within an allocated object without creating a new object identity.
+A region may have a registration tree of subregions. Registering a subregion within another is an optional capability (nested subregions). An implementation that provides it documents the operation, which names the enclosing subregion explicitly. Without it, every subregion belongs directly to its region. A registered range identifies storage within an allocated object without creating a new object identity.
 
 A footprint is one of:
 
@@ -2058,6 +2058,8 @@ Requirements:
 - members are distinct;
 - no incompatible borrow covers affected storage;
 - the region is not sealed.
+
+`registerSubregionContaining:` on a region takes only members that no registered subregion holds. Naming a member of a registered subregion that is not lent fails with `InvalidFootprint` and changes nothing.
 
 An object that was allocated under an allocation lease belongs, from its allocation onward, to the leaf subdivision of the destination region in which the owner’s own allocations are placed. The protected subdivision that holds it while the lease is live is bookkeeping (§4.13.4) and no reason to refuse the registration. One registration may name objects from the leases of several children, together with objects that the owner allocated.
 
@@ -2164,6 +2166,10 @@ Unregistration removes a registration without changing ownership or stored conte
 It requires structural authority and no live lease dependent on the registration.
 
 **Acceptance:** The descriptor becomes invalid atomically.
+
+The direct members of an unregistered subregion belong, from the same acceptance, to the subdivision that then directly encloses it. They may be registered anew, together or apart. A new registration has a new descriptor, and the old one stays invalid.
+
+A subregion registered within the unregistered one stays registered, with its members, and belongs directly to that enclosing subdivision. A range registered within a member stays registered, both then and when the member is registered anew. A borrow of such a subregion or range is unaffected.
 
 **Suspension:** Permitted before acceptance.
 
@@ -14452,6 +14458,7 @@ An **F** test applies to an implementation that provides the capability or exten
 | Replay | Optional capability | §32 |
 | Condition waits | Optional capability | §16.9 |
 | Image save and restore | Optional capability | §28.7 |
+| Nested subregions | Optional capability | §4.13.1 |
 | Cancellation capability for one child of a task scope | Optional capability | §§8.11.4, 8.11.5, 10.5 |
 | Live shared lexical bindings | Extension | §6.8.5, §17.2 |
 | Borrowed lexical bindings | Extension | §6.8.5 |
@@ -14558,6 +14565,9 @@ Conformance testing must cover combinations, including:
 - **B** allocation-domain restoration on exception and cancellation;
 - **I** (internal retry) allocation-domain restoration on transaction retry;
 - **B** all-or-none registration of disjoint ranges;
+- **B** the members of a subregion being registered in two other subregions after it has been unregistered, in an explicitly created owned region and in a shared region, each of the two being lent exclusively to a child that writes its members, and a use of the old descriptor failing with `InvalidFootprint`; and a registration that names a member of a subregion that is still registered and not lent failing with `InvalidFootprint` and changing nothing;
+- **B** a subregion being unregistered while a registered, nonempty range of one of its members is lent under an ordinary grant: the unregistration accepted, the borrow unaffected, a registration of a subregion that names the member failing with `BorrowConflict` and changing nothing until the range has been returned, the same registration being accepted afterwards, and the range still being registered then;
+- **F** (nested subregions) an outer subregion being unregistered while a subregion within it is lent: the borrow unaffected, the inner subregion staying registered, and its members being registrable together with those of the outer one after it has been unregistered as well;
 - **B** a zero-length range registered within an object: a disjoint-borrow plan that lends the whole object mutably to one child and the zero-length range to another being accepted, every access of the first child to the object succeeding, and the grant of the second child conferring access to no location;
 - **B** the same zero-length range named for two children of a mutable partition being rejected with `InvalidFootprint` before any callback begins, and two distinct zero-length ranges registered at one position being accepted for two children;
 - **B** stale range descriptors after structural mutation;

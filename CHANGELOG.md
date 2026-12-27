@@ -51,6 +51,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   owner had allocated itself could be named. While a lease covers one of the objects the registration
   signals `BorrowConflict` and changes nothing; it is accepted once the outermost lease over the object
   has returned, so after the join, or after the child's `lease return`.
+- **The members of an unregistered subregion can be registered anew** (§4.13.2, §4.13.5; F-34.3-867,
+  F-34.3-868; ADR-018's amendment on the members of an ended registration). A program divides its data anew
+  for each phase:
+
+  ```smalltalk
+  parts := { region registerSubregionContaining: { a. b }. region registerSubregionContaining: { c. d } }.
+  "lend each to a child, and join"
+  parts do: [ :each | region unregister: each ].
+  parts := { region registerSubregionContaining: { a. c }. region registerSubregionContaining: { b. d } }.
+  ```
+
+  The last line was `InvalidFootprint`: an object could join one subregion only. The new subregions have new
+  descriptors, and the old ones stay invalid. A range registered within a member stays registered through
+  both steps. While it is lent, a registration that names the member is `BorrowConflict`. The Foundation makes
+  a subregion within a subregion an optional capability (§4.13.1), and ManyTalk leaves it out: a member of a
+  subregion that is still registered is `InvalidFootprint` as before.
 - **The owner of a task scope cancels it and goes on: `TaskScope >> cancel`** (§10.5, §10.7, §10.8;
   F-34.3-412 to F-34.3-418, F-34.3-420, F-34.3-421, F-34.3-425; ADR-018's
   amendment). To take the first result and stop the rest, write `result := first value. scope

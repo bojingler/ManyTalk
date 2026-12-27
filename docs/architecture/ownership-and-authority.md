@@ -42,7 +42,10 @@ the count of the region's default leases (`default_lease_count`). Both kinds are
 runtime. To a program an object that a lease allocated is a direct member of the root subdivision from
 its allocation onward (§4.13.2), and the registration of a subregion asks
 `AuthorityTables::is_direct_member`, which walks past them, and not for the root's tag. The new
-subregion's tag then takes the place of the fresh one.
+subregion's tag then takes the place of the fresh one. The subdivision of a subregion that has been
+unregistered is bookkeeping from then on, too: its members keep the tag and can be registered anew
+(§4.13.5). In a shared region the registration then changes the state of the grants under each tag that
+an object leaves (`members_leave`), since attempts have recorded their reads under it.
 
 **An Array as an argument.** Another process may write it while a primitive runs: the borrower of a slot,
 or anyone where it lies in a shared region. A registration, of a region's storage or of a shared

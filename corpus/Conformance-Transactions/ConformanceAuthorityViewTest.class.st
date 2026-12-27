@@ -17,7 +17,8 @@ access that was refused and the same access succeeding after the grant returned.
 - Without a row of its own: the same for a plan and for an allocation that a grant refuses, for a
   borrow of a whole region that a child's default allocation lease refuses, for an AllocationRequest
   that a return permits, and for an allocation into a shared region that its manager lends as a whole
-  before the transaction ends.
+  before the transaction ends; and for a slot that was read while its object was in no subregion, a
+  former member of one or never registered, and that is lent in a new one.
 
 The storage is of four kinds (storageOf:): an object of an owned region, lent by its subregion
 (#owned) or by its slot (#range), an object of a shared region (#region) and a SharedStorage
@@ -339,6 +340,48 @@ ConformanceAuthorityViewTest class >> growthRound: aString in: aRegion [
 			Checkpoint await: (self mark: #returned round: aString).
 			again := self faultOf: [ node at: 1 ].
 			{ first. refused. again. node at: 1 } ] ]
+]
+
+{ #category : #rounds }
+ConformanceAuthorityViewTest class >> newLoanRound: aString ofAFormerMember: aBoolean [
+	"The transaction of another process reads a slot of a shared region's object and lets the manager go on,
+	which registers the object in a subregion and lends that exclusively. The borrower sets a flag and
+	keeps the loan until the transaction has ended, which reads the flag last. Answers what the established
+	transaction saw of the slot. aBoolean: the object was in a subregion before, which has ended."
+	| region object flag reader |
+	region := SharedRegion create.
+	object := region allocateDuring: [ Array with: 0 ].
+	flag := SharedStorage size: 1 initial: 0.
+	aBoolean ifTrue: [ region control unregister: (region control registerSubregionContaining: { object }) ].
+	reader := [ | seen |
+		seen := Transaction atomic: [ | read |
+			read := ConformanceAuthorityViewTest faultOf: [ object at: 1 ].
+			Checkpoint reach: (ConformanceAuthorityViewTest mark: #slotRead round: aString).
+			Checkpoint await: (ConformanceAuthorityViewTest mark: #flagSet round: aString).
+			(flag at: 1) = 1 ifTrue: [ read ] ifFalse: [ #beforeTheFlag ] ].
+		Checkpoint reach: (ConformanceAuthorityViewTest mark: #ended round: aString).
+		seen ] future.
+	Checkpoint await: (self mark: #slotRead round: aString).
+	TaskScope run: [ :scope |
+		scope
+			fork: [
+				flag at: 1 put: 1.
+				Checkpoint reach: (ConformanceAuthorityViewTest mark: #flagSet round: aString).
+				Checkpoint await: (ConformanceAuthorityViewTest mark: #ended round: aString) ]
+			under: (BorrowRequest exclusive: (region control registerSubregionContaining: { object })).
+		scope join ].
+	^ reader value
+]
+
+{ #category : #tests }
+ConformanceAuthorityViewTest >> testAReadGivesWayToALoanInANewSubregion [
+	"§4.13.5, §4.14.2, §3.4.1: the flag is set under the loan, so a transaction that saw it comes after the loan
+	began, and the read of the slot is suspended there. The first attempt had read the slot. The members of
+	a subregion that has ended are no exception: their next registration withdraws what was read."
+	#(false true) do: [ :former | | round |
+		round := 'newLoan' , former printString.
+		self check: #AccessSuspended equals: (self class newLoanRound: round ofAFormerMember: former) round: round.
+		self assert: 2 equals: (self arrivalsAt: ('slotRead' , round) asSymbol) ]
 ]
 
 { #category : #tests }
