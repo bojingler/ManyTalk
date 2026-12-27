@@ -374,6 +374,10 @@ See: ADR-011 C.3–C.4; WS-F2.
   reached from the executor through `Interpreter::set_failure_encoder`, since the encoder lives
   above `mt-interp`. `futureValue` delivers it typed or as `IndependentFailure`; it lives in
   `mt-facilities` with `futureException` and `futureAwaitOutcome`.
+- **A child that cannot start.** Once accepted it settles with a minimal failure, whatever kept it from
+  starting, and whoever created it goes on (`Interpreter::reason_not_to_start`; §27.6.7): a future, a
+  task, a fork, an actor's turn (ADR-011's amendment to C.4). An invocation of a parallel operation
+  settles as cancelled, and the operation has the failure (`Interpreter::materialise_invocation`).
 - **The offer point** ([ADR-041](../adr/ADR-041-restart-offers.md) A to C, H.3; `mt_interp::offers`). Where a
   default action gives up, and where the handler search meets an abort boundary or, for an `Error`, the
   boundary of a task scope, no frame has gone yet.
@@ -998,6 +1002,9 @@ them, so a fold's block gains nothing there (ADR-022 D.5; [part 8](level0.md)).
 
 An operation's `under:` argument is resolved before any effect (`mt_interp::plans`; WS-F3.6):
 
+- **One reading.** The operation first makes the plan its own (`plans::own_plan`): a plan that others can
+  change is read once with the caller's authority into a read-only copy, which takes the argument's place.
+  What starts the children long afterwards reads what was judged (ADR-018's amendment to B.3).
 - **Resolution.** Its borrows are resolved by WS-A6's resolver with the operation's assignment, its
   allocation requests one lease per child or position by WS-A8's. Captures and inputs are judged
   with the footprints the plan grants.

@@ -617,10 +617,13 @@ pub fn safe_callable_create(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let (closure, plan) = (call.receiver(process), call.arg(process, 0));
-    if !is_block(interp, heap, closure) {
+    if !is_block(interp, heap, call.receiver(process)) {
         return Ok(PrimResult::Fail);
     }
+    if let Err(out) = crate::plans::own_plan(interp, heap, process, call, 0) {
+        return out;
+    }
+    let (closure, plan) = (call.receiver(process), call.arg(process, 0));
     // Every rejection is `InvalidCapture` (§6.9.9), its text naming the capture and the fix
     // (slice A13), but that of a block the process may not read any more (§4.21.9).
     let site = CaptureSite::SafeCallable;

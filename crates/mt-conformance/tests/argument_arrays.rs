@@ -12,6 +12,10 @@
 //! registration that takes it would give the region's owner a completed value, a class or a shared
 //! storage for storage of its own, or, for a SmallInteger, retag an object that is none.
 //!
+//! So does an operation that takes a plan (§4.15.3; the amendment of 2026-12-27): the children start
+//! under the requests that were judged, though the Array of the requests, or that of the footprints of
+//! an `exclusiveEach:`, holds something else by then.
+//!
 //! An Array that a running child has borrowed is refused before anything is read
 //! (`ConformanceBorrowTest >> testTheArgumentsOfARegistrationAreReadWithTheOwnersAuthority`).
 
@@ -190,5 +194,113 @@ fn a_union_is_formed_of_the_footprints_that_were_checked() {
             "FootprintDescriptor unionOf: array",
             "(footprint parts at: 1)",
         );
+    }
+}
+
+/// Runs `operation` under a plan that was never completed, whose `facet` is the Array `requests`,
+/// beside the worker, which writes `thing` into slot 1 of `array` at the first stop inside the operation.
+/// `block`, the child's, answers whether the child holds what the plan gave it as it was handed in. The
+/// primitive's own method is sent: nothing allocates between `self at: 1 put: 1` and its reading.
+fn starts_under_the_plan_it_has_judged(
+    thing: &str,
+    requests: &str,
+    array: &str,
+    facet: &str,
+    block: &str,
+    operation: &str,
+) {
+    let answer = beside_the_writer(&format!(
+        "| shared destination storage footprint footprints thing requests plan block blocks answer |
+        shared := SharedRegion create.
+        destination := OwnedRegion create descriptor.
+        storage := SharedStorage managedSize: 1 initial: 0.
+        footprint := storage footprint.
+        footprints := shared allocateDuring: [ Array with: footprint ].
+        thing := {thing}.
+        requests := {requests}.
+        plan := CapturePlan basicNew.
+        plan setSnapshotting: #() borrowing: #() allocating: #() answering: nil supervised: false
+            key: '' requestKey: nil.
+        plan instVarNamed: '{facet}' put: requests.
+        block := [ :mine | {block} ].
+        blocks := Array with: block.
+        self at: 2 put: {array}.
+        self at: 3 put: thing.
+        answer := TaskScope run: [ :scope | | child |
+            self at: 1 put: 1.
+            child := {operation}.
+            self at: 1 put: 0.
+            scope join.
+            child value ].
+        ^ {{ ({array} at: 1) == thing. answer }}
+            collect: [ :each | each ifTrue: [ 1 ] ifFalse: [ 0 ] ]"
+    ));
+    assert_eq!(answer, [1, 1], "{thing}: written, held by the child");
+}
+
+#[test]
+fn a_child_starts_under_the_requests_that_were_judged() {
+    for thing in THINGS {
+        starts_under_the_plan_it_has_judged(
+            thing,
+            "shared allocateDuring: [ Array with: (BorrowRequest readOnly: footprint) ]",
+            "requests",
+            "borrowing",
+            "mine leases size = 1 and: [ mine leases first footprint == footprint ]",
+            "scope privateFork: block plan: plan",
+        );
+        starts_under_the_plan_it_has_judged(
+            thing,
+            "shared allocateDuring: [ Array with: (AllocationRequest into: destination named: #g) ]",
+            "requests",
+            "allocating",
+            "(mine allocationNamed: #g) destination == destination",
+            "scope privateFork: block plan: plan",
+        );
+    }
+}
+
+#[test]
+fn children_start_with_the_footprints_that_were_judged() {
+    for thing in THINGS {
+        starts_under_the_plan_it_has_judged(
+            thing,
+            "Array with: (BorrowRequest basicNew setMode: #exclusive footprint: footprints \
+             delegation: #none assignment: #each key: nil; yourself)",
+            "footprints",
+            "borrowing",
+            "mine leases first footprint == footprint",
+            "(scope privateForkAll: blocks plan: plan) at: 1",
+        );
+    }
+}
+
+#[test]
+fn a_plan_is_made_the_runtimes_own_inside_an_attempt() {
+    // The copies are the attempt's own allocations; a debug build refuses any other store there. A plan
+    // that was never completed, and one from its constructor, whose footprints lie in an Array of the
+    // request's own.
+    for plan in [
+        "CapturePlan basicNew setSnapshotting: #() borrowing: (Array with: request) allocating: #() \
+         answering: nil supervised: false key: '' requestKey: nil; yourself",
+        "request asCapturePlan",
+    ] {
+        for executors in [Executors::Reference(1), Executors::Parallel(4)] {
+            let mut s = ExecSession::open(executors);
+            s.heap.set_gc_stress_every(3);
+            let answer = s.eval(&format!(
+                "| controls cells footprints sum |
+                controls := (1 to: 2) collect: [ :i | SharedStorage managedSize: 1 initial: i ].
+                cells := (controls collect: [ :each | each readWrite ]) asArray asReadOnlyCopy.
+                footprints := controls collect: [ :each | each footprint ].
+                sum := Transaction atomic: [ | request |
+                    request := BorrowRequest exclusiveEach: footprints.
+                    #(1 2) parallelDo: [ :i :mine | (cells at: i) at: 1 put: i * 10 + mine leases size ]
+                        under: ({plan}).
+                    ((cells at: 1) at: 1) + ((cells at: 2) at: 1) ].
+                ^ sum"
+            ));
+            assert_eq!(small(answer), 11 + 21, "{plan}");
+        }
     }
 }

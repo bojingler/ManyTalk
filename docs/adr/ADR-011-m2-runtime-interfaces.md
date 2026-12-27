@@ -5042,3 +5042,27 @@ was described with its text, by trusted access, although the process could not r
   too, by the same function.
 
 Tests: `ConformanceWithheldFailureTest` (F-34.3-865, F-34.3-866).
+
+## Amendment (C.4, G row 2: an accepted child that cannot start settles, 2026-12-27)
+
+`childCreate` materialises its child after the acceptance. The fault hook's denial there settled the child
+with a minimal failure (`X-27.6.10-02`), and nothing else did: where the heap itself refused the child's
+`Process` object, the error went to the creator, as an error of its own instruction. It ended, the main
+process with the program, any other as D199 says. The accepted record stayed without an outcome, and with
+it a tag credit, for the rest of the session: §27.6.7 demands that such a child stays accepted, records a
+safe failure and settles. Nobody waited for it, for the creation had not answered its handle yet. A fork, an
+invocation of a parallel operation and an actor's turn settled already where the heap refused them.
+
+**Rule.** After the acceptance no error of the start is the creator's. The child settles with a minimal
+failure, `ApplicationExhaustion` where an allocation was refused and `VmFault` for anything else, and its
+tag credit goes back; the creation answers the handle. Where the heap was full the record is that of a
+process out of memory, which its creator observes as `ResourceExhausted` (D199). A fault is reported in
+one line, as the executor reports it for an invocation (`Interpreter::reason_not_to_start`). The same now
+holds for a fault of a fork (ADR-018 E.3), which had ended the scope's owner. An operation's invocations
+need nothing of this kind: its admission only requests their drivers (`Interpreter::materialise_ready`),
+which cannot fail, and a driver settles the invocation that it cannot start (ADR-018 G.1).
+
+**Test.** `mt-interp`'s `an_accepted_child_that_cannot_start_settles`: the heap refuses each allocation in
+turn of a future, a task, a fork and a parallel operation. On 0.9.3 the first two leave a child behind.
+In `jit.rs`, `a_comparisons_working_storage_that_cannot_be_had_is_the_existing_out_of_memory` meets such a
+future among its cases. An injected failure is not a full heap, so both observe an `IndependentFailure`.

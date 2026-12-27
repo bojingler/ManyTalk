@@ -777,6 +777,9 @@ pub fn prim_scope_fork(
             "a fork inside a transaction (§10.6)",
         );
     }
+    if let Err(out) = plans::own_plan(interp, heap, process, call, 1) {
+        return out;
+    }
     // The blocks, rooted in the scratch holder: one, or the Array of forkAll: read through the
     // barrier with the owner's authority.
     let target = call.arg(process, 0);
@@ -1167,20 +1170,15 @@ fn fork_blocks(
         }
     }
     // 6. Row 2 of §27.6.10 for each accepted fork, else its materialisation with its leases. An
-    //    accepted child that cannot begin still settles (§27.6.7), with a minimal failure — an
-    //    application exhaustion for a heap that refused it — and its leases return; after a fatal
-    //    error, every fork not started yet settles so before the error is reported, so no
-    //    accepted member is left unsettled.
+    //    accepted child that cannot begin still settles (§27.6.7), with a minimal failure, and its
+    //    leases return: an application exhaustion for a heap that refused it, and a fault for
+    //    anything else, which is reported and ends nobody but the child.
     let plan = call.arg(process, 1);
     let answering = answer_plans::answering(interp, heap, plan);
     interp.scratch.extend([plan, answering]);
     let plan_slot = interp.scratch.len() - 2;
-    let mut fatal = None;
     for (i, &(idx, position)) in accepted.iter().enumerate() {
-        let reason = if fatal.is_some() {
-            release(interp, 1);
-            Reason::VmFault
-        } else if ledger
+        let reason = if ledger
             .check(
                 InjectionPoint::AfterChildAcceptance,
                 AllocationClass::Application,
@@ -1205,11 +1203,7 @@ fn fork_blocks(
                 child_default.lease(),
             ) {
                 Ok(()) => continue,
-                Err(VmError::Allocation(_)) => Reason::ApplicationExhaustion,
-                Err(error) => {
-                    fatal = Some(error);
-                    Reason::VmFault
-                }
+                Err(error) => interp.reason_not_to_start("a fork of a TaskScope", &error),
             }
         };
         let failed = Settled::Failed(
@@ -1225,9 +1219,6 @@ fn fork_blocks(
             child_default.lease(),
         );
     }
-    if let Some(error) = fatal {
-        return Err(error);
-    }
     let answer = if all {
         interp.scratch[handles + n]
     } else {
@@ -1237,6 +1228,18 @@ fn fork_blocks(
 }
 
 impl Interpreter {
+    /// Why an accepted child, `what`, that could not start for `error` settles without having run
+    /// (§27.6.7): the heap refused it, or it met a fault, which is reported here, for the outcome
+    /// holds the reason alone.
+    pub(crate) fn reason_not_to_start(&mut self, what: &str, error: &VmError) -> Reason {
+        if matches!(error, VmError::Allocation(_) | VmError::AllocFault(_)) {
+            return Reason::ApplicationExhaustion;
+        }
+        let report = format!("{what} could not start: {error}");
+        self.in_operating_system(|interp| interp.host_mut().report_unhandled(&report));
+        Reason::VmFault
+    }
+
     /// Settles an accepted fork that never ran (row 2 of §27.6.10, §27.6.7) with `outcome`, a
     /// failure: the scope's condition first, as for a fork that ran (§10.5), then its record into
     /// its `ScopedResult`, then its membership of the scope (D.3); its default allocation lease,
@@ -2953,26 +2956,28 @@ fn admit_operation(
             "a parallel collection or reduction inside a transaction (§10.6, §11.9.6)",
         );
     }
+    if let Err(out) = plans::own_plan(interp, heap, process, call, plan_arg) {
+        return out;
+    }
     let block = call.arg(process, 0);
     let operands = if kind.is_reduction() { 2 } else { 1 };
-    let takes_authority = match interp.block_arity(heap, block) {
-        Some(n) if n == operands => false,
-        Some(n) if n == operands + 1 => true,
-        _ => {
-            let message = if kind.is_reduction() {
-                "a reduction's block takes two arguments, and optionally its ChildAuthority"
-            } else {
-                "a collection's block takes one argument, and optionally its ChildAuthority"
-            };
-            return interp.signal_from_primitive(
-                heap,
-                process,
-                call,
-                global_names::INVALID_ARGUMENT,
-                message,
-            );
-        }
-    };
+    if !interp
+        .block_arity(heap, block)
+        .is_some_and(|n| n == operands || n == operands + 1)
+    {
+        let message = if kind.is_reduction() {
+            "a reduction's block takes two arguments, and optionally its ChildAuthority"
+        } else {
+            "a collection's block takes one argument, and optionally its ChildAuthority"
+        };
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::INVALID_ARGUMENT,
+            message,
+        );
+    }
     // The positions: the receiver's elements in order, read through the barrier (§11.2) — an
     // Array's, or an Interval's of small integers, which this snapshot enumerates as its do:
     // does (G.5) —; any other Interval fails into the method body, which converts it.
@@ -3038,7 +3043,6 @@ fn admit_operation(
         topology,
         mark,
         leaves,
-        takes_authority,
         plan_arg,
         transactional,
     );
@@ -3279,7 +3283,6 @@ fn admit_positions(
     topology: Topology,
     mark: usize,
     leaves: usize,
-    takes_authority: bool,
     plan_arg: usize,
     transactional: bool,
 ) -> Out {
@@ -3646,7 +3649,7 @@ fn admit_positions(
     drop(reservation);
     // The join frame over the receiver and arguments; the invocations start beneath it.
     push_join(interp, process, call, scope);
-    interp.materialise_ready(heap, process, scope, takes_authority)?;
+    interp.materialise_ready(process, scope);
     Ok(PrimResult::Pushed)
 }
 
@@ -3720,21 +3723,14 @@ impl Interpreter {
     /// `creator` the settled member — re-enqueues one if none is live. The drivers, entries of
     /// the scheduler's bands that are not processes, claim and materialise the positions when
     /// they are picked (`Executor`'s driver dispatch, [`Interpreter::materialise_claimed`]);
-    /// nothing is materialised here, and `heap` and `takes_authority`, which the interim
-    /// materialisation took, are read by the driver.
-    pub(crate) fn materialise_ready(
-        &mut self,
-        heap: &mut Heap,
-        creator: &mut Process,
-        scope: ScopeIdx,
-        takes_authority: bool,
-    ) -> Result<(), VmError> {
-        let _ = (heap, takes_authority);
+    /// nothing is materialised here, so nothing can fail here: an invocation that cannot start is
+    /// its driver's to settle.
+    pub(crate) fn materialise_ready(&self, creator: &Process, scope: ScopeIdx) {
         let Some((band, pool, transactional)) = self
             .ledger
             .with_scope(scope, |r| (r.band, r.pool, r.transactional))
         else {
-            return Ok(());
+            return;
         };
         let readiness = creator.invocation.is_some_and(|(s, _)| s == scope);
         // ADR-020 J.2, K.4 (slices WS-F4.1, WS-F4.2): a family's ready positions are its
@@ -3743,7 +3739,7 @@ impl Interpreter {
         if transactional && !readiness {
             let window = self.ledger.with_scope(scope, |r| r.window).unwrap_or(0);
             self.request_family_drivers(scope, window.saturating_add(1));
-            return Ok(());
+            return;
         }
         let want = if readiness || transactional {
             1
@@ -3751,7 +3747,6 @@ impl Interpreter {
             self.sched.pool_workers(pool)
         };
         self.sched.request_drivers(scope, want, band, pool);
-        Ok(())
     }
 
     /// Materialises the positions of `scope` a driver claimed (ADR-018 G.1, F.3): each in turn

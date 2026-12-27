@@ -3359,7 +3359,8 @@ choice, the smallest choice the specification allows was taken:
   reference mode); at readiness — its creator is the settled invocation of that very operation —
   one, which is G.1's "re-enqueues a driver if none is queued". Its signature is F3.3's, so the
   admission in `collectionRun` and the readiness after settlement in `settle_from` call it
-  unchanged.
+  unchanged. (Since 2026-12-27 it takes the creator and the scope alone and answers nothing: a
+  request for drivers cannot fail.)
 - **Retiring without losing a readiness.** A step that claims nothing retires its driver through
   `Scheduler::retire_driver`, which asks for one more position under the driver table's lock —
   the lock `request_drivers` takes — and keeps the driver if one became ready meanwhile; a
@@ -5937,3 +5938,35 @@ five hundred rounds, and `mt-authority`'s `an_ended_subregion_goes_with_its_last
 `an_ended_subregion_stays_while_the_loan_of_an_empty_range_names_it`. For the tag `mt-conformance`'s
 `what_was_allowed_under_an_ended_subregion_says_nothing_of_new_objects` (`tx_grants.rs`) and `executor.rs`'s
 `an_owners_end_gives_back_the_tags_of_its_ended_subregions`.
+
+## Amendment (B.3, E.3, F.2: a plan is read once, 2026-12-27)
+
+An operation that takes a plan read it several times, with `rt_slot`, the runtime's own read, which asks
+for no authority. A fork read it three times before the acceptance and again after it, when the child's
+`ChildAuthority` is made: the Array of the requests, then the footprint or the name and the destination of
+each. A parallel operation keeps the plan in its record and read the answers and the requests of it for
+every invocation. The façades of the corpus hand in a completed `CapturePlan`, but nothing makes a
+program do so: `CapturePlan basicNew setSnapshotting: …` is a plan too, its Arrays may lie in a shared
+region, and a slot of it can be lent. What another process wrote there after the judgement reached the
+child. An object of another class ended the run (`unexpected object layout: slot read`), from any task that
+shared the region.
+
+**Rule.** Every operation that takes a plan begins with `plans::own_plan`: `scopeFork`, the collections
+and reductions, over empty input too, `childCreate` and `safeCallableCreate`. A plan that nobody can
+change stays as it is, and nothing is allocated for it: a completed value whose Arrays are read-only and
+whose requests are completed, down to the Array of footprints of an `exclusiveEach:`. Of any other the
+changeable parts are read once, through the barrier with the caller's authority
+(`primitives::read_arguments`), into read-only copies that take the argument's place. So a lent part is
+`AccessSuspended` and a foreign one `OwnershipError`, before any effect, and a primitive that parks and is
+issued again finds what it has read. Everything after it reads the argument as before, the record of a
+parallel operation included. The other parts of a plan are not copied: a descriptor, a lease's handle and an
+answer plan are made by the runtime alone and are read-only or protected, and it knows each by its tag.
+
+A `BorrowRequest exclusiveEach:` holds an Array of its own that is not read-only, so its plan is copied at
+each operation, four objects in all.
+
+**Tests.** In `StructuredPlanTest`, on both executors and without a race: a plan with a lent part, at
+eight operations and for two parts; invocations that change the plan, or its Array, for the next one. In
+`mt-conformance`'s `argument_arrays.rs` another worker writes one of six kinds of things into the Array of
+the requests, or of the footprints, at the first stop inside a fork; and a transaction's operation takes a
+plan that has to be copied, which a debug build holds to the attempt's own storage.

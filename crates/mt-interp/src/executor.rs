@@ -2238,15 +2238,7 @@ impl<'vm> Executor<'vm> {
         if let Some(scope) = ready {
             // The reduction position this settlement made ready: after settlement proper, a
             // driver is requested for it when none is live (G.1, WS-A7).
-            let takes_authority = self.interp.takes_authority(self.heap, scope);
-            if let Err(error) =
-                self.interp
-                    .materialise_ready(self.heap, &mut process, scope, takes_authority)
-            {
-                let report = format!("a reduction step could not start: {error}");
-                self.interp
-                    .in_operating_system(|interp| interp.host_mut().report_unhandled(&report));
-            }
+            self.interp.materialise_ready(&process, scope);
         }
         process.child = None;
         if process.hosted {
