@@ -18,6 +18,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   its bytes are characters, and the declaration is what `withRestart:offering:do:` describes. The runtime decides that by
   their classes. Anything else is `InvalidArgument`, and the protected block does not run. A name is compared by
   its characters, wherever the Symbol comes from: by a handler, by an answer plan and by the restart itself.
+- **An answer plan is made of completed Symbols and integers alone** (§19.12.6; ADR-041 F). A kind, a name or a
+  bound that is still under construction is `InvalidArgument` where the plan is made.
 
 ## [0.10.0] - 2026-12-27
 

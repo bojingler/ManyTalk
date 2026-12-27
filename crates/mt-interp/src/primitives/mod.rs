@@ -2104,6 +2104,24 @@ pub(crate) fn read_arguments(
         .collect()
 }
 
+/// Argument `i`, a completed Symbol, as the interned one, or `None`: for a name that is kept beyond the
+/// call, where a later write or the end of an attempt must not reach it
+/// ([`Interpreter::interned_symbol`], a GC point). It takes the argument's place on the stack too, so
+/// that whoever reads the argument again has it.
+pub(crate) fn symbol_arg(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    i: usize,
+) -> Result<Option<Oop>, VmError> {
+    let symbol = interp.interned_symbol(heap, process, call.arg(process, i))?;
+    if let Some(symbol) = symbol {
+        process.stack[call.base + i] = symbol;
+    }
+    Ok(symbol)
+}
+
 /// A SmallInteger argument, or `None` (the primitive fails).
 pub(crate) fn int_arg(call: &PrimCall, process: &Process, i: usize) -> Option<i64> {
     call.arg(process, i).small_integer_value()

@@ -284,7 +284,8 @@ aPlan , anotherPlan
 
 - **Construction** refuses, with `InvalidArgument`, a selector that is no exception class or set of
   them, a tag of a class without an established schema, a name that is no Symbol, and a bound that
-  is no integer of at least 1. A set is read once and not kept. `entries` answers the rows as
+  is no integer of at least 1. A set is read once and not kept. The row has the interned Symbols of
+  the kind and the name, and the name and the bound must be completed (amended 2026-12-27). `entries` answers the rows as
   `AnswerPlanEntry` values for inspection.
 - **What the forms leave open.** Every form takes `times:`. A bound is any positive Integer, kept as
   it is given: §19.12.6 names no largest one. The class decides, so `2.0` and a fraction with

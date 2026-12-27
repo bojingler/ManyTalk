@@ -37,7 +37,7 @@ use mt_process::{FaultCompletion, Marker, Pending, Process};
 use crate::capture::{self, capture_plan};
 use crate::declarations::{arguments_satisfy, satisfies};
 use crate::offers::Offered;
-use crate::primitives::{PrimCall, PrimResult};
+use crate::primitives::{PrimCall, PrimResult, symbol_arg};
 use crate::runtime::{rt_bytes, rt_int, rt_set_owned_slot, rt_set_slot, rt_slot, small};
 use crate::transactions::{InAttempt, Mode};
 use crate::{Interpreter, Step, VmError};
@@ -121,19 +121,20 @@ fn read_plans(
 
 fn read_entry(
     interp: &mut Interpreter,
-    heap: &Heap,
+    heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Result<Result<Entries, Refusal>, VmError> {
-    let [kind, selector, name, arguments, bound] = [0, 1, 2, 3, 4].map(|i| call.arg(process, i));
-    let symbol = |oop| interp.is_instance_of_well_known(heap, oop, well_known_classes::SYMBOL);
     let invalid = |text| Ok(Err(Refusal::Invalid(text)));
-    if !symbol(kind) {
+    // The plan keeps both. Interning is a GC point, so everything is read after it.
+    if symbol_arg(interp, heap, process, call, 0)?.is_none() {
         return invalid("an entry has a kind of selector");
     }
-    if !symbol(name) {
+    if symbol_arg(interp, heap, process, call, 2)?.is_none() {
         return invalid("the name of a restart is a Symbol");
     }
+    let heap = &*heap;
+    let [kind, selector, name, arguments, bound] = [0, 1, 2, 3, 4].map(|i| call.arg(process, i));
     if !interp.is_array(heap, arguments) {
         return invalid("the arguments of a restart are an Array");
     }
@@ -615,13 +616,14 @@ fn selects(interp: &Interpreter, heap: &Heap, row: Oop, class: Oop) -> Result<bo
     )
 }
 
-/// Whether `oop` is an integer of at least 1, of whatever size (§1.8.4).
+/// Whether `oop` is an integer of at least 1, of whatever size (§1.8.4), and completed: a plan keeps it.
 fn is_bound(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     match oop.small_integer_value() {
         Some(n) => n >= 1,
         // Two's complement, little-endian: the last byte has the sign.
         None => {
             interp.is_instance_of_well_known(heap, oop, well_known_classes::LARGE_INTEGER)
+                && heap.is_completed(oop)
                 && rt_bytes(heap, oop).is_ok_and(|bytes| bytes.last().is_some_and(|b| *b < 0x80))
         }
     }

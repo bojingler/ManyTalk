@@ -761,3 +761,31 @@ ConformanceAnswerPlanTest >> testAPlanIsRefusedBeforeTheFirstOfManyChildren [
 		equals: (run value: (AnswerPlan on: KeyNotFound choose: #use with: { 1. 2 })).
 	self assert: #(1 8 8) asArray equals: arrivals value
 ]
+
+{ #category : #'tests - construction' }
+ConformanceAnswerPlanTest >> testAPlanKeepsOnlyWhatIsCompleted [
+	"§19.12.6: an answer plan is immutable. A kind, a name or a bound that its maker could still change is refused, by
+	the public constructors too, and a completed Symbol that no table knows is as good as the literal (§1.1): in a
+	child, and in a transaction."
+	| made large |
+	made := [ :text | | bytes |
+		bytes := Symbol basicNew: text size.
+		text asByteArray doWithIndex: [ :byte :index | bytes basicAt: index put: byte ].
+		bytes ].
+	large := (SmallInteger maxVal + 1) class basicNew: 9.
+	1 to: 9 do: [ :index | large basicAt: index put: 1 ].
+	self assert: (self isRefused: [
+		AnswerPlan primSelecting: (made value: 'every') of: nil choose: #skip with: #() times: 1 ]).
+	self assert: (self isRefused: [ AnswerPlan onEveryExceptionChoose: (made value: 'skip') with: #() ]).
+	self assert: (self isRefused: [ AnswerPlan on: ZeroDivide choose: (made value: 'skip') with: #() ]).
+	self assert: (self isRefused: [ AnswerPlan onEveryExceptionChoose: #skip with: #() times: large ]).
+	self assert: #skipped equals: (self skip: ZeroDivide under: (AnswerPlan
+		primSelecting: (made value: 'every') complete
+		of: nil
+		choose: (made value: 'skip') complete
+		with: #()
+		times: large complete)).
+	self assert: #skipped equals: (Transaction
+		atomic: [ ConformanceAnswerPlanTest skip: ZeroDivide ]
+		answering: (AnswerPlan on: ZeroDivide choose: (made value: 'skip') complete with: #()))
+]
