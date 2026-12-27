@@ -29,14 +29,22 @@ What a point calls *without an error* gives another result and says nothing, so 
    error:* `[ [ KeyNotFound signal ] on: Warning do: [ :w | w resume: #yes ] ] on: KeyNotFound do: [ :e | e return:
    (Warning signal: 'take the default?') ]` answered `#yes` and answers nil. *With an error:* an inner
    `on: ZeroDivide do:` no longer takes a `1 / 0` of the block. Put the inner handler around the whole, or into the
-   block: `do: [ :e | [ 1 / 0 ] on: ZeroDivide do: [ :other | 0 ] ]`.
-4. **When a handler leaves a `TaskScope run:` whose body is failing, its first exit counts.** *Without an error:*
+   block: `do: [ :e | [ 1 / 0 ] on: ZeroDivide do: [ :other | 0 ] ]`. Into the block does not help for what a default
+   action signals; that is the next point.
+4. **What a default action signals after `pass` asks the handlers from the first signal on.** Let `Asking` be an
+   exception of yours with the default action `(Notification signal: 'which?') ifNil: [ #default ]`. *Without an
+   error:* `[ Asking signal ] on: Asking do: [ :e | [ e pass ] on: Notification do: [ :q | q resume: #answered ] ]`
+   answered `#answered` and answers `#default`. And an outermost `on: Exception do: [ :e | log add: e messageText.
+   e pass ]` logs `'which?'` too, where it logged the `Asking` alone. *With an error:* an `on: Error do:` around the
+   `pass` no longer takes an `Error` of the default action. Put the handler around the whole expression:
+   `[ [ Asking signal ] on: Asking do: [ :e | e pass ] ] on: Notification do: [ :q | q resume: #answered ]`.
+5. **When a handler leaves a `TaskScope run:` whose body is failing, its first exit counts.** *Without an error:*
    `[ TaskScope run: [ :scope | [ ZeroDivide signal ] ensure: [ Warning signal ] ] ] on: Warning do: [ :w |
    [ ^ #first ] ensure: [ ^ #second ] ]` answered `#second` and answers `#first`. And a restart that leaves two failing
    scopes, one within a cleanup block of the other, is no longer lost to a `^`
    between them that cannot be performed; until now the outer `ScopeFailure` came. Put the value that you mean into the
    first exit.
-5. **`target` and `parts` of a footprint answer only whoever may have the object now.** *Without an error:* after
+6. **`target` and `parts` of a footprint answer only whoever may have the object now.** *Without an error:* after
    `region unregister: range` they are nil, where they still gave the object. Keep the object itself. *With an
    error:* `[ footprint target at: 1 ] future value` is an `OwnershipError`. Pass `control readOnly` to the child, or
    the object of a shared region, `[ table at: 1 ] future value`.
@@ -57,8 +65,8 @@ These now signal an error, or another one than before: registering a range that 
 (`OwnershipError`; make the safe callable before the return), a store into a union's Array by reflection
 (`ImmutableError`), and `pass` or `outer` out of a transaction once the handler's signal has ended
 (`TransactionFailure`, was `CannotReturn`). Each has its entry below. `manytalk build` refuses an application that
-adds `whenUnreachableDo:` to `Object`, or a variable `bodyFailure` to a subclass of `ScopeFailure`, since the kernel
-has them now: rename yours.
+adds `whenUnreachableDo:` to `Object`, or a variable `bodyFailure` to a subclass of `StructuredFailure` (such as
+`ScopeFailure`, `CollectionFailure` and `ReductionFailure`), since the kernel has them now: rename yours.
 
 ### TESSERA: remote objects
 
@@ -249,14 +257,18 @@ with one of these names is refused when its image is built: give it another name
   `do: [ :e | [ 1 / 0 ] on: ZeroDivide do: [ :other | 0 ] ]`, or around the whole expression. The same holds for
   an exception that a handler signals again with `signal`, and `isNested` answers accordingly. What the default
   action of a passed exception signals asks the handlers from the first signal on, as if nobody had passed it:
-  the one that did so is asked as well, and one around the `pass` is not. Unchanged: a cleanup block that runs as the handler leaves asks the
-  handlers around itself; restarts are seen from the signal point; and where the handler lies outside a task
-  scope whose body has signalled, an error of its block still fails that scope.
+  the one that did so is asked as well, and one around the `pass` is not. Where the handler has entered a task
+  scope and passes the exception in its body, an `Error` that the default action signals fails that body, and
+  an `on: ScopeFailure do:` around the scope gets the failure, as before. Unchanged: a cleanup block that runs
+  as the handler leaves asks the handlers around itself; restarts are seen from the signal point; and where the
+  handler lies outside a task scope whose body has signalled, an error of its block still fails that scope.
 - **A transaction that is lost no longer passes for one that has answered nil** (§18.1, §18.2; ADR-019 L.1,
   L.6). An exception leaves the transaction, nobody outside handles it, and its default action returns. Up to
   0.10.0 `atomic:` answered the value of that action, and the program went on without what the transaction had
-  written. Now the expression signals `TransactionFailure`, and `cause` is the exception. The `reason` is
-  `#defaultActionReturned`.
+  written. Now the expression signals `TransactionFailure`. For `Exception new signal`, and for a class of your
+  own without an escape schema, its `tag` is the name of the class, its `reason` is `#descriptive`, and it has no
+  `cause`. An exception that leaves the transaction as itself, such as a `Warning`, is its `cause`, and the
+  `reason` is `#defaultActionReturned`.
 
   ```smalltalk
   Transaction atomic: [ cell at: 1 put: 1. Exception new signal. 5 ]

@@ -1587,8 +1587,11 @@ impl Process {
     ///   (§10.8, §5.4). A transfer that a cleanup of the failure begins and that leaves the scope
     ///   takes the failure's place and does not undo the exit: what the body had established stays
     ///   ended. The frame of that cleanup lies above the boundary then. A handler from outside the
-    ///   scope that has taken a signal of that cleanup begins such a transfer too; the cleanups of its
-    ///   own block, which run above its signal, are not the body's. Any other transfer leaves none.
+    ///   scope that has taken a signal of that cleanup begins such a transfer too. The cleanups of its
+    ///   own block, which run above its signal, get no mark, and the handlers are there as anywhere.
+    ///   But a `^` out of one is not performed, as out of one of the body: "It holds for the cleanup
+    ///   blocks of the handler whose transfer it is" (§10.8). [`return_stops_at`](Self::return_stops_at)
+    ///   sees that by where the transfer goes. Any other transfer leaves no mark.
     ///
     /// A cleanup of the scope's own abortive exit that lies between is passed over: a transfer that
     /// goes beyond the boundary leaves that cleanup too and takes the pending exit's place (§18.4), and
