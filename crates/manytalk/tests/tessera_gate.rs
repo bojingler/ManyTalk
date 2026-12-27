@@ -266,6 +266,40 @@ impl Group {
         panic!("{what}\n{}\n{}", self.run.tail(), errors(&self.dir))
     }
 
+    /// What the processes said of the floor and of their channel to the authority since `from`, each
+    /// with its time after it, a line of the same words once for each process.
+    fn trust_told(&self, from: Instant) -> String {
+        let words = [
+            " trust ",
+            " authority",
+            "epoch",
+            "floor",
+            "renew",
+            "enroll",
+            "lease",
+        ];
+        let mut told = String::new();
+        let mut last: Vec<(usize, &str)> = Vec::new();
+        for (at, tag, line) in &self.run.lines {
+            let text = line
+                .split_once(" ms: ")
+                .map_or(line.as_str(), |(_, text)| text);
+            if *tag == CALLER || *at < from || !words.iter().any(|word| line.contains(word)) {
+                continue;
+            }
+            if last.contains(&(*tag, text)) {
+                continue;
+            }
+            last.retain(|(whose, _)| whose != tag);
+            last.push((*tag, text));
+            told.push_str(&format!(
+                "  +{:.3} s {tag}: {text}\n",
+                (*at - from).as_secs_f64()
+            ));
+        }
+        told
+    }
+
     /// Lets the group run for `time`, its lines read.
     fn pass(&mut self, time: Duration) {
         self.run.drain(time);
@@ -1058,7 +1092,10 @@ fn three_rotation_periods_without_an_operator() {
         route.refuse(true);
         route.cut();
         // The node's credential is of this epoch at the latest: on a loaded machine a period may have
-        // passed before the case began, and the floor's first rise passes only what is older.
+        // passed before the case began, and the floor's first rise passes only what is older. The
+        // periods are counted from it: were they counted from what the look before says, an epoch
+        // that begins between the two would leave the floor's rise past the credential to the very
+        // moment at which the third period ends, before a peer can have heard of it.
         let held = group.epochs().1;
         let (mut absences, mut periods) = (Vec::new(), Vec::new());
         let mut turned = began;
@@ -1068,9 +1105,9 @@ fn three_rotation_periods_without_an_operator() {
             group.pass(Duration::from_secs(away));
             absences.push(group.again(3) - killed);
             // The authority's clock begins again behind the reading at which it was killed.
-            while group.epochs().1 < from.1 + number {
+            while group.epochs().1 < held + number {
                 if turned.elapsed() > Duration::from_secs(3 * period + away) {
-                    group.fail(&format!("epoch {} does not begin", from.1 + number));
+                    group.fail(&format!("epoch {} does not begin", held + number));
                 }
                 group.pass(Duration::from_millis(500));
             }
@@ -1081,12 +1118,15 @@ fn three_rotation_periods_without_an_operator() {
         let to = group.epochs();
         println!(
             "three rotation periods of {period} s, which took {periods:?}, the authority away for \
-             {absences:?} of them: the issuer's epoch from {} to {}, the floor's from {} to {}; \
+             {absences:?} of them: the issuer's epoch from {held} to {}, the floor's from {} to {}; \
              {commits} commits, the longest time between two {pause:?}; acts of an operator: 0",
-            from.1, to.1, from.0, to.0
+            to.1, from.0, to.0
         );
         println!("then: {}", group.run.at_longest_gap("commit ", began));
-        assert!(to.1 - from.1 == 3 && to.0 - from.0 >= 2, "{from:?}, {to:?}");
+        assert!(
+            to.1 - held == 3 && to.0 - from.0 >= 2,
+            "{from:?}, {held}, {to:?}"
+        );
         assert!(to.0 > held, "the floor {to:?} has not passed epoch {held}");
         assert!(pause < Duration::from_secs(10), "no commit waits for it");
 
@@ -1094,14 +1134,24 @@ fn three_rotation_periods_without_an_operator() {
         // met it. An earlier rise only opens the channels anew, under a credential that still stands.
         let mut tried = 0;
         let mut first = Instant::now();
-        for peer in [leader, other] {
-            let rise = group
-                .run
-                .lines
-                .iter()
+        let met = |group: &Group, peer: usize| {
+            let mut lines = group.run.lines.iter();
+            lines
                 .find(|(_, tag, line)| *tag == peer + 1 && floor_of(line) > Some(held))
                 .map(|(at, ..)| *at)
-                .unwrap_or_else(|| group.fail("a peer met no floor past the credential"));
+        };
+        for peer in [leader, other] {
+            let rise = met(group, peer).unwrap_or_else(|| {
+                let looked = Instant::now();
+                group.pass(Duration::from_secs(15));
+                let later = met(group, peer).map(|at| at.saturating_duration_since(looked));
+                group.fail(&format!(
+                    "node {} met no floor past the credential, of epoch {held} (within the next \
+                     15 s: {later:?}); since the case began:\n{}",
+                    peer + 1,
+                    group.trust_told(began)
+                ))
+            });
             let since = rise + Duration::from_secs(1);
             first = first.min(since);
             for relay in [&group.peers[alone][peer], &group.peers[peer][alone]] {
