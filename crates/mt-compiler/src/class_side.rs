@@ -41,7 +41,7 @@ use std::path::{Path, PathBuf};
 
 use mt_syntax::Span;
 use mt_syntax::ast::{Expression, MethodNode, Statement, Temporary, Variable};
-use mt_syntax::nesting::for_levels;
+use mt_syntax::nesting::{NoStack, for_levels};
 use mt_syntax::tonel::{ClassDef, ClassSideDeclaration, ClassSideList, MethodDef, TonelPackage};
 
 use crate::convert::{ConvertMode, TextEdit};
@@ -89,8 +89,8 @@ impl ClassSideConversion {
 /// The assignments of `method` to names it does not declare itself — not an argument, not a
 /// temporary, not a block argument or temporary of a block around the assignment — in source
 /// order: the assignments to instance, class-side and global variables.
-pub fn free_assignments(method: &MethodNode) -> Vec<&Variable> {
-    for_levels(method.levels, || assignments_of(method)).unwrap_or_default()
+pub fn free_assignments(method: &MethodNode) -> Result<Vec<&Variable>, NoStack> {
+    for_levels(method.levels, || assignments_of(method))
 }
 
 fn assignments_of(method: &MethodNode) -> Vec<&Variable> {
@@ -264,7 +264,7 @@ impl<'p> Hierarchy<'p> {
         &self,
         class: &ClassDef,
         declaration: &ClassSideDeclaration,
-    ) -> Option<(&'p str, &SourceMethod<'p>, &'p Variable)> {
+    ) -> Result<Option<(&'p str, &SourceMethod<'p>, &'p Variable)>, NoStack> {
         // The instance variables of `Class` and its superclasses are slots of every class object.
         let class_like = self.chain(self.key("Class"));
         for (&class_name, methods) in &self.methods {
@@ -297,21 +297,24 @@ impl<'p> Hierarchy<'p> {
                 if shadowed {
                     continue;
                 }
-                if let Some(target) = free_assignments(&method.def.node)
+                if let Some(target) = free_assignments(&method.def.node)?
                     .into_iter()
                     .find(|target| target.name == declaration.name)
                 {
-                    return Some((class_name, method, target));
+                    return Ok(Some((class_name, method, target)));
                 }
             }
         }
-        None
+        Ok(None)
     }
 }
 
 /// Converts the class-side declarations of `packages` (see the module documentation). With
 /// [`ConvertMode::ToImmutable`] the `initialised` flag does not apply.
-pub fn convert_class_side(packages: &[TonelPackage], mode: ConvertMode) -> ClassSideConversion {
+pub fn convert_class_side(
+    packages: &[TonelPackage],
+    mode: ConvertMode,
+) -> Result<ClassSideConversion, NoStack> {
     let mut conversion = ClassSideConversion::default();
     let hierarchy = Hierarchy::new(packages);
     for package in packages {
@@ -342,7 +345,7 @@ pub fn convert_class_side(packages: &[TonelPackage], mode: ConvertMode) -> Class
                             continue;
                         }
                         let Some((writer_class, method, target)) =
-                            hierarchy.first_writer(class, declaration)
+                            hierarchy.first_writer(class, declaration)?
                         else {
                             conversion.constants += 1;
                             continue;
@@ -379,7 +382,7 @@ pub fn convert_class_side(packages: &[TonelPackage], mode: ConvertMode) -> Class
             }
         }
     }
-    conversion
+    Ok(conversion)
 }
 
 #[cfg(test)]
@@ -449,7 +452,7 @@ Child class >> reset [ limit := 0 ]
     fn marks_the_class_side_variables_assigned_outside_initialize() {
         let package = package(&[REGISTRY, CHILD], &[EXTENSION]);
         let mode = ConvertMode::ToImmutable { initialised: false };
-        let conversion = convert_class_side(std::slice::from_ref(&package), mode);
+        let conversion = convert_class_side(std::slice::from_ref(&package), mode).unwrap();
         let marked: Vec<(&str, &str)> = conversion
             .marked
             .iter()
@@ -485,13 +488,14 @@ Child class >> reset [ limit := 0 ]
                 parse_class(&copy.classes[0].path, &text).unwrap_or_else(|e| panic!("{e}"));
             copy
         };
-        let second = convert_class_side(std::slice::from_ref(&again), mode);
+        let second = convert_class_side(std::slice::from_ref(&again), mode).unwrap();
         assert!(second.marked.is_empty() && second.edits.is_empty());
         assert_eq!(second.constants, 3);
 
         // Back to classic: the markers go, a marked string entry is restored exactly and the
         // marked symbol entry comes back as a string.
-        let back = convert_class_side(std::slice::from_ref(&again), ConvertMode::ToClassic);
+        let back =
+            convert_class_side(std::slice::from_ref(&again), ConvertMode::ToClassic).unwrap();
         assert_eq!(back.unmarked, 4);
         let classic = converted(&again, &back, 0);
         assert_eq!(classic, REGISTRY.replace("#Lazy", "'Lazy'"));
@@ -508,7 +512,7 @@ Holder class >> fill [ Pool := 1 ]
 ";
         let mode = ConvertMode::ToImmutable { initialised: false };
         let shadowed = package(&[class, registry], &[]);
-        let conversion = convert_class_side(std::slice::from_ref(&shadowed), mode);
+        let conversion = convert_class_side(std::slice::from_ref(&shadowed), mode).unwrap();
         assert!(conversion.marked.is_empty(), "{:?}", conversion.marked);
         assert_eq!(conversion.constants, 1);
         let instance_side = package(
@@ -520,7 +524,7 @@ Holder >> fill [ Pool := 1 ]
             ],
             &[],
         );
-        let conversion = convert_class_side(std::slice::from_ref(&instance_side), mode);
+        let conversion = convert_class_side(std::slice::from_ref(&instance_side), mode).unwrap();
         assert_eq!(conversion.marked.len(), 1);
         assert_eq!(conversion.marked[0].writer, "Holder >> fill");
     }
@@ -532,6 +536,7 @@ Holder >> fill [ Pool := 1 ]
         )
         .unwrap();
         let names: Vec<&str> = free_assignments(&method)
+            .unwrap()
             .iter()
             .map(|v| v.name.as_str())
             .collect();

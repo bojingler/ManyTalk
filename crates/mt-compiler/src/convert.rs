@@ -47,9 +47,9 @@ use mt_bytecode::{
 use mt_syntax::Span;
 use mt_syntax::TemporariesPolicy;
 use mt_syntax::ast::{BlockNode, Expression, MethodNode, Statement, Temporary, TemporaryForm};
-use mt_syntax::nesting::for_levels;
+use mt_syntax::nesting::{NoStack, for_levels};
 
-use crate::bindings::{BindingAnalysis, DeclarationForm, Verdict, analyse_method};
+use crate::bindings::{BindingAnalysis, DeclarationForm, Verdict, method_analysis};
 use crate::error::PolicyRule;
 use crate::loop_shared_temporaries;
 
@@ -140,8 +140,12 @@ impl MethodConversion {
 }
 
 /// Converts one parsed method; `source` is the text `node` was parsed from.
-pub fn convert_method(node: &MethodNode, source: &str, mode: ConvertMode) -> MethodConversion {
-    for_levels(node.levels, || conversion_of(node, source, mode)).unwrap_or_default()
+pub fn convert_method(
+    node: &MethodNode,
+    source: &str,
+    mode: ConvertMode,
+) -> Result<MethodConversion, NoStack> {
+    for_levels(node.levels, || conversion_of(node, source, mode))
 }
 
 fn conversion_of(node: &MethodNode, source: &str, mode: ConvertMode) -> MethodConversion {
@@ -179,7 +183,8 @@ pub fn convert_method_source(
     mode: ConvertMode,
 ) -> Result<(String, MethodConversion), mt_syntax::ParseError> {
     let node = mt_syntax::parse_method(source)?;
-    let conversion = convert_method(&node, source, mode);
+    let conversion = convert_method(&node, source, mode)
+        .map_err(|no_stack| mt_syntax::ParseError::new(no_stack.to_string(), node.span))?;
     Ok((apply_edits(source, &conversion.edits), conversion))
 }
 
@@ -191,7 +196,7 @@ fn to_immutable(
     initialised: bool,
     conversion: &mut MethodConversion,
 ) {
-    let analysis = analyse_method(node, TemporariesPolicy::Immutable);
+    let analysis = method_analysis(node, TemporariesPolicy::Immutable);
     let loop_shared = match loop_shared_temporaries(node) {
         Ok(spans) => spans,
         Err(_) => {

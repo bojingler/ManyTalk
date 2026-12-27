@@ -22,6 +22,7 @@
 //! started it waits for it.
 
 use std::cell::Cell;
+use std::fmt;
 use std::sync::{Mutex, PoisonError};
 
 /// The levels that are read and compiled on whatever stack the caller has.
@@ -49,6 +50,17 @@ pub const OWN_STACK: usize = if cfg!(debug_assertions) {
 
 thread_local! {
     static ON_OWN_STACK: Cell<bool> = const { Cell::new(false) };
+    static NO_STACKS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `work` as if the system gave this thread no other one ([`NoStack`]), for the tests of what
+/// is said then.
+#[doc(hidden)]
+pub fn without_stacks<T>(work: impl FnOnce() -> T) -> T {
+    NO_STACKS.set(true);
+    let answer = work();
+    NO_STACKS.set(false);
+    answer
 }
 
 /// The most levels that a tree may have which is made or walked on the calling thread.
@@ -60,9 +72,18 @@ pub fn levels_here() -> u32 {
     }
 }
 
-/// The system gave no thread with a stack of its own.
+/// The system gave no thread with a stack of its own: it has no more threads, or no more address
+/// space. Whoever walks a tree says so; an empty answer would look like one that was found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NoStack;
+
+impl fmt::Display for NoStack {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the system gives no thread with a stack for a source that nests this deep")
+    }
+}
+
+impl std::error::Error for NoStack {}
 
 /// Runs `work` on a thread with a stack for [`MOST_LEVELS`] and answers what it answers; on such a
 /// thread already, `work` runs at once. One at a time does so, the others wait their turn, so that
@@ -78,6 +99,9 @@ pub fn on_stack_of<T: Send>(bytes: usize, work: impl FnOnce() -> T + Send) -> Re
     static TURN: Mutex<()> = Mutex::new(());
     if ON_OWN_STACK.get() {
         return Ok(work());
+    }
+    if NO_STACKS.get() {
+        return Err(NoStack);
     }
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     std::thread::scope(|scope| {

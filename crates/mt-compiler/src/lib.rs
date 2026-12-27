@@ -253,11 +253,8 @@ impl<'n> Unit<'n> {
         if self.levels <= levels_here() {
             return compile(globals);
         }
-        let no_stack = |_: NoStack| {
-            let levels = self.levels;
-            let message =
-                format!("nested {levels} levels deep, and the system gives no stack for them");
-            CompileError::new(CompileErrorKind::Limit, message, self.span)
+        let no_stack = |no_stack: NoStack| {
+            CompileError::new(CompileErrorKind::Limit, no_stack.to_string(), self.span)
         };
         let names = on_own_stack(|| self.names()).map_err(no_stack)?;
         let mut known = GlobalNames::new(names.into_iter().filter(|name| globals.is_global(name)));

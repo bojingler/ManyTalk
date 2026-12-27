@@ -1,7 +1,8 @@
 //! The abstract syntax tree produced by [`crate::parser`].
 //!
 //! A tree is as high as its source nests; whoever walks one takes a stack for its `levels`
-//! ([`crate::nesting`]).
+//! ([`crate::nesting`]). A copy would be such a walk, and could not say that there is no stack, so a
+//! tree has none: who needs it twice shares it.
 //!
 //! The tree is owned (names are `String`s) so it may outlive the source text; every node
 //! records the byte [`Span`] it was parsed from. Notes for the compiler:
@@ -31,7 +32,7 @@
 //!   what they mean is the compiler's scope analysis.
 
 use crate::Span;
-use crate::nesting::{ORDINARY_LEVELS, for_levels};
+use crate::nesting::ORDINARY_LEVELS;
 
 /// A method definition: pattern, declarations and body.
 #[derive(Debug, PartialEq)]
@@ -52,23 +53,6 @@ pub struct MethodNode {
     pub span: Span,
     /// The height of the tree, by which a walk takes a stack ([`crate::nesting`]).
     pub levels: u32,
-}
-
-/// A copy descends into the tree, so it is made on a stack that is for it.
-impl Clone for MethodNode {
-    fn clone(&self) -> Self {
-        let copy = || Self {
-            selector: self.selector.clone(),
-            arguments: self.arguments.clone(),
-            temporaries: self.temporaries.clone(),
-            pragmas: self.pragmas.clone(),
-            statements: self.statements.clone(),
-            comments: self.comments.clone(),
-            span: self.span,
-            levels: self.levels,
-        };
-        for_levels(self.levels, copy).expect("a stack for a copy of the tree")
-    }
 }
 
 impl Drop for MethodNode {
@@ -98,20 +82,6 @@ pub struct DoItNode {
     pub span: Span,
     /// The height of the tree, by which a walk takes a stack ([`crate::nesting`]).
     pub levels: u32,
-}
-
-/// A copy descends into the tree, so it is made on a stack that is for it.
-impl Clone for DoItNode {
-    fn clone(&self) -> Self {
-        let copy = || Self {
-            temporaries: self.temporaries.clone(),
-            statements: self.statements.clone(),
-            comments: self.comments.clone(),
-            span: self.span,
-            levels: self.levels,
-        };
-        for_levels(self.levels, copy).expect("a stack for a copy of the tree")
-    }
 }
 
 impl Drop for DoItNode {
@@ -187,7 +157,7 @@ impl Parts {
 }
 
 /// A block closure literal.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct BlockNode {
     /// The block parameters (`:x`).
     pub arguments: Vec<Variable>,
@@ -209,7 +179,7 @@ pub struct Variable {
 }
 
 /// One declaration inside a temporaries bar (ADR-012 §1).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct Temporary {
     /// The declared name and the span of the name.
     pub variable: Variable,
@@ -249,7 +219,7 @@ impl Temporary {
 /// desugaring (ADR-012 §3): a plain temporary bound by its one assignment statement is
 /// `[:x | rest] value: expr` at that statement, an initialised one is the same at the start of
 /// the body, and a `var` cell is the classic Smalltalk-80 temporary.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum TemporaryForm {
     /// `| x |`: an assign-once binding (a mutable cell under the `#classic` package policy).
     Plain,
@@ -280,7 +250,7 @@ pub struct Pragma {
 }
 
 /// One statement of a body.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum Statement {
     /// An expression evaluated for effect or as the block value.
     Expression(Expression),
@@ -315,7 +285,7 @@ pub enum MessageKind {
 }
 
 /// One message of a cascade.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct Message {
     /// The selector.
     pub selector: String,
@@ -328,7 +298,7 @@ pub struct Message {
 }
 
 /// An expression.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum Expression {
     /// A literal constant.
     Literal {
@@ -449,20 +419,20 @@ mod tests {
             name: "x".into(),
             span: Span::new(0, 1),
         };
-        let lit = Expression::Literal {
+        let lit = || Expression::Literal {
             value: Literal::Nil,
             span: Span::new(5, 8),
         };
         assert_eq!(Expression::Variable(var.clone()).span(), Span::new(0, 1));
-        assert_eq!(lit.span(), Span::new(5, 8));
+        assert_eq!(lit().span(), Span::new(5, 8));
         let assign = Expression::Assignment {
             target: var.clone(),
-            value: Box::new(lit.clone()),
+            value: Box::new(lit()),
             span: Span::new(0, 8),
         };
         assert_eq!(assign.span(), Span::new(0, 8));
         let send = Expression::Send {
-            receiver: Box::new(lit.clone()),
+            receiver: Box::new(lit()),
             selector: "foo".into(),
             arguments: vec![],
             kind: MessageKind::Unary,
@@ -470,7 +440,7 @@ mod tests {
         };
         assert_eq!(send.span(), Span::new(5, 12));
         let cascade = Expression::Cascade {
-            receiver: Box::new(lit.clone()),
+            receiver: Box::new(lit()),
             messages: vec![],
             span: Span::new(5, 20),
         };
@@ -487,10 +457,10 @@ mod tests {
             span: Span::new(2, 4),
         };
         assert_eq!(brace.span(), Span::new(2, 4));
-        assert_eq!(Statement::Expression(lit.clone()).span(), Span::new(5, 8));
+        assert_eq!(Statement::Expression(lit()).span(), Span::new(5, 8));
         assert_eq!(
             Statement::Return {
-                value: lit,
+                value: lit(),
                 span: Span::new(3, 8)
             }
             .span(),

@@ -100,7 +100,7 @@ use std::collections::BTreeMap;
 use mt_bytecode::{CaptureKind, CompiledBlock, CompiledMethod, Literal as CodeLiteral};
 use mt_syntax::Span;
 use mt_syntax::ast::{BlockNode, Expression, Literal, MessageKind, MethodNode, Statement};
-use mt_syntax::nesting::for_levels;
+use mt_syntax::nesting::{NoStack, for_levels};
 
 use crate::convert::{TextEdit, skip_trivia};
 
@@ -179,8 +179,12 @@ impl PlanFinding {
 
 /// Every message of `method` (compiled from `node`, whose source is `source`) that fails one
 /// of the checks.
-pub fn plan_findings(node: &MethodNode, source: &str, method: &CompiledMethod) -> Vec<PlanFinding> {
-    for_levels(node.levels, || findings(node, source, method)).unwrap_or_default()
+pub fn plan_findings(
+    node: &MethodNode,
+    source: &str,
+    method: &CompiledMethod,
+) -> Result<Vec<PlanFinding>, NoStack> {
+    for_levels(node.levels, || findings(node, source, method))
 }
 
 fn findings(node: &MethodNode, source: &str, method: &CompiledMethod) -> Vec<PlanFinding> {
@@ -206,11 +210,10 @@ pub fn redundant_snapshots(
     node: &MethodNode,
     source: &str,
     method: &CompiledMethod,
-) -> Vec<PlanFinding> {
-    plan_findings(node, source, method)
-        .into_iter()
-        .filter(PlanFinding::is_redundant)
-        .collect()
+) -> Result<Vec<PlanFinding>, NoStack> {
+    let mut findings = plan_findings(node, source, method)?;
+    findings.retain(PlanFinding::is_redundant);
+    Ok(findings)
 }
 
 /// Every compiled block of a literal frame, nested ones included, by source span.
@@ -1252,7 +1255,7 @@ mod tests {
         let class = ClassContext::new("T", &["ivar"], &[], false);
         let method = compile_method(&node, &class, &PermissiveGlobals)
             .unwrap_or_else(|e| panic!("{source}: {}", e.describe(source)));
-        let findings = plan_findings(&node, source, &method);
+        let findings = plan_findings(&node, source, &method).unwrap();
         let mut edits: Vec<TextEdit> = findings.iter().flat_map(|f| f.fix.clone()).collect();
         edits.sort_by_key(|e| (e.span.start, e.span.end));
         let fixed = apply_edits(source, &edits);

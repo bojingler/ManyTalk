@@ -798,7 +798,13 @@ takes as much as it nests. The tests hold every walk to half of it at the bound
 **What that thread knows.** The source, the class's variables and the names that it was given. A global
 scope may be a view of the heap, and the heap keeps state for each of the threads that work on it. So
 the names in the tree are looked up before, on the caller's thread, and the compiler's thread touches no
-heap. If the system gives no such thread, the source is refused as one that nests too deep.
+heap.
+
+**If the system gives no such thread**, the error says that and not that the source nests too deep, and no
+walk answers as if it had found nothing: `convert` names the methods that it did not convert and writes
+nothing, `lint` ends with the reason, and a doit or a method that was not checked for captures is a warning.
+A copy of a tree would be a walk that cannot answer an error. So there is none: the definitions read from a
+file share their trees (`MethodDef::node`).
 
 **While it compiles** the worker that asked waits in its primitive, as in every compilation, so a
 collection that another worker calls waits for it. That is some tens of milliseconds for most sources at

@@ -48,7 +48,7 @@ use mt_syntax::ast::{
     BlockNode, DoItNode, Expression, Literal, MethodNode, Pragma, Statement, Temporary,
     TemporaryForm, Variable,
 };
-use mt_syntax::nesting::for_levels;
+use mt_syntax::nesting::{NoStack, for_levels};
 use mt_syntax::{Span, TemporariesPolicy};
 
 use crate::error::PolicyRule;
@@ -163,29 +163,39 @@ impl BindingAnalysis {
 }
 
 /// Analyses a method's temporaries under `policy`.
-pub fn analyse_method(node: &MethodNode, policy: TemporariesPolicy) -> BindingAnalysis {
-    let analyse = || {
-        let mut walker = Walker::new(policy);
-        let exempt = primitive_error_variable(&node.pragmas);
-        walker.scope(
-            &node.arguments,
-            &node.temporaries,
-            &node.statements,
-            exempt.as_deref(),
-        );
-        walker.finish()
-    };
-    for_levels(node.levels, analyse).unwrap_or_default()
+pub fn analyse_method(
+    node: &MethodNode,
+    policy: TemporariesPolicy,
+) -> Result<BindingAnalysis, NoStack> {
+    for_levels(node.levels, || method_analysis(node, policy))
 }
 
 /// Analyses a doit's temporaries under `policy` (doits compile under `#immutable`).
-pub fn analyse_doit(node: &DoItNode, policy: TemporariesPolicy) -> BindingAnalysis {
-    let analyse = || {
-        let mut walker = Walker::new(policy);
-        walker.scope(&[], &node.temporaries, &node.statements, None);
-        walker.finish()
-    };
-    for_levels(node.levels, analyse).unwrap_or_default()
+pub fn analyse_doit(
+    node: &DoItNode,
+    policy: TemporariesPolicy,
+) -> Result<BindingAnalysis, NoStack> {
+    for_levels(node.levels, || doit_analysis(node, policy))
+}
+
+/// [`analyse_method`] on a stack that is for the tree.
+pub(crate) fn method_analysis(node: &MethodNode, policy: TemporariesPolicy) -> BindingAnalysis {
+    let mut walker = Walker::new(policy);
+    let exempt = primitive_error_variable(&node.pragmas);
+    walker.scope(
+        &node.arguments,
+        &node.temporaries,
+        &node.statements,
+        exempt.as_deref(),
+    );
+    walker.finish()
+}
+
+/// [`analyse_doit`] on a stack that is for the tree.
+pub(crate) fn doit_analysis(node: &DoItNode, policy: TemporariesPolicy) -> BindingAnalysis {
+    let mut walker = Walker::new(policy);
+    walker.scope(&[], &node.temporaries, &node.statements, None);
+    walker.finish()
 }
 
 /// The variable named by the `error:` keyword of a `primitive:` pragma.
@@ -548,7 +558,7 @@ mod tests {
 
     fn analyse(source: &str) -> BindingAnalysis {
         let node = parse_method(source).unwrap_or_else(|e| panic!("{source}: {e}"));
-        analyse_method(&node, TemporariesPolicy::Immutable)
+        analyse_method(&node, TemporariesPolicy::Immutable).unwrap()
     }
 
     fn verdicts(source: &str) -> Vec<(String, String)> {
@@ -712,13 +722,13 @@ mod tests {
     #[test]
     fn classic_policy_and_error_variables_make_cells() {
         let node = parse_method("foo | x y := 1 | x := 1. x := 2. ^ y").unwrap();
-        let analysis = analyse_method(&node, TemporariesPolicy::Classic);
+        let analysis = analyse_method(&node, TemporariesPolicy::Classic).unwrap();
         assert_eq!(analysis.temporaries[0].verdict, Verdict::Cell);
         assert_eq!(analysis.temporaries[1].verdict, Verdict::Initialised);
         assert!(analysis.first_violation().is_none());
         // Initialised bindings keep their rule under #classic.
         let node = parse_method("foo | y := 1 | y := 2").unwrap();
-        let analysis = analyse_method(&node, TemporariesPolicy::Classic);
+        let analysis = analyse_method(&node, TemporariesPolicy::Classic).unwrap();
         assert_eq!(
             analysis.first_violation().map(|v| v.rule),
             Some(PolicyRule::ReassignedBinding)
@@ -780,7 +790,7 @@ mod tests {
     #[test]
     fn doits_are_analysed_like_methods() {
         let doit = mt_syntax::parse_doit("| a var b | a := 3. b := a. b := b + 1. b").unwrap();
-        let analysis = analyse_doit(&doit, TemporariesPolicy::Immutable);
+        let analysis = analyse_doit(&doit, TemporariesPolicy::Immutable).unwrap();
         assert!(analysis.temporaries[0].verdict.is_binding());
         assert_eq!(analysis.temporaries[1].verdict, Verdict::Cell);
         assert!(analysis.first_violation().is_none());

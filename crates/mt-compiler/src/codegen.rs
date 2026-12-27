@@ -108,7 +108,7 @@ use mt_syntax::lexer::is_reserved_word;
 use mt_syntax::{ClassSideForm, Span, TemporariesPolicy};
 
 use crate::DECLARED_BINDINGS_SELECTOR;
-use crate::bindings::{BindingAnalysis, Verdict, analyse_doit, analyse_method};
+use crate::bindings::{BindingAnalysis, Verdict, doit_analysis, method_analysis};
 use crate::error::{CompileError, CompileErrorKind, PolicyRule};
 use crate::scope::{ClassContext, GlobalScope};
 
@@ -558,7 +558,7 @@ impl<'a> Compiler<'a> {
     /// rest of the method compiled, so other errors come first.
     pub(crate) fn compile_method(&mut self, node: &MethodNode) -> Result<CompiledMethod> {
         self.check_identity_definition(node)?;
-        self.analysis = analyse_method(node, self.policy);
+        self.analysis = method_analysis(node, self.policy);
         self.inlined.get_mut().clear();
         self.captures = 0;
         let method = self.method(node)?;
@@ -634,7 +634,7 @@ impl<'a> Compiler<'a> {
     }
 
     pub(crate) fn compile_doit(&mut self, node: &DoItNode) -> Result<CompiledMethod> {
-        self.analysis = analyse_doit(node, self.policy);
+        self.analysis = doit_analysis(node, self.policy);
         self.inlined.get_mut().clear();
         self.captures = 0;
         let method = self.doit(node)?;

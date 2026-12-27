@@ -39,7 +39,8 @@ fn parse<'s, T: Send>(
     let parse = || Parser::new(source).and_then(|mut parser| unit(&mut parser));
     match parse() {
         Err(error) if error.too_deep && nesting::levels_here() < MOST_LEVELS => {
-            nesting::on_own_stack(parse).unwrap_or(Err(error))
+            nesting::on_own_stack(parse)
+                .unwrap_or_else(|no_stack| Err(ParseError::new(no_stack.to_string(), error.span)))
         }
         parsed => parsed,
     }

@@ -223,7 +223,7 @@ fn converted_pharo_methods_compile_as_bindings() {
             continue;
         };
         counts.compiled_classic += 1;
-        let analysis = analyse_method(&node, TemporariesPolicy::Immutable);
+        let analysis = analyse_method(&node, TemporariesPolicy::Immutable).unwrap();
         counts.temporaries += analysis.temporaries.len();
         counts.plain += analysis
             .temporaries
@@ -234,7 +234,8 @@ fn converted_pharo_methods_compile_as_bindings() {
             &node,
             &source,
             ConvertMode::ToImmutable { initialised: false },
-        );
+        )
+        .unwrap();
         if conversion.classic_compile_failed {
             counts.classic_compile_failed += 1;
         }

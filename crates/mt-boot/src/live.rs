@@ -1172,6 +1172,16 @@ pub fn doit_warnings_in_image(
             instance_variables: &context.instance_variables,
         },
     );
+    let found = match found {
+        Ok(found) => found,
+        Err(no_stack) => {
+            return Ok(vec![LiveWarning {
+                line: 1,
+                column: 1,
+                message: format!("not checked for captures: {no_stack}"),
+            }]);
+        }
+    };
     // The positions in one pass over the source, not one each (slice WS-K78).
     let starts: Vec<usize> = found.iter().map(|w| w.span.start).collect();
     let positions = mt_syntax::line_columns(source, &starts);

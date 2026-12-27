@@ -16,7 +16,8 @@ use mt_compiler::{
 };
 use mt_syntax::ast::MethodNode;
 use mt_syntax::nesting::{
-    MOST_BLOCKS, MOST_LEVELS, ORDINARY_LEVELS, OWN_STACK, on_own_stack, on_stack_of,
+    MOST_BLOCKS, MOST_LEVELS, NoStack, ORDINARY_LEVELS, OWN_STACK, on_own_stack, on_stack_of,
+    without_stacks,
 };
 use mt_syntax::parse_method;
 
@@ -95,24 +96,23 @@ fn walk_everything(source: &str) -> Result<CompiledMethod, CompileErrorKind> {
     let node = parse_method(source).unwrap_or_else(|e| panic!("{}", e.message));
     let class = ClassContext::new("T", &["ivar"], &[], false);
     let compiled = compile_method(&node, &class, &PermissiveGlobals);
-    let node = node.clone();
-    analyse_method(&node, TemporariesPolicy::Immutable);
-    free_assignments(&node);
+    analyse_method(&node, TemporariesPolicy::Immutable).unwrap();
+    free_assignments(&node).unwrap();
     let _ = loop_shared_temporaries(&node);
     for mode in [
         ConvertMode::ToClassic,
         ConvertMode::ToImmutable { initialised: true },
     ] {
-        convert_method(&node, source, mode);
+        convert_method(&node, source, mode).unwrap();
     }
     if let Ok(method) = &compiled {
-        plan_findings(&node, source, method);
-        warnings(&node, method);
+        plan_findings(&node, source, method).unwrap();
+        warnings(&node, method).unwrap();
     }
     compiled.map_err(|error| error.kind)
 }
 
-fn warnings(node: &MethodNode, method: &CompiledMethod) -> usize {
+fn warnings(node: &MethodNode, method: &CompiledMethod) -> Result<usize, NoStack> {
     let mut table = BoundaryTable::new();
     let kind = BoundaryKind::named("independent").expect("a kind");
     table.declare("future", BoundarySpec { position: 0, kind });
@@ -122,7 +122,7 @@ fn warnings(node: &MethodNode, method: &CompiledMethod) -> usize {
         class_name: "T",
         instance_variables: &[],
     };
-    method_warnings(node, method, &context).len()
+    method_warnings(node, method, &context).map(|found| found.len())
 }
 
 /// Runs `work` on a thread with a stack of `bytes`.
@@ -190,6 +190,39 @@ fn a_source_beyond_the_bound_is_refused() {
             assert_eq!(error.message, bound, "{}", way.name);
         }
     }
+}
+
+/// A thread that the system does not give is the reason that is said, and no walk answers as if it
+/// had found nothing.
+#[test]
+fn a_stack_that_the_system_does_not_give_is_said() {
+    let source = format!("foo ^ {}1{}", "[".repeat(200), "]".repeat(200));
+    let reason = "the system gives no thread with a stack for a source that nests this deep";
+    let error = without_stacks(|| parse_method(&source)).unwrap_err();
+    assert_eq!(error.message, reason);
+    assert!(error.span.start < source.len());
+    assert_eq!(NoStack.to_string(), reason);
+
+    let node = parse_method(&source).unwrap();
+    let class = ClassContext::new("T", &[], &[], false);
+    let method = compile_method(&node, &class, &PermissiveGlobals).unwrap();
+    without_stacks(|| {
+        let error = compile_method(&node, &class, &PermissiveGlobals).unwrap_err();
+        assert_eq!(error.kind, CompileErrorKind::Limit);
+        assert_eq!(error.message, reason);
+        assert_eq!(
+            analyse_method(&node, TemporariesPolicy::Immutable).unwrap_err(),
+            NoStack
+        );
+        assert_eq!(free_assignments(&node), Err(NoStack));
+        assert_eq!(plan_findings(&node, &source, &method), Err(NoStack));
+        assert_eq!(
+            convert_method(&node, &source, ConvertMode::ToClassic).unwrap_err(),
+            NoStack
+        );
+        assert_eq!(warnings(&node, &method), Err(NoStack));
+    });
+    assert_eq!(warnings(&node, &method), Ok(0));
 }
 
 /// The exact bounds: the tree of `1 abs … abs` has one level more than sends.
@@ -265,15 +298,14 @@ fn analyses_reach_the_innermost_level() {
     let node = parse_method(&source).unwrap();
     let class = ClassContext::new("T", &["free"], &[], false);
     let method = compile_method(&node, &class, &PermissiveGlobals).unwrap();
-    let free: Vec<_> = free_assignments(&node)
-        .iter()
-        .map(|v| v.name.as_str())
-        .collect();
+    let free = free_assignments(&node).unwrap();
+    let free: Vec<_> = free.iter().map(|v| v.name.as_str()).collect();
     assert_eq!(free, ["free"]);
-    assert_eq!(warnings(&node, &method), 1);
+    assert_eq!(warnings(&node, &method), Ok(1));
     let node = parse_method(&way("| t | t := 1. t")).unwrap();
     assert_eq!(
         analyse_method(&node, TemporariesPolicy::Immutable)
+            .unwrap()
             .temporaries
             .len(),
         2

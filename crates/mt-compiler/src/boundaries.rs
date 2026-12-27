@@ -58,7 +58,7 @@ use mt_syntax::Span;
 use mt_syntax::ast::{
     BlockNode, DoItNode, Expression, Literal, MethodNode, Pragma, Statement, Temporary,
 };
-use mt_syntax::nesting::for_levels;
+use mt_syntax::nesting::{NoStack, for_levels};
 
 use crate::plans::{literal_names, under_index};
 
@@ -239,14 +239,14 @@ pub fn method_warnings(
     node: &MethodNode,
     method: &CompiledMethod,
     context: &BoundaryContext<'_>,
-) -> Vec<BoundaryWarning> {
+) -> Result<Vec<BoundaryWarning>, NoStack> {
     if context.table.is_empty() || node.pragmas.iter().any(|p| p.selector == SILENCING_PRAGMA) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let declared = node.arguments.iter().map(|a| a.name.as_str()).collect();
     let (temporaries, statements) = (&node.temporaries, &node.statements);
     let check = || check(temporaries, statements, method, context, declared);
-    for_levels(node.levels, check).unwrap_or_default()
+    for_levels(node.levels, check)
 }
 
 /// The warnings of a compiled doit.
@@ -254,13 +254,13 @@ pub fn doit_warnings(
     node: &DoItNode,
     method: &CompiledMethod,
     context: &BoundaryContext<'_>,
-) -> Vec<BoundaryWarning> {
+) -> Result<Vec<BoundaryWarning>, NoStack> {
     if context.table.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let (temporaries, statements) = (&node.temporaries, &node.statements);
     let check = || check(temporaries, statements, method, context, BTreeSet::new());
-    for_levels(node.levels, check).unwrap_or_default()
+    for_levels(node.levels, check)
 }
 
 /// The warnings of a unit whose arguments are `declared`.
@@ -358,20 +358,22 @@ fn visit<'n>(expression: &'n Expression, f: &mut dyn FnMut(&'n Expression)) {
                 message.arguments.iter().for_each(|a| visit(a, f));
             }
         }
-        Expression::Block(block) => {
-            for temporary in &block.temporaries {
-                if let Some(initialiser) = temporary.initialiser() {
-                    visit(initialiser, f);
-                }
-            }
-            block
-                .statements
-                .iter()
-                .for_each(|s| visit(statement_value(s), f));
-        }
+        Expression::Block(block) => visit_block(block, f),
         Expression::BraceArray { elements, .. } => {
             elements.iter().for_each(|s| visit(statement_value(s), f))
         }
+    }
+}
+
+/// Calls `f` on every expression inside `block`.
+fn visit_block<'n>(block: &'n BlockNode, f: &mut dyn FnMut(&'n Expression)) {
+    for temporary in &block.temporaries {
+        if let Some(initialiser) = temporary.initialiser() {
+            visit(initialiser, f);
+        }
+    }
+    for statement in &block.statements {
+        visit(statement_value(statement), f);
     }
 }
 
@@ -506,8 +508,7 @@ impl Checker<'_, '_, '_> {
     /// leaving out names the method declares as well.
     fn instance_variables_in(&self, block: &BlockNode) -> Vec<String> {
         let mut names = Vec::new();
-        let expression = Expression::Block(block.clone());
-        visit(&expression, &mut |e| {
+        visit_block(block, &mut |e| {
             let name = match e {
                 Expression::Variable(v) => &v.name,
                 Expression::Assignment { target, .. } => &target.name,
@@ -628,7 +629,7 @@ mod tests {
             class_name: "Account",
             instance_variables: &variables,
         };
-        method_warnings(&node, &method, &context)
+        method_warnings(&node, &method, &context).unwrap()
     }
 
     #[test]
@@ -740,7 +741,7 @@ mod tests {
             class_name: "UndefinedObject",
             instance_variables: &[],
         };
-        let found = doit_warnings(&node, &method, &context);
+        let found = doit_warnings(&node, &method, &context).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(
             found[0].check,

@@ -22,7 +22,7 @@ use mt_syntax::tonel::{MethodDef, TonelFile, TonelPackage, parse_file, read_corp
 fn converted(text: &str, methods: &[MethodDef], mode: ConvertMode) -> String {
     let mut edits: Vec<TextEdit> = Vec::new();
     for method in methods {
-        let conversion = convert_method(&method.node, &method.source, mode);
+        let conversion = convert_method(&method.node, &method.source, mode).unwrap();
         edits.extend(conversion.edits.into_iter().map(|edit| TextEdit {
             span: Span::new(
                 edit.span.start + method.source_offset,
@@ -85,7 +85,8 @@ fn the_corpus_is_converted_and_equals_its_classic_form() {
                     &method.node,
                     &method.source,
                     ConvertMode::ToImmutable { initialised: false },
-                );
+                )
+                .unwrap();
                 assert!(
                     !conversion.changes(),
                     "{}: {} is not converted: {:?}",
@@ -101,7 +102,7 @@ fn the_corpus_is_converted_and_equals_its_classic_form() {
     assert!(plan.is_ok(), "{:#?}", plan.errors);
     for planned in &plan.methods {
         let node = mt_syntax::parse_method(&planned.source).unwrap();
-        let findings = redundant_snapshots(&node, &planned.source, &planned.method);
+        let findings = redundant_snapshots(&node, &planned.source, &planned.method).unwrap();
         assert!(
             findings.is_empty(),
             "{}: {} names immutable bindings in a snapshot plan: {:?}",

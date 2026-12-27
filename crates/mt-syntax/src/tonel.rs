@@ -123,6 +123,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::ast::MethodNode;
 use crate::nesting::MOST_HEADER_LEVELS;
@@ -940,8 +941,8 @@ pub struct MethodDef {
     /// `pattern body` as it appears in the file, with the opening bracket replaced by a
     /// space; valid input for [`parse_method`].
     pub source: String,
-    /// The parsed method.
-    pub node: MethodNode,
+    /// The parsed method, which copies of the definition share.
+    pub node: Arc<MethodNode>,
     /// Byte offset of `source` in the file: `source[i]` is file byte `source_offset + i`.
     pub source_offset: usize,
     /// One-based line of the pattern in the file.
@@ -2256,7 +2257,7 @@ fn parse_methods(scanner: &mut Scanner<'_>, class_name: &str) -> Result<Vec<Meth
             category,
             selector: node.selector.clone(),
             source,
-            node,
+            node: Arc::new(node),
             source_offset: pattern_start,
             line,
             span: Span::new(def_start, body_end + 1),

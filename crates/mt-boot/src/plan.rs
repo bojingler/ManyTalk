@@ -1505,6 +1505,22 @@ impl<'a> Planner<'a> {
             },
         );
         let side = if def.class_side { " class" } else { "" };
+        let found = match found {
+            Ok(found) => found,
+            Err(no_stack) => {
+                self.warnings.push(BootError {
+                    kind: BootErrorKind::BoundaryCapture,
+                    path: path.to_path_buf(),
+                    line: def.line,
+                    column: 1,
+                    message: format!(
+                        "{class_name}{side} >> {}: not checked for captures: {no_stack}",
+                        def.selector
+                    ),
+                });
+                return;
+            }
+        };
         // The warnings' positions in one pass over the method's source, not one each: a method
         // of many capturing blocks costs its size once (slice WS-K78).
         let starts: Vec<usize> = found.iter().map(|warning| warning.span.start).collect();

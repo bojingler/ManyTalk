@@ -145,7 +145,13 @@ pub fn run(args: &ConvertArgs) -> ExitCode {
     };
     let mut totals = Totals::default();
     // ADR-014 §6: the class-side declarations, over every package at once.
-    let class_side = convert_class_side(&packages, mode);
+    let class_side = match convert_class_side(&packages, mode) {
+        Ok(class_side) => class_side,
+        Err(no_stack) => {
+            errln!("manytalk convert: {no_stack}; nothing converted");
+            return ExitCode::from(1);
+        }
+    };
     totals.class_side_marked = class_side.marked.len();
     totals.class_side_constants = class_side.constants;
     totals.class_side_unmarked = class_side.unmarked;
@@ -175,6 +181,8 @@ pub fn run(args: &ConvertArgs) -> ExitCode {
     // (file, new text) for every changed file.
     let mut rewritten: Vec<(PathBuf, String)> = Vec::new();
     let mut failures = 0usize;
+    // Methods that were not looked at.
+    let mut left = 0usize;
     for package in &packages {
         if package.temporaries == TemporariesPolicy::Classic {
             totals.classic_packages.push(package.name.clone());
@@ -186,7 +194,18 @@ pub fn run(args: &ConvertArgs) -> ExitCode {
             let mut edits: Vec<TextEdit> = class_side.edits_for(file.path).cloned().collect();
             for method in file.methods {
                 totals.methods += 1;
-                let conversion = convert_method(&method.node, &method.source, mode);
+                let conversion = match convert_method(&method.node, &method.source, mode) {
+                    Ok(conversion) => conversion,
+                    Err(no_stack) => {
+                        errln!(
+                            "manytalk convert: {}: {} is not converted: {no_stack}",
+                            position(file.path, file.text, method.source_offset),
+                            method.selector
+                        );
+                        left += 1;
+                        continue;
+                    }
+                };
                 totals.conforming += conversion.conforming;
                 totals.folded += conversion.folded;
                 totals.unmarked += conversion.unmarked;
@@ -241,6 +260,10 @@ pub fn run(args: &ConvertArgs) -> ExitCode {
         failures += 1;
     }
     report(&totals, mode, &rewritten, args);
+    if left > 0 {
+        errln!("manytalk convert: {left} method(s) not converted; nothing written");
+        return ExitCode::from(1);
+    }
     if failures > 0 {
         errln!("manytalk convert: {failures} file(s) failed the check; nothing written");
         return ExitCode::from(1);
@@ -302,7 +325,8 @@ fn check_class_side(
             }
         }
     }
-    let again = convert_class_side(&converted, ConvertMode::ToImmutable { initialised: false });
+    let again = convert_class_side(&converted, ConvertMode::ToImmutable { initialised: false })
+        .map_err(|no_stack| no_stack.to_string())?;
     match again.marked.first() {
         None => Ok(()),
         Some(mark) => Err(format!(
@@ -329,9 +353,9 @@ fn check(path: &Path, text: &str, mode: ConvertMode) -> Result<(), String> {
         mt_syntax::tonel::TonelFile::Package(_) => &[],
     };
     for method in methods {
-        if let Some(violation) =
-            analyse_method(&method.node, TemporariesPolicy::Immutable).first_violation()
-        {
+        let analysis = analyse_method(&method.node, TemporariesPolicy::Immutable)
+            .map_err(|no_stack| no_stack.to_string())?;
+        if let Some(violation) = analysis.first_violation() {
             return Err(format!(
                 "{}: {} still breaks the rule after conversion ({}); this is a converter defect",
                 position(path, text, method.source_offset + violation.span.start),

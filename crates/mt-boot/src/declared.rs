@@ -299,7 +299,8 @@ pub(crate) fn generate(
                             let wanted = literal_of(literal);
                             method.literals.iter().position(|l| *l == wanted)
                         });
-                        RuleValue::Literal(index.ok().flatten().ok_or_else(shape)?)
+                        let index = index.map_err(|no_stack| invalid(no_stack.to_string()))?;
+                        RuleValue::Literal(index.ok_or_else(shape)?)
                     }
                 },
                 _ => {

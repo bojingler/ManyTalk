@@ -569,7 +569,16 @@ fn analyse(scope: &Scope) -> Result<Analysis, ExitCode> {
                 let Some(compiled) = compiled.get(&key) else {
                     continue;
                 };
-                for finding in plan_findings(&method.node, &method.source, compiled) {
+                let found =
+                    plan_findings(&method.node, &method.source, compiled).map_err(|no_stack| {
+                        errln!(
+                            "manytalk lint: {}: {}: {no_stack}; nothing checked",
+                            position(file.path, file.text, method.source_offset),
+                            method.selector
+                        );
+                        ExitCode::from(1)
+                    })?;
+                for finding in found {
                     findings.push((method.source_offset, finding));
                 }
             }
