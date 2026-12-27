@@ -531,8 +531,11 @@ The readings below are what is built. The administrator approved the wording for
    point of call with nothing unwound; and the transfer completes when every allocation between the
    first rollback and the start of the restart's block would fail. Both are shown (F.3). *Under
    `--low-latency`* the second one was shown for the global way of an allocation alone until 2026-12-26:
-   the local way did not ask the hook, so that the check could notice nothing there. Every allocation
-   asks once now, whichever way it takes (`Interpreter::injected_shortage`).
+   the local way did not ask the hook, so that the check could notice nothing there. An allocation
+   through `Interpreter::alloc` asks once now, whichever way it takes (`Interpreter::injected_shortage`).
+   In every mode two kinds do not ask, so the check says nothing of them: Floats and large Integers,
+   which `mt-values` allocates, and what `Interpreter::alloc_rooted` makes (messages, `Process`
+   objects, futures, leases).
 5. **§18.5, the receiver of a block that does not use it.** "The receiver that the block had,
    extracted as an argument is." *Settled:* only a receiver that the block or a nested block uses is
    captured (§6.8.3), so that a block without `self` is not refused for the object whose method

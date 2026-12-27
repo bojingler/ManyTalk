@@ -543,9 +543,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 - **An injected shortage reaches an allocation under `--low-latency` too** (F-34.3-689; ADR-040, question 4).
   In a development binary with the cargo feature `fault-injection`, `RuntimeFaultInjection` missed the
-  objects that a process allocates in its own space under that switch. So `#transferPerform`, and the
-  application class of `#afterLevel0EffectPublished`, could fail nothing there. The binary that ships has no
-  fault injection and is the same as before.
+  objects that a process allocates in its own space under that switch, so that `#transferPerform` could fail
+  nothing there. The binary that ships has no fault injection and is the same as before.
 - **A transaction no longer commits when a cleanup block sends `return:` to the exception whose handler has
   entered it, while an error leaves it** (§18.4; ADR-003's amendment of slice NF1). `[ Error signal ] on:
   Error do: [ :e | Transaction atomic: [ cell at: 1 put: #tentative. [ ZeroDivide signal ] ensure: [ e

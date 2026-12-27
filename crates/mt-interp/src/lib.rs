@@ -2120,8 +2120,10 @@ impl Interpreter {
     }
 
     /// The shortages that the fault hook injects into an allocation of `process` (the fault-injection
-    /// build only). Every allocation of the program asks once, whichever way it takes: the global one
-    /// before it allocates, the local one of `--low-latency` when it has.
+    /// build only). An allocation through [`alloc`](Self::alloc) and its forms asks once, whichever way
+    /// it takes: the global one before it allocates, the local one of `--low-latency` when it has. Two
+    /// kinds never ask: a Float or a large Integer, which `mt-values` allocates, and what
+    /// [`alloc_rooted`](Self::alloc_rooted) makes (messages, `Process` objects, futures, leases).
     ///
     /// - ADR-028 F.2's application class (slice WS-L2.4): the continuation's next application
     ///   allocation after a release consults the governor at `afterLevel0EffectPublished`, and a
