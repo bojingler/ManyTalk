@@ -18,7 +18,8 @@ access that was refused and the same access succeeding after the grant returned.
   borrow of a whole region that a child's default allocation lease refuses, for an AllocationRequest
   that a return permits, and for an allocation into a shared region that its manager lends as a whole
   before the transaction ends; and for a slot that was read while its object was in no subregion, a
-  former member of one or never registered, and that is lent in a new one.
+  former member of one or never registered, and that is lent in a new one, while a read of an object
+  beside it stands.
 
 The storage is of four kinds (storageOf:): an object of an owned region, lent by its subregion
 (#owned) or by its slot (#range), an object of a shared region (#region) and a SharedStorage
@@ -390,6 +391,35 @@ ConformanceAuthorityViewTest >> testAReadGivesWayToALoanInANewSubregion [
 		round := 'newLoan' , read printString.
 		self check: #AccessSuspended equals: (self class newLoanRound: round reading: read) round: round.
 		self assert: 2 equals: (self arrivalsAt: ('slotRead' , round) asSymbol) ]
+]
+
+{ #category : #tests }
+ConformanceAuthorityViewTest >> testFormerMembersAreRegisteredBesideATransaction [
+	"§4.13.5, §16.8: a transaction that has read another object of the region, and written elsewhere, is not
+	begun again when former members are registered anew. When an object that was in no subregion is registered it
+	is, since what was read of any of these is recorded together."
+	#(true false) do: [ :former | | round region other object cell reader |
+		round := 'beside' , former printString.
+		region := SharedRegion create.
+		other := region allocateDuring: [ Array with: 5 ].
+		object := region allocateDuring: [ Array with: 0 ].
+		former ifTrue: [ region control unregister: (region control registerSubregionContaining: { object }) ].
+		cell := SharedStorage size: 1 initial: 0.
+		reader := [
+			Transaction atomic: [ | read |
+				read := other at: 1.
+				cell at: 1 put: read.
+				Checkpoint reach: (ConformanceAuthorityViewTest mark: #read round: round).
+				Checkpoint await: (ConformanceAuthorityViewTest mark: #registered round: round).
+				read ] ] future.
+		Checkpoint await: (self class mark: #read round: round).
+		region control registerSubregionContaining: { object }.
+		Checkpoint reach: (self class mark: #registered round: round).
+		self check: 5 equals: reader value round: round.
+		self assert: 5 equals: (cell at: 1).
+		self
+			assert: (former ifTrue: [ 1 ] ifFalse: [ 2 ])
+			equals: (self arrivalsAt: ('read' , round) asSymbol) ]
 ]
 
 { #category : #tests }

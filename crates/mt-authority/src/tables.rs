@@ -2654,21 +2654,17 @@ impl AuthorityTables {
         // failure before any effect (`ResourceExhausted` to the program).
         self.take_tag()
             .map_err(|_| ErrorCategory::ResourceFailure)?;
-        // §3.4.1, §4.14.2: the members of a shared region's subregion get its tag, so what an
-        // attempt read of the grants over them under the parent's stands for them no longer.
-        if self.is_shared_region(region) {
-            self.grants_change(GrantSubject::Subdivision(parent.tag()), false);
-        }
         let sub = self.new_subdivision(region, Some(parent), SubdivisionKind::Registered);
         let id = self.add_footprint(region, FootprintKind::Subregion(sub));
         Ok((sub, id))
     }
 
-    /// The objects tagged `tag` leave their subdivision for a subregion just registered, in the round that
+    /// Objects tagged `tag` leave their subdivision for a subregion just registered, in the round that
     /// registers it, `count` of them, once their new tags are written. What an attempt read of the grants
-    /// over them in a shared region, it read under this tag (§3.4.1, §4.14.2): a former member's is that of
-    /// the subregion that has ended, which no later grant concerns. So the state of its grants changes once
-    /// more, and the attempt looks again, whether or not the subregion still has a record then.
+    /// over them in a shared region, it read under this tag (§3.4.1, §4.14.2): the root's, or for a
+    /// former member that of the subregion that has ended, which no later grant concerns. It stands for them
+    /// no longer, so the state of the grants under the tag changes, and the attempt looks again, whether or not
+    /// the subregion still has a record then. Nobody else's reads are touched by a registration.
     pub fn members_leave(&mut self, tag: Tag, count: u32) {
         if self.shared_region_of_tag(tag).is_some() {
             self.grants_change(GrantSubject::Subdivision(tag), false);

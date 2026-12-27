@@ -3979,8 +3979,8 @@ mod tests {
             let at = moved(&mut w.t, cells, |t| drop(t.remove_grant(lease(1))));
             assert_eq!(at, [event, NONE], "{kind:?} {class:?}");
         }
-        // A shared region, and the registration of a subregion there: its members were in the
-        // parent.
+        // A shared region, and the registration of a subregion there: the members leave the
+        // parent, which without one keeps its state.
         let region = w.t.try_create_shared_region(Principal::process(1)).unwrap();
         let root = SubdivisionId(w.t.root_tag(region).0);
         let a = w.t.register_subregion(1, root).unwrap();
@@ -3989,7 +3989,11 @@ mod tests {
         let at = moved(&mut w.t, [outer, part(a)], |t| {
             within = Some(t.register_subregion(1, a.0).unwrap());
         });
-        assert_eq!(at, [NONE, BOTH], "a registration");
+        assert_eq!(at, [NONE; 2], "a registration without a member");
+        let at = moved(&mut w.t, [outer, part(a)], |t| {
+            t.members_leave(a.0.tag(), 1)
+        });
+        assert_eq!(at, [NONE, BOTH], "a member registered anew");
         let subjects = [outer, part(a), part(within.unwrap())];
         for (kind, class, event) in [
             (Exclusive, GrantClass::Ordinary, BOTH),

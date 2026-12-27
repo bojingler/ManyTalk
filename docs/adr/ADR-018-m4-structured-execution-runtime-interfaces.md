@@ -5873,8 +5873,9 @@ attempt's view). The next registration takes the object out of the ended subdivi
 concerns, so a loan in the new subregion would not have reached the record: the transaction could commit
 with a read of the slot and a read of something the borrower wrote under the loan. The registration
 therefore changes the state of every subdivision that its members leave (`AuthorityTables::members_leave`),
-in the round that writes the tags. Until now the members could only leave the root, for which
-`register_subregion` did it. An owned region needs none: nobody but the owner reads its objects, and it
+in the round that writes the tags. `register_subregion` had done that for the root, and at every registration,
+which threw away the work of attempts that had read any object in no subregion. A registration of former
+members leaves those alone now. An owned region needs none: nobody but the owner reads its objects, and it
 registers nothing inside a transaction.
 
 **The old descriptor** stays invalid. Its footprint id is never issued again (G.3), whatever is registered since.
