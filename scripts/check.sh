@@ -841,6 +841,7 @@ jit_soak_filters=(
     --filter SharedDictionaryTest --filter SharedQueueTest
     --filter NestedTransactionTest --filter TransactionalCollectionTest --filter FamilyLitmusTest
     --filter ChildFailureExportTest --filter TransactionLocalGrantTest
+    --filter SharedStorageLocalLoanTest
     --filter FamilyDiagnosticsTest
     --filter 'ToolSessionTest>>testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics'
     --filter 'ToolSessionTest>>testOrdersTheAttemptsAsTheirFamiliesTree'

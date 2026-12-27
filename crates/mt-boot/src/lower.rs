@@ -287,6 +287,7 @@ pub const STRUCTURED_FAILURE_SLOTS: [&str; structured_failure::SLOT_COUNT] = [
     "omitted",
     "truncated",
     "cancellation",
+    "bodyFailure",
 ];
 
 /// The exact value and the scale of a scaled-decimal literal (the administrator's decisions D175

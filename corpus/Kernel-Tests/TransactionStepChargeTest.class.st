@@ -368,3 +368,49 @@ TransactionStepChargeTest >> testFamiliesAreRefusedWhileAPausedLimitIsLive [
 					on: TransactionEffectError do: [ :e | e return: #refused ] ] key: key ] ].
 	self assert: #refused equals: answer
 ]
+
+{ #category : #tests }
+TransactionStepChargeTest >> testADefaultActionIsCounted [
+	"§18.1: nobody takes the Warning, and it stays in the transaction. Its default action runs at the signal, inside the
+	pause's frames, and is counted, for the search has ended the pause. What follows the signal is counted as well."
+	| key |
+	key := IdentityObject new.
+	{ [ LoopingWarningFixture new signal. #answered ].
+	[ Warning signal: 'counted'. self spin: 2000. #answered ] } do: [ :each |
+		self assert: #stepLimit equals: (self outcomeOf: [
+			Transaction atomic: [
+				Transaction stepLimit: 300 key: key during: [ Transaction uncounted: each key: key ] ] ]) ]
+]
+
+{ #category : #tests }
+TransactionStepChargeTest >> testAPassEndsAPauseInTheHandlerBlock [
+	"§5.5.5: the handler block pauses and passes. The search goes below the pause, so the handler further out is
+	counted."
+	| key |
+	key := IdentityObject new.
+	self assert: #stepLimit equals: (self outcomeOf: [
+		Transaction atomic: [
+			Transaction stepLimit: 600 key: key during: [
+				[ [ Warning signal ] on: Warning do: [ :w | Transaction uncounted: [ w pass ] key: key ] ]
+					on: Warning
+					do: [ :w | self spin: 2000. w resume: #answered ] ] ] ])
+]
+
+{ #category : #tests }
+TransactionStepChargeTest >> testTheLimitInACleanupThatATransferRuns [
+	"A handler leaves with return:, and the cleanup block that this runs meets the limit. The transaction ends, and the
+	handler's value is not delivered."
+	self assert: #stepLimit equals: (self outcomeOf: [
+		Transaction atomic: [
+			Transaction stepLimit: 600 during: [
+				[ [ Error signal ] ensure: [ self spin: 2000 ] ] on: Error do: [ :e | e return: #answered ] ] ] ])
+]
+
+{ #category : #tests }
+TransactionStepChargeTest >> testALimitInTheDefaultActionOfWhatHasCrossed [
+	"§18.2: the Warning's default action runs outside the transaction that it has left, and there a transaction of its own
+	meets its limit, which the action handles. The first transaction is lost all the same and says so: each failure
+	has its own reservation and reason."
+	self assert: #defaultActionReturned equals: (self outcomeOf: [
+		Transaction atomic: [ [ LimitedWarningFixture new signal ] on: Warning do: [ :w | w pass ] ] ])
+]

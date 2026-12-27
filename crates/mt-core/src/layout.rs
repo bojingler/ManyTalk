@@ -149,15 +149,17 @@ use crate::Format;
 /// stand-in. No slot index or object size changed, and the bytecode version stays 2.
 ///
 /// 16 since the slots of a shared storage are registered in ranges (Foundation §4.14.1; ADR-005's
-/// note "runtime layout version 16"), with **image format 4**; 15 is not used on this line of versions. A
+/// note "runtime layout version 16"), with **image format 4**. A
 /// [`footprint_descriptor_object`] has a third hidden slot, [`footprint_descriptor_object::COVERED`]:
 /// what the footprint covers as long as it is registered, which reflection does not show. Its `TARGET`
 /// is a temporary footprint's alone since then, and its `PARTS` a union's. A [`shared_storage_control`] has
 /// the list of its registrations and their number, and its `PRINCIPAL`, like the storage's `MANAGER`,
-/// may name an actor; [`session_marks`] have the number of the footprints issued. The kernel in an
-/// image of layout 14 reads `TARGET` and `PARTS` itself, and would answer `nil` for an object that is
-/// there. The loader compares the format, so that such an image, whose format is 3, is refused with
-/// the remedy. No header bit, format kind or well-known class is new; the bytecode version stays 2.
+/// may name an actor; [`session_marks`] have the number of the footprints issued; a
+/// [`structured_failure`] has [`structured_failure::BODY_FAILURE`], what a scope failure keeps of
+/// the failure of its body. The kernel in an image of layout 14 reads `TARGET` and `PARTS` itself,
+/// and would answer `nil` for an object that is there. The loader compares the format, so that such
+/// an image, whose format is 3, is refused with the remedy. No header bit, format kind or
+/// well-known class is new; the bytecode version stays 2.
 pub const RUNTIME_LAYOUT_VERSION: u16 = 16;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
@@ -2429,7 +2431,7 @@ mod tests {
     fn layout_version_15_adds_the_stand_in_and_the_third_root() {
         // ADR-T01 D.1 (T10; slice tessera-hood-standin): H0 bit 6 marks a stand-in, whose body is
         // the OID then the big-endian timeline; the well-known classes 80-81 are appended.
-        assert_eq!(RUNTIME_LAYOUT_VERSION, 15);
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 15) };
         assert_eq!(crate::Header0::REMOTE, 1 << 6);
         assert_eq!(
             (stand_in::OID, stand_in::TIMELINE, stand_in::SIZE),
@@ -2513,7 +2515,7 @@ mod tests {
             [session_marks::FOOTPRINT_COUNT, session_marks::SLOT_COUNT],
             [3, 4]
         );
-        assert_eq!(well_known_classes::COUNT, 80);
+        assert_eq!(well_known_classes::COUNT, 82);
     }
 
     #[test]

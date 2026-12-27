@@ -966,13 +966,14 @@ lowered, as the others are (`mt_boot::escape_schema_problems`): the resumption k
 ## Note (runtime layout version 16 and image format 4: the ranges of a shared storage, and what a footprint's descriptor covers; 2026-12-27)
 
 ADR-018's amendments on the ranges of a shared storage (§4.14.1) and on what a footprint's descriptor holds
-(§4.11.2). `RUNTIME_LAYOUT_VERSION` is 16; 15 is another branch's. Slots are appended, and none moves:
+(§4.11.2). `RUNTIME_LAYOUT_VERSION` is 16; 15 is TESSERA's (above). Slots are appended, and none moves:
 
 | Object | New slots |
 |---|---|
 | `footprint_descriptor_object` | `COVERED` (8), what a registered footprint covers, which reflection does not show; 9 slots. `TARGET` (2) is a temporary footprint's alone now, and `PARTS` (5) a union's |
 | `shared_storage_control` | `FOOTPRINTS` (2) and `FOOTPRINT_COUNT` (3), its registrations; 4 slots |
 | `session_marks` | `FOOTPRINT_COUNT` (3), the footprints issued; 4 slots |
+| `structured_failure` | `BODY_FAILURE` (11), what a scope failure keeps of the failure of its body: a description, with the offer if the body made one, or `nil`, `true` or `false` (ADR-041 H.4); 12 slots. No subclass in the kernel has slots of its own |
 
 In `shared_storage_object` no slot moves, and two words say more (ADR-018's amendment on the loans of a
 part): `STATE` counts the read-only loans of the whole storage in 29 bits, one fewer, and bit 29 is

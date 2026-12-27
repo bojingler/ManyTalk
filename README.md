@@ -16,10 +16,10 @@ coverage in a conformance matrix.
 ## Status
 
 **ManyTalk 0.10.0** (2026-12-27) is the current release, for macOS on Apple Silicon and Windows 11
-on x86_64. Coming from 0.9, read [what to change in a program](CHANGELOG.md), since some rules give
-another result without an error, and rebuild your images with `manytalk build`: the image format is 3,
-and an older image is refused, not converted ([below](#the-release-archive)). Most programs run within
-5 % of 0.9.3's speed; the CHANGELOG names what is slower, errors above all.
+on x86_64. Coming from 0.10, read [what to change in a program](CHANGELOG.md), since some rules give
+another result without an error, and rebuild your images with `manytalk build`: the image format is
+4, and an older image is refused, not converted ([below](#the-release-archive)). Most programs run
+within 5 % of 0.9.3's speed; the CHANGELOG names what is slower, errors above all.
 
 ManyTalk implements the reference language, stages 1 to 6 of the specification, under both
 executors, and compiles to machine code under the parallel executor (`--parallel`, `--workers N`),
@@ -94,7 +94,7 @@ the [roadmap](docs/roadmap.md), the administrator's decisions are in
   execution ([ADR-040](docs/adr/ADR-040-restarts-and-their-transfers.md),
   [ADR-041](docs/adr/ADR-041-restart-offers.md)).
 - **What is ending, ends.** Once a failure or a cancellation is ending a transaction, a task scope
-  or a process, a `^` in its cleanup code does not undo that.
+  or a process, a `^` in its cleanup code does not undo that. A transaction that is lost says so.
 - **Immutable by default.** Temporaries are assign-once bindings unless declared `var`,
   class-side state is sealed after its class's initialisation, and every capture or authority plan
   is one explicit value passed with `under:` — what crosses a process boundary, and who may change
@@ -162,21 +162,20 @@ ManyTalk 0.10 for macOS on Apple Silicon also comes as `manytalk-0.10.0-macos-ar
 (ADR-021 G.1): the `manytalk` binary, a `kernel.mtimage` built from the `corpus/` it also carries,
 this documentation and, since 0.7, the third-party notice — no installer, nothing to build.
 
-**Coming from 0.9, rebuild your images.** 0.10 reads image format 3 (runtime layout 14), where 0.9
-wrote format 2 and 0.1 to 0.8 format 1. Every command refuses an older image and names the
-remedy; none converts it, since the sources can always rebuild it (the administrator's decision
-D201). Rebuild an image you keep with `manytalk build`, or `manytalk build --project <dir>` for an
-application's. A checkout's `build/kernel.mtimage` counts too: in that directory it takes precedence
-over the archive's image, so rebuild it or remove it. The commands with `--project` build the
-project's image afresh at every start and need nothing. A build of `main` reads image format 4 and
-refuses an image of 0.10 in the same way.
+**Coming from 0.9 or 0.10, rebuild your images.** 0.11 reads image format 4 (runtime layout 16),
+where 0.10 wrote format 3, 0.9 format 2 and 0.1 to 0.8 format 1. Every command refuses an older
+image and names the remedy; none converts it, since the sources can always rebuild it (the
+administrator's decision D201). Rebuild an image you keep with `manytalk build`, or
+`manytalk build --project <dir>` for an application's. A checkout's `build/kernel.mtimage` counts
+too: in that directory it takes precedence over the archive's image, so rebuild it or remove it. The
+commands with `--project` build the project's image afresh at every start and need nothing.
 
 ```sh
 shasum -a 256 -c manytalk-0.10.0-macos-arm64.tar.gz.sha256   # "manytalk-0.10.0-macos-arm64.tar.gz: OK"
 tar xzf manytalk-0.10.0-macos-arm64.tar.gz                   # unpacks into manytalk-0.10.0-macos-arm64/
 cd manytalk-0.10.0-macos-arm64
 xattr -dr com.apple.quarantine .                            # only if a browser downloaded the archive: see the Gatekeeper note
-./manytalk --version                                        # manytalk 0.10.0 (image format 3, bytecode 2, runtime layout 14)
+./manytalk --version                                        # manytalk 0.10.0 (image format 4, bytecode 2, runtime layout 16)
 ./manytalk run --eval '3 + 4'                               # 7 — the image is found next to the executable, no --image needed
 ./manytalk verify corpus kernel.mtimage                     # "ok: kernel.mtimage matches corpus": the image was built from these sources
 ./manytalk serve                                            # the browser tools, as above
@@ -200,7 +199,7 @@ beside it (ADR-024 E.1). The executable needs no Visual C++ Redistributable. In 
 Unblock-File .\manytalk-0.10.0-windows-x86_64.zip                           # only if a browser downloaded the archive: see the SmartScreen note
 Expand-Archive .\manytalk-0.10.0-windows-x86_64.zip -DestinationPath .      # unpacks into manytalk-0.10.0-windows-x86_64\
 cd manytalk-0.10.0-windows-x86_64
-.\manytalk.exe --version                                                   # manytalk 0.10.0 (image format 3, bytecode 2, runtime layout 14)
+.\manytalk.exe --version                                                   # manytalk 0.10.0 (image format 4, bytecode 2, runtime layout 16)
 .\manytalk.exe run --eval '3 + 4'                                          # 7
 .\manytalk.exe verify corpus kernel.mtimage                                # "ok: kernel.mtimage matches corpus"
 .\manytalk.exe serve                                                       # the browser tools, as above; type stop to stop

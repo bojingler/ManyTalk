@@ -462,6 +462,8 @@ fn the_way_out_of_an_old_corpus_works_as_the_message_has_it() {
             "Package { #name : #'Kernel-Objects' }\n",
         )
         .unwrap();
+        // By this file a directory is known as a kernel's (`project::is_kernel`).
+        std::fs::write(cwd.join("corpus/Kernel-Objects/Object.class.st"), "").unwrap();
     };
     let refused_for = |cwd: &Path, image: Option<&Path>, args: &[&str], why: &str| {
         let output = run_in(&exe, cwd, image, args);

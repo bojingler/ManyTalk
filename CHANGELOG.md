@@ -7,8 +7,58 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
-**Rebuild your images.** The image format is 4 and the runtime layout 15. An image of 0.10 is refused with the
-command to run, `manytalk build`; and 0.10 refuses an image of this version.
+**Rebuild your images.** The image format is 4 and the runtime layout 16. An image of 0.10 is
+refused with the command to run, `manytalk build`; and 0.10 refuses an image of this version.
+
+### What to change in a program of 0.10
+
+What a point calls *without an error* gives another result and says nothing, so look for that first:
+
+1. **Rebuild your images, from the `corpus/` that comes with 0.11.** *With an error:* every command refuses an image
+   of 0.10 and names the remedy, `manytalk build`. A `corpus/` of 0.10 is refused too ("the kernel's sources in …
+   belong to another version of ManyTalk"). A command takes the one in the working directory first, so remove an old
+   one there, or name the new one.
+2. **A transaction lost to an exception that nobody handles signals `TransactionFailure`; it answered nil.** For
+   example `Transaction atomic: [ [ Warning signal: 'low' ] on: Warning do: [ :w | w pass ]. 5 ]`. *Without an error:*
+   an `on: Error do:` around it runs now, and a cancelled task whose cleanup loses a transaction ends as failed. *With
+   an error:* otherwise the process ends. To keep what was written, handle the exception inside: `w resume: nil`
+   instead of `w pass`. The `Warning` is not shown then, and nobody outside is asked. `w signal` shows it and keeps the
+   transaction as well. To go on without the transaction:
+   `[ Transaction atomic: [ … ] ] on: TransactionFailure do: [ :e | e return: nil ]`.
+3. **What a handler block signals no longer reaches the handlers that its exception has passed over.** *Without an
+   error:* `[ [ KeyNotFound signal ] on: Warning do: [ :w | w resume: #yes ] ] on: KeyNotFound do: [ :e | e return:
+   (Warning signal: 'take the default?') ]` answered `#yes` and answers nil. *With an error:* an inner
+   `on: ZeroDivide do:` no longer takes a `1 / 0` of the block. Put the inner handler around the whole, or into the
+   block: `do: [ :e | [ 1 / 0 ] on: ZeroDivide do: [ :other | 0 ] ]`.
+4. **When a handler leaves a `TaskScope run:` whose body is failing, its first exit counts.** *Without an error:*
+   `[ TaskScope run: [ :scope | [ ZeroDivide signal ] ensure: [ Warning signal ] ] ] on: Warning do: [ :w |
+   [ ^ #first ] ensure: [ ^ #second ] ]` answered `#second` and answers `#first`. And a restart that leaves two failing
+   scopes, one within a cleanup block of the other, is no longer lost to a `^`
+   between them that cannot be performed; until now the outer `ScopeFailure` came. Put the value that you mean into the
+   first exit.
+5. **`target` and `parts` of a footprint answer only whoever may have the object now.** *Without an error:* after
+   `region unregister: range` they are nil, where they still gave the object. Keep the object itself. *With an
+   error:* `[ footprint target at: 1 ] future value` is an `OwnershipError`. Pass `control readOnly` to the child, or
+   the object of a shared region, `[ table at: 1 ] future value`.
+
+Rarer, and *without an error* too:
+
+- Registering a range beside one that is lent, objects that children have built, or the members of an unregistered
+  subregion is accepted, and descriptors of an owned region's ranges, subregions and unions cross to a child. All of
+  this was refused.
+- The runtime signals its own class, also after `Smalltalk at: #InvalidPriority put: MyError`. Give yours another name.
+- `failures first messageText` is nil if a child signals an exception that lies in borrowed storage and returns the
+  loan in its cleanup. Signal an exception of the child's own.
+- `lapsedOffer summary messageText` is the text at the signal, and not what a cleanup block has made of it.
+
+These now signal an error, or another one than before: registering a range that is lent at the time
+(`BorrowConflict`, was `InvalidFootprint`; name both), `whenUnreachableDo:` (`CapabilityUnavailable`, was
+`MessageNotUnderstood`), `asSafeCallable` and `future` of a block in the storage of a returned lease
+(`OwnershipError`; make the safe callable before the return), a store into a union's Array by reflection
+(`ImmutableError`), and `pass` or `outer` out of a transaction once the handler's signal has ended
+(`TransactionFailure`, was `CannotReturn`). Each has its entry below. `manytalk build` refuses an application that
+adds `whenUnreachableDo:` to `Object`, or a variable `bodyFailure` to a subclass of `ScopeFailure`, since the kernel
+has them now: rename yours.
 
 ### TESSERA: remote objects
 
@@ -76,24 +126,12 @@ with one of these names is refused when its image is built: give it another name
 
 ### Added
 
-- **The specification says what becomes of an actor that nobody refers to any more** (the Foundation's
-  revision of 2026-12-26: §4.12.4, "Collection of actors", with §§4.17.4, 15.7, 15.8, 15.12.2, 16.9.3, 16.9.8,
-  28.4, 28.7.2, 29, 33.1 and 36). ManyTalk behaves as before: a collection takes an idle actor to which
-  nothing holds a reference or a control handle, with everything that only it holds, and also groups that
-  refer only to one another. No code runs and nothing is reported. A turn that runs or waits, and a message
-  that has been accepted, keep their actor. **What to rely on**: an actor that is to be there later is kept
-  by a reference, in a global binding for example, and one whose end must release something is terminated.
-  So "idle actors" is no known deviation any more. `StagedConformance current paths` names the path
-  `collection timing: actor collection`.
-- **`Object >> whenUnreachableDo:`, which refuses** (§28.4; R-21.1-11). The Foundation's revision of 2026-12-26
-  makes finalizers, code that runs once nothing reaches an object any more, an optional capability.
-  ManyTalk leaves them out, as before. The registration signals `CapabilityUnavailable` now, for every
-  receiver and argument, inside a transaction and outside one; it was a `MessageNotUnderstood`. Nothing is
-  registered. **What to write instead**: `[ … ] ensure: [ aResource close ]`, or an actor that owns the
-  resource and is terminated. `StagedConformance current` lists finalizers under `leftOut` and no longer
-  under `deviations`. Weak references stay required of every implementation.
-- **A programming-model example** (E-33.6-61): [an actor that is let go after one request, beside one that a
-  global binding keeps](docs/programming-model/61-actor-nobody-holds.md).
+- **The slots of a `SharedStorage` are registered in ranges** (§4.14.1, §4.13.3, §4.13.5; F-34.3-853;
+  ADR-018's amendment). `control registerDisjointRanges: #( #(1 4) #(5 4) )` registers all of the
+  ranges or none and answers a descriptor for each. `registerRangeFrom:length:` registers one,
+  `unregister:` ends a registration, `registeredFootprints` lists the valid ones. Only the manager of
+  the storage may do this, and not inside a transaction. A range's descriptor tells its first slot and
+  its length. It has no region and no target, and nothing in it leads a program to the storage.
 - **A part of a `SharedStorage` is lent** (§4.14.1, §4.15, §4.16.3; F-34.3-434, F-34.3-854 to F-34.3-858;
   ADR-018's amendment on the loans of a part). Each invocation gets a slot of its own:
 
@@ -117,12 +155,6 @@ with one of these names is refused when its image is built: give it another name
   A transaction that has written one slot of a storage begins again when another slot of it is lent to a
   child, or given back, before it commits. It completes all the same: whoever keeps lending waits in the
   end (§16.8). A loan inside another transaction does not make it begin again.
-- **The slots of a `SharedStorage` are registered in ranges** (§4.14.1, §4.13.3, §4.13.5; F-34.3-853;
-  ADR-018's amendment). `control registerDisjointRanges: #( #(1 4) #(5 4) )` registers all of the
-  ranges or none and answers a descriptor for each. `registerRangeFrom:length:` registers one,
-  `unregister:` ends a registration, `registeredFootprints` lists the valid ones. Only the manager of
-  the storage may do this, and not inside a transaction. A range's descriptor tells its first slot and
-  its length. It has no region and no target, and nothing in it leads a program to the storage.
 - **An owner lends in parts what its children have built** (§4.13.2, §4.13.3; F-34.3-863, F-34.3-864;
   ADR-018's amendment). `registerSubregionContaining:` takes objects that were allocated under an
   allocation lease: those of several children, of a grandchild and of a parallel collection, beside the
@@ -137,25 +169,6 @@ with one of these names is refused when its image is built: give it another name
   owner had allocated itself could be named. While a lease covers one of the objects the registration
   signals `BorrowConflict` and changes nothing; it is accepted once the outermost lease over the object
   has returned, so after the join, or after the child's `lease return`.
-- **A `ScopeFailure` describes the failure of its body: `bodyFailure`** (§10.8, §19.12.11; ADR-041 H.4). It is a
-  `FailureDescription` with the offer that the body made, like those of failed children in `failures`:
-
-  ```smalltalk
-  [ TaskScope run: work ]
-      on: ScopeFailure
-      do: [ :failure |
-          failure return: (TaskScope
-              run: work
-              answering: (failure bodyFailure lapsedOffer planChoosing: #skip)) ]
-  ```
-
-  `failure cause` is the exception itself, as before. Use `bodyFailure` for what is to work in every case. A cleanup
-  block can return the storage that the exception lies in, and then `failure cause lapsedOffer` signals
-  `OwnershipError`. And if the exception is signaled again, its own offer is gone, while `bodyFailure` keeps it. The
-  outcome of a child that ends with the `ScopeFailure` has the description, too, where the exception may not be read;
-  before, cause and offer were both missing. Everywhere else the outcome tells the offer of its own scope now, and no
-  longer that of a scope which the same exception has ended later. `isBodyFailureOmitted` says that there was no memory for the description.
-  `StructuredFailure` has one more instance variable for it.
 - **The members of an unregistered subregion can be registered anew** (§4.13.2, §4.13.5; F-34.3-867,
   F-34.3-868; ADR-018's amendment on the members of an ended registration). A program divides its data anew
   for each phase:
@@ -175,9 +188,59 @@ with one of these names is refused when its image is built: give it another name
   not grow with the number of phases before it: of an ended subregion whose members have all been registered
   anew the runtime keeps no more than a number, one of 2³². The numbers come back when the region's owner has
   ended, those of a shared region when the program ends.
+- **A `ScopeFailure` describes the failure of its body: `bodyFailure`** (§10.8, §19.12.11; ADR-041 H.4). It is a
+  `FailureDescription` with the offer that the body made, like those of failed children in `failures`:
+
+  ```smalltalk
+  [ TaskScope run: work ]
+      on: ScopeFailure
+      do: [ :failure |
+          failure return: (TaskScope
+              run: work
+              answering: (failure bodyFailure lapsedOffer planChoosing: #skip)) ]
+  ```
+
+  `failure cause` is the exception itself, as before. Use `bodyFailure` for what is to work in every case. A cleanup
+  block can return the storage that the exception lies in, and then `failure cause lapsedOffer` signals
+  `OwnershipError`. And if the exception is signaled again, its own offer is gone, while `bodyFailure` keeps it. The
+  outcome of a child that ends with the `ScopeFailure` has the description, too, where the exception may not be read;
+  before, cause and offer were both missing. Everywhere else the outcome tells the offer of its own scope now, and no
+  longer that of a scope which the same exception has ended later. `isBodyFailureOmitted` says that there was no memory for the description.
+  `StructuredFailure` has one more instance variable for it.
+- **`Object >> whenUnreachableDo:`, which refuses** (§28.4; R-21.1-11). The Foundation's revision of 2026-12-26
+  makes finalizers, code that runs once nothing reaches an object any more, an optional capability.
+  ManyTalk leaves them out, as before. The registration signals `CapabilityUnavailable` now, for every
+  receiver and argument, inside a transaction and outside one; it was a `MessageNotUnderstood`. Nothing is
+  registered. **What to write instead**: `[ … ] ensure: [ aResource close ]`, or an actor that owns the
+  resource and is terminated. `StagedConformance current` lists finalizers under `leftOut` and no longer
+  under `deviations`. Weak references stay required of every implementation.
+- **The specification says what becomes of an actor that nobody refers to any more** (the Foundation's
+  revision of 2026-12-26: §4.12.4, "Collection of actors", with §§4.17.4, 15.7, 15.8, 15.12.2, 16.9.3, 16.9.8,
+  28.4, 28.7.2, 29, 33.1 and 36). ManyTalk behaves as before: a collection takes an idle actor to which
+  nothing holds a reference or a control handle, with everything that only it holds, and also groups that
+  refer only to one another. No code runs and nothing is reported. A turn that runs or waits, and a message
+  that has been accepted, keep their actor. **What to rely on**: an actor that is to be there later is kept
+  by a reference, in a global binding for example, and one whose end must release something is terminated.
+  So "idle actors" is no known deviation any more. `StagedConformance current paths` names the path
+  `collection timing: actor collection`.
+- **A programming-model example** (E-33.6-61): [an actor that is let go after one request, beside one that a
+  global binding keeps](docs/programming-model/61-actor-nobody-holds.md).
 
 ### Changed
 
+- **Rebuild your images: image format 4, runtime layout 16** (ADR-005's note on it). Every command refuses an
+  image of 0.10 or older and names the remedy, `manytalk build`, or `manytalk build --project <dir>` for an
+  application's. 0.10 refuses an image of this version by the same number. An image brings its own
+  kernel, and that of 0.10 reads the object of a footprint from a slot that is empty now: `target` would
+  answer nil, without an error, where there is an object. `run`, `test`, `serve` and `mcp` also
+  refuse an image of this format that has another runtime layout or bytecode version; until now they
+  opened it without comparing.
+
+  Build from the `corpus/` that came with this version. If one of 0.10 or older lies in the working
+  directory, where the commands look first, they refuse it now, also under `--project`, and name the
+  folder and the way out; they would have built a wrong image from it. The kernel's sources name
+  their runtime layout for this, in `corpus/Kernel-Objects/runtime-layout.st`, and 0.10 refuses
+  these sources because it does not know that file.
 - **What a handler block signals no longer asks the handlers that were passed over** (§5.5.5; ADR-040 C). In
   `[ [ KeyNotFound signal ] on: ZeroDivide do: [ :e | 0 ] ] on: KeyNotFound do: [ :e | 1 / 0 ]` the inner handler
   took the error of the outer one, and the expression answered 0. A signal of a handler block now asks the
@@ -211,15 +274,18 @@ with one of these names is refused when its image is built: give it another name
   `[ Transaction atomic: [ … ] ] on: TransactionFailure do: [ :e | e return: nil ]`. To keep what it has
   written, handle the exception inside. In a nested transaction the default action does not run at all: the
   exception leaves the transaction around as well, and only the outermost expression fails. A handler that
-  has entered a transaction and forwards its exception out of it with `pass` or `outer` meets the same: a
-  handler around that transaction gets the failure. A cancelled task whose cleanup block loses a transaction
-  so fails with it, as after any other error there; it ended as cancelled. Unchanged: an exception whose
-  default action ends the process, such as `ZeroDivide`, ends it under its own name, and a `Warning` that
-  nobody forwards stays in the transaction.
+  has entered a transaction and forwards its exception out of it with `pass` or `outer` meets the
+  same: a handler around that transaction gets the failure. This is so even if the signal that the
+  forwarding handler was handling has ended in the meantime; until now that was `CannotReturn`. A
+  cancelled task whose cleanup block loses a transaction so fails with it, as after any other error
+  there; it ended as cancelled. Unchanged: an exception whose default action ends the process, such
+  as `ZeroDivide`, ends it under its own name, and a `Warning` that nobody forwards stays in the
+  transaction.
 - **Where a handler or a restart takes a task scope out of a failure, a later `^` no longer changes that**
   (§10.8; ADR-003's amendment of 2026-12-25). The body of the scope is failing, and a handler outside takes a
   signal of its cleanup block and leaves, by `^`, `return:` or a restart. A cleanup block that this transfer runs
-  within the scope may have a `^` of its own. It is dropped, and the transfer goes on, in two more places:
+  within the scope may have a `^` of its own. It is dropped, and the transfer goes on, in more
+  places than before:
 
   ```smalltalk
   [ TaskScope run: [ :scope | [ ZeroDivide signal ] ensure: [ Warning signal ] ] ]
@@ -234,10 +300,11 @@ with one of these names is refused when its image is built: give it another name
   `TaskScope run:` that the cleanup block of the body has opened: there the handler's transfer was lost, and
   the `ScopeFailure` came. And between two failing bodies, the inner scope in a cleanup block of the outer one
   (F-34.3-870): a restart leaves both, and a handler within that cleanup block takes a signal of the inner body
-  and has a `^` that would leave the block. 0.10.0 dropped the `^` and the restart with it, and the outer
-  body's `ScopeFailure` came. The restart goes on now, and its block is evaluated. Unchanged: where no body is failing, and once the scope has been left, the later `^`
-  replaces the earlier exit; a `^` that stays in a method which the cleanup block calls is performed; and so is
-  the `^` of a handler outside the cleanup block that takes a signal of it.
+  and has a `^` that would leave the block. 0.10.0 dropped the `^` and the restart with it, and the
+  outer body's `ScopeFailure` came. The restart goes on now, and its block is evaluated. Unchanged:
+  where no body is failing, and once the scope has been left, the later `^` replaces the earlier
+  exit; a `^` that stays in a method which the cleanup block calls is performed; and so is the `^`
+  of a handler outside the cleanup block that takes a signal of it.
 - **What is lent beside a range no longer keeps it from being registered** (§4.13.3; ADR-018's
   amendment). A range of an object is `BorrowConflict` when a live borrow covers one of its own slots,
   and only then; a loan of another range of the object refused it before. The borrow is now the reason
@@ -250,13 +317,13 @@ with one of these names is refused when its image is built: give it another name
       on: InvalidFootprint, BorrowConflict      "until now: on: InvalidFootprint"
       do: [ :e | e return: nil ]
   ```
-- **Images are rebuilt: runtime layout 16.** The image format stays 3.
 - **The descriptor of a footprint grants nothing, and crosses every boundary** (§4.11.2, §7.5, §19.12.3;
   ADR-018's amendment on what a descriptor holds). The descriptors of ranges, subregions and unions can
   be captured by a child, answered by a future and stored in shared storage; they were a
   `BoundaryViolation`. A child lends on the union that it was lent as it is. `target` and `parts` answer
   the owner, the manager, and whoever has a live loan of the footprint. For everybody else they are an
-  `OwnershipError`, but for the `parts` of a union, which are descriptors themselves. **Two kinds of
+  `OwnershipError`, but for the `parts` of a union, which are descriptors themselves. The Array in a
+  union is read-only now: storing into it by reflection is an `ImmutableError`. **Two kinds of
   programs change:**
 
   - Whoever had the footprint of a whole `SharedStorage` could read the storage by its `target`. Pass a
@@ -280,21 +347,7 @@ with one of these names is refused when its image is built: give it another name
   instance variables of that name.
 
   The summary of a lapsed offer keeps the descriptor of every registered footprint now (ADR-041 H.2), not
-  only that of a whole region; 0.10.0 names this as a known limit. **Known limit:** the descriptor of a shared
-  storage's footprint keeps the storage in memory until the storage's manager has ended.
-- **Rebuild your images: image format 4, runtime layout 16** (ADR-005's note on it). Every command refuses an
-  image of 0.10 or older and names the remedy, `manytalk build`, or `manytalk build --project <dir>` for an
-  application's. 0.10 refuses an image of this version by the same number. An image brings its own
-  kernel, and that of 0.10 reads the object of a footprint from a slot that is empty now: `target` would
-  answer nil, without an error, where there is an object. `run`, `test`, `serve` and `mcp` also
-  refuse an image of this format that has another runtime layout or bytecode version; until now they
-  opened it without comparing.
-
-  Build from the `corpus/` that came with this version. If one of 0.10 or older lies in the working
-  directory, where the commands look first, they refuse it now, also under `--project`, and name the
-  folder and the way out; they would have built a wrong image from it. The kernel's sources name
-  their runtime layout for this, in `corpus/Kernel-Objects/runtime-layout.st`, and 0.10 refuses
-  these sources because it does not know that file.
+  only that of a whole region; 0.10.0 names this as a known deviation.
 
 ### Fixed
 
@@ -333,8 +386,6 @@ with one of these names is refused when its image is built: give it another name
 - **A footprint descriptor from a saved image is invalid for good** (§4.13.4; ADR-017 H). No registration
   lives on in an image. The numbers of the footprints began at 0 again after a load, though, so that an
   old descriptor could answer `true` to `isValid` when a new registration had taken its number.
-- **`basicAt:` and `basicSize` of a `FootprintDescriptor` leave out the slot in which the runtime keeps a
-  shared storage** (§28.2).
 - **Accesses that wait for different slots of a storage no longer wait for each other** (§4.14.2;
   ADR-019's amendment on a turn for each slot). `awaitAt:` and `awaitAt:put:` wait until the borrows
   that suspend them have returned. The order in which they began to wait was kept for the whole
@@ -343,8 +394,7 @@ with one of these names is refused when its image is built: give it another name
   waiting. Now each slot has an order of its own, and a borrow that returns lets the first access to
   each slot go on. For one slot nothing changes. An access whose wait cannot be recorded for lack of
   memory signals `ResourceExhausted` before anything has changed. The known deviation "waiting order
-  for each slot" is gone; the row F-34.3-434 also needs two parts of one storage that are lent at the
-  same time, and waits for that.
+  for each slot" is gone.
 - **Nothing is made of a block in the storage of a returned lease** (§4.21.9, §6.8.11; ADR-018's
   amendment). A child that has returned an explicit allocation lease may no longer reach what its own
   settled children left there: `block value` signals `OwnershipError`. `block asSafeCallable`,
@@ -405,9 +455,9 @@ with one of these names is refused when its image is built: give it another name
 - **The control of a region forgets the registrations that have ended** (§4.13.1, §4.13.5; ADR-018's amendment
   on the members of an ended registration). It kept the descriptor of each until the region's end, so a
   program that registers and unregisters in many phases became slower with every one: a collection and
-  `registeredFootprints` went through them all. Now it keeps about as many as are registered at once. A
-  shared storage's control did that already. `registeredFootprints` answers what it did. In 0.10.0 and before
-  too.
+  `registeredFootprints` went through them all. Now it keeps about as many as are registered at
+  once. A shared storage's control does the same. `registeredFootprints` answers what it did. In
+  0.10.0 and before too.
 - **`wholeRegionFootprint` may be asked for as often as a program likes** (§4.13.4; ADR-018 B.3). Each call
   left a record in the runtime for as long as the region was there, for a shared region until the program's
   end. A region has one now, and each call still answers a descriptor of its own. In 0.10.0 and before too.
@@ -424,6 +474,45 @@ with one of these names is refused when its image is built: give it another name
   created it ended, the main process with the whole program, and the child was never settled: it kept its
   place in the ledger for the rest of the session. Now the child fails, `value` signals `ResourceExhausted`,
   and its creator goes on. A fork and a parallel operation did so already. In 0.9.3 and before too.
+
+### Known limits
+
+- **The descriptor of a shared storage's footprint keeps the storage in memory** until the storage's manager has ended
+  (§4.12.4), one in the summary of an old offer as well. Let go of it, or of the offer, when it is no longer needed.
+- **A program that registers subregions of a shared region without end runs out of the numbers for them** (§4.13.5; see the entry on
+  the members of an unregistered subregion): at a thousand registrations a second after about fifty days. In 0.10.0 too. Keep a
+  division registered as long as it stays the same.
+- **An object that dies as a member of a subregion that has ended keeps the runtime's record of that subregion** for as long as the
+  region is there (ADR-018's amendment on the members of an ended registration). It is small, and it goes when every member has
+  been registered anew. In 0.10.0 the record of every ended subregion stayed.
+- **The new specification is not met as a whole**: the 95 known deviations and the facilities left out are in
+  [the staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-010).
+- **An answer plan cannot resume an error or a warning of ManyTalk's own classes**, such as `ZeroDivide`: a plan and a
+  supervised child see `#resume` only where the class's escape schema declares a resumption value, and none of
+  them does. `AnswerPlan on: ZeroDivide choose: #resume with: { 0 }` is accepted and never applies. Offer a restart
+  around the expression, `[ a / b ] withRestart: #useValue offering: { #value -> #scalar } do: [ :value | value ]`,
+  and choose that. A handler in the process itself resumes them as before.
+- **Short pieces of work inside one transaction scale less than we want** (D242): the 0.10 series is held to
+  2.5 times one worker's speed on 15 workers, as 0.9 was; 5 times stays an open target.
+- **A worker can still hold up the processes in its queue while every other worker is busy** (§27.2):
+  during one long computation in the runtime, such as the product of two very large integers; during
+  a call when no other worker is free of such calls, with `--workers 1` for example; and while `serve`
+  and `mcp` do their own work between two turns of the program. And a garbage collection waits for a call
+  that reads the clock, asks for random bytes, opens a listener, closes a connection, or writes to the
+  change journal or to a file under a sources root: if one comes while such a call hangs, every process
+  stands still until the call returns. Ordinary network traffic, accepting, reading and writing, holds up
+  no worker and no collection.
+- **A value under construction that its owner completes while a transaction of another process already holds
+  a reference to it** is read as completed there, whatever that transaction read before (§3.4.1, §16.3).
+  Pass a value on only when it is complete; one made by its class's constructor always is.
+- **A `Fraction` divided by zero cannot be resumed with a number** (§5.5.5): `[ (1 / 2) / 0 ] on: ZeroDivide do: [ :e |
+  e resume: 5 ]` signals `MessageNotUnderstood` for `reduced`, and `e dividend` answers 1 and not 1/2. Leave the handler
+  with `return:`. Integers and Floats are resumed as they should be.
+- **A shared region stays until the program ends**, also when nothing refers to it any more (§4.13): a few hundred bytes
+  each, and whatever is registered in it. A server that makes one for every request grows by that. Make it once and
+  use it again. And the manager of a shared storage keeps a record of every `footprint` it has asked the control for,
+  until it ends. Shared storages themselves and the regions of a process or an actor go when they are done with.
+- 0.9.1's, 0.9.0's and 0.8.2's limits below that still hold. 0.10.0's others are lifted.
 
 ## [0.10.0] - 2026-12-27
 
