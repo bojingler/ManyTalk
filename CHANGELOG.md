@@ -552,6 +552,10 @@ with one of these names is refused when its image is built: give it another name
 - **A child that writes into many borrowed subregions goes through its loan at each write**: with a union of n subregions, n
   writes take time in proportion to n², and others that register, lend or return wait meanwhile. Borrow one subregion that
   contains all the objects, or ranges of one Array (ADR-018's amendment on what a large union costs). In 0.10.0 too.
+- **Thousands of accesses that wait for one shared storage go through each other**, those for other slots included: whoever
+  comes, looks again or leaves goes through the queue of the storage. Beside other workers 3,000 of them that wait for as
+  many slots take some three million steps to come and go, and others that lend or return wait meanwhile. A hundred
+  take a few thousand. In 0.10.0 too.
 - **The new specification is not met as a whole**: the 95 known deviations and the facilities left out are in
   [the staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-010).
 - **An answer plan cannot resume an error or a warning of ManyTalk's own classes**, such as `ZeroDivide`: a plan and a

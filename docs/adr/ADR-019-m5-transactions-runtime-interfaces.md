@@ -6434,6 +6434,19 @@ number reads the ones before it, and removing it moves at most half of them all,
 entering one now, where for one slot nothing is moved. An access to a storage that is not lent pays
 nothing. Not measured.
 
+**Many waiters at many slots** (*counted 2026-12-27*). So n accesses that wait for n slots of one storage take n²
+steps under the tables' write lock beside other workers, although none of them concerns another. A balanced
+tree of the tickets, by slot and number, was built and counted, and the list stayed. Tickets or nodes looked at for all n
+together, from the first that waits to the last that leaves, and, after the plus sign, the tickets that the list moved:
+
+| Four workers, the borrow returns | 4 | 16 | 100 | 1,000 | 3,000 |
+|---|---|---|---|---|---|
+| list | 65 + 2 | 379 + 22 | 7,086 + 776 | 286,553 + 56,536 | 3,617,512 + 593,093 |
+| tree | 96 | 606 | 8,361 | 126,109 | 497,481 |
+
+The tree costs more up to some hundred waiters, and it pays from about a thousand on. A storage has a handful as a
+rule. A list for few and a tree for many would be two implementations of one rule of fairness.
+
 *Layout.* `RetryWait::Grants` gains the slot; `NativeKind` stays 48 bytes.
 
 Tests: in `mt-authority`, `grants::waiting_order`: a return over 100 slots, a queue that is freed
