@@ -1003,6 +1003,11 @@ Faster are a warning that is resumed in many processes at once (a fifth of the t
   around the expression, `[ a / b ] withRestart: #useValue offering: { #value -> #scalar } do: [ :value | value ]`,
   and choose that. A handler in the process itself resumes them as before. In 0.11 `ZeroDivide` will declare one, and
   a supervised child will wait at a division by zero, where it fails today (D244).
+- **In one rare nesting a handler does not go on after its transaction** (§5.5.5, §18.5). A handler has entered a
+  transaction and signals its own `Notification` again there; the `defaultAction` of that class sends `pass` itself, so
+  the exception leaves the transaction; and nobody further out takes it. The transaction is rolled back, as it should
+  be, but the value of the default action goes to the first signal, and the rest of the handler is left out. Do not send
+  `pass` from a `defaultAction`. In 0.11 `atomic:` will signal a `TransactionFailure` there.
 - **Short pieces of work inside one transaction scale less than we want** (D242): the 0.10 series is held to
   2.5 times one worker's speed on 15 workers, as 0.9 was; 5 times stays an open target.
 
@@ -1028,7 +1033,14 @@ In 0.9.3 and before too:
 - **An object that has been in a subregion cannot be registered in another one**, not even after the first has been
   unregistered (§§4.13.2, 4.13.5): `registerSubregionContaining:` answers `InvalidFootprint`. In 0.9.3 too. Where
   the division stays the same, keep the subregion registered and lend it again. Where a program divides its data
-  anew for each phase, register ranges, which can be registered again, or make the objects of each phase afresh.
+  anew for each phase, register ranges, which can be registered again, or make the objects of each phase afresh. Or
+  register each object once as a subregion of its own, and lend a phase the ones it needs with
+  `FootprintDescriptor unionOf:`.
+- **A future or a task that is created when the memory is used up to the last word can end its creator** (§27.6). If
+  there is no room for the process of a child that has already been accepted, the process that creates it with `future`
+  or `Task execute:` ends, where it should get `ResourceExhausted` and go on: the program, if that is the main process.
+  Nobody waits for the child for ever, but its place in the runtime's books stays taken until the program ends. The
+  children of a `TaskScope` and the parallel operations do not have this.
 - **The footprint descriptor of a `SharedStorage` lets whoever holds it read the storage**, through `target`
   (§4.11.2, §7.5), where a descriptor should give no access at all. It never lets anybody write. Give it only to
   code that may read the storage. 0.11 takes the access away: pass `control readOnly` where reading is meant.
