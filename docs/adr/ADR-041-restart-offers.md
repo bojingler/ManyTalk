@@ -485,7 +485,8 @@ those of failed children."
   exception cannot be read by then. It is made where the body made an offer, or where the exception lies outside
   the process's own storage and region 0. Any other exception stays readable and had nothing on offer, so the slot
   is `nil`, and nothing is described.
-- *`ScopeFailure >> bodyFailure`* answers it, and otherwise describes the cause when it is asked. *`cause`* is the
+- *`ScopeFailure >> bodyFailure`* answers it, and otherwise describes the cause when it is asked; it is `nil` where
+  memory is too short for that, never the packed record of `FailureDescription of:`. *`cause`* is the
   exception, always. Reading one that may not be read is `OwnershipError`, as for every object: an answer that is
   an exception now and a description later would be harder to rely on.
 - *A description of the `ScopeFailure`*, such as the outcome of a child or what leaves a transaction, tells the cause

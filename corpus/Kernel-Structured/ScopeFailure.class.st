@@ -25,10 +25,12 @@ ScopeFailure >> bodyFailure [
 	The runtime makes it at the scope's exit where the body had made an offer, or where the exception lies outside my
 	process's own storage. Any other is made here when it is asked for, and tells what the exception is by then; it has
 	no offer, since there was none. nil also where the description was lost (isBodyFailureOmitted) and the process may
-	not read the exception any more."
+	not read the exception any more, and where there is no memory for the description now (§27.6.4)."
+	| description |
 	(bodyFailure isKindOf: FailureDescription) ifTrue: [ ^ bodyFailure ].
 	(cause isNil or: [ bodyFailure == false ]) ifTrue: [ ^ nil ].
-	^ [ FailureDescription of: cause ] on: InvalidArgument do: [ :e | e return: nil ]
+	description := [ FailureDescription of: cause ] on: InvalidArgument do: [ :e | e return: nil ].
+	^ (description isKindOf: FailureDescription) ifTrue: [ description ] ifFalse: [ nil ]
 ]
 
 { #category : #testing }

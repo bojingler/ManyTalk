@@ -164,6 +164,33 @@ ConformanceOfferExhaustionTest >> testADescriptionThatAScopeFailureCannotHave [
 ]
 
 { #category : #tests }
+ConformanceOfferExhaustionTest >> testADescriptionOfTheBodyThatCannotBeMadeWhenAskedFor [
+	"§27.6.4: the body has offered nothing, so its failure is described when bodyFailure is asked for. Where memory is too
+	short the answer is nil, never the record that stands for a description."
+	| var nth var fired failure told |
+	failure := [ TaskScope run: [ :scope | Error signal: 'no memory' ] ] on: ScopeFailure do: [ :e | e return: e ].
+	told := OrderedCollection new.
+	nth := 0.
+	fired := true.
+	[ fired == true ] whileTrue: [ | var body |
+		nth := nth + 1.
+		body := nil.
+		fired := RuntimeFaultInjection
+			failAt: #duringFailureEncoding
+			class: #reporting
+			operation: #failureEncode
+			nth: nth
+			during: [ body := failure bodyFailure ].
+		fired == #notAvailable ifTrue: [ self skip: 'needs feature fault-injection' ].
+		told add: body ].
+	self assert: told size > 1.
+	self assert: 'no memory' equals: told last messageText.
+	told do: [ :body | self assert: (body isNil or: [ body isKindOf: FailureDescription ]) ].
+	self assert: told first isNil.
+	self assert: 'no memory' equals: failure bodyFailure messageText
+]
+
+{ #category : #tests }
 ConformanceOfferExhaustionTest >> testTheMinimalScopeFailureDescribesItsBody [
 	"§27.6.10, row 7: the failure that was allocated with the scope is delivered, and has what was described before."
 	| var failure fired |
