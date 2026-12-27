@@ -48,7 +48,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   compiler makes is refused. In 0.10.0 and before such a model was accepted.
 - **A session that has used up its region numbers or its footprint numbers ends with a message** (ADR-018 G.3). It
   has 4,294,967,295 of each, less the few regions of its image. Each actor takes a region number, and so does each
-  future and each task that allocates; the children of a task scope and of a parallel operation take none. Each
+  future and each task that allocates, and each region that a program creates; the children of a task scope and of a
+  parallel operation take none, unless they are given private allocation (`AllocationRequest private`). Each
   footprint takes a number: a registered range or subregion, a union, the footprint of a whole region or shared
   storage each time it is asked for, and a temporary one. At 100,000 a second they last twelve hours. In 0.10.0 the
   numbers began again at 0: the region of everything shared then belonged to one process, and an old descriptor
