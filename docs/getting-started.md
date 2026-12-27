@@ -76,12 +76,13 @@ of the actors it spawned — to quiescence, and writes the image with its idle a
 to `build/kernel.mtimage` (about 20 MB with the method sources, in under a second).
 Two builds of the same sources are byte-identical.
 
-**An image of an older ManyTalk is rebuilt, not reused.** 0.11 reads image format 4; 0.10 wrote
-format 3, 0.9 format 2 and 0.1 to 0.8 format 1. Every command that reads an image refuses an older
-one and names the remedy, `manytalk build` (or `build --project` for an application's), and none
-converts it (the administrator's decision D201). Within a format an image also has a runtime layout,
-16 in 0.11, and a command that runs an image refuses one of another layout in the same way. So
-rebuild your images with every new version.
+**An image of an older ManyTalk is rebuilt, not reused.** 0.10 reads and writes image format 3, 0.9
+wrote format 2 and 0.1 to 0.8 format 1; a build of `main` reads format 4. Every command that reads an
+image refuses an older one and names the remedy, `manytalk build` (or `build --project` for an
+application's), and none converts it (the administrator's decision D201). Within a format an image
+also has a runtime layout, 14 in 0.10.0 and 16 in a build of `main`. 0.10.0 compares it in `verify`
+alone; in a build of `main` every command that runs an image refuses one of another layout in the same
+way. So rebuild your images with every new binary.
 
 ```sh
 target/release/manytalk inspect build/kernel.mtimage      # header, segments, classes, symbols, primitives
