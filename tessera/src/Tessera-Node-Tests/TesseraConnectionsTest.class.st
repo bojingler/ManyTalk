@@ -285,6 +285,22 @@ TesseraConnectionsTest >> testAChannelIsReplacedBeforeTheFloorEndsIt [
 ]
 
 { #category : #tests }
+TesseraConnectionsTest >> testAChannelIsAskedWhetherItIsBehindInAFewSteps [
+	"A loop asks it of every kept link in each of its passes, 200 times a second (TesseraKeptLink stepAt:), while nothing changes. So it compares records that the trust made once (TesseraMachineTrust credentialRecord, authorityRecord), and neither takes a credential's bytes apart nor hashes them, which costs thousands of steps: the limit here ends the transaction where it is passed."
+	| one two link behind |
+	one := self voters: 'node-1'.
+	two := self voters: 'node-2'.
+	link := self link: one to: 'node-2' port: (self listen: two).
+	self stepUntil: [ self framesOf: one. self framesOf: two. link isOpen ].
+	behind := [ Transaction atomic: [ Transaction stepLimit: 1000 during: [ one isBehind: link ] ] ].
+	self deny: behind value.
+	self assert: one trust credentialRecord identity equals: one trust credential identity.
+	self renew: one epoch: 5.
+	self assert: one trust credentialRecord identity equals: one trust credential identity.
+	self assert: behind value
+]
+
+{ #category : #tests }
 TesseraConnectionsTest >> testAKeptLinkComesBack [
 	"The other machine ends the channel, and later nobody listens: a further attempt waits backoffMillis each time, and whoever holds the link is told of the next channel."
 	| one two port kept opened attempts |

@@ -383,13 +383,15 @@ TesseraConnections >> askAt: aPort millis: milliseconds with: aBlock [
 { #category : #credentials }
 TesseraConnections >> isBehind: aLink [
 	"Whether a channel that opened now in place of aLink's would be bound to a later credential: this machine shows another one than when it opened, or its peer has shown one of a later epoch, on another channel or by the authority's word (TesseraMachineTrust authorities). A floor that passes the earlier one will end it (§6.5.4, 'Ending')."
-	| channel its |
+	| channel its mine authority |
 	channel := aLink channel.
 	channel isNil ifTrue: [ ^ false ].
-	(trust credential notNil and: [ trust credential identity ~= channel own identity ]) ifTrue: [ ^ true ].
+	mine := trust credentialRecord.
+	(mine notNil and: [ mine identity ~= channel own identity ]) ifTrue: [ ^ true ].
 	its := channel peer.
 	(shown at: its machineId ifAbsent: [ 0 ]) > its epoch ifTrue: [ ^ true ].
-	^ trust authorities notEmpty and: [ trust authorities first machineId = its machineId and: [ trust authorities first epoch > its epoch ] ]
+	authority := trust authorityRecord.
+	^ authority notNil and: [ authority machineId = its machineId and: [ authority epoch > its epoch ] ]
 ]
 
 { #category : #credentials }

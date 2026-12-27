@@ -232,7 +232,11 @@ TesseraTrustStoreTest >> testTheAuthoritysCredentialsStandUntilTheFloorPassesThe
 	store := self storeOn: disk.
 	self live: store.
 	issuer := store trust issuer.
-	epochs := [ :its | (its trust authorities collect: [ :each | each epoch ]) asArray ].
+	"The record kept of the first is of the one that stands there now."
+	epochs := [ :its | | held |
+		held := its trust authorities.
+		self assert: (its trust authorityRecord ifNotNil: [ :record | record identity ]) equals: (held isEmpty ifFalse: [ held first identity ]).
+		(held collect: [ :each | each epoch ]) asArray ].
 	self assert: (epochs value: store) equals: #(4) asArray.
 	self assert: (store trust takeAuthority: (self authorityOfEpoch: 5) issuer: issuer).
 	self deny: (store trust takeAuthority: (self authorityOfEpoch: 5) issuer: issuer).

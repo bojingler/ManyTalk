@@ -10,7 +10,7 @@ I am one process's, never shared, and hold no private key: a key has a name (Tes
 Class {
 	#name : #TesseraMachineTrust,
 	#superclass : #IdentityObject,
-	#instVars : [ 'suite', 'rootKey', 'deployment', 'lineage', 'machineId', 'issuer', 'credential', 'keyName', 'floor', 'watchers', 'recorder', 'authorities' ],
+	#instVars : [ 'suite', 'rootKey', 'deployment', 'lineage', 'machineId', 'issuer', 'credential', 'keyName', 'floor', 'watchers', 'recorder', 'authorities', 'credentialRecord', 'authorityRecord' ],
 	#category : 'Tessera-Trust'
 }
 
@@ -24,6 +24,12 @@ TesseraMachineTrust class >> suite: aSuite rootKey: aPublicKey deployment: aDepl
 TesseraMachineTrust >> credential [
 	"The machine's own credential, or nil before its first enrollment."
 	^ credential
+]
+
+{ #category : #accessing }
+TesseraMachineTrust >> credentialRecord [
+	"The record of the credential I hold, or nil: what a loop compares in each of its passes (TesseraConnections isBehind:). A credential computes its identity afresh from its bytes each time that it is asked, so I make the record once, as I install it."
+	^ credentialRecord
 ]
 
 { #category : #accessing }
@@ -47,6 +53,7 @@ TesseraMachineTrust >> installIssuer: signedIssuer credential: signedCredential 
 	self record: { #credential. itsIssuer signed. its signed. aKeyName }.
 	issuer := itsIssuer.
 	credential := its.
+	credentialRecord := TesseraCredentialRecord of: its.
 	keyName := aKeyName
 ]
 
@@ -105,7 +112,7 @@ TesseraMachineTrust >> meetFloor: someBytes issuer: anIssuer [
 	self record: { #floor. anIssuer signed. next signed }.
 	floor := next.
 	(authorities anySatisfy: [ :each | floor refuses: each ]) ifTrue: [
-		authorities := (authorities reject: [ :each | floor refuses: each ]) asArray asReadOnlyCopy ].
+		self holdAuthorities: (authorities reject: [ :each | floor refuses: each ]) ].
 	watchers do: [ :each | each value: floor ].
 	^ floor
 ]
@@ -201,6 +208,19 @@ TesseraMachineTrust >> authorities [
 ]
 
 { #category : #'identity authority' }
+TesseraMachineTrust >> authorityRecord [
+	"The record of the first of my authorities, or nil: what a loop compares in each of its passes (TesseraConnections isBehind:), made once for each change of them."
+	^ authorityRecord
+]
+
+{ #category : #'identity authority' }
+TesseraMachineTrust >> holdAuthorities: someCredentials [
+	"Hold someCredentials, the newest first, as my authorities."
+	authorities := someCredentials asArray asReadOnlyCopy.
+	authorityRecord := authorities isEmpty ifFalse: [ TesseraCredentialRecord of: authorities first ]
+]
+
+{ #category : #'identity authority' }
 TesseraMachineTrust >> authorityNamed: anIdentity [
 	"The standing credential of the identity authority's machine that has that identity, or nil."
 	^ authorities detect: [ :each | each identity = anIdentity ] ifNone: [ nil ]
@@ -214,7 +234,7 @@ TesseraMachineTrust >> takeAuthority: signedCredential issuer: anIssuer [
 	its := self judge: signedCredential issuer: anIssuer.
 	(its hasRoleKind: 2 scope: nil) ifFalse: [ ^ TesseraTrustRefused new signal: 'a credential that is not the identity authority''s' ].
 	self record: { #authority. anIssuer signed. its signed }.
-	authorities := ((authorities , { its }) sorted: [ :a :b | a epoch > b epoch or: [ a epoch = b epoch and: [ a == its ] ] ]) asArray asReadOnlyCopy.
+	self holdAuthorities: ((authorities , { its }) sorted: [ :a :b | a epoch > b epoch or: [ a epoch = b epoch and: [ a == its ] ] ]).
 	^ true
 ]
 

@@ -19,6 +19,14 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   all; a grant's time left is compared with the time that has passed; the isolated quorum begins to commit as soon as
   the credentials are revoked. A test that is cut off while its machines set up their leases leaves no listener open.
 
+### The load of a node at rest (2026-12-27)
+
+- **A node at rest does less than a quarter of the work that it did**, 2.3 million steps a second where it was 10.4
+  million. In each of its passes, 200 a second, a node asked of every channel whether its own credential was a later one
+  by now, and took the whole credential apart and hashed it each time. The trust keeps the record of it, made once as it
+  is installed. What that takes of a processor core depends on the core that the system gives a small load: on one Mac
+  between 12 and 24 % were measured, and between 31 and 45 % before.
+
 ### With the merge into main (2026-12-27)
 
 - **A default action that leaves its handler is a rejection.** An application's Warning whose default action ends with

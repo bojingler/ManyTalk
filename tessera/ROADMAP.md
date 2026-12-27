@@ -248,10 +248,10 @@ linked in every `manytalk` (T67, T68), with private keys in files of a directory
 
 **Left for later**, since both are about speed and change no answer:
 
-- **A node that nobody asks for anything takes about a quarter of a processor core.** Its loop starts a pass
-  every 5 ms (`TesseraNodeLoop passMillis`) to look at the inboxes of its replicas, since the wait
-  for its connections does not end when one of them gets something. A wait that both end would let
-  it sleep until its next heartbeat.
+- **A node that nobody asks for anything takes an eighth to a quarter of a processor core** on a Mac. Its
+  loop starts a pass every 5 ms (`TesseraNodeLoop passMillis`) to look at the inboxes of its replicas,
+  since the wait for its connections does not end when one of them gets something. A wait that both end
+  would let it sleep until its next heartbeat.
 - **A voter writes the entries of one message one by one**, each synced by itself (`TesseraFileStore
   append:acceptedIn:by:`). On a Mac that is 4.7 ms an entry, 4.3 of them the sync; eight in one write
   take 0.6 ms each. A voter that comes back after a long absence is held up by it: it took in some
