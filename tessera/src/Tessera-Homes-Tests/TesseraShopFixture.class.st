@@ -427,6 +427,13 @@ TesseraShopFixture >> emptyFirstOf: aShelf [
 ]
 
 { #category : #staging }
+TesseraShopFixture >> keepShelfHolding: anObject [
+	"A new mutable shelf whose contents are anObject, kept in large (TesseraHomeTest: at a home whose configuration does not name its class)."
+	large := TesseraShelfFixture label: 'kept' contents: anObject.
+	^ true
+]
+
+{ #category : #staging }
 TesseraShopFixture >> publishShelfHolding: anObject [
 	"A new shelf whose contents are anObject, published deeply immutable: a frozen graph whose reference to an object of another home takes that object's flag from what was staged (TESSERA §1.1.3; TesseraStagingTest)."
 	^ (TesseraShelfFixture label: 'holder' contents: anObject) publishDeeplyImmutable

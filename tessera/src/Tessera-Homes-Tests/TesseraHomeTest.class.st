@@ -29,12 +29,17 @@ TesseraHomeTest >> bindingOf: aSelector with: someArguments [
 { #category : #helpers }
 TesseraHomeTest >> configurationOfHome: aHome [
 	"A home with blocks of the authority's OIDs and effect IDs."
+	^ self configurationOfHome: aHome classes: #(#TesseraShopFixture #TesseraItemFixture)
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> configurationOfHome: aHome classes: someNames [
 	^ TesseraHomeConfiguration
 		home: aHome
 		timeline: 1
 		group: 'group-1' utf8Encoded
 		root: #TesseraShopFixture
-		classes: #(#TesseraShopFixture #TesseraItemFixture)
+		classes: someNames
 		serials: (authority request: #reserveOidsFor:incarnation: with: aHome with: 1) observation value
 		effects: (authority request: #reserveEffectIdsFor:incarnation: with: aHome with: 1) observation value
 		manifest: (TesseraSha384 digestOf: 'tessera-homes-test' utf8Encoded)
@@ -244,6 +249,29 @@ TesseraHomeTest >> testWhatCannotBePersistedIsRejected [
 	self assert: refused isRejected.
 	self assert: refused detail first equals: #notPersistable.
 	self assert: (self query: #sold with: #()) result equals: 0
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAClassThatTheHomeDoesNotNameCannotBePersisted [
+	"The decision T83, every committed entry can be applied: a turn that would publish an object of a class that the home's configuration does not name is recorded as rejected (#notPersistable), frozen or stored in a field, and the home goes on. It committed such an entry, which no replica could apply: the home answered nobody again, after a restart neither."
+	#(#publishShelfHolding: #keepShelfHolding:) do: [ :selector | | refused |
+		refused := self submit: selector with: { 3 } token: selector asString.
+		self assert: refused isRejected description: selector , ': ' , refused printString.
+		self assert: refused detail first equals: #notPersistable.
+		self assert: (refused detail last includesSubstring: 'TesseraShelfFixture') description: refused detail last ].
+	self assert: (self submit: #stock:count: with: { 'widget'. 5 } token: 'after') isCommitted.
+	self assert: (self query: #countOf: with: { 'widget' }) result equals: 5
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAHomeWhoseRootClassIsNotNamedDoesNotOpen [
+	"As a turn's: the genesis of a root whose class the configuration does not name is refused before anything is committed."
+	| fresh other opened |
+	fresh := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
+	other := TesseraHome spawnWith: (self configurationOfHome: (self ask: authority to: #createHome) classes: #(#TesseraItemFixture)) log: fresh.
+	opened := [ self ask: other to: #open. 'opened' ] on: Error do: [ :e | e return: e messageText ].
+	self assert: (opened includesSubstring: 'TesseraShopFixture') description: opened.
+	self deny: ((self ask: fresh to: #entriesFrom: with: 1) anySatisfy: [ :each | each type = #placementControl ])
 ]
 
 { #category : #tests }

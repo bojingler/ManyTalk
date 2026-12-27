@@ -36,6 +36,10 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   not found either: nothing of it was published, but the turn went on with the changed content. Both are
   `Rejected(ImmutabilityViolation)` now, and such a query stops with `MutationRequiresRequest`. It was so since the first
   version; the other collections, a remote object's fields and a `ByteBuffer` were always compared rightly.
+- **An object of a class that the home's configuration does not name is refused.** A turn that published one was
+  committed, but no replica could make the object from the entry: the home answered nobody again, after a restart
+  neither. Such a request is recorded as rejected now (`#notPersistable`), and a home whose root's class is not named
+  does not open ([docs/modelling.md](docs/modelling.md)).
 
 ### With the merge into main (2026-12-27)
 

@@ -220,10 +220,13 @@ TesseraObjectCodec >> isPersistent: anObject [
 
 { #category : #encoding }
 TesseraObjectCodec >> namedVersionOf: anObject oid: anOid [
-	| named |
+	"The version of a resident. An object of a class that the home's configuration does not name has none: no replica could make it again from the entry (classForOid:), and a home that had committed one would apply nothing any more (T83)."
+	| named classOid |
+	classOid := self class classOidOf: anObject class.
+	(classes includesKey: classOid) ifFalse: [ ^ TesseraEncodingError new signal: 'a home cannot persist a ' , anObject class name , ': its configuration does not name the class' ].
 	named := Dictionary new.
 	1 to: anObject class allInstanceVariableNames size do: [ :i | named at: i put: (self fieldStructureOf: (anObject instVarAt: i)) ].
-	^ TesseraObjectVersions oid: anOid classOid: (self class classOidOf: anObject class) shape: 1 immutable: (table isImmutable: anObject) format: 0 named: named indexed: nil
+	^ TesseraObjectVersions oid: anOid classOid: classOid shape: 1 immutable: (table isImmutable: anObject) format: 0 named: named indexed: nil
 ]
 
 { #category : #applying }

@@ -7292,6 +7292,10 @@ The review found faults, two of them new with the changed rules, and the repair 
   alternative, to refuse a class of a home that defines `=` or `hash` as one that defines `==` (T47), was not
   taken: a class of a home may define both, which decide there, and it would not help a key that holds itself.
   A class's own `hash` that never ends holds the application up still.
+  *Amended 2026-12-28:* the same holds for an object of a class that the home's configuration does not name. No
+  replica could make it from its version, so the home that had committed one answered nobody again. It has no version
+  now (`TesseraObjectCodec >> namedVersionOf:oid:`): the turn is recorded as rejected, `#notPersistable`, and a home
+  whose root's class is not named does not open.
 - **A deep copy places a key once the stand-ins in it have their copies** (D.11; `RemoteDeepCopies`). An Array that
   holds a stand-in was placed by the stand-in's hash during the walk; then the copied object took the stand-in's place,
   and the key was in the collection and not found. Where a stand-in was the value beside such a key, its copy was

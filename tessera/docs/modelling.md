@@ -24,7 +24,9 @@ Anything else in a field when the turn ends — a block, an instance of an ordin
 `Fraction`, an instance of a declared value class — cannot be persisted: the request is recorded
 as rejected (`#notPersistable`) and nothing it wrote is kept. So **every class whose instances a
 home keeps is a subclass of `TesseraObject`**, including the ones no caller ever sees; the kernel's
-five collections hold them, and values fill the fields.
+five collections hold them, and values fill the fields. **Each of these classes is named in the home's
+configuration** (`classes:`), the root's among them: an object of one that is not named is rejected in
+the same way.
 
 A small shop, with an item per label:
 
