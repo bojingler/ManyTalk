@@ -5913,6 +5913,30 @@ goes when it ends. An attempt that has read under the old tag notices all the sa
 with lies in the stripes, by the tag, and not in the record. The loan of an empty range hinders no
 registration (§4.13.4) and may still name the subdivision, which then stays (`range_grants`).
 
+**The walk over the parent's list.** An ended subdivision whose record goes is only counted in its parent's
+list of children (`child_retired`). Once more than half of the list names such ones, `compact_children`
+walks it and takes them out. That happens in the registration that takes the last member away, so in a
+shared region inside its quiescence round, while the world is stopped. (For a subregion without a member
+it happens at the end of its registration, which stops nothing.) The parent is the region's root. Its
+children are the registered subregions and the ended ones that still have a member, beside the fresh ones
+of allocation leases. Counted on 2026-12-27 in a shared region, with one object that is registered again
+and again:
+
+| Registered subregions beside it | Registrations | Walks | Longest walk | Children walked for each registration | Instructions of the dearest registration in its round |
+|---|---|---|---|---|---|
+| 1 | 200 | 66 | 5 children | 1.7 | 17,000 |
+| 1,000 | 3,000 | 2 | 2,003 | 1.3 | 55,000 |
+| 10,000 | 30,000 | 2 | 20,003 | 1.3 | 445,000 |
+
+- **On average** the walk costs the same whatever is registered, fewer than two children for each
+  registration: a walk over n children has more than n/2 behind it whose records have gone.
+- **The worst single stop grows in proportion to the children**: 445 thousand instructions at 10,000
+  registered subregions, where a registration without a walk takes about 10 thousand. Whoever keeps a
+  million registered has to expect a hundred times as much in one stop, once in about a million
+  registrations.
+
+The fresh subdivisions of allocation leases go from the list by the same rule, before this amendment too.
+
 **The tag stays taken.** A census gives a tag away without a look at the caches of a running process, because
 these name only tags over which the process has authority, and none of those retires while it lives (ADR-022 J
 row 5). An ended subregion's would. Had it been given away, the owner's cached verdict would have admitted an
