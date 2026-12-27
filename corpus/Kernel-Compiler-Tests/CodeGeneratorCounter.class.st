@@ -1,0 +1,34 @@
+"A CodeGenerator that counts how many expressions its capture analysis looks at, for
+CodeGeneratorTest >> testTheCaptureAnalysisKeepsWhatItDecided."
+Class {
+	#name : #CodeGeneratorCounter,
+	#superclass : #CodeGenerator,
+	#instVars : [ 'lookedAt' ],
+	#category : 'Kernel-Compiler-Tests'
+}
+
+{ #category : #counting }
+CodeGeneratorCounter class >> lookedAtFor: aString in: aScopeAnalyser [
+	"How many expressions the capture analysis looks at to compile the method aString."
+	| generator |
+	generator := self context: aScopeAnalyser policy: #immutable.
+	generator compileMethod: (Parser parseMethod: aString).
+	^ generator lookedAt
+]
+
+{ #category : #initialization }
+CodeGeneratorCounter >> setContext: aScopeAnalyser policy: aSymbol [
+	super setContext: aScopeAnalyser policy: aSymbol.
+	lookedAt := 0
+]
+
+{ #category : #counting }
+CodeGeneratorCounter >> lookedAt [
+	^ lookedAt
+]
+
+{ #category : #'capture analysis' }
+CodeGeneratorCounter >> expressionCaptures: aNode names: nameArray inClosure: aBoolean [
+	lookedAt := lookedAt + 1.
+	^ super expressionCaptures: aNode names: nameArray inClosure: aBoolean
+]

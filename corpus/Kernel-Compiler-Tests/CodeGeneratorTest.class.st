@@ -427,6 +427,30 @@ CodeGeneratorTest >> testReexecutedInlinedBlocksWithCapturedBindingsAreRealSends
 ]
 
 { #category : #tests }
+CodeGeneratorTest >> testTheCaptureAnalysisKeepsWhatItDecided [
+	"Whether an inlined block is a closure after all depends on the blocks in it, so the analysis of a
+	block looks through all of them. Twice the levels take at most four times the work, and a little
+	more for the ends: a block is not looked at again for every level around it. Every level names its
+	variables anew, for a name declared again further in would end the search there."
+	| sourceFor |
+	sourceFor := [ :parts :levels | | stream |
+		stream := WriteStream on: String new.
+		stream nextPutAll: 'foo '.
+		1 to: levels do: [ :level | parts do: [ :part | stream nextPutAll: part; nextPutAll: (part last isLetter ifTrue: [ level printString ] ifFalse: [ '' ]) ] ].
+		stream nextPutAll: 'self'.
+		levels timesRepeat: [ stream nextPutAll: ' ]' ].
+		stream contents ].
+	#(#('1 to: 2 do: [ :i' ' | ')
+		#('1 to: 2 do: [ :i' ' | | t' ' | t' ' := self. ')
+		#('[ self foo ] whileTrue: [ | t' ' | t' ' := self. ')
+		#('1 to: 2 do: [ :i' ' | [ i' ' ] foo. ')) do: [ :parts | | some twice |
+		some := CodeGeneratorCounter lookedAtFor: (sourceFor value: parts value: 12) in: self pointContext.
+		twice := CodeGeneratorCounter lookedAtFor: (sourceFor value: parts value: 24) in: self pointContext.
+		self assert: some > 0.
+		self assert: twice <= (5 * some) ]
+]
+
+{ #category : #tests }
 CodeGeneratorTest >> testInlinedCellsAreResetBeforeInitialisersRun [
 	"semantics.rs inlined_cells_are_reset_before_initialisers_run (ADR-012 §3): in an inlined block
 	every temporary without an initialiser is reset before any initialiser runs."

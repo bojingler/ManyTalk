@@ -65,7 +65,7 @@ it). Built by slice WS-B6.2; the forms' desugaring by WS-B6.3."
 Class {
 	#name : #CodeGenerator,
 	#superclass : #IdentityObject,
-	#instVars : [ 'context', 'className', 'selector', 'policy', 'analysis', 'scopes', 'source', 'bindsFacilities' ],
+	#instVars : [ 'context', 'className', 'selector', 'policy', 'analysis', 'scopes', 'source', 'bindsFacilities', 'inlineForms' ],
 	#category : 'Kernel-Compiler'
 }
 
@@ -100,7 +100,8 @@ CodeGenerator >> setContext: aScopeAnalyser policy: aSymbol [
 	className := aScopeAnalyser methodClassName.
 	policy := aSymbol.
 	scopes := OrderedCollection new.
-	bindsFacilities := false
+	bindsFacilities := false.
+	inlineForms := Array with: IdentityDictionary new with: IdentityDictionary new
 ]
 
 { #category : #constants }
@@ -1139,20 +1140,25 @@ CodeGenerator >> inlineFormOf: aSendNode [
 	otherwise }, { #and. cond. then }, { #or. cond. otherwise }, { #while. cond. bodyOrNil.
 	whileTrue }, { #repeat. body }, { #toDo. start. limit. body }, { #bindingBlock. block.
 	#expressions | #literals. arguments } or { #ifNil. receiver. firstArm. secondArmOrNil }, an
-	arm being { block. whenNil } and the arms in source order (slice WS-K90)."
-	| form |
-	form := self inlineShapeOf: aSendNode.
-	form isNil ifTrue: [ ^ nil ].
-	(self rebindsCapturedBinding: form) ifTrue: [ ^ nil ].
-	^ form
+	arm being { block. whenNil } and the arms in source order (slice WS-K90).
+
+	The capture analysis asks this for every send that it walks over, and the answer walks over the
+	blocks of the send in its turn. So the answer is kept, one for a send outside loops and one for a
+	send inside: found anew each time, it would take twice the work, or more, for every level that
+	inlined blocks nest."
+	(self class inlinedSelectors includes: aSendNode selector) ifFalse: [ ^ nil ].
+	^ (inlineForms at: (self inLoop ifTrue: [ 2 ] ifFalse: [ 1 ])) at: aSendNode ifAbsentPut: [
+		| form |
+		form := self inlineShapeOf: aSendNode.
+		(form isNil or: [ self rebindsCapturedBinding: form ]) ifTrue: [ nil ] ifFalse: [ form ] ]
 ]
 
 { #category : #inlining }
 CodeGenerator >> inlineShapeOf: aSendNode [
-	"The shape before the rebinding check (Compiler::inline_shape)."
+	"The shape before the check of the temporaries (Compiler::inline_shape and, for the parameters,
+	Compiler::rebinds_captured_parameter), for one of the inlinedSelectors."
 	| sel receiver arguments |
 	sel := aSendNode selector.
-	(self class inlinedSelectors includes: sel) ifFalse: [ ^ nil ].
 	receiver := aSendNode receiver.
 	arguments := aSendNode arguments.
 	sel == #ifTrue: ifTrue: [ ^ (self literalBlock: arguments first arity: 0) ifNil: [ nil ] ifNotNil: [ :then | Array with: #ifTrue with: receiver with: then ] ].
@@ -1216,7 +1222,7 @@ CodeGenerator >> inlineShapeOf: aSendNode [
 
 { #category : #inlining }
 CodeGenerator class >> inlinedSelectors [
-	"Every selector inlineShapeOf: may compile inline, and no other: it answers nil at once for a
+	"Every selector inlineFormOf: may compile inline, and no other: it answers nil at once for a
 	selector not listed, so the list cannot fall behind the forms (ToolSession class >>
 	inlinedSelectors is checked against it; slice WS-K90's review). The conditionals, and:/or:,
 	the while-forms, repeat, to:do:, the binding blocks' value-family and valueWithArguments:, and
@@ -1252,7 +1258,7 @@ CodeGenerator >> notNilArmOf: aNode [
 { #category : #inlining }
 CodeGenerator >> isBindingBlock: aBlockNode [
 	"Whether a literal block may be inlined as a binding block: outside loops always; inside a
-	loop body only if no closure captures a parameter (Compiler::binding_block)."
+	loop body only if no closure captures a parameter (Compiler::rebinds_captured_parameter)."
 	self inLoop ifFalse: [ ^ true ].
 	^ (self bodyCaptures: aBlockNode names: (aBlockNode arguments collect: [ :each | each name ]) inClosure: false) not
 ]

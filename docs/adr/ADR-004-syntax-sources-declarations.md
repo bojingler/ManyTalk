@@ -792,12 +792,19 @@ the names in the tree are looked up before, on the caller's thread, and the comp
 heap. If the system gives no such thread, the source is refused as one that nests too deep.
 
 **While it compiles** the worker that asked waits in its primitive, as in every compilation, so a
-collection that another worker calls waits for it. That is some tens of milliseconds for a source at the
-bound, a few times what a flat source of the same length takes. Blocks of loops in blocks of loops are
-the exception, half a second for 4,096 of them, since the compiler looks through the body of each for
-captures. With several such sources at once the last waits for the others. A cancellation is taken when
-the primitive has ended. On Windows the stack is a reservation too: pages are committed as they are
-touched, and all of it is given back when the thread ends.
+collection that another worker calls waits for it. That is some tens of milliseconds for most sources at
+the bound, a few times what a flat source of the same length takes. Inlined blocks one in another are the
+exception, loops above all. The compiler looks through the body of each for captures, so the work grows
+with the square of the depth: about a tenth of a second for 1,000 loops, one or two seconds for 4,000. With
+several such sources at once the last waits for the others. A cancellation is taken when the primitive has
+ended. On Windows the stack is a reservation too: pages are committed as they are touched, and all of it is
+given back when the thread ends.
+
+**What was decided for a send is kept**, in both compilers (`Compiler::inline_form`, `CodeGenerator >>
+inlineFormOf:`). Whether a send is compiled inline depends on what the blocks in it capture, and that on
+which sends in them are compiled inline. Until now each of these questions was asked anew at every level
+around, two or three times: 24 loops one in another took half a second, 22 with a temporary each a minute
+and a half. No code changed by it.
 
 **Compiled code.** After code generation only blocks and literal arrays nest. What reads, lowers,
 verifies, prints and drops them runs on threads of the heap, and does it in loops, in the order it had:

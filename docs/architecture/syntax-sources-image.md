@@ -53,6 +53,8 @@ walks a stack for them (ADR-004's amendment on nesting):
   before.
 - Compiled code nests by its blocks and literal arrays alone. The walks over it, some of which need the
   heap, are loops: the verifier, the disassembler, the lowering, `compiled_code`, the drop.
+- Whether a send is compiled inline asks the same of the sends in its blocks. The code generators keep the
+  answers (`inline_form`, `inlineFormOf:`): asked anew, they double the work with every level.
 
 A new walk over a tree takes its place behind `for_levels`, and gets a line in
 `crates/mt-compiler/tests/nesting.rs`; a new walk over compiled code is a loop.

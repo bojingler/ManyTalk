@@ -90,6 +90,7 @@
 //! The in-image compiler (`Kernel-Compiler`'s `CodeGenerator`) makes the same decision and the
 //! bootstrap fixpoint compares the two (ADR-021 B.4).
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
 use mt_bytecode::{
@@ -289,6 +290,11 @@ pub(crate) struct Findings {
     pub(crate) loop_shared: Vec<Span>,
 }
 
+/// Whether each send looked at so far that has the shape of an inline form is one, by the address
+/// of its receiver in the tree, which stays where it is while its unit is compiled, and by whether
+/// the send was looked at from inside a loop: the answer depends on nothing else.
+type Decisions = HashMap<(*const Expression, bool), bool>;
+
 /// Compiles one method or doit.
 pub(crate) struct Compiler<'a> {
     class: &'a ClassContext,
@@ -299,6 +305,8 @@ pub(crate) struct Compiler<'a> {
     policy: TemporariesPolicy,
     /// The ADR-012 analysis of the unit being compiled.
     analysis: BindingAnalysis,
+    /// What [`Self::inline_form`] decided for the unit's sends.
+    inlined: RefCell<Decisions>,
     /// Whether to collect [`Findings`] (the converter asks; compiling does not need them).
     pub(crate) record_findings: bool,
     pub(crate) findings: Findings,
@@ -317,6 +325,134 @@ fn literal_block(expression: &Expression, params: usize) -> Option<&BlockNode> {
 
 fn is_super(expression: &Expression) -> bool {
     matches!(expression, Expression::Variable(v) if v.name == "super")
+}
+
+/// The shape of an inline form, before the check of what inlining it would rebind
+/// (`Compiler::inline_form`).
+fn inline_shape<'b>(
+    receiver: &'b Expression,
+    selector: &str,
+    arguments: &'b [Expression],
+) -> Option<InlineForm<'b>> {
+    let argument_block = |i: usize| literal_block(&arguments[i], 0);
+    Some(match (selector, arguments.len()) {
+        ("ifTrue:", 1) => InlineForm::IfTrue {
+            cond: receiver,
+            then: argument_block(0)?,
+        },
+        ("ifFalse:", 1) => InlineForm::IfFalse {
+            cond: receiver,
+            otherwise: argument_block(0)?,
+        },
+        ("ifTrue:ifFalse:", 2) => InlineForm::IfTrueIfFalse {
+            cond: receiver,
+            then: argument_block(0)?,
+            otherwise: argument_block(1)?,
+        },
+        ("ifFalse:ifTrue:", 2) => InlineForm::IfTrueIfFalse {
+            cond: receiver,
+            then: argument_block(1)?,
+            otherwise: argument_block(0)?,
+        },
+        ("and:", 1) => InlineForm::And {
+            cond: receiver,
+            then: argument_block(0)?,
+        },
+        ("or:", 1) => InlineForm::Or {
+            cond: receiver,
+            otherwise: argument_block(0)?,
+        },
+        ("whileTrue:" | "whileFalse:", 1) => InlineForm::While {
+            cond: literal_block(receiver, 0)?,
+            body: Some(argument_block(0)?),
+            while_true: selector == "whileTrue:",
+        },
+        ("whileTrue" | "whileFalse", 0) => InlineForm::While {
+            cond: literal_block(receiver, 0)?,
+            body: None,
+            while_true: selector == "whileTrue",
+        },
+        ("repeat", 0) => InlineForm::Repeat {
+            body: literal_block(receiver, 0)?,
+        },
+        ("to:do:", 2) => {
+            let body = literal_block(&arguments[1], 1)?;
+            InlineForm::ToDo {
+                start: receiver,
+                limit: &arguments[0],
+                body,
+            }
+        }
+        (
+            "value" | "value:" | "value:value:" | "value:value:value:" | "value:value:value:value:",
+            n,
+        ) => {
+            let block = literal_block(receiver, n)?;
+            InlineForm::BindingBlock {
+                block,
+                args: BindingArgs::Expressions(arguments),
+            }
+        }
+        ("valueWithArguments:", 1) => {
+            let Expression::Literal {
+                value: ast::Literal::Array(items),
+                span,
+            } = &arguments[0]
+            else {
+                return None;
+            };
+            let block = literal_block(receiver, items.len())?;
+            InlineForm::BindingBlock {
+                block,
+                args: BindingArgs::Literals(items, *span),
+            }
+        }
+        // `super ifNil: [ … ]` stays a super send: inlined, `super` would be a value.
+        ("ifNil:", 1) if !is_super(receiver) => InlineForm::IfNil {
+            receiver,
+            first: nil_arm(&arguments[0])?,
+            second: None,
+        },
+        ("ifNotNil:", 1) if !is_super(receiver) => InlineForm::IfNil {
+            receiver,
+            first: not_nil_arm(&arguments[0])?,
+            second: None,
+        },
+        ("ifNil:ifNotNil:", 2) if !is_super(receiver) => InlineForm::IfNil {
+            receiver,
+            first: nil_arm(&arguments[0])?,
+            second: Some(not_nil_arm(&arguments[1])?),
+        },
+        ("ifNotNil:ifNil:", 2) if !is_super(receiver) => InlineForm::IfNil {
+            receiver,
+            first: not_nil_arm(&arguments[0])?,
+            second: Some(nil_arm(&arguments[1])?),
+        },
+        _ => return None,
+    })
+}
+
+/// The nil arm of an `ifNil:` form: a literal block without parameters.
+fn nil_arm<'b>(argument: &'b Expression) -> Option<NilArm<'b>> {
+    Some(NilArm {
+        block: literal_block(argument, 0)?,
+        when_nil: true,
+    })
+}
+
+/// The not-nil arm of an `ifNil:` form: a literal block without parameters or with one, the
+/// receiver's binding — `x ifNotNil: [ :y | body ]` is `[ :y | body ] value: x` when `x` is
+/// not nil, so the parameter follows the binding-block rule (inside a loop, a parameter a
+/// closure captures makes the form a send).
+fn not_nil_arm<'b>(argument: &'b Expression) -> Option<NilArm<'b>> {
+    let block = match argument {
+        Expression::Block(block) if block.arguments.len() <= 1 => block,
+        _ => return None,
+    };
+    Some(NilArm {
+        block,
+        when_nil: false,
+    })
 }
 
 /// The capture-plan literal the argument `index` of a message `selector` compiles to (ADR-022
@@ -401,6 +537,7 @@ impl<'a> Compiler<'a> {
             scopes: Vec::new(),
             policy,
             analysis: BindingAnalysis::default(),
+            inlined: RefCell::default(),
             record_findings: false,
             findings: Findings::default(),
             binds_facilities: class.is_meta && selector == DECLARED_BINDINGS_SELECTOR,
@@ -414,6 +551,7 @@ impl<'a> Compiler<'a> {
     pub(crate) fn compile_method(&mut self, node: &MethodNode) -> Result<CompiledMethod> {
         self.check_identity_definition(node)?;
         self.analysis = analyse_method(node, self.policy);
+        self.inlined.get_mut().clear();
         let method = self.method(node)?;
         self.check_bindings()?;
         Ok(method)
@@ -488,6 +626,7 @@ impl<'a> Compiler<'a> {
 
     pub(crate) fn compile_doit(&mut self, node: &DoItNode) -> Result<CompiledMethod> {
         self.analysis = analyse_doit(node, self.policy);
+        self.inlined.get_mut().clear();
         let method = self.doit(node)?;
         self.check_bindings()?;
         Ok(method)
@@ -1576,17 +1715,26 @@ impl<'a> Compiler<'a> {
     // ----- inlining ---------------------------------------------------------------------
 
     /// Decides whether a send compiles to control flow; see the module documentation.
+    ///
+    /// The capture analysis asks this for every send that it walks over, and the answer walks over
+    /// the blocks of the send in its turn. So an answer is kept: found anew each time, it would
+    /// take twice the work, or more, for every level that inlined blocks nest.
     fn inline_form<'b>(
         &self,
         receiver: &'b Expression,
         selector: &str,
         arguments: &'b [Expression],
     ) -> Option<InlineForm<'b>> {
-        let form = self.inline_shape(receiver, selector, arguments)?;
-        if self.rebinds_captured_binding(&form) {
-            return None;
-        }
-        Some(form)
+        let form = inline_shape(receiver, selector, arguments)?;
+        let send = (std::ptr::from_ref(receiver), self.in_loop());
+        let decided = self.inlined.borrow().get(&send).copied();
+        let inlined = decided.unwrap_or_else(|| {
+            let inlined =
+                !self.rebinds_captured_parameter(&form) && !self.rebinds_captured_binding(&form);
+            self.inlined.borrow_mut().insert(send, inlined);
+            inlined
+        });
+        inlined.then_some(form)
     }
 
     /// The inlined blocks of `form` that run more than once per activation of the real scope:
@@ -1636,158 +1784,24 @@ impl<'a> Compiler<'a> {
         })
     }
 
-    /// The shape of an inline form, before the ADR-012 rebinding check.
-    fn inline_shape<'b>(
-        &self,
-        receiver: &'b Expression,
-        selector: &str,
-        arguments: &'b [Expression],
-    ) -> Option<InlineForm<'b>> {
-        let argument_block = |i: usize| literal_block(&arguments[i], 0);
-        Some(match (selector, arguments.len()) {
-            ("ifTrue:", 1) => InlineForm::IfTrue {
-                cond: receiver,
-                then: argument_block(0)?,
-            },
-            ("ifFalse:", 1) => InlineForm::IfFalse {
-                cond: receiver,
-                otherwise: argument_block(0)?,
-            },
-            ("ifTrue:ifFalse:", 2) => InlineForm::IfTrueIfFalse {
-                cond: receiver,
-                then: argument_block(0)?,
-                otherwise: argument_block(1)?,
-            },
-            ("ifFalse:ifTrue:", 2) => InlineForm::IfTrueIfFalse {
-                cond: receiver,
-                then: argument_block(1)?,
-                otherwise: argument_block(0)?,
-            },
-            ("and:", 1) => InlineForm::And {
-                cond: receiver,
-                then: argument_block(0)?,
-            },
-            ("or:", 1) => InlineForm::Or {
-                cond: receiver,
-                otherwise: argument_block(0)?,
-            },
-            ("whileTrue:" | "whileFalse:", 1) => InlineForm::While {
-                cond: literal_block(receiver, 0)?,
-                body: Some(argument_block(0)?),
-                while_true: selector == "whileTrue:",
-            },
-            ("whileTrue" | "whileFalse", 0) => InlineForm::While {
-                cond: literal_block(receiver, 0)?,
-                body: None,
-                while_true: selector == "whileTrue",
-            },
-            ("repeat", 0) => InlineForm::Repeat {
-                body: literal_block(receiver, 0)?,
-            },
-            ("to:do:", 2) => {
-                let body = literal_block(&arguments[1], 1)?;
-                // A captured loop variable would be rebound under a closure's feet. The
-                // variable is the body's own parameter, so the body's statements are
-                // examined directly (`block_captures` would treat it as shadowed).
-                let variable = body.arguments[0].name.as_str();
-                if self.body_captures(body, &[variable], false) {
-                    return None;
-                }
-                InlineForm::ToDo {
-                    start: receiver,
-                    limit: &arguments[0],
-                    body,
-                }
-            }
-            (
-                "value"
-                | "value:"
-                | "value:value:"
-                | "value:value:value:"
-                | "value:value:value:value:",
-                n,
-            ) => {
-                let block = literal_block(receiver, n)?;
-                self.binding_block(block)?;
-                InlineForm::BindingBlock {
-                    block,
-                    args: BindingArgs::Expressions(arguments),
-                }
-            }
-            ("valueWithArguments:", 1) => {
-                let Expression::Literal {
-                    value: ast::Literal::Array(items),
-                    span,
-                } = &arguments[0]
-                else {
-                    return None;
-                };
-                let block = literal_block(receiver, items.len())?;
-                self.binding_block(block)?;
-                InlineForm::BindingBlock {
-                    block,
-                    args: BindingArgs::Literals(items, *span),
-                }
-            }
-            // `super ifNil: [ … ]` stays a super send: inlined, `super` would be a value.
-            ("ifNil:", 1) if !is_super(receiver) => InlineForm::IfNil {
-                receiver,
-                first: self.nil_arm(&arguments[0])?,
-                second: None,
-            },
-            ("ifNotNil:", 1) if !is_super(receiver) => InlineForm::IfNil {
-                receiver,
-                first: self.not_nil_arm(&arguments[0])?,
-                second: None,
-            },
-            ("ifNil:ifNotNil:", 2) if !is_super(receiver) => InlineForm::IfNil {
-                receiver,
-                first: self.nil_arm(&arguments[0])?,
-                second: Some(self.not_nil_arm(&arguments[1])?),
-            },
-            ("ifNotNil:ifNil:", 2) if !is_super(receiver) => InlineForm::IfNil {
-                receiver,
-                first: self.not_nil_arm(&arguments[0])?,
-                second: Some(self.nil_arm(&arguments[1])?),
-            },
-            _ => return None,
-        })
-    }
-
-    /// The nil arm of an `ifNil:` form: a literal block without parameters.
-    fn nil_arm<'b>(&self, argument: &'b Expression) -> Option<NilArm<'b>> {
-        Some(NilArm {
-            block: literal_block(argument, 0)?,
-            when_nil: true,
-        })
-    }
-
-    /// The not-nil arm of an `ifNil:` form: a literal block without parameters or with one, the
-    /// receiver's binding — `x ifNotNil: [ :y | body ]` is `[ :y | body ] value: x` when `x` is
-    /// not nil, so the parameter follows the binding-block rule (inside a loop, a parameter a
-    /// closure captures makes the form a send).
-    fn not_nil_arm<'b>(&self, argument: &'b Expression) -> Option<NilArm<'b>> {
-        let block = match argument {
-            Expression::Block(block) if block.arguments.len() <= 1 => block,
-            _ => return None,
-        };
-        self.binding_block(block)?;
-        Some(NilArm {
-            block,
-            when_nil: false,
-        })
-    }
-
-    /// `Some(())` when a literal block may be inlined as a binding block: outside loops
-    /// always; inside a loop body only if no closure captures a parameter.
-    fn binding_block(&self, block: &BlockNode) -> Option<()> {
-        if self.in_loop() {
+    /// Whether inlining `form` would rebind a parameter that a closure captured: the variable of
+    /// a `to:do:`, or, inside a loop, a parameter of a binding block or of a not-nil arm.
+    fn rebinds_captured_parameter(&self, form: &InlineForm<'_>) -> bool {
+        // The parameters are the block's own, so its body is examined directly (`block_captures`
+        // would treat them as shadowed).
+        let captured = |block: &BlockNode| {
             let names: Vec<&str> = block.arguments.iter().map(|a| a.name.as_str()).collect();
-            if self.body_captures(block, &names, false) {
-                return None;
+            !names.is_empty() && self.body_captures(block, &names, false)
+        };
+        match form {
+            InlineForm::ToDo { body, .. } => captured(body),
+            InlineForm::BindingBlock { block, .. } => self.in_loop() && captured(block),
+            InlineForm::IfNil { first, second, .. } => {
+                self.in_loop()
+                    && (captured(first.block) || second.is_some_and(|arm| captured(arm.block)))
             }
+            _ => false,
         }
-        Some(())
     }
 
     /// Whether code in `block`'s own body — the initialisers of its temporaries and its
@@ -1838,6 +1852,8 @@ impl<'a> Compiler<'a> {
         names: &[&str],
         in_closure: bool,
     ) -> bool {
+        #[cfg(test)]
+        tests::LOOKED_AT.set(tests::LOOKED_AT.get() + 1);
         match expression {
             Expression::Literal { .. } => false,
             Expression::Variable(v) => in_closure && names.contains(&v.name.as_str()),
@@ -2348,6 +2364,75 @@ mod tests {
     use super::*;
     use crate::scope::PermissiveGlobals;
     use mt_syntax::parse_method;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// How many expressions the capture analysis has looked at.
+        pub(super) static LOOKED_AT: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// How many expressions the capture analysis looks at to compile `source`.
+    fn looked_at(source: &str) -> usize {
+        let node = parse_method(source).unwrap();
+        let class = ClassContext::empty("T", false);
+        let policy = TemporariesPolicy::Immutable;
+        LOOKED_AT.set(0);
+        Compiler::new(&class, &PermissiveGlobals, &node.selector, policy)
+            .compile_method(&node)
+            .unwrap_or_else(|error| panic!("{source}: {error}"));
+        LOOKED_AT.get()
+    }
+
+    /// Whether an inlined block is a closure after all depends on the blocks in it, so the analysis
+    /// of a block looks through all of them. Every level names its variables anew: a name declared
+    /// again further in would end the search there.
+    #[test]
+    fn the_capture_analysis_does_not_look_at_a_block_again_for_every_level_around_it() {
+        type Opening = fn(usize) -> String;
+        let ways: [(&str, Opening); 6] = [
+            ("loops", |k| format!("1 to: 2 do: [ :i{k} | ")),
+            ("loops with a temporary", |k| {
+                format!("1 to: 2 do: [ :i{k} | | t{k} | t{k} := i{k}. ")
+            }),
+            ("while loops with a temporary", |k| {
+                format!("[ self foo ] whileTrue: [ | t{k} | t{k} := self. ")
+            }),
+            ("binding blocks in a loop", |k| {
+                let outer = if k == 0 {
+                    "[ self foo ] whileTrue: [ "
+                } else {
+                    ""
+                };
+                format!("{outer}self foo ifNotNil: [ :x{k} | ")
+            }),
+            ("conditionals with a temporary in a loop", |k| {
+                let outer = if k == 0 {
+                    "[ self foo ] whileTrue: [ "
+                } else {
+                    ""
+                };
+                format!("{outer}self foo ifTrue: [ | t{k} | t{k} := self. ")
+            }),
+            (
+                "loops that are sends, for their variable is captured",
+                |k| format!("1 to: 2 do: [ :i{k} | [ i{k} ] foo. "),
+            ),
+        ];
+        for (what, opening) in ways {
+            let source = |levels: usize| {
+                let openings: String = (0..levels).map(opening).collect();
+                let closings =
+                    " ]".repeat(openings.matches('[').count() - openings.matches(']').count());
+                format!("foo {openings}self{closings}")
+            };
+            let (some, twice) = (looked_at(&source(12)), looked_at(&source(24)));
+            // Twice the levels take at most four times the work, and a little more for the ends.
+            assert!(
+                some > 0 && twice <= 5 * some,
+                "{what}: {some} expressions for 12 levels, {twice} for 24"
+            );
+        }
+    }
 
     fn captures(source: &str, names: &[&str]) -> bool {
         let node = parse_method(source).unwrap();

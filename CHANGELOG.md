@@ -382,6 +382,9 @@ with one of these names is refused when its image is built: give it another name
   and a compile error of `manytalk build`; both are more than any stack held before. The same holds for a
   `MethodModel` whose literals nest, and for the text of `disassembly`. A header in a source file nests at most 256
   arrays and dictionaries.
+- **Loops one in another compile in time.** The compiler, and the one in the image, looked through the body of an
+  inlined loop two or three times, and at each level again: 20 loops with a temporary each took 12 seconds, two more
+  took a minute and a half, and collections waited as long. Now 1,000 take a tenth of a second.
 - **The answer plan of a block is asked for a passed exception also when its signal has ended** (§19.12.4; ADR-041).
   A cleanup block in the failing body of a task scope signals, a handler outside takes that, and the body fails
   again in the handler, which ends the signal. If the handler then passes the exception out of a transaction, the
