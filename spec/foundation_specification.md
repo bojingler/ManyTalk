@@ -498,12 +498,12 @@ A class that needs an inequality other than the negation of its equality offers 
 
 The check:
 
-- precedes method lookup, so the receiver’s class has no part in the first case;
-- reads the branch of the argument from the protected metadata of its class (§1.11). It sends no message and consults no test selector that a class could redefine;
+- precedes method lookup, so the receiver’s class has no part in the first two cases;
+- reads the branch of the argument from the protected metadata of its class (§1.11), and whether an operand is a stand-in from the operand itself. It sends no message and consults no test selector that a class could redefine;
 - applies however the comparison is made: by an ordinary send, a `super` send, or a reflective send or invocation;
 - cannot be removed or redirected by method installation, subclassing, reflective dispatch modification, or class reassignment (§28.3).
 
-An `=` method of an identity class is therefore never activated with a value as its argument.
+An `=` method of an identity class is therefore never activated with a value or a stand-in as its argument, nor for a stand-in as its receiver.
 
 For example:
 
@@ -7960,7 +7960,7 @@ None of the steps above takes place, because nothing is left for them: no messag
 
 An actor that is to remain while the program does not use it is kept by a reference that stays held: in a global binding, or in the state of a process or of an actor that is itself kept. An actor whose end must release its resources at a definite point is terminated.
 
-**Actors that serve a home:** As long as this system serves the home through it, such an actor is not an actor that nothing can reach, whatever references are held: it is a root of logical reachability. A stand-in can be made from an OID (TESSERA §6.3), and it reaches the home without an actor reference. Its termination ends the service of one replica. It deletes neither the home nor an object of it, and a stand-in for such an object remains valid (TESSERA §1.1.2).
+**Actors that serve a home:** As long as this system serves the home through it, such an actor is not an actor that nothing can reach, whatever references are held: it is a root of logical reachability. A stand-in can be made from an OID (TESSERA §6.3), and it reaches the home without an actor reference. The termination of the actor ends the service of one replica. It deletes neither the home nor an object of it, and a stand-in for such an object remains valid (TESSERA §1.1.2).
 
 No actor reference to an actor that serves a home is given to application code. A home is addressed through stand-ins alone, and it has no mailbox that an application can send to (TESSERA §1.1.5).
 
