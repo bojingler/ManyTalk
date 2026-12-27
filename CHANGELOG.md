@@ -20,6 +20,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   its characters, wherever the Symbol comes from: by a handler, by an answer plan and by the restart itself.
 - **An answer plan is made of completed Symbols and integers alone** (§19.12.6; ADR-041 F). A kind, a name or a
   bound that is still under construction is `InvalidArgument` where the plan is made.
+- **A message to an actor has a completed Symbol as its selector** (§15.1; ADR-017 B.2). A send or a request
+  with one that is still under construction is `InvalidArgument`, and nothing is accepted.
 
 ## [0.10.0] - 2026-12-27
 

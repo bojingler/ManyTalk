@@ -253,7 +253,9 @@ acceptance; a failure before it leaves the sender's authority unchanged and crea
    effect).
 1. **Eligibility.** The actor must be `Accepting`; otherwise `ActorUnavailable` (Companion §3.7,
    §15.8: "Later sends fail before acceptance").
-2. **Arguments** (§15.1, §34.1). Each argument is validated with the new
+2. **Arguments** (§15.1, §34.1). The selector is a completed Symbol, and the message has the interned one of
+   its characters (amended 2026-12-27); a send with anything else is `InvalidArgument`. Each argument is
+   validated with the new
    `boundary::Recipient::Actor(ActorId)` in `Mode::RepeatedSharing`, whose verdicts are those of
    `Recipient::Child`: deeply shareable values, actor references and the protocol objects pass;
    process-owned and actor-owned identity objects, ordinary blocks, contexts and owner-bound
