@@ -64,8 +64,7 @@ hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so befo
 
 Main has runtime layout 14 and image format 3, so images are rebuilt; the bytecode format stays 2. Of
 the matrix's 959 rows 717 have tests, 11 are withdrawn, 121 wait as known deviations (stage 10) and 110
-belong to optional facilities that are left out (stage 9). No row planned for 0.10.0 is open. Nothing
-of it has been timed yet (D211).
+belong to optional facilities that are left out (stage 9). No row planned for 0.10.0 is open.
 
 **Released in 0.9.3** (the CHANGELOG's `[0.9.3]` has each), without an optimization (D211), each
 slice reviewed:
@@ -113,17 +112,11 @@ The [README](../README.md) gives the status in short, a line per release.
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
 **0.10.0**, the changes to the Foundation (D221), which main holds whole (D230 to D240): the version is cut
-(D241), the full §34.4 baseline (D207) is measured, and its three checks hold. What is left are both release
-gates on the release's commit, and the administrator's word.
-
-**Soon after 0.10.0**, in a small release or with 0.11, repairs for known limits of 0.10.0:
-- the registration of a range asks whether a living child still holds the object under its default allocation lease,
-  and answers `BorrowConflict` (§4.21.5);
-- the registrations that take an Array ask for the right to read it, copy it once and use the copy alone (§4.13.2,
-  §4.13.3);
-- whoever follows a descriptor's `parts` checks each against the descriptor's record (§4.13.1);
-- the description of a failure asks for the right to read each cause and the list of the children's failures, and takes
-  no other object for such a list (§4.15.4, §19.8).
+(D241), and the full §34.4 baseline (D207) is measured, its three checks held. Repairs that were to follow
+soon after the release went in after the measurement (D254): registrations and unions of footprints, what an
+actor gets of its specification, the causes in a failure's description, a `pass` beside a second signal, and
+Level 0's count of live attempts. What is left are both release gates on the release's commit, and the
+administrator's word.
 
 **0.11** takes up what 0.10.0 leaves:
 - a part of a shared storage that can be lent, first of all (§4.14.1, D247), with the waiting order for each slot
