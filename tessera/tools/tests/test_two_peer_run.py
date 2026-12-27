@@ -58,6 +58,7 @@ class Values(unittest.TestCase):
         given = (1, None, [b"\x01\xff", (2, 3)])
         self.assertEqual(gate.smalltalk(given), "{ 1. nil. { #[1 255]. { 2. 3. }. }. }")
 
+    @unittest.skipIf(primitives.missing(), "; ".join(primitives.missing()))
     def test_each_part_of_a_statement_is_changed_apart(self):
         key = primitives.CompositeKey.generate()
         body = [1, b"alice"]

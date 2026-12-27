@@ -186,6 +186,7 @@ class Lines(unittest.TestCase):
             windows.given('echo "it"', "7")
         self.assertEqual(Posix("Linux").given("cat", ""), Posix("Linux").line("cat"))
 
+    @unittest.skipIf(machines.THIS_SYSTEM not in machines.SYSTEMS, "needs /bin/sh")
     def test_the_shell_is_asked_once_and_only_where_something_is_sent(self):
         asked = []
 
@@ -403,6 +404,7 @@ class Source(Scratch):
             self.assertEqual(machine.leave(), "")
 
 
+@unittest.skipIf(machines.THIS_SYSTEM not in machines.SYSTEMS, "needs /bin/sh")
 class Program(Scratch):
     def main(self, *arguments) -> tuple[int, str, dict]:
         path, report = self.scratch / "inventory.json", self.scratch / "report.json"
