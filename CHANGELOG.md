@@ -382,7 +382,8 @@ with one of these names is refused when its image is built: give it another name
   and a compile error of `manytalk build`; both are more than any stack held before. "Too many captured variables" is
   one too: the blocks of a method capture at most 1,048,576 together, each variable counted in every block that captures
   it, for half a megabyte of source could take 12 GB. A `MethodModel` whose literals nest compiles as well, and
-  `disassembly` shows it. A header in a source file nests at most 256 arrays and dictionaries.
+  `disassembly` shows it; one that shares its parts so often that they would fill the memory written out is refused. A
+  header in a source file nests at most 256 arrays and dictionaries.
 - **Loops one in another compile in time.** The compiler, and the one in the image, looked through the body of an
   inlined loop two or three times, and at each level again: 20 loops with a temporary each took 12 seconds, two more
   took a minute and a half, and collections waited as long. Now 1,000 take a tenth of a second.

@@ -118,6 +118,50 @@ DeepSourceTest >> testRefusesWhatNestsBeyondTheBound [
 	self assert: 3 equals: (Compiler evaluate: '1 + 2')
 ]
 
+{ #category : #fixture }
+DeepSourceTest class >> assemble: anArray [
+	"The method foo, which answers the literal array, assembled from a model."
+	| model |
+	model := Compiler modelFor: 'foo ^ #(1 2)' in: DeepSourceTest.
+	^ (MethodModel
+		selector: #foo
+		className: model className
+		numArgs: model numArgs
+		numTemps: model numTemps
+		maxStack: model maxStack
+		temps: model temps
+		literals: (Array with: anArray)
+		bytecodes: model bytecodes
+		primitive: nil
+		pragmas: model pragmas
+		sourceStart: model sourceStart
+		sourceEnd: model sourceEnd) privateAssembleIn: DeepSourceTest source: nil category: nil
+]
+
+{ #category : #tests }
+DeepSourceTest >> testAModelWhosePartsAreSharedIsNoLargerThanItsCode [
+	"An Array that holds a literal array twice is two literals in the code, so that thirty such Arrays,
+	each with the next one twice, would be a method of gigabytes, and sixty more than any memory. The
+	same holds for a long String. What is shared a little is written out."
+	| doubled text var literals |
+	doubled := [ :levels | | var literal |
+		literal := #(1 2).
+		levels timesRepeat: [ literal := { literal. literal } asLiteralArray ].
+		literal ].
+	literals := (self class assemble: (doubled value: 8)) literals.
+	self assert: literals first equals: (doubled value: 8).
+	#(22 60 3000) do: [ :levels |
+		self
+			assert: (self class errorTextOf: [ self class assemble: (doubled value: levels) ])
+			equals: 'the parts of the model are shared too often: written out, they take more than 32 MiB beyond the model itself' ].
+	text := String new: 1000000 withAll: $a.
+	literals := (self class assemble: ((1 to: 20) collect: [ :i | text ]) asLiteralArray) literals.
+	self assert: (literals first allSatisfy: [ :each | each = text ]).
+	self
+		assert: ((self class errorTextOf: [ self class assemble: ((1 to: 40) collect: [ :i | text ]) asLiteralArray ]) beginsWith: 'the parts of the model are shared too often').
+	self assert: (self class assemble: ((1 to: 100000) collect: [ :i | i even ]) asLiteralArray) literals first size equals: 100000
+]
+
 { #category : #tests }
 DeepSourceTest >> testBoundsTheCapturesOfAMethod [
 	"Blocks one in another, each with 32 arguments, whose innermost uses all of them: the manifests of

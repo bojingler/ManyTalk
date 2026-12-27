@@ -26,9 +26,13 @@
 //! Neither direction exposes an address (§31): the texts carry names and values only.
 //!
 //! Blocks and literal arrays nest as deep as a program makes them, so both directions read what
-//! nests in a loop ([`read_nested`]) and take no native stack for a level.
+//! nests in a loop ([`read_nested`]) and take no native stack for a level. And the parts of a model
+//! may be shared: an Array that holds one literal array twice is two literals in the code, so that a
+//! model of some thirty Arrays, each holding the next twice, is a method of gigabytes. How large a
+//! model is written out is computed before anything is ([`check_shared`]).
 
-use std::collections::BTreeSet;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap};
 
 use mt_bytecode::layout::{block, method};
 use mt_bytecode::{
@@ -733,6 +737,76 @@ fn read_nested(
 
 // ----- model → mt_bytecode --------------------------------------------------------------
 
+/// The most bytes that a model written out may take beyond those that it takes itself.
+const MOST_SHARED: u64 = 32 << 20;
+
+/// What an element of an object takes written out, with a small text or number that it refers to.
+const ELEMENT: u64 = 64;
+
+/// Refuses a model whose parts are shared so often that it is far larger written out
+/// ([`MOST_SHARED`]). Each object is looked at once, whatever holds it: its size is that of its
+/// elements and of what they refer to.
+fn check_shared(interp: &Interpreter, heap: &Heap, model: Oop) -> Converted<()> {
+    // What is no value, `true` for one, has no parts here.
+    let holds_parts = |oop: Oop| heap.format(oop).holds_oops() && heap.tag(oop) == Tag::VALUE;
+    let own = |oop: Oop| {
+        let bytes = match heap.format(oop) {
+            Format::Bytes => heap.len(oop) as u64,
+            Format::Words => 8 * heap.len(oop) as u64,
+            _ if holds_parts(oop) => return ELEMENT * heap.len(oop) as u64,
+            _ => 0,
+        };
+        // The Symbols of a method, which every model shares, count with what refers to them.
+        if bytes <= ELEMENT { 0 } else { bytes }
+    };
+    // The size of each object written out; `None` while its elements are being looked at.
+    let mut sizes: HashMap<Oop, Option<u64>> = HashMap::from([(model, None)]);
+    let mut once = own(model);
+    let mut open = vec![(model, 0, once)];
+    let mut written_out = 0;
+    while let Some((object, next, size)) = open.last_mut() {
+        if *next == heap.len(*object) {
+            written_out = *size;
+            sizes.insert(*object, Some(written_out));
+            open.pop();
+            if let Some((_, _, outer)) = open.last_mut() {
+                *outer = outer.saturating_add(written_out);
+            }
+            continue;
+        }
+        let part = heap.slot(*object, *next);
+        *next += 1;
+        if !part.is_reference() || is_nil(interp, part) {
+            continue;
+        }
+        match sizes.entry(part) {
+            Entry::Occupied(known) => {
+                let known = known.get().ok_or("a part of the model holds itself")?;
+                *size = size.saturating_add(known);
+            }
+            Entry::Vacant(new) => {
+                let own = own(part);
+                once += own;
+                if holds_parts(part) {
+                    new.insert(None);
+                    open.push((part, 0, own));
+                } else {
+                    new.insert(Some(own));
+                    *size = size.saturating_add(own);
+                }
+            }
+        }
+    }
+    if written_out - once > MOST_SHARED {
+        return Err(format!(
+            "the parts of the model are shared too often: written out, they take more than {} MiB \
+             beyond the model itself",
+            MOST_SHARED >> 20
+        ));
+    }
+    Ok(())
+}
+
 /// The instance variable names of a class, whole chain, root first.
 fn field_names(interp: &Interpreter, heap: &Heap, class: Oop) -> Vec<String> {
     let mut chain = Vec::new();
@@ -872,6 +946,7 @@ pub(crate) fn method_from_model(
         return Err("the receiver is not a MethodModel".to_string());
     }
     value(interp, heap, model, "the method model")?;
+    check_shared(interp, heap, model)?;
     let m = &classes.method;
     let selector = symbol(
         interp,

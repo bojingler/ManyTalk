@@ -54,7 +54,8 @@ walks a stack for them (ADR-004's amendment on nesting):
 - That thread touches no heap. `Unit::compile` looks the names in the tree up in the caller's scope
   before.
 - Compiled code nests by its blocks and literal arrays alone. The walks over it, some of which need the
-  heap, are loops: the verifier, the disassembler, the lowering, `compiled_code`, the drop.
+  heap, are loops: the verifier, the disassembler, the lowering, `compiled_code`, the drop. A `MethodModel`
+  that shares its parts too often is refused before they are written out (`check_shared`).
 - Whether a send is compiled inline asks the same of the sends in its blocks. The code generators keep the
   answers (`inline_form`, `inlineFormOf:`): asked anew, they double the work with every level.
 

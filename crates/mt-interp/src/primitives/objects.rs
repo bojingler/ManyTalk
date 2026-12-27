@@ -2705,8 +2705,9 @@ fn string_bytes(
 /// to the image's `global_binding` objects by name, nested `BlockModel`s as `CompiledBlock`s with
 /// their `CaptureManifest`s. Nothing is installed (`Behavior >> addSelector:withMethod:` installs,
 /// §28.3). A model that does not verify, that names a binding bound nowhere ("undeclared
-/// variable"), that was compiled for another class, or that is not a value through and through
-/// signals `CompilationError` with the message; a receiver that is not a `MethodModel`, a scope
+/// variable"), that was compiled for another class, that is not a value through and through, or
+/// that shares its parts so often that they are far larger written out signals `CompilationError`
+/// with the message; a receiver that is not a `MethodModel`, a scope
 /// that is neither a class nor a metaclass the class table records (slice WS-K34), a source that
 /// is neither a String nor `nil`, a category that is neither a Symbol nor `nil`, and a host
 /// without a compiler fail into the body.

@@ -818,7 +818,13 @@ and a half. No code changed by it.
 **Compiled code.** After code generation only blocks and literal arrays nest. What reads, lowers,
 verifies, prints and drops them runs on threads of the heap, and does it in loops, in the order it had:
 `mt_boot::lower`, `mt_interp::compiled_code`, `mt_bytecode`. That holds for a `MethodModel` too, which a
-program can make without any source, and which is bound by the numbers of the format alone.
+program can make without any source.
+
+**What a model shares** is written out: an Array that holds one literal array twice is two literals in the
+code. Thirty Arrays, each holding the next one twice, would be a method of gigabytes. So
+`compiledMethodAssemble` computes first how large the model is written out, looking at each object once, and
+refuses one that takes more than 32 MiB beyond its own size with a `CompilationError`. An element counts 64
+bytes there, and text of more than 64 bytes its length. What the compilers make shares nothing but Symbols.
 
 **The in-image compiler** has no such bound: its activations are objects. A method that nests deeper than
 the bound can therefore be saved in a running image, and `manytalk build` refuses the file.
