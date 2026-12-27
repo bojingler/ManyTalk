@@ -46,7 +46,7 @@ use mt_core::layout::{
 use mt_core::{
     AllocationClass, ChildIdx, EndpointIdx, FaultOperation, InjectionPoint, Oop, Pid, PoolId, Tag,
 };
-use mt_heap::{Heap, Roots};
+use mt_heap::{AllocError, Heap, Roots};
 use mt_ledger::{
     ChildInit, CountingGovernor, MinimalFailure, Plan, Reason, ResultMode, Settled,
     flags as failure_flags,
@@ -58,6 +58,7 @@ use super::blocks::{activate_safe_callable_for, allocate_safe_callable};
 use super::{PrimCall, PrimResult, authorize_reads, fault, int_arg, read_arguments};
 use crate::answer_plans::{self, ChildEntry};
 use crate::capture::{self, CaptureSite, PlanError, TemplateError};
+use crate::executor::out_of_memory;
 use crate::placeholders::global_names;
 use crate::plans;
 use crate::runtime::{rt_bytes, rt_int, rt_set_slot, rt_slot, small, symbol_is};
@@ -1413,8 +1414,11 @@ pub fn child_create(
         interp.bind_handle_child(heap, task, idx)?;
     }
     // 5. Materialisation (X-27.6.10-02: a denied application allocation settles the accepted
-    //    record with a minimal failure; the child never runs).
-    if ledger
+    //    record with a minimal failure; the child never runs). So does any other reason for which it
+    //    cannot start (§27.6.7).
+    let denied =
+        |reason| MinimalFailure::new(reason, child_pid.0).with_flag(failure_flags::DETAIL_OMITTED);
+    let not_started = if ledger
         .check(
             InjectionPoint::AfterChildAcceptance,
             AllocationClass::Application,
@@ -1422,13 +1426,21 @@ pub fn child_create(
         )
         .is_err()
     {
-        let failed = Settled::Failed(
-            Oop::NULL,
-            MinimalFailure::new(Reason::ApplicationExhaustion, child_pid.0)
-                .with_flag(failure_flags::DETAIL_OMITTED),
-        );
         // It never ran, so it never allocated: its credit goes back (D.3).
         interp.authority.return_tag_credits(1);
+        Some(denied(Reason::ApplicationExhaustion))
+    } else {
+        let started = begin_child(
+            interp, heap, process, call, child_pid, requested, idx, endpoint, priority, pool, mark,
+        );
+        started.err().map(|error| match error {
+            // D199: the creator observes that the heap was full as `ResourceExhausted`.
+            VmError::Allocation(AllocError::OutOfMemory { .. }) => out_of_memory(child_pid.0),
+            error => denied(interp.reason_not_to_start("a future or a task", &error)),
+        })
+    };
+    if let Some(minimal) = not_started {
+        let failed = Settled::Failed(Oop::NULL, minimal);
         let sched = Arc::clone(&interp.sched);
         // A transfer-mode child takes its endpoint step before its record settles, as the
         // executor's settlement does (§4.20.3–4.20.4; ADR-028 O.4 item 4, slice WS-K12): its
@@ -1446,11 +1458,36 @@ pub fn child_create(
             |handle, outcome, origin| interp_ref.publish_outcome(heap, handle, outcome, origin),
             |waiters| sched.wake_all(waiters),
         );
-        let answer = interp.scratch[if controlled { mark + 2 } else { mark + 1 }];
-        interp.scratch.truncate(mark);
-        return ret(answer);
     }
-    let mut child = interp.new_child_process(heap, process, child_pid, requested, priority)?;
+    let answer = interp.scratch[if controlled { mark + 2 } else { mark + 1 }];
+    interp.scratch.truncate(mark);
+    ret(answer)
+}
+
+/// Materialises the accepted child `idx` of [`child_create`] and makes it runnable: its callable lies at
+/// `interp.scratch[callable]`, its plan is argument 0 of `call`. The tag credit of a child that cannot
+/// start goes back; the caller settles its record.
+#[allow(clippy::too_many_arguments)]
+fn begin_child(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    pid: Pid,
+    requested: Arc<std::sync::atomic::AtomicBool>,
+    idx: mt_core::ChildIdx,
+    endpoint: Option<EndpointIdx>,
+    priority: u8,
+    pool: PoolId,
+    callable: usize,
+) -> Result<(), VmError> {
+    let mut child = match interp.new_child_process(heap, process, pid, requested, priority) {
+        Ok(child) => child,
+        Err(error) => {
+            interp.authority.return_tag_credits(1);
+            return Err(error);
+        }
+    };
     child.child = Some(idx);
     child.transfer_endpoint = endpoint;
     child.priority = priority;
@@ -1459,23 +1496,26 @@ pub fn child_create(
     // inheritable dynamic bindings — those whose value may cross to it (§6.2); the others are
     // left out, so their defaults show.
     interp.inherit_creator_bindings(heap, &mut child, process);
-    let callable = interp.scratch[mark];
-    child.stack.push(callable);
+    child.stack.push(interp.scratch[callable]);
     let answering = answer_plans::answering(interp, heap, call.arg(process, 0));
-    if answering != interp.nil {
+    let started = if answering != interp.nil {
         // §19.12.6: the child begins in the activation that carries the answer plan.
         child.stack.push(answering);
-        interp.activate_governed(heap, &mut child, 1, ChildEntry::Body)?;
+        interp.activate_governed(heap, &mut child, 1, ChildEntry::Body)
     } else {
         // The creator (the running process) stays rooted while the child's environment is built.
-        activate_safe_callable_for(interp, heap, &mut child, 0, Some(process))?;
+        activate_safe_callable_for(interp, heap, &mut child, 0, Some(process))
+    };
+    if let Err(error) = started {
+        if child.tag_credit {
+            interp.authority.return_tag_credits(1);
+        }
+        return Err(error);
     }
     // ADR-037 G (slice WS-Y3b): what the child starts with escapes, the row a creation.
     Interpreter::local_escape_process(heap, &mut child);
     interp.sched.spawn(Box::new(child), priority, pool);
-    let answer = interp.scratch[if controlled { mark + 2 } else { mark + 1 }];
-    interp.scratch.truncate(mark);
-    ret(answer)
+    Ok(())
 }
 
 impl Interpreter {

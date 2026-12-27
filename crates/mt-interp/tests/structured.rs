@@ -577,3 +577,54 @@ fn structured_operations_survive_collector_stress() {
         184, // ((((((1·2 + 1)·2 + 2)·2 + 3)·2 + 4)·2 + 5)·2 + 6: the fold is sequential (§12.2)
     );
 }
+
+#[test]
+fn an_accepted_child_that_cannot_start_settles() {
+    // §27.6.7: the heap refuses one allocation after the other of a child's creation. Where the child was
+    // accepted before, its creation answers and the child fails: it never keeps its record without an
+    // outcome. Before the acceptance, and in the program's own code, the refusal ends the program, which
+    // is not this test's.
+    for body in [
+        "[ 7 ] future value",
+        "(Task execute: [ 7 ]) value",
+        "TaskScope run: [ :scope | (scope fork: [ 7 ]) value ]",
+        "((1 to: 1) parallelCollect: [ :i | i + 6 ]) at: 1",
+    ] {
+        let source = format!("[ {body} ] on: Error do: [ :e | e return: 1 ]");
+        let mut s = Session::open(5);
+        assert_eq!(s.int(&source), 7);
+        let method = s.compile(&source);
+        s.interp.pinned().push(method);
+        let (mut failed, mut completed) = (0, 0);
+        for after in 0..60 {
+            let nil = s.interp.nil();
+            let method = *s.interp.pinned().last().expect("pinned above");
+            let process = s
+                .interp
+                .spawn(&mut s.heap, nil, method, &[])
+                .expect("spawn");
+            s.heap
+                .inject_allocation_failure(AllocationClass::Application, after);
+            let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+            let pid = executor.admit(process).expect("admitted");
+            if let Run::Done(v) = executor.run_until(pid, Some(50_000_000), None) {
+                match v.small_integer_value() {
+                    Some(1) => failed += 1,
+                    Some(7) => completed += 1,
+                    other => panic!("{body}, failing allocation {after}: {other:?}"),
+                }
+            }
+            // Whatever still runs ends, with no failure pending.
+            s.heap
+                .inject_allocation_failure(AllocationClass::Settlement, u64::MAX);
+            assert_eq!(s.int("20 timesRepeat: [ Processor yield ]. 3"), 3);
+            let counts = s.interp.ledger.counts();
+            assert_eq!(
+                (counts.children, counts.scopes),
+                (0, 0),
+                "{body}, failing allocation {after}: an accepted child without an outcome"
+            );
+        }
+        assert!(failed > 0 && completed > 0, "{body}: {failed} {completed}");
+    }
+}

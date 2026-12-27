@@ -1167,20 +1167,15 @@ fn fork_blocks(
         }
     }
     // 6. Row 2 of §27.6.10 for each accepted fork, else its materialisation with its leases. An
-    //    accepted child that cannot begin still settles (§27.6.7), with a minimal failure — an
-    //    application exhaustion for a heap that refused it — and its leases return; after a fatal
-    //    error, every fork not started yet settles so before the error is reported, so no
-    //    accepted member is left unsettled.
+    //    accepted child that cannot begin still settles (§27.6.7), with a minimal failure, and its
+    //    leases return: an application exhaustion for a heap that refused it, and a fault for
+    //    anything else, which is reported and ends nobody but the child.
     let plan = call.arg(process, 1);
     let answering = answer_plans::answering(interp, heap, plan);
     interp.scratch.extend([plan, answering]);
     let plan_slot = interp.scratch.len() - 2;
-    let mut fatal = None;
     for (i, &(idx, position)) in accepted.iter().enumerate() {
-        let reason = if fatal.is_some() {
-            release(interp, 1);
-            Reason::VmFault
-        } else if ledger
+        let reason = if ledger
             .check(
                 InjectionPoint::AfterChildAcceptance,
                 AllocationClass::Application,
@@ -1205,11 +1200,7 @@ fn fork_blocks(
                 child_default.lease(),
             ) {
                 Ok(()) => continue,
-                Err(VmError::Allocation(_)) => Reason::ApplicationExhaustion,
-                Err(error) => {
-                    fatal = Some(error);
-                    Reason::VmFault
-                }
+                Err(error) => interp.reason_not_to_start("a fork of a TaskScope", &error),
             }
         };
         let failed = Settled::Failed(
@@ -1225,9 +1216,6 @@ fn fork_blocks(
             child_default.lease(),
         );
     }
-    if let Some(error) = fatal {
-        return Err(error);
-    }
     let answer = if all {
         interp.scratch[handles + n]
     } else {
@@ -1237,6 +1225,18 @@ fn fork_blocks(
 }
 
 impl Interpreter {
+    /// Why an accepted child, `what`, that could not start for `error` settles without having run
+    /// (§27.6.7): the heap refused it, or it met a fault, which is reported here, for the outcome
+    /// holds the reason alone.
+    pub(crate) fn reason_not_to_start(&mut self, what: &str, error: &VmError) -> Reason {
+        if matches!(error, VmError::Allocation(_) | VmError::AllocFault(_)) {
+            return Reason::ApplicationExhaustion;
+        }
+        let report = format!("{what} could not start: {error}");
+        self.in_operating_system(|interp| interp.host_mut().report_unhandled(&report));
+        Reason::VmFault
+    }
+
     /// Settles an accepted fork that never ran (row 2 of §27.6.10, §27.6.7) with `outcome`, a
     /// failure: the scope's condition first, as for a fork that ran (§10.5), then its record into
     /// its `ScopedResult`, then its membership of the scope (D.3); its default allocation lease,
@@ -3650,7 +3650,10 @@ fn admit_positions(
     drop(reservation);
     // The join frame over the receiver and arguments; the invocations start beneath it.
     push_join(interp, process, call, scope);
-    interp.materialise_ready(heap, process, scope, takes_authority)?;
+    if let Err(error) = interp.materialise_ready(heap, process, scope, takes_authority) {
+        // The operation has failed and its positions are settled; the join delivers that.
+        interp.reason_not_to_start("an invocation of a structured operation", &error);
+    }
     Ok(PrimResult::Pushed)
 }
 

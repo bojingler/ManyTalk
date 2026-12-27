@@ -576,7 +576,8 @@ fn shared_and_deeply_nested_values_compare_in_compiled_code_and_on_workers() {
 /// future's observer for a child —, whichever send asks and whatever runs it, and never the
 /// program. An injected failure falls on each of the run's last allocations and growths in turn;
 /// an ordinary allocation it falls on is an `InjectedFault`, the comparison's growth
-/// `OutOfMemory`.
+/// `OutOfMemory`. Where it falls on the process of a future that was accepted, the future fails
+/// (§27.6.7): an `IndependentFailure` at its observer.
 #[test]
 fn a_comparisons_working_storage_that_cannot_be_had_is_the_existing_out_of_memory() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
@@ -624,6 +625,9 @@ fn a_comparisons_working_storage_that_cannot_be_had_is_the_existing_out_of_memor
                 match session.answer(&run) {
                     answer if answer == "true" => {}
                     answer if answer.contains("InjectedFault") => {}
+                    answer if answer.contains("IndependentFailure") => {
+                        assert!(asked.contains("future"), "{what}: {answer}");
+                    }
                     answer if answer.contains("OutOfMemory") => {
                         assert!(!asked.contains("future"), "{what}: {answer}");
                         met += 1;

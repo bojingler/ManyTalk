@@ -590,6 +590,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **A future or a task that cannot start for want of memory fails** (§27.6.7; ADR-011's amendment to C.4).
+  Where the memory ran out just after `future` or `Task execute:` had accepted the child, the process that
+  created it ended, the main process with the whole program, and the child was never settled: it kept its
+  place in the ledger for the rest of the session. Now the child fails, `value` signals `ResourceExhausted`,
+  and its creator goes on. A fork and a parallel operation did so already. In 0.9.3 and before too.
 - **A program that binds the name of a kernel class to something else, or removes it, no longer harms the
   runtime** (§28.3; ADR-014's amendment). The runtime looked up more than thirty classes by name each time it
   needed one. After `Smalltalk removeKey: #RegionSealed` an allocation into a sealed region ended the run

@@ -356,6 +356,9 @@ See: ADR-011 C.3–C.4; WS-F2.
   reached from the executor through `Interpreter::set_failure_encoder`, since the encoder lives
   above `mt-interp`. `futureValue` delivers it typed or as `IndependentFailure`; it lives in
   `mt-facilities` with `futureException` and `futureAwaitOutcome`.
+- **A child that cannot start.** Once accepted it settles with a minimal failure, whatever kept it from
+  starting, and whoever created it goes on (`Interpreter::reason_not_to_start`; §27.6.7): a future, a
+  task, a fork, an invocation, an actor's turn (ADR-011's amendment to C.4).
 - **The offer point** ([ADR-041](../adr/ADR-041-restart-offers.md) A to C, H.3; `mt_interp::offers`). Where a
   default action gives up, and where the handler search meets an abort boundary or, for an `Error`, the
   boundary of a task scope, no frame has gone yet.
