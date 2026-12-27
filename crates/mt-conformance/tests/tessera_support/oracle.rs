@@ -5843,7 +5843,7 @@ impl<'h> Oracle<'h> {
     /// order. The manifest identity is checked for its length only.
     fn receipt_holds(&self, key: &Key, c: &Completion, bytes: &[u8]) -> Result<(), String> {
         let t = tce::decode(bytes).map_err(|e| format!("not canonical TCE-1 ({e})"))?;
-        let Tce::Array(parts) = t else {
+        let Tce::Array(parts) = &t else {
             return Err("not an array".into());
         };
         let [ty, k, digest, revision, manifest, outcome, effects] = parts.as_slice() else {

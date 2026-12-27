@@ -18,6 +18,28 @@ pub enum Tce {
     Null,
 }
 
+/// The members of a dropped item are dropped one after the other and not within one another, so that
+/// no nesting exhausts the thread's stack.
+impl Drop for Tce {
+    fn drop(&mut self) {
+        let mut open = Vec::new();
+        self.give_members(&mut open);
+        while let Some(mut item) = open.pop() {
+            item.give_members(&mut open);
+        }
+    }
+}
+
+impl Tce {
+    fn give_members(&mut self, to: &mut Vec<Tce>) {
+        match self {
+            Tce::Array(items) => to.append(items),
+            Tce::Map(members) => to.extend(members.drain(..).map(|(_, item)| item)),
+            _ => {}
+        }
+    }
+}
+
 /// R1: how deep arrays and maps stand in each other, the outermost at 1.
 const NESTING: usize = 4_096;
 /// R1: the most bytes of a bignum's byte string, which hold every integer of R2.
@@ -249,42 +271,52 @@ fn put_head(out: &mut Vec<u8>, major: u8, n: u64) {
 }
 
 /// Encodes an item canonically.
-pub fn encode(v: &Tce) -> Vec<u8> {
-    let mut out = Vec::new();
-    put(&mut out, v);
-    out
+/// What is still to be written: an item, or a map's key before its item.
+enum Part<'a> {
+    Item(&'a Tce),
+    Key(u64),
 }
 
-fn put(out: &mut Vec<u8>, v: &Tce) {
-    match v {
-        Tce::Int(n) if *n >= 0 => put_head(out, 0, *n as u64),
-        Tce::Int(n) => put_head(out, 1, (-1 - *n) as u64),
-        Tce::Big(neg, mag) => {
-            put_head(out, 6, if *neg { 3 } else { 2 });
-            put_head(out, 2, mag.len() as u64);
-            out.extend(mag);
-        }
-        Tce::Bytes(b) => {
-            put_head(out, 2, b.len() as u64);
-            out.extend(b);
-        }
-        Tce::Array(items) => {
-            put_head(out, 4, items.len() as u64);
-            for i in items {
-                put(out, i);
+/// The bytes of `v`. What is still to be written stands in a list of its own, as in [`item`].
+pub fn encode(v: &Tce) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut open = vec![Part::Item(v)];
+    while let Some(part) = open.pop() {
+        let v = match part {
+            Part::Item(v) => v,
+            Part::Key(k) => {
+                put_head(&mut out, 0, k);
+                continue;
             }
-        }
-        Tce::Map(members) => {
-            put_head(out, 5, members.len() as u64);
-            for (k, i) in members {
-                put_head(out, 0, *k);
-                put(out, i);
+        };
+        match v {
+            Tce::Int(n) if *n >= 0 => put_head(&mut out, 0, *n as u64),
+            Tce::Int(n) => put_head(&mut out, 1, (-1 - *n) as u64),
+            Tce::Big(neg, mag) => {
+                put_head(&mut out, 6, if *neg { 3 } else { 2 });
+                put_head(&mut out, 2, mag.len() as u64);
+                out.extend(mag);
             }
+            Tce::Bytes(b) => {
+                put_head(&mut out, 2, b.len() as u64);
+                out.extend(b);
+            }
+            Tce::Array(items) => {
+                put_head(&mut out, 4, items.len() as u64);
+                open.extend(items.iter().rev().map(Part::Item));
+            }
+            Tce::Map(members) => {
+                put_head(&mut out, 5, members.len() as u64);
+                for (k, i) in members.iter().rev() {
+                    open.extend([Part::Item(i), Part::Key(*k)]);
+                }
+            }
+            Tce::False => out.push(0xf4),
+            Tce::True => out.push(0xf5),
+            Tce::Null => out.push(0xf6),
         }
-        Tce::False => out.push(0xf4),
-        Tce::True => out.push(0xf5),
-        Tce::Null => out.push(0xf6),
     }
+    out
 }
 
 /// A format value as R2 encodes it (`[2, bytes]` a String, `[3, bytes]` a Symbol, `[4, bytes]` a
@@ -493,7 +525,8 @@ mod tests {
     }
 
     /// `TCE-15`, `TCE-16`, `TCE-BAD-11` and `TCE-BAD-12` of edition 18: a bignum and a nesting at
-    /// R1's bounds, and one past them. On a quarter of the stack that a test's thread has.
+    /// R1's bounds, and one past them. On a thread whose stack, 64 KiB, has 16 bytes for a level of
+    /// the deepest, fewer than any frame: whatever called itself for each level would exhaust it.
     #[test]
     fn the_bounds_of_edition_18() {
         let bounds = || {
@@ -508,7 +541,7 @@ mod tests {
             assert!(decode(&nested(4_096)).is_err(), "TCE-BAD-12");
         };
         std::thread::Builder::new()
-            .stack_size(1 << 19)
+            .stack_size(1 << 16)
             .spawn(bounds)
             .expect("a thread")
             .join()
