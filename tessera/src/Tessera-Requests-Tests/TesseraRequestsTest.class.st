@@ -280,6 +280,27 @@ TesseraRequestsTest >> testACapturedStandInOfAnotherHomeIsAnUndeclaredRead [
 ]
 
 { #category : #tests }
+TesseraRequestsTest >> testAValueIsAsImmutableAsWhatItHolds [
+	"§1.1.3 ('if … every object it references is deeply immutable'): a value counts as deeply immutable only where every identity object that it holds, in its fields or in those of a value it holds, is one. The flag test answered true for every value, in a turn and outside. publishDeeplyImmutable sent to a value freezes what it holds, or is refused as it is for the mutable object held; a value that holds one is not copied."
+	| mutable immutable |
+	self on: root request: 's1' send: #stock:count: with: { 'widget'. 5 }.
+	mutable := root item: 'widget'.
+	immutable := self on: root request: 's2' send: #publishNew:count: with: { 'catalog'. 3 }.
+	self assert: #(1 #(1 2)) isDeeplyImmutable.
+	self assert: (TesseraPairFixture first: 1 second: 'two') isDeeplyImmutable.
+	self assert: (TesseraPairFixture first: 1 second: immutable) isDeeplyImmutable.
+	self deny: (TesseraPairFixture first: 1 second: mutable) isDeeplyImmutable.
+	self deny: (TesseraPairFixture first: (TesseraPairFixture first: mutable second: 1) second: immutable) isDeeplyImmutable.
+	self deny: (TesseraPairFixture first: OrderedCollection new second: 2) isDeeplyImmutable.
+	self assert: (self on: root request: 'r1' send: #testPairsWith: with: { 'widget' }) equals: #(false false false true true) asArray.
+	self assert: (self on: root request: 'r2' send: #publishPairWith:new: with: { 'gadget'. true }).
+	self assert: (self rejectionOf: [ self on: root request: 'r3' send: #publishPairWith:new: with: { 'widget'. false } ]) equals: { 4. self referenceOf: mutable }.
+	self assert: (self rejectionOf: [ self on: root request: 'r4' send: #copyPairWith: with: { 'widget' } ]) first equals: 1.
+	self assert: 5 publishDeeplyImmutable equals: 5.
+	self should: [ (TesseraPairFixture first: 1 second: mutable) publishDeeplyImmutable ] raise: TesseraMutationRequiresRequest
+]
+
+{ #category : #tests }
 TesseraRequestsTest >> testAReferenceInAnArrayArrivesAsItsObject [
 	"§1.1.4, edition 18 R2 (kinds 5 and 7): a live reference in a tuple is one as it is by itself. In an Array among a request's arguments, however deep, or among the values that its block captures, it is the object of the turn's home, or a stand-in of another home's object; it arrived as a TesseraQualifiedReference, a value that understands none of the object's messages."
 	| widget gadget other pairs |

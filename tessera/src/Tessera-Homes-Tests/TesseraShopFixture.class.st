@@ -679,6 +679,33 @@ TesseraShopFixture >> under: aWay do: aBlock [
 ]
 
 { #category : #immutability }
+TesseraShopFixture >> testPairsWith: aLabel [
+	"The flag test of values that hold an identity object: the published mutable item aLabel, a new collection, a new item before and after it is frozen, and, one value in another, that frozen item and a number."
+	| item |
+	item := TesseraItemFixture label: 'new' count: 1.
+	^ { (TesseraPairFixture first: 1 second: (items at: aLabel)) isDeeplyImmutable.
+		(TesseraPairFixture first: OrderedCollection new second: 2) isDeeplyImmutable.
+		(TesseraPairFixture first: 1 second: item) isDeeplyImmutable.
+		(TesseraPairFixture first: 1 second: item publishDeeplyImmutable) isDeeplyImmutable.
+		(TesseraPairFixture first: (TesseraPairFixture first: item second: 3) second: 4) isDeeplyImmutable }
+]
+
+{ #category : #immutability }
+TesseraShopFixture >> publishPairWith: aLabel new: aBoolean [
+	"publishDeeplyImmutable sent to a value that holds the published mutable item aLabel, or a new one where aBoolean is true; whether the item is frozen then."
+	| item |
+	item := aBoolean ifTrue: [ TesseraItemFixture label: aLabel count: 1 ] ifFalse: [ items at: aLabel ].
+	(TesseraPairFixture first: 1 second: item) publishDeeplyImmutable.
+	^ item isDeeplyImmutable
+]
+
+{ #category : #immutability }
+TesseraShopFixture >> copyPairWith: aLabel [
+	"deeplyImmutableCopy sent to a value that holds the published mutable item aLabel."
+	^ (TesseraPairFixture first: 1 second: (items at: aLabel)) deeplyImmutableCopy isDeeplyImmutable
+]
+
+{ #category : #immutability }
 TesseraShopFixture >> restockAll: somePairs [
 	"somePairs is an Array of { an item. how many }, the item a reference: restock each, and answer their labels."
 	^ (somePairs collect: [ :pair | pair first restock: (pair at: 2). pair first label ]) asArray

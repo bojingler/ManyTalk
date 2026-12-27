@@ -126,6 +126,11 @@ tuple of its fields.
 - `isDeeplyImmutable` answers the flag; sent to a stand-in from outside a turn, it is a strict
   query.
 
+A **value** is as immutable as the objects it holds. A number or a string holds none and answers
+`true`; a value of a class of your own that holds an `OrderedCollection` or a mutable remote object,
+itself or in another value, answers `false`. `publishDeeplyImmutable` sent to such a value goes to what
+it holds, and `deeplyImmutableCopy` is refused.
+
 The home keeps the flag and writes it into the object's version, so every replica and every
 recovery sets it again. A turn that changes a frozen object, or freezes a graph that holds a
 published mutable object, is recorded as `Rejected(ImmutabilityViolation)` and changes nothing,

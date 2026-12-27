@@ -559,7 +559,7 @@ TesseraHome >> immutability: aQuestion in: aTurn [
 
 { #category : #immutability }
 TesseraHome >> isDeeplyImmutable: anObject in: aTurn [
-	"§1.1.3's flag test, answered from the receiver's publication record and from nothing it holds: a value (told by its class, codec isValue:, without a message to it), a temporary frozen in this turn, the turn's copy of a staged object of another home, which was staged deeply immutable (§1.2 rule 5), or an object of the home published with the flag. A published object of the home so tested is a dependency of the turn, though nothing of it is read (TesseraTurn noteTested:; TESSERA v1.6 §1.3 L582: each published object of the turn's own home that it read, tested or stored into; slice 5q)."
+	"§1.1.3's flag test, answered from the receiver's publication record and from nothing it holds: a value (told by its class, codec isValue:, without a message to it; what a value holds is asked by Object >> isDeeplyImmutable, before the turn is), a temporary frozen in this turn, the turn's copy of a staged object of another home, which was staged deeply immutable (§1.2 rule 5), or an object of the home published with the flag. A published object of the home so tested is a dependency of the turn, though nothing of it is read (TesseraTurn noteTested:; TESSERA v1.6 §1.3 L582: each published object of the turn's own home that it read, tested or stored into; slice 5q)."
 	(codec isValue: anObject) ifTrue: [ ^ true ].
 	(aTurn isFrozen: anObject) ifTrue: [ ^ true ].
 	(aTurn oidOfCopy: anObject) notNil ifTrue: [ ^ true ].

@@ -54,6 +54,10 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - **A reference in an `Array` arrives as its object.** Among a request's arguments, or in an `Array` that its block
   captures, it arrived as a `TesseraQualifiedReference`, which understands none of the object's messages; only one that
   was an argument by itself was the object of the turn's home, or a stand-in of another home's.
+- **A value is as immutable as what it holds.** `isDeeplyImmutable` answered `true` for every value, also for one of an
+  application's class that holds a mutable remote object or a collection. It looks at what the value holds now, and
+  `publishDeeplyImmutable` goes there ([docs/modelling.md](docs/modelling.md)). No home keeps such a value yet, so
+  nothing wrong was published.
 
 ### With the merge into main (2026-12-27)
 

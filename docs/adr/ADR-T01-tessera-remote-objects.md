@@ -260,7 +260,8 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    nothing that is published (G item 10). (*Amended 2026-12-28:* what the commit compares is a copy
    of an Array's elements; until then it held the Array itself, so that no store into a frozen Array,
    or into a staged object's Array, was ever found. The three primitives are no signals any more;
-   D.9.) The turn records its first violation in its
+   D.9. And a value counts as deeply immutable only if every identity object that it holds, itself or
+   in a value it holds, is; until then every value did (`TesseraHeldObjects`; Foundation §1.4).) The turn records its first violation in its
    `TesseraTurn` before it signals `TesseraImmutabilityViolation`, so a handler of the
    application that swallows the signal does not keep the turn from aborting. In TM1 a referent
    or receiver of another home is `Rejected(UndeclaredRead)`, as an undeclared send is; the
