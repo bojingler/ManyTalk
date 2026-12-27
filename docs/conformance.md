@@ -3680,7 +3680,7 @@ What the specification leaves to an implementation and ManyTalk does not provide
 rows that wait for it. `docs/coverage.md` lists the rows.
 
 - **condition waits** (§16.9): 64 rows — a transaction that waits until what it read has changed
-- **image save and restore** (§28.7): 21 rows — a save that a running program asks for; `manytalk
+- **image save and restore** (§28.7): 22 rows — a save that a running program asks for; `manytalk
   build` writes the only images (`R-21.1-06`)
 - **finalizers** (§28.4): 26 rows — a callable that runs after an object was reclaimed; the registration
   is refused (`R-21.1-11`)

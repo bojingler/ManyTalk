@@ -1871,6 +1871,7 @@ The roots are:
 | An actor that has neither terminated nor been collected | Its installed receiver, the bindings of its initialization environment, and what its supervision and reporting policy refers to (§13.3, §15.4, §15.12) |
 | An accepted child, message, request, or actor initialization that has not begun | Its target or its initializer, its captured bindings, its arguments, and the answer plan that was supplied for it |
 | A future, a task, a task scope, or an endpoint | The values of its established or recorded outcome, until its protocol can no longer deliver them: a task scope until its exit (§10.8), and an endpoint until its claim or its abandonment (§4.19, §4.20) |
+| A task scope whose owner has declared that it keeps its settled children (§10.3) | In addition, the handle of each settled child and the values of its outcome, until the operation of §10.3 has answered the child or the scope has exited |
 | An operand awaiting delivery (§12.6) | The established result |
 | An answer plan (§19.12.6) | Its argument values and the class references of its selectors |
 | A restart offer that is pending or live, and an accepted answer whose restart has not yet been invoked (§19.12.8, §19.12.9) | Its offer description, and the argument values of the answer |
@@ -6729,6 +6730,16 @@ A result request for a child that has not settled waits for that child’s settl
 
 The scope owner may also inspect whether a child has settled without waiting.
 
+The scope owner may wait for the next settled child. The operation answers the handle of a child that has settled and that the operation has not answered before, in the order of settlement, whatever the child’s outcome. If there is none, it waits until an unfinished child settles. If every accepted child has been answered, it answers `nil`. The wait has the properties of the wait of a result request. The operation delivers no outcome of the scope and does not change its arbitration. Its selector is a corpus choice, as in §4.11.4.
+
+The answer `nil` is final only once the scope is closed to further forks. While the scope is open, the owner may fork another child, and the next invocation waits for it. After a join the operation answers the remaining children without waiting. After scope exit it signals the scope-state error of §10.9.
+
+The owner declares beforehand that the scope keeps its settled children for this operation. The declaration is allowed only before the scope has accepted its first child. After that it signals the scope-state error of §10.9 before effect, even if no child has settled yet. Otherwise timing would decide which children are missing from the answers. Repeating the declaration before the first child has no effect. Its selector is a corpus choice as well.
+
+A scope with this declaration keeps, for each child, the handle and the outcome from the child’s settlement until the operation has answered the child or the scope has exited. A join does not release them. In a scope without the declaration the operation signals the scope-state error before effect, even if the scope has no child. It does not answer `nil` there, because that would say that every child has been answered.
+
+A scope with this declaration grows if its owner stops asking: it keeps every further child that settles until its exit.
+
 A result request for a failed or cancelled child signals a defined no-result condition. It does not independently re-deliver the scope aggregate or initiate cancellation.
 
 The no-result condition identifies whether the child failed or was cancelled and may provide safe outcome information. It is an observation error, not a newly established child failure.
@@ -6874,21 +6885,39 @@ Conceptually:
 
 ```smalltalk
 answer := TaskScope run: [ :scope |
-    first := scope fork: [ self searchQuickly ].
-    second := scope fork: [ self searchThoroughly ].
-    result := first value.
+    scope keepSettled.
+    scope fork: [ self searchQuickly ].
+    scope fork: [ self searchThoroughly ].
+    result := scope nextSettled value.
     scope cancel.
     scope join.
     result ]
 ```
 
-`first` has settled successfully when the owner cancels the scope, and `result` holds its value. Cancellation is requested for `second`. The scope records Cancelled by its owner, `join` returns when `second` has settled, and the owner continues with `answer`. A result request on `second` signals the no-result condition of a cancelled child, or answers its result where `second` completed before the cancellation was delivered to it. The same holds for a scope with one child, and for a scope that never had a child.
+`keepSettled` is the declaration of §10.3. It stands before the first fork. `nextSettled` answers the handle of whichever child settles first, and `result` holds its value. Cancellation is then requested for the other child if it is unfinished. The scope records Cancelled by its owner, `join` returns when both children have settled, and the owner continues with `answer`. A cancellation followed by a join works in the same way in a scope with one child, and in a scope that never had a child.
+
+The first child to settle need not be a successful one. If it failed, `value` signals the no-result condition, and cancellation has already been requested for the other child if it is unfinished. An owner that wants the first success handles the error inside each child and asks again until a child has a result:
+
+```smalltalk
+answer := TaskScope run: [ :scope |
+    scope keepSettled.
+    scope fork: [ [ self searchQuickly ] on: Error do: [ :e | e return: nil ] ].
+    scope fork: [ [ self searchThoroughly ] on: Error do: [ :e | e return: nil ] ].
+    result := nil.
+    [ (child := scope nextSettled) notNil
+        and: [ (result := child value) isNil ] ] whileTrue.
+    scope cancel.
+    scope join.
+    result ]
+```
+
+Here `nil` means “no result”, so `answer` is `nil` if every search fails. A search that can validly answer `nil` needs a different marker.
 
 ### 10.6 Transaction restriction
 
 The baseline does not permit general task scopes inside `atomic:`.
 
-Inside a transaction, entering a task scope is rejected before effect with `TransactionEffectError`. So are a fork into, a join of, and a cancellation of a scope that was entered outside the transaction (§16.6).
+Inside a transaction, entering a task scope is rejected before effect with `TransactionEffectError`. So are a fork into, a join of, and a cancellation of a scope that was entered outside the transaction, and, on such a scope, the declaration that it keeps its settled children and the wait for the next one (§10.3, §16.6). The wait is rejected also when a child has already settled and the invocation would not wait. Otherwise timing would decide whether the transaction fails.
 
 Transactional structured parallelism is provided by parallel collections with declared child order.
 
@@ -6993,6 +7022,7 @@ Only the scope owner may invoke application-facing scope control operations, inc
 - fork;
 - borrow-plan establishment;
 - join;
+- declaring that the scope keeps its settled children, and waiting for the next one (§10.3);
 - answering or declining a supervised child’s restart offer (§19.12.9);
 - scope cancellation (§10.5);
 - where the corpus provides it, issuing a cancellation capability for one child (§8.11.5);
@@ -7007,6 +7037,8 @@ After scope exit:
 - fork, join, and other control operations signal a defined scope-state error;
 - owner-authorized inspection may observe the immutable settled record;
 - completed result handles remain usable only under §10.3.
+
+The same scope-state error is signaled before effect in a scope that has not exited, in the two cases of §10.3: the declaration that the scope keeps its settled children once the scope has accepted a child, and the wait for the next settled child in a scope without that declaration.
 
 Identity-only operations remain subject to the ordinary identity rules.
 
@@ -11291,7 +11323,7 @@ A facility creates a child with an offer channel only on explicit request. Such 
 | Facility | Supervising execution | Delivery points |
 |---|---|---|
 | Supervised future or independent task | The process that created it | That process’s observation waits on the producer. A producer in transfer-result mode follows §19.12.12 |
-| Supervised task-scope child | The scope owner | The owner’s explicit `join` and result-request waits on that scope |
+| Supervised task-scope child | The scope owner | The owner’s waits on that scope: an explicit `join`, a result request, and a wait for the next settled child |
 | Supervised collection or reduction outside a transaction | The invoking execution | The operation’s wait for settlement. A transfer-result collection follows §11.9.8 |
 
 The minimum protocol provides offer channels for these facilities only. It provides none across an abort boundary (§19.12.7), for closed child transactions (§19.12.13), or for actor requests (§19.12.12).
@@ -11597,7 +11629,7 @@ An extension that supervises a transfer-result producer from outside its receivi
 
 A supervised child awaiting an answer has not settled (§10.3).
 
-The offers of every supervised child of a scope are delivered at the owner’s explicit `join` and result-request waits on that scope.
+The offers of every supervised child of a scope are delivered at the owner’s waits on that scope: an explicit `join`, a result request, and a wait for the next settled child.
 
 An owner that reaches no such wait answers nothing. Body exit closes the scope’s offer channels (§19.12.10).
 
@@ -13809,7 +13841,7 @@ The image contains every logical process of the system and all of its managed st
 | Logical processes and actor turns: activations, handlers, restarts, dynamic bindings, the selected allocation domain, and a waiting-access selection | Each at its event boundary | Each continues from there |
 | A wait: for a future, a scope, a mailbox, a grant, or a condition | As a wait | Still a wait. It ends by the events that end it in the restoration |
 | Tentative state: the live attempt of an outer transaction with its tentative writes and allocations, its transaction-local grants, its closed children, and its candidates; Level 0 and provisional execution | Not contained | The transaction begins a new attempt from its entry checkpoint (§17.1) |
-| Protocol state that persists between events: ordinary grants and allocation leases with their holders, units in escrow with their endpoints, unclaimed transfer results, futures, tasks, scopes with their unsettled children, actor lifecycle states, accepted messages in their order, and pending offers | As at the cut | In force as saved. Each ends by its own protocol |
+| Protocol state that persists between events: ordinary grants and allocation leases with their holders, units in escrow with their endpoints, unclaimed transfer results, futures, tasks, scopes with the declaration of §10.3 where it was made, with their unsettled children, and with the settled children that they keep, actor lifecycle states, accepted messages in their order, and pending offers | As at the cut | In force as saved. Each ends by its own protocol |
 | Control state: cancellation requests, scope-cancellation conditions, and deliveries that are still owed | As at the cut | Persistent, as §8.1 requires |
 | Weak references and finalizer registrations | Cleared or uncleared; in force, cancelled, or due | The same. A due registration that had no finalizer process yet receives one (§28.4) |
 | The identity domain: every ID that was assigned or reserved | As at the cut, with the reservations of discarded attempts (§2.5) | No such ID is assigned again |
@@ -15055,6 +15087,20 @@ Full baseline conformance includes §6.8, §11.9, and the corpus helper of §33.
 - **B** the same outcome when the owner has first observed and handled the no-result condition of the failed child;
 - **B** a fork racing with the establishment of a sibling’s failure being accepted in either order and never signaling on account of that failure;
 - **B** a result request waiting for an unsettled child, with owner cancellation accepted during the wait settling the scope before delivery;
+- **B** a scope that keeps its settled children, which settle in another order than they were forked, the last of them as a failure: the owner, asking repeatedly for the next one, being answered in the order of settlement the same handle that each fork answered, each once, and then `nil`;
+- **B** in such a scope, children that have settled before the owner asks, among them one whose handle the program has dropped: each answered without waiting, that one with its result;
+- **B** in such a scope, `nil` answered while the scope is open, the owner forking another child, and the next invocation answering that child; after a join, also one that signals the scope failure, the remaining children answered without waiting, and then `nil`; after scope exit the scope-state error;
+- **B** in such a scope, a cancellation of the owner accepted while it waits for the next settled child: a cleanup block of the scope body that asks again being answered the child that settled first, none having been used up;
+- **B** an offer of a supervised child signaled during that wait: with an answer, the child continuing and its handle answered once it has settled; with a handler that leaves the wait while no child has settled, the offer staying pending and being signaled again when the next invocation waits, and that invocation, once the offer has been answered, answering the child that settles next, none having been used up;
+- **B** in such a scope, a child to which the owner has lent storage: when the operation answers the child’s handle, the owner’s access to that storage succeeding;
+- **B** in a transaction, for a scope opened outside it, the operation with no settled child and with one that has settled, and the declaration for a scope without a child: `TransactionEffectError` before effect in each case, and the settled child answered by the next invocation outside the transaction;
+- **B** in such a scope, a failed child answered while its siblings are unfinished: `value` on its handle signaling the no-result condition, the siblings answered after they have settled, and `join` signaling the scope failure with its failures in the order of the forks, also where the children failed in another order;
+- **B** the loop of §10.5 for a first success, over children that handle their errors: the owner continuing with the first result other than `nil` in the order of settlement, and with `nil` where every child answers `nil`;
+- **I** (resource-failure injection) in such a scope, an accepted child that cannot begin being answered as a failed child, and a fork that fails before its acceptance leaving nothing to answer, the declaration still being accepted after such a fork where the scope has no child;
+- **B** the operation in a scope without the declaration signaling the scope-state error before effect: with no child, with an unfinished child, and with a settled one;
+- **B** the declaration after the first accepted child signaling the scope-state error before effect, where no child has settled yet and where one has, the scope and its children unaffected; and the declaration repeated before the first fork, the scope behaving as after one;
+- **I** (collection timing) in such a scope, a weak reference to an object that only the result of a child reaches, the program having dropped that child’s handle: not cleared by a collection forced before the operation has answered the child, also after a join; and reading as cleared after a collection forced once the program has dropped the answered handle as well, while the scope has not exited;
+- **F** (image save and restore) a scope that keeps its settled children, saved once before its first child and once with a settled child that has not been answered: in the restoration, the next invocation of the operation answering a child forked there in the first case, and the settled child with its result in the second;
 - **B** an owner that waits in `join` inside a handler for the scope failure, with a cancellation of the owner accepted during the join and the cancellation cleanup of a child then signaling an unhandled exception: the handler not running, the owner’s cleanup blocks running once each, and the owner ending as a failure that contains the child’s failure and retains the cancellation information, neither as cancelled nor successfully (§8.9);
 - **B** the same handler running, and the owner continuing with no cancellation delivered to it afterwards, when the failure of one child cancels its siblings and no cancellation of the owner has been accepted, and when the owner has cancelled the scope itself;
 - **B** a cancellation of the owner accepted in the scope body, with an undelivered child failure at scope exit: a handler for the scope failure that the owner established outside the scope not running, and the owner ending as that failure;
