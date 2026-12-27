@@ -14,6 +14,28 @@ BytesThatAreNoTextTest class >> underConstruction: aClass [
 	^ (aClass basicNew: 2) basicAt: 1 put: 255; basicAt: 2 put: 200; yourself
 ]
 
+{ #category : #fixtures }
+BytesThatAreNoTextTest class >> builderOf: aByteArray count: anInteger [
+	| builder |
+	builder := StringBuilder new.
+	builder instVarNamed: 'buffer' put: aByteArray; instVarNamed: 'byteCount' put: anInteger.
+	^ builder
+]
+
+{ #category : #fixtures }
+BytesThatAreNoTextTest class >> builders [
+	"Bytes of no text, a count that ends within a character, and what a String under construction has left."
+	^ {
+		self builderOf: #[255 254 200 10] count: 4.
+		self builderOf: 'aö' asByteArray count: 2.
+		StringBuilder new nextPutAll: (self underConstruction: String); yourself }
+]
+
+{ #category : #fixtures }
+BytesThatAreNoTextTest class >> signalWithBuilder: anInteger [
+	^ (ProjectionFailureFixture report: (self builders at: anInteger)) signal
+]
+
 { #category : #asserting }
 BytesThatAreNoTextTest >> whatHappensIn: aBlock [
 	"The class of the Error that aBlock signals, or its answer. A cleanup around it has run by then."
@@ -27,6 +49,19 @@ BytesThatAreNoTextTest >> whatHappensIn: aBlock [
 { #category : #asserting }
 BytesThatAreNoTextTest >> assertRefused: aBlock [
 	self assert: (self whatHappensIn: aBlock) == ValueConstructionError
+]
+
+{ #category : #asserting }
+BytesThatAreNoTextTest >> assertNoFieldsIn: aBlock [
+	"aBlock lets the report of a failure out. It names the class and the projection, and has no text. A cleanup around
+	aBlock has run before the handler gets it."
+	| cleaned report |
+	cleaned := OrderedCollection new.
+	report := [ aBlock ensure: [ cleaned add: 1 ] ] on: ProjectionFailureFixture do: [ :e | e return: e report ].
+	self assert: 1 equals: cleaned size.
+	self assert: #StringBuilder equals: report className.
+	self assert: (ExportProjection for: StringBuilder) == report projection.
+	self assert: 0 equals: (report instVarNamed: 'fieldNames') size
 ]
 
 { #category : #tests }
@@ -95,4 +130,28 @@ BytesThatAreNoTextTest >> testBytesOfTextAreConvertedAsBefore [
 	symbol := (Symbol basicNew: 2) basicAt: 1 put: 97; basicAt: 2 put: 98; yourself.
 	self assert: #ab == text asSymbol.
 	self assert: 'ab' equals: symbol asString
+]
+
+{ #category : #tests }
+BytesThatAreNoTextTest >> testABuilderOfThemIsDescribedWithoutFields [
+	"Out of a transaction and out of a process (ADR-016)."
+	1 to: 3 do: [ :index |
+		self assertNoFieldsIn: [ Transaction atomic: [ BytesThatAreNoTextTest signalWithBuilder: index ] ].
+		self assertNoFieldsIn: [ [ BytesThatAreNoTextTest signalWithBuilder: index ] future value ] ]
+]
+
+{ #category : #tests }
+BytesThatAreNoTextTest >> testABuilderOfThemIsDescribedInAFailureDescription [
+	BytesThatAreNoTextTest builders do: [ :each |
+		self assert: ((FailureDescription of: (ProjectionFailureFixture report: each)) isKindOf: FailureDescription) ]
+]
+
+{ #category : #tests }
+BytesThatAreNoTextTest >> testABuilderOfTextIsDescribedWithIt [
+	| report |
+	report := [ Transaction atomic: [
+		(ProjectionFailureFixture report: (StringBuilder new nextPutAll: 'aö'; yourself)) signal ] ]
+			on: ProjectionFailureFixture
+			do: [ :e | e return: e report ].
+	self assert: 'aö' equals: ((report instVarNamed: 'fieldValues') at: 2)
 ]
