@@ -180,6 +180,22 @@ class DocsCheckTreeTests(ToolCase):
             """).lstrip("\n")
         self.assertEqual([n for n, _ in docs_check.selector_quote_lines(text)], [1, 7, 13])
 
+    def test_a_link_out_of_the_archive(self):
+        """An entry marked `archive`: known to fail in a staged archive, an error in the repository
+        when its target is gone, and no message while it resolves there."""
+        self.write("README.md", "[there](tessera/README.md)\n")
+        entry = docs_check.load_allow_list(self.write("allow.txt", "README.md tessera/README.md archive\n"))
+        archive = docs_check.check(self.root, entry)
+        self.assertTrue(archive.ok)
+        self.assertEqual([str(link) for link in archive.allowed_unresolved], ["README.md -> tessera/README.md"])
+        self.write("Cargo.toml", "")
+        gone = docs_check.check(self.root, entry)
+        self.assertEqual([str(link) for link in gone.unresolved], ["README.md -> tessera/README.md"])
+        self.write("tessera/README.md", "here\n")
+        there = docs_check.check(self.root, entry)
+        self.assertTrue(there.ok)
+        self.assertEqual((there.allowed_unresolved, there.allowed_resolved, there.unused_allowed), ([], [], []))
+
     def test_the_allow_list_format(self):
         path = self.write("allow.txt", """
             # a comment

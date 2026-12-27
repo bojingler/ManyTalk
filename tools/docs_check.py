@@ -16,7 +16,12 @@ yet — none today: the first, the README's link to ``docs/history.md`` (ADR-021
 ``<markdown file> <destination as written>`` (both relative to the root; ``#`` starts a comment).
 An allowed link that does not resolve is reported
 as a known failure and does not fail the check; one that resolves is reported so that the entry
-can be removed. Any other unresolved link fails the check, which ``scripts/check.sh`` runs.
+can be removed. A third word ``archive`` marks a link whose target is in the repository and not in
+the release archive (the README's link to ``tessera/README.md``: the archive holds no ``tessera/``,
+the decision T82): it has to resolve in the repository, a tree with a ``Cargo.toml``, and is a known
+failure elsewhere, in the staged archive that ``scripts/package.sh`` checks. The text beside such a
+link says where its target is. Any other unresolved link fails the check, which ``scripts/check.sh``
+runs.
 
 The check also fails on a **line beginning with** ``>>`` outside a fenced code block (slice
 WS-H1.2): a selector split from its class at a line break (``Behavior`` / ``>> addSelector:``)
@@ -39,7 +44,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -66,6 +71,7 @@ class Link:
 
     source: str
     destination: str
+    archive: bool = field(default=False, compare=False)  # an allow-list entry's third word
 
     def __str__(self) -> str:
         return f"{self.source} -> {self.destination}"
@@ -172,7 +178,8 @@ def relative_links(root: Path) -> list[tuple[Link, Path]]:
 
 
 def load_allow_list(path: Path | None) -> list[Link]:
-    """The allowed links of ``path``: ``<file> <destination>`` per line, ``#`` comments."""
+    """The allowed links of ``path``: ``<file> <destination>`` and perhaps ``archive`` per line,
+    ``#`` comments."""
     if path is None or not path.exists():
         return []
     allowed = []
@@ -181,9 +188,9 @@ def load_allow_list(path: Path | None) -> list[Link]:
         if not line:
             continue
         parts = line.split()
-        if len(parts) != 2:
-            raise ValueError(f"{path}:{number}: expected '<markdown file> <destination>', found {raw!r}")
-        allowed.append(Link(parts[0], parts[1]))
+        if len(parts) != 2 and parts[2:] != ["archive"]:
+            raise ValueError(f"{path}:{number}: expected '<markdown file> <destination>' and perhaps 'archive', found {raw!r}")
+        allowed.append(Link(parts[0], parts[1], archive=len(parts) == 3))
     return allowed
 
 
@@ -206,13 +213,19 @@ class Report:
 
 def check(root: Path, allowed: list[Link]) -> Report:
     links = relative_links(root)
-    allowed_set = set(allowed)
+    entries = {link: link for link in allowed}
+    in_repository = (root / "Cargo.toml").exists()
     seen_allowed: set[Link] = set()
     unresolved, allowed_unresolved, allowed_resolved = [], [], []
     for link, target in links:
         resolves = target.exists()
-        if link in allowed_set:
+        entry = entries.get(link)
+        if entry is not None:
             seen_allowed.add(link)
+        if entry is not None and entry.archive:
+            if not resolves:
+                (unresolved if in_repository else allowed_unresolved).append(link)
+        elif entry is not None:
             (allowed_resolved if resolves else allowed_unresolved).append(link)
         elif not resolves:
             unresolved.append(link)
@@ -253,7 +266,7 @@ def main(argv: list[str]) -> int:
               f"break so that the selector stays with its class ('Behavior >>' ending the line before, or "
               f"'Behavior >> addSelector:' on one line)", file=sys.stderr)
     for link in report.allowed_unresolved:
-        print(f"docs_check: known failure, allowed (the owner's, {Path(args.allow).name}): {link} does not resolve yet")
+        print(f"docs_check: known failure, allowed ({Path(args.allow).name}): {link} does not resolve here")
     for link in report.allowed_resolved:
         print(f"docs_check: {link} resolves now; remove its allow-list entry")
     for link in report.unused_allowed:
