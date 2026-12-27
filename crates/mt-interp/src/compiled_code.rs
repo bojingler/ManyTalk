@@ -24,6 +24,9 @@
 //!   value is readable by every execution).
 //!
 //! Neither direction exposes an address (§31): the texts carry names and values only.
+//!
+//! Blocks and literal arrays nest as deep as a program makes them, so both directions read what
+//! nests in a loop ([`read_nested`]) and take no native stack for a level.
 
 use std::collections::BTreeSet;
 
@@ -259,15 +262,16 @@ pub(crate) fn method_from_heap(
     })
 }
 
-/// An installed `CompiledBlock` object as the model it was lowered from.
-pub(crate) fn block_from_heap(
-    interp: &Interpreter,
-    heap: &Heap,
-    b: Oop,
-) -> Converted<CompiledBlock> {
+/// An installed `CompiledBlock` object as the model it was lowered from, a [`Literal::Block`].
+pub(crate) fn block_from_heap(interp: &Interpreter, heap: &Heap, b: Oop) -> Converted<Literal> {
     if !interp.is_instance_of_well_known(heap, b, well_known_classes::COMPILED_BLOCK) {
         return Err("not a CompiledBlock".to_string());
     }
+    literal_from_heap(interp, heap, b, false)
+}
+
+/// The parts of an installed `CompiledBlock` that come before its literals, and those.
+fn open_block_from_heap(interp: &Interpreter, heap: &Heap, b: Oop) -> Converted<Read> {
     let num_args = u16_of(int(heap, b, block::NUM_ARGS)?, "numArgs")?;
     let num_temps = u16_of(int(heap, b, block::NUM_TEMPS)?, "numTemps")?;
     let max_stack = u16_of(int(heap, b, block::MAX_STACK)?, "maxStack")?;
@@ -281,16 +285,33 @@ pub(crate) fn block_from_heap(
     let mut literals = Vec::new();
     for (i, entry) in (block::LITERALS_START..heap.len(b)).enumerate() {
         let is_binding = u16::try_from(i).is_ok_and(|i| bindings.contains(&i));
-        literals.push(literal_from_heap(
-            interp,
-            heap,
-            heap.slot(b, entry),
-            is_binding,
-        )?);
+        literals.push((heap.slot(b, entry), is_binding));
     }
-    let manifest = manifest_from_heap(interp, heap, slot(heap, b, block::MANIFEST)?)?;
+    let block = CompiledBlock {
+        num_args,
+        num_temps,
+        max_stack,
+        temps,
+        literals: Vec::new(),
+        bytecodes,
+        manifest: CaptureManifest::default(),
+        contains_lexical_nlr,
+        home_depth,
+        source_span: SourceSpan::default(),
+    };
+    Ok(Read::Block(block, literals))
+}
+
+/// The parts of an installed `CompiledBlock` that come after its literals.
+fn close_block_from_heap(
+    interp: &Interpreter,
+    heap: &Heap,
+    model: &mut CompiledBlock,
+    b: Oop,
+) -> Converted<()> {
+    model.manifest = manifest_from_heap(interp, heap, slot(heap, b, block::MANIFEST)?)?;
     let source = slot(heap, b, block::SOURCE)?;
-    let source_span = if is_nil(interp, source) {
+    model.source_span = if is_nil(interp, source) {
         SourceSpan::default()
     } else {
         let start = int(heap, source, 0)?;
@@ -300,18 +321,7 @@ pub(crate) fn block_from_heap(
             usize::try_from(end).unwrap_or_default(),
         )
     };
-    Ok(CompiledBlock {
-        num_args,
-        num_temps,
-        max_stack,
-        temps,
-        literals,
-        bytecodes,
-        manifest,
-        contains_lexical_nlr,
-        home_depth,
-        source_span,
-    })
+    Ok(())
 }
 
 fn temps_from_heap(interp: &Interpreter, heap: &Heap, temps: Oop) -> Converted<Vec<TempDecl>> {
@@ -500,6 +510,40 @@ fn literal_from_heap(
     oop: Oop,
     is_binding: bool,
 ) -> Converted<Literal> {
+    read_nested(
+        oop,
+        is_binding,
+        |oop, is_binding| read_from_heap(interp, heap, oop, is_binding),
+        |model, block| close_block_from_heap(interp, heap, model, block),
+    )
+}
+
+/// One object of a literal frame, without what nests in it.
+fn read_from_heap(
+    interp: &Interpreter,
+    heap: &Heap,
+    oop: Oop,
+    is_binding: bool,
+) -> Converted<Read> {
+    if !is_binding && oop.is_reference() {
+        let known = |position: usize| interp.is_instance_of_well_known(heap, oop, position);
+        if known(well_known_classes::COMPILED_BLOCK) {
+            return open_block_from_heap(interp, heap, oop);
+        }
+        if known(well_known_classes::LITERAL_ARRAY) {
+            return elements(heap, oop, "a literal array").map(Read::Array);
+        }
+    }
+    flat_from_heap(interp, heap, oop, is_binding).map(Read::Flat)
+}
+
+/// A literal in which none nests.
+fn flat_from_heap(
+    interp: &Interpreter,
+    heap: &Heap,
+    oop: Oop,
+    is_binding: bool,
+) -> Converted<Literal> {
     if let Some(value) = oop.small_integer_value() {
         return Ok(Literal::Integer {
             text: value.to_string(),
@@ -546,18 +590,6 @@ fn literal_from_heap(
     if known(well_known_classes::LARGE_INTEGER) && heap.format(oop) == Format::Bytes {
         let (text, value) = large_integer_text(rt_bytes(heap, oop).map_err(layout)?);
         return Ok(Literal::Integer { text, value });
-    }
-    if known(well_known_classes::COMPILED_BLOCK) {
-        return Ok(Literal::Block(Box::new(block_from_heap(
-            interp, heap, oop,
-        )?)));
-    }
-    if known(well_known_classes::LITERAL_ARRAY) {
-        let items = elements(heap, oop, "a literal array")?
-            .into_iter()
-            .map(|item| literal_from_heap(interp, heap, item, false))
-            .collect::<Converted<Vec<Literal>>>()?;
-        return Ok(Literal::Array(items));
     }
     if let Ok(plan) = ModelClass::resolve(interp, heap, "CapturePlan")
         && plan.is(interp, heap, oop)
@@ -629,6 +661,74 @@ fn plan_literal(
         .map(|name| symbol(interp, heap, name, "a capture-plan literal's name"))
         .collect::<Converted<Vec<String>>>()?;
     Ok(Literal::CapturePlan(names))
+}
+
+/// What the reading of one object of a literal frame found.
+enum Read {
+    /// A literal in which none nests.
+    Flat(Literal),
+    /// A literal array, and its elements to read.
+    Array(Vec<Oop>),
+    /// A block without its literals, and those: each with whether it is a binding.
+    Block(CompiledBlock, Vec<(Oop, bool)>),
+}
+
+/// A literal in which literals nest, while these are read.
+struct Nesting {
+    /// The block and the object it is read from; `None` for a literal array.
+    block: Option<(CompiledBlock, Oop)>,
+    left: std::vec::IntoIter<(Oop, bool)>,
+    literals: Vec<Literal>,
+}
+
+/// Reads the literal `oop` with what nests in it, depth first in literal order: `read` one object,
+/// and `close` a block with the parts that are read after its literals.
+fn read_nested(
+    oop: Oop,
+    is_binding: bool,
+    read: impl Fn(Oop, bool) -> Converted<Read>,
+    close: impl Fn(&mut CompiledBlock, Oop) -> Converted<()>,
+) -> Converted<Literal> {
+    let mut open: Vec<Nesting> = Vec::new();
+    let mut next = (oop, is_binding);
+    loop {
+        let mut done = None;
+        match read(next.0, next.1)? {
+            Read::Flat(literal) => done = Some(literal),
+            Read::Array(items) => {
+                let items: Vec<_> = items.into_iter().map(|item| (item, false)).collect();
+                open.push(Nesting {
+                    block: None,
+                    literals: Vec::with_capacity(items.len()),
+                    left: items.into_iter(),
+                });
+            }
+            Read::Block(block, literals) => open.push(Nesting {
+                block: Some((block, next.0)),
+                literals: Vec::with_capacity(literals.len()),
+                left: literals.into_iter(),
+            }),
+        }
+        next = loop {
+            let Some(innermost) = open.last_mut() else {
+                return done.ok_or_else(|| "no literal".to_string());
+            };
+            innermost.literals.extend(done.take());
+            if let Some(literal) = innermost.left.next() {
+                break literal;
+            }
+            let literals = std::mem::take(&mut innermost.literals);
+            done = Some(match innermost.block.take() {
+                None => Literal::Array(literals),
+                Some((mut block, object)) => {
+                    block.literals = literals;
+                    close(&mut block, object)?;
+                    Literal::Block(Box::new(block))
+                }
+            });
+            open.pop();
+        };
+    }
 }
 
 // ----- model → mt_bytecode --------------------------------------------------------------
@@ -956,12 +1056,13 @@ fn pragma_from_model(
     })
 }
 
-fn block_from_model(
+/// The parts of a `BlockModel` that come before its literals, and those.
+fn open_block_from_model(
     interp: &Interpreter,
     heap: &Heap,
     classes: &ModelClasses,
     model: Oop,
-) -> Converted<CompiledBlock> {
+) -> Converted<Read> {
     let b = &classes.block;
     value(interp, heap, model, "a block model")?;
     let num_args = small(
@@ -990,33 +1091,46 @@ fn block_from_model(
         "a block's literals",
     )?
     .into_iter()
-    .map(|l| literal_from_model(interp, heap, classes, l))
-    .collect::<Converted<Vec<Literal>>>()?;
-    let bytecodes = bytes_from_model(interp, heap, b.field(heap, model, "bytecodes")?)?;
-    let manifest = manifest_from_model(interp, heap, classes, b.field(heap, model, "manifest")?)?;
-    let contains_lexical_nlr = b.field(heap, model, "hasNonLocalReturn")? == interp.true_object;
-    let home_depth = small(
+    .map(|literal| (literal, false))
+    .collect();
+    let block = CompiledBlock {
+        num_args,
+        num_temps,
+        max_stack,
+        temps,
+        literals: Vec::new(),
+        bytecodes: Vec::new(),
+        manifest: CaptureManifest::default(),
+        contains_lexical_nlr: false,
+        home_depth: 0,
+        source_span: SourceSpan::default(),
+    };
+    Ok(Read::Block(block, literals))
+}
+
+/// The parts of a `BlockModel` that come after its literals.
+fn close_block_from_model(
+    interp: &Interpreter,
+    heap: &Heap,
+    classes: &ModelClasses,
+    block: &mut CompiledBlock,
+    model: Oop,
+) -> Converted<()> {
+    let b = &classes.block;
+    block.bytecodes = bytes_from_model(interp, heap, b.field(heap, model, "bytecodes")?)?;
+    block.manifest = manifest_from_model(interp, heap, classes, b.field(heap, model, "manifest")?)?;
+    block.contains_lexical_nlr = b.field(heap, model, "hasNonLocalReturn")? == interp.true_object;
+    block.home_depth = small(
         interp,
         heap,
         b.field(heap, model, "homeDepth")?,
         "a block's homeDepth",
     )?;
-    let source_span = span_from_model(
+    block.source_span = span_from_model(
         b.field(heap, model, "sourceStart")?,
         b.field(heap, model, "sourceEnd")?,
     );
-    Ok(CompiledBlock {
-        num_args,
-        num_temps,
-        max_stack,
-        temps,
-        literals,
-        bytecodes,
-        manifest,
-        contains_lexical_nlr,
-        home_depth,
-        source_span,
-    })
+    Ok(())
 }
 
 fn manifest_from_model(
@@ -1088,6 +1202,41 @@ fn literal_from_model(
     classes: &ModelClasses,
     oop: Oop,
 ) -> Converted<Literal> {
+    read_nested(
+        oop,
+        false,
+        |oop, _| read_from_model(interp, heap, classes, oop),
+        |block, model| close_block_from_model(interp, heap, classes, block, model),
+    )
+}
+
+/// One object of a model's frame, without what nests in it.
+fn read_from_model(
+    interp: &Interpreter,
+    heap: &Heap,
+    classes: &ModelClasses,
+    oop: Oop,
+) -> Converted<Read> {
+    if oop.is_reference() {
+        if classes.block.is(interp, heap, oop) {
+            value(interp, heap, oop, "a literal")?;
+            return open_block_from_model(interp, heap, classes, oop);
+        }
+        if interp.is_instance_of_well_known(heap, oop, well_known_classes::LITERAL_ARRAY) {
+            value(interp, heap, oop, "a literal")?;
+            return elements(heap, oop, "a literal array").map(Read::Array);
+        }
+    }
+    flat_from_model(interp, heap, classes, oop).map(Read::Flat)
+}
+
+/// A literal in which none nests.
+fn flat_from_model(
+    interp: &Interpreter,
+    heap: &Heap,
+    classes: &ModelClasses,
+    oop: Oop,
+) -> Converted<Literal> {
     if let Some(v) = oop.small_integer_value() {
         return Ok(Literal::Integer {
             text: v.to_string(),
@@ -1128,11 +1277,6 @@ fn literal_from_model(
             }
         });
     }
-    if classes.block.is(interp, heap, oop) {
-        return Ok(Literal::Block(Box::new(block_from_model(
-            interp, heap, classes, oop,
-        )?)));
-    }
     let known = |position: usize| interp.is_instance_of_well_known(heap, oop, position);
     if known(well_known_classes::SYMBOL) {
         return Ok(Literal::Symbol(symbol(interp, heap, oop, "a symbol")?));
@@ -1157,13 +1301,6 @@ fn literal_from_model(
     if known(well_known_classes::LARGE_INTEGER) && heap.format(oop) == Format::Bytes {
         let (text, value) = large_integer_text(rt_bytes(heap, oop).map_err(layout)?);
         return Ok(Literal::Integer { text, value });
-    }
-    if known(well_known_classes::LITERAL_ARRAY) {
-        let items = elements(heap, oop, "a literal array")?
-            .into_iter()
-            .map(|item| literal_from_model(interp, heap, classes, item))
-            .collect::<Converted<Vec<Literal>>>()?;
-        return Ok(Literal::Array(items));
     }
     if let Some(plan) = &classes.plan
         && plan.is(interp, heap, oop)

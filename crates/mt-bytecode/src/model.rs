@@ -248,11 +248,40 @@ impl Literal {
         matches!(self, Literal::Global(_) | Literal::ClassVariable { .. })
     }
 
+    /// The literals that nest in this one: an array's elements, a block's literal frame.
+    fn nested(&mut self) -> Option<&mut Vec<Literal>> {
+        match self {
+            Literal::Array(items) => Some(items),
+            Literal::Block(block) => Some(&mut block.literals),
+            _ => None,
+        }
+    }
+
     /// The compiled block of a `Block` literal.
     pub fn as_block(&self) -> Option<&CompiledBlock> {
         match self {
             Literal::Block(block) => Some(block),
             _ => None,
+        }
+    }
+}
+
+/// How deep literal arrays and blocks nest is the source's choice, how much native stack a thread
+/// has is not: what nests is dropped in a loop.
+impl Drop for Literal {
+    fn drop(&mut self) {
+        let Some(literals) = self.nested() else {
+            return;
+        };
+        let nests = |l: &Literal| matches!(l, Literal::Array(_) | Literal::Block(_));
+        if !literals.iter().any(nests) {
+            return;
+        }
+        let mut left = std::mem::take(literals);
+        while let Some(mut literal) = left.pop() {
+            if let Some(literals) = literal.nested() {
+                left.append(literals);
+            }
         }
     }
 }
@@ -323,7 +352,7 @@ fn write_symbol(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
 
 impl fmt::Display for Literal {
     /// Smalltalk-like print form used by the disassembler; a capture plan prints as the value's
-    /// `printOn:` does, `CapturePlan(#counter #total)`.
+    /// `printOn:` does, `CapturePlan(#counter #total)`. Nested arrays take no native stack.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Literal::Integer { text, .. }
@@ -351,13 +380,28 @@ impl fmt::Display for Literal {
             Literal::Character(c) => write!(f, "${c}"),
             Literal::Array(items) => {
                 f.write_str("#(")?;
-                for (i, item) in items.iter().enumerate() {
-                    if i > 0 {
+                let mut first = true;
+                let mut open = vec![items.iter()];
+                while let Some(items) = open.last_mut() {
+                    let Some(item) = items.next() else {
+                        f.write_str(")")?;
+                        open.pop();
+                        first = false;
+                        continue;
+                    };
+                    if !first {
                         f.write_str(" ")?;
                     }
-                    write!(f, "{item}")?;
+                    if let Literal::Array(inner) = item {
+                        f.write_str("#(")?;
+                        first = true;
+                        open.push(inner.iter());
+                    } else {
+                        write!(f, "{item}")?;
+                        first = false;
+                    }
                 }
-                f.write_str(")")
+                Ok(())
             }
             Literal::ByteArray(bytes) => {
                 f.write_str("#[")?;
@@ -535,17 +579,20 @@ impl CompiledMethod {
     /// The nested blocks, depth first in literal order.
     pub fn blocks(&self) -> Vec<&CompiledBlock> {
         let mut out = Vec::new();
-        collect_blocks(&self.literals, &mut out);
-        out
-    }
-}
-
-fn collect_blocks<'a>(literals: &'a [Literal], out: &mut Vec<&'a CompiledBlock>) {
-    for literal in literals {
-        if let Literal::Block(block) = literal {
-            out.push(block);
-            collect_blocks(&block.literals, out);
+        let mut open = vec![self.literals.iter()];
+        while let Some(literals) = open.last_mut() {
+            match literals.next() {
+                Some(Literal::Block(block)) => {
+                    out.push(&**block);
+                    open.push(block.literals.iter());
+                }
+                Some(_) => {}
+                None => {
+                    open.pop();
+                }
+            }
         }
+        out
     }
 }
 
@@ -749,5 +796,57 @@ mod tests {
         assert_eq!(blocks[0].home_depth, 1);
         assert_eq!(blocks[1].home_depth, 2);
         assert_eq!(method.literals[0].as_block().unwrap().home_depth, 1);
+    }
+
+    /// Printing and dropping what nests costs no native stack, whether arrays nest or blocks.
+    #[test]
+    fn a_million_nested_literals_need_no_native_stack() {
+        const LEVELS: usize = 1_000_000;
+        let nested = |wrap: &dyn Fn(Literal) -> Literal| {
+            (0..LEVELS).fold(Literal::Nil, |inner, _| wrap(inner))
+        };
+        let array = nested(&|inner| Literal::Array(vec![Literal::True, inner, Literal::False]));
+        let block = nested(&|inner| {
+            Literal::Block(Box::new(CompiledBlock {
+                num_args: 0,
+                num_temps: 0,
+                max_stack: 0,
+                temps: vec![],
+                literals: vec![inner],
+                bytecodes: vec![],
+                manifest: CaptureManifest::default(),
+                contains_lexical_nlr: false,
+                home_depth: 0,
+                source_span: SourceSpan::default(),
+            }))
+        });
+        let small = std::thread::Builder::new().stack_size(128 << 10);
+        let done = small.spawn(move || {
+            let text = array.to_string();
+            assert!(text.starts_with("#(true #(true #("), "{}", &text[..40]);
+            assert!(text.ends_with(" false) false) false)"));
+            assert_eq!(text.len(), "#(true  false)".len() * LEVELS + "nil".len());
+            let pragma = PragmaDecl {
+                selector: "p:".into(),
+                arguments: vec![array],
+            };
+            drop(pragma);
+            let method = CompiledMethod {
+                selector: "foo".into(),
+                class_name: "Foo".into(),
+                num_args: 0,
+                num_temps: 0,
+                max_stack: 0,
+                temps: vec![],
+                literals: vec![block],
+                bytecodes: vec![],
+                primitive: None,
+                pragmas: vec![],
+                source_span: SourceSpan::default(),
+            };
+            assert_eq!(method.blocks().len(), LEVELS);
+            drop(method);
+        });
+        done.unwrap().join().unwrap();
     }
 }

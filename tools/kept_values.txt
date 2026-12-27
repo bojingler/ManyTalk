@@ -23,8 +23,8 @@ crates/mt-interp/src/allocation.rs | resolve_allocation_request | SYMBOL | compl
 crates/mt-interp/src/answer_plans.rs | is_bound | LARGE_INTEGER | completed | a plan keeps the bound, and the function asks
 crates/mt-interp/src/class_order.rs | first_named | SYMBOL | compared | names of classes, each asked for completion
 crates/mt-interp/src/compiled_code.rs | bytes_from_model | BYTE_ARRAY | read | the bytes are copied into the compiler's own form
-crates/mt-interp/src/compiled_code.rs | literal_from_heap | BYTE_ARRAY LARGE_INTEGER STRING SYMBOL | read | copied into the compiler's own form
-crates/mt-interp/src/compiled_code.rs | literal_from_model | BYTE_ARRAY LARGE_INTEGER STRING SYMBOL | read | copied into the compiler's own form
+crates/mt-interp/src/compiled_code.rs | flat_from_heap | BYTE_ARRAY LARGE_INTEGER STRING SYMBOL | read | copied into the compiler's own form
+crates/mt-interp/src/compiled_code.rs | flat_from_model | BYTE_ARRAY LARGE_INTEGER STRING SYMBOL | read | copied into the compiler's own form
 crates/mt-interp/src/compiled_code.rs | symbol | SYMBOL | read | the text alone goes on
 crates/mt-interp/src/compiled_code.rs | text | STRING SYMBOL | read | the text alone goes on
 crates/mt-interp/src/declarations.rs | is_bytes | BYTE_ARRAY | completed | the question itself, with completion

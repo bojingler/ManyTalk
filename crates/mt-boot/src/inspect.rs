@@ -8,10 +8,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use mt_bytecode::layout::{block, method};
-use mt_bytecode::{
-    CaptureManifest, CompiledBlock, CompiledMethod, EffectCategory, Literal, PrimitiveDecl,
-    SourceSpan, summary,
-};
+use mt_bytecode::{EffectCategory, summary};
 use mt_core::layout::{
     RUNTIME_LAYOUT_VERSION, actor_table_entry, class_object, global_binding, globals_table,
     method_dictionary, special_objects, well_known_classes,
@@ -725,8 +722,8 @@ impl<'h> ImageView<'h> {
             for (_, method) in self.methods(class) {
                 methods += 1;
                 if self
-                    .summary_model(method)
-                    .is_some_and(|model| summary::candidacy(&model).may_speculate())
+                    .candidacy(method)
+                    .is_some_and(summary::Candidacy::may_speculate)
                 {
                     speculable += 1;
                 }
@@ -735,73 +732,39 @@ impl<'h> ImageView<'h> {
         (speculable, methods)
     }
 
-    /// What [`summary::candidacy`] reads of an installed method, as an `mt_bytecode` model: its
-    /// bytecodes, its primitive's name and effect, and its blocks — the `CompiledBlock` literals,
-    /// nested ones included — with their bytecodes; every other part empty, which the summary does
-    /// not read. `None` for an object that is not compiled code.
-    fn summary_model(&self, method: Oop) -> Option<CompiledMethod> {
-        let bytecodes = self.bytecodes(method)?.to_vec();
+    /// The static candidacy summary of an installed method, over its bytecodes and those of its
+    /// blocks, nested ones included. `None` for an object that is not compiled code.
+    fn candidacy(&self, method: Oop) -> Option<summary::Candidacy> {
+        let block_class = self.well_known(well_known_classes::COMPILED_BLOCK);
+        let mut codes = vec![self.bytecodes(method)?];
+        let mut left = vec![(method, method::LITERALS_START)];
+        while let Some((code, start)) = left.pop() {
+            for literal in self.slots(code).into_iter().skip(start) {
+                if literal.is_reference()
+                    && literal != self.nil()
+                    && self.class_of(literal) == Some(block_class)
+                {
+                    codes.push(self.bytecodes(literal).unwrap_or_default());
+                    left.push((literal, block::LITERALS_START));
+                }
+            }
+        }
         let primitive = self
             .slot(method, method::PRIMITIVE)
             .filter(|p| *p != self.nil())
-            .map(|declaration| PrimitiveDecl {
-                name: self
-                    .slot(declaration, 0)
-                    .and_then(|n| self.text(n))
-                    .unwrap_or_default(),
-                module: None,
-                effect: self
+            .map(|declaration| {
+                let name = self.slot(declaration, 0).and_then(|n| self.text(n));
+                let effect = self
                     .slot(declaration, 2)
                     .and_then(|e| self.text(e))
-                    .and_then(|e| EffectCategory::from_symbol(&e))
-                    .unwrap_or(EffectCategory::Unclassified),
-                error_variable: None,
+                    .and_then(|e| EffectCategory::from_symbol(&e));
+                (
+                    name.unwrap_or_default(),
+                    effect.unwrap_or(EffectCategory::Unclassified),
+                )
             });
-        Some(CompiledMethod {
-            selector: String::new(),
-            class_name: String::new(),
-            num_args: 0,
-            num_temps: 0,
-            max_stack: 0,
-            temps: Vec::new(),
-            literals: self.summary_blocks(method, method::LITERALS_START),
-            bytecodes,
-            primitive,
-            pragmas: Vec::new(),
-            source_span: SourceSpan::default(),
-        })
-    }
-
-    /// The `CompiledBlock` literals of a method's or block's literal frame (from slot `start`) as
-    /// [`Literal::Block`]s with their bytecodes and their own blocks, for [`Self::summary_model`].
-    fn summary_blocks(&self, code: Oop, start: usize) -> Vec<Literal> {
-        let block_class = self.well_known(well_known_classes::COMPILED_BLOCK);
-        self.slots(code)
-            .into_iter()
-            .skip(start)
-            .filter(|literal| {
-                literal.is_reference()
-                    && *literal != self.nil()
-                    && self.class_of(*literal) == Some(block_class)
-            })
-            .map(|literal| {
-                Literal::Block(Box::new(CompiledBlock {
-                    num_args: 0,
-                    num_temps: 0,
-                    max_stack: 0,
-                    temps: Vec::new(),
-                    literals: self.summary_blocks(literal, block::LITERALS_START),
-                    bytecodes: self
-                        .bytecodes(literal)
-                        .map(<[u8]>::to_vec)
-                        .unwrap_or_default(),
-                    manifest: CaptureManifest::default(),
-                    contains_lexical_nlr: false,
-                    home_depth: 1,
-                    source_span: SourceSpan::default(),
-                }))
-            })
-            .collect()
+        let primitive = primitive.as_ref().map(|(name, effect)| (&**name, *effect));
+        Some(summary::candidacy_of(codes, primitive))
     }
 
     /// Number of objects in the heap (a walk over every chunk).

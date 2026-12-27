@@ -2947,10 +2947,10 @@ pub fn method_disassemble(
         }
     } else {
         match crate::compiled_code::block_from_heap(interp, heap, code) {
-            Ok(block) => {
+            Ok(mt_bytecode::Literal::Block(ref block)) => {
                 mt_bytecode::disassemble_code(&block.bytecodes, &block.literals, &block.temps)
             }
-            Err(_) => return Ok(PrimResult::Fail),
+            _ => return Ok(PrimResult::Fail),
         }
     };
     ret(interp.new_string(heap, process, &text)?)

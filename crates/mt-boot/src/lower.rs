@@ -1911,6 +1911,22 @@ fn required<E>(
     })
 }
 
+/// A literal being lowered in which literals nest.
+enum Nesting<'m, H> {
+    /// A literal array: its elements so far.
+    Array {
+        items: std::slice::Iter<'m, Literal>,
+        elements: Vec<H>,
+    },
+    /// A block: its object, how many of its literals are in it, and its nested blocks' manifests.
+    Block {
+        compiled: &'m CompiledBlock,
+        object: H,
+        filled: usize,
+        manifests: Vec<H>,
+    },
+}
+
 /// Lowers compiled methods and their blocks into a builder: the one code path of the boot
 /// ([`lower_plan`]) and of run-time compilation (`crate::live`), so that both produce the
 /// layouts described in this module.
@@ -2080,11 +2096,12 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
         Ok(object)
     }
 
-    fn lower_block(
+    /// Allocates the object of a nested block and fills its header; its literals and its manifest
+    /// follow ([`Self::literal`]).
+    fn open_block(
         &mut self,
         compiled: &CompiledBlock,
         home: B::Handle,
-        reference: &str,
         with_source: bool,
     ) -> Res<B::Handle, B> {
         let class = required(self.classes.compiled_block, "CompiledBlock", "blocks")?;
@@ -2121,17 +2138,6 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
         self.set(object, block::SOURCE, value)?;
         let value = self.nil();
         self.set(object, block::RESERVED, value)?;
-        let mut nested = Vec::new();
-        for (i, literal) in compiled.literals.iter().enumerate() {
-            let value = self.literal(literal, home, reference, with_source)?;
-            self.set(object, block::LITERALS_START + i, value)?;
-            if matches!(literal, Literal::Block(_)) {
-                nested.push(self.b.slot(value, block::MANIFEST)?);
-            }
-        }
-        let manifest = self.manifest(&compiled.manifest, &nested)?;
-        self.set(object, block::MANIFEST, manifest)?;
-        self.stats.blocks += 1;
         Ok(object)
     }
 
@@ -2294,6 +2300,9 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
         Ok(plan)
     }
 
+    /// Lowers a literal and what nests in it, blocks and literal arrays, depth first in literal
+    /// order: the elements before their array (§1.11, ADR-042), a block's literals before its
+    /// manifest. What nests takes a turn of this loop, not a native frame.
     fn literal(
         &mut self,
         literal: &Literal,
@@ -2301,6 +2310,77 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
         reference: &str,
         with_source: bool,
     ) -> Res<B::Handle, B> {
+        let mut open: Vec<Nesting<'_, B::Handle>> = Vec::new();
+        let mut next = literal;
+        loop {
+            // Answered by the first literal after which nothing is left to do at its level.
+            let mut done = match next {
+                Literal::Array(items) => {
+                    self.stats.literal_arrays += 1;
+                    open.push(Nesting::Array {
+                        items: items.iter(),
+                        elements: Vec::with_capacity(items.len()),
+                    });
+                    None
+                }
+                Literal::Block(compiled) => {
+                    open.push(Nesting::Block {
+                        compiled,
+                        object: self.open_block(compiled, home, with_source)?,
+                        filled: 0,
+                        manifests: Vec::new(),
+                    });
+                    None
+                }
+                flat => Some(self.flat_literal(flat, reference)?),
+            };
+            next = loop {
+                let Some(innermost) = open.last_mut() else {
+                    match done {
+                        Some(value) => return Ok(value),
+                        None => unreachable!("a level closes with its value"),
+                    }
+                };
+                match innermost {
+                    Nesting::Array { items, elements } => {
+                        elements.extend(done.take());
+                        if let Some(item) = items.next() {
+                            break item;
+                        }
+                        let elements = std::mem::take(elements);
+                        done = Some(self.literal_array_of(&elements)?);
+                    }
+                    Nesting::Block {
+                        compiled,
+                        object,
+                        filled,
+                        manifests,
+                    } => {
+                        let object = *object;
+                        if let Some(value) = done.take() {
+                            self.set(object, block::LITERALS_START + *filled, value)?;
+                            if matches!(compiled.literals[*filled], Literal::Block(_)) {
+                                manifests.push(self.b.slot(value, block::MANIFEST)?);
+                            }
+                            *filled += 1;
+                        }
+                        if let Some(literal) = compiled.literals.get(*filled) {
+                            break literal;
+                        }
+                        let manifests = std::mem::take(manifests);
+                        let manifest = self.manifest(&compiled.manifest, &manifests)?;
+                        self.set(object, block::MANIFEST, manifest)?;
+                        self.stats.blocks += 1;
+                        done = Some(object);
+                    }
+                }
+                open.pop();
+            };
+        }
+    }
+
+    /// Lowers a literal in which none nests.
+    fn flat_literal(&mut self, literal: &Literal, reference: &str) -> Res<B::Handle, B> {
         match literal {
             Literal::Integer { text, value } => {
                 if let Some(v) = value.filter(|v| Oop::fits_small_integer(*v)) {
@@ -2361,21 +2441,12 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
             Literal::String(text) => self.string(text, "string literals"),
             Literal::Symbol(name) => self.sym(name),
             Literal::Character(c) => Ok(self.b.character(*c)?),
-            Literal::Array(items) => {
-                // §1.11, ADR-042: the elements first, inner arrays completed before outer ones.
-                self.stats.literal_arrays += 1;
-                let mut elements = Vec::with_capacity(items.len());
-                for item in items {
-                    elements.push(self.literal(item, home, reference, with_source)?);
-                }
-                self.literal_array_of(&elements)
-            }
+            Literal::Array(_) | Literal::Block(_) => unreachable!("a level of its own"),
             Literal::CapturePlan(names) => self.capture_plan(names),
             Literal::ByteArray(bytes) => Ok(self.b.value_bytes(self.classes.byte_array, bytes)?),
             Literal::Nil => Ok(self.nil()),
             Literal::True => Ok(self.boolean(true)),
             Literal::False => Ok(self.boolean(false)),
-            Literal::Block(compiled) => self.lower_block(compiled, home, reference, with_source),
             Literal::Global(name) => self.bindings.global_binding(self.b, name)?.ok_or_else(|| {
                 LowerError::UnknownGlobal {
                     method: reference.to_string(),

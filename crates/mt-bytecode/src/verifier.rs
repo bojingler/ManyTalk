@@ -141,10 +141,10 @@ pub fn verify_method_with(
         options,
         path: Vec::new(),
     };
-    verifier.verify_unit(&unit, &[])?;
-    Ok(())
+    verifier.verify(unit)
 }
 
+/// The parts of a method or a block that the rules read alike.
 struct Unit<'a> {
     temps: &'a [TempDecl],
     literals: &'a [Literal],
@@ -153,6 +153,29 @@ struct Unit<'a> {
     num_temps: u16,
     max_stack: u16,
     block: Option<&'a CompiledBlock>,
+}
+
+impl<'a> Unit<'a> {
+    fn of_block(block: &'a CompiledBlock) -> Self {
+        Self {
+            temps: &block.temps,
+            literals: &block.literals,
+            bytecodes: &block.bytecodes,
+            num_args: block.num_args,
+            num_temps: block.num_temps,
+            max_stack: block.max_stack,
+            block: Some(block),
+        }
+    }
+}
+
+/// A unit whose own code is verified and whose nested blocks are being verified.
+struct Open<'a> {
+    unit: Unit<'a>,
+    deps: Dependencies,
+    nested_nlr: bool,
+    /// The literals not looked at yet begin here.
+    next: usize,
 }
 
 /// What a code unit needs from enclosing scopes.
@@ -194,19 +217,58 @@ impl Verifier<'_> {
         Err(self.error(kind, pc, message))
     }
 
-    /// Verifies one code unit; `enclosing` lists the temporaries of the method and of every
+    /// Verifies `method` and its nested blocks, depth first, the dependencies propagated outward
+    /// (§6.8.3). A block nested in a block takes a turn of this loop, not a native frame.
+    fn verify<'a>(&mut self, method: Unit<'a>) -> Result<(), VerifyError> {
+        // The temporaries of the units around the innermost open one, outermost first.
+        let mut enclosing: Vec<&'a [TempDecl]> = Vec::new();
+        let mut open = vec![self.open_unit(method, &enclosing)?];
+        while let Some(innermost) = open.last_mut() {
+            let literals = innermost.unit.literals;
+            let nested = literals[innermost.next..]
+                .iter()
+                .position(|literal| matches!(literal, Literal::Block(_)))
+                .map(|after| innermost.next + after);
+            if let Some(index) = nested
+                && let Literal::Block(block) = &literals[index]
+            {
+                innermost.next = index + 1;
+                self.path.push(index as u16);
+                enclosing.push(innermost.unit.temps);
+                open.push(self.open_unit(Unit::of_block(block), &enclosing)?);
+                continue;
+            }
+            let Some(verified) = open.pop() else { break };
+            let has_nlr = verified.unit.block.is_some_and(|b| b.contains_lexical_nlr);
+            let deps = self.close_unit(verified, &enclosing)?;
+            if let Some(outer) = open.last_mut() {
+                enclosing.pop();
+                self.path.pop();
+                for ((level, slot), kind) in deps.outer {
+                    if level >= 2 {
+                        outer.deps.outer.insert((level - 1, slot), kind);
+                    }
+                }
+                outer.deps.references_self |= deps.references_self;
+                outer.nested_nlr |= has_nlr;
+            }
+        }
+        Ok(())
+    }
+
+    /// Verifies the unit's own code; `enclosing` lists the temporaries of the method and of every
     /// enclosing block, outermost first.
-    fn verify_unit(
-        &mut self,
-        unit: &Unit<'_>,
+    fn open_unit<'a>(
+        &self,
+        unit: Unit<'a>,
         enclosing: &[&[TempDecl]],
-    ) -> Result<Dependencies, VerifyError> {
-        self.check_header(unit, enclosing.len())?;
-        let instructions = self.decode(unit)?;
+    ) -> Result<Open<'a>, VerifyError> {
+        self.check_header(&unit, enclosing.len())?;
+        let instructions = self.decode(&unit)?;
         let boundaries: BTreeSet<usize> = instructions.iter().map(|(pc, _, _)| *pc).collect();
         let mut deps = Dependencies::default();
         for (pc, instruction, next_pc) in &instructions {
-            self.check_operands(unit, enclosing, *pc, *instruction, &mut deps)?;
+            self.check_operands(&unit, enclosing, *pc, *instruction, &mut deps)?;
             if instruction.is_jump() {
                 match instruction.jump_target(*next_pc) {
                     Some(target) if boundaries.contains(&target) => {}
@@ -227,39 +289,28 @@ impl Verifier<'_> {
                 }
             }
         }
-        self.check_stack(unit, &instructions)?;
+        self.check_stack(&unit, &instructions)?;
+        Ok(Open {
+            unit,
+            deps,
+            nested_nlr: false,
+            next: 0,
+        })
+    }
 
-        // Nested blocks, with their dependencies propagated outward (§6.8.3).
-        let mut chain: Vec<&[TempDecl]> = enclosing.to_vec();
-        chain.push(unit.temps);
-        let mut nested_nlr = false;
-        for (index, literal) in unit.literals.iter().enumerate() {
-            let Literal::Block(block) = literal else {
-                continue;
-            };
-            self.path.push(index as u16);
-            let nested = self.verify_unit(
-                &Unit {
-                    temps: &block.temps,
-                    literals: &block.literals,
-                    bytecodes: &block.bytecodes,
-                    num_args: block.num_args,
-                    num_temps: block.num_temps,
-                    max_stack: block.max_stack,
-                    block: Some(block),
-                },
-                &chain,
-            )?;
-            self.path.pop();
-            for ((level, slot), kind) in nested.outer {
-                if level >= 2 {
-                    deps.outer.insert((level - 1, slot), kind);
-                }
-            }
-            deps.references_self |= nested.references_self;
-            nested_nlr |= block.contains_lexical_nlr;
-        }
-
+    /// Checks what a unit says about its captures and returns, once its nested blocks are
+    /// verified, and answers its dependencies.
+    fn close_unit(
+        &self,
+        verified: Open<'_>,
+        enclosing: &[&[TempDecl]],
+    ) -> Result<Dependencies, VerifyError> {
+        let Open {
+            unit,
+            mut deps,
+            nested_nlr,
+            ..
+        } = verified;
         if let Some(block) = unit.block {
             let expected = block.contains_lexical_nlr;
             let actual = deps.has_non_local_return || nested_nlr;
@@ -1614,5 +1665,81 @@ mod tests {
         verify_method(&m).unwrap();
         m.bytecodes.clear();
         assert_eq!(kind_of(verify_method(&m)), VerifyErrorKind::FallsOffEnd);
+    }
+
+    /// `[:x | [:x | … [:x | x] …]]`, each block but the innermost reading its outer block's `x`.
+    fn nested_blocks(levels: u16) -> CompiledMethod {
+        let create = I::CreateBlock {
+            block: 0,
+            copied: 0,
+        };
+        let x = || temps(&[("x", TempKind::Argument)]);
+        let mut inner = block(
+            x(),
+            vec![],
+            &[I::PushTemporary(0), I::ReturnBlock],
+            1,
+            vec![],
+            levels,
+            false,
+        );
+        for depth in (1..levels).rev() {
+            let outer = (depth > 1).then_some(I::PushOuterTemporary { level: 1, index: 0 });
+            let reads = outer.map(|_| entry("x", CaptureKind::ImmutableBinding, 1, 0));
+            let mut instructions: Vec<_> = outer.into_iter().flat_map(|i| [i, I::Pop]).collect();
+            instructions.extend([create, I::ReturnBlock]);
+            inner = block(
+                x(),
+                vec![Literal::Block(Box::new(inner))],
+                &instructions,
+                1,
+                reads.into_iter().collect(),
+                depth,
+                false,
+            );
+        }
+        method(
+            vec![],
+            vec![Literal::Block(Box::new(inner))],
+            &[create, I::ReturnMethod],
+            1,
+        )
+    }
+
+    /// Nested blocks are verified in a loop, and an error names the way to its block.
+    #[test]
+    fn blocks_nested_as_deep_as_the_format_counts_need_no_native_stack() {
+        let small = std::thread::Builder::new().stack_size(128 << 10);
+        let done = small.spawn(|| {
+            let mut deep = nested_blocks(u16::MAX);
+            verify_method(&deep).unwrap();
+            let mut literal = &mut deep.literals[0];
+            for _ in 1..1000 {
+                let Literal::Block(block) = literal else {
+                    panic!("a block")
+                };
+                literal = &mut block.literals[0];
+            }
+            let Literal::Block(block) = literal else {
+                panic!("a block")
+            };
+            block.manifest.entries.clear();
+            let error = verify_method(&deep).unwrap_err();
+            assert_eq!(error.kind, VerifyErrorKind::Manifest);
+            assert_eq!(error.block_path, vec![0; 1000]);
+        });
+        done.unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn nested_blocks_are_disassembled_without_native_stack() {
+        let small = std::thread::Builder::new().stack_size(64 << 10);
+        let done = small.spawn(|| {
+            let text = crate::disassemble_method(&nested_blocks(1000));
+            let innermost = format!("\n{}block 0 depth 1000\n", "  ".repeat(1000));
+            assert!(text.contains(&innermost));
+            assert_eq!(text.matches("block 0 depth ").count(), 1000);
+        });
+        done.unwrap().join().unwrap();
     }
 }

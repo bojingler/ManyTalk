@@ -68,7 +68,7 @@ pub fn disassemble_method(method: &CompiledMethod) -> String {
     let chain: Vec<&[TempDecl]> = vec![&method.temps];
     write_literals(&mut out, "  ", &method.literals);
     write_code(&mut out, "  ", &method.bytecodes, &method.literals, &chain);
-    write_blocks(&mut out, "  ", &method.literals, &chain);
+    write_blocks(&mut out, &method.literals, &method.temps);
     out
 }
 
@@ -203,15 +203,31 @@ fn annotate(
     }
 }
 
-fn write_blocks(out: &mut String, indent: &str, literals: &[Literal], chain: &[&[TempDecl]]) {
-    for (index, literal) in literals.iter().enumerate() {
-        let Literal::Block(block) = literal else {
-            continue;
-        };
-        write_block(out, indent, index, block, chain);
+/// Writes the blocks in `literals` and those nested in them, depth first; a nested block takes a
+/// turn of this loop, not a native frame. `temps` are the slots of the method.
+fn write_blocks(out: &mut String, literals: &[Literal], temps: &[TempDecl]) {
+    let mut indent = "  ".to_string();
+    let mut chain = vec![temps];
+    let mut open = vec![literals.iter().enumerate()];
+    while let Some(literals) = open.last_mut() {
+        match literals.next() {
+            Some((index, Literal::Block(block))) => {
+                chain.push(&block.temps);
+                write_block(out, &indent, index, block, &chain);
+                indent.push_str("  ");
+                open.push(block.literals.iter().enumerate());
+            }
+            Some(_) => {}
+            None => {
+                open.pop();
+                chain.pop();
+                indent.truncate(indent.len() - 2);
+            }
+        }
     }
 }
 
+/// Writes one block without those nested in it; `chain` ends with its own slots.
 fn write_block(
     out: &mut String,
     indent: &str,
@@ -249,17 +265,8 @@ fn write_block(
         }
     }
     out.push('\n');
-    let mut nested_chain: Vec<&[TempDecl]> = chain.to_vec();
-    nested_chain.push(&block.temps);
     write_literals(out, &inner, &block.literals);
-    write_code(
-        out,
-        &inner,
-        &block.bytecodes,
-        &block.literals,
-        &nested_chain,
-    );
-    write_blocks(out, &inner, &block.literals, &nested_chain);
+    write_code(out, &inner, &block.bytecodes, &block.literals, chain);
 }
 
 #[cfg(test)]
