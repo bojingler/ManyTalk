@@ -75,14 +75,16 @@ class side, or the home does not open (decision T47); `new` it may.
   publishes it commits. Its identity hash is derived from the OID, so it is the same on every
   replica.
 - **Outside its home a resident is a stand-in**: a value of its OID and timeline, which crosses
-  every boundary. It answers `==`, `hash`, `class`, `printString`, `isNil`, `oid` and `home`
-  itself and forwards everything else (ADR-T01 D.3): outside a turn as a strict query of its home
-  (§2.3), inside a turn of another home as a read of what was staged for the turn, where its
-  request declared the object, and otherwise as a recorded rejection (§1.1.4, §1.2 rule 7).
-- **`=` between a stand-in and another object asks its home**, even `s = s`: the class of the remote
-  object may define it. So a `Set`, an equality `Dictionary` and `includes:` over stand-ins need the
-  home each time. Use `==`, an `IdentitySet` or an `IdentityDictionary`: two stand-ins of one object are
-  `==`, and nothing is sent. The weak collections refuse a stand-in.
+  every boundary. It answers `==`, `=`, `hash`, `class`, `printString`, `isNil`, `oid` and
+  `timeline` itself and forwards everything else (ADR-T01 D.3): outside a turn as a strict query of
+  its home (§2.3), inside a turn of another home as a read of what was staged for the turn, where
+  its request declared the object, and otherwise as a recorded rejection (§1.1.4, §1.2 rule 7).
+- **Stand-ins compare by identity.** Where `a` or `b` is a stand-in, `a = b` is `a == b`, and a
+  stand-in's `hash` is its OID's: no method of the class runs, and nothing is sent. So a `Set`, a
+  `Dictionary` and `includes:` over stand-ins work without the home, and inside a turn a comparison
+  declares nothing. Two objects that their class makes `=` by content are `=` in their home and
+  differ through their stand-ins; a class whose objects are to be compared by content from outside
+  offers a selector of its own. The weak collections refuse a stand-in.
 - **A field may hold a stand-in of another home's object**, stored as its OID. Holding it is
   allowed; a turn that sends to it reads the object only where its request declared it for
   reading and it is deeply immutable, from a read-only copy of what was staged. A declared
