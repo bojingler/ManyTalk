@@ -2067,7 +2067,7 @@ impl Session {
         &self,
         listener: std::net::TcpListener,
         handshake: Option<mt_net::Handshake>,
-    ) -> Result<(u32, u16), String> {
+    ) -> Result<(u64, u16), String> {
         self.net
             .adopt_listener(&self.sched, listener, handshake)
             .map_err(|error| format!("cannot adopt the listener: {error}"))

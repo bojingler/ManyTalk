@@ -374,8 +374,8 @@ pub struct HostSettings {
 /// bound and handed to the image — is held by its first caller.
 #[derive(Debug, Default)]
 pub struct NetOwners {
-    holders: HashMap<u32, HostCaller>,
-    keys: HashMap<u32, Vec<u8>>,
+    holders: HashMap<u64, HostCaller>,
+    keys: HashMap<u64, Vec<u8>>,
 }
 
 impl NetOwners {
@@ -738,7 +738,7 @@ impl NetPool {
         sched: &Arc<Scheduler>,
         listener: std::net::TcpListener,
         handshake: Option<mt_net::Handshake>,
-    ) -> Result<(u32, u16), mt_net::NetError> {
+    ) -> Result<(u64, u16), mt_net::NetError> {
         let (handle, port) = self.get(sched).adopt_listener(listener, handshake)?;
         Ok((handle.0, port))
     }
@@ -1077,7 +1077,7 @@ impl CliHost {
                     .net_owners
                     .borrow()
                     .hold(connection, self.caller);
-                small(u64::from(connection.0))
+                small(connection.0)
             }
             Outcome::Connected { connection } => {
                 // The caller that connected holds the connection, as one that accepted does
@@ -1086,7 +1086,7 @@ impl CliHost {
                     .net_owners
                     .borrow()
                     .hold(connection, self.caller);
-                small(u64::from(connection.0))
+                small(connection.0)
             }
             // A refusal or a connection not made in time: a peer that is down is normal, and
             // the caller tries again (ADR-T01 F row H4).
@@ -1098,7 +1098,7 @@ impl CliHost {
                 self.byte_array(heap, roots, &bytes)
             }
             Outcome::Written(count) | Outcome::FileWritten(count) => small(count as u64),
-            Outcome::Listening { listener, .. } => small(u64::from(listener.0)),
+            Outcome::Listening { listener, .. } => small(listener.0),
             Outcome::LocalPort(port) => small(u64::from(port)),
             Outcome::MonotonicMillis(ms) | Outcome::WallMillis(ms) => small(ms),
             Outcome::ContinuousMicros(micros) => small(micros),
@@ -1212,7 +1212,7 @@ pub(crate) fn integer(oop: Oop) -> Result<i64, HostError> {
 }
 
 fn handle(oop: Oop) -> Result<Handle, HostError> {
-    u32::try_from(integer(oop)?)
+    u64::try_from(integer(oop)?)
         .map(Handle)
         .map_err(|_| HostError::Unsupported)
 }
@@ -1697,7 +1697,7 @@ impl Host for CliHost {
                     .net_owners
                     .borrow()
                     .hold(listener, self.caller);
-                small(u64::from(listener.0))
+                small(listener.0)
             }
             "netLocalPort" => {
                 let port = self.net().local_port(self.held(arg(1)?)?).map_err(io)?;
@@ -1715,7 +1715,7 @@ impl Host for CliHost {
                             .net_owners
                             .borrow()
                             .hold(connection, self.caller);
-                        small(u64::from(connection.0))
+                        small(connection.0)
                     }
                     None => Ok(nil),
                 }
@@ -1730,7 +1730,7 @@ impl Host for CliHost {
                             .net_owners
                             .borrow()
                             .hold(connection, self.caller);
-                        small(u64::from(connection.0))
+                        small(connection.0)
                     }
                     None => Ok(nil),
                 }
@@ -2058,6 +2058,10 @@ mod tests {
         assert!(owners.admits(Handle(5), Some(task)), "a handle never seen");
         assert!(!owners.admits(Handle(5), Some(evaluation)));
         assert!(owners.admits(Handle(1), None), "the host's own call");
+        assert!(
+            owners.admits(Handle((1 << 32) + 1), Some(evaluation)),
+            "another handle, whatever its last 32 bits are"
+        );
         owners.offer(Handle(1), b"00112233445566778899aabbccddeeff".to_vec());
         assert!(!owners.claim(
             Handle(1),
@@ -2089,6 +2093,8 @@ mod tests {
         assert_eq!(integer(Oop::small_integer(5).unwrap()), Ok(5));
         assert_eq!(integer(Oop::NULL), Err(HostError::Unsupported));
         assert_eq!(handle(Oop::small_integer(7).unwrap()), Ok(Handle(7)));
+        let large = Oop::small_integer((1 << 32) + 7).unwrap();
+        assert_eq!(handle(large), Ok(Handle((1 << 32) + 7)));
         assert_eq!(
             handle(Oop::small_integer(-1).unwrap()),
             Err(HostError::Unsupported)

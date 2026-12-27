@@ -557,7 +557,7 @@ fn listener_source(
 /// the host bound and adopted, which the image serves instead of binding the port (a supervised
 /// child's private listener, `listenerHandle:`; ADR-035 J.6, slice WS-RJ2).
 fn mcp_setup_source(
-    (port, listener): (u16, Option<u32>),
+    (port, listener): (u16, Option<u64>),
     assets_dir: Option<&Path>,
     sources_dir: Option<&Path>,
     application: Option<&[String]>,

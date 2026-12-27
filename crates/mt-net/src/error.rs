@@ -58,7 +58,7 @@ impl NetError {
     }
 
     /// The error for an unknown or wrong-kind handle.
-    pub fn invalid_handle(handle: u32) -> Self {
+    pub fn invalid_handle(handle: u64) -> Self {
         Self::new(
             NetErrorKind::InvalidHandle,
             format!("handle {handle} is not open or not of the required kind"),

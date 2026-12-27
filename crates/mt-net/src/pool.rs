@@ -148,9 +148,10 @@ pub const MAX_READ_BYTES: usize = 1 << 20;
 /// kilobytes each; the bound keeps a mistaken path from filling the heap).
 pub const MAX_FILE_BYTES: usize = 16 << 20;
 
-/// A listener or connection handle; `0` is never valid.
+/// A listener or connection handle; `0` is never valid. A pool gives each number once: 64 bits
+/// outlast it, where 32 would begin again after 2³² connections and name one that is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Handle(pub u32);
+pub struct Handle(pub u64);
 
 impl fmt::Display for Handle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -779,11 +780,12 @@ type OpenConnection = (Arc<TcpStream>, Arc<AtomicBool>, Arc<Line>);
 
 #[derive(Default)]
 struct HandleTable {
-    next: u32,
-    listeners: HashMap<u32, ListenerEntry>,
-    connections: HashMap<u32, ConnectionEntry>,
+    /// The number given last.
+    next: u64,
+    listeners: HashMap<u64, ListenerEntry>,
+    connections: HashMap<u64, ConnectionEntry>,
     /// Connections begun and not found made yet ([`Operation::Begin`]).
-    attempts: HashMap<u32, Attempt>,
+    attempts: HashMap<u64, Attempt>,
 }
 
 impl HandleTable {
@@ -886,7 +888,7 @@ impl HandleTable {
     }
 
     fn close_all(&mut self) {
-        let handles: Vec<u32> = self
+        let handles: Vec<u64> = self
             .listeners
             .keys()
             .chain(self.connections.keys())
@@ -2000,6 +2002,66 @@ mod tests {
             .effect(),
             PrimitiveEffect::ExternalEffect
         );
+    }
+
+    /// More than 2³² handles have been given, among them those of a listener and of a connection
+    /// that is still open. A new connection takes the place of neither: each handle answers what
+    /// its own peer has sent, and closing one closes nothing else.
+    #[test]
+    fn a_handle_past_32_bits_names_its_own_connection() {
+        let patient = Some(Duration::from_secs(5));
+        let pool = ServicePool::new(2);
+        let run = |operation| {
+            let id = pool.submit(operation).unwrap();
+            let completion = pool.completions().wait_for(id, patient);
+            completion.expect("a completion within five seconds").result
+        };
+        let addr = (net::Ipv4Addr::LOCALHOST, 0).into();
+        let Ok(Outcome::Listening { listener, port }) = run(Operation::Listen { addr }) else {
+            panic!("no listener");
+        };
+        let connect = |text: &[u8]| {
+            let mut peer = TcpStream::connect((net::Ipv4Addr::LOCALHOST, port)).unwrap();
+            let accept = Operation::Accept {
+                listener,
+                timeout: patient,
+            };
+            let Ok(Outcome::Accepted { connection, .. }) = run(accept) else {
+                panic!("no connection");
+            };
+            peer.write_all(text).unwrap();
+            (connection, peer)
+        };
+        let read = |connection| {
+            run(Operation::Read {
+                connection,
+                max: 64,
+                timeout: patient,
+            })
+        };
+        let data = |text: &[u8]| Ok(Outcome::Data(text.to_vec()));
+
+        let (before, mut peer) = connect(b"before");
+        assert_eq!((listener, before), (Handle(1), Handle(2)));
+        // The next three numbers end in 32 bits like 0, the listener's and that connection's.
+        lock(&pool.shared.handles).next = u64::from(u32::MAX);
+        let (first, _first) = connect(b"first");
+        let (second, _second) = connect(b"second");
+        let (third, _third) = connect(b"third");
+        assert_eq!(first, Handle(1 << 32));
+        assert_eq!(read(second), data(b"second"));
+        assert_eq!(read(third), data(b"third"));
+        assert_eq!(read(before), data(b"before"));
+        assert_eq!(read(first), data(b"first"));
+        for handle in [second, third] {
+            assert_eq!(run(Operation::Close { handle }), Ok(Outcome::Closed));
+            assert_eq!(read(handle), Err(NetError::invalid_handle(handle.0)));
+        }
+        // The listener and the connection from before are still open.
+        peer.write_all(b"again").unwrap();
+        assert_eq!(read(before), data(b"again"));
+        let (last, _last) = connect(b"last");
+        assert_eq!(read(last), data(b"last"));
     }
 
     #[test]

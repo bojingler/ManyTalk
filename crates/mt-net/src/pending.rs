@@ -78,7 +78,7 @@ pub(crate) struct Pending {
 #[derive(Default)]
 struct State {
     rule: Option<PendingRule>,
-    listeners: HashSet<u32>,
+    listeners: HashSet<u64>,
     /// The connections that hold a place, each with its deadline, in the order of their acceptance.
     /// The rule stands still while there is one, so it is the order of their deadlines too.
     held: VecDeque<(Handle, Instant)>,
