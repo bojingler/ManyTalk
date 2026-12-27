@@ -2175,26 +2175,8 @@ impl Interpreter {
             !(process.level0_chain_open() && self.authority.is_shared_tag(request.tag)),
             "a chain of broader Level 0 allocates in a shared tag (ADR-028 C.2)"
         );
-        // ADR-028 F.2's application class (slice WS-L2.4; the fault-injection build only): the
-        // continuation's next application allocation after a release consults the governor at
-        // `afterLevel0EffectPublished`, and a failure is the allocator's, signalled by the
-        // allocating primitive's send as `ResourceExhausted`.
         #[cfg(feature = "fault-injection")]
-        if !request.runtime
-            && process
-                .level0
-                .as_deref()
-                .is_some_and(mt_process::level0::Level0Table::application_check_armed)
-            && self.level0_application_check(process)
-        {
-            return Err(crate::runtime::AllocFault::HeapExhausted.into());
-        }
-        // ADR-040 F.3 (the fault-injection build only): an allocation between the first rollback of
-        // a transfer out of a transaction and its arrival; the transfer makes none (F-34.3-689).
-        #[cfg(feature = "fault-injection")]
-        if mt_ledger::check_transferring(process.pid).is_err() {
-            return Err(crate::runtime::AllocFault::HeapExhausted.into());
-        }
+        self.injected_shortage(process, &request)?;
         if !request.runtime {
             match process.authority.alloc_stack.last().copied() {
                 // A selected lease, or the default lease selected again with its quota (A9.4).
@@ -2230,6 +2212,37 @@ impl Interpreter {
         let worker = self.worker;
         let mut roots: [&mut dyn Roots; 2] = [process, self];
         Ok(heap.allocator(worker, &mut roots).alloc(request)?)
+    }
+
+    /// The shortages that the fault hook injects into an allocation of `process` (the fault-injection
+    /// build only). An allocation through [`alloc`](Self::alloc) and its forms asks once, whichever way
+    /// it takes: the global one before it allocates, the local one of `--low-latency` when it has. Two
+    /// kinds never ask: a Float or a large Integer, which `mt-values` allocates, and what
+    /// [`alloc_rooted`](Self::alloc_rooted) makes (messages, `Process` objects, futures, leases).
+    ///
+    /// - ADR-028 F.2's application class (slice WS-L2.4): the continuation's next application
+    ///   allocation after a release consults the governor at `afterLevel0EffectPublished`, and a
+    ///   failure is the allocator's, signalled by the allocating primitive's send as
+    ///   `ResourceExhausted`.
+    /// - ADR-040 F.3: an allocation between the first rollback of a transfer out of a transaction and
+    ///   its arrival; the transfer makes none (F-34.3-689).
+    #[cfg(feature = "fault-injection")]
+    pub(crate) fn injected_shortage(
+        &self,
+        process: &mut Process,
+        request: &mt_heap::AllocRequest,
+    ) -> Result<(), VmError> {
+        let armed = !request.runtime
+            && process
+                .level0
+                .as_deref()
+                .is_some_and(mt_process::level0::Level0Table::application_check_armed);
+        if (armed && self.level0_application_check(process))
+            || mt_ledger::check_transferring(process.pid).is_err()
+        {
+            return Err(crate::runtime::AllocFault::HeapExhausted.into());
+        }
+        Ok(())
     }
 
     /// Allocates with `roots` and the interpreter as roots (two processes at once, e.g. a

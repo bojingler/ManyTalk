@@ -250,6 +250,8 @@ impl Interpreter {
                     && heap.object_words(oop) <= mt_heap::MAX_LOCAL_WORDS,
                 "the fast path placed an object the slow path would not"
             );
+            #[cfg(feature = "fault-injection")]
+            self.injected_shortage(process, &request)?;
             return Ok(oop);
         }
         self.alloc_low_latency_slow(heap, process, request)
@@ -313,7 +315,11 @@ impl Interpreter {
                     self.local_collect(heap, process, None);
                 }
                 match heap.alloc_local(request) {
-                    Ok(oop) => return Ok(oop),
+                    Ok(oop) => {
+                        #[cfg(feature = "fault-injection")]
+                        self.injected_shortage(process, &request)?;
+                        return Ok(oop);
+                    }
                     Err(LocalRefused::Full) => loop {
                         // Counted as the local space's stop, not a request (slice WS-E11); led
                         // only while still refused after a stop this worker parked through
@@ -324,7 +330,11 @@ impl Interpreter {
                         };
                         if self.local_route(heap, process, &request).is_ok() {
                             match heap.alloc_local(request) {
-                                Ok(oop) => return Ok(oop),
+                                Ok(oop) => {
+                                    #[cfg(feature = "fault-injection")]
+                                    self.injected_shortage(process, &request)?;
+                                    return Ok(oop);
+                                }
                                 Err(LocalRefused::Full) if !led => continue,
                                 Err(_) => {}
                             }

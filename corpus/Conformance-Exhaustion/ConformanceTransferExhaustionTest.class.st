@@ -4,8 +4,8 @@ what the reconstruction needs, and reports a shortage there. ManyTalk builds the
 the point of call, so a reconstruction that fails after the rollback is a path it does not have. The two
 tests show both halves: a shortage at any allocation of the extraction is signalled at the send, with
 nothing unwound (#transferExtract); and the transfer makes no allocation between its first rollback and
-the start of what it leads to, where a shortage could stop it (#transferPerform). A third shows that the
-second would notice one.
+the start of what it leads to, where a shortage could stop it (#transferPerform). Two more show that the
+second would notice one, and that a shortage strikes the allocation it is meant for.
 
 Each runs under RuntimeFaultInjection failAt:class:operation:nth:during: and skips without the cargo
 feature fault-injection."
@@ -128,4 +128,25 @@ ConformanceTransferExhaustionTest >> testAnAllocationOfACleanupAfterTheRollbackW
 				do: [ :shortage | shortage return: #shortage ] ].
 	self assert: fired.
 	self assert: #shortage equals: answer
+]
+
+{ #category : #tests }
+ConformanceTransferExhaustionTest >> testAShortageStrikesTheAllocationThatItNames [
+	"The ensure: block allocates twice after the rollback. The first or the second allocation fails, as nth
+	says, and nothing asks a third time: each asks once, and a refusal is the allocation's own. Under
+	--low-latency the two take different ways into the process's own space."
+	| outcomes |
+	outcomes := (1 to: 3) collect: [ :nth | | var answer fired |
+		answer := nil.
+		fired := self
+			failAt: #duringFailureEncoding
+			operation: #transferPerform
+			nth: nth
+			during: [
+				answer := [ [ Error signal: 'outside' ] on: Error do: [ :e |
+						[ Transaction atomic: [ e retryUsing: [ #replaced ] ] ] ensure: [ Array new: 3. Array new: 3 ] ] ]
+					on: ResourceExhausted
+					do: [ :shortage | shortage return: #shortage ] ].
+		{ fired. answer } ].
+	self assert: { { true. #shortage }. { true. #shortage }. { false. #replaced } } equals: outcomes asArray
 ]
