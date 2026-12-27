@@ -1,7 +1,7 @@
 ---
 name: operating
 description: >-
-  Running a TESSERA group as node processes on one machine: what a node is (TesseraNodeMain,
+  Running a TESSERA group as node processes on one machine or several: what a node is (TesseraNodeMain,
   TesseraNodeLoop, TesseraFileStore over run --data-dir, its machine's keys and credential, its
   voter's lease), giving a deployment its keys (TesseraTrustSetup's steps, letting machines enroll
   on a secret, contested machines, TesseraCredentialKeeper), revoking a machine and bringing it
@@ -10,9 +10,8 @@ description: >-
   --data-dir, --keys-dir, --secrets-dir, --no-step-limit, the ready lines), stopping and killing
   them, the authority's outages, a caller in another process (TesseraAuthorityClient, TesseraNodeClient,
   redirects, retries under the same key), the non-production journal's process
-  (TesseraJournalMain), what survives a node's end, damage that stops a node, and the limits of
-  this branch (loopback only, one group, fixed membership). Use
-  when setting up a deployment, starting, stopping or restarting TESSERA nodes or the journal,
+  (TesseraJournalMain), what survives a node's end, damage that stops a node, and the limits
+  (one group, fixed membership, 8 MiB a home). Use when setting up a deployment, starting, stopping or restarting TESSERA nodes or the journal,
   writing a caller of a group, or reading why a node did not start or ended.
 ---
 
@@ -29,8 +28,8 @@ group is `tessera:testing`; what each answer means is `tessera:requests`.
   log as segments of checksummed records, each synced before it is acknowledged, and the term
   and vote in two copies.
 - **Its replica of the home**, which applies every committed entry in order (§2.2).
-- **Two loopback ports**: a *peer port* the other nodes connect to, a *client port* callers
-  connect to.
+- **Two ports**, on loopback or on an address granted to it: a *peer port* the other nodes connect
+  to, a *client port* callers connect to.
 - **Its machine's trust store and keys**: which deployment it belongs to, the credential that says
   what the machine may do, and the private key by which it proves who it is.
 - **Its voter's lease** from the identity authority: without a live one the voter writes nothing
@@ -261,10 +260,12 @@ response kind
 - **Why a node ended** is on its standard error: an error nothing handled ends the process with
   a line `Unhandled <class>: <text>`. Keep each node's standard error in a file.
 
-## Limits on this branch
+## Limits
 
-- Loopback only: a deployment's processes run on one machine until TM7's connections between
-  machines.
+- TESSERA is new and has run in tests only: keep nothing in it that you have nowhere else.
+- A home may take 8 MiB on a node, with its log and its pending effects.
+- On several machines each process is granted the addresses it uses, `run --listen <address>:<port>`
+  and `run --connect <address>:<port>`: the page's section "On several machines".
 - The issuer's key and the trust root's stay; a machine's key pair changes by `rotate:`.
 - A caller closes its session at the authority's process (`TesseraAuthorityClient close:as:`);
   the homes learn of it by their own requests for certification over the same wire.
