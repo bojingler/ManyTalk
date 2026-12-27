@@ -18,10 +18,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   states every difference from the specification. Machines prove who they are, and everything between them
   goes over TLS 1.3 with keys that stand up to quantum computers.
 - **It is an application project in this repository**, `tessera/`, built over the kernel with `--project`.
-  A kernel image holds none of its classes, and the release archive does not hold the project yet: it is
-  in the repository. Its own changelog (`tessera/CHANGELOG.md`) tells how it came about, its roadmap
-  (`tessera/ROADMAP.md`) what is left, and its pages for developers begin with the guide
-  (`tessera/docs/guide.md`). A Claude Code plugin of its own, `tessera`, stands beside `manytalk`.
+  A kernel image holds none of its classes. The release archive holds TESSERA's specification and design
+  record, and `manytalk` the parts under the hood, but not the project itself: that is in ManyTalk's
+  repository on GitHub, in the directory `tessera/` under the release's tag. Its own changelog
+  (`tessera/CHANGELOG.md`) tells how it came about, its roadmap (`tessera/ROADMAP.md`) what is left, and
+  its pages for developers begin with the guide (`tessera/docs/guide.md`). A Claude Code plugin of its
+  own, `tessera`, stands beside `manytalk`.
 
 What it needed under the hood is part of ManyTalk (the design record
 [ADR-T01](docs/adr/ADR-T01-tessera-remote-objects.md), whose table F names each item):

@@ -237,6 +237,11 @@ not trust.
 - [Conformance](docs/conformance.md) — how the specification is turned into tests; the
   staged-conformance statement of ManyTalk 0.9, the stage-7 and stage-8 gates and the release
   gate with the collector's checks
+- [TESSERA's specification](spec/TESSERA_foundation_specification.md) and
+  [its design record](docs/adr/ADR-T01-tessera-remote-objects.md) — remote objects, an extension of
+  ManyTalk. A release archive holds these documents, and its `manytalk` the parts under the hood; the
+  extension itself is not in the archive but in ManyTalk's repository on GitHub, in the directory
+  `tessera/` under the release's tag
 - [Programming-model examples](docs/programming-model/README.md) — the §33.6 examples, each an
   executable class with its narrative
 - [Compatibility plan](docs/compatibility-plan.md) — classic behaviour the kernel deliberately
