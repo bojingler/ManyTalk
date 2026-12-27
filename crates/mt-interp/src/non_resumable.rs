@@ -107,7 +107,7 @@ impl IdentitySet {
     }
 
     /// Whether `object`, a reference, is an entry.
-    fn contains(&self, heap: &SharedHeap, object: Oop) -> bool {
+    pub(crate) fn contains(&self, heap: &SharedHeap, object: Oop) -> bool {
         fence(Ordering::Acquire);
         let table = self.table();
         // `nil`, which is what a cleared place holds, is no entry.
@@ -117,8 +117,30 @@ impl IdentitySet {
         search(heap, table, object).is_ok()
     }
 
+    /// Whether there is an entry beside `object` that has its identity hash and is `like` it.
+    pub(crate) fn has_twin(
+        &self,
+        heap: &SharedHeap,
+        object: Oop,
+        like: impl Fn(Oop) -> bool,
+    ) -> bool {
+        fence(Ordering::Acquire);
+        let table = self.table();
+        if table.is_null() {
+            return false;
+        }
+        let hash = heap.ident_hash(object);
+        let last = heap.len(table) - 1;
+        // Wherever they were entered, those with one hash stand before the first empty place.
+        (0..=last)
+            .map(|n| heap.slot(table, (hash as usize + n) & last))
+            .take_while(|&entry| entry != EMPTY)
+            .filter(|&entry| entry != heap.nil() && entry != object)
+            .any(|entry| heap.ident_hash(entry) == hash && like(entry))
+    }
+
     /// Adds `object`, which may be an entry already, or answers how many places a new table needs.
-    fn insert(&self, heap: &SharedHeap, object: Oop) -> Result<(), usize> {
+    pub(crate) fn insert(&self, heap: &SharedHeap, object: Oop) -> Result<(), usize> {
         let mut taken = self.write();
         let table = self.table();
         if table.is_null() {
@@ -142,7 +164,7 @@ impl IdentitySet {
 
     /// Installs `table`, a fresh weak object of [`places_for`]'s length, with the entries that live;
     /// not when it is too small for them by now, or when the current one has room again.
-    fn replace(&self, heap: &SharedHeap, table: Oop) {
+    pub(crate) fn replace(&self, heap: &SharedHeap, table: Oop) {
         let mut taken = self.write();
         let old = self.table();
         let live = if old.is_null() {

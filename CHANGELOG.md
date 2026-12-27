@@ -394,8 +394,9 @@ with one of these names is refused when its image is built: give it another name
   `readWrite`, `readOnly` and `footprint` only in the turn that had made the storage, and
   `OwnershipError` in every later one.
 - **The records of a shared storage's footprints end with its manager** (ADR-018 G.3). One record for
-  each `control footprint` stayed until the program ended. Those of a process or an actor that has ended
-  are freed now. `isValid` keeps the answer it had.
+  each `control footprint` stayed until the program ended. A storage has one now, however often it is asked
+  for, so a loop that lends it no longer grows, and those of a process or an actor that has ended are freed.
+  `isValid` keeps the answer it had.
 - **A footprint descriptor from a saved image is invalid for good** (§4.13.4; ADR-017 H). No registration
   lives on in an image. The numbers of the footprints began at 0 again after a load, though, so that an
   old descriptor could answer `true` to `isValid` when a new registration had taken its number.

@@ -2189,6 +2189,16 @@ impl SharedHeap {
         self.header1(oop).ident_hash()
     }
 
+    /// Debug builds, for the tests: gives `oop` the identity hash `hash`, for which nobody has asked yet.
+    /// Two objects share one too seldom for a test to wait for it.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn set_ident_hash(&self, oop: Oop, hash: u32) {
+        let (space, i) = self.locate(oop);
+        let header = Header1::from_raw(space.load(i + 1));
+        space.store(i + 1, header.with_ident_hash(hash).raw());
+    }
+
     /// [`ident_hash`](Self::ident_hash) always inlined, `locate` and the load of H1 with it: the
     /// method cache's key on every send's lookup (`mt_interp::send::selector_key`; ADR-026 B.5 as
     /// amended for 0.7.0, slice WS-SC1), where x86-64's inliner left `header1` a call.

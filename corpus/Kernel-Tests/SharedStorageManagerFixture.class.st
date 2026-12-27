@@ -53,6 +53,12 @@ SharedStorageManagerFixture >> firstIsValid [
 ]
 
 { #category : #turns }
+SharedStorageManagerFixture >> wholeIsValid [
+	"Whether the footprint of the whole storage is valid."
+	^ control footprint isValid
+]
+
+{ #category : #turns }
 SharedStorageManagerFixture >> register: aKind in: aStorage [
 	"FootprintDescriptorTest class >> register:markedIn:, in a turn of mine."
 	ranges := FootprintDescriptorTest register: aKind markedIn: aStorage.

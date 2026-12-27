@@ -3739,6 +3739,9 @@ const NOT_THE_MANAGER: &str =
 /// read-only `FootprintDescriptor` of kind `#sharedStorage` covering every cell, for the
 /// storage's manager only (`OwnershipError`). Its `region` is nil. It grants nothing (§4.11.2);
 /// `target` answers a reference to the storage to whoever may have one (`footprint_target`).
+///
+/// A storage has one such footprint, as a region has, which stands for it however often it is asked for
+/// ([`whole_storage_id`]).
 pub fn shared_storage_footprint(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -3752,9 +3755,7 @@ pub fn shared_storage_footprint(
         Ok(control) => control,
         Err(out) => return Ok(out),
     };
-    let id = interp
-        .authority
-        .shared_storage_footprint(heap.ident_hash(storage), manager);
+    let (id, storage) = whole_storage_id(interp, heap, process, storage, manager)?;
     let descriptor = new_descriptor(
         interp,
         heap,
@@ -3771,6 +3772,48 @@ pub fn shared_storage_footprint(
     )?;
     let descriptor = record_storage_descriptor(interp, heap, process, descriptor, manager)?;
     Ok(PrimResult::Return(descriptor))
+}
+
+/// The footprint of the whole of `storage`, which `manager` manages, and the storage's current oop: a GC
+/// point. The one that the tables keep, once it has been asked for; else a new one, which they keep from
+/// then on.
+///
+/// They keep it by the identity hash, which two storages may share. So the session knows the storage
+/// itself for which one is kept, weakly (`World::whole_storages`). While that one lives, a second
+/// storage of the same manager with its hash gets a new number at each question, and no two storages
+/// ever have the same. Once it has died, a collection forgets it, and the next such storage takes its
+/// place in the tables. One manager asks at a time: a process, or an actor in its turn. A storage without
+/// a cell gets a new one each time too: nothing it is lent for overlaps, but one footprint named twice
+/// would be refused (§4.13.4, §4.16.3).
+fn whole_storage_id(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    storage: Oop,
+    manager: Domain,
+) -> Result<(FootprintId, Oop), VmError> {
+    use mt_core::layout::shared_storage_object as so;
+    let hash = heap.ident_hash(storage);
+    if interp.world.whole_storages.contains(heap, storage)
+        && let Some(id) = interp.authority.read().whole_storage(hash, manager)
+    {
+        return Ok((id, storage));
+    }
+    let id = interp.authority.shared_storage_footprint(hash, manager);
+    let managed_alike = |other| heap.slot(other, so::MANAGER) == heap.slot(storage, so::MANAGER);
+    let twin = (interp.world.whole_storages).has_twin(heap, storage, managed_alike);
+    if twin || cells::cell_count(heap, storage) == Some(0) {
+        return Ok((id, storage));
+    }
+    let storage = interp.record_weakly(
+        heap,
+        process,
+        storage,
+        |interp, storage| (interp.world.whole_storages).insert(&interp.shared_heap, storage),
+        |interp, table| (interp.world.whole_storages).replace(&interp.shared_heap, table),
+    )?;
+    (interp.authority.write()).keep_whole_storage(hash, manager, id);
+    Ok((id, storage))
 }
 
 /// Records the descriptor of a shared storage's footprint, whole or a range, for the end of `manager`, the

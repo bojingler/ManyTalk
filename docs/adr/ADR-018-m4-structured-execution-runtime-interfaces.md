@@ -5639,7 +5639,16 @@ with the turn. An actor travels in an image under its id, and manages its storag
 storage name the shared region, which never retires, so the record of every `control footprint` stayed.
 The tables now keep them by manager, and a retirement batch frees those of the processes and actors it
 finds ended (`SharedTables::retire_owners`). Each id keeps its answer to `isValid`. A manager that lives
-on keeps the record of every footprint it has asked for.
+on keeps the records of its registrations. The whole storage has one, as a whole region has, however
+often `control footprint` is asked for (since 2026-12-27; until then each question made a record of about 245
+bytes, so that a process which lent a storage in a loop grew with each turn, in 0.10.0 as well). The tables
+keep it by the manager and the storage's identity hash (`keep_whole_storage`), and the session holds the
+storage for which one is kept weakly (`World::whole_storages`), since a hash is not unique: a second storage
+of that manager with the same hash gets a new number at each question while the first lives. When the first has
+died, and every descriptor of it, since these keep it alive, the next one takes its place, and the old number
+is invalid for good. So no two storages ever share one. The weak table has two to eight places for each storage
+in it, 16 at the least, and a collection looks at each place once: 2,048 for 1,000 storages. An empty storage gets a new one each time as well, as before, since an empty
+footprint that is named twice in a plan is refused. The descriptors are as many as were asked for.
 
 **The descriptor** of a range has the kind `#range`, `region` nil and `target` nil. The storage's object
 lies in a third hidden slot, `STORAGE`, also for the whole storage's footprint; the coverage of a borrow

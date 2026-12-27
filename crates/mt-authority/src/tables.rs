@@ -816,6 +816,9 @@ pub struct AuthorityTables {
     /// records go when it has ended ([`retire_storage_footprints`](Self::retire_storage_footprints)):
     /// no region's retirement frees them.
     storage_footprints: HashMap<Domain, BTreeSet<u32>>,
+    /// The footprint that stands for a whole storage, by its manager and its identity hash
+    /// ([`keep_whole_storage`](Self::keep_whole_storage)).
+    whole_storages: HashMap<(Domain, u32), FootprintId>,
     /// One past the highest footprint id issued; ids are never reissued.
     next_footprint: u32,
     /// The freed footprint ids that were valid when their record was freed (G.3).
@@ -951,6 +954,7 @@ impl AuthorityTables {
             sealed_regions: Bits::default(),
             footprints: IdMap::default(),
             storage_footprints: HashMap::new(),
+            whole_storages: HashMap::new(),
             ranges: IdMap::default(),
             next_footprint: 0,
             valid_freed: Bits::default(),
@@ -2015,6 +2019,14 @@ impl AuthorityTables {
         let valid = self.footprint_is_valid(id);
         self.unindex_range(id);
         let record = self.footprints.remove(&id.0);
+        if let Some(FootprintKind::SharedStorage {
+            storage_hash,
+            manager,
+        }) = record.as_ref().map(|r| &r.kind)
+            && self.whole_storages.get(&(*manager, *storage_hash)) == Some(&id)
+        {
+            self.whole_storages.remove(&(*manager, *storage_hash));
+        }
         if let Some(manager) = record.and_then(|r| r.kind.storage_manager())
             && let Some(managed) = self.storage_footprints.get_mut(&manager)
         {
@@ -2556,7 +2568,8 @@ impl AuthorityTables {
 
     /// A footprint of every cell of the shared storage whose storage object has identity hash
     /// `storage_hash` and whose manager is `manager` (ADR-018 B.5): the manager's check is the
-    /// caller's, who holds the storage's control. Not a registration.
+    /// caller's, who holds the storage's control. Not a registration. Another one each time: the caller
+    /// knows the storage itself, and asks [`whole_storage`](Self::whole_storage) first.
     pub fn shared_storage_footprint(&mut self, storage_hash: u32, manager: Domain) -> FootprintId {
         let region = self.shared_region();
         let kind = FootprintKind::SharedStorage {
@@ -2564,6 +2577,26 @@ impl AuthorityTables {
             manager,
         };
         self.add_footprint(region, kind)
+    }
+
+    /// The footprint kept for the whole storage of `manager` with the identity hash `storage_hash`.
+    pub fn whole_storage(&self, storage_hash: u32, manager: Domain) -> Option<FootprintId> {
+        self.whole_storages.get(&(manager, storage_hash)).copied()
+    }
+
+    /// Keeps `id` as the footprint that stands for the whole storage however often it is asked for,
+    /// as a region has one: a record for each question would stay until the manager ends. An identity
+    /// hash is not unique. The caller keeps one for one living storage alone of those that share a hash
+    /// and a manager, and recognises it itself: the tables hold no objects.
+    ///
+    /// So one that was kept there before is a storage's that has died, and with it every descriptor that
+    /// named it. It ends here, invalid for good.
+    pub fn keep_whole_storage(&mut self, storage_hash: u32, manager: Domain, id: FootprintId) {
+        let before = self.whole_storages.insert((manager, storage_hash), id);
+        if let Some(ended) = before.filter(|&before| before != id) {
+            self.invalidate(ended);
+            self.free_footprint(ended);
+        }
     }
 
     /// Registers `ranges`, each `(first, len)` in cells from 0, of the shared storage whose storage
@@ -3887,6 +3920,29 @@ mod tests {
         assert!(t.footprint(by_actor).is_some());
         assert_eq!(t.retire_storage_footprints(ended), 0);
         assert!(t.storage_managers(&[7], false).is_empty());
+    }
+
+    #[test]
+    fn what_is_kept_for_a_whole_storage_goes_with_its_manager() {
+        // §4.14.1, ADR-018 G.3: one for a hash and a manager, the last that was kept.
+        let mut t = AuthorityTables::new();
+        let (one, two) = (Domain::Process(7), Domain::Process(8));
+        let ids = [one, one, two].map(|manager| t.shared_storage_footprint(0x50, manager));
+        assert_eq!(t.whole_storage(0x50, one), None);
+        t.keep_whole_storage(0x50, one, ids[0]);
+        t.keep_whole_storage(0x50, two, ids[2]);
+        assert_eq!(t.whole_storage(0x50, one), Some(ids[0]));
+        // Another storage with that hash comes when the first has died, whose footprint ends.
+        t.keep_whole_storage(0x50, one, ids[1]);
+        assert!(t.footprint(ids[0]).is_none() && !t.footprint_is_valid(ids[0]));
+        for _ in 0..2 {
+            assert_eq!(t.whole_storage(0x50, one), Some(ids[1]));
+            assert!(t.footprint_is_valid(ids[1]));
+            t.keep_whole_storage(0x50, one, ids[1]);
+        }
+        assert_eq!(t.retire_storage_footprints(one), 1);
+        assert_eq!(t.whole_storage(0x50, one), None);
+        assert_eq!(t.whole_storage(0x50, two), Some(ids[2]));
     }
 
     #[test]

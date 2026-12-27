@@ -1839,7 +1839,8 @@ fn registrations_end_with_the_image() {
     assert_eq!(
         s.int(
             "| actor | actor := (Actor spawn: SharedStorageManagerFixture) reference. \
-             (actor request: #makeStorage) value. (actor request: #registerTwo) value"
+             (actor request: #makeStorage) value. (actor request: #wholeIsValid) value. \
+             (actor request: #registerTwo) value"
         ),
         12
     );
@@ -1868,6 +1869,12 @@ fn registrations_end_with_the_image() {
     let valid = "(self request: #firstIsValid) value ifTrue: [ 1 ] ifFalse: [ 0 ]";
     let registered = "(self request: #registeredCount) value";
     assert_eq!([ask(&mut s, valid), ask(&mut s, registered)], [0, 0]);
+    // Nor does the footprint of the whole: the storage gets one in this session, and not one at each question.
+    let whole = "(self request: #wholeIsValid) value ifTrue: [ 1 ] ifFalse: [ 0 ]";
+    assert_eq!([ask(&mut s, whole), ask(&mut s, whole)], [1, 1]);
+    let id = mt_authority::FootprintId(issued);
+    assert!(s.interp.authority.footprint(id).is_some());
+    assert_eq!(s.interp.authority.next_footprint_id(), issued + 1);
     let others = "| control | control := SharedStorage managedSize: 4 initial: 0. \
          (control registerDisjointRanges: #( #(1 1) #(2 1) #(3 1) )) size";
     assert_eq!(s.int(others), 3);
@@ -2055,6 +2062,91 @@ fn a_batch_looks_at_the_descriptors_of_the_managers_that_have_ended() {
             let looked_at = s.interp.retirement().descriptors();
             assert_eq!(looked_at, ending as u64, "{kept} kept, {ending} ended");
         }
+    }
+}
+
+/// ADR-018 G.3, §4.14.1: a storage has one footprint of the whole, which stands for it however often its
+/// manager asks, so that a loop that lends it leaves no record at each turn.
+#[test]
+fn a_storage_has_one_footprint_however_often_it_is_asked_for() {
+    let mut s = Session::open(1, None);
+    let issued = |s: &Session| s.interp.authority.next_footprint_id();
+    let before = issued(&s);
+    let valid = s.int(
+        "| control two | control := SharedStorage managedSize: 2 initial: 0. two := SharedStorage managedSize: 2 initial: 0.
+         two footprint.
+         (1 to: 1000) inject: 0 into: [ :sum :i |
+             (TaskScope run: [ :scope |
+                 (scope fork: [ 1 ] under: (BorrowRequest exclusive: control footprint)) value ])
+                 + sum ]",
+    );
+    assert_eq!((valid, issued(&s) - before), (1000, 2));
+}
+
+/// ADR-018 G.3: an identity hash is not unique, and the tables know a storage by its hash. Two storages of
+/// one actor, given one hash, are kept apart in every answer, whichever is asked for first, and only the one
+/// for which the tables keep a footprint of the whole gets the same number again. Once that one has died, the
+/// next storage with its hash takes its place, and its number is invalid for good.
+#[cfg(debug_assertions)]
+#[test]
+fn two_storages_with_one_identity_hash_have_footprints_of_their_own() {
+    use mt_authority::FootprintId;
+    use mt_core::layout::shared_storage_control as sc;
+    let ask = |s: &mut Session, message: &str| {
+        let method = s.compile(&format!("(self request: {message}) value"));
+        let keeper = s.interp.ledger.actor_ids()[0];
+        let actor = s.interp.ledger.with_actor(keeper, |r| r.reference).unwrap();
+        let process = s.interp.spawn(&mut s.heap, actor, method, &[]).unwrap();
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        let pid = executor.admit(process).expect("admitted");
+        match executor.run_until(pid, Some(50_000_000), None) {
+            Run::Done(v) => v.small_integer_value().expect("a SmallInteger"),
+            other => panic!("{message}: {other:?}"),
+        }
+    };
+    let storage = |s: &Session, slot| {
+        let keeper = s.interp.ledger.actor_ids()[0];
+        let behaviour = s.interp.ledger.with_actor(keeper, |r| r.behaviour).unwrap();
+        s.heap.slot(s.heap.slot(behaviour, slot), sc::STORAGE)
+    };
+    let collect = |s: &mut Session| assert_eq!(s.int("RuntimeDiagnostics collectGarbage. 1"), 1);
+    let issued = |s: &Session| s.interp.authority.next_footprint_id();
+    for one_first in ["true", "false"] {
+        let mut s = Session::open(1, None);
+        // The global keeps the actor between its turns.
+        let make = "Smalltalk at: #TwinStorages put: (Actor spawn: SharedStorageTwinFixture) reference. \
+                    ((Smalltalk at: #TwinStorages) request: #makeBoth) value";
+        assert_eq!(s.int(make), 0);
+        s.drain();
+        let hash = s.heap.ident_hash(storage(&s, 0));
+        assert_ne!(s.heap.ident_hash(storage(&s, 1)), hash);
+        s.heap.set_ident_hash(storage(&s, 1), hash);
+        // One number for the storage that is asked for first, and one at each of ten questions for the
+        // other.
+        let before = issued(&s);
+        assert_eq!(ask(&mut s, &format!("#askOneFirst: with: {one_first}")), 0);
+        assert_eq!(issued(&s) - before, 11);
+        for _ in 0..2 {
+            assert_eq!(ask(&mut s, "#wrongAnswers"), 0);
+            collect(&mut s);
+        }
+        if one_first == "false" {
+            continue;
+        }
+        // One dies, and with it the descriptor that is left of it, held weakly. Another storage with its
+        // hash gets a number of its own, and the same one from then on.
+        let old = FootprintId(before);
+        assert!(s.interp.authority.footprint_is_valid(old));
+        assert_eq!(ask(&mut s, "#dropOne"), 0);
+        collect(&mut s);
+        assert_eq!(ask(&mut s, "#renewOne"), 0);
+        s.heap.set_ident_hash(storage(&s, 0), hash);
+        let before = issued(&s);
+        assert_eq!(ask(&mut s, "#askOneFirst: with: true"), 0);
+        assert_eq!(issued(&s) - before, 11);
+        assert!(s.interp.authority.footprint(old).is_none());
+        assert!(!s.interp.authority.footprint_is_valid(old));
+        assert_eq!(ask(&mut s, "#wrongAnswers"), 0);
     }
 }
 

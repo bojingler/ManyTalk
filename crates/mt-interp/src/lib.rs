@@ -594,6 +594,9 @@ pub struct World {
     /// storage's manager: what the end of a manager has to find, since no list of its registrations is
     /// sure to be left (`retirement`).
     storage_descriptors: StorageDescriptors,
+    /// The shared storages, held weakly, for whose whole the tables keep a footprint
+    /// (`AuthorityTables::keep_whole_storage`): of those with one manager and one identity hash one alone.
+    whole_storages: IdentitySet,
     /// The governor `faultInject` installed for the running block.
     fault_scope: Mutex<Option<Arc<CountingGovernor>>>,
     /// The retirement batches of the session (ADR-018 G.3; [`retirement`]).
@@ -725,6 +728,7 @@ impl World {
             non_resumable: IdentitySet::new(),
             boundary_non_resumable: IdentitySet::new(),
             storage_descriptors: StorageDescriptors::new(),
+            whole_storages: IdentitySet::new(),
             fault_scope: Mutex::new(None),
             retirement: retirement::RetirementState::default(),
             sequential: Mutex::new(HashMap::new()),
@@ -1053,6 +1057,7 @@ impl World {
         self.non_resumable.trace(visitor);
         self.boundary_non_resumable.trace(visitor);
         self.storage_descriptors.trace(visitor);
+        self.whole_storages.trace(visitor);
         let mut methods = Oop::from_raw(self.jit_methods.load(Ordering::Acquire));
         if !methods.is_null() {
             visitor(&mut methods);
