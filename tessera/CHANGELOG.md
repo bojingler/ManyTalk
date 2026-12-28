@@ -33,6 +33,15 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   request after more than a second of quiet takes some 10 ms longer (a median of 48 to 50 ms, where it was 38 to 39), and
   some 25 where the node that the caller asks first does not lead.
 
+### A caller's patience (2026-12-28)
+
+- **A client tries to open its channel for as long as it was told, and no longer.** `to:port:role:over:within:` counted the
+  rests between its attempts and not the attempts. Where each takes two seconds, because the other machine is off,
+  `within: 1000` took 23 seconds, and the 20 seconds of the guide's example would have been seven minutes. It goes by
+  the clock now: 2.0 seconds in the same place, the last attempt going to its end.
+- The guide says that a caller waits for what it asks of the authority, and how it goes on with its requests meanwhile
+  ([docs/deploying.md](docs/deploying.md), "A caller").
+
 ### How soon a revocation counts (2026-12-28)
 
 - **A node or a journal on a forgotten path hears of a revocation within some 40 seconds, and not after ten minutes.** The

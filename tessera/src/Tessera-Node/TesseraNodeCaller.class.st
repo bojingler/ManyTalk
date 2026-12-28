@@ -718,24 +718,40 @@ TesseraNodeCaller >> deliveriesSince: aReading [
 
 { #category : #'the authority''s outages' }
 TesseraNodeCaller class >> commitsWithPorts: someClientPorts authorityPort: aPort [
-	"TM4's slice 4f4, the caller's side of the identity authority's outages across processes (§7.2 L2398–L2402): once a node tells the root and alice's session is issued, a new request every 100 ms — replenish the stock by one under a token of its own, its answer awaited for 2 s at most — each written as 'commit <ms>' or 'unanswered <ms>', <ms> my clock; every 2 s a new session for bob, written 'session <ms> <id>' or 'no session <ms>'. Runs until its process ends."
-	| caller var count var sessionAt |
-	caller := self ports: someClientPorts authorityPort: aPort.
+	"TM4's slice 4f4, the caller's side of the identity authority's outages across processes (§7.2 L2398–L2402): once a node tells the root and alice's session is issued, a new request every 100 ms — replenish the stock by one under a token of its own, its answer awaited for 2 s at most — each written as 'commit <ms>' or 'unanswered <ms>', <ms> my clock. A caller of its own in another Task asks for sessions meanwhile (askForSessionsWithPorts:authorityPort:): one that waits for an authority that is away would commit nothing, whatever the nodes do. Runs until its process ends."
+	| caller var count main places |
+	main := self.
+	places := someClientPorts asArray asReadOnlyCopy.
+	caller := self ports: places authorityPort: aPort.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
 	[ caller sessionFor: 'alice' ] whileFalse: [ SystemClock sleepMillis: 200 ].
-	Transcript show: 'caller ready'; cr.
+	self writeLine: 'caller ready'.
+	Task execute: [ main askForSessionsWithPorts: places authorityPort: aPort ].
 	count := 0.
-	sessionAt := caller now - 2000.
 	[ true ] whileTrue: [ | answer |
 		count := count + 1.
 		answer := caller submit: #replenish: with: #(1) token: 'outage-' , count printString as: 'alice' within: 2000.
-		Transcript show: ((answer notNil and: [ (answer at: 2) isCommitted ]) ifTrue: [ 'commit ' ] ifFalse: [ 'unanswered ' ]) , caller now printString; cr.
-		caller now - sessionAt >= 2000 ifTrue: [
-			sessionAt := caller now.
-			Transcript show: ((caller sessionFor: 'bob')
-				ifTrue: [ 'session ' , caller now printString , ' ' , (caller sessionNumberOf: 'bob') printString ]
-				ifFalse: [ 'no session ' , caller now printString ]); cr ].
+		self writeLine: ((answer notNil and: [ (answer at: 2) isCommitted ]) ifTrue: [ 'commit ' ] ifFalse: [ 'unanswered ' ]) , caller now printString.
 		SystemClock sleepMillis: 100 ]
+]
+
+{ #category : #'the authority''s outages' }
+TesseraNodeCaller class >> askForSessionsWithPorts: someClientPorts authorityPort: aPort [
+	"Ask the authority for a new session for bob every 2 s, or as soon as it is told that there is none where that takes longer, each written 'session <ms> <id>' or 'no session <ms>', until the process ends (commitsWithPorts:authorityPort:)."
+	| caller |
+	caller := self ports: someClientPorts authorityPort: aPort.
+	[ true ] whileTrue: [ | began |
+		began := caller now.
+		self writeLine: ((caller sessionFor: 'bob')
+			ifTrue: [ 'session ' , caller now printString , ' ' , (caller sessionNumberOf: 'bob') printString ]
+			ifFalse: [ 'no session ' , caller now printString ]).
+		SystemClock sleepMillis: (began + 2000 - caller now max: 0) ]
+]
+
+{ #category : #'the authority''s outages' }
+TesseraNodeCaller class >> writeLine: aString [
+	"aString and the line's end at once, so that no line of another Task comes between."
+	Transcript show: aString , String lf
 ]
 
 { #category : #history }

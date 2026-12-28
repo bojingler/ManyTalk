@@ -27,13 +27,11 @@ TesseraWireClient class >> to: aMachineId port: aPort role: aRole peerRole: anot
 
 { #category : #'instance creation' }
 TesseraWireClient class >> to: aMachineId port: aPort role: aRole peerRole: anotherRole over: someConnections within: someMillis [
-	"A client as to:port:role:peerRole:over: makes it, trying again every 100 ms while no channel opens, for at most someMillis; nil when none does."
-	| var client var waited |
-	waited := 0.
+	"A client as to:port:role:peerRole:over: makes it, trying again 100 ms after each attempt while no channel opens, until someMillis have passed; nil when none does. An attempt that has begun by then goes to its end: connectMillis more where nobody takes the connection, the opening deadline where somebody takes it and says nothing."
+	| var client deadline |
+	deadline := SystemClock monotonicMillis + someMillis.
 	[ client := self to: aMachineId port: aPort role: aRole peerRole: anotherRole over: someConnections.
-	  client isNil and: [ waited < someMillis ] ] whileTrue: [
-		SystemClock sleepMillis: 100.
-		waited := waited + 100 ].
+	  client isNil and: [ SystemClock monotonicMillis < deadline ] ] whileTrue: [ SystemClock sleepMillis: 100 ].
 	^ client
 ]
 

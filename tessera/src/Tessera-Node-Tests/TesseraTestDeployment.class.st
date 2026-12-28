@@ -38,8 +38,8 @@ TesseraTestDeployment class >> authorityOf: aDeploymentName leaseMillis: aMillis
 
 { #category : #connections }
 TesseraTestDeployment class >> clientAs: aMachine deployment: aDeploymentName port: aPort [
-	"A client of the authority's loop on aPort, tried again for two seconds, aMachine speaking in its role; nil where no channel opens."
-	^ self clientAs: aMachine deployment: aDeploymentName port: aPort within: 2000
+	"A client of the authority's loop on aPort, tried again for ten seconds, aMachine speaking in its role; nil where no channel opens."
+	^ self clientAs: aMachine deployment: aDeploymentName port: aPort within: 10000
 ]
 
 { #category : #connections }

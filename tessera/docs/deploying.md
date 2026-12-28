@@ -532,6 +532,10 @@ on what happened.
 | The other machine reads nothing of what is sent to it | ten seconds after it last took something | the same |
 | This machine slept, or its process was stopped | not for that alone; the seconds are counted while the process runs | the channels go on if the path still knows them |
 
+At a port where nobody listens an attempt is refused at once on macOS and Linux. Windows tries again by
+itself and says so after two seconds. No node waits for that, since its loop only begins a connection and goes on;
+a caller does, at each node whose process has ended.
+
 A process that got a message and has no answer ready says so within two seconds with a sign of four
 bytes. So a node or an authority that is slow is not taken for one that is gone, as long as its loop
 runs; a home may work on one request for as long as it did before. A loop that stands still for more
@@ -573,6 +577,12 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
 - **A caller that runs for days** calls the keeper's `step` from time to time, after its
   connections' `step`: that is what renews its machine's credential. One whose channels are refused
   calls `refreshWithin:`, which asks at once.
+- **What a caller asks of the authority, it waits for**: a session, a session stated anew
+  (`attest:as:`), a credential (`refreshWithin:`). While the authority's machine is off, each attempt takes
+  two seconds, on Windows also where only its process has ended, and `within:` says for how long attempts
+  are made. A caller that has requests to send
+  meanwhile asks in a Task of its own, with a keeper and connections of its own, which no other Task uses:
+  `TesseraNodeCaller commitsWithPorts:authorityPort:` does.
 - **`SessionUnverified`** says that the home cannot verify the caller's session: the credential that
   signed it fell under the floor. Ask the authority to state the session anew
   (`TesseraAuthorityClient attest:as:`; §6.5.5) and send the request again under the same key.
