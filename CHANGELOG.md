@@ -51,6 +51,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   signals an `Error`. For `=`, and for a comparison with a Fraction or a Float, it is what any object without room
   is: the process ends, and whoever made it receives a `ResourceExhausted`. Asking is no promise: where something
   else takes the memory in between, the program can still end. Nothing changes for shorter numbers.
+- **A decimal number with a very long fraction no longer stops the other processes** (`Json parse:`,
+  `String >> asNumber`, a Float in a source text; §1.11). In 0.10.1 and before, a power of ten as long as the
+  fraction was computed in one step, and nothing else ran meanwhile: some seconds for a JSON text of 1 MB, far more
+  for a longer one. Now a Float is computed from the first 800 digits and from whether anything but zeros follows
+  them. That is as exact: every text denotes the same Float as before. Integers and scaled decimals keep all their
+  digits, and a very long Integer still takes its time, in short steps.
 - **A `perform:` that performs itself no longer ends the whole program** (§27.2; ADR-011's amendment on a send that
   a primitive makes). In 0.10.1 and before, a `perform:withArguments:` whose arguments are a
   `perform:withArguments:` again, and so on, took stack of the thread that ran it for each, and a long chain

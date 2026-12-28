@@ -2431,3 +2431,46 @@ fn a_primitive_holds_no_more_than_it_has_asked_for() {
     seen(&mut s, ratio, "<", &[third]);
     assert!(most >= 1.0, "the question itself is counted: {most}");
 }
+
+/// The Float of a decimal number's text is decided by its first digits (`NumberParts class >>
+/// floatOfDigits:at:scale:`), so no Integer as long as the text arises, and no step takes as long as one.
+/// Counted, and not timed: arithmetic takes the memory of long Integers from the allocator of a debug build.
+#[test]
+fn a_long_fraction_is_read_without_a_long_integer() {
+    if !mt_heap::guard::settlement_guard_enabled() {
+        return;
+    }
+    // The digits of each text take more than 41,000 bytes as an Integer.
+    const LONGEST: usize = 1 << 13;
+    let mut s = Session::open();
+    let (sevens, zeros) = ("7".repeat(100_000), "0".repeat(100_000));
+    for text in [
+        format!("0.{sevens}"),
+        format!("{sevens}.5e-100000"),
+        format!("0.{zeros}1e100001"),
+        format!("1{zeros}.0e-100000"),
+        format!("0.5{zeros}1"),
+    ] {
+        let value: f64 = text.parse().unwrap();
+        let class = s.global("Json");
+        let reader = s.eval(class, "basicNew", &[]);
+        let at_reader = s.interp.pinned_roots().len() - 1;
+        let string = s.string(&text);
+        let _ = reader;
+        let reader = s.interp.pinned_roots()[at_reader];
+        let reader = s.eval(reader, "setText:", &[string]);
+        let tally = mt_core::no_alloc::Tally::start();
+        let read = s.eval(reader, "parse", &[]);
+        let longest = tally.longest();
+        assert_eq!(s.float_of(read), Some(value), "{}", &text[..9]);
+        assert!(longest <= LONGEST, "Json, {}: {longest}", &text[..9]);
+        let class = s.global("NumberParts");
+        let string = s.string(&text);
+        let parts = s.eval(class, "parse:", &[string]);
+        let tally = mt_core::no_alloc::Tally::start();
+        let read = s.eval(parts, "floatValue", &[]);
+        let longest = tally.longest();
+        assert_eq!(s.float_of(read), Some(value), "{}", &text[..9]);
+        assert!(longest <= LONGEST, "NumberParts, {}: {longest}", &text[..9]);
+    }
+}

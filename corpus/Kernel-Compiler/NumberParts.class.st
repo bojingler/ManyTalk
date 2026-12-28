@@ -195,6 +195,35 @@ NumberParts class >> floatOf: mantissa digits: digits scale: scale [
 ]
 
 { #category : #'float conversion' }
+NumberParts class >> floatOfDigits: count at: digitAt scale: scale [
+	"The Float nearest to the natural number of count decimal digits, times 10 raisedTo: scale. digitAt
+	answers the value of the digit at an index from 1 to count.
+	Its first maxFloatDigits digits decide, counted from the first that is not 0, and whether all that follow
+	them are zeros. For a point half way between two Floats has fewer digits, so that none lies between the
+	number and the one that has a single 1 in the place of all the rest. No Integer gets longer than that,
+	however long the text is, and no step takes longer."
+	| var first last var next var mantissa var digits |
+	first := 1.
+	[ first <= count and: [ (digitAt value: first) = 0 ] ] whileTrue: [ first := first + 1 ].
+	first > count ifTrue: [ ^ 0.0 ].
+	last := count min: first + self maxFloatDigits - 1.
+	mantissa := 0.
+	first to: last do: [ :index | mantissa := mantissa * 10 + (digitAt value: index) ].
+	digits := last - first + 1.
+	next := last + 1.
+	[ next <= count and: [ (digitAt value: next) = 0 ] ] whileTrue: [ next := next + 1 ].
+	next > count ifTrue: [ ^ self floatOf: mantissa digits: digits scale: scale + count - last ].
+	^ self floatOf: mantissa * 10 + 1 digits: digits + 1 scale: scale + count - last - 1
+]
+
+{ #category : #'float conversion' }
+NumberParts class >> maxFloatDigits [
+	"How many digits of a decimal number's text a Float is computed from (floatOfDigits:at:scale:). The
+	longest point half way between two Floats has 768."
+	^ 800
+]
+
+{ #category : #'float conversion' }
 NumberParts class >> quotientFloatOf: aNumerator over: aDenominator [
 	"The binary64 nearest to aNumerator / aDenominator (two positive Integers), rounded to nearest
 	even. The quotient is taken with at least 55 bits, two more than a Float holds, so that its
@@ -370,13 +399,13 @@ NumberParts >> floatValue [
 { #category : #converting }
 NumberParts >> decimalFloatValue [
 	"mantissa × 10^e rounded once to nearest even, however large the exponent is."
-	| fraction digits mantissa magnitude |
+	| fraction whole magnitude |
 	fraction := fractionDigits isNil ifTrue: [ '' ] ifFalse: [ fractionDigits ].
-	digits := integerDigits , fraction.
-	mantissa := digits inject: 0 into: [ :accumulator :each | accumulator * 10 + each digitValue ].
+	whole := integerDigits size.
 	magnitude := self class
-		floatOf: mantissa
-		digits: digits size
+		floatOfDigits: whole + fraction size
+		at: [ :index |
+			(index <= whole ifTrue: [ integerDigits at: index ] ifFalse: [ fraction at: index - whole ]) digitValue ]
 		scale: (exponent isNil ifTrue: [ 0 ] ifFalse: [ exponent ]) - fraction size.
 	^ negative ifTrue: [ magnitude negated ] ifFalse: [ magnitude ]
 ]

@@ -311,26 +311,30 @@ Json >> hexValueOfCode: code [
 
 { #category : #reading }
 Json >> parseNumber [
-	"RFC 8259 section 6. Without a fraction or exponent the result is an Integer, otherwise a Float."
-	| var negative integerStart integerPart integerDigits var fractionPart var fractionDigits var exponent var isFloat var value |
+	"RFC 8259 section 6. Without a fraction or exponent the result is an Integer, otherwise a Float.
+	Of a part with more than NumberParts maxFloatDigits digits only as many are computed while it is read:
+	a Float needs no more, and an Integer gets the others at the end."
+	| most var negative integerStart var integerPart integerDigits var fractionStart var fractionPart var fractionDigits var exponent var isFloat scale var value |
+	most := NumberParts maxFloatDigits.
 	negative := false.
 	self peekCode = 45 ifTrue: [ negative := true. self nextCode ].
 	(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected in JSON number' ].
 	integerStart := position.
-	integerPart := self parseDigits.
+	integerPart := self parseDigits: most.
 	integerDigits := position - integerStart.
 	(integerDigits > 1 and: [ (text at: integerStart) asInteger = 48 ]) ifTrue: [ ^ self error: 'leading zero in JSON number' ].
+	fractionStart := position.
 	fractionPart := 0.
 	fractionDigits := 0.
 	exponent := 0.
 	isFloat := false.
-	self peekCode = 46 ifTrue: [ | start |
+	self peekCode = 46 ifTrue: [
 		self nextCode.
 		isFloat := true.
-		start := position.
+		fractionStart := position.
 		(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected after the decimal point' ].
-		fractionPart := self parseDigits.
-		fractionDigits := position - start ].
+		fractionPart := self parseDigits: most.
+		fractionDigits := position - fractionStart ].
 	(self peekCode = 101 or: [ self peekCode = 69 ]) ifTrue: [ | var exponentNegative |
 		self nextCode.
 		isFloat := true.
@@ -338,20 +342,55 @@ Json >> parseNumber [
 		self peekCode = 43 ifTrue: [ self nextCode ].
 		self peekCode = 45 ifTrue: [ self nextCode. exponentNegative := true ].
 		(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected in JSON exponent' ].
-		exponent := self parseDigits.
+		exponent := self parseExponent.
 		exponentNegative ifTrue: [ exponent := exponent negated ] ].
-	isFloat ifFalse: [ ^ negative ifTrue: [ integerPart negated ] ifFalse: [ integerPart ] ].
-	value := NumberParts
-		floatOf: integerPart * (10 raisedTo: fractionDigits) + fractionPart
-		digits: integerDigits + fractionDigits
-		scale: exponent - fractionDigits.
+	isFloat ifFalse: [
+		integerDigits > most ifTrue: [
+			integerStart + most to: position - 1 do: [ :index | integerPart := integerPart * 10 + (self digitAt: index) ] ].
+		^ negative ifTrue: [ integerPart negated ] ifFalse: [ integerPart ] ].
+	scale := exponent - fractionDigits.
+	value := integerDigits + fractionDigits <= most
+		ifTrue: [
+			NumberParts
+				floatOf: integerPart * (10 raisedTo: fractionDigits) + fractionPart
+				digits: integerDigits + fractionDigits
+				scale: scale ]
+		ifFalse: [
+			NumberParts
+				floatOfDigits: integerDigits + fractionDigits
+				at: [ :index |
+					self digitAt: (index <= integerDigits
+						ifTrue: [ integerStart + index - 1 ]
+						ifFalse: [ fractionStart + index - integerDigits - 1 ]) ]
+				scale: scale ].
 	^ negative ifTrue: [ value negated ] ifFalse: [ value ]
 ]
 
 { #category : #private }
-Json >> parseDigits [
+Json >> parseDigits: most [
+	"The Integer of the digits from here on, the first most of them if there are more. All are read."
+	| end var value |
+	end := position + most.
+	value := 0.
+	[ position < end and: [ self isDigitCode: self peekCode ] ] whileTrue: [ value := value * 10 + (self nextCode - 48) ].
+	[ self isDigitCode: self peekCode ] whileTrue: [ position := position + 1 ].
+	^ value
+]
+
+{ #category : #private }
+Json >> parseExponent [
+	"The digits of an exponent as an Integer. It stops to grow where it is far greater than the number of digits
+	any text has: from there on the Float is 0 or infinite, whatever stands before the exponent."
 	| var value |
 	value := 0.
-	[ self isDigitCode: self peekCode ] whileTrue: [ value := value * 10 + (self nextCode - 48) ].
+	[ self isDigitCode: self peekCode ] whileTrue: [ | digit |
+		digit := self nextCode - 48.
+		value < 1000000000000000 ifTrue: [ value := value * 10 + digit ] ].
 	^ value
+]
+
+{ #category : #private }
+Json >> digitAt: index [
+	"The value of the digit at index of my text."
+	^ (text at: index) asInteger - 48
 ]
