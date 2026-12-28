@@ -944,11 +944,23 @@ interpreter and compiled code load that word at every send and backward jump any
 and the question is asked again. Only if the system refuses even the exact size at that push does the program
 still end.
 
-**What happens over the bound.** The runtime signals `ResourceExhausted` in the process, between two of its
-instructions, with the number of open calls and the bound. Handlers and `ensure:` blocks run as for any
-exception. For them there is room above the bound, an eighth of it and at least 4 MiB. The signal needs an
-activation on top. Where a native frame is there, as in a wait, a commit or an unwinding, the question comes
-again after the quantum, for which there is room once more.
+**What happens over the bound.** The runtime signals `ResourceExhausted` in the process, with the number of
+open calls and the bound. Handlers and `ensure:` blocks run as for any exception. For them there is room above
+the bound, an eighth of it and at least 4 MiB.
+
+**Where the signal comes.** Where a cancellation could be accepted (§8.2, §8.3), by the same conditions: an
+activation is on top, the next instruction is a send or a backward jump, before its effect, and no
+cancellation is masked. So a cleanup block runs whole, and what is written against a cancellation holds here
+too, as `DynamicBinding >> value:during:` and `AllocationDomain class >> select:during:` are, whose `ensure:`
+blocks restore the former binding or domain. A process that is elsewhere goes on in the room above the bound
+and is asked again:
+
+- between two such instructions, the quantum ends at the next one, by the bit in the attention word;
+- in a wait, a commit, an unwinding or a cleanup, the question comes again after the quantum.
+
+A recursion within a cleanup must end as well. Where it has used up the room above the bound, the signal comes
+in spite of the mask, and cuts that cleanup short. The same happens where the system refuses most of the
+storage that a quantum needs. Handlers and the unwinding then have as much room once more.
 
 A process that uses up that room too ends as a full heap ends one: `VmError::StackExhausted`, with the record
 of D199, so that whoever observes it gets a `ResourceExhausted` (`STACK_USED_UP` says that it was the stack).

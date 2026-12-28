@@ -512,10 +512,16 @@ impl Cancellation {
     /// not masked and this process has not accepted it yet. A plain word is consumed; a sticky
     /// one stays set for the other members, and this process records that it accepted it.
     pub fn accept(&mut self) -> bool {
-        if self.mask_depth != 0 {
+        if self.is_masked() {
             return false;
         }
         self.accept_in_join()
+    }
+
+    /// Whether no cancellation is delivered now, because a cleanup runs or a join waits (§8.2, §8.3). The
+    /// signal for the bound of the stacks asks the same.
+    pub fn is_masked(&self) -> bool {
+        self.mask_depth != 0
     }
 
     /// Whether the cancellation control transfer of this process has begun: it ends with the
