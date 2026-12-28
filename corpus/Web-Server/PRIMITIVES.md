@@ -31,8 +31,8 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   classifies every failure (`mt_net::NetErrorKind`: invalid handle, connection closed, refused
   remote binding, …); in M1 the kind is not passed to the image, so the Smalltalk message text
   describes the operation, not the operating-system reason.
-- **Authority**: the host reads the bytes of `netWrite`, the path of `fileRead` and the path and
-  contents of `fileWrite` without an authority context of its own, so the primitive authorizes
+- **Authority**: the host reads the bytes of `netWrite`, the path of `fileRead`, the path and
+  contents of `fileWrite` and the Array of paths of `sourcesDiverged` without an authority context of its own, so the primitive authorizes
   the read first, under the calling process's authority (ADR-002, the note on primitives; §4.1).
   A byte object the process may not read (another principal's, through a retained alias)
   signals `OwnershipError` before anything is read, sent, written or submitted.

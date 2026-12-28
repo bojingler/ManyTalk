@@ -994,7 +994,8 @@ pub fn compiler_warnings(
 /// Authorizes a Read of every byte-object argument of a host operation under the process's
 /// authority, before the host runs. The bytes of `netWrite`, the path of `fileRead` and the path
 /// and contents of `fileWrite` are the only argument contents a host operation reads
-/// ([`crate::traits::Host::net_operation`]), and
+/// ([`crate::traits::Host::net_operation`]), beside the paths of `sourcesDiverged`
+/// ([`host_operation`]), and
 /// the host has no authority context, so the primitive is their barrier (§4.1, ADR-002): an
 /// argument another principal owns fails with `OwnershipError` before anything is read or
 /// submitted.
@@ -1087,7 +1088,9 @@ fn host_arguments(
 /// operation (`Host::admits`; since slice WS-MC1b `manytalk mcp`'s line channel, its serving
 /// process's alone) fails before anything is read or done. A byte-object argument the process may
 /// not read fails with `OwnershipError` first ([`authorize_host_arguments`]); a shared one is
-/// handed over as a copy read through the mode ([`host_arguments`]). Every one of them may wait —
+/// handed over as a copy read through the mode ([`host_arguments`]). The Array of `sourcesDiverged`,
+/// the only one that a host reads, is asked for with the texts in it; it fails the primitive where it
+/// or one of them lies in a shared region ([`super::authorize_graph_read`]). Every one of them may wait —
 /// for the disk, or for a free thread of the service pool, which even the clock's go through —, and
 /// a stop waits for it; what is queued behind the process runs on other workers meanwhile
 /// (`Interpreter::in_operating_system`, §27.2).
@@ -1102,6 +1105,12 @@ pub fn host_operation(
     }
     if let Err(f) = authorize_host_arguments(interp, heap, process, call) {
         return Ok(fault(interp, heap, process, call, f));
+    }
+    if call.name == "sourcesDiverged" {
+        let paths = call.arg(process, 0);
+        if let Some(refused) = super::authorize_reads(interp, heap, process, call, &[paths], 1) {
+            return Ok(refused);
+        }
     }
     let args = match host_arguments(interp, heap, process, call)? {
         Ok(args) => args,

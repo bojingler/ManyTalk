@@ -256,6 +256,18 @@ PrimitiveBarrierTest >> testHostOperationsRefuseForeignBytes [
 ]
 
 { #category : #tests }
+PrimitiveBarrierTest >> testTheHostRefusesAForeignListOfPaths [
+	"sourcesDiverged hands the host an Array of paths, which it reads without an authority context, so the
+	primitive asks for the Array and for each text in it. This host has no sources root: what reached it
+	fails with another Error."
+	self withKeeper: [ :keeper | | paths path |
+		paths := self foreign: [ Array with: 'Package/A.class.st' ] keptBy: keeper.
+		path := self foreign: [ ByteBuffer new: 4 ] keptBy: keeper.
+		self should: [ SystemSources primDiverged: paths texts: 0 ] raise: OwnershipError.
+		self should: [ SystemSources primDiverged: { 'Package/A.class.st'. path } texts: 0 ] raise: OwnershipError ]
+]
+
+{ #category : #tests }
 PrimitiveBarrierTest >> testValueClassDeclarationRefusesForeignArguments [
 	"The host reads a declaration's Arrays, Dictionaries, Associations and Symbols, down to the
 	pairs of an export projection. Each is authorized first, so a foreign one fails before any

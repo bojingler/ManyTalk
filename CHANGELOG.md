@@ -42,6 +42,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `AccessSuspended`, or leave that part out of the description. A message to an actor carries the arguments that
   were checked. A failure's description also asks for each `Association` of a dictionary now, which can be lent on
   its own.
+- **The poll of the sources root asks whether the process may read the paths that it is given** (§4.1; ADR-002's
+  note on primitives), the Array and each path in it. In 0.10.1 and before, the host read them without asking. Now a
+  refusal is an `OwnershipError`, as for a single String, and the host is given nothing. An Array in a shared
+  region, or one with a path there, is refused with an `Error`.
 
 ## [0.10.1] - 2026-12-28
 
