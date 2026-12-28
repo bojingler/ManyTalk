@@ -196,15 +196,21 @@ McpCall >> isPastDeadline [
 ]
 
 { #category : #progress }
+McpCall >> reportsProgress [
+	"Whether progress notifications are sent for the call now: it asked for progress, has reached its session, and its client has not cancelled it, after which nothing more is sent for it (ADR-035 E.4). A call past its limit reports until it is answered."
+	^ progressToken notNil and: [ sent notNil and: [ cancelling ~~ #client ] ]
+]
+
+{ #category : #progress }
 McpCall >> isProgressDue: anIntervalMillis [
-	"Whether a progress notification is due: the call asked for progress, reached its session and anIntervalMillis passed since the last."
-	^ progressToken notNil and: [ sent notNil and: [ SystemClock monotonicMillis - lastProgress >= anIntervalMillis ] ]
+	"Whether a progress notification is due: the call reports progress (reportsProgress) and anIntervalMillis passed since the last."
+	^ self reportsProgress and: [ SystemClock monotonicMillis - lastProgress >= anIntervalMillis ]
 ]
 
 { #category : #progress }
 McpCall >> progressDueAt: anIntervalMillis [
-	"When, on the monotonic clock, a progress notification falls due (isProgressDue:), or nil when the call asked for none or has not reached its session: what the endpoint waits until when nothing else comes (McpEndpoint >> nextDeadline; slice WS-K89)."
-	(progressToken notNil and: [ sent notNil ]) ifFalse: [ ^ nil ].
+	"When, on the monotonic clock, a progress notification falls due (isProgressDue:), or nil when the call reports none (reportsProgress): what the endpoint waits until when nothing else comes (McpEndpoint >> nextDeadline; slice WS-K89)."
+	self reportsProgress ifFalse: [ ^ nil ].
 	^ lastProgress + anIntervalMillis
 ]
 

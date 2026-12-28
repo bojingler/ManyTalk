@@ -1947,6 +1947,107 @@ McpEndpointTest >> testTheClientsCancelAndTheCloseBesideACleanupThatNeverEnds [
 ]
 
 { #category : #'support - cleanups' }
+McpEndpointTest >> begin: aTool with: someArguments in: aHandle [
+	"Send a call of aTool that asks for progress, and serve until it has reached the session of the workspace aHandle; the call's id."
+	| id arguments |
+	id := self nextId.
+	arguments := Dictionary new at: 'workspace' put: aHandle; yourself.
+	someArguments pairsDo: [ :key :value | arguments at: key put: value ].
+	self request: 'tools/call' params: (Dictionary new
+		at: 'name' put: aTool;
+		at: 'arguments' put: arguments;
+		at: '_meta' put: (Dictionary new at: 'progressToken' put: 'held'; yourself);
+		yourself) id: id.
+	self serveUntil: [ (endpoint workspaceAt: aHandle) current notNil ].
+	^ id
+]
+
+{ #category : #'support - cleanups' }
+McpEndpointTest >> cancelByItsClient: anId [
+	self send: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'method' put: 'notifications/cancelled'; at: 'params' put: (Dictionary new at: 'requestId' put: anId; yourself); yourself)
+]
+
+{ #category : #'support - cleanups' }
+McpEndpointTest >> progressCount [
+	"How many progress notifications have been sent."
+	^ (transport notifications: 'notifications/progress') size
+]
+
+{ #category : #'tests - cleanups' }
+McpEndpointTest >> testNoProgressFollowsTheClientsCancelOfAnEvaluation [
+	"ADR-035 E.4: after the client's cancel nothing more is sent for the call, also while a cleanup that the cancel cannot end goes on and the call is still in its session. Every round would report here (an interval of 0). Nor does the endpoint go round for a report that will not be sent: no deadline is left, and its rounds wait."
+	| handle var call var id var before var after var due var waits inbox |
+	endpoint cancelGraceMillis: 600000; progressIntervalMillis: 0.
+	handle := self open: 'cancelled'.
+	inbox := SharedQueue new: 4.
+	inbox watchPuts.
+	LastingCleanupFixture hold: #waiting.
+	[ id := self begin: 'evaluate' with: #('source' 'LastingCleanupFixture cleanUpAfter42') in: handle.
+	self serveUntil: [ LastingCleanupFixture hasBegun and: [ self progressCount > 0 ] ].
+	call := (endpoint workspaceAt: handle) current.
+	before := self progressCount.
+	self cancelByItsClient: id.
+	10 timesRepeat: [ endpoint serveSlice ].
+	self assert: (endpoint workspaceAt: handle) current == call.
+	after := self progressCount.
+	due := endpoint nextDeadline.
+	endpoint backstopMillis: 10; backstopEnds: true.
+	5 timesRepeat: [ endpoint serveFrom: inbox ].
+	waits := endpoint wakeCounts inject: 0 into: [ :sum :each | sum + each ] ]
+		ensure: [
+			LastingCleanupFixture release.
+			inbox unwatchPuts ].
+	self serveUntil: [ endpoint isQuiet ].
+	self assert: before equals: after.
+	self assert: before equals: self progressCount.
+	self assert: due isNil.
+	self assert: waits > 0.
+	self assert: (transport responseTo: id) isNil
+]
+
+{ #category : #'tests - cleanups' }
+McpEndpointTest >> testACallPastItsLimitReportsUntilItIsAnswered [
+	"ADR-035 E.4: the client of a call that passed its limit still waits for its answer, so the call goes on reporting while a cleanup holds its turn, and stops with the answer."
+	| handle var id var before sent answered |
+	endpoint cancelGraceMillis: 600000; progressIntervalMillis: 0.
+	handle := self open: 'limited'.
+	LastingCleanupFixture hold: #waiting.
+	[ id := self begin: 'evaluate' with: #('source' 'LastingCleanupFixture cleanUpAfter42') in: handle.
+	self serveUntil: [ LastingCleanupFixture hasBegun ].
+	self passTheLimitOf: handle.
+	self serveUntil: [ (endpoint workspaceAt: handle) current isCancelHanded ].
+	before := self progressCount.
+	self serveUntil: [ self progressCount > before ] ]
+		ensure: [ LastingCleanupFixture release ].
+	self assert: 'timeout' equals: (self tagOf: ((self awaitResponse: id) at: 'result')).
+	3 timesRepeat: [ endpoint serveSlice ].
+	sent := transport sentObjects asArray.
+	answered := (1 to: sent size) detect: [ :index | ((sent at: index) at: 'id' ifAbsent: [ nil ]) = id ].
+	answered + 1 to: sent size do: [ :index | self deny: ((sent at: index) at: 'method' ifAbsent: [ nil ]) = 'notifications/progress' ]
+]
+
+{ #category : #'tests - cleanups' }
+McpEndpointTest >> testNoProgressFollowsTheClientsCancelOfATestRun [
+	"ADR-035 E.4: a test run writes how many tests are done, and the endpoint reports it at its next look. A count written before the client's cancel and seen after it is not reported: here the endpoint looks for the first time after the cancel, while the run's second test is held in its cleanup."
+	| handle workspace var id |
+	endpoint cancelGraceMillis: 600000; progressIntervalMillis: 0.
+	handle := self open: 'run'.
+	workspace := endpoint workspaceAt: handle.
+	LastingCleanupFixture hold: #waiting.
+	[ id := self begin: 'run_tests' with: #('class' 'LastingCleanupFixture') in: handle.
+	[ LastingCleanupFixture hasBegun ] whileFalse: [ SystemClock sleepMillis: 1 ].
+	self assert: workspace testsDone >= 1.
+	self assert: 0 equals: self progressCount.
+	self cancelByItsClient: id.
+	self assert: #client equals: workspace current cancelling.
+	10 timesRepeat: [ endpoint serveSlice ] ]
+		ensure: [ LastingCleanupFixture release ].
+	self serveUntil: [ endpoint isQuiet ].
+	self assert: 0 equals: self progressCount.
+	self assert: (transport responseTo: id) isNil
+]
+
+{ #category : #'support - cleanups' }
 McpEndpointTest >> checkACancelAndACloseHeld: aKind [
 	| held handle other evaluator var pid var cancelled var closed var listed var free |
 	held := self nextId.
