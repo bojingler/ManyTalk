@@ -576,6 +576,9 @@ pub struct World {
     pending_settlements: Mutex<HashMap<u64, executor::PendingSettlement>>,
     /// How many settlements are parked: the executor's every pick asks without the lock.
     pending_count: AtomicUsize,
+    /// The appends to builders that several processes reach, each by the builder's hash
+    /// ([`Interpreter::append_to`]).
+    appends: [Mutex<()>; 16],
     /// The points at which a test holds the processes ([`held`]).
     #[cfg(debug_assertions)]
     held: held::Held,
@@ -721,6 +724,7 @@ impl World {
             outcomes: Mutex::new(HashMap::new()),
             pending_settlements: Mutex::new(HashMap::new()),
             pending_count: AtomicUsize::new(0),
+            appends: [const { Mutex::new(()) }; 16],
             #[cfg(debug_assertions)]
             held: held::Held::default(),
             non_resumable: IdentitySet::new(),
@@ -2336,6 +2340,13 @@ impl Interpreter {
         self.held_at(heap, process, held::Point::Stop);
         let mut roots: [&mut dyn Roots; 2] = [process, self];
         heap.stop_world(&mut roots)
+    }
+
+    /// Makes an append to the builder with the identity hash `hash` one step for the other appends to it
+    /// (`primitives::text`). Nobody allocates or stops while they hold this.
+    pub(crate) fn append_to(&self, hash: u32) -> MutexGuard<'_, ()> {
+        let appends = &self.world.appends;
+        lock(&appends[hash as usize % appends.len()])
     }
 
     /// The settled outcomes of the world (by pid), locked.

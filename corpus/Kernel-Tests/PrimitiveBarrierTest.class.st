@@ -157,6 +157,64 @@ PrimitiveBarrierTest >> testBuilderCountBeyondTheBufferFails [
 ]
 
 { #category : #tests }
+PrimitiveBarrierTest >> testASpoiledStringBuilderAnswersOrSignals [
+	"§4.4: a program can put anything into the slots of a builder. Every message of the class then answers,
+	or signals an Error (a count of characters that one more did not fit into stopped the whole runtime
+	before), and an append that is refused writes nothing."
+	| kinds shared |
+	shared := SharedRegion create.
+	kinds := { nil. $a. 'text'. #symbol. 1.5. 1/3. Array new: 4. ByteBuffer new. ByteBuffer new: 5.
+		String new: 40 withAll: $x. ByteArray new: 40. StringBuilder new. StringBuilder. -1. 0. 1. 3. 4. 31. 32. 33. 40.
+		SmallInteger maxVal. SmallInteger minVal. SmallInteger maxVal + 1 }.
+	#(#own #shared) do: [ :where |
+		1 to: 3 do: [ :slot |
+			kinds do: [ :kind |
+				self spoiledMessages do: [ :message | | builder before |
+					builder := where == #own
+						ifTrue: [ StringBuilder new ]
+						ifFalse: [ shared allocateDuring: [ StringBuilder new ] ].
+					builder nextPutAll: 'abcd'.
+					"Another domain's object is refused where it is stored."
+					[ builder instVarAt: slot put: kind ] on: BoundaryViolation do: [ :e | e return: nil ].
+					before := (1 to: 3) collect: [ :i | builder instVarAt: i ].
+					[ shared allocateDuring: [ message value: builder ] ] on: Error do: [ :e |
+						1 to: 3 do: [ :i | self assert: (before at: i) == (builder instVarAt: i) ].
+						e return: nil ] ] ] ] ]
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testStringBuilderCountSetForwardShowsZerosOnly [
+	"A count of bytes that is set forward within the buffer, by another process that appends without
+	coordination or by reflection, shows what the allocation of the buffer has written there, which is
+	zeros: never what the memory held before."
+	| shared |
+	shared := SharedRegion create.
+	1 to: 20 do: [ :round | | filler var builder |
+		filler := (1 to: 50) collect: [ :i | String new: 400 withAll: $x ].
+		self assert: 50 equals: filler size.
+		round \\ 5 = 0 ifTrue: [ RuntimeDiagnostics collectGarbage ].
+		builder := round odd
+			ifTrue: [ StringBuilder new ]
+			ifFalse: [ shared allocateDuring: [ StringBuilder new ] ].
+		shared allocateDuring: [ builder nextPutAll: (String new: 150 withAll: $a); nextPut: $b ].
+		builder instVarAt: 2 put: 300.
+		self assert: (String new: 150 withAll: $a) , 'b' , (String new: 149 withAll: (Character value: 0))
+			equals: builder contents ]
+]
+
+{ #category : #fixture }
+PrimitiveBarrierTest >> spoiledMessages [
+	"Every message that StringBuilder implements, and how it is sent to a builder: none of them writes
+	before it reads the slots."
+	^ { [ :b | b size ]. [ :b | b contents ]. [ :b | b reset ]. [ :b | b nextPut: $z ].
+		[ :b | b nextPut: (Character value: 8364) ]. [ :b | b nextPutAll: 'z' ]. [ :b | b nextPutAll: '' ].
+		[ :b | b nextPutAll: (String new: 50 withAll: $z) ]. [ :b | b nextPutAll: #($z) ]. [ :b | b print: 7 ].
+		[ :b | b display: 7 ]. [ :b | b << 'z' ]. [ :b | b cr ]. [ :b | b lf ]. [ :b | b tab ]. [ :b | b space ].
+		[ :b | b space: 2 ]. [ :b | b tab: 2 ]. [ :b | b flush ]. [ :b | b close ].
+		[ :b | b nextPutAll: 'z' times: 2 ]. [ :b | b printString ]. [ :b | b initialize ]. [ :b | b copy ] }
+]
+
+{ #category : #tests }
 PrimitiveBarrierTest >> testSignalRefusesAForeignException [
 	"Signalling records the signal context in the exception: a write, as the store of
 	messageText: is. Another principal's exception is refused at the signal send (§5.1): no

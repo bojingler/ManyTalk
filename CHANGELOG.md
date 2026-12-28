@@ -27,6 +27,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **A JSON text whose arrays and objects stand more than 1,024 deep in each other is refused** by `Json parse:`
   (ADR-008), with the `Error` that any malformed text gets. In 0.10.1 and before there was no limit, and reading
   such a text could take more memory than the heap's limit allows. `Json render:` still writes deeper ones.
+- **An append to a `StringBuilder` ends no process and no program any more** (§4.4, §4.14.5). In 0.10.1 and before,
+  processes that appended to one builder of a shared region without coordination could end with a fault of the
+  virtual machine, or drop in silence what the others had appended, and a builder that reflection had changed could
+  end the whole program. Now the append checks what it finds in the builder, and of several that overlap each is one
+  step for the others. An `Error` comes only for a builder whose slots hold something that doesn't fit. **Coordinate
+  such processes all the same**, by transactions or by one that writes: otherwise their texts still come mixed, and
+  beside a `reset` or a transaction parts can be missing or `size` can be wrong, as a rule without an error.
 - **A copy of an object in a shared region holds nothing that a borrower of the region writes** (§4.14.2, §4.15.4;
   ADR-018's amendment on what a verdict rests on). In 0.10.1 and before it could, where an exclusive loan began
   during the copy, and so could the arguments of a host operation or of a message to an actor. A transaction could

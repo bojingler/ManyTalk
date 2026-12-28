@@ -4037,3 +4037,67 @@ fn a_loan_that_begins_before_a_completion_stops_the_world_refuses_it() {
     );
     assert_eq!(completed.0, "#(#OwnershipError 0)");
 }
+
+/// A builder that grows is asked for again, and so is the buffer that it copies: where the append is
+/// suspended, the builder has what it had.
+#[cfg(debug_assertions)]
+#[test]
+fn a_loan_that_begins_while_a_builder_grows_suspends_the_append() {
+    let appended = while_lent(
+        mt_interp::held::Point::Allocation(3004),
+        "StringBuilder new nextPutAll: 'abc'; yourself",
+        "region allocateDuring: [ data nextPutAll: text ]. data size",
+        (
+            "data reset; nextPutAll: 'uvw'",
+            "data reset; nextPutAll: 'abc'",
+        ),
+        "| before | before := data contents. \
+         region allocateDuring: [ data nextPutAll: text ]. { before. data contents size }",
+    );
+    assert_eq!(appended.0, "#(#AccessSuspended #('abc' 3004))");
+}
+
+/// §4.14.5: processes that append to one builder of a shared region without coordination get no error for
+/// it. Here another process fills the builder beyond the larger buffer while that is allocated, once or each
+/// of many times that the append tries: it begins again until the text fits, and nothing is lost.
+#[cfg(debug_assertions)]
+#[test]
+fn an_append_whose_builder_others_fill_meanwhile_begins_again_until_it_fits() {
+    use mt_interp::held::Point::Allocation;
+    for (rounds, append, len) in [
+        (1, "nextPutAll: text", 20),
+        (9, "nextPutAll: text", 20),
+        (1, "nextPut: $a", 1),
+        (9, "nextPut: $a", 1),
+    ] {
+        // The builder's first buffer is full, with 32 bytes; from then on the append asks for twice what it
+        // needs beside what the others have filled.
+        let filled = |round: u32| 600 * 3_usize.pow(round - 1);
+        let mut points = vec![Allocation(64)];
+        points.extend((1..rounds).map(|round| Allocation(2 * (filled(round) + len))));
+        let program = format!(
+            "| region data text answer var size | \
+             region := SharedRegion create. \
+             text := String new: 20 withAll: $a. \
+             data := region allocateDuring: [ StringBuilder new ]. \
+             data nextPutAll: (String new: 32 withAll: $b). \
+             answer := [ [ region allocateDuring: [ data {append} ]. data size ] \
+                 on: Error do: [ :e | e return: e messageText ] ] future. \
+             size := 600. \
+             1 to: {rounds} do: [ :round | \
+                 Checkpoint await: ('held' , round printString) asSymbol. \
+                 region allocateDuring: [ data nextPutAll: (String new: size - data size withAll: $b) ]. \
+                 size := size * 3. \
+                 TranscriptStream basicNew primWrite: 'go' , round printString ]. \
+             size := answer value. \
+             {{ size. data contents size. data contents last }} printString"
+        );
+        let (told, _) = run_beside(points, &program);
+        let size = filled(rounds) + len;
+        assert_eq!(
+            told,
+            format!("#({size} {size} $a)"),
+            "{append}, {rounds} rounds"
+        );
+    }
+}

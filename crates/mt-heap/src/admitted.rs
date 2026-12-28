@@ -29,7 +29,34 @@ use crate::Heap;
 #[derive(Debug, Default)]
 pub(crate) struct Admitted(RefCell<HashMap<Oop, bool>>);
 
+#[cfg(debug_assertions)]
+thread_local! {
+    /// How many [`NoStop`]s this thread has.
+    static NO_STOP: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// While it lives, this worker reaches no point at which it may stop: it holds a lock that another may wait
+/// for, who would then never stop. Builds with debug assertions check it.
+#[must_use]
+#[derive(Debug)]
+pub struct NoStop(());
+
+impl Drop for NoStop {
+    fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        NO_STOP.set(NO_STOP.get() - 1);
+    }
+}
+
 impl Heap {
+    /// From here on this worker does not stop, until what this answers is dropped.
+    #[inline(always)]
+    pub fn no_stop(&self) -> NoStop {
+        #[cfg(debug_assertions)]
+        NO_STOP.set(NO_STOP.get() + 1);
+        NoStop(())
+    }
+
     /// Notes that a verdict has admitted this worker's process to `object`, to write it as well where
     /// `write`.
     #[inline]
@@ -59,6 +86,13 @@ impl Heap {
     #[inline(always)]
     pub(crate) fn may_stop(&mut self) {
         #[cfg(debug_assertions)]
-        self.admitted.0.get_mut().clear();
+        {
+            assert_eq!(
+                NO_STOP.get(),
+                0,
+                "a point to stop at under a lock (Heap::no_stop)"
+            );
+            self.admitted.0.get_mut().clear();
+        }
     }
 }

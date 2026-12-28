@@ -5568,7 +5568,9 @@ A verdict is made under the lock of the tables, and what it allows happens after
    question. Until 2026-12-28 several did not, and went by a verdict that a loan had overtaken: the copies of
    an object (`shallow_copy`, `prim_array_as_read_only_copy`), the arguments of a host operation
    (`host_arguments`), the fields of a failure's description (`Encoder::field`, `Encoder::bytes_of`) and the
-   completion of a value under construction in a shared region (`complete_unless_changed`).
+   completion of a value under construction in a shared region (`complete_unless_changed`). An append
+   that allocates a larger buffer asks again for the builder and its buffer, and each append to a builder is one
+   step for the others, under a lock with no safepoint beneath it (`append_step` in `text.rs`).
 3. **A return can come at any moment, and it makes the accesses of all others freer.** Who loses something is the
    holder, who returns the loan itself or has ended, and is in no access then.
 

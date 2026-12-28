@@ -2902,6 +2902,47 @@ fn a_mark_that_is_set_in_the_middle_of_an_append_does_not_hold_it_back() {
     }
 }
 
+/// An append copies the text of a full buffer into a larger one, and meanwhile a transaction on another
+/// worker is published that has put a larger buffer there itself, with more text. The append looks at the
+/// builder again before it stores its own, and appends to what is there.
+#[cfg(debug_assertions)]
+#[test]
+fn an_append_does_not_replace_a_buffer_that_a_transaction_has_put_there_meanwhile() {
+    use mt_core::layout::string_builder_object as sb;
+    let mut s = Session::over(Scheduler::new(Mode::Reference { seed: 1 }));
+    let (longer, mut published) = (std::cell::Cell::new(None), false);
+    mt_interp::in_appends(Some(Box::new(move |interp, heap, builder, slot| {
+        let tables = &interp.authority;
+        if !mt_authority::shares(tables, heap, builder) {
+            return;
+        }
+        match longer.get() {
+            None if slot == sb::BYTE_COUNT => longer.set(Some(builder)),
+            Some(longer) if longer != builder && slot == sb::BUFFER && !published => {
+                published = true;
+                for slot in [sb::BUFFER, sb::BYTE_COUNT, sb::CHARACTER_COUNT] {
+                    let object = builder;
+                    let location = mt_authority::tm::Location::Slot { object, slot };
+                    let value = heap.slot(longer, slot);
+                    mt_authority::shared::plain_write(tables, heap, location, value).unwrap();
+                }
+            }
+            _ => {}
+        }
+    })));
+    let size = s.int(
+        "| bs as region longer builder | \
+         bs := String new: 500 withAll: $b. as := String new: 32 withAll: $a. \
+         region := SharedRegion create. \
+         longer := region allocateDuring: [ StringBuilder new nextPutAll: bs; yourself ]. \
+         builder := region allocateDuring: [ StringBuilder new nextPutAll: as; yourself ]. \
+         region allocateDuring: [ builder nextPutAll: 'abc' ]. \
+         builder contents = (bs , 'abc') ifTrue: [ builder size ] ifFalse: [ builder size negated ]",
+    );
+    mt_interp::in_appends(None);
+    assert_eq!(size, 503);
+}
+
 /// A transaction that adds one to a byte while a process writes a neighbour of another byte it
 /// read, once in each attempt: 32 attempts are discarded, and the 33rd runs alone, with a body that
 /// takes a large part of the steps of a pause, and not all. Answers the number of the attempt that

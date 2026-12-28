@@ -106,7 +106,7 @@
 // This crate owns raw heap access. Every `unsafe` block carries a `// SAFETY:` comment (ADR-007).
 #![allow(unsafe_code)]
 
-mod admitted;
+pub mod admitted;
 mod alloc;
 // ADR-034 A.9, B.2, C.4, C.5 (slice WS-RC3): the compaction on Windows' reservation arm — the side
 // tables' reservation, its commit ahead and decommit, the refusals —, run on that arm alone.
