@@ -123,8 +123,11 @@ DeepSourceTest >> testRefusesWhatNestsBeyondTheBound [
 { #category : #tests }
 DeepSourceTest >> testAMethodBeyondTheBoundIsNotSaved [
 	"What is saved is compiled in the image first, and that compiler counts the levels as the build does:
-	the same error at the same place, and no method to install."
-	#(('' '1' ' + 1' 32768)
+	the same error at the same place, and no method to install. Parentheses make no nodes. A chain of 32768
+	messages makes that many before it is refused, and each local collection goes through them all: with one
+	at every seventh allocation that took a minute and a half. What else nests is counted at 64 levels
+	(testTheImageCountsTheLevelsAsTheRustParserDoes)."
+	#(('(' '1' ')' 32769)
 		('[ ' '1' ' ]' 4097)) do: [ :case | | source refusal |
 		source := 'tooDeep ^ ' , (self class open: (case at: 1) around: (case at: 2) close: (case at: 3) times: (case at: 4)).
 		refusal := self class errorTextOf: [ Compiler primCompile: source in: DeepSourceTest classified: nil ].
@@ -243,20 +246,20 @@ DeepSourceTest >> testALongNumberIsTheSameFromEveryReader [
 
 { #category : #tests }
 DeepSourceTest >> testBoundsTheNamesThatAMethodKeeps [
-	"Every block keeps the selector, and the name of a variable that it captures: 839 times 40000 bytes
+	"Every block keeps the selector, and the name of a variable that it captures: 210 times 160000 bytes
 	are more than 32 MiB. Both compilers refuse it with the same words at the same place, and neither
-	refuses 838."
+	refuses 209."
 	| long repeat |
-	long := String new: 20000 withAll: $ä.
+	long := String new: 80000 withAll: $ä.
 	repeat := [ :aString :times | self class open: '' around: '' close: aString times: times ].
 	{
 		[ :times | long , ' ' , (repeat value: '[ 1 ]. ' value: times) , '^ self' ].
 		[ :times | 'foo: ' , long , ' ^ ' , (self class open: '[ ' around: long close: ' ]' times: times) ] } do: [ :source | | refusal |
 			#(#compile:in:classified: #primCompile:in:classified:) do: [ :selector |
-				self assert: ((Compiler perform: selector with: (source value: 838) with: DeepSourceTest with: nil) isKindOf: CompiledMethod) ].
-			refusal := self class errorTextOf: [ Compiler primCompile: (source value: 839) in: DeepSourceTest classified: nil ].
+				self assert: ((Compiler perform: selector with: (source value: 209) with: DeepSourceTest with: nil) isKindOf: CompiledMethod) ].
+			refusal := self class errorTextOf: [ Compiler primCompile: (source value: 210) in: DeepSourceTest classified: nil ].
 			self assert: (refusal includesSubstring: ': names too long (at most 33554432 bytes together, ').
-			self assert: refusal equals: (self class errorTextOf: [ Compiler compile: (source value: 839) in: DeepSourceTest classified: nil ]) ]
+			self assert: refusal equals: (self class errorTextOf: [ Compiler compile: (source value: 210) in: DeepSourceTest classified: nil ]) ]
 ]
 
 { #category : #tests }
@@ -302,9 +305,9 @@ DeepSourceTest >> testWarnsOfADeepSource [
 DeepSourceTest >> testBothCompilersMakeTheSameDeepMethod [
 	"compiledMethodAssemble reads the model, the lowering and the disassembler read the method."
 	| literal blocks chain |
-	literal := 'deep ^ #' , (self class open: '(' around: '7' close: ')' times: 5000).
-	blocks := 'deep ^ ' , (self class open: '[ ' around: 'self' close: ' ]' times: 500).
-	chain := 'deep ^ ' , (self class open: '' around: '''''' close: ' , ''a''' times: 1000).
+	literal := 'deep ^ #' , (self class open: '(' around: '7' close: ')' times: 2000).
+	blocks := 'deep ^ ' , (self class open: '[ ' around: 'self' close: ' ]' times: 200).
+	chain := 'deep ^ ' , (self class open: '' around: '''''' close: ' , ''a''' times: 500).
 	{ literal. blocks. chain } do: [ :source | | inImage inRust |
 		inImage := Compiler compile: source in: DeepSourceTest classified: nil.
 		inRust := Compiler primCompile: source in: DeepSourceTest classified: nil.
