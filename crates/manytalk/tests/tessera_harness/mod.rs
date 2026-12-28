@@ -440,14 +440,36 @@ pub fn answer_of(machine: &str, output: &std::process::Output) -> String {
 /// that others may enter. On Windows a copy has the access rights of the directory it is made in,
 /// so that one of keys or of secrets is given its own again.
 pub fn copy_directory(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("a directory");
-    for entry in std::fs::read_dir(from).expect("a directory to copy") {
-        let entry = entry.expect("an entry").path();
+    try_copy(from, to).unwrap_or_else(|why| panic!("{why}"));
+}
+
+/// [`copy_directory`] of a machine that runs. A file may go between the look at its directory and
+/// its copy: one of a temporary name that takes its own, or a part of the log that a checkpoint
+/// covers. What was copied until then may lack what came in its place, so the copy is made anew; the
+/// answer is how many times.
+pub fn copy_of_running(from: &Path, to: &Path) -> usize {
+    let mut whys = Vec::new();
+    while whys.len() < 50 {
+        match try_copy(from, to) {
+            Ok(()) => return whys.len(),
+            Err(why) => whys.push(why),
+        }
+        std::fs::remove_dir_all(to).expect("half a copy goes");
+    }
+    panic!("no copy in fifty tries: {whys:#?}");
+}
+
+/// Copies the directory `from` to `to`, or says which file could not be copied, and why.
+fn try_copy(from: &Path, to: &Path) -> Result<(), String> {
+    let said = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
+    std::fs::create_dir_all(to).map_err(|error| said(to, error))?;
+    for entry in std::fs::read_dir(from).map_err(|error| said(from, error))? {
+        let entry = entry.map_err(|error| said(from, error))?.path();
         let target = to.join(entry.file_name().unwrap());
         if entry.is_dir() {
-            copy_directory(&entry, &target);
+            try_copy(&entry, &target)?;
         } else {
-            std::fs::copy(&entry, &target).expect("a file is copied");
+            std::fs::copy(&entry, &target).map_err(|error| said(&entry, error))?;
         }
     }
     let permissions = std::fs::metadata(from).unwrap().permissions();
@@ -455,6 +477,7 @@ pub fn copy_directory(from: &Path, to: &Path) {
     if cfg!(windows) && keys::holds_keys(&to.file_name().unwrap().to_string_lossy()) {
         owner_only(to);
     }
+    Ok(())
 }
 
 /// Stops a node as its operator does and waits for it, at most ten seconds: with `SIGTERM`, which

@@ -33,6 +33,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
@@ -516,6 +517,47 @@ fn the_search_for_keys_finds_a_planted_one() {
     case_ends(&deployed, &dir);
 }
 
+/// The harness's own: a copy of a directory in which a file is replaced all the time, as a running
+/// machine does it, by a temporary one that takes its name. Every copy holds the file, whole.
+#[test]
+fn a_directory_in_use_is_copied_whole() {
+    let dir = scratch("in-use");
+    let (from, to) = (dir.join("from"), dir.join("to"));
+    std::fs::create_dir(&from).expect("a directory");
+    std::fs::write(from.join("kept"), [0; 4096]).expect("a file");
+    let over = Arc::new(AtomicBool::new(false));
+    let writer = std::thread::spawn({
+        let (from, over) = (from.clone(), Arc::clone(&over));
+        move || {
+            let mut count = 0u64;
+            while !over.load(SeqCst) {
+                count += 1;
+                let new = from.join(format!(".kept+new-{count}"));
+                std::fs::write(&new, [count as u8; 4096]).expect("a temporary file");
+                // Windows replaces no file that a copy has open, nor removes one: the next does it.
+                if std::fs::rename(&new, from.join("kept")).is_err() {
+                    let _ = std::fs::remove_file(&new);
+                }
+            }
+        }
+    });
+    // Until some copies met a file that had gone, which without a pause between two writes is soon.
+    let began = Instant::now();
+    let (mut copies, mut anew) = (0, 0);
+    while anew < 5 {
+        assert!(began.elapsed() < SOON, "{anew} of {copies} copies met it");
+        copies += 1;
+        anew += copy_of_running(&from, &to);
+        let kept = std::fs::read(to.join("kept")).expect("the file is in the copy");
+        assert!(kept.len() == 4096 && kept.iter().all(|byte| *byte == kept[0]));
+        std::fs::remove_dir_all(&to).expect("the copy goes");
+    }
+    println!("{copies} copies, made anew {anew} times");
+    over.store(true, SeqCst);
+    writer.join().expect("the writer ends");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Waits for the end of `child`, the group's lines read meanwhile.
 fn end_of(group: &mut Group, child: &mut Child, what: &str) -> ExitStatus {
     let began = Instant::now();
@@ -558,7 +600,7 @@ fn a_machine_from_a_backup_enrolls_nowhere() {
         let before = group.state_of("node-2");
         assert!(before.contains(", enabled, credentials 1;"), "{before}");
         let (copy, no_keys, no_secrets) = of("backup");
-        copy_directory(&of("node-2").0, &copy);
+        copy_of_running(&of("node-2").0, &copy);
         private_directory(&no_keys);
         private_directory(&no_secrets);
         // Where the authority is in reach it asks for a renewal first and cannot sign the opening,

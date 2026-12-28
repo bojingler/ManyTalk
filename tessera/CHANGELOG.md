@@ -40,6 +40,8 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   asks no process gently that has no window.
 - In the case of the authority's outages a commit no longer waits for a session. Its bound between two commits is two
   seconds in place of three, so that a node's loop which waited for a connection on Windows would be noticed.
+- The case that starts a machine from a backup copies the data of one that runs. A file could go in the middle of it, and
+  the case failed once in 14 runs on a busy machine; the copy is made anew now, as the one who makes a backup has to.
 
 ### A caller's patience (2026-12-28)
 
