@@ -58,6 +58,7 @@ use crate::placeholders::{exception_object, global_names};
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{require, rt_bytes, rt_set_slot, rt_set_slot_as, rt_slot, small};
 use crate::send::activate_method;
+use crate::structured::NextStop;
 use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
 
@@ -262,16 +263,13 @@ impl Interpreter {
         if begins || within.is_some() {
             self.cancel_bodies_above(process, floor);
         }
-        let cleanup = process.next_cleanup_above(floor);
-        let boundary = crate::structured::innermost_boundary(process, floor);
+        let stop = crate::structured::next_stop(process, floor);
         // ADR-018 E.6: a task scope's boundary stops the unwind as an `ensure:` does; whichever
         // is innermost acts first. ADR-019 B.5, B.7: so does a transaction's boundary while its
         // attempt is open — every transfer out of the attempt reaches it, after the in-scope
         // cleanups ran tentatively, and it commits for a return, or aborts, before the transfer
         // goes on (§18.4, §18.5).
-        if let Some(boundary) = boundary
-            && cleanup.is_none_or(|i| boundary > i)
-        {
+        if let Some(NextStop::Boundary(boundary)) = stop {
             let mark = process.cleanup_mark(boundary, pending);
             process.drop_frames_above(boundary);
             let transfer = mt_process::ExitTransfer::Pending(pending);
@@ -296,7 +294,7 @@ impl Interpreter {
             }
             return Step::Continue;
         }
-        if let Some(i) = cleanup {
+        if let Some(NextStop::Cleanup(i)) = stop {
             let location = process.arm_cleanup(i, pending, self.nil, context::NAMED_SLOTS);
             let block = match self.read_location(heap, process, location) {
                 Ok(b) => b,
@@ -485,6 +483,20 @@ impl Interpreter {
                     return Step::Error(VmError::StackUnderflow);
                 };
                 self.unwind(heap, process, Pending::HandlerReturn { handler, value })
+            }
+            // A cleanup block may have no send, and an unwinding many cleanups, scopes and layers to leave: a
+            // stop that another worker waits for, a collection for example, gets in between two of them. The
+            // quantum ends as if its budget were spent, and the step is taken after it. A stop only: nothing
+            // is accepted here and no signal comes.
+            NativeKind::UnwindContinue(_)
+            | NativeKind::ScopeExit { .. }
+            | NativeKind::NestedBoundary { .. }
+                if heap.attention() != 0 =>
+            {
+                process.steps -= 1;
+                #[cfg(feature = "gc-census")]
+                mt_heap::gc_census::step_undone();
+                Step::Yield
             }
             NativeKind::UnwindContinue(_) => self.end_cleanup(heap, process),
             // §18.2: nobody took the reconstruction, and its default action has answered. That can't go on

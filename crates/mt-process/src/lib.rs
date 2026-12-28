@@ -576,6 +576,46 @@ pub struct HandlerActivation {
     pub run: FrameRef,
 }
 
+/// Up to this many frames a build with assertions compares the walks of an unwinding with plain ones. On a
+/// deeper stack the comparison would take the time that they save.
+#[cfg(debug_assertions)]
+pub const COMPARED_FRAMES: usize = 1 << 14;
+
+/// The marks that an unwinding looks for below a cleanup (`Process::nearest_marked`).
+#[derive(Clone, Copy)]
+enum Marks {
+    /// What decides how the cleanup is marked ([`Process::cleanup_mark`]): the boundary of a transaction, a
+    /// layer or a task scope, and the frame of a cancellation's cleanup.
+    Deciding = 0,
+    /// The frame of a cancellation's cleanup alone.
+    Cancellation = 1,
+    /// The frame of a cleanup that a failure runs.
+    Failure = 2,
+}
+
+impl Marks {
+    /// Whether `marker` is one of them.
+    #[inline]
+    fn holds(self, marker: Marker) -> bool {
+        match self {
+            Marks::Deciding => matches!(
+                marker,
+                Marker::AbortBoundary | Marker::ScopeBoundary | Marker::CancellationCleanup
+            ),
+            Marks::Cancellation => marker == Marker::CancellationCleanup,
+            Marks::Failure => marker == Marker::FailureCleanup,
+        }
+    }
+}
+
+/// How far down the frames below `frame` have none of a kind of marks: for each of [`Marks`] the lowest
+/// index of the stretch, `frame`'s own where nothing is known.
+#[derive(Clone, Copy, Debug)]
+struct ClearBelow {
+    frame: FrameRef,
+    down_to: [u32; 3],
+}
+
 /// A logical process: identity, state, the logical stack, authority and the per-process state of
 /// §5.2.
 #[derive(Debug)]
@@ -686,6 +726,14 @@ pub struct Process {
     /// for their bound until then. A stack that was never signalled keeps its storage, however deep the
     /// process was, since it will be as deep again ([`trim_stacks`](Self::trim_stacks)).
     pub gives_storage_back: bool,
+    /// What an unwinding has found clear of marks below the frames whose cleanups or exits run, the lowest
+    /// frame first (`Process::nearest_marked`; ADR-003's amendment "an unwinding walks the stack once"). No
+    /// oops. Notes of frames that have gone are the last ones, and go when it is next asked.
+    clear_below: Vec<ClearBelow>,
+    /// The frames that the unwinding's walks have looked at, for the tests: through many cleanups each
+    /// frame a few times, and not once for each cleanup.
+    #[cfg(debug_assertions)]
+    pub frames_looked_at: u64,
     /// Whether the process holds an unspent tag credit its admission secured (ADR-018 D.2,
     /// G.3): the tag of the home region it creates should it ever allocate in its default
     /// domain. A child's region is created at that first allocation (`Interpreter::home_tag`,
@@ -765,6 +813,9 @@ impl Process {
             reserved_exhaustion: Oop::NULL,
             stack_end: 0,
             gives_storage_back: false,
+            clear_below: Vec::new(),
+            #[cfg(debug_assertions)]
+            frames_looked_at: 0,
             tag_credit: false,
             access_exit: None,
             pending: None,
@@ -817,6 +868,9 @@ impl Process {
             reserved_exhaustion,
             stack_end,
             gives_storage_back,
+            clear_below,
+            #[cfg(debug_assertions)]
+                frames_looked_at: _,
             tag_credit,
             access_exit,
             pending,
@@ -849,6 +903,7 @@ impl Process {
         *reserved_exhaustion = Oop::NULL;
         *stack_end = 0;
         *gives_storage_back = false;
+        clear_below.clear();
         *tag_credit = false;
         *access_exit = None;
         *pending = None;
@@ -1350,6 +1405,98 @@ impl Process {
         }
     }
 
+    /// The innermost frame of `floor..below` whose marker is one of `marks`: what a plain walk answers.
+    ///
+    /// Each cleanup of an unwinding asks this of the frames below it, and on a deep stack without such a
+    /// mark each would walk to the bottom. So what a walk has found clear is noted with the frame whose
+    /// cleanup runs ([`note_clear`](Self::note_clear)), and the next walk passes over it.
+    ///
+    /// **Why a note is valid while its frame lives:** nothing below a frame can have been popped as long as
+    /// it is on the stack, and a frame gets one of these marks only when it is pushed or while it is on top.
+    /// The marker below the stretch is read afresh. Notes name frames by index and generation, so a stack
+    /// whose storage moves keeps them.
+    fn nearest_marked(&mut self, marks: Marks, below: usize, floor: usize) -> Option<usize> {
+        self.forget_gone_notes();
+        let kind = marks as usize;
+        let at_or_above = |notes: &[ClearBelow], index: usize| {
+            notes.partition_point(|note| (note.frame.index as usize) < index)
+        };
+        // No frame of `clear..below` has such a mark. The first note that the walk comes to learns the rest.
+        let mut clear = below;
+        let mut learns = None;
+        // The notes of frames below `clear`, and one at it, are those before `ahead`.
+        let mut ahead = at_or_above(&self.clear_below, below);
+        if let Some(note) = self.clear_below.get(ahead)
+            && note.down_to[kind] as usize <= below
+        {
+            learns = Some(ahead);
+            clear = note.down_to[kind] as usize;
+            ahead = at_or_above(&self.clear_below, clear + 1).min(ahead);
+        }
+        let found = loop {
+            if clear <= floor {
+                break None;
+            }
+            if let Some(at) = ahead.checked_sub(1)
+                && self.clear_below[at].frame.index as usize == clear
+            {
+                learns.get_or_insert(at);
+                clear = self.clear_below[at].down_to[kind] as usize;
+                ahead = at_or_above(&self.clear_below[..at], clear + 1);
+                continue;
+            }
+            #[cfg(debug_assertions)]
+            {
+                self.frames_looked_at += 1;
+            }
+            if marks.holds(self.frames[clear - 1].marker) {
+                break Some(clear - 1);
+            }
+            clear -= 1;
+        };
+        if let Some(at) = learns {
+            self.clear_below[at].down_to[kind] = clear as u32;
+        }
+        #[cfg(debug_assertions)]
+        if self.frames.len() <= COMPARED_FRAMES {
+            let plain = (floor..below)
+                .rev()
+                .find(|&at| marks.holds(self.frames[at].marker));
+            assert_eq!(
+                found, plain,
+                "a walk that passes over what is clear answers as the plain one"
+            );
+        }
+        found
+    }
+
+    /// Notes for the frame `index`, whose cleanup or exit begins, what is known to be clear below it
+    /// ([`nearest_marked`](Self::nearest_marked)): what is noted for the frames above it, which go now.
+    fn note_clear(&mut self, index: usize) {
+        self.forget_gone_notes();
+        let frame = self.frame_ref(index);
+        let mut down_to = [frame.index; 3];
+        while let Some(note) = self.clear_below.last()
+            && note.frame.index >= frame.index
+        {
+            for (known, noted) in down_to.iter_mut().zip(note.down_to) {
+                *known = noted.min(*known);
+            }
+            self.clear_below.pop();
+        }
+        self.clear_below.push(ClearBelow { frame, down_to });
+    }
+
+    /// Drops the notes of frames that have left the stack. A frame leaves it after those above it, so they
+    /// are the last ones.
+    fn forget_gone_notes(&mut self) {
+        while let Some(note) = self.clear_below.last()
+            && !self.is_live(note.frame)
+        {
+            self.clear_below.pop();
+        }
+    }
+
     /// The innermost [`Marker::CancellationCleanup`] frame at or above `floor`: the continuation
     /// of a cleanup that an accepted cancellation runs (§8.3; slice WS-CX).
     pub fn cancellation_cleanup_above(&self, floor: usize) -> Option<usize> {
@@ -1361,10 +1508,8 @@ impl Process {
     /// The frame that goes on with the process's cancellation when the cleanup of it that runs now
     /// has ended: the innermost [`Marker::CancellationCleanup`] with something above it. One on
     /// top is that of a cleanup that has ended, which the unwinder leaves there.
-    pub fn running_cancellation_cleanup(&self) -> Option<usize> {
-        (0..self.frames.len().saturating_sub(1))
-            .rev()
-            .find(|&i| self.frames[i].marker == Marker::CancellationCleanup)
+    pub fn running_cancellation_cleanup(&mut self) -> Option<usize> {
+        self.nearest_marked(Marks::Cancellation, self.frames.len().saturating_sub(1), 0)
     }
 
     /// The innermost frame at or above `floor` that continues a cleanup of an exit: of a cancellation,
@@ -1700,13 +1845,8 @@ impl Process {
     /// the handlers and restarts of the cleanup block end with it. One that ends within the cleanup
     /// block has its target above the boundary. No task scope lies between: `scopeRun` refuses in
     /// a transaction, and a collection's member is a process of its own.
-    fn exit_mark(&self, index: usize, pending: Pending) -> Option<Marker> {
-        let nearest = self.frames[..index].iter().rposition(|frame| {
-            matches!(
-                frame.marker,
-                Marker::AbortBoundary | Marker::ScopeBoundary | Marker::CancellationCleanup
-            )
-        });
+    fn exit_mark(&mut self, index: usize, pending: Pending) -> Option<Marker> {
+        let nearest = self.nearest_marked(Marks::Deciding, index, 0);
         let target = pending.target();
         let Some(nearest) = nearest else {
             return target.is_none().then_some(Marker::FailureCleanup);
@@ -1714,15 +1854,17 @@ impl Process {
         let leaves = target
             .and_then(|target| self.live_index(target))
             .is_none_or(|target| target < nearest);
-        let failing = || {
+        let nearest_marker = self.frames[nearest].marker;
+        let mut failing = || {
             let marked = |frame: &Frame| frame.marker == Marker::FailureCleanup;
-            let below = self.frames[nearest..index].iter().rposition(marked);
             self.frames[index..].iter().any(marked)
-                || below.is_some_and(|cleanup| {
-                    !self.runs_for_a_handler_outside(index, nearest + cleanup, nearest)
-                })
+                || self
+                    .nearest_marked(Marks::Failure, index, nearest)
+                    .is_some_and(|cleanup| {
+                        !self.runs_for_a_handler_outside(index, cleanup, nearest)
+                    })
         };
-        match self.frames[nearest].marker {
+        match nearest_marker {
             Marker::CancellationCleanup if target.is_none() => Some(Marker::CancellationCleanup),
             Marker::ScopeBoundary if target.is_none() || leaves && failing() => {
                 Some(Marker::FailureCleanup)
@@ -1742,7 +1884,8 @@ impl Process {
     /// the place of one, [`Marker::FailureCleanup`]: that one looks for the frame of the failure's
     /// cleanup, which the unwinder leaves on the stack until here too. So it is asked before the
     /// frames above `index` go. [`Marker::RuntimeCleanup`] for every other transfer.
-    pub fn cleanup_mark(&self, index: usize, pending: Pending) -> Marker {
+    pub fn cleanup_mark(&mut self, index: usize, pending: Pending) -> Marker {
+        self.note_clear(index);
         match pending {
             Pending::Terminate(Termination::Cancelled) => Marker::CancellationCleanup,
             Pending::Terminate(Termination::Unhandled(_))
@@ -2617,6 +2760,107 @@ mod tests {
             p.frames.last_mut().unwrap().marker = marker;
         }
         first
+    }
+
+    /// `nearest_marked` compares itself with the plain walk at every call; here on stacks of any shape, which
+    /// lose and gain frames and marks between the cleanups. A note that outlived its frame would be found.
+    #[test]
+    fn what_an_unwinding_notes_of_the_frames_below_holds_while_they_change() {
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut random = |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as usize % below
+        };
+        let marks = [
+            Marker::None,
+            Marker::Unwind { done: false },
+            Marker::Unwind { done: false },
+            Marker::Unwind { done: false },
+            Marker::Handler { active: false },
+            Marker::AbortBoundary,
+            Marker::ScopeBoundary,
+            Marker::FailureCleanup,
+        ];
+        let mut armed = 0;
+        for _ in 0..300 {
+            let mut p = process();
+            marked_frames(&mut p, &[]);
+            for _ in 0..120 {
+                let top = p.frames.len() - 1;
+                match random(12) {
+                    0..=5 => {
+                        for _ in 0..=random(4) {
+                            let marker = marks[random(marks.len())];
+                            marked_frames(&mut p, &[marker]);
+                        }
+                    }
+                    6..=9 => {
+                        let Some(index) = p.next_cleanup_above(random(top + 1)) else {
+                            continue;
+                        };
+                        let target = p.frame_ref(random(index + 1));
+                        let pending = match random(4) {
+                            0 => Pending::Terminate(Termination::Cancelled),
+                            1 => Pending::Terminate(Termination::Unhandled(int(9).into())),
+                            2 => Pending::Return {
+                                home: target,
+                                value: int(7),
+                            },
+                            _ => Pending::HandlerReturn {
+                                handler: target,
+                                value: int(7),
+                            },
+                        };
+                        p.arm_cleanup(index, pending, Oop::NULL, 10);
+                        armed += 1;
+                    }
+                    10 => p.drop_frames_above(random(top + 1)),
+                    // An attempt or a layer begins again or ends: its boundary is on top then.
+                    _ if !p.frames[top].is_native() => {
+                        p.frames[top].marker = marks[random(marks.len())];
+                    }
+                    _ => {}
+                }
+                // Seldom, so that frames go and others take their places before anybody asks again.
+                if random(8) != 0 {
+                    continue;
+                }
+                let below = p.frames.len() - 1;
+                let plain = (0..below)
+                    .rev()
+                    .find(|&i| p.frames[i].marker == Marker::CancellationCleanup);
+                assert_eq!(p.running_cancellation_cleanup(), plain);
+            }
+        }
+        assert!(armed > 1_000, "{armed}");
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn an_unwinding_through_many_cleanups_looks_at_each_frame_once() {
+        for pending in [
+            Pending::Terminate(Termination::Cancelled),
+            Pending::Terminate(Termination::Unhandled(int(9).into())),
+        ] {
+            let mut p = process();
+            let unwind = Marker::Unwind { done: false };
+            marked_frames(&mut p, &[unwind, Marker::None].repeat(2_000));
+            let frames = p.frames.len() as u64;
+            let mut cleanups = 0;
+            while let Some(index) = p.next_cleanup_above(0) {
+                p.arm_cleanup(index, pending, Oop::NULL, 10);
+                p.running_cancellation_cleanup();
+                cleanups += 1;
+            }
+            assert_eq!(cleanups, 2_000);
+            let looked = p.frames_looked_at;
+            assert!(
+                looked <= 3 * frames,
+                "{pending:?}: {looked} looks at {frames} frames"
+            );
+        }
     }
 
     #[test]

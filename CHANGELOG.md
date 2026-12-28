@@ -391,6 +391,14 @@ with one of these names is refused when its image is built: give it another name
   process ends without its outer handlers and `ensure:` blocks. An unhandled exception's report shows more
   than a thousand calls by the innermost hundred, the outermost twenty and the number between. In 0.10.1 and
   before, the stack grew until the system refused the memory, and then the program ended.
+- **Leaving a deep recursion with an `ensure:` at each level no longer takes time with the square of its
+  depth** (§5.4, §8.3; ADR-003's amendment). The same holds for `ifCurtailed:` and `value:during:`, and for an
+  exception, a return and a cancellation alike. 80,000 levels take 0.06 seconds, where 0.10.1 took 43 on the
+  same machine. A collection of the memory for another process gets in between two cleanups too. Still slow
+  are a recursion whose cleanup blocks fail at each level, and an error that leaves one with `Transaction
+  atomicNested:` at each level. With `--heap-limit 64M` one of the first kind, without an end, was not through
+  after eight minutes, and a cancellation waits for it. In 0.10.1 and before, each cleanup block of an
+  unwinding searched the whole stack below it.
 - **Source text that nests deeply no longer ends the whole system** (§28.3; ADR-004's amendment). Some thousand
   strings joined with `,` in one expression, or as many parentheses, blocks or literal arrays one in another,
   overflowed the stack of the thread that compiled them, and with it every process and every open workspace was gone:

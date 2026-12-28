@@ -979,6 +979,230 @@ fn a_deep_process_can_be_cancelled() {
     });
 }
 
+/// The outcome of `source`, a recursion through cleanups, the most frames that it had, and the frames that its
+/// unwinding looked at. With `cancel` the process is asked to end once it has a thousand frames.
+#[cfg(debug_assertions)]
+fn unwound(s: &mut Session, source: &str, cancel: bool) -> (String, u64, u64) {
+    let mut process = s.process(source);
+    let mut most = 0;
+    let run = loop {
+        let step = s.interp.run_for(&mut s.heap, &mut process, 256);
+        most = most.max(process.frames.len());
+        if cancel && most > 1_000 {
+            process.cancel.request();
+        }
+        break match step {
+            Step::Continue | Step::Yield => continue,
+            Step::Done(value) => Run::Done(value),
+            Step::Terminated(ended) => Run::Terminated(ended),
+            other => panic!("{source}: {other:?}"),
+        };
+    };
+    (s.text(&run), most as u64, process.frames_looked_at)
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn an_unwinding_looks_at_each_frame_a_few_times_and_not_once_for_each_cleanup() {
+    // ADR-003's amendment "an unwinding walks the stack once": counted, not timed. A walk to the bottom for
+    // each of the 600 cleanups would be a million looks.
+    let shapes = [
+        ("[ DEEPER ] ensure: [ a := a + 1 ]", "600"),
+        ("[ DEEPER ] ifCurtailed: [ a := a + 1 ]", "600"),
+        ("b value: n during: [ DEEPER ]", "0"),
+        ("[ DEEPER ] ensure: [ [ 3 ] ensure: [ a := a + 1 ] ]", "600"),
+        // A cleanup that recurses through cleanups in turn, and leaves them by an exception of its own.
+        (
+            "[ DEEPER ] ensure: [ n \\\\ 100 = 0 ifTrue: [ \
+                 [ inner value: 20 ] on: Error do: [ :e | 0 ] ] ]",
+            "120",
+        ),
+    ];
+    let ends = [
+        (
+            "[ RUN ] on: Error do: [ :e | #left ]. a",
+            "Error signal",
+            false,
+        ),
+        ("RUN. a", "Error signal", false),
+        (
+            "[ Transaction atomic: [ RUN ] ] on: Error do: [ :e | #left ]. a",
+            "Error signal",
+            false,
+        ),
+        (
+            "[ TaskScope run: [ :s | RUN ] ] on: Error do: [ :e | #left ]. a",
+            "Error signal",
+            false,
+        ),
+        ("RUN. a", "[ true ] whileTrue: [ 3 + 4 ]", true),
+    ];
+    in_every_way(|s, way| {
+        for (level, counted) in shapes {
+            for (run, bottom, cancel) in ends {
+                let source = rec!(
+                    "inner := nil. b := DynamicBinding default: 0. \
+                     inner := [ :n | n = 0 ifTrue: [ Error signal ] \
+                         ifFalse: [ [ inner value: n - 1 ] ensure: [ a := a + 1 ] ] ]. \
+                     rec := [ :n | n = 0 ifTrue: [ BOTTOM ] ifFalse: [ LEVEL ] ]. END"
+                )
+                .replace("| var rec ", "| var rec var inner ")
+                .replace("LEVEL", level)
+                .replace("DEEPER", "rec value: n - 1")
+                .replace("BOTTOM", bottom)
+                .replace("END", run)
+                .replace("RUN", "rec value: 600");
+                let (outcome, most, looked) = unwound(s, &source, cancel);
+                let expected = match run {
+                    "RUN. a" if cancel => "Terminated(Cancelled)",
+                    "RUN. a" => "Unhandled Error",
+                    // The attempt is taken back, and with it what its cleanups wrote.
+                    _ if run.contains("atomic:") => "0",
+                    _ => counted,
+                };
+                println!("{way:?}: {run}, {level}: {looked} looks at {most} frames");
+                assert_eq!(outcome, expected, "{way:?}: {run}, {level}");
+                assert!(
+                    looked <= 5 * most,
+                    "{way:?}: {run}, {level}: {looked} looks at {most} frames"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn the_cleanups_run_in_order_whatever_leaves_them() {
+    in_every_way(|s, way| {
+        for (name, source, expected) in [
+            (
+                "a cleanup that recurses through cleanups",
+                "rec := [ :n | n = 0 ifTrue: [ Error signal ] ifFalse: [ \
+                     [ rec value: n - 1 ] ensure: [ log add: 100 + n. \
+                         n even ifTrue: [ [ inner value: 3 ] on: Error do: [ :e | log add: 0 ] ]. \
+                         log add: 200 + n ] ] ]. \
+                 inner := [ :n | n = 0 ifTrue: [ Error signal ] \
+                     ifFalse: [ [ inner value: n - 1 ] ensure: [ log add: n ] ] ]. \
+                 [ rec value: 4 ] on: Error do: [ :e | log add: 1000 ]",
+                "1000 101 201 102 0 1 2 3 202 103 203 104 0 1 2 3 204",
+            ),
+            (
+                "a retry that leaves in the middle",
+                "rec := [ :n | n = 0 ifTrue: [ a := a + 1. a < 3 ifTrue: [ Error signal ] ] ifFalse: [ \
+                     | level | level := [ [ rec value: n - 1 ] ensure: [ log add: n ] ]. n = 3 \
+                         ifTrue: [ level on: Error do: [ :e | log add: 1000. e retry ] ] \
+                         ifFalse: [ level value ] ] ]. \
+                 rec value: 5",
+                "1000 1 2 3 1000 1 2 3 1 2 3 4 5",
+            ),
+            (
+                "a restart that leaves in the middle",
+                "rec := [ :n | n = 0 ifTrue: [ Error signal ] ifFalse: [ \
+                     | level | level := [ [ rec value: n - 1 ] ensure: [ log add: n ] ]. n = 3 \
+                         ifTrue: [ level withRestart: #again do: [ log add: 2000 ] ] \
+                         ifFalse: [ level value ] ] ]. \
+                 [ rec value: 5 ] on: Error do: [ :e | log add: 1000. e invokeRestart: #again ]",
+                "1000 1 2 3 2000 4 5",
+            ),
+        ] {
+            let source = rec!("log := OrderedCollection new. inner := nil. BODY. log asArray")
+                .replace("| var rec ", "| var rec var inner log ")
+                .replace("BODY", source);
+            assert_eq!(s.eval(&source), format!("#({expected})"), "{way:?}: {name}");
+        }
+    });
+}
+
+#[test]
+fn a_cancellation_that_arrives_in_a_failures_cleanup_runs_the_cleanups_that_are_left() {
+    // The failure's unwinding is in the cleanup of its second level when the request arrives (§8.3, §8.4).
+    in_every_way(|s, way| {
+        for (run, cancelled, expected) in [
+            // Nobody handles the failure: it ends the process, and every cleanup runs for it.
+            ("fail value: 4", "false", "1 11 2 12 3 13 4 14"),
+            // A handler takes it: its unwinding is finished, then the cancellation leaves what is around it.
+            ("around value: 3", "true", "1 11 2 12 3 13 61 62 63"),
+        ] {
+            let source = rec!(
+                "flags := SharedStorage size: 2 initial: 0. log := SharedStorage size: 40 initial: 0. \
+                 task := Task execute: [ | var fail var around note | \
+                     fail := nil. around := nil. \
+                     note := [ :n | log at: 1 put: (log at: 1) + 1. log at: (log at: 1) + 1 put: n ]. \
+                     fail := [ :n | n = 0 ifTrue: [ Error signal ] ifFalse: [ \
+                         [ fail value: n - 1 ] ensure: [ note value: n. n = 2 ifTrue: [ \
+                                 flags at: 1 put: 1. \
+                                 [ (flags at: 2) = 1 ] whileFalse: [ Processor yield ] ]. \
+                             note value: 10 + n ] ] ]. \
+                     around := [ :n | n = 0 \
+                         ifTrue: [ [ fail value: 3 ] on: Error do: [ :e | 0 ]. note value: 50 ] \
+                         ifFalse: [ [ around value: n - 1 ] ensure: [ note value: 60 + n ] ] ]. \
+                     RUN ]. \
+                 [ (flags at: 1) = 1 ] whileFalse: [ Processor yield ]. \
+                 task cancel. flags at: 2 put: 1. \
+                 a := task observation awaitOutcome isCancelled. \
+                 { a } , ((2 to: (log at: 1) + 1) collect: [ :i | log at: i ])"
+            )
+            .replace("| var rec ", "| flags log task var rec ")
+            .replace("RUN", run);
+            assert_eq!(
+                s.eval(&source),
+                format!("#({cancelled} {expected})"),
+                "{way:?}: {run}"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_stop_gets_in_between_two_cleanups_of_an_unwinding() {
+    // A collection on another worker sets the attention word and waits for this one; here it is set by hand.
+    for level in [
+        // No send, so nothing else in it looks at the word.
+        "[ DEEPER ] ensure: [ 5 ]",
+        "[ DEEPER ] ifCurtailed: [ 5 ]",
+        // Two whose unwinding is slow: each level searches for a handler anew.
+        "[ DEEPER ] ensure: [ Error signal ]",
+        "TaskScope run: [ :s | DEEPER ]",
+        "Transaction atomicNested: [ DEEPER ]",
+    ] {
+        let source = rec!(
+            "rec := [ :n | n = 0 ifTrue: [ Error signal ] ifFalse: [ LEVEL ] ]. \
+             [ RUN ] on: Error do: [ :e | #left ]"
+        )
+        .replace(
+            "RUN",
+            if level.contains("atomicNested:") {
+                "Transaction atomic: [ rec value: 600 ]"
+            } else {
+                "rec value: 600"
+            },
+        )
+        .replace("LEVEL", level)
+        .replace("DEEPER", "rec value: n - 1");
+        for way in [PLAIN, COMPILED] {
+            let s = &mut open(way);
+            let mut process = s.process(&source);
+            let mut most = 0;
+            // Until the unwinding has come down some levels.
+            while process.frames.len() + 40 > most {
+                let step = s.interp.run_for(&mut s.heap, &mut process, 1);
+                assert_eq!(step, Step::Yield, "{way:?}: {level}");
+                most = most.max(process.frames.len());
+            }
+            let before = process.frames.len();
+            assert!(before > 600, "{way:?}: {level}: {before}");
+            s.heap.worker_slot().request_stop();
+            let step = s.interp.run_for(&mut s.heap, &mut process, 8192);
+            assert_eq!(step, Step::Yield, "{way:?}: {level}");
+            let after = process.frames.len();
+            assert!(
+                after + 12 >= before,
+                "{way:?}: {level}: from {before} to {after} frames before the stop"
+            );
+        }
+    }
+}
+
 #[test]
 fn the_report_of_a_very_deep_stack_leaves_its_middle_out() {
     let mut s = open(PLAIN);

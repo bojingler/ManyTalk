@@ -59,7 +59,10 @@ establishment, publication, authority return, settlement and cleanups. A cleanup
 masked from its protected block's end until it leaves, on both paths: the unwinder holds the mask
 in its `UnwindContinue` frame, and an `ensure:` activation whose receiver completed holds it itself
 (`Marker::MaskedCleanup`, released by `Process::run_drop_hook`). So a cleanup that began runs whole,
-and one that never ends cannot be cancelled (ADR-003's amendment of slice WS-EN).
+and one that never ends cannot be cancelled (ADR-003's amendment of slice WS-EN). An unwinding looks at each
+frame a few times, however many cleanups it runs: it stops its walk at the first cleanup or boundary, and
+notes how far down there is no mark that decides about a cleanup (`Process::nearest_marked`; ADR-003's
+amendment "an unwinding walks the stack once").
 
 An accepted cancellation begins a transfer that lasts as long as the process
 (`Process::begin_cancellation`, `Cancellation::is_under_way`), and **a cleanup of an exit is a floor
@@ -891,7 +894,7 @@ records (`ScopeRecord::observed_acceptance`), a failure excepted.
 **The scope's exit.** `TaskScope run:` runs its block above a `ScopeExit` frame
 (`mt_interp::structured`):
 
-- the unwinder stops there as at an `ensure:` (`structured::innermost_boundary`);
+- the unwinder stops there as at an `ensure:` (`structured::next_stop`);
 - handler search for an `Error` stops at its `ScopeBoundary` marker;
 - the unfinished children are asked to end where the end of the body begins, before anything unwinds: by a
   failure, those of the next scope that it leaves (`Interpreter::begin_failure`), by the owner's accepted
