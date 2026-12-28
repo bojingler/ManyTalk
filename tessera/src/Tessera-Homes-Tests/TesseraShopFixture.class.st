@@ -365,6 +365,22 @@ TesseraShopFixture >> spin [
 	^ n
 ]
 
+{ #category : #values }
+TesseraShopFixture >> returning: aValue [
+	^ aValue
+]
+
+{ #category : #values }
+TesseraShopFixture >> keepAndReturn: aValue [
+	large := aValue.
+	^ aValue
+]
+
+{ #category : #values }
+TesseraShopFixture >> large [
+	^ large
+]
+
 { #category : #identity }
 TesseraShopFixture >> keepNew: aLabel [
 	"A new item kept under aLabel; answers the identityHash that it had before it was kept."

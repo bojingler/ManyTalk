@@ -315,6 +315,21 @@ TesseraRequestsTest >> testAFieldsReferenceIsEveryOtherOfItsObject [
 ]
 
 { #category : #tests }
+TesseraRequestsTest >> testAValueArrivesIdenticalOrIsRefused [
+	"A value that crosses to or from a home, or that a home keeps, arrives == to the one that was sent, never as an equal one of another class, scale or sign; one that has no form in edition MT-4 is refused before anything is sent. Each goes through a query, a request, a field and back."
+	{ 0. -1. SmallInteger maxVal. SmallInteger maxVal + 1. 1 bitShift: 100. (1 bitShift: 100) negated.
+		0.0. -0.0. 1.5. 1.0. 5.0e-324. 1.0e300. 1.0e308 * 10. 0.0 / 0.0.
+		$a. Character value: 16r1F600. #abc. #at:put:. 'abc'. ''. 'Zürich'. #[]. #[1 2]. #(1 (2 $a #b 'c' 1.5) nil true). nil. true. false } withIndexDo: [ :value :i |
+			self assert: (root returning: value) == value description: 'a query, ' , value printString.
+			self assert: (self on: root request: 'v' , i printString send: #keepAndReturn: with: { value }) == value description: 'a request, ' , value printString.
+			self assert: root large == value description: 'a field, ' , value printString ].
+	{ 1 / 3. 1.50s2. 3s0. 1 to: 5. 1 -> 2. 1 @ 2. TesseraPairFixture first: 1 second: 2 } withIndexDo: [ :value :i |
+		self should: [ root returning: value ] raise: TesseraEncodingError.
+		self should: [ self on: root request: 'r' , i printString send: #keepAndReturn: with: { value } ] raise: TesseraEncodingError ].
+	self assert: root large == false description: 'nothing was sent'
+]
+
+{ #category : #tests }
 TesseraRequestsTest >> testAStandInHasTheIdentityHashOfTheTurnThatMadeItsObject [
 	"§1.1.1, F-34.3-894: the identityHash that the turn saw which made the object is its stand-in's."
 	| hash |
