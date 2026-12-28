@@ -1919,7 +1919,8 @@ impl Interpreter {
         self.unwind(heap, process, pending)
     }
 
-    /// `ClassName: messageText` plus the logical stack of the process, for diagnostics.
+    /// `ClassName: messageText` plus the logical stack of the process, for diagnostics: of more than
+    /// a thousand activations the innermost hundred and the outermost twenty, and how many lie between.
     pub fn describe_exception(&self, heap: &Heap, process: &Process, exception: Oop) -> String {
         let mut out = String::from("Unhandled ");
         out.push_str(&self.class_name_of(heap, exception));
@@ -1932,8 +1933,22 @@ impl Interpreter {
             out.push_str(": ");
             out.push_str(&String::from_utf8_lossy(bytes));
         }
-        for f in process.frames.iter().rev() {
-            if f.is_native() {
+        // A recursion can have millions of activations, of which the first and the last tell what matters.
+        const WHOLE: usize = 1000;
+        const INNERMOST: usize = 100;
+        const OUTERMOST: usize = 20;
+        let shown = process.frames.iter().filter(|f| !f.is_native()).count();
+        let left_out = if shown > WHOLE {
+            INNERMOST..shown - OUTERMOST
+        } else {
+            0..0
+        };
+        let activations = process.frames.iter().rev().filter(|f| !f.is_native());
+        for (at, f) in activations.enumerate() {
+            if left_out.contains(&at) {
+                if at == left_out.start {
+                    out.push_str(&format!("\n  … {} more …", left_out.len()));
+                }
                 continue;
             }
             out.push_str("\n  ");

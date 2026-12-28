@@ -1561,7 +1561,9 @@ impl<'vm> Executor<'vm> {
                         })) => cause,
                         _ => DropCause::Guard,
                     },
-                    Step::Error(VmError::Allocation(_)) => DropCause::Pressure,
+                    Step::Error(VmError::Allocation(_) | VmError::StackExhausted { .. }) => {
+                        DropCause::Pressure
+                    }
                     _ => DropCause::Guard,
                 };
                 shell.level0 = None;
@@ -2072,10 +2074,11 @@ impl<'vm> Executor<'vm> {
         {
             self.interp.settling = true;
             self.return_unspent_credit(&mut process);
-            let out_of_memory = matches!(
-                raw,
-                Step::Error(VmError::Allocation(error)) if error.is_for_want_of_room()
-            );
+            let out_of_memory = match raw {
+                Step::Error(VmError::Allocation(error)) => error.is_for_want_of_room(),
+                Step::Error(VmError::StackExhausted { .. }) => true,
+                _ => false,
+            };
             let parked = self.interp.settle_family_member(
                 self.heap,
                 &mut process,
@@ -2399,6 +2402,11 @@ impl<'vm> Executor<'vm> {
             Step::Error(VmError::Allocation(error)) if error.is_for_want_of_room() => {
                 Assembled::Settled(Settled::Failed(Oop::NULL, out_of_memory(origin)))
             }
+            // The bound of the process's stacks, and the room above it, used up: observed alike.
+            Step::Error(VmError::StackExhausted { .. }) => Assembled::Settled(Settled::Failed(
+                Oop::NULL,
+                out_of_memory(origin).with_flag(failure_flags::STACK_USED_UP),
+            )),
             Step::Error(_) | Step::Continue | Step::Yield | Step::Parked(_) | Step::ModeSwitch => {
                 Assembled::Settled(Settled::Failed(
                     Oop::NULL,
@@ -2935,10 +2943,18 @@ impl Interpreter {
         ) else {
             return Ok(None);
         };
-        let message = format!(
-            "process {} ran out of memory outside an allocation lease",
-            minimal.origin
-        );
+        let message = if minimal.flags & failure_flags::STACK_USED_UP != 0 {
+            format!(
+                "process {} has used up its stack, and the room for handling that as well. Is the \
+                 recursion endless?",
+                minimal.origin
+            )
+        } else {
+            format!(
+                "process {} ran out of memory outside an allocation lease",
+                minimal.origin
+            )
+        };
         let exception = match self.new_exception(heap, process, class, &message) {
             Ok(exception) => exception,
             Err(VmError::Allocation(_)) => return Ok(None),

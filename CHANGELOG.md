@@ -64,8 +64,9 @@ These now signal an error, or another one than before: registering a range that 
 `MessageNotUnderstood`), `asSafeCallable` and `future` of a block in the storage of a returned lease
 (`OwnershipError`; make the safe callable before the return), a store into a union's Array by reflection
 (`ImmutableError`), and `pass` or `outer` out of a transaction once the handler's signal has ended
-(`TransactionFailure`, was `CannotReturn`). Each has its entry below. `manytalk build` refuses an application that
-adds `whenUnreachableDo:` to `Object`, or a variable `bodyFailure` to a subclass of `StructuredFailure` (such as
+(`TransactionFailure`, was `CannotReturn`), and a recursion deeper than a process's stack may be, some millions
+of calls (`ResourceExhausted`; write a loop with a collection of its own). Each has its entry below.
+`manytalk build` refuses an application that adds `whenUnreachableDo:` to `Object`, or a variable `bodyFailure` to a subclass of `StructuredFailure` (such as
 `ScopeFailure`, `CollectionFailure` and `ReductionFailure`), since the kernel has them now: rename yours.
 
 ### TESSERA: remote objects
@@ -376,6 +377,20 @@ with one of these names is refused when its image is built: give it another name
 
 ### Fixed
 
+- **A recursion without an end ends its own process and no longer the whole program** (§27.6.1; ADR-003's
+  amendment). A process's stack may use 1 GiB, or as much as `--heap-limit` where that is less. Past it
+  `ResourceExhausted` is signalled in the process: "5835574 nested calls are open, and the stack of a process
+  ends at 1024 MB. Is the recursion endless?". Handlers and `ensure:` blocks run, and every other process goes
+  on. The error comes only where a cancellation could, so it interrupts no cleanup block, unless that recurses
+  without an end itself. **What fails now:** a program that recurses deeper than that on purpose. A block that
+  calls itself gets 5.8 million levels deep, with `--heap-limit 256M` 1.4 million, with `64M` 365,000. **What
+  to write instead:** a loop with a collection of its own, `pending addLast: …` where the recursion called
+  itself and `[ pending isEmpty ] whileFalse: [ … pending removeLast … ]` around it, or a larger
+  `--heap-limit` if it is below 1 GiB. A recursion with a handler at each level that passes the error on, `[ …
+  ] on: Error do: [ :e | e pass ]`, or goes on recursing uses up the room for handling the error as well: its
+  process ends without its outer handlers and `ensure:` blocks. An unhandled exception's report shows more
+  than a thousand calls by the innermost hundred, the outermost twenty and the number between. In 0.10.1 and
+  before, the stack grew until the system refused the memory, and then the program ended.
 - **Source text that nests deeply no longer ends the whole system** (§28.3; ADR-004's amendment). Some thousand
   strings joined with `,` in one expression, or as many parentheses, blocks or literal arrays one in another,
   overflowed the stack of the thread that compiled them, and with it every process and every open workspace was gone:
