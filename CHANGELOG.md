@@ -735,6 +735,10 @@ with one of these names is refused when its image is built: give it another name
   change journal or to a file under a sources root: if one comes while such a call hangs, every process
   stands still until the call returns. Ordinary network traffic, accepting, reading and writing, holds up
   no worker and no collection.
+- **A Fraction of two very long Integers is completed in one step** (`/`, `Fraction numerator:denominator:`). The runtime
+  makes sure that it is in lowest terms, with work that grows with the square of the length: 1.9 s for 100,000 digits
+  each, 8 s for 200,000. A cancellation, a garbage collection and the processes in the queue wait for it, as in 0.10.2
+  and before.
 - **Some sources take seconds to compile, and nothing interrupts that** (§27.2). A compilation is one step for the
   scheduler: a cancellation is taken when it is through, and a garbage collection, the processes in the queue and the end
   of a session wait for it. A loop of `Compiler evaluate:` with such a source holds them up again and again. No source
