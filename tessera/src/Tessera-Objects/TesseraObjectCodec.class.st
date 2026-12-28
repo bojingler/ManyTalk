@@ -284,6 +284,13 @@ TesseraObjectCodec >> newInstanceOf: aClass size: aSize [
 ]
 
 { #category : #applying }
+TesseraObjectCodec >> newInstanceOf: aClass size: aSize oid: anOid [
+	"newInstanceOf:size: for the object of anOid: a resident has the OID's identity hash, at every replica, after every recovery and in a staged copy (ADR-T01 B.4); a collection, which is private to its home, has one of this image's."
+	(self class kernelCollectionClasses anySatisfy: [ :each | each == aClass ]) ifTrue: [ ^ self newInstanceOf: aClass size: aSize ].
+	^ aClass privateNewWithOid: anOid
+]
+
+{ #category : #applying }
 TesseraObjectCodec >> objectFor: aVersion [
 	"The table's object of aVersion's OID, or a new, empty one of its class, registered."
 	| oid indexed |
@@ -291,7 +298,7 @@ TesseraObjectCodec >> objectFor: aVersion [
 	(table objectAt: oid) ifNotNil: [ :found | ^ found ].
 	indexed := TesseraObjectVersions indexedOf: aVersion.
 	^ table
-		register: (self newInstanceOf: (self classForOid: (TesseraObjectVersions classOidOf: aVersion)) size: (indexed ifNil: [ 0 ] ifNotNil: [ :some | some size ]))
+		register: (self newInstanceOf: (self classForOid: (TesseraObjectVersions classOidOf: aVersion)) size: (indexed ifNil: [ 0 ] ifNotNil: [ :some | some size ]) oid: oid)
 		as: oid;
 		objectAt: oid
 ]
@@ -472,17 +479,17 @@ TesseraObjectCodec class >> walkSelectors [
 
 { #category : #walking }
 TesseraObjectCodec class >> walkClassSelectors [
-	"What the walk sends to a class of the home itself: basicNew, for a copy (deeplyImmutableCopy)."
-	^ #(#basicNew)
+	"What the walk sends to a class of the home itself: basicNew, for a copy (deeplyImmutableCopy), and privateNewWithOid:, for an object whose OID is known."
+	^ #(#basicNew #privateNewWithOid:)
 ]
 
 { #category : #walking }
 TesseraObjectCodec class >> overridesOf: aClass [
-	"The selectors of walkSelectors (instance side) and walkClassSelectors (class side) that aClass, or a superclass of it below RemoteObject, defines; read without a message to the classes (Behavior includesSelector:in:, superclassOf:, classSideOf:)."
+	"The selectors of walkSelectors (instance side) and walkClassSelectors (class side) that aClass, or a superclass of it below TesseraObject, defines; read without a message to the classes (Behavior includesSelector:in:, superclassOf:, classSideOf:)."
 	| found var class |
 	found := OrderedCollection new.
 	class := aClass.
-	[ nil == class or: [ RemoteObject == class ] ] whileFalse: [
+	[ nil == class or: [ TesseraObject == class ] ] whileFalse: [
 		self walkSelectors do: [ :each | (Behavior includesSelector: each in: class) ifTrue: [ found add: each ] ].
 		self walkClassSelectors do: [ :each | (Behavior includesSelector: each in: (Behavior classSideOf: class)) ifTrue: [ found add: each ] ].
 		class := Behavior superclassOf: class ].

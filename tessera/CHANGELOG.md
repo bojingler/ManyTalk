@@ -58,10 +58,15 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - **No handler comes between the code of a turn and its turn.** `Tessera outbox enqueue:`, the three primitives of
   §1.1.3 and a message to another home's object reached the turn by a signal, and the nearest handler took it. Inside
   `[ … ] on: Exception do: [ … ]` an undeclared read was committed with the handler's value, an instruction was lost and
-  a graph stayed mutable, and nobody learned of it; a query answered in the same way. They ask the turn directly now. A
-  rejection is recorded before any code of the application can react, whatever handler or cleanup block is around it, and
-  a query that takes the refusal of `enqueue:` stops with `MutationRequiresRequest` all the same. They work inside
-  `Transaction atomicNested:` too, with one limit left ([docs/guide.md](docs/guide.md)).
+  a graph stayed mutable, and nobody learned of it; a query answered in the same way. They ask the turn directly now.
+  A rejection, and in a query the refusal of `enqueue:`, ends the turn where it arises: no handler and no cleanup block
+  of the application runs any more, also in a `Transaction atomicNested:`, whose discard took the rejection with it.
+- **An object has its `identityHash` from the start.** In the turn that made it, at its home afterwards and through a
+  stand-in it had three different ones, and another in every image; it has its ID's everywhere now. A turn's new object
+  takes its ID when it is made, in the order of making. IDs of objects that the turn drops stay unused for good, however
+  the turn ends: also those of a child transaction that was discarded, and those of a turn that ran out of memory, after
+  which the home goes on with a new block of IDs. So a turn makes at most 10,000 remote objects, TESSERA's bound:
+  `NotAdmitted(LimitExceeded(privateAllocation))` past it.
 - **A reference in an `Array` arrives as its object.** Among a request's arguments, or in an `Array` that its block
   captures, it arrived as a `TesseraQualifiedReference`, which understands none of the object's messages; only one that
   was an argument by itself was the object of the turn's home, or a stand-in of another home's.

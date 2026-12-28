@@ -1,4 +1,4 @@
-"I select what the handlers around a turn's code take (TesseraHome >> evaluate:answering:), class side only: every exception but a Warning or a Notification that goes on by itself. That one is left to ManyTalk, which runs its default action while the signal lasts, so that what the action signals finds the application's handlers, as it does outside a turn. One that a handler of the application has handed on, by pass or outer, is selected: its search began in that handler, and not where it was signalled."
+"I select what the handlers around a turn's code take (TesseraHome >> evaluate:answering:in:), class side only: every exception but a Warning or a Notification that goes on by itself. That one is left to ManyTalk, which runs its default action while the signal lasts, so that what the action signals finds the application's handlers, as it does outside a turn. One that a handler of the application has handed on, by pass or outer, is selected: its search began in that handler, and not where it was signalled."
 Class {
 	#name : #TesseraTurnSelector,
 	#superclass : #ValueObject,

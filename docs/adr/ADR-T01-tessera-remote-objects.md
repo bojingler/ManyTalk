@@ -137,6 +137,26 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    (D.4). A leader allocates OIDs and effect IDs only from allocation blocks it committed in its
    own term (§1.1.1; since TM2's first slice, its notes at the end), and an OID under which nothing
    is published is spent when it lies in a block of an earlier term: a function of the prefix.
+   (*As built since 2026-12-28.* Until then a resident had the hash that its allocation drew,
+   another in every image and none of them its stand-ins'. The primitive `residentNew`,
+   `RemoteObject class >> privateNewWithOid:`, writes the OID's hash into the header before it
+   answers the object; the codec passes the OID of the version that it decodes. A turn's new
+   object needs its OID at once, so `TesseraObject class >> basicNew` asks the turn
+   (`TesseraNewObject`, C.8), the home takes the next one, and the commit publishes the object
+   under it. What a turn makes and drops is burned. The serial up to which its code has come
+   outlives every rollback, that of a child transaction and that of the end at the work bound
+   (`Transaction privateKeep:key:`, ADR-019 B.12), so that none is given out twice. Every end of
+   an evaluation asks for that serial before it tells the counters, a refusal's too. A turn that
+   runs out of memory tells nothing: the kernel ends its process (D199), and no code of the
+   home's runs in it any more. The home notes before each request's evaluation that one runs;
+   where the note still stands at the next request, it burns what is left of the leader's blocks
+   and commits a further one. At most 10,000 a turn, Appendix A's private allocation. A home's
+   collections, which never leave it, keep a drawn hash, and so does an object that is made
+   outside a turn or in a query. The primitive is private to a home: `privateNewWithOid:` gives a
+   hash and no identity. The table alone says which object an OID names, one for each. The object
+   that a turn makes is discarded with the turn, and the one that the applied entry makes takes
+   its place under the same OID; a staged copy of another home's object has that object's hash
+   and lives in one evaluation.)
 5. **Publication and immutability** (§1.1.1, §1.1.3). An object becomes persistent when the turn
    that made it commits with it reachable from a published object; `publishDeeplyImmutable`,
    `deeplyImmutableCopy` and `isDeeplyImmutable` are methods of the extension; a deeply immutable
@@ -434,10 +454,14 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    frozen, and a query answered so (TESSERA §1.1.2: "no handler in a turn catches the rejection").
    Now the violation is recorded before its error is signalled, whatever is around it, and a refusal
    of the turn's own is noted in the same way, so that a query that would enqueue or freeze stops
-   (§1.1.4). The questions reach the turn from inside a `Transaction atomicNested:` too. One gap
-   stays: where an error leaves such a transaction, the violation recorded in it is discarded with
-   its changes, and a handler outside it lets the turn go on. Closing it needs a way to end the whole
-   attempt from inside, by the path of the step limit (ADR-019 B.12). A response names the class of every live reference of its result and an attempt
+   (§1.1.4).
+   The questions reach the turn from inside a `Transaction atomicNested:` too. And a violation or a
+   refusal ends the turn where it is found (`TesseraHome >> deciding:in:`): the home makes the record
+   of the outcome, has the transaction keep it, and ends the attempt by the path of the step limit
+   (`Transaction privateKeep:key:`, `chargeSteps:key:`; ADR-019 B.12), so that no handler and no cleanup
+   block of the application runs any more. Recorded in the turn alone, a violation was discarded with
+   the changes of a child transaction that an error left, and a handler outside let the turn go on.
+   A response names the class of every live reference of its result and an attempt
    that of every stand-in among its arguments (`references`, `{ oid. className }`), since R2's
    live reference carries none; the home trusts a named class only to make a stand-in of another
    home's object, which that home answers by OID. A stand-in held in a field is a stored
@@ -592,8 +616,8 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
 3. **Objects are encoded as R3's `OBJ`**: an application class's instances by their fields under
    stable field identifiers that the extension keeps per class version (the image offers names and
    a local count only); the kernel's collections by their contents, not their slots.
-4. **Hashes are per image in ManyTalk** (identity hashes drawn, value hashes salted), where TESSERA
-   derives them from the OID. So a hashed collection is encoded by its contents and rebuilt on each
+4. **Hashes are per image in ManyTalk** (identity hashes drawn, but a remote object's its OID's, B.4;
+   value hashes salted), where TESSERA derives them from the OID. So a hashed collection is encoded by its contents and rebuilt on each
    replica, and its iteration order is not part of a home's state: code whose result depends on it
    may answer differently under another leader, while the replicas' states still agree, since they
    apply recorded changes.
@@ -801,7 +825,7 @@ D-numbers at the merge):
   object ID is its OID, two references to it are `==` exactly when the OIDs are the same, and a stand-in is no
   object of its own. The Foundation cites TESSERA under "Status and purpose". Its §1.12 has the rules of stand-ins,
   as D.3 to D.5 have them, and §28.7.4 what an image holds of one.
-  *Decided 2026-12-28* (the administrator), **not built yet**: a stand-in that a turn stores in a field is `==` to a
+  *Decided 2026-12-28* (the administrator), built the same day: a stand-in that a turn stores in a field is `==` to a
   new one for the same object in later turns too, and a turn's reference to its own object is `==` to `self` (§1).
   No application code gets the actor reference of a home (§15.7; D.6). In the turn of a home no handler of the
   turn's own code takes a rejection, an instruction for the outbox or a freezing (§15.13; C.8, C.9, D.9). The hash

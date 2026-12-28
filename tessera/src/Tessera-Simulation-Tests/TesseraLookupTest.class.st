@@ -118,7 +118,7 @@ TesseraLookupTest >> testALookupAnsweredLateIsKeptAndStagedAgain [
 	| home configurationOfB late rootOfB supplier t0 queued replies published response |
 	home := self unheldHome.
 	configurationOfB := self homeConfigurationOf: home inGroup: ((self ask: #groupNames) at: 1).
-	late := self oidOf: home serial: 3.
+	late := self oidOf: home serial: 9. "the root and its Dictionary, six shelves, and then the catalogue that holds them"
 	rootOfB := RemoteStandIn for: (Smalltalk at: self rootClass) oid: (TesseraOids oidOfHome: home serial: 1) timeline: 1.
 	supplier := self supplierOfFirstHome.
 	self fault: { #withholdLookups. true } asReadOnlyCopy.

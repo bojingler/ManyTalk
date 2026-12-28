@@ -365,6 +365,85 @@ TesseraShopFixture >> spin [
 	^ n
 ]
 
+{ #category : #identity }
+TesseraShopFixture >> keepNew: aLabel [
+	"A new item kept under aLabel; answers the identityHash that it had before it was kept."
+	| item hash |
+	item := TesseraItemFixture label: aLabel count: 1.
+	hash := item identityHash.
+	items at: aLabel put: item.
+	^ hash
+]
+
+{ #category : #identity }
+TesseraShopFixture >> keepCopyOf: aLabel under: another by: aSelector [
+	"A copy of an item, made by aSelector and kept under another; answers its identityHash."
+	| copy hash |
+	copy := (items at: aLabel) perform: aSelector.
+	hash := copy identityHash.
+	items at: another put: copy.
+	^ hash
+]
+
+{ #category : #identity }
+TesseraShopFixture >> hashOf: aLabel [
+	^ (items at: aLabel) identityHash
+]
+
+{ #category : #identity }
+TesseraShopFixture >> make: aCount then: aSelector [
+	"Make aCount items, drop them, and perform aSelector."
+	aCount timesRepeat: [ TesseraItemFixture new ].
+	^ aSelector ifNotNil: [ self perform: aSelector ]
+]
+
+{ #category : #identity }
+TesseraShopFixture >> makeInAChild: aCount then: aSelector [
+	"Make aCount items in a child transaction that is discarded, and perform aSelector."
+	[ Transaction atomicNested: [ aCount timesRepeat: [ TesseraItemFixture new ]. Error signal ] ] on: Error do: [ :e | e return: nil ].
+	^ aSelector ifNotNil: [ self perform: aSelector ]
+]
+
+{ #category : #identity }
+TesseraShopFixture >> hashesAroundADiscardedChild [
+	"The identityHash of an item made in a child transaction that is discarded, and of the next one."
+	| discarded |
+	discarded := [ Transaction atomicNested: [ Error signal: TesseraItemFixture new identityHash printString ] ]
+		on: Error
+		do: [ :e | e return: e messageText ].
+	^ { discarded. TesseraItemFixture new identityHash printString }
+]
+
+{ #category : #immutability }
+TesseraShopFixture >> violate [
+	"A violation of §1.1.3: the published root, a mutable object, is not converted in place."
+	^ self publishDeeplyImmutable
+]
+
+{ #category : #refused }
+TesseraShopFixture >> startAFuture [
+	^ [ 1 ] future value
+]
+
+{ #category : #refused }
+TesseraShopFixture >> runOutOfMemory [
+	"A tebibyte, more than a heap holds and no more than an object may have: the kernel ends the process of the turn."
+	^ (ByteArray new: (1 bitShift: 40)) size
+]
+
+{ #category : #refused }
+TesseraShopFixture >> readTheClock [
+	^ SystemClock monotonicMillis
+]
+
+{ #category : #refused }
+TesseraShopFixture >> inAChild: aSelector with: someArguments [
+	"A store, and a send of this object's own in a child transaction that ends with an error, which a handler takes; then the code goes on."
+	sold := sold + 1.
+	[ Transaction atomicNested: [ self perform: aSelector withArguments: someArguments. Error signal ] ] on: Exception do: [ :e | e return: nil ].
+	^ sold
+]
+
 { #category : #'work bound' }
 TesseraShopFixture >> spinGuarded [
 	"spin after a store, inside a handler of every exception and an ensure: block: the bound ends the turn all the same, neither runs, and the store is rolled back (hood item H3: no handler inside the attempt sees it)."

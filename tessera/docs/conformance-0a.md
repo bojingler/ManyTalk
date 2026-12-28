@@ -204,7 +204,7 @@ version 7 of the profile').
 The differences [profile.md](profile.md) lists, among them: the trust layer and `CodeControl`
 (above); loopback only; a session's close not yet carried between processes; turn work counted in
 ManyTalk's steps, and reflection on the home's activations able to lift a turn's limit until the
-security layer; private allocation not enforced. The findings against the specification's text
+security layer; private allocation counted for remote objects alone (since 2026-12-28). The findings against the specification's text
 that the branch has sent to the administrator are listed in the design record (ADR-T01).
 
 ## Since milestone TM7

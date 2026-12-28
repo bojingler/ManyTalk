@@ -27,10 +27,22 @@ TesseraHomeTable >> allocateOid [
 ]
 
 { #category : #allocating }
+TesseraHomeTable >> isSpent [
+	"Whether no serial of the block is left."
+	^ nextSerial > limit
+]
+
+{ #category : #allocating }
 TesseraHomeTable >> grantSerials: aLow to: aHigh [
 	"A block of the home's reserved serials to allocate from."
 	nextSerial := nextSerial max: aLow.
 	limit := aHigh
+]
+
+{ #category : #allocating }
+TesseraHomeTable >> spendBlock [
+	"What is left of the block is burned: allocateOid finds none before a further one is granted."
+	nextSerial := nextSerial max: limit + 1
 ]
 
 { #category : #accessing }

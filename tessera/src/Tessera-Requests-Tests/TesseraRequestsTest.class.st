@@ -311,7 +311,15 @@ TesseraRequestsTest >> testAFieldsReferenceIsEveryOtherOfItsObject [
 		self assert: (self on: root request: 'k' , kind send: #keepComparing:in: with: { other. kind }) asArray = same asArray description: 'in the turn, ' , kind.
 		self assert: (self on: root request: 'l' , kind send: #comparing: with: { again }) asArray = same asArray description: 'in a later turn, ' , kind.
 		self assert: (root comparing: again) asArray = same asArray description: 'in a query, ' , kind.
-		self assert: (root comparing: root) asArray = (same collect: [ :each | false ]) asArray description: 'another object, ' , kind ]
+		self deny: ((root comparing: root) copyFrom: 1 to: 4) asArray = (same copyFrom: 1 to: 4) asArray description: 'another object, ' , kind ]
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testAStandInHasTheIdentityHashOfTheTurnThatMadeItsObject [
+	"§1.1.1, F-34.3-894: the identityHash that the turn saw which made the object is its stand-in's."
+	| hash |
+	hash := self on: root request: 'n1' send: #keepNew: with: { 'a' }.
+	self assert: (root item: 'a') identityHash equals: hash
 ]
 
 { #category : #tests }

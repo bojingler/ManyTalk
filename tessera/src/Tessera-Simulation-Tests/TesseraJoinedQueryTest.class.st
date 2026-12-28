@@ -36,12 +36,12 @@ TesseraJoinedQueryTest >> keep: anObject at: aStager [
 ]
 
 { #category : #helpers }
-TesseraJoinedQueryTest >> nextOidOf: aHome [
-	"The OID aHome's leader gives out next: the one after the highest serial its latest completion records, which published objects (TesseraAwaitingTest lastSerialOf:); its next publication's root takes it."
+TesseraJoinedQueryTest >> nextOidOf: aHome after: aCount [
+	"The OID that a turn of aHome gives, after aCount other objects that it makes first, to the one it makes then: from the highest serial that the home's latest completion records, which published objects (TesseraAwaitingTest lastSerialOf:). A turn takes OIDs in the order in which it makes its objects; publishCatalogue: 1 of: 8 makes the catalogue's two shelves before the catalogue."
 	| transition highest |
 	transition := ((self ask: #committedLog) select: [ :each | each home = aHome and: [ each type = #mutationCompletion ] ]) last.
 	highest := ((TesseraHomeEntries versionsOf: (TesseraTce decode: transition payload)) collect: [ :each | TesseraOids serialOf: (TesseraObjectVersions oidOf: each) ]) inject: 0 into: [ :max :each | max max: each ].
-	^ TesseraOids oidOfHome: aHome serial: highest + 1
+	^ TesseraOids oidOfHome: aHome serial: highest + 1 + aCount
 ]
 
 { #category : #helpers }
@@ -161,7 +161,7 @@ TesseraJoinedQueryTest >> testAJoinedQueryAfterAPublicationIsAnsweredByTheNextAt
 	stager := self waitingStager.
 	held := self heldSupplier.
 	self publish: #publishCatalogue:of: with: #(1 8) token: 'b'.
-	x := self nextOidOf: configuration home.
+	x := self nextOidOf: configuration home after: 2.
 	self keep: (self standInOf: x) at: stager.
 	reads := self readsAt: stager.
 	noOps := self noOpsAt: stager.
@@ -185,7 +185,7 @@ TesseraJoinedQueryTest >> testAJoinedQueryReceivedBeforeTheRequestIsServedByTheO
 	| stager held x query reads one two first second |
 	stager := self waitingStager.
 	held := self publish: #publishCatalogue:of: with: #(1 8) token: 'y'.
-	x := self nextOidOf: configuration home.
+	x := self nextOidOf: configuration home after: 2.
 	self keep: (self standInOf: x) at: stager.
 	reads := self readsAt: stager.
 	query := self queryOf: #isKeptImmutable with: #() reading: #() testing: { self standInOf: x. self standInOf: held } at: stager.
@@ -210,7 +210,7 @@ TesseraJoinedQueryTest >> testJoinedQueriesWhileNothingIsPublishedShareTheFailur
 	| stager held x query reads noOps one two |
 	stager := self waitingStager.
 	held := self publish: #publishCatalogue:of: with: #(1 8) token: 'y'.
-	x := self nextOidOf: configuration home.
+	x := self nextOidOf: configuration home after: 2.
 	self keep: (self standInOf: x) at: stager.
 	reads := self readsAt: stager.
 	noOps := self noOpsAt: stager.
@@ -231,7 +231,7 @@ TesseraJoinedQueryTest >> testARetryJoinedAfterAPublicationIsAnsweredFromTheOneC
 	stager := self waitingStager.
 	held := self heldSupplier.
 	self publish: #publishCatalogue:of: with: #(1 8) token: 'b'.
-	x := self nextOidOf: configuration home.
+	x := self nextOidOf: configuration home after: 2.
 	self keep: (self standInOf: x) at: stager.
 	tests := { self standInOf: x. self standInOf: held }.
 	one := self at: stager send: #isKeptImmutable with: #() reading: #() testing: tests token: 'tested' attempt: 1.
@@ -255,7 +255,7 @@ TesseraJoinedQueryTest >> testAJoinedQueryThatNoLongerFitsIsAnsweredByTheNextAtt
 	narrow := self openStager: [ :each | each withStagedBytes: 512 places: 4 deadline: 20000 * 1000 ].
 	held := self heldSupplier.
 	large := self publish: #publishCatalogue:of: with: #(3 8) token: 'c'.
-	x := self nextOidOf: configuration home.
+	x := self nextOidOf: configuration home after: 0.
 	self keep: (self standInOf: x) at: narrow.
 	reads := self readsAt: narrow.
 	query := self queryOf: #countOf: with: { 'widget' } reading: { self standInOf: x } testing: { self standInOf: held } at: narrow.
@@ -280,7 +280,7 @@ TesseraJoinedQueryTest >> testAJoinedQueryThatDeclaresTheObjectForTestingAloneIs
 	narrow := self openStager: [ :each | each withStagedBytes: 512 places: 4 deadline: 20000 * 1000 ].
 	held := self heldSupplier.
 	large := self publish: #publishCatalogue:of: with: #(3 8) token: 'c'.
-	x := self nextOidOf: configuration home.
+	x := self nextOidOf: configuration home after: 0.
 	self keep: (self standInOf: x) at: narrow.
 	reads := self readsAt: narrow.
 	query := self queryOf: #countOf: with: { 'widget' } reading: #() testing: { self standInOf: x. self standInOf: held } at: narrow.

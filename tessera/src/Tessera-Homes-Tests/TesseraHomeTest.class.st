@@ -1239,16 +1239,88 @@ TesseraHomeTest >> testWhatADefaultActionSignalsIsTheTurns [
 ]
 
 { #category : #tests }
-TesseraHomeTest >> testWhatTheTurnRefusesIsSignalledWhereItWasAsked [
-	"A handler of the application around its question to the turn is asked before the turn's own: it sees the violation of §1.1.3 — its own refusal, a read of the clock, then ends the attempt, where the violation alone is recorded as a rejection —, and it sees the refusal of an effect in a query, which stops all the same."
+TesseraHomeTest >> testNoCodeOfTheTurnRunsPastWhatTheTurnRefuses [
+	"§1.1.2 ('no handler in a turn catches the rejection'), F-34.3-893: a violation of §1.1.3 and an effect in a query end the evaluation where they were asked for. A handler of the application around them that reads the clock, which no turn may, would end the attempt otherwise."
 	| refused |
 	self assert: (self submit: #stock:count: with: { 'widget'. 1 } token: 't1') isCommitted.
 	self assert: (self submit: #publishItem: with: { 'widget' } token: 't2') isRejected.
 	refused := self submit: #readingTheClockAfter:with: with: { #publishItem:. { 'widget' } } token: 't3'.
-	self assert: refused kind equals: #notAdmitted.
-	self assert: refused text equals: #'LimitExceeded(instructionSet)'.
+	self assert: refused isRejected description: refused printString.
 	self assert: (self query: #tell: with: { 'few left' }) kind equals: #mutationRequiresRequest.
-	self assert: (self query: #catching:with: with: { #tell:. { 'few left' } }) kind equals: #mutationRequiresRequest
+	self assert: (self query: #catching:with: with: { #tell:. { 'few left' } }) kind equals: #mutationRequiresRequest.
+	self assert: (self query: #readingTheClockAfter:with: with: { #tell:. { 'few left' } }) kind equals: #mutationRequiresRequest
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAViolationInADiscardedChildEndsTheTurn [
+	"§1.1.2, §1.1.4; F-34.3-893: the rejection stands also where the violation happened in a child transaction (Transaction atomicNested:) that an error of the application then discards. The discard took the record of the violation back, and the turn committed."
+	| rejected |
+	self assert: (self submit: #stock:count: with: { 'widget'. 1 } token: 't1') isCommitted.
+	rejected := self submit: #inAChild:with: with: { #publishItem:. { 'widget' } } token: 't2'.
+	self assert: rejected isRejected description: rejected printString.
+	self assert: (self query: #sold with: #()) result equals: 0.
+	self assert: (self query: #inAChild:with: with: { #tell:. { 'few left' } }) kind equals: #mutationRequiresRequest
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAnObjectHasItsIdentityHashFromTheStart [
+	"§1.1.1 ('== and identityHash are invariant'), edition 18 R5.4 row 22, F-34.3-894: an object's identityHash is its OID's in the turn that makes it, before it is published, at the home afterwards, and at a replica that is rebuilt from the log; a copy's is its own."
+	| hash copied frozen replica |
+	hash := (self submit: #keepNew: with: { 'a' } token: 't1') result.
+	copied := (self submit: #keepCopyOf:under:by: with: { 'a'. 'b'. #copy } token: 't2') result.
+	frozen := (self submit: #keepCopyOf:under:by: with: { 'a'. 'c'. #deeplyImmutableCopy } token: 't3') result.
+	self assert: (Set withAll: { hash. copied. frozen }) size equals: 3.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self ask: replica to: #recover.
+	{ { 'a'. hash }. { 'b'. copied }. { 'c'. frozen } } do: [ :pair |
+		self assert: (self query: #hashOf: with: { pair first }) result equals: pair last.
+		self assert: (self ask: replica query: #hashOf: at: (TesseraOids serialOf: rootRef oid) with: { pair first }) result equals: pair last ]
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAnOidThatATurnTookIsNotGivenOutAgain [
+	"§1.1.1 ('Burned allocations remain burned'): the OIDs of objects that a turn makes and drops are not given out again, however the turn ends — by a commit, a rejection, a refusal, or the end at the work bound, which rolls everything back —, whether the turn's own code made them or a child transaction that was discarded, nor within a turn after such a child. An identityHash is the OID's last bytes, so it shows the serial."
+	| var last around |
+	last := (self submit: #keepNew: with: { 0 } token: 'k0') result.
+	#(#make:then: #makeInAChild:then:) do: [ :how |
+		#(nil #violate #readTheClock #startAFuture #spin) do: [ :way | | next token |
+			token := how , way printString.
+			self submit: how with: { 5. way } token: 'm' , token.
+			next := (self submit: #keepNew: with: { 1 } token: 'k' , token) result.
+			self assert: next = (last + 6) description: token , ': ' , (next - last) printString.
+			last := next ] ].
+	around := (self submit: #hashesAroundADiscardedChild with: #() token: 'd1') result.
+	self assert: around first = (last + 1) printString.
+	self assert: around last = (last + 2) printString
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testATurnThatRunsOutOfMemoryBurnsItsBlock [
+	"§1.1.1: the kernel ends the process of a turn that runs out of memory, and nothing tells what the turn took. The home goes on, records nothing of the turn, and gives out no ID of the block that it had: the next object has the first OID of a further block, and the next effect that block's first effect ID."
+	self assert: (self submit: #keepNew: with: { 0 } token: 'k0') result < TesseraProfile oidBlock.
+	self submit: #tellUnder: with: { #none } token: 'e0'.
+	#(#make:then: #makeInAChild:then:) doWithIndex: [ :how :i |
+		self should: [ self submit: how with: { 5. #runOutOfMemory } token: 'm' , how ] raise: ResourceExhausted.
+		self assert: (self lookUp: how with: { 5. #runOutOfMemory } token: 'm' , how) kind equals: #unrecorded.
+		self assert: (self submit: #keepNew: with: { i } token: 'k' , how) result equals: TesseraProfile oidBlock * i + 1.
+		self assert: (self submit: #tellUnder: with: { #none } token: 'e' , how) isCommitted.
+		self assert: (TesseraOids serialOf: (self ask: home to: #outboxItems) last first) equals: TesseraProfile effectIdBlock * i + 1 ]
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testATurnMakesAtMostTheBoundsObjects [
+	"Appendix A, 'Private allocation': at most 10,000 objects a turn, counted for remote objects, each of which takes an OID (profile difference 11), here scaled to 20; one more is NotAdmitted, whatever handler is around it, and nothing is recorded."
+	| refused |
+	self assert: configuration privateObjects equals: 10000.
+	configuration := configuration withPrivateObjects: 20.
+	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
+	home := TesseraHome spawnWith: configuration log: log.
+	rootRef := self ask: home to: #open.
+	self assert: (self submit: #make:then: with: { 20. nil } token: 't1') isCommitted.
+	refused := self submit: #catching:with: with: { #make:then:. { 21. nil } } token: 't2'.
+	self assert: refused kind equals: #notAdmitted.
+	self assert: refused text equals: #'LimitExceeded(privateAllocation)'.
+	self assert: (self submit: #keepNew: with: { 'a' } token: 't3') isCommitted
 ]
 
 { #category : #tests }

@@ -14,7 +14,7 @@ TesseraStagedCodec >> copiesOf: someVersions [
 		indexed := TesseraObjectVersions indexedOf: version.
 		copies
 			at: (TesseraObjectVersions oidOf: version)
-			put: (self newInstanceOf: (self classForOid: (TesseraObjectVersions classOidOf: version)) size: (indexed ifNil: [ 0 ] ifNotNil: [ :some | some size ])) ].
+			put: (self newInstanceOf: (self classForOid: (TesseraObjectVersions classOidOf: version)) size: (indexed ifNil: [ 0 ] ifNotNil: [ :some | some size ]) oid: (TesseraObjectVersions oidOf: version)) ].
 	self fillAll: someVersions into: [ :version | copies at: (TesseraObjectVersions oidOf: version) ].
 	^ copies
 ]
