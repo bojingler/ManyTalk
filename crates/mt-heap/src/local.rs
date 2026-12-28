@@ -2480,6 +2480,7 @@ impl Heap {
     /// next requests bump in [`alloc_local_fast`](Self::alloc_local_fast) until the frame's end
     /// or the due point.
     pub fn alloc_local(&mut self, request: AllocRequest) -> Result<Oop, LocalRefused> {
+        self.may_stop();
         if request.len > MAX_LOCAL_WORDS {
             return Err(LocalRefused::Global);
         }
@@ -2560,6 +2561,7 @@ impl Heap {
     /// process (`mt_interp`'s `local_route_holds`) first.
     #[inline]
     pub fn alloc_local_fast(&mut self, request: &AllocRequest, pid: u64) -> Option<Oop> {
+        self.may_stop();
         if request.len > MAX_LOCAL_WORDS {
             return None;
         }

@@ -651,6 +651,7 @@ impl Heap {
             !self.stopping,
             "a heap allocation while this worker holds the world stopped (Heap::stop_world)"
         );
+        self.may_stop();
         if request.len > MAX_LEN {
             return Err(AllocError::LengthTooLarge(request.len));
         }
@@ -731,7 +732,9 @@ impl Heap {
             crate::interp_stats::count(crate::interp_stats::Counter::Allocations);
             crate::interp_stats::add(crate::interp_stats::Counter::AllocatedWords, total as u64);
         }
-        Ok(space.address(start))
+        let object = space.address(start);
+        self.note_admitted(object, true);
+        Ok(object)
     }
 
     /// The slow path of a full space: lead a collection (then the request may use the whole

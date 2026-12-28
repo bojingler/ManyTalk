@@ -166,6 +166,11 @@ execution takes neither.
   process's authority before its first effect. The trusted accessors serve runtime-protected
   objects and completed values, and storage that is fresh or already authorized. The host has no
   authority context, so a host primitive authorizes what the host will read (ADR-002, WS-K1).
+- **No safepoint between the question and the access** (ADR-018's amendment "what a verdict rests on once the
+  lock is released"). A loan over a shared region appears in a stop of the world, so a verdict on an object
+  there holds until the next point at which the worker may stop. Builds with debug assertions check that. The
+  heap handle lists what has been admitted since that point (`Heap::note_admitted`), and a trusted access to a
+  shared object that is not on the list panics (`barrier::check_admitted`).
 - **Trusted reads in one locate** (WS-PF6; round PF's C1). `read_slot_trusted`,
   `read_shared_slot_trusted`, `read_byte_trusted`, `read_word_trusted` and `bytes_trusted` check
   the format and the bounds and load over one locate of the object (`SharedHeap::slot_checked` and

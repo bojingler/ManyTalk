@@ -129,6 +129,7 @@ pub(crate) fn rt_set_bookkeeping_slot(
 /// refusal answered as the mode gave it, so that the failure encoder, its one caller, can tell a
 /// read that cannot be made consistent (`ModeFault::Conflict`) from a broken layout. A slot outside
 /// a pointer object is `ModeFault::Cell(CellError::Bounds)`, checked before the mode reads.
+#[cfg_attr(debug_assertions, track_caller)]
 pub(crate) fn rt_shared_slot<A: mt_authority::AccessMode>(
     mode: &mut A,
     tables: &mt_authority::SharedTables,
@@ -141,6 +142,7 @@ pub(crate) fn rt_shared_slot<A: mt_authority::AccessMode>(
         return Err(bounds);
     }
     if mt_authority::shares(tables, heap, oop) {
+        mt_authority::check_admitted(tables, heap, oop, mt_authority::Access::Read);
         return mode.read_shared(
             tables,
             heap,
@@ -159,6 +161,7 @@ pub(crate) fn rt_shared_slot<A: mt_authority::AccessMode>(
 /// into a copy, each 64-bit unit one shared access (D.1); `mt_authority::bytes_in_trusted` with
 /// the mode's refusal answered as the mode gave it, as [`rt_shared_slot`] answers it. Anything
 /// but a byte object is `ModeFault::Cell(CellError::Bounds)`.
+#[cfg_attr(debug_assertions, track_caller)]
 pub(crate) fn rt_shared_bytes<'h, A: mt_authority::AccessMode>(
     mode: &mut A,
     tables: &mt_authority::SharedTables,
@@ -173,6 +176,7 @@ pub(crate) fn rt_shared_bytes<'h, A: mt_authority::AccessMode>(
     if !mt_authority::shares(tables, heap, oop) {
         return Ok(std::borrow::Cow::Borrowed(heap.bytes(oop)));
     }
+    mt_authority::check_admitted(tables, heap, oop, mt_authority::Access::Read);
     let len = heap.len(oop);
     let mut bytes = Vec::with_capacity(len);
     for unit in 0..len.div_ceil(8) {

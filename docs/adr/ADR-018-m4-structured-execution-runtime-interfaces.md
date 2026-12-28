@@ -5554,3 +5554,32 @@ has to change. No image has records of footprints (ADR-017 H), so none has these
 testAnEmptyFootprintIsNamedInAUnionAgainAndAgain`, with forty levels. The first and the third count. For
 the search `mt-authority`'s `a_registration_is_lent_through_unions_of_unions` and `BorrowTest >>
 testWhatIsLentInAUnionOfUnionsStaysRegistered`.
+
+## Amendment: what a verdict rests on once the lock is released (2026-12-28)
+
+A verdict is made under the lock of the tables, and what it allows happens after the lock has been released.
+
+1. **A grant over the cells of a shared storage, or over a shared region, appears only in a stop of the
+   world.** One over an owned region appears without a stop, but it changes the verdicts of its issuer alone.
+2. **No safepoint lies between a verdict and the access that goes by it.** So no stop of the world, and no new
+   grant, can fall between the two. Where a process has to wait there, it asks anew.
+3. **A return can come at any moment, and it makes the accesses of all others freer.** Who loses something is the
+   holder, who returns the loan itself or has ended, and is in no access then.
+
+**A build with debug assertions checks point 2 for shared objects** (mt-heap's `admitted.rs`,
+`barrier::check_admitted`). The worker's handle on the heap lists the objects that a verdict has admitted, each
+with whether it may be written, and empties the list at every call that could reach a safepoint, whether it
+does or not. A trusted access to an object of a shared region, or to a cell of a shared storage, that is not on
+the list ends the process and names the line of the access. So a test needs no loan, no second worker and no
+collection to find such a place: it only has to pass there. Region 0 is exempt, since nobody can lend it. **The
+check knows the trusted accessors of shared objects and the cells, and nothing else:** no write of an object's
+header, not the interpreter's own access to the slots of a receiver, which asks and accesses in one step, and
+not the plain trusted loads, which are for the runtime's own objects. A release build has none of it.
+
+**A transaction is no exception.** An attempt records the state of the grants with its read, after the verdict
+(`admitted_under`). A loan that begins later changes that state, and the commit notices it. One that begins between
+the verdict and the read is recorded as if it had stood all along: the attempt commits what the borrower wrote.
+Within the barrier nothing can begin there. The verdict, the record and the access take the heap for reading,
+and every safepoint needs it for writing (`&mut Heap`), so the compiler keeps them apart, and an attempt's
+logs lie outside the heap. That leaves a primitive that asks in one call and accesses in another, which is what
+the check watches, in an attempt as elsewhere.
