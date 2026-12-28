@@ -370,6 +370,9 @@ with one of these names is refused when its image is built: give it another name
 
   The summary of a lapsed offer keeps the descriptor of every registered footprint now (ADR-041 H.2), not
   only that of a whole region; 0.10.0 names this as a known deviation.
+- **`evaluate`, `inspect` and the browser's workspace tell an Integer of more than 100,000 digits by their number**, "an
+  Integer of about 1,204,120 digits", instead of printing it, which can take hours. `printString` is unchanged, and so
+  is the text of a collection that holds such an Integer.
 
 ### Fixed
 

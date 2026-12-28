@@ -5086,6 +5086,28 @@ ToolSessionTest >> testSetsTheCollectorSettingsAtRunTimeAndRefusesBeforeAnyChang
 ]
 
 { #category : #'tests - mcp workspaces' }
+ToolSessionTest >> testAnIntegerOfVeryManyDigitsIsToldByTheirNumber [
+	"By eval.evaluate and in the inspector's fields; one digit fewer than the limit allows, and it is printed."
+	| replies text fields |
+	connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "2 raisedTo: 4000000"}}'.
+	connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "(10 raisedTo: 100010) negated"}}'.
+	connection queue: '{"id": 3, "op": "eval.evaluate", "args": {"source": "(10 raisedTo: 99990) negated"}}'.
+	connection queue: '{"id": 4, "op": "eval.evaluate", "args": {"source": "{ 2 raisedTo: 333000. 7 }", "printLimit": 10}}'.
+	connection queue: '{"id": 5, "op": "inspect.elements", "args": {"ref": 4}}'.
+	replies := self runSession.
+	text := [ :index | ((replies at: index) at: 'result') at: 'printString' ].
+	self assert: 'an Integer of about 1,204,120 digits' equals: (text value: 1).
+	self assert: 'LargeInteger' equals: (((replies at: 1) at: 'result') at: 'className').
+	self assert: 'a negative Integer of about 100,010 digits' equals: (text value: 2).
+	self assert: 99992 equals: (text value: 3) size.
+	self assert: ((text value: 3) beginsWith: '-1000').
+	self assert: 4 equals: (((replies at: 4) at: 'result') at: 'object').
+	fields := ((replies at: 5) at: 'result') at: 'elements'.
+	self assert: 'an Integer of about 100,243 digits' equals: ((fields at: 1) at: 'printString').
+	self assert: '7' equals: ((fields at: 2) at: 'printString')
+]
+
+{ #category : #'tests - mcp workspaces' }
 ToolSessionTest >> testEvaluateTakesArgumentsAndCutsThePrintString [
 	"eval.evaluate's optional arguments and printLimit (slice WS-MC1a; ADR-035 E.2, E.6): handles of the session's inspected objects become the arguments of the block the source answers; an unknown handle is notFound, arguments that are no Array of Integers a badRequest, a source that answers no block of that many arguments a failed evaluation; printLimit cuts the print string with a mark saying how much was cut and adds printStringSize."
 	| replies cut |

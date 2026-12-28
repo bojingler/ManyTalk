@@ -3717,6 +3717,11 @@ A workspace is the endpoint's, not a connection of the listener: its row has no 
 - and `printLimit`, which cuts `printString` at that many characters with a mark saying how many
   were cut and adds `printStringSize`.
 
+Since 0.11 an Integer of more than 100,000 digits is told by their number and not by the digits, "an Integer
+of about 1,204,120 digits", in `eval.evaluate`'s `printString` and in the inspector's (`ToolSession >>
+shownTextOf:`). Printing it could take hours without a step in which a cancellation is heard. A collection
+or another object that prints such an Integer within its own text prints its digits.
+
 Every evaluation, every test run (`test.run`, in the evaluator's turn as an evaluation; slice
 WS-MC2), and every code change with the files the sources writer wrote for it, passes the change
 journal's one seam (`ChangeJournal record:`, a no-op until WS-RJ1; ADR-035 J.9).

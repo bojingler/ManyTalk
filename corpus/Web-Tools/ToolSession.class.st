@@ -1861,6 +1861,42 @@ ToolSession >> evaluateSource: aString [
 ]
 
 { #category : #operations }
+ToolSession class >> shownIntegerDigits [
+	"An Integer with more digits than this is told by how many it has (shownTextOf:)."
+	^ 100000
+]
+
+{ #category : #operations }
+ToolSession >> shownTextOf: anObject [
+	"What a tool shows for the value anObject: its printString; but an Integer of more than shownIntegerDigits digits is told by how many digits it has, worked out from its bits. To print it would take seconds to hours, in long divisions that no cancellation interrupts, for a text that nobody reads. An Integer that another object prints within its own text is printed as it is."
+	| digits |
+	(Behavior classOf: anObject) == LargeInteger ifFalse: [ ^ anObject printString ].
+	digits := self decimalDigitsOf: anObject.
+	digits > self class shownIntegerDigits ifFalse: [ ^ anObject printString ].
+	^ (anObject < 0 ifTrue: [ 'a negative Integer of about ' ] ifFalse: [ 'an Integer of about ' ]) , (self inThousands: digits) , ' digits'
+]
+
+{ #category : #operations }
+ToolSession >> decimalDigitsOf: aLargeInteger [
+	"About how many decimal digits aLargeInteger has, from the length of its bytes, two's complement with the most significant last: as many as it has or one fewer."
+	| top bits |
+	top := aLargeInteger basicAt: aLargeInteger basicSize.
+	bits := (aLargeInteger basicSize - 1) * 8 + (aLargeInteger < 0 ifTrue: [ 255 - top ] ifFalse: [ top ]) highBit.
+	^ (bits - 1) * 30102999566398119521 // 100000000000000000000 + 1
+]
+
+{ #category : #operations }
+ToolSession >> inThousands: aNaturalNumber [
+	"Its digits with a comma before every three of them: 7,224,719,896."
+	| digits |
+	digits := aNaturalNumber printString.
+	^ String streamContents: [ :out |
+		digits doWithIndex: [ :digit :index |
+			(index > 1 and: [ (digits size - index + 1) \\ 3 = 0 ]) ifTrue: [ out nextPut: $, ].
+			out nextPut: digit ] ]
+]
+
+{ #category : #operations }
 ToolSession >> describe: anObject [
 	"eval.evaluate's answer for the value anObject, its print string whole (describe:printLimit:)."
 	^ self describe: anObject printLimit: nil
@@ -1873,7 +1909,7 @@ ToolSession >> describe: anObject printLimit: aLimitOrNil [
 	"Since slice WS-MV6 (the audit's groups 4 and 5) the print string crosses back as a String
 	told by its class, never as what printString answered: an object of a program's own class ran
 	its methods in the JSON writer outside the evaluation, and in the processes the reply reached."
-	printed := SystemChange plainText: anObject printString what: 'the result''s printString'.
+	printed := SystemChange plainText: (self shownTextOf: anObject) what: 'the result''s printString'.
 	result := Dictionary new
 		at: 'printString' put: printed;
 		at: 'className' put: (Behavior nameOf: (Behavior classOf: anObject)) asString;
@@ -5276,7 +5312,7 @@ ToolSession >> replyNotReadable: id object: anObject failure: anOwnershipError [
 ToolSession >> printStringOf: anObject [
 	"anObject's printString as this session's task computes it, cut at inspectedTextLimit characters: printOn: runs under the task's authority (section 28.2); when it signals an error — it reads an object the task may not read, or printOn: fails — the text names the error in angle brackets, so that the inspector still shows the object."
 	| text limit |
-	text := [ SystemChange plainText: anObject printString what: 'printString' ] on: Error do: [ :e | e return: (AllocationDomain reporting: [ '<printString failed: ' , (self failureText: e) , '>' ]) ].
+	text := [ SystemChange plainText: (self shownTextOf: anObject) what: 'printString' ] on: Error do: [ :e | e return: (AllocationDomain reporting: [ '<printString failed: ' , (self failureText: e) , '>' ]) ].
 	limit := self class inspectedTextLimit.
 	^ text size > limit
 		ifTrue: [ (text copyFrom: 1 to: limit) , '...' ]
