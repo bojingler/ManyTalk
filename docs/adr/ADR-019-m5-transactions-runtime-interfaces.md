@@ -922,7 +922,9 @@ for the attempt: region creation, conversion and transfer are refused inside it 
   (`Interpreter::intern`: an interned Symbol is runtime metadata and survives an abort
   harmlessly), the contexts of older frames (C.3), the reserved `TransactionFailure` (L.7), the
   export's description and the reconstruction (L). `AllocRequest` gains `outside_attempt`, which
-  allocates in the worker's committed frame.
+  allocates in the worker's committed frame. So does the copy that a process keeps of the name it
+  gives itself (amendment of 2026-12-27): another process may read the name before the commit and keep
+  it. The abort restores the old name (C.4), and the copy is garbage once nobody holds it.
 - Allocation-lease quota charges are refunded at a discard: the record keeps what its allocations
   charged, per lease (`Attempt.quota`), and a retry or an abort credits it back without
   allocating. A quota's exhaustion is application-visible (`ResourceExhausted`), and a discarded
@@ -1971,6 +1973,10 @@ carries, not its protocol: the accessors `description`, `tag`, `reason`, `minima
 limit was reached (B.12); such a failure carries the packed minimal record, no description, the
 tag `#StepLimitExceeded` and the origin `#error`. `TransactionFailure` answers `isStepLimit`, and
 `TransactionFailure class >> reasons` lists `#stepLimit`; `isExhaustion` stays false for it.
+
+*Amended 2026-12-27:* at a further boundary the new `TransactionFailure` has the tag and the origin of the one
+that crosses, each as the interned Symbol of the same characters (`Interpreter::interned_symbol`), whoever made
+the Symbol. Where one of them is no completed Symbol, both are said as for any other exception.
 
 Its `origin` is `#error` when the exception that crossed was an `Error` and `#nonError`
 otherwise, decided by the class test the scope boundary uses (`Interpreter::is_error`), since

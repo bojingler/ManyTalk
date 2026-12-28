@@ -548,7 +548,16 @@ impl Ledger {
 
 `Slab` is a fixed-capacity vector with an intrusive free list and a generation per slot;
 `reserve` takes the slab mutex (admission is never on the hot path), settlement touches atomics
-only. Capacities are VM flags with ADR-003's defaults (`--ledger-children 65536`,
+only. *Amended on 2026-12-27:* an index carries 31 bits of the generation, and the free list hands out
+the slot that was freed last. So a program that makes one task scope after another uses one slot for all
+of them, and one slot in each shard for children. After 2³¹ uses the index no longer packed, and the
+process ended with a fatal error after the record was in the ledger. A slot retires now after 2³⁰ uses:
+it leaves the capacity with its last record, so a reservation keeps its slots, and the next reservation
+makes a new one. The other half of the range is for a sequential lending, whose one record advances the
+generation with each grant (ADR-018 B.7); a grant beyond it is refused as one for which there is no
+memory. That costs the memory of one empty slot in about a thousand million uses.
+
+Capacities are VM flags with ADR-003's defaults (`--ledger-children 65536`,
 `--ledger-endpoints 16384`; leases and aggregates arrive in M4). `AdmissionExhausted` is
 reported through the facility's pre-acceptance path: the creating primitive fails and the body
 signals `ResourceExhausted`; no child, endpoint or authority change exists (X-27.6.10-01).
@@ -5066,6 +5075,35 @@ which cannot fail, and a driver settles the invocation that it cannot start (ADR
 turn of a future, a task, a fork and a parallel operation. On 0.9.3 the first two leave a child behind.
 In `jit.rs`, `a_comparisons_working_storage_that_cannot_be_had_is_the_existing_out_of_memory` meets such a
 future among its cases. An injected failure is not a full heap, so both observe an `IndependentFailure`.
+
+## Amendment (a primitive's arguments, 2026-12-27)
+
+A primitive takes a certain number of arguments, and `<primitive:>` is open to any method. Nothing compared
+that number with the number of arguments that the method has. The exception markers have the same need: the
+search for a handler, the unwinder, a restart and an answer plan take the arguments of the activation that
+the marker names.
+
+**The rule:** a method that has fewer arguments than its primitive takes has no primitive. Its body runs, as
+after a primitive that fails.
+
+- **Where it is asked:** in `Interpreter::resolve_primitive`, which every send's primitive comes through, and
+  which runs on a miss of the method cache alone. The resolution is what the cache keeps, so a hit costs
+  nothing new; compiled code sends through the same cache, and its inline caches hold methods that resolve to
+  their body. A method that is replaced is resolved again with the next epoch, as before.
+- **The numbers:** `mt_interp::primitives::ARGUMENTS`, one for each row of the registry's three tables. Where
+  methods with different numbers share a primitive, such as `blockValue`, it is the least, and the primitive
+  looks at the number of the send itself. A test holds the table against the registry in both directions and
+  against the corpus: a row without a number, or with another than its methods have, fails it.
+- **More arguments** than the primitive takes stay allowed. It does not read them.
+- **Nobody is told.** The method is compiled and installed as before, and its body runs in silence. Both
+  compilers know the primitives' names already; to refuse such a method where it is compiled is noted for
+  0.11.
+- **The markers are for the corpus's own methods.** Of any other method that has one, this rule asks only the
+  number of its arguments. What they have to be is a matter of whoever reads the marker: ADR-040 for a
+  restart's, ADR-041 for an answer plan's.
+
+Tests: `every_primitive_has_its_number_of_arguments` in `manytalk`'s `tests/compile.rs`,
+`PrimitiveArgumentsTest`.
 
 ## Amendment (C.4: the arguments of a child's block, 2026-12-27)
 

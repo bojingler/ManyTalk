@@ -23,7 +23,7 @@ use crate::placeholders::global_names;
 use crate::runtime::{rt_bytes, rt_slot};
 
 /// The names the runtime asks for, sorted.
-const KERNEL_CLASSES: [&str; 50] = [
+const KERNEL_CLASSES: [&str; 51] = [
     "Actor",
     global_names::ALLOCATION_DOMAIN,
     "AlreadyClaimed",
@@ -72,6 +72,7 @@ const KERNEL_CLASSES: [&str; 50] = [
     "TransferAbandoned",
     "TransferStateError",
     "ValueClass",
+    global_names::VALUE_CONSTRUCTION_ERROR,
     global_names::VALUE_OBJECT,
     "Warning",
 ];

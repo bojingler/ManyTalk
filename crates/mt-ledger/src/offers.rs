@@ -212,6 +212,19 @@ pub(crate) struct OfferTable {
 }
 
 impl OfferTable {
+    /// [`Ledger::age_free_slots`]'s part.
+    #[cfg(debug_assertions)]
+    pub(crate) fn age_free(&mut self, generation: u32) {
+        self.channels.age_free(generation);
+        self.offers.age_free(generation);
+    }
+
+    /// [`Ledger::retired_slots`]' part: the offers'.
+    #[cfg(debug_assertions)]
+    pub(crate) fn retired(&self) -> u32 {
+        self.offers.retired
+    }
+
     fn channel(&mut self, idx: ChannelIdx) -> Option<&mut OfferChannel> {
         self.channels.get_mut(idx.slot, idx.generation)
     }

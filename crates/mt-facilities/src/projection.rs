@@ -1477,6 +1477,11 @@ impl Encoder<'_> {
                         return Ok(Ok(()));
                     };
                     let count = (count.max(0) as usize).min(all.len());
+                    // The bytes of a builder are UTF-8. Any others are no text, and the layout is none
+                    // that the encoder recognises (§19.11.6).
+                    if std::str::from_utf8(&all[..count]).is_err() {
+                        return Ok(Ok(()));
+                    }
                     (all[..count].to_vec(), characters, w::STRING)
                 } else {
                     if heap.format(object) != Format::Bytes {

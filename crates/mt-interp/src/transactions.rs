@@ -2863,12 +2863,12 @@ fn probe(process: &Process, waiting: bool) -> Option<Probe> {
 }
 
 /// The bytes of a process's name that a diagnostic record answers as a copy of its own
-/// (ADR-019 N, ADR-020 N.1; slice WS-E7.1): a `String` — a name set inside an attempt lives in
-/// that attempt's chunks, a family member's in its member's, so an answer holding the name itself
-/// would keep a reference into provisional state, which a discard of the attempt or of the
-/// member's contribution leaves dangling (the collector clears it, and B.7's debug check fails).
-/// `None` for anything else — a `Symbol`, interned outside every attempt, `nil` —, answered as it
-/// is. `RuntimeDiagnostics processes` reads its names through it too.
+/// (ADR-019 N, ADR-020 N.1; slice WS-E7.1): a `String`, copied wherever it lies and whatever it
+/// holds, so that no answer reaches into the state of another execution. `Process >> name:` stores
+/// a completed copy outside every attempt, but a diagnosis does not rest on that: where the bytes
+/// are no UTF-8, which no completed String holds (§1.8), the copy has U+FFFD in their place. `None`
+/// for anything else — an actor's `Symbol`, `nil` —, answered as it is. `RuntimeDiagnostics
+/// processes` reads its names through it too.
 pub(crate) fn diagnostic_name_copy(
     interp: &Interpreter,
     heap: &Heap,
@@ -2876,7 +2876,11 @@ pub(crate) fn diagnostic_name_copy(
 ) -> Option<Vec<u8>> {
     (name.is_reference()
         && interp.is_instance_of_well_known(heap, name, well_known_classes::STRING))
-    .then(|| heap.bytes(name).to_vec())
+    .then(|| {
+        String::from_utf8_lossy(heap.bytes(name))
+            .into_owned()
+            .into_bytes()
+    })
 }
 
 /// The candidate outcome a member's exit transfer completes with (ADR-020 D.1, F.1, F.3).

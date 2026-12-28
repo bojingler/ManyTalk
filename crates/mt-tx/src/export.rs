@@ -290,9 +290,7 @@ pub fn export(
     // tag at `mark + 3`.
     interp.pinned().extend([failed.exception, failed.offer]);
     let result = (|| -> Result<Export, VmError> {
-        if let Some((origin, tag)) = first_crossing(interp, heap, failed.exception) {
-            interp.pinned().extend([origin, tag]);
-        } else {
+        if !first_crossing(interp, heap, process, mark) {
             // L.6: a class test, no application method — `isResumable` included.
             let origin = if interp.is_error(heap, failed.exception) {
                 "error"
@@ -342,20 +340,32 @@ pub fn export(
 
 /// The origin and the tag of a `TransactionFailure`, exactly that class, which it has from the
 /// exception that crossed the first boundary: a delivery under exhaustion says them at a later one as
-/// well (L.6). `None` for any other exception, and where a program has put something else there.
-fn first_crossing(interp: &Interpreter, heap: &Heap, exception: Oop) -> Option<(Oop, Oop)> {
-    let is = |oop, class| interp.is_instance_of_well_known(heap, oop, class);
-    if !is(exception, well_known_classes::TRANSACTION_FAILURE)
+/// well (L.6). Pins both above what is pinned; the exception is pinned at `mark`. They go into a failure
+/// that outlives the attempt, so each is the interned Symbol, whoever made the one in the exception
+/// (§19.11.5). `false`, with nothing pinned, for any other exception, where a program has put something
+/// else there, and where memory is too short to intern one: the exception's own class says them then.
+fn first_crossing(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    mark: usize,
+) -> bool {
+    let exception = interp.pinned_roots()[mark];
+    if !interp.is_instance_of_well_known(heap, exception, well_known_classes::TRANSACTION_FAILURE)
         || !is_failure_record(heap, exception)
     {
-        return None;
+        return false;
     }
-    let (origin, tag) = (
-        heap.slot(exception, tf::ORIGIN),
-        heap.slot(exception, tf::TAG),
-    );
-    (is(origin, well_known_classes::SYMBOL) && is(tag, well_known_classes::SYMBOL))
-        .then_some((origin, tag))
+    let above = interp.pinned().len();
+    for slot in [tf::ORIGIN, tf::TAG] {
+        let value = heap.slot(interp.pinned_roots()[mark], slot);
+        let Ok(Some(symbol)) = interp.interned_symbol(heap, process, value) else {
+            interp.pinned().truncate(above);
+            return false;
+        };
+        interp.pinned().push(symbol);
+    }
+    true
 }
 
 /// The fault hook of the reconstruction (ADR-019 L.4; A.3's `FailureReconstruct`).

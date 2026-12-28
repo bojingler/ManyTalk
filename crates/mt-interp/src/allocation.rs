@@ -1009,7 +1009,8 @@ impl Interpreter {
 
     /// How a primitive's `Err` ends the send (ADR-018 C.3, C.6): an error the allocation path
     /// makes an exception of the allocating process — a fill of fresh storage that refused a
-    /// reference ([`VmError::FillRefused`], `BoundaryViolation`) — is signalled at the send, the
+    /// reference ([`VmError::FillRefused`], `BoundaryViolation`), a text of bytes that are none
+    /// ([`VmError::NotText`], `ValueConstructionError`) — is signalled at the send, the
     /// primitive's receiver and arguments dropped and the resumption value, if any, becoming the
     /// send's value, exactly as the primitive's own failure path signals; every other error stays
     /// fatal (`Step::Error`). A primitive that pushed frames before failing (`frames` is the count
@@ -1035,6 +1036,19 @@ impl Interpreter {
                     violation.describe(),
                     mt_process::FaultCompletion::PushValue,
                 )
+            }
+            // §1.9.1: the bytes come from an object that the program may still write. The process that
+            // asks for a text or a Symbol of them gets what completing them itself would signal.
+            VmError::NotText => {
+                process.stack.truncate(base - 1);
+                self.signal_named(
+                    heap,
+                    process,
+                    crate::placeholders::global_names::VALUE_CONSTRUCTION_ERROR,
+                    crate::NOT_TEXT,
+                    mt_process::FaultCompletion::PushValue,
+                )
+                .unwrap_or(crate::Step::Error(error))
             }
             // §6.8.1, §6.8.11 (ADR-018 A9.1): a closure's representation grants no authority
             // over its creator's mutable cells.

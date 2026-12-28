@@ -934,6 +934,57 @@ fn interned(s: &mut Session, name: &str) -> Oop {
     s.eval(string, "asSymbol", &[])
 }
 
+/// A Symbol of `name` as a program makes it, in its own storage and not interned; completed on request.
+fn made(s: &mut Session, name: &str, complete: bool) -> Oop {
+    let symbols = s.global("Symbol");
+    let size = Oop::small_integer(name.len() as i64).unwrap();
+    let symbol = s.eval(symbols, "basicNew:", &[size]);
+    s.interp.pinned().push(symbol);
+    s.heap.set_bytes(symbol, name.as_bytes());
+    if complete {
+        assert_eq!(s.eval(symbol, "complete", &[]), symbol);
+    }
+    symbol
+}
+
+#[test]
+fn a_symbol_that_a_program_made_has_its_interned_one() {
+    // §1.1: a program cannot tell the two apart. Of a name that the image has and of a new one, the
+    // answer is the Symbol of the table, the same each time; it is no other object's.
+    let mut s = Session::open();
+    for name in ["Object", "notInTheImageYet"] {
+        let own = made(&mut s, name, true);
+        let first = s.interp.interned_symbol(&mut s.heap, &mut s.process, own);
+        let interned = first.unwrap().expect(name);
+        assert_ne!(interned.raw(), own.raw(), "{name}");
+        assert_eq!(interned, s.symbol(name));
+        assert_eq!(s.heap.bytes(interned), name.as_bytes());
+        let again = s
+            .interp
+            .interned_symbol(&mut s.heap, &mut s.process, interned);
+        assert_eq!(again.unwrap(), Some(interned), "{name}");
+    }
+    let unfinished = made(&mut s, "Object", false);
+    let string = s.string("Object");
+    for other in [
+        unfinished,
+        string,
+        s.global("Object"),
+        Oop::small_integer(7).unwrap(),
+    ] {
+        let none = s.interp.interned_symbol(&mut s.heap, &mut s.process, other);
+        assert_eq!(none.unwrap(), None);
+    }
+    // The characters decide, not the hash in the header: with the hash of another Symbol, which only the
+    // runtime could store, the answer is the same.
+    let hash = s.heap.ident_hash(s.symbol("yourself"));
+    s.heap.complete_value(unfinished, hash).unwrap();
+    let found = s
+        .interp
+        .interned_symbol(&mut s.heap, &mut s.process, unfinished);
+    assert_eq!(found.unwrap(), Some(s.symbol("Object")));
+}
+
 #[test]
 fn the_globals_table_is_sorted_and_searched_by_name() {
     // Slice WS-K76 (the size audit's F7): the lookups are a binary search of the globals table,

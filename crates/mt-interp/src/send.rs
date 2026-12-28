@@ -34,7 +34,10 @@ use crate::placeholders::{global_names, message_object, primitive_declaration};
 use crate::primitives::{PrimCall, PrimResult, PrimitiveEntry, TxClass};
 use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot_as, rt_slot, small, symbol_is};
 use crate::transactions::{InAttempt, Level0, Level0Chain, Mode, PlainLowLatency, Speculative};
-use crate::{Interpreter, Step, VmError};
+use crate::unwind::{
+    RESTART_ARGUMENTS, RESTART_BLOCK, RESTART_DECLARATION, RESTART_NAME, RESTART_REPORT,
+};
+use crate::{Interpreter, Step, VmError, declarations};
 
 /// What [`Interpreter::send_prelude`] answers: the class a send looks its method up in, and
 /// whether an inline cache may record the resolution under the receiver's key (ADR-036 B.6; slice
@@ -903,7 +906,10 @@ impl Interpreter {
         (self.registry.lookup(b"exceptionIsResumable")).map_or(Resolved::Body, Resolved::Primitive)
     }
 
-    /// Resolves the `PRIMITIVE` header of `method` against the primitive table.
+    /// Resolves the `PRIMITIVE` header of `method` against the primitive table. A method with fewer
+    /// arguments than its primitive takes has none: the primitive, or for a marker the search for a
+    /// handler and the unwinder, would read beyond them (ADR-011's amendment on a primitive's
+    /// arguments).
     pub fn resolve_primitive(&self, heap: &Heap, method: Oop) -> Result<Resolved, VmError> {
         let declaration = rt_slot(heap, method, method::PRIMITIVE)?;
         if declaration.is_null() || declaration == self.nil {
@@ -911,6 +917,9 @@ impl Interpreter {
         }
         let name = rt_slot(heap, declaration, primitive_declaration::PLACEHOLDER_NAME)?;
         let bytes = rt_bytes(heap, name)?;
+        if rt_int(heap, method, method::NUM_ARGS)? < i64::from(self.registry.arguments(bytes)) {
+            return Ok(Resolved::Body);
+        }
         Ok(match bytes {
             b"unwindMarker" => Resolved::Marker(Marker::Unwind { done: false }),
             b"handlerMarker" => Resolved::Marker(Marker::Handler { active: false }),
@@ -1543,6 +1552,9 @@ impl Interpreter {
     ) -> Step {
         let marker = match resolved {
             Resolved::Body | Resolved::Unknown => Marker::None,
+            Resolved::Marker(Marker::Restart) => {
+                return self.establish_restart::<M>(heap, process, arity, base, method);
+            }
             Resolved::Marker(m) => m,
             Resolved::ProtectedHash => {
                 return self.protected_hash::<M>(heap, process, selector, arity);
@@ -1812,6 +1824,90 @@ impl Interpreter {
             Ok(()) => Step::Continue,
             Err(e) => Step::Error(e),
         }
+    }
+
+    /// The activation of `method`, whose primitive marks it as a restart (§5.5.2; ADR-040 A). The runtime
+    /// reads the arguments from its slots and describes them outside the process (§19.12.3), so they
+    /// are checked here, whoever sends the message: a name, which becomes the interned Symbol, by which
+    /// the choice compares; a text or nil; a checked declaration of as many parameters as the block has, or
+    /// nil; and a block. Anything else is `InvalidArgument`, and nothing is established. The slots of
+    /// arguments cannot be stored into afterwards (`contextTempAtPut`). A method with another number of
+    /// arguments is no restart, as a primitive fails then.
+    #[inline(never)]
+    fn establish_restart<M: Mode>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        arity: usize,
+        base: usize,
+        method: Oop,
+    ) -> Step {
+        let frames = process.frames.len();
+        let mut marker = Marker::None;
+        let mark = self.scratch.len();
+        self.scratch.push(method);
+        if arity == RESTART_ARGUMENTS {
+            marker = Marker::Restart;
+            let refused = match self.check_restart(heap, process, base) {
+                Ok(refused) => refused,
+                Err(e) => {
+                    self.scratch.truncate(mark);
+                    if M::SPECULATIVE {
+                        return self.level0_drop(heap, process, mt_process::DropCause::Pressure);
+                    }
+                    return self.primitive_error(heap, process, base, frames, e);
+                }
+            };
+            if let Some(message) = refused {
+                self.scratch.truncate(mark);
+                // As `doesNotUnderstand:`: the inline send signals it at its position.
+                if M::SPECULATIVE {
+                    return self.level0_drop(heap, process, mt_process::DropCause::Exception);
+                }
+                process.stack.truncate(base - 1);
+                let (name, completion) =
+                    (global_names::INVALID_ARGUMENT, FaultCompletion::PushValue);
+                return self
+                    .signal_named(heap, process, name, message, completion)
+                    .unwrap_or(Step::Error(VmError::MissingClass(name)));
+            }
+        }
+        let method = self.scratch[mark];
+        self.scratch.truncate(mark);
+        match activate_method(self, heap, process, method, arity, marker) {
+            Ok(()) => Step::Continue,
+            Err(e) => Step::Error(e),
+        }
+    }
+
+    /// What is wrong with the arguments of a restart, whose first one lies at `base` of the stack; the
+    /// interned Symbol takes the place of the name.
+    fn check_restart(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        base: usize,
+    ) -> Result<Option<&'static str>, VmError> {
+        let name = process.stack[base + RESTART_NAME];
+        let Some(name) = self.interned_symbol(heap, process, name)? else {
+            return Ok(Some("the name of a restart is a Symbol"));
+        };
+        process.stack[base + RESTART_NAME] = name;
+        let argument = |index: usize| process.stack[base + index];
+        let (report, declaration) = (argument(RESTART_REPORT), argument(RESTART_DECLARATION));
+        let Some(parameters) = self.block_arity(heap, argument(RESTART_BLOCK)) else {
+            return Ok(Some("a restart has a block"));
+        };
+        if report != self.nil && !declarations::is_report(self, heap, report) {
+            return Ok(Some("the report of a restart is a String"));
+        }
+        if declaration != self.nil && !declarations::is_checked(self, heap, declaration, parameters)
+        {
+            return Ok(Some(
+                "a restart declares each argument of its block by a name and a supported kind (§19.12.2)",
+            ));
+        }
+        Ok(None)
     }
 
     /// A barrier send of the `Level0Chain` mode (ADR-028 B.5, I.1; slice WS-L2.1): its receiver

@@ -2,7 +2,7 @@
 
 This walkthrough takes you from a checkout — or from the release archive — to evaluating ManyTalk
 code in a freshly built image, in the browser, and to changing the image's classes and methods from
-the browser. It describes ManyTalk 0.10 (version `0.10.0`, the release of the new Foundation and of
+the browser. It describes ManyTalk 0.10 (version `0.10.1`, the series' first patch release; 0.10.0 was that of the new Foundation and of
 image format 3: an image of 0.9 is rebuilt, section 2; with a baseline JIT under the
 parallel executor, section 3; its collector copies in parallel, compacts the heap in place where the
 copy would not fit and leaves the image's code in a region no collection copies; section 13), with
@@ -52,12 +52,12 @@ generation (2013), AMD's Excavator (2015) and, in Intel's Atom line, Gracemont (
 Ryzen has them; some Intel processors sold since still lack AVX. No gate builds or runs one:
 `scripts/package.sh` refuses to build with `RUSTFLAGS` set on Windows.
 
-The release archive is the other way in: `manytalk-0.10.0-macos-arm64.tar.gz` holds the `manytalk`
+The release archive is the other way in: `manytalk-0.10.1-macos-arm64.tar.gz` holds the `manytalk`
 binary, a `kernel.mtimage` built from the `corpus/` it also holds, these documents and the
 specification — nothing to build. Check its digest and unpack it as the README's section [The
 release archive](../README.md#the-release-archive) shows (with its Gatekeeper note), then read
 `target/release/manytalk` below as `./manytalk` in the unpacked directory, which finds the image
-next to itself (section 3). On Windows the archive is `manytalk-0.10.0-windows-x86_64.zip`, with its
+next to itself (section 3). On Windows the archive is `manytalk-0.10.1-windows-x86_64.zip`, with its
 own lines and its SmartScreen note in the same README section.
 
 ## 2. Build the kernel image
@@ -80,7 +80,7 @@ Two builds of the same sources are byte-identical.
 wrote format 2 and 0.1 to 0.8 format 1; a build of `main` reads format 4. Every command that reads an
 image refuses an older one and names the remedy, `manytalk build` (or `build --project` for an
 application's), and none converts it (the administrator's decision D201). Within a format an image
-also has a runtime layout, 14 in 0.10.0 and 16 in a build of `main`. 0.10.0 compares it in `verify`
+also has a runtime layout, 14 in 0.10 and 16 in a build of `main`. 0.10 compares it in `verify`
 alone; in a build of `main` every command that runs an image refuses one of another layout in the same
 way. So rebuild your images with every new binary.
 

@@ -368,15 +368,6 @@ with one of these names is refused when its image is built: give it another name
 
 ### Fixed
 
-- **`manytalk serve` and `manytalk mcp` come up with a large project whose sources take long to store** (ADR-035
-  J.6). The first start of a project stores a copy of every source file, and until that is done the image answers
-  nobody. With some thousand files, or fewer on a busy disk, `serve` took it for hung after 30 s if somebody
-  connected meanwhile, and both commands after about a minute if a call was waiting; under `mcp` the client's
-  `initialize` always is. The image was started again, began to store from the first file, and after three
-  restarts the command gave up. Now the time of such work, and of a long garbage collection, does not count, up
-  to 120 s. In 0.10.0 and 0.9.2 start such a project once with
-  `MANYTALK_SUPERVISOR_LIMITS=accept=120,call=120`; that start can take over a minute, and later ones do not
-  need it.
 - **The answer plan of a block is asked for a passed exception also when its signal has ended** (§19.12.4; ADR-041).
   A cleanup block in the failing body of a task scope signals, a handler outside takes that, and the body fails
   again in the handler, which ends the signal. If the handler then passes the exception out of a transaction, the
@@ -493,7 +484,7 @@ with one of these names is refused when its image is built: give it another name
   and its creator goes on. A fork and a parallel operation did so already. In 0.9.3 and before too.
 - **A future or a task refuses a block that takes arguments** (§6.8.2, §4.11.4; ADR-011's amendment to C.4).
   `[ :x | x ] future`, `futureSupervised`, `Task execute:` and their other forms signal `InvalidArgument` in the
-  process that sends them, before there is a child: "a future or a task takes a block of no argument". In 0.10.0
+  process that sends them, before there is a child: "a future or a task takes a block of no argument". In 0.10.1
   and before this ended that process, the main process with the whole program, and no handler and no `ensure:`
   block ran. `parallelSort:` refuses a block that does not take two arguments in the same way, however many
   elements there are. It failed with a `CollectionFailure`, or not at all where there was nothing to compare.
@@ -544,7 +535,117 @@ with one of these names is refused when its image is built: give it another name
   each, and whatever is registered in it. A server that makes one for every request grows by that. Make it once and
   use it again. And the manager of a shared storage keeps a record of every `footprint` it has asked the control for,
   until it ends. Shared storages themselves and the regions of a process or an actor go when they are done with.
+- **Four of 0.10.1's limits below hold here too:** source text that nests very deep or chains very long, `on:do:` with something
+  that is no exception class, loops nested more than about a dozen deep in one method, and that others can read the name that a
+  process gives itself in a transaction before the transaction has ended. Its other two are lifted.
 - 0.9.1's, 0.9.0's and 0.8.2's limits below that still hold. 0.10.0's others are lifted.
+
+## [0.10.1] - 2026-12-28
+
+ManyTalk 0.10.1, the 0.10 series' first patch release (the administrator's decision D258): 0.10.0 with
+repairs, cut from its tag. **Whoever runs 0.10.0 should update.** The review of 0.11's first part found ways
+by which something of an unfinished transaction or of another process got out, or by which one process ended
+or held up the whole program: by the name that a process gives itself in a transaction, by a restart whose
+name or report is another object than it says, by text whose bytes are none, by a method put together by
+hand, and by numbers that a long session uses up. An ordinary program meets the first and the last of them;
+the others need an object that answers for what it isn't, or that was written by reflection. Besides, a
+method's name may begin with any letter, and very large projects start.
+
+**Programs and images of 0.10.0 run as they are**: image format 3, bytecode 2 and runtime layout 14, as there;
+the repairs of the library's own methods come with a rebuilt image (`manytalk build`, or `build --project` for
+an application's). Coming from 0.9, read "What to change in a program of 0.9" under 0.10.0, below.
+
+For macOS on Apple Silicon and Windows 11 on x86_64. Built with rustc 1.100.1 (20ddd0171 2026-11-25) on both
+platforms; the archives `manytalk-0.10.1-macos-arm64.tar.gz` and `manytalk-0.10.1-windows-x86_64.zip`, which
+replace 0.10.0's as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows),
+`kernel.mtimage`, `corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents, each with
+its SHA-256 beside it.
+
+### Fixed
+
+- **The tag and the origin of a `TransactionFailure` that leaves a further transaction are the image's own
+  Symbols** (§1.1, §19.11.5; ADR-019 L.6), whoever made those of the failure that leaves.
+- **A restart's name, report, declaration and block are checked where the runtime takes them** (§5.5.2,
+  §19.12.2; ADR-040 A). The name is a completed Symbol, the report nil or a completed String, of a subclass too if
+  its bytes are characters, and the declaration is what `withRestart:offering:do:` describes. The runtime decides that by
+  their classes. Anything else is `InvalidArgument`, and the protected block does not run. A name is compared by
+  its characters, wherever the Symbol comes from: by a handler, by an answer plan and by the restart itself.
+- **An answer plan is made of completed Symbols and integers alone** (§19.12.6; ADR-041 F). A kind, a name or a
+  bound that is still under construction is `InvalidArgument` where the plan is made.
+- **A message to an actor has a completed Symbol as its selector** (§15.1; ADR-017 B.2). A send or a request
+  with one that is still under construction is `InvalidArgument`, and nothing is accepted.
+- **A process keeps a copy of the name that it gives itself** (`Process >> name:`; §1.8, §8.11.7; ADR-019 C.6). The
+  name is a completed String, as every literal is and what `,`, `printString` and a stream answer. Anything else
+  is `InvalidArgument`, a String still under construction too, and the process keeps the name it had; it was
+  `OwnershipError`, or taken. The copy is made outside the running transaction, and an abort gives the process its
+  old name back as before. Where the heap has no room for the copy, the process gets `ResourceExhausted`.
+- **A String or a Symbol made of bytes that are no text is an error that a program can handle** (§1.9.1,
+  §19.11.6). A String that `basicNew:` has made can hold any bytes until it is completed. Where such bytes
+  were no UTF-8, `asSymbol` ended the whole run with a "fatal interpreter error", and no handler and no
+  `ensure:` ran. So did `asString` and `printString` of a Symbol made in the same way. Now they signal
+  `ValueConstructionError`, as `complete` does, in the process that asks. A failure that holds a
+  `StringBuilder` with such bytes had the same end when it left a transaction. It is delivered now, and its
+  description of the builder lists no fields. In 0.10.0 and 0.9.3.
+- **A method's name may begin with any letter**, `änder` or `ändere:zu:` (ADR-021). Until now such a method
+  could not be installed: `manytalk build` stopped with "cannot install #'änder' in Konto", and so did a save
+  in the browser. `perform:` and requests to actors refused these names too. Names of one keyword such as
+  `ändere:`, and names with other letters further on, such as `größe`, always worked. In 0.10.0 and before.
+- **A method with fewer arguments than its primitive takes runs its body** (ADR-011). A method that declares
+  `<primitive: #basicAtPut>`, for example, has at least two arguments; otherwise the primitive does not run.
+  The compilers accept such a method and say nothing. In 0.10.0 and before the primitive ran without its
+  arguments. The library has no such method.
+- **The verifier checks the number of arguments of every send** (ADR-005). A method that a program assembles
+  from a `MethodModel` is refused with a `CompilationError` when a send in it, to `super` as well, has another
+  number of arguments than its selector takes, or when it makes a block with copied values. Nothing that a
+  compiler makes is refused. In 0.10.0 and before such a model was accepted.
+- **A session that has used up its region numbers or its footprint numbers ends with a message** (ADR-018 G.3). It
+  has 4,294,967,295 of each, less the few regions of its image. Each actor takes a region number, and so does each
+  future and each task that allocates, and each region that a program creates; the children of a task scope and of a
+  parallel operation take none, unless they are given private allocation (`AllocationRequest private`). Each
+  footprint takes a number: a registered range or subregion, a union, the footprint of a whole region or shared
+  storage each time it is asked for, and a temporary one. At 100,000 a second they last twelve hours. In 0.10.0 the
+  numbers began again at 0: the region of everything shared then belonged to one process, and an old descriptor
+  could be valid again. Start the session again before that.
+- **A session no longer fails at its 2,147,483,649th task scope** (ADR-011 C.3). Every task scope, future, task,
+  lease, transfer endpoint and offer has a slot in the runtime's ledger, and a program that makes one after the other
+  uses the same slot again and again, or up to sixteen in turn for futures and tasks. After 2,147,483,648 uses, 25
+  days at a thousand a second, the next one ended its process with a fatal error such as "scope index does not
+  pack", and so did every one after it, until the session was started again. In 0.10.0 and before. A slot is replaced
+  now long before that.
+- **`manytalk serve` and `manytalk mcp` come up with a large project whose sources take long to store** (ADR-035
+  J.6). The first start of a project stores a copy of every source file, and until that is done the image answers
+  nobody. With some thousand files, or fewer on a busy disk, `serve` took it for hung after 30 s if somebody
+  connected meanwhile, and both commands after about a minute if a call was waiting; under `mcp` the client's
+  `initialize` always is. The image was started again, began to store from the first file, and after three
+  restarts the command gave up. Now the time of such work, and of a long garbage collection, does not count, up
+  to 120 s. In 0.10.0 and 0.9.2 start such a project once with
+  `MANYTALK_SUPERVISOR_LIMITS=accept=120,call=120`; that start can take over a minute, and later ones do not
+  need it.
+
+### Known limits
+
+- **Source text that nests very deep, or chains very long, ends the whole program**, with a stack overflow in the
+  compiler and not with a `CompilationError`: when a worker compiles it, from somewhere above 700 nested
+  parentheses or 2,000 binary messages in one expression (`a , b , c …`); on the main thread, from somewhere above
+  2,000 and 5,000. `mcp` and `serve --project … --mcp` start their image again, but what lived in the image alone is
+  lost, and every workspace is closed; any other `serve` ends. No text written by hand comes near it; text that a
+  program generates can. Split such an expression into several statements. In 0.10.0 too; 0.11 will refuse such a
+  text.
+- **`on:do:` with something that is no exception class,** such as `nil` or a number, searches for ever as soon as
+  an exception is signaled in its block. The process goes on until it is cancelled; the others go on beside it, but
+  with a single worker (`--parallel --workers 1`) they wait longer and longer. In 0.10.0 too; 0.11 will settle what
+  such a handler does.
+- **A block that takes arguments can't be a future or a task**: `[ :x | x ] future` ends the process that sends it with
+  a fatal error, "wrong arity", without its handlers and `ensure:` blocks; `futureSupervised` and `Task execute:` too. In
+  0.10.0 too; 0.11 signals `InvalidArgument`.
+- **Loops nested more than about a dozen deep in one method** can take very long to compile, each further one about
+  three times as long, and other processes may wait meanwhile. In 0.10.0 too; 0.11 repairs it.
+- **Other processes can read the name that a process gives itself in a transaction before the transaction has
+  ended** (`Process >> name`). An abort gives the process its old name back. Whoever has read the new one by then
+  keeps it as a String of its own. 0.11 decides whether that stays.
+- **A session numbers its network connections up to 4,294,967,295** and then begins again at the first ones, which
+  a server's own listener still has: it may stop answering or be closed then. Start a server again before that; at
+  1,000 connections a second it takes 49 days. In 0.10.0 too; 0.11 has larger numbers.
 
 ## [0.10.0] - 2026-12-27
 

@@ -116,8 +116,10 @@ fn restart(
     read_only(interp, heap, process, pins, encoder, &row)
 }
 
-/// `value`, a completed value, as the description holds it. Without room for it there is no
-/// description: a part of a restart is not left out.
+/// `value`, a completed value, as the description holds it: what establishes a restart has checked its
+/// name and its declaration (`Interpreter::establish_restart`), and [`Encoder::carry`] passes on as it is
+/// whatever is no value. Without room for it there is no description: a part of a restart is not
+/// left out.
 fn kept(
     interp: &mut Interpreter,
     heap: &mut Heap,

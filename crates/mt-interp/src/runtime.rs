@@ -520,6 +520,16 @@ pub(crate) fn special(heap: &Heap, interp: &Interpreter, index: usize) -> Result
     rt_slot(heap, interp.special, index)
 }
 
+/// Why no byte value was completed of `bytes`: they are no text, which is the program's error whose
+/// bytes they are ([`VmError::NotText`]), or the heap is not as it should be.
+fn refused_bytes(bytes: &[u8]) -> VmError {
+    if std::str::from_utf8(bytes).is_err() {
+        VmError::NotText
+    } else {
+        VmError::Layout("completion of a fresh byte value")
+    }
+}
+
 /// The interned Symbol spelled `name`, if any: a probe of the hashed symbol table (ADR-038 B;
 /// `mt_heap::symbols`) under the heap's symbol lock (`SharedHeap::symbols_lock`; another worker
 /// may be inserting), held for the few slots it reads. The table is the image's of `heap`, whose
@@ -532,6 +542,14 @@ pub fn find_symbol(heap: &Heap, interp: &Interpreter, name: &str) -> Option<Oop>
 pub(crate) fn find_symbol_bytes(heap: &Heap, interp: &Interpreter, name: &[u8]) -> Option<Oop> {
     debug_assert_eq!(interp.special, heap.image_root(), "one image, one table");
     heap.find_symbol(heap.symbol_hash(name), name).ok()?
+}
+
+/// The interned Symbol equal to the completed Symbol `symbol`, if any: a probe from the hash that its
+/// completion has stored in its header, which no program can write. The characters decide all the
+/// same, so that a wrong hash could only miss the Symbol, never answer another.
+fn interned_equal(heap: &Heap, symbol: Oop) -> Option<Oop> {
+    heap.find_symbol(heap.ident_hash(symbol), heap.bytes(symbol))
+        .ok()?
 }
 
 /// The privileged value classes for `mt_values`, from the well-known classes; `None` when any
@@ -842,7 +860,8 @@ impl Interpreter {
         self.new_runtime_object(heap, process, well_known_classes::ARRAY, len)
     }
 
-    /// A completed byte value (String, Symbol, ByteArray) of well-known class `position`.
+    /// A completed byte value (String, Symbol, ByteArray) of well-known class `position`. A String or a
+    /// Symbol holds UTF-8: with other bytes it is [`VmError::NotText`], which a primitive passes on.
     pub fn new_byte_value(
         &mut self,
         heap: &mut Heap,
@@ -900,9 +919,9 @@ impl Interpreter {
         }
         let oop = self.alloc(heap, process, request)?;
         heap.set_bytes(oop, bytes);
-        self.values
-            .complete_bytes(heap, oop)
-            .map_err(|_| VmError::Layout("completion of a fresh byte value"))?;
+        if self.values.complete_bytes(heap, oop).is_err() {
+            return Err(refused_bytes(bytes));
+        }
         Ok(oop)
     }
 
@@ -991,6 +1010,50 @@ impl Interpreter {
         }
     }
 
+    /// The interned Symbol equal to `value`, for whoever takes over a Symbol that a program may have
+    /// made (`basicNew:`, its bytes, `complete`); `None` where `value` is no completed Symbol. No program
+    /// can tell such a one from the interned one (§1.1), but it lies where the program allocates: in the
+    /// chunks of a transaction's attempt, or in the storage of its process. What outlives that holds the
+    /// interned one, and `value` itself is never the answer unless it is that.
+    ///
+    /// Allocates only where the table has no Symbol of these characters, outside every attempt, as
+    /// [`intern`](Self::intern) does. That is a GC point, and a refused allocation is the error. For a
+    /// Symbol that the table has, nothing is copied and nothing hashed (`interned_equal`).
+    ///
+    /// It bounds neither the length nor the number of what it interns; a caller that has a limit
+    /// for its payload applies it first. A new Symbol takes the room of one that the heap holds
+    /// already, and the table drops it once nothing else reaches it (ADR-023 D.3).
+    pub fn interned_symbol(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        value: Oop,
+    ) -> Result<Option<Oop>, VmError> {
+        if !self.is_instance_of_well_known(heap, value, well_known_classes::SYMBOL)
+            || !heap.is_completed(value)
+        {
+            return Ok(None);
+        }
+        if let Some(interned) = interned_equal(heap, value) {
+            return Ok(Some(interned));
+        }
+        let name = heap.bytes(value).to_vec();
+        self.intern(heap, process, &name).map(Some)
+    }
+
+    /// The word by which `name`, which a program gives to choose a restart, is compared with the names of
+    /// those that are established, each an interned Symbol (`Interpreter::establish_restart`): the
+    /// interned Symbol equal to it where the table has one, else `name` itself, which no restart has.
+    /// Allocates nothing.
+    pub(crate) fn name_to_compare(&self, heap: &Heap, name: Oop) -> Oop {
+        if !self.is_instance_of_well_known(heap, name, well_known_classes::SYMBOL)
+            || !heap.is_completed(name)
+        {
+            return name;
+        }
+        interned_equal(heap, name).unwrap_or(name)
+    }
+
     /// A completed Symbol spelled `name`, whose hash is `hash`, not interned: outside every
     /// attempt, as [`new_byte_value_for`](Self::new_byte_value_for) allocates it, and completed
     /// with the hash the caller's probe took (ADR-038 A: one hash a new Symbol).
@@ -1011,7 +1074,7 @@ impl Interpreter {
         heap.set_bytes(symbol, name);
         // What `mt_values` checks before it completes a Symbol (§1.8): its bytes are UTF-8.
         if std::str::from_utf8(name).is_err() || heap.complete_value(symbol, hash).is_err() {
-            return Err(VmError::Layout("completion of a fresh byte value"));
+            return Err(refused_bytes(name));
         }
         Ok(symbol)
     }
@@ -1059,18 +1122,10 @@ impl Interpreter {
         Ok(copy)
     }
 
-    /// The arity a selector Symbol implies: keyword selectors count their colons, binary
-    /// selectors take one argument, unary selectors none.
+    /// The arity a selector Symbol implies ([`mt_bytecode::selector_arity`]): keyword selectors
+    /// count their colons, binary selectors take one argument, unary selectors none.
     pub fn selector_arity(&self, heap: &Heap, selector: Oop) -> Result<usize, VmError> {
-        let bytes = rt_bytes(heap, selector)?;
-        let Some(&first) = bytes.first() else {
-            return Ok(0);
-        };
-        if first.is_ascii_alphabetic() || first == b'_' {
-            Ok(bytes.iter().filter(|&&b| b == b':').count())
-        } else {
-            Ok(1)
-        }
+        Ok(mt_bytecode::selector_arity(rt_bytes(heap, selector)?))
     }
 }
 

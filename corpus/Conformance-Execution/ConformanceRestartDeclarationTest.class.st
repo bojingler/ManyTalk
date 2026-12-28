@@ -1,8 +1,9 @@
 "The row of §34.3 on what a restart declares that may be offered outside its process or transaction
 (spec §5.5.2, §19.12.2; ADR-041 D): an unsupported kind of a parameter is refused before the
 protected block runs (F-34.3-697). Beside it: the declarations that are supported, what a description
-tells of one, and that a handler in the process chooses such a restart as it does a local one. The
-offers themselves are not tested here.
+tells of one, that a handler in the process chooses such a restart as it does a local one, and that the
+runtime checks what it takes for a restart, whatever the objects say of themselves
+(ConformancePretendedText, ConformanceReportText). The offers themselves are not tested here.
 
 establish: evaluates a declaration for a block of as many arguments as it has elements; log then
 holds #ran if the protected block did."
@@ -172,4 +173,167 @@ ConformanceRestartDeclarationTest >> testADeclarationInATransaction [
 	parameters := Transaction atomic: [
 		Transaction atomicNested: [ self establish: declaration do: [ :given | given ] ] ].
 	self assert: parameters == #(#(given #(optional scalar)))
+]
+
+{ #category : #fixtures }
+ConformanceRestartDeclarationTest class >> bytesOf: aString in: aClass [
+	"An instance of Symbol or String with these characters that no table knows, not completed yet."
+	| made |
+	made := aClass basicNew: aString size.
+	aString asByteArray doWithIndex: [ :byte :index | made basicAt: index put: byte ].
+	^ made
+]
+
+{ #category : #fixtures }
+ConformanceRestartDeclarationTest class >> wrongRestarts [
+	"What the runtime cannot take for a restart, each with a word for it: name, report, declaration and block. The
+	objects are made where this is sent."
+	| kept one good |
+	kept := OrderedCollection with: 7.
+	one := [ :given | given ].
+	good := #(#(given completedValue)).
+	^ {
+		{ #name. kept. nil. good. one }.
+		{ #textAsName. 'use'. nil. good. one }.
+		{ #numberAsName. 7. nil. nil. one }.
+		{ #unfinishedName. self bytesOf: 'use' in: Symbol. nil. good. one }.
+		{ #pretendedName. ConformancePretendedText new. nil. good. one }.
+		{ #report. #use. kept. good. one }.
+		{ #numberAsReport. #use. 7. good. one }.
+		{ #unfinishedReport. #use. self bytesOf: 'use' in: String. good. one }.
+		{ #pretendedReport. #use. ConformancePretendedText new. good. one }.
+		{ #declaration. #use. nil. kept. one }.
+		{ #declarationOfNoPair. #use. nil. { kept } asReadOnlyCopy. one }.
+		{ #declarationOfAnotherPair. #use. nil. { { #given. kept } asReadOnlyCopy } asReadOnlyCopy. one }.
+		{ #declarationUnchecked. #use. nil. { #given -> #completedValue }. one }.
+		{ #literalOfNoPair. #use. nil. #(given). one }.
+		{ #literalOfThree. #use. nil. #(#(given completedValue 3)). one }.
+		{ #literalOfNoKind. #use. nil. #(#(given anything)). one }.
+		{ #literalOfAnotherNumber. #use. nil. #(). one }.
+		{ #sameNames. #use. nil. #(#(a scalar) #(a scalar)). [ :a :b | a ] }.
+		{ #block. #use. nil. nil. kept }.
+		{ #noBlock. #use. nil. nil. nil } }
+]
+
+{ #category : #fixtures }
+ConformanceRestartDeclarationTest class >> establish: aRow [
+	"The value of the protected block, #ran, with the restart of the row on offer as an error passes."
+	^ [ [ ZeroDivide new signal: 'x' ] on: KeyNotFound do: [ :e | e return: nil ]. #ran ]
+		privateWithRestart: (aRow at: 2)
+		report: (aRow at: 3)
+		offering: (aRow at: 4)
+		do: (aRow at: 5)
+]
+
+{ #category : #tests }
+ConformanceRestartDeclarationTest >> testARestartIsCheckedWhereItIsTaken [
+	"§5.5.2, §19.12.2: the runtime reads a restart's name, report and declaration from the activation that establishes
+	it, and describes them to others. It checks them there, whoever sends the message and whatever the arguments say
+	of themselves: InvalidArgument, and the protected block does not run. So in the process, in a transaction and in a
+	child, whose failure is that."
+	self class wrongRestarts doWithIndex: [ :row :index |
+		self assert: row first -> InvalidArgument equals: row first -> ([ self class establish: row ]
+			on: Error
+			do: [ :e | e return: e class ]).
+		self assert: row first -> InvalidArgument equals: row first -> ([
+			Transaction atomic: [ self class establish: (self class wrongRestarts at: index) ] ]
+				on: Error
+				do: [ :e | e return: e class ]).
+		self assert: row first -> InvalidArgument equals: row first -> ([
+			[ ConformanceRestartDeclarationTest establish: (ConformanceRestartDeclarationTest wrongRestarts at: index) ]
+				future value ]
+				on: Error
+				do: [ :e | e return: e class ]) ].
+	self assert: log isEmpty
+]
+
+{ #category : #tests }
+ConformanceRestartDeclarationTest >> testWhatPretendsToBeATextIsNone [
+	"§5.5.2, §19.12.2: a name or a report that answers isSymbol, isString and isCompleted as a text does, and a
+	Symbol that is not completed, are refused by the methods that every program uses."
+	| offer |
+	offer := [ :name :report :declaration |
+		[ log add: #ran. ZeroDivide new signal: 'x' ]
+			withRestart: name
+			offering: declaration
+			report: report
+			do: [ :given | given ] ].
+	{ [ offer value: ConformancePretendedText new value: 'fine' value: { #given -> #completedValue } ].
+	[ offer value: #use value: ConformancePretendedText new value: { #given -> #completedValue } ].
+	[ offer value: (self class bytesOf: 'use' in: Symbol) value: 'fine' value: { #given -> #completedValue } ].
+	[ offer value: #use value: 'fine' value: { ConformancePretendedText new -> #completedValue } ].
+	[ offer value: #use value: 'fine' value: { #given -> ConformancePretendedText new } ].
+	[ [ log add: #ran ] withRestart: ConformancePretendedText new do: [ 1 ] ].
+	[ [ log add: #ran ] withRestart: (self class bytesOf: 'use' in: Symbol) do: [ 1 ] ].
+	[ [ log add: #ran ] withRestart: #use report: ConformancePretendedText new do: [ 1 ] ].
+	[ [ log add: #ran ] withRestart: ConformancePretendedText new report: 'fine' do: [ 1 ] ] }
+		doWithIndex: [ :establishing :index |
+			self assert: index -> InvalidArgument equals: index -> (establishing
+				on: Error
+				do: [ :e | e return: e class ]).
+			self assert: index -> InvalidArgument equals: index -> ([ Transaction atomic: establishing ]
+				on: Error
+				do: [ :e | e return: e class ]) ].
+	self assert: log isEmpty
+]
+
+{ #category : #tests }
+ConformanceRestartDeclarationTest >> testAReportOfASubclassOfStringIsOne [
+	"§19.12.2: the report is immutable text. One of a class below String describes the restart in the process and
+	outside the transaction and the process that offered it. One whose bytes are no characters is refused: a long
+	report is cut to a String."
+	| offered local noText |
+	noText := ConformanceReportText basicNew: 5000.
+	1 to: 5000 do: [ :index | noText basicAt: index put: 16rFF ].
+	noText complete.
+	self
+		should: [ [ log add: #ran ] withRestart: #use offering: #() report: noText do: [ 1 ] ]
+		raise: InvalidArgument.
+	self assert: log isEmpty.
+	offered := [
+		[ ZeroDivide new signal: 'x' ]
+			withRestart: #use
+			offering: { #given -> #completedValue }
+			report: (ConformanceRestartDeclarationTest bytesOf: 'its report' in: ConformanceReportText) complete
+			do: [ :given | given ] ].
+	local := offered on: ZeroDivide do: [ :e | e return: (e restarts detect: [ :each | each name == #use ]) ].
+	self assert: ConformanceReportText equals: local reportText class.
+	{ [ Transaction atomic: offered ]. [ offered future value ] } do: [ :leaving | | restart |
+		restart := [ leaving value ] on: Error do: [ :e | e return: (e lapsedOffer restarts detect: [ :each | each name == #use ]) ].
+		RuntimeDiagnostics collectGarbage.
+		self assert: ConformanceReportText equals: restart reportText class.
+		self assert: 'its report' equals: (String withAll: restart reportText) ]
+]
+
+{ #category : #tests }
+ConformanceRestartDeclarationTest >> testTheNameOfARestartIsTheInternedSymbol [
+	"§1.1, §5.5.4: a handler finds a restart by the characters of its name, wherever that Symbol comes from, and the
+	description that leaves a transaction or a process has it after both have ended."
+	| made leaving |
+	made := [ self class bytesOf: 'aNameOfItsOwn' in: Symbol ].
+	self assert: 3 equals: ([ [ Error signal ] withRestart: made value complete do: [ :given | given ] ]
+		on: Error
+		do: [ :e | e invokeRestart: #aNameOfItsOwn with: 3 ]).
+	self assert: 4 equals: ([ [ Error signal ] withRestart: #aNameOfItsOwn do: [ :given | given ] ]
+		on: Error
+		do: [ :e | e invokeRestart: made value complete with: 4 ]).
+	self assert: 5 equals: ([
+		[ Error signal ]
+			withRestart: (ConformanceRestartDeclarationTest bytesOf: 'aNameOfItsOwn' in: Symbol) complete
+			offering: { #given -> #scalar }
+			do: [ :given | given ] ]
+		futureAnswering: (AnswerPlan on: Error choose: made value complete with: #(5))) value.
+	leaving := [ | name |
+		name := ConformanceRestartDeclarationTest bytesOf: 'anotherOfItsOwn' in: Symbol.
+		name complete.
+		[ Error signal: 'x' ]
+			withRestart: name
+			offering: { name -> #scalar }
+			report: (ConformanceRestartDeclarationTest bytesOf: 'its report' in: String) complete
+			do: [ :given | given ] ].
+	{ [ Transaction atomic: leaving ]. [ leaving future value ] } do: [ :each | | restart |
+		restart := [ each value ] on: Error do: [ :e | e return: (e lapsedOffer restarts at: 1) ].
+		RuntimeDiagnostics collectGarbage.
+		self assert: { #anotherOfItsOwn. 'its report'. #(#(anotherOfItsOwn scalar)) }
+			equals: { restart name. restart reportText. restart parameters } ]
 ]

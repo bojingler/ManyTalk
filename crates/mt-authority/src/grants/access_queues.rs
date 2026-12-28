@@ -581,7 +581,8 @@ impl AccessQueue {
 /// One entry of the queue table.
 #[derive(Debug, Default)]
 struct QueueEntry {
-    /// Advanced each time the entry's queue is freed, so a stale index names nothing.
+    /// Advanced each time the entry's queue is freed, so a stale index names nothing. An entry whose
+    /// generations are spent, at `u32::MAX`, takes no queue again.
     generation: u32,
     /// The queue, while one lives in the entry.
     queue: Option<AccessQueue>,
@@ -674,8 +675,10 @@ impl AccessQueues {
         let Some(queue) = entry.queue.take_if(|q| q.is_idle()) else {
             return;
         };
-        entry.generation = entry.generation.wrapping_add(1);
-        entry.next_free = self.free.replace(index as u32);
+        entry.generation += 1;
+        if entry.generation < u32::MAX {
+            entry.next_free = self.free.replace(index as u32);
+        }
         self.by_key.remove(&queue.key);
         if matches!(queue.key, QueueKey::Count(_)) {
             self.counts -= 1;
@@ -1708,6 +1711,25 @@ mod tests {
     /// The processes queued for `storage`, in their order.
     fn waiting(q: &AccessQueues, storage: Oop) -> Vec<Pid> {
         q.waiting_for(storage).map(|t| t.pid).collect()
+    }
+
+    #[test]
+    fn an_entry_with_no_generation_left_takes_no_queue() {
+        // A stale index names nothing, whatever else has waited since.
+        let mut q = AccessQueues::default();
+        let cell = SharedCell::in_test(storage(1), 0);
+        let wait =
+            |q: &mut AccessQueues, pid| q.enqueue(cell, Pid(pid), Access::Write, false).unwrap();
+        let (first, ticket) = wait(&mut q, 10);
+        q.leave(first, ticket).unwrap();
+        q.entries[first.slot as usize].generation = u32::MAX - 1;
+        let (last, ticket) = wait(&mut q, 11);
+        assert_eq!((last.slot, last.generation), (first.slot, u32::MAX - 1));
+        q.leave(last, ticket).unwrap();
+        let (next, ticket) = wait(&mut q, 12);
+        assert_ne!(next.slot, first.slot);
+        assert_eq!(q.ticket(last, ticket), None);
+        assert_eq!(q.ticket(next, ticket).map(|t| t.pid), Some(Pid(12)));
     }
 
     #[test]

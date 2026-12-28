@@ -210,6 +210,8 @@ pub mod global_names {
     pub const VALUE_OBJECT: &str = "ValueObject";
     /// Signalled by `behaviorInstallMethod` for protected selectors of value classes.
     pub const PROTECTED_SEMANTICS_ERROR: &str = "ProtectedSemanticsError";
+    /// Signalled where no value is made of what a program has given (§1.9.1).
+    pub const VALUE_CONSTRUCTION_ERROR: &str = "ValueConstructionError";
     /// What a send that has no answer signals: `~=` where `=` answered no Boolean (§1.7.4).
     pub const ERROR: &str = "Error";
     /// Signalled before effect by primitives forbidden in a transaction (ADR-006 hook 9).

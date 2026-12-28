@@ -271,8 +271,16 @@ impl Interpreter {
             return Err(bad("roots 1 and 2"));
         }
         let int = |oop: Oop, index: usize| rt_int(heap, oop, index).map_err(|_| bad("a field"));
-        let regions = u32::try_from(int(marks, session_marks::REGION_COUNT)?)
-            .map_err(|_| bad("the region count"))?;
+        let count = |index: usize, whose: &str| {
+            let count = int(marks, index)?;
+            if count >= i64::from(u32::MAX) {
+                return Err(format!(
+                    "the image has no number left for a {whose}: build it anew"
+                ));
+            }
+            u32::try_from(count).map_err(|_| bad(&format!("the {whose} count")))
+        };
+        let regions = count(session_marks::REGION_COUNT, "region")?;
         let next_tag =
             u32::try_from(int(marks, session_marks::NEXT_TAG)?).map_err(|_| bad("the next tag"))?;
         let slots =
@@ -280,8 +288,7 @@ impl Interpreter {
         if !slots.is_reference() {
             return Err(bad("the actor slots"));
         }
-        let footprints = u32::try_from(int(marks, session_marks::FOOTPRINT_COUNT)?)
-            .map_err(|_| bad("the footprint count"))?;
+        let footprints = count(session_marks::FOOTPRINT_COUNT, "footprint")?;
         let mut slot_marks = Vec::with_capacity(heap.len(slots));
         for k in 0..heap.len(slots) {
             let mark = rt_slot(heap, slots, k).map_err(|_| bad("an actor slot"))?;

@@ -1,6 +1,6 @@
 "I am the BytecodeVerifier's rejection of a MethodModel (ADR-005; ADR-021 B.1), the mirror of
 mt_bytecode::verifier::VerifyError: the rule violated (kind, the Symbol of the VerifyErrorKind
-variant — #Header, #Decode, #LiteralIndex, #LiteralKind, #TemporaryIndex, #ReceiverVariableIndex,
+variant — #Header, #Decode, #LiteralIndex, #LiteralKind, #Count, #TemporaryIndex, #ReceiverVariableIndex,
 #OuterScope, #JumpTarget, #StackUnderflow, #StackOverflow, #InconsistentStackDepth,
 #FallsOffEnd, #ImmutableStore, #InvalidBind, #InvalidReturn, #NonLocalReturnFlag, #Manifest), the
 pc of the instruction concerned or nil, the path of literal indices from the method to the block
@@ -26,7 +26,7 @@ VerifyError class >> kind: aSymbol pc: anIntegerOrNil path: aPathString problem:
 { #category : #constants }
 VerifyError class >> kinds [
 	"Every rule, in VerifyErrorKind's order."
-	^ #(#Header #Decode #LiteralIndex #LiteralKind #TemporaryIndex #ReceiverVariableIndex #OuterScope #JumpTarget #StackUnderflow #StackOverflow #InconsistentStackDepth #FallsOffEnd #ImmutableStore #InvalidBind #InvalidReturn #NonLocalReturnFlag #Manifest)
+	^ #(#Header #Decode #LiteralIndex #LiteralKind #Count #TemporaryIndex #ReceiverVariableIndex #OuterScope #JumpTarget #StackUnderflow #StackOverflow #InconsistentStackDepth #FallsOffEnd #ImmutableStore #InvalidBind #InvalidReturn #NonLocalReturnFlag #Manifest)
 ]
 
 { #category : #initialization }

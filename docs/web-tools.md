@@ -1890,7 +1890,7 @@ the transaction is doomed and the pids of the listed members.
 The records come **as a tree**: each record whose parent is not listed, in the snapshot's order,
 followed by its family's members in position order, depth first, each with its `depth`; `limit` cuts
 that order. `families`, `members` and `byMember` (the members by state) count them all. A `String`
-name is a copy (a member names itself inside its own attempt).
+name is a copy.
 
 The records are read generically, as `diag.grants` reads its records: an element a later runtime
 appends past the twenty-one names (below) is answered as `field22`, …, a value that is not `nil`, a

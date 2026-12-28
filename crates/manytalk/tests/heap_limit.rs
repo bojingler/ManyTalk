@@ -544,6 +544,31 @@ fn under_a_lease_a_limit_reached_signals_resource_exhausted() {
     }
 }
 
+/// ADR-031 J.2 as amended, §27.6.1: a process keeps a copy of the name it gives itself (`Process >>
+/// name:`). Where the heap refuses the copy, the process gets `ResourceExhausted`, outside a transaction
+/// and inside one, and has its old name.
+#[test]
+fn a_name_whose_copy_the_heap_refuses_is_resource_exhausted() {
+    let Some(image) = kernel() else { return };
+    for executor in EXECUTORS {
+        // Room for the String and not for a second one.
+        for (bound, bytes) in bounds(image).into_iter().zip([7_000_000, 28_000_000]) {
+            for (before, after) in [("", ""), ("Transaction atomic: [", "]")] {
+                let name = format!(
+                    "| text process var refused | process := Processor activeProcess. \
+                     process name: 'before'. text := (String basicNew: {bytes}) complete. \
+                     {before} refused := [ process name: text. #taken ] \
+                         on: ResourceExhausted do: [ :e | e return: e class name ]. \
+                     refused asString , ' ' , process name {after}"
+                );
+                let output = limited(image, bound, &name, executor);
+                assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+                assert_eq!(stdout(&output).trim(), "'ResourceExhausted before'");
+            }
+        }
+    }
+}
+
 /// ADR-031 J.2, §27.6.8: a child that fills the heap to the limit under its lease fails with
 /// `ResourceExhausted`, and its settlement still progresses: the lease returns, the scope settles
 /// and delivers its failure, and the program goes on with the heap full up to that moment.

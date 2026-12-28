@@ -830,3 +830,31 @@ fn inlined_cells_are_reset_before_initialisers_run() {
         .expect("the initialiser binds a");
     assert!(reset < initialised, "{code:?}");
 }
+
+/// The runtime counts a selector's arguments by its characters (`mt_bytecode::selector_arity`), the
+/// compiler by the pattern: for whatever name the lexer begins, the two agree.
+#[test]
+fn a_selectors_arity_is_its_patterns() {
+    for (source, selector) in [
+        ("änder ^ 1", "änder"),
+        ("ändere: a ^ 1", "ändere:"),
+        ("ändere: a zu: b ^ 1", "ändere:zu:"),
+        ("ªx ^ 1", "ªx"),
+        ("数える ^ 1", "数える"),
+        ("数える: a から: b ^ 1", "数える:から:"),
+        ("عدد ^ 1", "عدد"),
+        ("_x ^ 1", "_x"),
+        ("_: a ^ 1", "_:"),
+        ("× a ^ 1", "×"),
+        ("·± a ^ 1", "·±"),
+        ("->> a ^ 1", "->>"),
+    ] {
+        let method = compile(source);
+        assert_eq!(method.selector, selector);
+        assert_eq!(
+            usize::from(method.num_args),
+            mt_bytecode::selector_arity(selector.as_bytes()),
+            "{source}"
+        );
+    }
+}

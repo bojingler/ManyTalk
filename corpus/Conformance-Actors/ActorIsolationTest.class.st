@@ -117,3 +117,22 @@ ActorIsolationTest >> testSafeCallablesCannotCaptureActorExclusiveStorage [
 	(actor request: #noteSafeCallableVerdicts) value.
 	self assert: #(#invalidCapture #invalidCapture #invalidCapture 7) asArray equals: (self entriesOf: log)
 ]
+
+{ #category : #tests }
+ActorIsolationTest >> testAMessageHasACompletedSelector [
+	"§15.1, §1.3: the accepted message is the actor's, and the sender can change nothing of it. A Symbol still under
+	construction is no selector. A completed one is as good as the literal, whoever made it (§1.1)."
+	| log actor made |
+	made := [ :text | | bytes |
+		bytes := Symbol basicNew: text size.
+		text asByteArray doWithIndex: [ :byte :index | bytes basicAt: index put: byte ].
+		bytes ].
+	log := self newLog.
+	actor := self spawn: 'selectors' log: log.
+	{ [ :selector | actor send: selector with: 1 ]. [ :selector | actor request: selector with: 1 ].
+		[ :selector | actor privateSend: selector arguments: #(1) kind: #request ] } do: [ :sending |
+			self should: [ sending value: (made value: 'note:') ] raise: InvalidArgument.
+			sending value: (made value: 'note:') complete ].
+	self settle: actor.
+	self assert: #(1 1 1) asArray equals: (self entriesOf: log)
+]

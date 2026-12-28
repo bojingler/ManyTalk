@@ -1360,6 +1360,30 @@ ToolSessionTest >> testWritesTheSourcesAfterASaveAndARemoval [
 ]
 
 { #category : #tests }
+ToolSessionTest >> testSavesAndWritesAMethodWhoseNameBeginsWithAnyLetter [
+	"The browser's save of a selector that begins with a letter outside ASCII: installed, and its pattern whole in the class's file (ADR-021's amendment on it)."
+	| files path var session var id var text |
+	files := RecordingFiles new.
+	path := '/sources/Web-Tools/ToolSessionEditFixture.class.st'.
+	files at: path put: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture).
+	[ session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	id := 0.
+	{ 'änder ^ #ohne' -> #änder. 'ändere: x ^ x' -> #ändere:. 'ändere: x zu: y ^ { x. y }' -> #ändere:zu:. '数える ^ 3' -> #数える } do: [ :each | | result |
+		id := id + 1.
+		connection queue: (self saveRequest: id class: 'ToolSessionEditFixture' side: 'instance' source: each key category: 'checks' epoch: nil).
+		session step.
+		result := (connection sentObjects at: id) at: 'result'.
+		self assert: each value asString equals: (result at: 'selector').
+		self assert: #('Web-Tools/ToolSessionEditFixture.class.st') asArray equals: (result at: 'written') ].
+	text := files textAt: path.
+	#('änder [' 'ändere: x [' 'ändere: x zu: y [' '数える [') do: [ :each |
+		self assert: (text includesSubstring: 'ToolSessionEditFixture >> ', each) ].
+	self assert: #(1 2) asArray equals: (ToolSessionEditFixture new ändere: 1 zu: 2) ]
+		ensure: [ #(#änder #ändere: #ändere:zu: #数える) do: [ :each | self removeSelector: each from: ToolSessionEditFixture ] ]
+]
+
+{ #category : #tests }
 ToolSessionTest >> testReportsAFileNotWrittenAsAWarning [
 	"A file the sources writer cannot write (ADR-021 D.6) is a warning of the save's reply naming it, written empty — never an error: the method is installed and stays."
 	| files var reply |

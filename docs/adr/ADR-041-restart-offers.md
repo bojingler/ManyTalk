@@ -190,6 +190,11 @@ privateGovernedBy: aPlan [
 plan is the argument, `counts` an Array of small integers, one for each entry, made on entry in the
 process's default allocation domain.
 
+Any method may name the primitive, so the reader asks for both (amended 2026-12-27;
+`Interpreter::governing_plan`): an activation governs only with a plan that the runtime made as its first
+argument, and with an Array that its process can write, with a small integer for each entry, in the first
+temporary after the arguments. Any other one is passed over, as before its block begins.
+
 - **The counts live and die with the activation.** A retry, a rollback and a second evaluation
   begin with new ones (§16.2, F-34.3-711, F-34.3-723). Neither checkpoint changes. The array exists
   before it is needed, so applying an entry allocates nothing for it.
@@ -287,7 +292,8 @@ aPlan , anotherPlan
 
 - **Construction** refuses, with `InvalidArgument`, a selector that is no exception class or set of
   them, a tag of a class without an established schema, a name that is no Symbol, and a bound that
-  is no integer of at least 1. A set is read once and not kept. `entries` answers the rows as
+  is no integer of at least 1. A set is read once and not kept. The row has the interned Symbols of
+  the kind and the name, and the name and the bound must be completed (amended 2026-12-27). `entries` answers the rows as
   `AnswerPlanEntry` values for inspection.
 - **What the forms leave open.** Every form takes `times:`. A bound is any positive Integer, kept as
   it is given: §19.12.6 names no largest one. The class decides, so `2.0` and a fraction with

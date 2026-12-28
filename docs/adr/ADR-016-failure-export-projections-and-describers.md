@@ -519,6 +519,10 @@ given.
 - **The `array` of a kernel layout is asked in the same way** (*Kernel projections*). An
   `OrderedCollection`, a set or a dictionary has its elements in an `Array` or an array literal. With
   anything else there the layout is one that the encoder does not recognise, and it lists no fields.
+- **Nor does it recognise a `StringBuilder` whose bytes are no UTF-8** (amendment of 2026-12-27). Its
+  `contents` would be a String, and no String holds them (§1.8). A builder can have such bytes through
+  reflection or from a String under construction, and a count that ends within a character has the same
+  effect. The description lists no fields then, and the failure is delivered.
 
 ## Amendment (a description that leaves a second abort boundary, 2026-12-26)
 

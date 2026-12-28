@@ -761,3 +761,60 @@ ConformanceAnswerPlanTest >> testAPlanIsRefusedBeforeTheFirstOfManyChildren [
 		equals: (run value: (AnswerPlan on: KeyNotFound choose: #use with: { 1. 2 })).
 	self assert: #(1 8 8) asArray equals: arrivals value
 ]
+
+{ #category : #'tests - construction' }
+ConformanceAnswerPlanTest >> testAPlanKeepsOnlyWhatIsCompleted [
+	"§19.12.6: an answer plan is immutable. A kind, a name or a bound that its maker could still change is refused, by
+	the public constructors too, and a completed Symbol that no table knows is as good as the literal (§1.1): in a
+	child, and in a transaction."
+	| made large |
+	made := [ :text | | bytes |
+		bytes := Symbol basicNew: text size.
+		text asByteArray doWithIndex: [ :byte :index | bytes basicAt: index put: byte ].
+		bytes ].
+	large := (SmallInteger maxVal + 1) class basicNew: 9.
+	1 to: 9 do: [ :index | large basicAt: index put: 1 ].
+	self assert: (self isRefused: [
+		AnswerPlan primSelecting: (made value: 'every') of: nil choose: #skip with: #() times: 1 ]).
+	self assert: (self isRefused: [ AnswerPlan onEveryExceptionChoose: (made value: 'skip') with: #() ]).
+	self assert: (self isRefused: [ AnswerPlan on: ZeroDivide choose: (made value: 'skip') with: #() ]).
+	self assert: (self isRefused: [ AnswerPlan onEveryExceptionChoose: #skip with: #() times: large ]).
+	self assert: #skipped equals: (self skip: ZeroDivide under: (AnswerPlan
+		primSelecting: (made value: 'every') complete
+		of: nil
+		choose: (made value: 'skip') complete
+		with: #()
+		times: large complete)).
+	self assert: #skipped equals: (Transaction
+		atomic: [ ConformanceAnswerPlanTest skip: ZeroDivide ]
+		answering: (AnswerPlan on: ZeroDivide choose: (made value: 'skip') complete with: #()))
+]
+
+{ #category : #tests }
+ConformanceAnswerPlanTest >> testAMethodThatNamesTheMarkerGovernsWithAPlanAndItsCountsAlone [
+	"§19.12.6: any method may name the primitive of a governing activation. Without a plan, or without an Array of its
+	own with a number for each entry, it governs nothing: the error goes on as it does without it, and no signal
+	of it reaches a limit."
+	| body plan foreign |
+	body := '[ [ ZeroDivide new signal: ''x''. 0 ] withRestart: #use offering: #() do: [ 1 ] ] value'.
+	plan := AnswerPlan onEveryExceptionChoose: #use with: #().
+	foreign := [ { 0 } asReadOnlyCopy ] future value.
+	[ #('' '| counts | counts := c.') with: #('probePlan: a' 'probePlan: a counts: c') do: [ :temporaries :pattern |
+		ConformancePlanFailure
+			addSelector: (temporaries isEmpty ifTrue: [ #probePlan: ] ifFalse: [ #probePlan:counts: ])
+			withMethod: (Compiler
+				compile: pattern , ' <primitive: #planMarker> ' , temporaries , ' ^ ' , body
+				in: ConformancePlanFailure
+				classified: #probes) ].
+	self assert: #outside equals: ([ ConformancePlanFailure new probePlan: plan ]
+		on: ZeroDivide do: [ :e | e return: #outside ]).
+	{ nil. 7. Array new: 0. { nil }. { 'a' }. { SmallInteger maxVal }. #(0). { 0 } asReadOnlyCopy. foreign. OrderedCollection with: 0 }
+		doWithIndex: [ :counts :index |
+			self assert: index -> #outside equals: index -> ([ ConformancePlanFailure new probePlan: plan counts: counts ]
+				on: ZeroDivide do: [ :e | e return: #outside ]) ].
+	self assert: #outside equals: ([ ConformancePlanFailure new probePlan: 7 counts: { 0 } ]
+		on: ZeroDivide do: [ :e | e return: #outside ]).
+	self assert: 1 equals: (ConformancePlanFailure new probePlan: plan counts: { 0 }) ]
+		ensure: [ #(#probePlan: #probePlan:counts:) do: [ :each |
+			(ConformancePlanFailure includesSelector: each) ifTrue: [ ConformancePlanFailure removeSelector: each ] ] ]
+]
