@@ -40,32 +40,53 @@ impl BigInt {
         if parts.kind() != NumberKind::Integer {
             return None;
         }
-        let mut n = Self::zero();
-        for byte in parts.integer_digits.bytes() {
-            let digit = match byte {
-                b'0'..=b'9' => byte - b'0',
-                b'A'..=b'Z' => byte - b'A' + 10,
-                b'a'..=b'z' => byte - b'a' + 10,
-                _ => return None,
-            };
-            if u32::from(digit) >= parts.radix {
-                return None;
-            }
-            n.mul_small(parts.radix);
-            n.add_small(u32::from(digit));
-        }
-        match parts.exponent.unwrap_or(0) {
-            e if e > 0 => (0..e).for_each(|_| n.mul_small(parts.radix)),
-            e if e < 0 => {
-                for _ in 0..e.unsigned_abs() {
-                    if n.div_small(parts.radix) != 0 {
-                        return None;
-                    }
-                }
-            }
-            _ => {}
+        let exponent = parts.exponent.unwrap_or(0);
+        // An exponent below zero takes zeros away, which an Integer has: else it is a Float.
+        let zeros = exponent.min(0).unsigned_abs() as usize;
+        let kept = parts.integer_digits.len().checked_sub(zeros)?;
+        let mut n = Self::from_digits(parts.integer_digits[..kept].bytes(), parts.radix)?;
+        let mut left = u32::try_from(exponent).unwrap_or(0);
+        while left > 0 {
+            let step = left.min(digits_of_a_limb(parts.radix));
+            n.mul_add(parts.radix.pow(step), 0);
+            left -= step;
         }
         n.negative = parts.negative && !n.magnitude.is_empty();
+        Some(n)
+    }
+
+    /// The number that `digits` write in `radix`; `None` if one of them is no digit of it.
+    ///
+    /// The work grows with the square of the length, and nobody can interrupt it, so as many digits
+    /// are taken at a time as a limb holds: nine in radix 10. A number of n digits takes n² / 173
+    /// steps of one limb then, nearly six billion for a million digits. In a radix that is a power
+    /// of two the digits are the bits, and the work is that of reading them.
+    pub fn from_digits(digits: impl Iterator<Item = u8>, radix: u32) -> Option<Self> {
+        let digits = digits
+            .map(|byte| char::from(byte).to_digit(36).filter(|digit| *digit < radix))
+            .collect::<Option<Vec<u32>>>()?;
+        let mut n = Self::zero();
+        if radix.is_power_of_two() {
+            let (mut bits, mut held) = (0u64, 0);
+            for digit in digits.iter().rev() {
+                bits |= u64::from(*digit) << held;
+                held += radix.ilog2();
+                if held >= 32 {
+                    n.magnitude.push(bits as u32);
+                    bits >>= 32;
+                    held -= 32;
+                }
+            }
+            n.magnitude.push(bits as u32);
+            while n.magnitude.last() == Some(&0) {
+                n.magnitude.pop();
+            }
+            return Some(n);
+        }
+        for group in digits.chunks(digits_of_a_limb(radix) as usize) {
+            let value = group.iter().fold(0, |value, digit| value * radix + digit);
+            n.mul_add(radix.pow(group.len() as u32), value);
+        }
         Some(n)
     }
 
@@ -173,8 +194,11 @@ impl BigInt {
         }
     }
 
-    fn mul_small(&mut self, m: u32) {
-        let mut carry: u64 = 0;
+    /// The magnitude times `m`, and `a` more.
+    fn mul_add(&mut self, m: u32, a: u32) {
+        #[cfg(test)]
+        tests::STEPS.set(tests::STEPS.get() + self.magnitude.len());
+        let mut carry = u64::from(a);
         for limb in &mut self.magnitude {
             let product = u64::from(*limb) * u64::from(m) + carry;
             *limb = product as u32;
@@ -184,40 +208,98 @@ impl BigInt {
             self.magnitude.push(carry as u32);
         }
     }
+}
 
-    fn add_small(&mut self, a: u32) {
-        let mut carry = u64::from(a);
-        for limb in &mut self.magnitude {
-            if carry == 0 {
-                return;
-            }
-            let sum = u64::from(*limb) + carry;
-            *limb = sum as u32;
-            carry = sum >> 32;
-        }
-        if carry != 0 {
-            self.magnitude.push(carry as u32);
-        }
-    }
-
-    /// Divides by `d`, answering the remainder.
-    fn div_small(&mut self, d: u32) -> u32 {
-        let mut remainder: u64 = 0;
-        for limb in self.magnitude.iter_mut().rev() {
-            let current = (remainder << 32) | u64::from(*limb);
-            *limb = (current / u64::from(d)) as u32;
-            remainder = current % u64::from(d);
-        }
-        while self.magnitude.last() == Some(&0) {
-            self.magnitude.pop();
-        }
-        remainder as u32
-    }
+/// How many digits of `radix` a limb holds, whatever they are.
+fn digits_of_a_limb(radix: u32) -> u32 {
+    u32::MAX.ilog(radix)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// The limbs that the arithmetic has gone over.
+        pub(super) static STEPS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// One digit at a time.
+    fn digit_by_digit(text: &str, radix: u32) -> BigInt {
+        let mut n = BigInt::zero();
+        for digit in text.chars() {
+            n.mul_add(radix, digit.to_digit(radix).unwrap());
+        }
+        n
+    }
+
+    #[test]
+    fn long_literals_are_read_a_limb_at_a_time() {
+        for radix in 2..=36 {
+            let limb = digits_of_a_limb(radix);
+            assert!(
+                u64::from(radix).pow(limb) <= 1 << 32 && u64::from(radix).pow(limb + 1) >= 1 << 32
+            );
+            // Lengths around those at which a limb is full, digits of every value, and only the
+            // greatest and only zeros at either end.
+            for length in (1..=70).chain([500, 1001]) {
+                let digit = |i: u32| char::from_digit((i * 7 + length) % radix, radix).unwrap();
+                let mixed: String = (0..length).map(digit).collect();
+                let nines = char::from_digit(radix - 1, radix).unwrap().to_string();
+                let zeros = format!("1{}", "0".repeat(length as usize));
+                for text in [mixed, nines.repeat(length as usize), zeros] {
+                    let text = text.to_uppercase();
+                    let expected = digit_by_digit(&text, radix);
+                    let literal = format!("{radix}r{text}");
+                    assert_eq!(BigInt::parse_literal(&literal), Some(expected), "{literal}");
+                }
+            }
+        }
+        for (text, zeros) in [("7e25", 25), ("7e10000", 10_000), ("7e9", 9), ("7e1", 1)] {
+            let written_out = format!("7{}", "0".repeat(zeros));
+            assert_eq!(
+                BigInt::parse_literal(text),
+                Some(digit_by_digit(&written_out, 10))
+            );
+            assert_eq!(
+                BigInt::parse_literal(&format!("{written_out}e-{zeros}"))
+                    .unwrap()
+                    .to_i64(),
+                Some(7)
+            );
+        }
+        assert_eq!(BigInt::parse_literal("0e-1"), Some(BigInt::zero()));
+        assert_eq!(BigInt::from_digits("12a".bytes(), 10), None);
+        assert_eq!(BigInt::from_digits("".bytes(), 10), Some(BigInt::zero()));
+    }
+
+    /// The steps, counted: a ninth of those that each digit by itself takes.
+    #[test]
+    fn a_long_literal_takes_a_ninth_of_the_steps() {
+        let steps = |work: &dyn Fn()| {
+            STEPS.set(0);
+            work();
+            STEPS.get()
+        };
+        for digits in [1_000, 10_000, 40_000] {
+            let text = "9".repeat(digits);
+            let one = steps(&|| drop(digit_by_digit(&text, 10)));
+            let nine = steps(&|| drop(BigInt::parse_literal(&text)));
+            assert!(
+                nine <= digits * digits / 173 + digits,
+                "{digits} digits: {nine} steps"
+            );
+            assert!(
+                8 * nine < one && one < 10 * nine,
+                "{digits} digits: {nine} for {one}"
+            );
+            assert_eq!(
+                steps(&|| drop(BigInt::parse_literal(&format!("16r{text}")))),
+                0
+            );
+        }
+    }
 
     #[test]
     fn parses_literals_in_every_form() {

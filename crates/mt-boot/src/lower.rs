@@ -311,14 +311,13 @@ pub fn scaled_decimal_value(
     if parts.radix != 10 || scale > Number::MAX_SCALE {
         return None;
     }
-    let ten = Integer::from_i64(10);
-    let mut num = Integer::zero();
-    for digit in parts.integer_digits.bytes().chain(fraction.bytes()) {
-        num = &(&num * &ten) + &Integer::from_i64(i64::from(digit - b'0'));
-    }
+    let digits = parts.integer_digits.bytes().chain(fraction.bytes());
+    let digits = BigInt::from_digits(digits, 10)?;
+    let mut num = Integer::from_le_twos_complement(&digits.to_twos_complement_le());
     if parts.negative {
         num = -&num;
     }
+    let ten = Integer::from_i64(10);
     let mut den = Integer::one();
     for _ in 0..fraction.len() {
         den = &den * &ten;

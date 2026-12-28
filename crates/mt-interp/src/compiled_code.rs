@@ -33,6 +33,7 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
+use std::fmt::Write;
 
 use mt_bytecode::layout::{block, method};
 use mt_bytecode::{
@@ -43,6 +44,7 @@ use mt_bytecode::{
 use mt_core::layout::{class_object, global_binding, special_objects, well_known_classes};
 use mt_core::{Format, Oop, Tag};
 use mt_heap::Heap;
+use mt_values::Integer;
 
 use crate::placeholders::{
     capture_manifest_object, manifest_entry, pragma_object, primitive_declaration,
@@ -112,42 +114,28 @@ pub(crate) fn behavior_name(interp: &Interpreter, heap: &Heap, class: Oop) -> Co
 }
 
 /// The decimal text of a `LargeInteger`'s two's-complement little-endian bytes, and its value
-/// when it fits an `i64`.
+/// when it fits an `i64`. The work grows with the square of the length, nine digits at a time.
 fn large_integer_text(bytes: &[u8]) -> (String, Option<i64>) {
-    let negative = bytes.last().is_some_and(|b| b & 0x80 != 0);
-    let mut magnitude: Vec<u8> = bytes.to_vec();
-    if negative {
-        let mut carry = 1u16;
-        for byte in &mut magnitude {
-            let value = u16::from(!*byte) + carry;
-            *byte = value as u8;
-            carry = value >> 8;
-        }
-        if carry != 0 {
-            magnitude.push(carry as u8);
-        }
+    let number = Integer::from_le_twos_complement(bytes);
+    (number.to_string(), number.to_i64())
+}
+
+/// A model's `LargeInteger`, whose text the lowering alone reads: in radix 16, where text and
+/// number are made of each other without arithmetic, however long they are.
+fn large_integer_literal(bytes: &[u8]) -> Literal {
+    let number = Integer::from_le_twos_complement(bytes);
+    if let Some(value) = number.to_i64() {
+        return Literal::Integer {
+            text: value.to_string(),
+            value: Some(value),
+        };
     }
-    let mut digits = Vec::new();
-    while magnitude.iter().any(|&b| b != 0) {
-        let mut remainder = 0u32;
-        for byte in magnitude.iter_mut().rev() {
-            let current = (remainder << 8) | u32::from(*byte);
-            *byte = (current / 10) as u8;
-            remainder = current % 10;
-        }
-        digits.push(b'0' + remainder as u8);
+    let sign = if number.is_negative() { "-" } else { "" };
+    let mut text = format!("{sign}16r");
+    for byte in number.abs().to_le_twos_complement().iter().rev() {
+        let _ = write!(text, "{byte:02X}");
     }
-    if digits.is_empty() {
-        digits.push(b'0');
-    }
-    digits.reverse();
-    let mut text = String::new();
-    if negative {
-        text.push('-');
-    }
-    text.push_str(&String::from_utf8_lossy(&digits));
-    let value = text.parse::<i64>().ok();
-    (text, value)
+    Literal::Integer { text, value: None }
 }
 
 fn temp_kind(name: &str) -> Converted<TempKind> {
@@ -1374,8 +1362,7 @@ fn flat_from_model(
         });
     }
     if known(well_known_classes::LARGE_INTEGER) && heap.format(oop) == Format::Bytes {
-        let (text, value) = large_integer_text(rt_bytes(heap, oop).map_err(layout)?);
-        return Ok(Literal::Integer { text, value });
+        return Ok(large_integer_literal(rt_bytes(heap, oop).map_err(layout)?));
     }
     if let Some(plan) = &classes.plan
         && plan.is(interp, heap, oop)
@@ -1413,6 +1400,33 @@ mod tests {
         );
         assert_eq!(large_integer_text(&[0x7B]), ("123".to_string(), Some(123)));
         assert_eq!(large_integer_text(&[]), ("0".to_string(), Some(0)));
+    }
+
+    #[test]
+    fn a_models_large_integers_are_read_back_as_they_are() {
+        let longest: Vec<u8> = (0..=255).cycle().take(100_001).chain([0x7F]).collect();
+        for bytes in [
+            &[0, 0, 0, 0, 0, 0, 0, 0x80, 0][..],
+            &[0, 0, 0, 0, 0, 0, 0, 0, 1],
+            &[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F, 0xFF],
+            &[1, 0, 0, 0, 0, 0, 0, 0, 0x80],
+            &longest,
+        ] {
+            let literal = large_integer_literal(bytes);
+            let Literal::Integer { text, value: None } = &literal else {
+                panic!("{literal} fits no i64");
+            };
+            let read = mt_boot::bigint::BigInt::parse_literal(text).expect(text);
+            assert_eq!(read.to_twos_complement_le(), bytes);
+        }
+        let small = large_integer_literal(&[0x7B]);
+        assert!(matches!(
+            small,
+            Literal::Integer {
+                value: Some(123),
+                ..
+            }
+        ));
     }
 
     #[test]

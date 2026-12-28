@@ -478,7 +478,22 @@ impl Integer {
         let zb = b.trailing_zeros().unwrap_or(0);
         let shift = za.min(zb);
         a = &a >> za;
+        b = &b >> zb;
+        // The loop takes a few bits off the greater number at a time. Where one is much longer than
+        // the other, one division brings both to the same length.
+        if a < b {
+            std::mem::swap(&mut a, &mut b);
+        }
+        if a.mag.len() > b.mag.len() + 1 {
+            a = a.div_rem_trunc(&b).expect("b > 0").1;
+            if a.is_zero() {
+                return &b << shift;
+            }
+            a = &a >> a.trailing_zeros().unwrap_or(0);
+        }
         loop {
+            #[cfg(test)]
+            tests::ROUNDS.set(tests::ROUNDS.get() + 1);
             b = &b >> b.trailing_zeros().unwrap_or(0);
             if a > b {
                 std::mem::swap(&mut a, &mut b);
@@ -718,6 +733,11 @@ impl From<i64> for Integer {
 mod tests {
     use super::*;
 
+    thread_local! {
+        /// How often a greatest common divisor has subtracted.
+        pub(super) static ROUNDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
     fn rng(seed: u64) -> impl FnMut() -> u64 {
         let mut s = seed;
         move || {
@@ -825,6 +845,42 @@ mod tests {
             assert_eq!(Integer::from_le_twos_complement(&bytes), a);
             assert!(Integer::is_minimal_twos_complement(&bytes));
         }
+    }
+
+    /// Numbers of any two lengths, held against Euclid's divisions.
+    #[test]
+    fn the_greatest_common_divisor_of_a_long_and_a_short_number() {
+        let mut next = rng(4711);
+        let mut wide = |limbs: usize, twos: u64| {
+            let bytes: Vec<u8> = (0..limbs * 4).map(|_| next() as u8).collect();
+            &Integer::from_le_twos_complement(&bytes) << twos
+        };
+        for case in 0..400 {
+            let common = wide(1 + case % 3, (case % 40) as u64);
+            let (a, b) = (
+                wide(1 + case % 60, 0),
+                wide(1 + case % 4, (case % 33) as u64),
+            );
+            let (a, b) = (&a * &common, &b * &common);
+            let (mut p, mut q) = (a.abs(), b.abs());
+            while !q.is_zero() {
+                let r = p.div_rem_trunc(&q).unwrap().1;
+                (p, q) = (q, r);
+            }
+            assert_eq!(a.gcd(&b), p);
+            assert_eq!(b.gcd(&a), p);
+        }
+    }
+
+    /// A long number over a short power of ten, as a scaled decimal's literal has them: the rounds
+    /// go by the short one.
+    #[test]
+    fn the_rounds_go_by_the_shorter_number() {
+        let long = &Integer::pow2(1_000_000) - &Integer::one();
+        let short = Integer::from_u64(1_000_000_000_000);
+        ROUNDS.set(0);
+        long.gcd(&short);
+        assert!(ROUNDS.get() < 100, "{} rounds", ROUNDS.get());
     }
 
     #[test]

@@ -389,6 +389,11 @@ with one of these names is refused when its image is built: give it another name
   builds.
 - **Find references sees blocks of any depth.** A class or a global that is read more than 64 blocks deep in a method
   was not found there, and nothing said so.
+- **A number with very many digits holds up the others for a much shorter time** when it is compiled, saved or
+  shown by `disassembly`. Each of its digits went through the whole number, in one primitive that no cancellation
+  interrupts and that a garbage collection waits for. A save or a `disassembly` with 40,000 digits took nearly two
+  seconds, a million would have taken a good quarter of an hour. Now nine digits are taken at a time, and a save takes
+  them without arithmetic. A scaled decimal such as `123…9.5s2` took longer still. In 0.10.1 and before.
 - **Loops one in another compile in time.** The compiler, and the one in the image, looked through the body of an
   inlined loop two or three times, and at each level again: 20 loops with a temporary each took 12 seconds, two more
   took a minute and a half, and collections waited as long. Now 1,000 take a tenth of a second. And a save in the
@@ -616,14 +621,25 @@ with one of these names is refused when its image is built: give it another name
 - **Short pieces of work inside one transaction scale less than we want** (D242): the 0.10 series is held to
   2.5 times one worker's speed on 15 workers, as 0.9 was; 5 times stays an open target.
 - **A worker can still hold up the processes in its queue while every other worker is busy** (§27.2):
-  during one long computation in the runtime, such as the product of two very large integers, or the
-  compilation of some thousand loops one in another, which takes a second or two and lets collections wait too; during
+  during one long computation in the runtime, such as the product of two very large integers or a long compilation; during
   a call when no other worker is free of such calls, with `--workers 1` for example; and while `serve`
   and `mcp` do their own work between two turns of the program. And a garbage collection waits for a call
   that reads the clock, asks for random bytes, opens a listener, closes a connection, or writes to the
   change journal or to a file under a sources root: if one comes while such a call hangs, every process
   stands still until the call returns. Ordinary network traffic, accepting, reading and writing, holds up
   no worker and no collection.
+- **Some sources take seconds to compile, and nothing interrupts that** (§27.2). A compilation is one step for the
+  scheduler: a cancellation is taken when it is through, and a garbage collection, the processes in the queue and the end
+  of a session wait for it. A loop of `Compiler evaluate:` with such a source holds them up again and again. No source
+  that is written by hand comes near it:
+  - a number of very many digits, for the work grows with the square of their count: it is felt from some 200,000 digits
+    on, a few tenths of a second, and a million digits take 5.8 billion small steps, about seven seconds.
+    `disassembly` of such a number is a step of that kind too, two or three times as long;
+  - a method of tens of thousands of variables: 65,535 temporaries take four seconds, 30,000 with 60,000 uses of a global
+    six;
+  - some thousand loops one in another: one or two seconds.
+
+  In 0.10.1 too, and there numbers and loops took far longer.
 - **A save of a method whose blocks capture very much takes long** in the running image: about an eighth of a
   millisecond for each variable in each block that captures it, ten seconds for 400 blocks one in another whose innermost
   uses an argument of each. Other processes go on meanwhile, and `manytalk build` compiles such a method at once. No

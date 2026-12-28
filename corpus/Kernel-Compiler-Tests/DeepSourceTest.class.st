@@ -223,6 +223,25 @@ DeepSourceTest >> testAModelWhosePartsAreSharedIsNoLargerThanItsCode [
 ]
 
 { #category : #tests }
+DeepSourceTest >> testALongNumberIsTheSameFromEveryReader [
+	"The Rust compiler reads the digits of a literal by the limb, the image's one by one; the assembly hands
+	a number over in radix 16, and the disassembly writes it out."
+	| digits number |
+	digits := (String new: 1501 withAll: $9) , '0123456789'.
+	number := digits asNumber.
+	#(('' '' 1) ('-' '' -1) ('' 'e7' 10000000) ('-' '000e-3' -1)) do: [ :case | | text expected method |
+		text := (case at: 1) , digits , (case at: 2).
+		expected := number * (case at: 3).
+		self assert: (Compiler evaluate: text) equals: expected.
+		method := Compiler compile: 'foo ^ ' , text in: DeepSourceTest classified: nil.
+		self assert: method literals first equals: expected.
+		self assert: (method disassembly includesSubstring: expected printString) ].
+	self assert: (Compiler evaluate: '16r' , digits) equals: ('16r' , digits) asNumber.
+	self assert: (Compiler evaluate: '7r' , (String new: 900 withAll: $6)) equals: (7 raisedTo: 900) - 1.
+	self assert: (Compiler evaluate: digits , '.125s4') equals: number * 8 + 1 / 8
+]
+
+{ #category : #tests }
 DeepSourceTest >> testBoundsTheCapturesOfAMethod [
 	"Blocks one in another, each with 32 arguments, whose innermost uses all of them: the manifests of
 	257 would name 1052672 variables together, a megabyte of source would take gigabytes."

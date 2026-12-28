@@ -813,14 +813,24 @@ nothing, `lint` ends with the reason, and a doit or a method that was not checke
 A copy of a tree would be a walk that cannot answer an error. So there is none: the definitions read from a
 file share their trees (`MethodDef::node`).
 
-**While it compiles** the worker that asked waits in its primitive, as in every compilation, so a
-collection that another worker calls waits for it. That is some tens of milliseconds for most sources at
-the bound, a few times what a flat source of the same length takes. Inlined blocks one in another are the
-exception, loops above all. The compiler looks through the body of each for captures, so the work grows
-with the square of the depth: about a tenth of a second for 1,000 loops, one or two seconds for 4,000. With
-several such sources at once the last waits for the others. A cancellation is taken when the primitive has
-ended. On Windows the stack is a reservation too: pages are committed as they are touched, and all of it is
-given back when the thread ends.
+**While it compiles** the worker that asked waits in its primitive, as in every compilation, so a collection
+that another worker calls waits for it. That is some tens of milliseconds for most sources at the bound, a
+few times what a flat source of the same length takes. Inlined blocks one in another are the exception,
+loops above all. The compiler looks through the body of each for captures, so the work grows with the square
+of the depth: about a tenth of a second for 1,000 loops, one or two seconds for 4,000. The digits of a long
+number are another: see below. With several such sources at once the last waits for the others. A
+cancellation is taken when the primitive has ended. On Windows the stack is a reservation too: pages are
+committed as they are touched, and all of it is given back when the thread ends.
+
+**A number of many digits** becomes a binary number with work that grows with the square of its length, in
+the primitive that compiles, and so does the way back in `disassembly`. Both take nine digits at a time, as
+many as a limb of 32 bits holds, where they took one: for a million digits that is 5.8 billion steps of one
+limb each (counted: n² / 173), seconds and not minutes. Digits in a radix that is a power of two are bits
+and take no arithmetic. That is how a `LargeInteger` of a `MethodModel` is handed to the lowering, whose text
+nobody else reads (`mt_interp::compiled_code`); it went through decimal digits twice. The literal has no
+bound on its digits (§1.11 knows none). The work can neither be cancelled nor be cut into steps: it lies in
+the midst of a compilation or a lowering that is one primitive. `asNumber`, `readFrom:` and `printString` of
+a large integer go digit by digit too, but in the image, where a process can be interrupted and nobody waits.
 
 **What was decided for a send is kept**, in both compilers (`Compiler::inline_form`, `CodeGenerator >>
 inlineFormOf:`). Whether a send is compiled inline depends on what the blocks in it capture, and that on
