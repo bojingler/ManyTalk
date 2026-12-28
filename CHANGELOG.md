@@ -29,6 +29,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     handlers and `ensure:` blocks.
   - **What stays without a bound:** the stacks of all processes together. Many that recurse without an end at the
     same time can still take the machine's memory.
+  - **What stays in memory:** on macOS, the storage of a very deep stack, for the next one that needs it. After
+    recursions to the bound of 1 GiB the program holds about 1 GB, whether it was one or 24, and after rounds of
+    eight at once about 8 GB: as much as ran at the same time. At `--heap-limit 64M` it is about 200 MB. The most
+    that one recursion takes has not grown. A process that goes on living may keep a storage much larger than what
+    it needs. Other systems get the storage back.
   - **What else is different:** a recursion deeper than about 44,000 levels of a small block can get another
     schedule from a seed (`--seed`). An unhandled exception's report shows more than a thousand calls by the
     innermost hundred, the outermost twenty and the number between.

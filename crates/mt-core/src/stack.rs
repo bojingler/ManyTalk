@@ -25,12 +25,18 @@
 //! ahead, where a refusal can still become an error of the process: [`Stack::try_reserve_total`], once
 //! for each quantum. A quantum that needs more all the same grows the stack by a part of its length, not
 //! to the double, and raises the [growth alarm](growth_alarmed), which ends it.
+//!
+//! **On macOS a large stack's storage waits for the next one** ([`Stack::take_spare`]). The system's allocator
+//! keeps the large blocks that are freed there, and gives none of them to a stack that grows by a reallocation.
+//! So each recursion without an end that was handled left a gigabyte behind.
 #![allow(unsafe_code)]
 
+use std::alloc::Layout;
 use std::cell::Cell;
 use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 /// The bytes of storage past which a stack is large ([`Stack::is_large`]).
 pub const LARGE_BYTES: usize = 1 << 20;
@@ -62,6 +68,84 @@ fn raise_growth_alarm() {
         // SAFETY: the pointer is not null, so this thread is inside `growth_alarmed`, whose borrow of
         // the word lasts until it has put the former alarm back.
         unsafe { &*word }.fetch_or(bits, Ordering::Relaxed);
+    }
+}
+
+/// How many storages wait at most, two for each process whose stacks were large at the same time. None
+/// where the system gets a large block back as soon as it is freed: there they would only hold it.
+const PLACES: usize = if cfg!(target_os = "macos") { 32 } else { 0 };
+
+/// The storage that a large stack has let go, for the next that needs one ([`Stack::take_spare`]). No element
+/// is left in it, so no collection looks at it, and it counts for no process's bound.
+struct Spare {
+    base: NonNull<u8>,
+    /// The layout of an element. The storage serves every type that has it.
+    element: Layout,
+    /// The elements that it holds.
+    cap: usize,
+}
+
+// SAFETY: a spare is the only owner of its storage, in which no element is left.
+unsafe impl Send for Spare {}
+
+/// The storages that wait. Nothing is allocated or freed under the lock.
+static SPARES: Mutex<[Option<Spare>; PLACES]> = Mutex::new([const { None }; PLACES]);
+
+impl Spare {
+    fn bytes(&self) -> usize {
+        self.cap * self.element.size()
+    }
+
+    /// The end of a storage that a stack has let go. A large one waits, in the place of the smallest where
+    /// all are taken and that is smaller. Any other is freed.
+    fn keep<T: Copy>(storage: Vec<T>) {
+        if PLACES == 0 || storage.capacity() <= Stack::<T>::LARGE {
+            return;
+        }
+        let mut storage = ManuallyDrop::new(storage);
+        let mut spare = Some(Spare {
+            base: NonNull::new(storage.as_mut_ptr().cast()).expect("a Vec's pointer is never null"),
+            element: Layout::new::<T>(),
+            cap: storage.capacity(),
+        });
+        let mut spares = SPARES.lock().unwrap_or_else(PoisonError::into_inner);
+        let size = |place: &Option<Spare>| place.as_ref().map_or(0, Spare::bytes);
+        if let Some(least) = spares.iter_mut().min_by_key(|place| size(place))
+            && size(least) < size(&spare)
+        {
+            std::mem::swap(least, &mut spare);
+        }
+        drop(spares);
+        drop(spare);
+    }
+
+    /// The smallest storage that waits for elements of `T`'s layout and has room for `needed` of them, but
+    /// for no more than `most`.
+    fn take<T: Copy>(needed: usize, most: usize) -> Option<Vec<T>> {
+        if PLACES == 0 {
+            return None;
+        }
+        let fits = |place: &&mut Option<Spare>| {
+            (place.as_ref()).is_some_and(|s| {
+                s.element == Layout::new::<T>() && (needed..=most).contains(&s.cap)
+            })
+        };
+        let mut spares = SPARES.lock().unwrap_or_else(PoisonError::into_inner);
+        let place = (spares.iter_mut().filter(fits)).min_by_key(|p| p.as_ref().map(|s| s.cap))?;
+        let spare = ManuallyDrop::new(place.take()?);
+        // SAFETY: the base and the capacity are those of a `Vec` whose elements had the layout of `T`, so the
+        // storage has the layout that a `Vec<T>` of that capacity frees. The spare has let go of it. The
+        // length is 0: nothing that lies in it counts as an element.
+        Some(unsafe { Vec::from_raw_parts(spare.base.cast().as_ptr(), 0, spare.cap) })
+    }
+}
+
+impl Drop for Spare {
+    fn drop(&mut self) {
+        let layout = Layout::from_size_align(self.bytes(), self.element.align())
+            .expect("the layout of a storage that there is");
+        // SAFETY: the storage was a `Vec`'s, allocated with this layout, and the spare is its only owner.
+        unsafe { std::alloc::dealloc(self.base.as_ptr(), layout) }
     }
 }
 
@@ -182,6 +266,18 @@ impl<T: Copy> Stack<T> {
         let reserved = v.try_reserve_exact(total - v.len()).is_ok();
         *self = Stack::from(v);
         reserved
+    }
+
+    /// Goes on in a storage that another large stack has let go, where one waits that has room for `needed`
+    /// elements and not for more than `most`. `false`, and nothing has changed, where none does.
+    #[must_use]
+    pub fn take_spare(&mut self, needed: usize, most: usize) -> bool {
+        let Some(mut spare) = Spare::take(needed.max(self.len), most) else {
+            return false;
+        };
+        spare.extend_from_slice(self);
+        *self = Stack::from(spare);
+        true
     }
 
     /// Gives storage of a large stack back: twice the elements in use stay, or what [`LARGE_BYTES`] hold.
@@ -330,7 +426,7 @@ impl<T: Copy> Stack<T> {
 
 impl<T: Copy> Drop for Stack<T> {
     fn drop(&mut self) {
-        drop(self.take_vec());
+        Spare::keep(self.take_vec());
     }
 }
 
@@ -628,5 +724,53 @@ mod tests {
         assert_eq!(s.capacity(), large);
         s.trim();
         assert_eq!(s.capacity(), large, "no large one any more");
+    }
+
+    #[test]
+    fn the_storage_of_a_large_stack_waits_for_the_next() {
+        // Elements of a layout that no other test here has: the places are the program's.
+        type Element = [u64; 3];
+        let large = Stack::<Element>::LARGE;
+        let with = |cap: usize| {
+            let mut s = Stack::<Element>::with_capacity(cap);
+            s.extend((0..5).map(|i| [i, cap as u64, 7]));
+            s
+        };
+        let small = with(large);
+        drop(small);
+        let mut next = with(10);
+        assert!(!next.take_spare(11, usize::MAX), "a small one is freed");
+        let mut held = [2, 4, 3].map(|times| with(times * large));
+        let bases = held.each_mut().map(Stack::as_mut_ptr);
+        drop(held);
+        if PLACES == 0 {
+            assert!(!next.take_spare(11, usize::MAX));
+            return;
+        }
+        // The smallest that has the room, and none that has more than may be.
+        assert!(!next.take_spare(4 * large + 1, usize::MAX));
+        assert!(!next.take_spare(large + 1, 2 * large - 1));
+        assert!(next.take_spare(2 * large + 1, usize::MAX));
+        assert_eq!((next.capacity(), next.as_mut_ptr()), (3 * large, bases[2]));
+        assert_eq!(
+            next.to_vec(),
+            with(10).to_vec(),
+            "its own elements and no other"
+        );
+        // It lets go of the one that it has for a larger one, and `trim` lets go too.
+        assert!(next.take_spare(3 * large + 1, usize::MAX));
+        assert_eq!(next.as_mut_ptr(), bases[1]);
+        next.trim();
+        assert_eq!((next.capacity(), next.len()), (large, 5));
+        let mut all = [1, 2, 3].map(|_| {
+            let mut s = Stack::<Element>::new();
+            assert!(s.take_spare(large + 1, usize::MAX));
+            s
+        });
+        assert_eq!(
+            all.each_mut().map(Stack::as_mut_ptr),
+            [bases[0], bases[2], bases[1]]
+        );
+        assert!(!next.take_spare(large + 1, usize::MAX), "none is left");
     }
 }

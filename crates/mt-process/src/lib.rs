@@ -944,7 +944,8 @@ impl Process {
     /// Room for a quantum of `steps` steps in each stack that is large, up to `end` bytes for both as far as
     /// it may be chosen: a stack that has too little doubles, or takes what is left up to `end`. A stack that
     /// is not large grows in its pushes. Answers the steps that have room: fewer than `steps` where the
-    /// system refuses the storage, and 0 where hardly any is left.
+    /// system refuses the storage, and 0 where hardly any is left. A storage that another stack has let go is
+    /// taken first ([`mt_core::Stack::take_spare`]).
     ///
     /// A step pushes one frame, a signal some more, and few values; an activation with many temporaries
     /// may need more than this, which [`mt_core::Stack`] then finds for itself.
@@ -969,11 +970,12 @@ impl Process {
             if !stack.is_large() || stack.capacity() >= needed {
                 return wanted;
             }
-            let chosen = len
-                .saturating_add(left / std::mem::size_of::<T>())
-                .min(len.saturating_mul(2))
-                .max(needed);
-            if stack.try_reserve_total(chosen) || stack.try_reserve_total(needed) {
+            let most = len.saturating_add(left / std::mem::size_of::<T>());
+            let chosen = most.min(len.saturating_mul(2)).max(needed);
+            if stack.take_spare(needed, most)
+                || stack.try_reserve_total(chosen)
+                || stack.try_reserve_total(needed)
+            {
                 return wanted;
             }
             ((stack.capacity() - len).saturating_sub(beside) / each).min(wanted)
@@ -3556,6 +3558,21 @@ mod tests {
         signalled.gives_storage_back = true;
         signalled.empty();
         assert!(!signalled.has_large_stacks());
+        if cfg!(target_os = "macos") {
+            // The storage of a process that has ended serves the next, but none that holds more than its end
+            // leaves.
+            let mut ended = deep();
+            assert!(ended.frames.try_reserve_total(8 * frames));
+            let storage = ended.frames.as_mut_ptr();
+            drop(ended);
+            let mut next = deep();
+            let quantum = next.frames.capacity() as u32;
+            assert_eq!(next.secure_stacks(quantum, 7 * frames * size), quantum);
+            assert!(next.frames.capacity() < 7 * frames);
+            let mut last = deep();
+            assert_eq!(last.secure_stacks(4 * quantum, 100 << 20), 4 * quantum);
+            assert_eq!(last.frames.as_mut_ptr(), storage);
+        }
     }
 
     #[test]

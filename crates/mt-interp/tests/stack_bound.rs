@@ -932,6 +932,26 @@ fn the_storage_stays_near_the_bound_and_is_given_back() {
 }
 
 #[test]
+fn a_stack_in_a_larger_storage_is_not_over_the_bound() {
+    // The bound goes by what is in use, and not by the storage, which may be another stack's.
+    in_every_way(|s, way| {
+        let mut process = s.process(&rec!(
+            "[ rec value: 9000 ] on: ResourceExhausted do: [ :e | a := 1 ]. a"
+        ));
+        assert!(process.frames.try_reserve_total(BOUND) && process.stack.try_reserve_total(BOUND));
+        let run = loop {
+            match s.interp.run_for(&mut s.heap, &mut process, 1024) {
+                Step::Continue | Step::Yield => {}
+                Step::Done(value) => break Run::Done(value),
+                other => panic!("{way:?}: {other:?}"),
+            }
+        };
+        assert_eq!(s.text(&run), "0", "{way:?}");
+        assert_eq!(process.stack.capacity(), BOUND, "{way:?}");
+    });
+}
+
+#[test]
 fn a_deep_recursion_that_is_repeated_gets_its_storage_once() {
     in_every_way(|s, way| {
         // Below the bound, five times, with little on the stack in between.

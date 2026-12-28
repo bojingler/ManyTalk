@@ -974,6 +974,30 @@ is often repeated, and storage that goes back and is taken anew each time costs 
 the system's allocator keeps the freed blocks. The same holds for a process that is kept for another life
 (ADR-018 G.4).
 
+**The storage serves the next stack**, on macOS alone (`mt_core::Stack::take_spare`). The allocator there keeps
+large blocks that are freed, as dirty memory of the program, and gives none of them to a stack that grows by a
+reallocation. So each recursion to the bound left a gigabyte behind: 22 GB after 24 of them in one process, and
+as much for each that ran in a process of its own. Other systems get such a block back at once, and there
+nothing changes.
+
+- *What waits:* the storage of a large stack, where the process ends or where it goes back after a signal.
+  There are 32 places for the whole program, two for each of 16 processes that were deep at the same time. Where
+  all are taken, a larger storage takes the place of the smallest. Any other is freed.
+- *Who takes it:* a large stack that has too little room for its quantum. It takes the smallest storage that is
+  enough, and none that would hold more than its own bound leaves. Where nothing fits, the stack grows as
+  before, and leaves nothing behind in that.
+- *What it is not:* no element is left in a storage that waits, so it is no root, and nobody reads what lies in
+  it. It counts for no process's bound, which goes by the elements in use. The places are changed under a lock,
+  and nothing is allocated or freed under it. A stack that stays below 1 MiB never comes there.
+
+So the program holds about as much as its stacks had in use at the same time. By a run, at 1 GiB: 1.0 GB after
+one recursion and 1.1 GB after 24, and 8.0 GB after one round of eight at once and 8.3 GB after five.
+
+What this does not solve: a process that lives long and needs two megabytes may get the storage of a gigabyte,
+and keeps it. The next deep recursion then takes a new one. A rule was tried by which a small stack takes no
+more than four times its need. But then a deep one comes to the large storage later, when less of its bound is
+left, and often finds none that fits: recursions of changing shapes left 9 GB and not 2.
+
 **What it takes.** At 1 GiB the error comes about a second after the recursion has begun, the search of all
 frames for a handler takes about 30 ms, the unwinding about 80 ms (a run on each executor, no measurement). A
 cancellation gets in between two signals.

@@ -941,6 +941,48 @@ fn a_shift_beyond_the_limit_is_an_error_that_a_handler_takes() {
     }
 }
 
+/// ADR-003's amendment "the bound of a process's stacks": the storage of a stack that has reached the bound
+/// serves the next one. The system says what the program has had in memory at its most: some 200 MB, and
+/// 2,100 MB without that, since the allocator of macOS keeps what is freed.
+#[cfg(target_os = "macos")]
+#[test]
+fn recursions_past_the_ceiling_leave_no_memory_behind() {
+    let Some(image) = kernel() else { return };
+    let [_, ceiling] = bounds(image);
+    let rec =
+        "| var r | r := nil. r := [ :n | n = 0 ifTrue: [ 0 ] ifFalse: [ 1 + (r value: n - 1) ] ].";
+    // Twenty in one process, and twenty each in a process of its own.
+    let source = format!(
+        "1 to: 20 do: [ :i | [ {rec} r value: 2000000 ] on: ResourceExhausted do: [ :e | 0 ]. \
+             [ {rec} [ r value: 2000000 ] on: ResourceExhausted do: [ :e | 0 ] ] future value ]. 3 + 4"
+    );
+    for executor in EXECUTORS {
+        let manytalk = common::manytalk_command();
+        let mut timed = std::process::Command::new("/usr/bin/time");
+        timed.arg("-l").arg(manytalk.get_program());
+        for (name, value) in manytalk.get_envs() {
+            match value {
+                Some(value) => timed.env(name, value),
+                None => timed.env_remove(name),
+            };
+        }
+        let output = timed
+            .args(["run", "--image", image, "--eval", &source])
+            .args(ceiling)
+            .args(executor)
+            .output()
+            .expect("/usr/bin/time runs the binary");
+        let text = stderr(&output);
+        assert_eq!(stdout(&output).trim(), "7", "{executor:?}: {text}");
+        let peak: usize = (text.lines())
+            .find_map(|line| line.trim().strip_suffix("peak memory footprint"))
+            .and_then(|bytes| bytes.trim().parse().ok())
+            .unwrap_or_else(|| panic!("no peak: {text}"));
+        println!("{executor:?}: {} MB at the most", peak >> 20);
+        assert!(peak < 600 << 20, "{executor:?}: {} MB", peak >> 20);
+    }
+}
+
 /// ADR-003's amendment "the bound of a process's stacks": at this small ceiling a recursion is found after
 /// some hundred thousand levels, whichever process it runs in, and the program goes on. It would end by
 /// itself at two million.
