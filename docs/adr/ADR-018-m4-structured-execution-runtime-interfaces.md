@@ -6046,7 +6046,10 @@ Nothing new, but it stood in several places and nowhere as a whole:
    anew for each invocation, by the worker that starts it. The issuer has emptied its caches when the
    operation was admitted, and until the operation ends it waits in the join.
 2. **No safepoint lies between a verdict and the access that goes by it.** So no stop of the world, and no new
-   grant, can fall between the two. Where a process has to wait there, it asks anew.
+   grant, can fall between the two. Where a process has to wait there, it asks anew. So does a primitive that
+   allocates or stops the world itself between the two (`local_grants::resolve_again`): it asks for the object
+   read anew, and where it is refused it gives back what it has charged and signals, as after the first
+   question. Until 2026-12-28 several did not, and went by a verdict that a loan had overtaken.
 3. **A return can come at any moment, and it makes the accesses of all others freer.** A verdict that admits
    stays right, and one that refuses was right when it was made. Who loses something is the holder, who returns
    the loan itself or has ended, and is in no access then.
@@ -6060,6 +6063,7 @@ What rests on them:
 | "This cell is not lent", without the lock at all | 1, 2; a return restores the cells before it clears `STATE` | `shared::cell_is_lent` |
 | A process's verdicts by tag, and the inline check of compiled code, which reads the same caches | 1, with the caches emptied at the acceptance: the issuer's, or everybody's in the round of a shared region (ADR-019 J.6) | `AuthorityContext`, `Interpreter::install_in_round` |
 | The members and loans of a subregion that is registered in a shared region: judged before the round, the members again in it | 1, and that only the manager could lend them meanwhile, which is the process that registers | `region_register_subregion`, `register_members` |
+| What a primitive reads of an object after an allocation, or completes after a stop of its own: a copy, the arguments of a host operation, the fields of a failure's description, a value under construction | nothing: it asks again before it reads or writes | `shallow_copy`, `prim_array_as_read_only_copy`, `host_arguments`, `Encoder::field` and `Encoder::bytes_of`, `complete_unless_changed` |
 | What `target` and `parts` answer | 3, and that the object is read once, before the question | `told` |
 | The note of a verdict in a member's witness | nothing: it is made under the lock and decides nothing by itself (ADR-020 D.3) | `verdict_subject` |
 | The turn of a waiting access | nothing: whoever is woken asks anew under the lock | `turns`, `further_turns` |

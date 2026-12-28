@@ -1663,6 +1663,10 @@ pub fn prim_send(
         Ok(values) => values,
         Err(fault) => return interp.refuse_send(heap, process, call, mark, Refusal::Fault(fault)),
     };
+    // From here on they are the message's arguments, kept as roots: the Array may lie in a shared region,
+    // where another process can put something else into it that nobody has looked at.
+    interp.scratch.push(call.arg(process, 0));
+    interp.scratch.extend_from_slice(&values);
     let mut envelopes: Vec<Envelope> = Vec::new();
     for (i, argument) in values.into_iter().enumerate() {
         if interp.is_instance_of_well_known(heap, argument, well_known_classes::TRANSFER_RESULT) {
@@ -1738,15 +1742,10 @@ pub fn prim_send(
     };
     interp.ensure_outcome_symbols(heap, process)?;
     interp.ensure_actor_symbols(heap, process)?;
-    // 5. The message and, for a request, its handles (Admission allocations). The Array is
-    //    re-read trusted here (step 4 interned Symbols, a GC point): step 2 checked the sender
-    //    may read it, and only the sender's own principal could move it since.
-    interp.scratch.push(call.arg(process, 0));
-    let arguments = call.arg(process, 1);
-    for i in 0..count {
-        let argument = rt_slot(heap, arguments, i)?;
-        interp.scratch.push(argument);
-    }
+    #[cfg(debug_assertions)]
+    interp.held_at(heap, process, crate::held::Point::Message);
+    // 5. The message and, for a request, its handles (Admission allocations). Its arguments are
+    //    those that step 2 has read and validated, the selector's roots before them.
     let message = {
         let mut roots: [&mut dyn Roots; 1] = [process];
         interp.new_actor_message(heap, &mut roots, mark, mark + 1, count, kind, sender)?

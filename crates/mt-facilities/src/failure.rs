@@ -644,6 +644,11 @@ impl Encoder<'_> {
     /// from then on the export reads nothing: a further read would act on a view the attempt
     /// cannot keep (B.9's opacity), and nothing it built is delivered ([`refused`]).
     ///
+    /// The caller has asked whether it may read `object` ([`readable`](Self::readable)), and may have
+    /// allocated since. A loan over a shared region can begin at any allocation, so an object in one is
+    /// asked for again here (ADR-018's amendment "what a verdict rests on once the lock is released",
+    /// point 2).
+    ///
     /// `Ok(None)`: the field could not be read, which the caller treats as a kind violation —
     /// never as a silent omission (§19.11.6) —, or a projection as an unreadable object.
     pub(crate) fn field(
@@ -654,7 +659,7 @@ impl Encoder<'_> {
         object: Oop,
         slot: usize,
     ) -> Result<Option<Oop>, VmError> {
-        if self.conflict.is_some() {
+        if self.conflict.is_some() || !self.still_readable(interp, heap, process, object) {
             return Ok(None);
         }
         let read = rt_shared_slot(
@@ -679,7 +684,7 @@ impl Encoder<'_> {
         process: &mut Process,
         object: Oop,
     ) -> Result<Option<Vec<u8>>, VmError> {
-        if self.conflict.is_some() {
+        if self.conflict.is_some() || !self.still_readable(interp, heap, process, object) {
             return Ok(None);
         }
         let read = rt_shared_bytes(
@@ -1511,6 +1516,7 @@ impl Fallback {
 /// authority of the process that encodes. An exception that it may no longer read, because a cleanup block
 /// has returned the borrow that the exception lies in, is described by its class alone: the protected type
 /// tag or the class name, `#descriptive`, `OMITTED`, and `TRUNCATED` for the causes that nobody looks for.
+/// One that lies in a shared region may be lent away at any allocation here, and is described so then too.
 /// The class is that of the object's header, which its allocation has written and nothing changes; every
 /// send to the object reads it before any question of access. No slot of the exception is read.
 ///
@@ -1557,17 +1563,9 @@ pub(crate) fn encode_one(
         fallback: schema_h.is_none().then_some(Fallback::NoSchema),
     });
     let mut causal_limit = None;
+    let mark = interp.exported().carried.mark();
     let filled: Attempt<()> = (|| {
         if encoder.withheld {
-            draft.omitted = true;
-            if let Some(schema_h) = schema_h {
-                let tag = rt_slot(heap, pins.get(interp, schema_h), es::TAG_NAME)?;
-                draft.tag = pins.hold(interp, tag);
-            }
-            // A summary has a class reference too, and no field in the place of those it does not have.
-            if let Some(summary) = &mut draft.summary {
-                summary.fallback.get_or_insert(Fallback::Withheld);
-            }
             return Ok(Ok(()));
         }
         // `messageText` by position (slot 0 of every Exception): the description's own copy.
@@ -1634,9 +1632,13 @@ pub(crate) fn encode_one(
         }
         let mut encoded_fields = Vec::with_capacity(count);
         for i in order {
+            // The exception itself may be refused after an allocation: nothing more is read of it, and
+            // nothing is told of what was (below).
+            let exception = pins.get(interp, exception_h);
+            encoder.withheld = !encoder.still_readable(interp, heap, process, exception);
             // A read that could not be made consistent ends the export (ADR-019 L.3): the
             // attempt retries, and nothing more is read or built.
-            if encoder.conflict.is_some() {
+            if encoder.conflict.is_some() || encoder.withheld {
                 break;
             }
             let schema = pins.get(interp, schema_h);
@@ -1706,6 +1708,23 @@ pub(crate) fn encode_one(
             .collect();
         Ok(Ok(()))
     })();
+    // §19.11.5: of an exception that may no longer be read, from the start or halfway, its type tag or its
+    // class name, and that the description is incomplete.
+    if encoder.withheld && matches!(filled, Ok(Ok(()))) {
+        interp.exported_mut().carried.back_to(mark);
+        draft.message_text = None;
+        draft.fields.clear();
+        (draft.typed, draft.omitted, draft.truncated) = (false, true, false);
+        if let Some(schema_h) = schema_h {
+            let tag = rt_slot(heap, pins.get(interp, schema_h), es::TAG_NAME)?;
+            draft.tag = pins.hold(interp, tag);
+        }
+        // A summary has a class reference too, and no field in the place of those it does not have.
+        if let Some(summary) = &mut draft.summary {
+            summary.withheld.clear();
+            summary.fallback.get_or_insert(Fallback::Withheld);
+        }
+    }
     let result = match filled {
         // The export retries (ADR-019 L.3; `encode` delivers nothing of it): no description is
         // built for a view the attempt cannot keep.

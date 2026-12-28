@@ -593,7 +593,22 @@ pub fn shallow_copy<M: Mode>(
     // conflict retrying the attempt.
     let shared = mt_authority::shares(&interp.authority, heap, receiver);
     let copied = if shared {
-        copy_shared(interp, heap, process, receiver, copy, len, rule)
+        // The allocation was a point at which this worker may have stopped, and a loan may have begun.
+        match crate::local_grants::resolve_again(
+            interp,
+            heap,
+            process,
+            receiver,
+            mt_authority::Access::Read,
+        ) {
+            // No resize reaches an object of a shared region; if one did, the copy would begin again.
+            Ok(()) if interp.logical_len(heap, receiver) != len => {
+                interp.refund_refused(heap, process, copy);
+                return shallow_copy::<M>(interp, heap, process, call);
+            }
+            Ok(()) => copy_shared(interp, heap, process, receiver, copy, len, rule),
+            Err(f) => Ok(Err(f)),
+        }
     } else {
         copy_owned::<M>(interp, heap, receiver, copy, len, rule).map(Ok)
     };
@@ -1882,12 +1897,29 @@ pub fn value_complete(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // Again from the start where a loan has begun, or another process has completed the value, just
+    // before the stop below: every further round takes one more of either.
+    loop {
+        if let Some(out) = complete_unless_changed(interp, heap, process, call)? {
+            return Ok(out);
+        }
+    }
+}
+
+/// [`value_complete`], or `None` with nothing done where what its questions found holds no longer in the
+/// stop of the world that the completion takes.
+fn complete_unless_changed(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<Option<PrimResult>, VmError> {
     let receiver = call.receiver(process);
     if receiver.is_immediate() || is_completed_value(heap, receiver) {
-        return ret(receiver);
+        return ret(receiver).map(Some);
     }
     if !receiver.is_reference() || heap.branch(receiver) != Branch::Value {
-        return Ok(PrimResult::Fail);
+        return Ok(Some(PrimResult::Fail));
     }
     // Completion relabels the storage as a value: a layout change no grant over it permits
     // (ADR-018 C.8, §4.13.4) — BorrowConflict for whoever may touch it — except the holder of
@@ -1903,7 +1935,7 @@ pub fn value_complete(
         && let Some(out) =
             super::ownership::lent_storage_conflict(interp, heap, process, call, receiver)
     {
-        return Ok(out);
+        return Ok(Some(out));
     }
     if let Err(f) = crate::local_grants::resolve_object_of(
         interp,
@@ -1912,7 +1944,7 @@ pub fn value_complete(
         receiver,
         mt_authority::Access::Write,
     ) {
-        return Ok(fault(interp, heap, process, call, f));
+        return Ok(Some(fault(interp, heap, process, call, f)));
     }
     // Construction storage in a shared region of ordinary objects — which the kernel's protocols
     // never make: a value class's instances are allocated in the home region under a shared
@@ -1933,8 +1965,31 @@ pub fn value_complete(
             .is_some()
     {
         let mut stop = interp.stop_world(heap, process);
-        // The stop was a GC point: the receiver read again.
+        // The stop was a GC point, and another process's stop may have come first, in which a loan began
+        // (ADR-018's amendment "what a verdict rests on once the lock is released", point 2): the
+        // receiver read again, and everything asked again.
         let receiver = call.receiver(process);
+        let (tag, hash) = (stop.tag(receiver), stop.ident_hash(receiver));
+        let lent = {
+            let tables = interp.authority.read();
+            let every = (0, u32::MAX);
+            !tables.completes_in_own_fresh_storage(&process.authority, tag, receiver, hash)
+                && tables.slots_lent_by(tag, receiver, hash, every, Some(&process.authority))
+                    != mt_authority::Lent::No
+        };
+        if lent
+            || is_completed_value(&stop, receiver)
+            || crate::local_grants::resolve_again(
+                interp,
+                &stop,
+                process,
+                receiver,
+                mt_authority::Access::Write,
+            )
+            .is_err()
+        {
+            return Ok(None);
+        }
         let result = if stop.format(receiver).holds_oops() {
             interp.values.complete(&mut stop, receiver)
         } else {
@@ -1942,8 +1997,8 @@ pub fn value_complete(
         };
         drop(stop);
         return match result {
-            Ok(()) => ret(call.receiver(process)),
-            Err(_) => Ok(PrimResult::Fail),
+            Ok(()) => ret(call.receiver(process)).map(Some),
+            Err(_) => Ok(Some(PrimResult::Fail)),
         };
     }
     let result = if heap.format(receiver).holds_oops() {
@@ -1952,8 +2007,8 @@ pub fn value_complete(
         interp.values.complete_bytes(heap, receiver)
     };
     match result {
-        Ok(()) => ret(receiver),
-        Err(_) => Ok(PrimResult::Fail),
+        Ok(()) => ret(receiver).map(Some),
+        Err(_) => Ok(Some(PrimResult::Fail)),
     }
 }
 
@@ -2096,9 +2151,9 @@ pub fn value_from_fields(
         return Ok(PrimResult::Fail);
     }
     // The fields are read through the barrier with the caller's authority before anything is
-    // allocated (the A4.7 review); the copy after the allocation (a GC point) reads them again
-    // the same way, which cannot fail differently: only the caller's own principal could move
-    // the Array.
+    // allocated (the A4.7 review); the copy after the allocation (a GC point) asks for them and
+    // reads them again the same way, since another process may have lent the Array meanwhile, where
+    // it lies in a shared region.
     if let Err(f) = read_arguments(interp, heap, process, fields, expected) {
         return Ok(fault(interp, heap, process, call, f));
     }

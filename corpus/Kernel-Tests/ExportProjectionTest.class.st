@@ -478,6 +478,43 @@ ExportProjectionTest >> testAProjectionOfARegionZeroObjectReadsInTheExportersVie
 ]
 
 { #category : #tests }
+ExportProjectionTest >> testAnAssociationThatIsLentIsUnreadableInItsDictionary [
+	"§4.4, §19.11.5: the authority over a dictionary is none over an Association that lies in another region. While
+	that is lent, a description of the dictionary tells nothing of it but its class (and told the key and what
+	the borrower had just written). The rest of the dictionary is described as before."
+	| region dictionary table association borrowed |
+	region := OwnedRegion create.
+	dictionary := Dictionary new.
+	dictionary at: #key put: 'the owner''s'.
+	association := region allocateDuring: [ Association basicNew ].
+	association instVarAt: 1 put: #key; instVarAt: 2 put: 'the owner''s'.
+	table := dictionary instVarNamed: 'array'.
+	table at: ((1 to: table size) detect: [ :i | (table at: i) notNil ]) put: association.
+	borrowed := region registerSubregionContaining: { association }.
+	self assert: 'the owner''s' equals: (self associationsIn: dictionary) first value.
+	TaskScope run: [ :scope |
+		scope
+			fork: [
+				association instVarAt: 2 put: 'the borrower''s'.
+				Checkpoint reach: #associationWritten.
+				Checkpoint await: #dictionaryDescribed ]
+			under: (BorrowRequest exclusive: borrowed).
+		Checkpoint await: #associationWritten.
+		self should: [ association instVarAt: 2 ] raise: AccessSuspended.
+		self assert: (self associationsIn: dictionary) first isUnreadable.
+		self assert: #Association equals: (self associationsIn: dictionary) first className.
+		self assert: 1 equals: ((self describe: dictionary) fieldAt: #size).
+		Checkpoint reach: #dictionaryDescribed.
+		scope join ].
+	self assert: 'the borrower''s' equals: (self associationsIn: dictionary) first value
+]
+
+{ #category : #fixture }
+ExportProjectionTest >> associationsIn: aDictionary [
+	^ (self describe: aDictionary) fieldAt: #associations
+]
+
+{ #category : #tests }
 ExportProjectionTest >> testAProjectionOfASharedRegionsObjectReadsInTheExportersView [
 	"ADR-019 L.3, J.3 (§4.14.5, §19.2; WS-X1.2): an object of a shared region of ordinary objects,
 	allocated in it by selection, is described as a region-0 object is: the attempt's own write at

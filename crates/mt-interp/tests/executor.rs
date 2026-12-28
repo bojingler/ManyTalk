@@ -31,9 +31,13 @@ use mt_values::Values;
 
 static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
 
-/// The registry of the product: the kernel table then the facilities (ADR-011 C.4).
+/// The registry of the product: the kernel table, the facilities, the transactions' (ADR-011 C.4).
 fn registry() -> PrimitiveRegistry {
-    PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, mt_facilities::PRIMITIVES])
+    PrimitiveRegistry::with(&[
+        mt_interp::primitives::PRIMITIVES,
+        mt_facilities::PRIMITIVES,
+        mt_tx::PRIMITIVES,
+    ])
 }
 
 fn image_bytes() -> &'static [u8] {
@@ -3484,6 +3488,14 @@ impl Drop for WorkerPool {
 /// A session under the parallel executor with `workers` workers, the test thread among them
 /// (worker 0), wired as `manytalk`'s parallel session is.
 fn open_parallel(workers: u32) -> (Session, WorkerPool) {
+    open_parallel_with(workers, || Box::new(mt_interp::NullHost::default()))
+}
+
+/// [`open_parallel`] with a host of `hosts` for each worker.
+fn open_parallel_with(
+    workers: u32,
+    hosts: impl Fn() -> Box<dyn Host + Send>,
+) -> (Session, WorkerPool) {
     let opened =
         open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
     let persisted = opened.roots.clone();
@@ -3493,8 +3505,10 @@ fn open_parallel(workers: u32) -> (Session, WorkerPool) {
     let mut interp = Interpreter::new(&heap);
     interp.set_registry(registry());
     mt_facilities::install(&mut interp);
+    mt_tx::install(&mut interp);
     interp.set_scheduler(Arc::clone(&sched));
     interp.set_value_semantics(Box::new(Semantics(Arc::clone(&values))));
+    interp.set_host(hosts());
     interp
         .restore_actors(&heap, &persisted)
         .expect("the image's actors restore");
@@ -3509,7 +3523,7 @@ fn open_parallel(workers: u32) -> (Session, WorkerPool) {
                 &worker_heap,
                 Box::new(Semantics(Arc::clone(&values))),
                 Box::new(mt_interp::StubBigIntegers),
-                Box::new(mt_interp::NullHost::default()),
+                hosts(),
             );
             (worker_interp, worker_heap)
         })
@@ -4169,4 +4183,412 @@ fn a_full_actor_table_is_collected_once_and_an_unreached_idle_actor_reclaimed() 
     s.heap.collect(&mut [&mut s.interp]);
     assert_eq!(ledger.with_actor(aid, |_| ()), None, "let go of: reclaimed");
     assert_eq!(ledger.collected_actors(), collected + 1);
+}
+
+/// What the processes of a test tell (`TranscriptStream >> primWrite:`), and what they write to files, on
+/// whichever worker.
+#[cfg(debug_assertions)]
+#[derive(Clone, Default)]
+struct Told {
+    lines: Arc<Mutex<Vec<String>>>,
+    written: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+#[cfg(debug_assertions)]
+impl Host for Told {
+    fn transcript_write(&mut self, bytes: &[u8]) {
+        let line = String::from_utf8_lossy(bytes).into_owned();
+        self.lines.lock().unwrap().push(line);
+    }
+
+    fn compile_and_install(
+        &mut self,
+        _heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        _source: &str,
+        _request: CompileRequest,
+    ) -> Result<Oop, HostError> {
+        Err(HostError::Unsupported)
+    }
+
+    /// Notes what it is given, and leaves the work to [`net_operation`](Self::net_operation).
+    fn submit(
+        &mut self,
+        heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        op: &str,
+        args: &[Oop],
+    ) -> Result<ServiceId, HostError> {
+        assert_eq!(op, "fileWrite");
+        let contents = heap.bytes(args[2]).to_vec();
+        self.written.lock().unwrap().push(contents);
+        Err(HostError::Unsupported)
+    }
+
+    fn net_operation(
+        &mut self,
+        _heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        _op: &str,
+        _args: &[Oop],
+    ) -> Result<Oop, HostError> {
+        Ok(Oop::small_integer(0).unwrap())
+    }
+}
+
+/// An allocation of so many slots at which an object on the stack of the process moves into the shared region
+/// of the object above it: nothing in the kernel makes a value under construction or an exception there.
+#[cfg(debug_assertions)]
+const MOVES_AN_OBJECT: usize = 5303;
+
+#[cfg(debug_assertions)]
+fn move_an_object(interp: &Interpreter, heap: &mut Heap, process: &Process) {
+    let tables = interp.authority.read();
+    let shared = |o: &Oop| o.is_reference() && tables.shared_region_of_tag(heap.tag(*o)).is_some();
+    let above = (process.stack.iter().position(shared)).expect("an object of the shared region");
+    let (moved, tag) = (process.stack[above - 1], heap.tag(process.stack[above]));
+    assert!(moved.is_reference());
+    heap.set_tag(moved, tag);
+}
+
+/// Runs `program` on two workers, and answers what the String that it answers says, and what the host was
+/// given to write. Every process but the first is held at `points`, one after the other, each until
+/// somebody has told `go` and its number, from 1 on. The checkpoint `held` and that number are reached
+/// when a process is held there.
+#[cfg(debug_assertions)]
+fn run_beside(points: Vec<mt_interp::held::Point>, program: &str) -> (String, Vec<Vec<u8>>) {
+    use mt_interp::held::Point;
+    let told = Told::default();
+    let (mut s, pool) = open_parallel_with(2, || Box::new(told.clone()));
+    // An arrival is kept from here on, also one that nobody waits for yet.
+    s.sched.clear_trace();
+    let main = s.admit(program);
+    let lines = Arc::clone(&told.lines);
+    let mut points = points.into_iter();
+    let (mut number, mut next) = (1, points.next());
+    s.interp
+        .hold_processes(Some(Box::new(move |interp, heap, process, point| {
+            if process.pid == main.0 {
+                return false;
+            }
+            if point == Point::Allocation(MOVES_AN_OBJECT) {
+                move_an_object(interp, heap, process);
+            }
+            if next != Some(point) {
+                return false;
+            }
+            if lines.lock().unwrap().contains(&format!("go{number}")) {
+                (number, next) = (number + 1, points.next());
+                return false;
+            }
+            let held = format!("held{number}");
+            let context = mt_sched::FrameContext::none();
+            (interp.sched)
+                .pass(Pid(process.pid), &held, None, &context)
+                .unwrap();
+            true
+        })));
+    let limit = Some(std::time::Instant::now() + Duration::from_secs(120));
+    let run = Executor::new(&mut s.interp, &mut s.heap).run_until(main, None, limit);
+    let Run::Done(answer) = run else {
+        panic!("{program}: {run:?}, told {:?}", told.lines);
+    };
+    let answer = String::from_utf8_lossy(s.heap.bytes(answer)).into_owned();
+    drop(pool);
+    let written = told.written.lock().unwrap().clone();
+    (answer, written)
+}
+
+/// A shared region with `data` in it, made by `make`, and a process that evaluates `ask`. It is held at
+/// `point` until another process has the region on an exclusive loan and has run `lent`; the loan lasts
+/// until the first has its answer, the class of the error where it was refused, and ends with `back`.
+/// Answers that answer and the one of `after`, which runs when the loan is over.
+#[cfg(debug_assertions)]
+fn while_lent(
+    point: mt_interp::held::Point,
+    make: &str,
+    ask: &str,
+    (lent, back): (&str, &str),
+    after: &str,
+) -> (String, Vec<Vec<u8>>) {
+    let program = format!(
+        "| region whole data done text answer | \
+         region := SharedRegion create. \
+         whole := region control wholeRegionFootprint. \
+         text := String new: 3001 withAll: $a. \
+         data := region allocateDuring: [ {make} ]. \
+         done := SharedStorage size: 1 initial: false. \
+         answer := [ [ [ {ask} ] on: OwnershipError do: [ :e | e return: e class name ] ] \
+             ensure: [ done at: 1 put: true ] ] future. \
+         Checkpoint await: #held1. \
+         TaskScope run: [ :scope | \
+             scope \
+                 fork: [ \
+                     {lent}. \
+                     TranscriptStream basicNew primWrite: 'go1'. \
+                     [ done at: 1 ] whileFalse: [ Processor yield ]. \
+                     {back} ] \
+                 under: (BorrowRequest exclusive: whole). \
+             scope join ]. \
+         {{ answer value. [ {after} ] value }} printString"
+    );
+    run_beside(vec![point], &program)
+}
+
+/// §4.14.2, §4.15.4 (ADR-018, what a verdict rests on once the lock is released): a primitive asks whether
+/// it may read an object of a shared region, allocates, and reads. An exclusive loan of the region that
+/// begins at the allocation suspends the read: the copy is refused, and nobody has a copy of what the
+/// borrower writes.
+#[cfg(debug_assertions)]
+#[test]
+fn a_loan_that_begins_while_a_copy_is_allocated_suspends_the_copy() {
+    use mt_interp::held::Point::Allocation;
+    for (length, copy) in [(37, "shallowCopy"), (38, "asReadOnlyCopy")] {
+        let copied = while_lent(
+            Allocation(length),
+            &format!("(Array new: {length}) atAllPut: 0; yourself"),
+            &format!("data {copy} at: {length}"),
+            ("data atAllPut: 9", "data atAllPut: 0"),
+            &format!("data {copy} at: {length}"),
+        );
+        assert_eq!(copied.0, "#(#AccessSuspended 0)", "{copy}");
+    }
+}
+
+/// The same inside a transaction, which would commit what the borrower wrote: it records the state of the
+/// grants with each read, and the loan stands by then.
+#[cfg(debug_assertions)]
+#[test]
+fn a_loan_that_begins_while_a_transaction_copies_suspends_the_copy() {
+    let copied = while_lent(
+        mt_interp::held::Point::Allocation(39),
+        "(Array new: 39) atAllPut: 0; yourself",
+        "Transaction atomic: [ \
+             Checkpoint reach: #attempt. \
+             [ data shallowCopy at: 39 ] on: AccessSuspended do: [ :e | e return: #suspended ] ]",
+        ("data atAllPut: 9", "data atAllPut: 0"),
+        "RuntimeDiagnostics checkpointTrace count: [ :each | each == #attempt ]",
+    );
+    // The answer, and the number of attempts.
+    assert_eq!(copied.0, "#(#suspended 1)");
+}
+
+/// §28.2, ADR-018 C.6: the copy that is refused after its allocation charges nothing. The quota of 100
+/// words holds an Array of 98 slots and its header afterwards, and not a word more.
+#[cfg(debug_assertions)]
+#[test]
+fn a_copy_that_a_loan_suspends_charges_no_quota() {
+    let copied = while_lent(
+        mt_interp::held::Point::Allocation(40),
+        "(Array new: 40) atAllPut: 0; yourself",
+        "TaskScope run: [ :scope | \
+             (scope \
+                 fork: [ :authority | | lease | \
+                     lease := authority allocationNamed: #growth. \
+                     ({ [ data shallowCopy at: 40 ]. [ (Array new: 98) size ]. [ (Array new: 0) size ] } \
+                         collect: [ :each | \
+                             [ [ lease allocateDuring: each ] on: AccessSuspended do: [ :e | e return: #suspended ] ] \
+                                 on: ResourceExhausted do: [ :e | e return: #exhausted ] ]) \
+                         printString ] \
+                 under: ((AllocationRequest into: OwnedRegion create named: #growth) withQuota: 100) \
+                     , AllocationRequest private) value ]",
+        ("data atAllPut: 9", "data atAllPut: 0"),
+        "0",
+    );
+    assert_eq!(copied.0, "#('#(#suspended 98 #exhausted)' 0)");
+}
+
+/// The host is given its arguments together: where one of them is lent while the copy of another is
+/// allocated, it is given none.
+#[cfg(debug_assertions)]
+#[test]
+fn a_loan_that_begins_while_the_arguments_of_the_host_are_copied_keeps_them_from_it() {
+    let write = "SystemFile write: (data at: 1) contents: (data at: 2)";
+    let (answer, written) = while_lent(
+        mt_interp::held::Point::Allocation(41),
+        "Array with: (ByteBuffer new: 41) with: (ByteBuffer new: 3)",
+        write,
+        ("(data at: 2) at: 1 put: 9", "(data at: 2) at: 1 put: 0"),
+        write,
+    );
+    assert_eq!(answer, "#(#AccessSuspended 0)");
+    assert_eq!(written, [vec![0, 0, 0]], "what the host was given, once");
+}
+
+/// §15.1, §15.3: an actor gets the arguments that were validated when they were sent. Their Array lies in a
+/// shared region here, and between validation and message somebody else stores into it, has it on a loan, or
+/// a collection moves it. The argument that is lent itself arrives, and its reader is refused.
+#[cfg(debug_assertions)]
+#[test]
+fn an_actor_receives_the_arguments_that_were_validated() {
+    let lent = |part: &str, body: &str| {
+        format!(
+            "part := {part}. \
+             TaskScope run: [ :scope | \
+                 scope \
+                     fork: [ \
+                         {body}. \
+                         TranscriptStream basicNew primWrite: 'go1'. \
+                         [ done at: 1 ] whileFalse: [ Processor yield ] ] \
+                     under: (BorrowRequest exclusive: part). \
+                 scope join ]"
+        )
+    };
+    let store = "data at: 1 put: 9; at: 2 put: 9";
+    let go = "TranscriptStream basicNew primWrite: 'go1'";
+    for (beside, arrives) in [
+        (format!("{store}. {go}"), "1 5"),
+        (format!("RuntimeDiagnostics collectGarbage. {go}"), "1 5"),
+        (
+            lent("region control wholeRegionFootprint", store),
+            "1 AccessSuspended",
+        ),
+        (
+            lent(
+                "region control registerSubregionContaining: { data }",
+                store,
+            ),
+            "1 5",
+        ),
+        (
+            lent(
+                "region control registerSubregionContaining: { inner }",
+                "inner at: 1 put: 9",
+            ),
+            "1 AccessSuspended",
+        ),
+    ] {
+        let program = format!(
+            "| region inner data actor done answer var part | \
+             region := SharedRegion create. \
+             inner := region allocateDuring: [ Array with: 5 ]. \
+             data := region allocateDuring: [ Array with: 1 with: inner ]. \
+             actor := (Actor spawn: ActorTestEcho with: (ActorSpec named: 'echo')) reference. \
+             done := SharedStorage size: 1 initial: false. \
+             answer := [ [ [ (actor request: #take:and: withArguments: data) value ] \
+                 on: Error do: [ :e | e return: e class name asString ] ] \
+                 ensure: [ done at: 1 put: true ] ] future. \
+             Checkpoint await: #held1. \
+             {beside}. \
+             answer value"
+        );
+        let (arrived, _) = run_beside(vec![mt_interp::held::Point::Message], &program);
+        assert_eq!(arrived, arrives, "{beside}");
+    }
+}
+
+/// §27.6.1: where the heap refuses an allocation in the middle of a primitive, the process ends. The roots that
+/// the primitive has left on its worker's stack go when its call ends, whatever it answers. Here they are the
+/// selector and the arguments of a request to an actor, or what has been made for it so far.
+#[cfg(debug_assertions)]
+#[test]
+fn a_process_that_a_refused_allocation_ends_leaves_no_roots_behind() {
+    use mt_interp::held::Point;
+    for made in 0..4 {
+        let mut s = Session::open(1, None);
+        let before = s.interp.roots_on_the_stack();
+        s.interp
+            .hold_processes(Some(Box::new(move |_, heap, _, point| {
+                if point == Point::Message {
+                    heap.inject_allocation_failure(mt_core::AllocationClass::Admission, made);
+                }
+                false
+            })));
+        let (run, _) = s.eval(
+            "| actor | \
+             actor := (Actor spawn: ActorTestEcho with: (ActorSpec named: 'echo')) reference. \
+             actor request: #take:and: withArguments: { 1. 2 }",
+        );
+        assert!(matches!(run, Run::Error(_)), "{made} made before: {run:?}");
+        assert_eq!(s.interp.roots_on_the_stack(), before, "{made} made before");
+    }
+}
+
+/// §19.11.5, §19.11.6: where a part that an exception refers to can no longer be read halfway through its
+/// description, that part alone is told of as one that could not be read from the start. The report's own
+/// slots are refused, and it has its class name; or those of the Array that a collection keeps its
+/// elements in, and it has no elements. The rest of the exception stays.
+#[cfg(debug_assertions)]
+#[test]
+fn a_loan_that_begins_while_a_part_of_a_failure_is_described_leaves_out_that_part() {
+    let describe = "(FailureDescription of: \
+         (ProjectionFailureFixture new messageText: 'kept'; setReport: data; yourself))";
+    let ask = format!(
+        "| failure report | failure := {describe}. report := failure fieldAt: #report ifAbsent: [ nil ]. \
+         {{ failure messageText. failure isTruncated. report className. report isUnreadable. \
+            report fieldNames size. report isTruncated }} printString"
+    );
+    for (make, class) in [
+        (
+            "ProjectionReportFixture source: 'text' errors: (Array new: 29) tree: (Array new: 2)",
+            "ProjectionReportFixture",
+        ),
+        (
+            "OrderedCollection with: (Array new: 29) with: (Array new: 2)",
+            "OrderedCollection",
+        ),
+        ("Array with: (Array new: 29) with: (Array new: 2)", "Array"),
+    ] {
+        let described = while_lent(
+            mt_interp::held::Point::Allocation(29),
+            make,
+            &ask,
+            ("data yourself", "data yourself"),
+            &format!("({describe} fieldAt: #report ifAbsent: [ nil ]) isUnreadable"),
+        );
+        assert_eq!(
+            described.0,
+            format!("#('#(''kept'' false #{class} true 0 false)' false)")
+        );
+    }
+}
+
+/// §19.11.5: where the signaled exception itself can no longer be read halfway through its description,
+/// that has its type tag, and no text, payload or cause, as if it could not have been read from the start.
+#[cfg(debug_assertions)]
+#[test]
+fn a_loan_that_begins_while_an_exception_is_described_leaves_its_type_tag_alone() {
+    let ask = format!(
+        "| exception beside failure | \
+         exception := (ProjectionPairFailureFixture \
+             first: (OrderedCollection new addAll: (1 to: 29); yourself) second: 7) \
+             messageText: 'text'; yourself. \
+         beside := data. \
+         Array new: {MOVES_AN_OBJECT}. \
+         failure := FailureDescription of: exception. \
+         {{ failure tag. failure isTyped. failure messageText. failure fields size. \
+            failure causes size. failure isOmitted. beside size }} printString"
+    );
+    let described = while_lent(
+        mt_interp::held::Point::Allocation(29),
+        "Array new: 1",
+        &ask,
+        ("data yourself", "data yourself"),
+        "0",
+    );
+    assert_eq!(
+        described.0,
+        "#('#(#ProjectionPairFailureFixture false nil 0 0 true 1)' 0)"
+    );
+}
+
+/// ADR-018 C.8 (§4.13.4): the completion of a value under construction in a shared region stops the world,
+/// and a loan that has begun in a stop just before refuses it.
+#[cfg(debug_assertions)]
+#[test]
+fn a_loan_that_begins_before_a_completion_stops_the_world_refuses_it() {
+    let completed = while_lent(
+        mt_interp::held::Point::Stop,
+        "Array new: 1",
+        &format!(
+            "| raw beside | \
+             raw := Fraction basicNew setNumerator: 1 denominator: 3; yourself. \
+             beside := data. \
+             Array new: {MOVES_AN_OBJECT}. \
+             raw complete. beside size"
+        ),
+        ("data at: 1 put: 9", "data at: 1 put: nil"),
+        "0",
+    );
+    assert_eq!(completed.0, "#(#OwnershipError 0)");
 }

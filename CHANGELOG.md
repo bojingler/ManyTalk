@@ -568,6 +568,14 @@ with one of these names is refused when its image is built: give it another name
 - **`manytalk convert --initialised` converts a first statement whose value has a first statement of its own to fold**
   (ADR-012), as in `| a | a := [ | b | b := 1. b ] value. ^ a`. It ended with a panic and wrote nothing; the value takes
   along now what is folded within it, however deep. In 0.10.1 and before.
+- **A copy of an object in a shared region holds nothing that a borrower of the region writes** (§4.14.2, §4.15.4;
+  ADR-018's amendment on what a verdict rests on). `shallowCopy`, `asReadOnlyCopy`, a failure's description and a
+  host operation with several arguments ask again for the object after each allocation, and are refused with
+  `AccessSuspended`, or leave that part out of the description, where an exclusive loan has begun meanwhile. In
+  0.10.1 and before, a copy made at the moment at which another process borrowed the region could hold what the
+  borrower wrote, inside a transaction too, which could commit it, and so could the arguments of a host
+  operation or of a message to an actor. A failure's description now asks for the
+  `Association` objects of a dictionary as well. It told of one that was lent on its own.
 - **Lending large unions no longer holds up every other process** (§4.16.3; ADR-018's amendment on what a large union
   costs). A plan that lent two unions of n footprints compared each with each, twice, while others that registered, lent or
   returned waited: nine million comparisons for two unions of 3,000, three times as many for empty footprints. Whoever had

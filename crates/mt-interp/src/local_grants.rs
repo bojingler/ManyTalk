@@ -184,6 +184,28 @@ pub fn resolve_object_of(
     )
 }
 
+/// Asks once more for `oop`, to which `process` was admitted for `op` before a point at which its worker
+/// may have stopped: an allocation, a wait, a stop of its own. `oop` is the object read anew, since a
+/// collection may have moved it. A loan over a shared region appears in a stop of the world, so the
+/// verdict before says nothing any more; what the object holds, its tag and its length too, is read after
+/// this one (ADR-018's amendment "what a verdict rests on once the lock is released", point 2). A
+/// refusal is answered as the first question's, after the primitive has given back what it has charged.
+///
+/// An object that is not shared is not asked for: its loans are the process's own, or keep others from
+/// lending what it has borrowed.
+pub fn resolve_again(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    oop: Oop,
+    op: mt_authority::Access,
+) -> Result<(), mt_authority::AccessFault> {
+    if !mt_authority::shares(&interp.authority, heap, oop) {
+        return Ok(());
+    }
+    resolve_object_of(interp, heap, process, oop, op).map(|_| ())
+}
+
 impl Interpreter {
     /// A refusal is about to reach the program (§4.14.2, §16.3; ADR-019's amendment "Refusals and
     /// grants in an attempt's view"): the attempt `process` runs records what it rests on, `ground`,
