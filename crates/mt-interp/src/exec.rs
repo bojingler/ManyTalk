@@ -125,6 +125,13 @@ pub(crate) fn step<M: Mode>(
     // step returns.
     #[cfg(feature = "gc-census")]
     let _census = census_step::<M>(process);
+    // ADR-037 H, C.3: `Interpreter::run_low_latency` attaches the domain for a quantum. Without it the freezes
+    // before a primitive and a native step (B.2, D.3) would do nothing.
+    debug_assert!(
+        !M::LOW_LATENCY || heap.local_attached() == Some(process.pid),
+        "process {} steps without its local domain",
+        process.pid
+    );
     process.steps += 1;
     match process.state {
         ProcessState::Finished(v) => return Step::Done(v),

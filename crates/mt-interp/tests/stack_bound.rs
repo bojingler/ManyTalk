@@ -11,7 +11,7 @@ use mt_boot::{
     open_image_bytes_with, plan_corpus,
 };
 use mt_core::Oop;
-use mt_heap::{Heap, HeapConfig};
+use mt_heap::{Heap, HeapConfig, LocalConfig, with_local_config};
 use mt_interp::{
     CompletionFailure, Executor, Interpreter, JIT_OFF, JIT_ON, Level0Form, PrimitiveRegistry, Run,
     Step, ValueSemantics,
@@ -142,7 +142,13 @@ fn open(way: Way) -> Session {
         low_latency: way.low_latency,
         ..HeapConfig::default()
     };
-    let opened = open_image_bytes_with(image_bytes(), config).expect("the image opens");
+    // Each local collection of `--low-latency` looks for holders of what it moves that are none of its roots.
+    let checked = LocalConfig {
+        verify: true,
+        ..LocalConfig::default()
+    };
+    let opened = with_local_config(checked, || open_image_bytes_with(image_bytes(), config))
+        .expect("the image opens");
     let persisted = opened.roots.clone();
     let heap = opened.heap;
     let values = Arc::new(opened.values);
@@ -695,6 +701,67 @@ fn the_question_of_one_process_reaches_no_other() {
             "{way:?}"
         );
     });
+}
+
+#[test]
+fn a_yield_above_the_bound_ends_the_quantum() {
+    for way in [PLAIN, COMPILED] {
+        let s = &mut open(way);
+        let mut process = s.process(&rec!(
+            "rec := [ :n | n = 0 ifTrue: [ [ true ] whileTrue: [ Processor yield ] ] \
+                 ifFalse: [ 1 + (rec value: n - 1) ] ]. \
+             [ 3 ] ensure: [ rec value: 18000 ]"
+        ));
+        while process.frames.len() < 18_000 {
+            let step = s.interp.run_for(&mut s.heap, &mut process, 1024);
+            assert_eq!(step, Step::Yield, "{way:?}");
+        }
+        assert!(process.stack_bytes() > BOUND, "{way:?}");
+        s.interp.run_for(&mut s.heap, &mut process, 1024);
+        for _ in 0..10 {
+            let before = process.steps;
+            let step = s.interp.run_for(&mut s.heap, &mut process, 1024);
+            assert_eq!(step, Step::Yield, "{way:?}");
+            let taken = process.steps - before;
+            assert!(
+                (1..50).contains(&taken),
+                "{way:?}: {taken} steps, {} frames, {} bytes, end {}",
+                process.frames.len(),
+                process.stack_bytes(),
+                process.stack_end
+            );
+        }
+    }
+}
+
+#[test]
+fn what_a_cleanup_above_the_bound_hands_over_has_left_the_local_space() {
+    // `--low-latency` (ADR-037 B.2, H): the strings lie in the process's own space, whose collection moves or
+    // frees them, and a message that waits in a mailbox is none of its roots. The send that puts one there
+    // makes it global first, above the bound as well, where each step is a quantum of its own.
+    for way in WAYS.into_iter().filter(|way| way.low_latency) {
+        let s = &mut open(way);
+        let source = rec!(
+            "b := (Actor spawn: OrderedCollection) reference. \
+             c := (1 to: 40) collect: [ :i | 'text ' , i printString ]. \
+             rec := [ :n | n = 0 \
+                 ifTrue: [ c do: [ :each | b send: #add: with: each ]. \
+                     Smalltalk at: #StackBoundText put: (c at: 7). 0 ] \
+                 ifFalse: [ 1 + (rec value: n - 1) ] ]. \
+             [ 3 ] ensure: [ a := rec value: 18000 ]. \
+             c := nil. 1 to: 5 do: [ :i | \
+                 RuntimeDiagnostics collectLocalGarbage. \
+                 (1 to: 40) collect: [ :k | 'other ' , k printString ] ]. \
+             { a. (b request: #size) value. (b request: #first) value. (b request: #last) value. \
+                 Smalltalk at: #StackBoundText }"
+        );
+        assert_eq!(
+            s.eval(&source),
+            "#(18000 40 'text 1' 'text 40' 'text 7')",
+            "{way:?}"
+        );
+        assert_eq!(s.heap.local_counters().violations, 0, "{way:?}");
+    }
 }
 
 #[test]

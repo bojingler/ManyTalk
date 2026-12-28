@@ -1187,6 +1187,9 @@ pub struct Interpreter {
     /// like `cache`.
     pub(crate) char_positions: primitives::CharPositions,
     pub(crate) yield_requested: bool,
+    /// Whether the last quantum ended because its budget was spent, set there: `Step::Yield` alone does not
+    /// tell that from a yield that the process or the runtime asked for (`Interpreter::poll_stacks`).
+    pub(crate) budget_spent: bool,
     /// Set by `exec`'s `chain_barrier` when the chain closed before the instruction (ADR-028 B.5):
     /// `step`'s `Exec::Control` arm then restores `pc` and the step count (`M::CHAIN` only).
     pub(crate) level0_chain_switch: bool,
@@ -1376,6 +1379,7 @@ impl Interpreter {
             operations: invocations::OperationCache::default(),
             char_positions: primitives::CharPositions::default(),
             yield_requested: false,
+            budget_spent: false,
             level0_chain_switch: false,
             pending_renewed: false,
             nested_sends: 0,
@@ -1814,37 +1818,10 @@ impl Interpreter {
         // The measuring build `interp-stats` (slice WS-J0A): a quantum.
         #[cfg(feature = "interp-stats")]
         crate::interp_stats::count(crate::interp_stats::Counter::Quanta);
-        let mut left = budget.max(1);
         if let Some(step) = self.begin_quantum(heap, process) {
             return step;
         }
-        loop {
-            let step = if process.kind != ProcessKind::Logical {
-                self.run_unusual(heap, process, &mut left)
-            } else if process.txn.is_some() {
-                self.run_in_attempt(heap, process, &mut left)
-            } else if self.world.level0() {
-                self.run_level0(heap, process, &mut left)
-            } else if heap.low_latency() {
-                // ADR-037 F.3 (the administrator's decision D195 (3); slice WS-Y2): with
-                // `--low-latency` the quantum runs `Plain`'s on twin, interpreted or compiled —
-                // one test of the heap's switch per dispatch, never one per store; out of line,
-                // so that the off twins' arms below keep their code.
-                self.run_low_latency::<transactions::PlainLowLatency>(heap, process, &mut left)
-            } else if self.world.jit() {
-                // ADR-036 B.1, D.1 (slice WS-J1a): with the session's JIT on, the `Plain` quantum
-                // runs in `run_jit`, compiled code where it can; one test of the session's flag.
-                // After Level 0's test, so that a Level 0 session runs no compiled code (D.4 (b),
-                // slice WS-J4; `tests/jit.rs`' `a_level0_session_runs_no_compiled_code`).
-                self.run_jit::<mt_authority::Plain>(heap, process, &mut left)
-            } else {
-                self.run_mode::<mt_authority::Plain>(heap, process, &mut left)
-            };
-            match step {
-                Step::ModeSwitch => {}
-                other => return other,
-            }
-        }
+        self.run_modes(heap, process, &mut budget.max(1))
     }
 
     /// What a quantum does before its first step. Some: it ends there.
@@ -1863,6 +1840,39 @@ impl Interpreter {
             };
         }
         None
+    }
+
+    /// The dispatch of `run_dispatched`: at most `left` steps, each in the process's mode and with all that
+    /// the mode does around its steps.
+    #[inline(always)]
+    fn run_modes(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+        loop {
+            let step = if process.kind != ProcessKind::Logical {
+                self.run_unusual(heap, process, left)
+            } else if process.txn.is_some() {
+                self.run_in_attempt(heap, process, left)
+            } else if self.world.level0() {
+                self.run_level0(heap, process, left)
+            } else if heap.low_latency() {
+                // ADR-037 F.3 (the administrator's decision D195 (3); slice WS-Y2): with
+                // `--low-latency` the quantum runs `Plain`'s on twin, interpreted or compiled —
+                // one test of the heap's switch per dispatch, never one per store; out of line,
+                // so that the off twins' arms below keep their code.
+                self.run_low_latency::<transactions::PlainLowLatency>(heap, process, left)
+            } else if self.world.jit() {
+                // ADR-036 B.1, D.1 (slice WS-J1a): with the session's JIT on, the `Plain` quantum
+                // runs in `run_jit`, compiled code where it can; one test of the session's flag.
+                // After Level 0's test, so that a Level 0 session runs no compiled code (D.4 (b),
+                // slice WS-J4; `tests/jit.rs`' `a_level0_session_runs_no_compiled_code`).
+                self.run_jit::<mt_authority::Plain>(heap, process, left)
+            } else {
+                self.run_mode::<mt_authority::Plain>(heap, process, left)
+            };
+            match step {
+                Step::ModeSwitch => {}
+                other => return other,
+            }
+        }
     }
 
     /// The steps of a process inside a transaction's attempt ([`transactions::InAttempt`]; ADR-019
@@ -2053,6 +2063,7 @@ impl Interpreter {
                 other => return other,
             }
         }
+        self.budget_spent = true;
         Step::Yield
     }
 

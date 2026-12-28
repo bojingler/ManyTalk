@@ -943,7 +943,8 @@ blocks restore the former binding or domain.
 
 A process that is elsewhere goes on in the room above the bound: between two such instructions, in a wait, a
 commit, an unwinding or a cleanup. It takes its quantum step by step and is asked after each, so the signal
-comes at the first such place, as a recorded cancellation does. A question for each quantum alone can meet the
+comes at the first such place, as a recorded cancellation does. Each of these steps goes the way of a quantum,
+with all that the mode does around one, such as the attached local space of `--low-latency` (ADR-037 H). A question for each quantum alone can meet the
 same cleanup every time, in a recursion whose levels have as many steps as a quantum. Nothing is recorded: once
 the stacks are within the bound again there is no signal, and nothing of it is left in the process or at the
 worker. Only a process above the bound pays for the questions.
