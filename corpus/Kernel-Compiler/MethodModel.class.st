@@ -177,7 +177,7 @@ MethodModel >> printOn: aStream [
 	chain := Array with: temps.
 	self class printLiterals: literals indent: '  ' on: aStream.
 	self class printCode: bytecodes literals: literals chain: chain indent: '  ' on: aStream.
-	self class printBlocksIn: literals chain: chain indent: '  ' on: aStream
+	self class printBlocksIn: literals chain: chain level: 1 on: aStream
 ]
 
 { #category : #printing }
@@ -371,26 +371,36 @@ MethodModel class >> literalTextIn: literalValues at: anIndex [
 ]
 
 { #category : #printing }
-MethodModel class >> printBlocksIn: literalValues chain: tempChain indent: anIndent on: aStream [
-	"Every block literal of a frame, in literal order, with its own blocks after it."
-	literalValues doWithIndex: [ :each :index |
-		(each isKindOf: BlockModel) ifTrue: [ self printBlock: each index: index - 1 chain: tempChain indent: anIndent on: aStream ] ]
+MethodModel class >> indentation: aLevel [
+	"What stands before a line (disassembler::indentation): two spaces for each level up to 40; a deeper
+	line has the spaces of level 40 and then its own level, as in '[41] '. So the text does not grow with
+	the square of the depth, and still says of every line how deep it is."
+	| spaces |
+	spaces := self spaces: (aLevel min: 40) * 2.
+	^ aLevel <= 40 ifTrue: [ spaces ] ifFalse: [ spaces , '[' , aLevel printString , '] ' ]
 ]
 
 { #category : #printing }
-MethodModel class >> printBlock: aBlockModel index: anIndex chain: tempChain indent: anIndent on: aStream [
+MethodModel class >> printBlocksIn: literalValues chain: tempChain level: aLevel on: aStream [
+	"Every block literal of a frame, in literal order, with its own blocks after it."
+	literalValues doWithIndex: [ :each :index |
+		(each isKindOf: BlockModel) ifTrue: [ self printBlock: each index: index - 1 chain: tempChain level: aLevel on: aStream ] ]
+]
+
+{ #category : #printing }
+MethodModel class >> printBlock: aBlockModel index: anIndex chain: tempChain level: aLevel on: aStream [
 	"block i depth d, the header counts with nlr, the temps, the manifest, the literals, the code
-	and the nested blocks (disassembler::write_block)."
+	and the nested blocks (disassembler::write_block). The first line is at aLevel, the others one deeper."
 	| inner nestedChain |
-	aStream nextPutAll: anIndent; nextPutAll: 'block '; print: anIndex; nextPutAll: ' depth '; print: aBlockModel homeDepth; lf.
-	inner := anIndent , '  '.
+	aStream nextPutAll: (self indentation: aLevel); nextPutAll: 'block '; print: anIndex; nextPutAll: ' depth '; print: aBlockModel homeDepth; lf.
+	inner := self indentation: aLevel + 1.
 	aStream nextPutAll: inner; nextPutAll: 'arguments '; print: aBlockModel numArgs; nextPutAll: ' temporaries '; print: aBlockModel numTemps; nextPutAll: ' max-stack '; print: aBlockModel maxStack; nextPutAll: ' nlr '; print: aBlockModel hasNonLocalReturn; lf.
 	self printTemps: aBlockModel temps indent: inner on: aStream.
 	aStream nextPutAll: inner; nextPutAll: 'manifest'; print: aBlockModel manifest; lf.
 	nestedChain := tempChain copyWith: aBlockModel temps.
 	self printLiterals: aBlockModel literals indent: inner on: aStream.
 	self printCode: aBlockModel bytecodes literals: aBlockModel literals chain: nestedChain indent: inner on: aStream.
-	self printBlocksIn: aBlockModel literals chain: nestedChain indent: inner on: aStream
+	self printBlocksIn: aBlockModel literals chain: nestedChain level: aLevel + 1 on: aStream
 ]
 
 { #category : #printing }

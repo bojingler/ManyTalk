@@ -403,7 +403,12 @@ with one of these names is refused when its image is built: give it another name
   corpus' own method with the most long names keeps one kilobyte of them. In 0.10.1 and before.
 - **A loop without an end can be returned or assigned in a block,** as in `[ ^ [ self serve ] repeat ]` or
   `on: Error do: [ :e | answer := [ e retry ] repeat ]`. Until now both compilers refused the method with an internal
-  error, "generated code failed verification". At a method's top level it compiled. In 0.10.1 and before.
+  error, "generated code failed verification". At a method's top level it compiled. `answer` is declared `var` here, as
+  for every assignment within a block; without it the usual error says so now. In 0.10.1 and before.
+- **`disassembly` of very many blocks one in another no longer takes gigabytes.** Each line was indented by the depth of
+  its block: 4,000 blocks with 10,000 sends in the innermost, 66 KB of source, made 370 MB of text. Now a line is indented
+  by at most 40 levels, and a deeper one names its own level behind them, `[41] code`. Up to 40 levels the text is letter
+  for letter what it was. In 0.10.1 and before.
 - **Loops one in another compile in time.** The compiler, and the one in the image, looked through the body of an
   inlined loop two or three times, and at each level again: 20 loops with a temporary each took 12 seconds, two more
   took a minute and a half, and collections waited as long. Now 1,000 take a tenth of a second. And a save in the

@@ -310,3 +310,21 @@ DeepSourceTest >> testBothCompilersMakeTheSameDeepMethod [
 		inRust := Compiler primCompile: source in: DeepSourceTest classified: nil.
 		self assert: inRust disassembly equals: inImage disassembly ]
 ]
+
+{ #category : #tests }
+DeepSourceTest >> testTheDisassemblyOfDeepBlocksIsNoLargerThanTheirNumber [
+	"A line is indented by two spaces for each level up to 40, and a deeper one names its own level behind
+	the spaces of level 40: from the runtime's disassembler and from the model's printer. The text of 4000
+	blocks one in another had some 130 million characters."
+	| var source var text at |
+	source := 'deep ^ ' , (self class open: '[ ' around: 'self' close: ' ]' times: 60).
+	text := (Compiler compile: source in: DeepSourceTest classified: nil) disassembly.
+	self assert: text equals: (MethodCompiler modelFor: source in: DeepSourceTest) printString.
+	at := [ :level :line | (String with: Character lf) , (String new: 80 withAll: $ ) , level , line , (String with: Character lf) ].
+	#(('' 'block 0 depth 40') ('' '  0 <block>') ('[41] ' 'manifest self') ('[41] ' '  0 <block>') ('[41] ' 'block 0 depth 41')
+		('[60] ' 'block 0 depth 60') ('[61] ' 'literals') ('[61] ' '      0 pushSelf')) do: [ :each |
+			self assert: (text includesSubstring: (at value: (each at: 1) value: (each at: 2))) ].
+	source := 'deep ^ ' , (self class open: '[ ' around: 'self' close: ' ]' times: 4000).
+	text := (Compiler primCompile: source in: DeepSourceTest classified: nil) disassembly.
+	self assert: (text size between: 1000000 and: 5000000)
+]

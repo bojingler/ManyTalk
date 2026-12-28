@@ -28,18 +28,43 @@
 //! Instruction lines are `pc` right-aligned in five columns, a space, the mnemonic and
 //! operands padded to 36 columns and, where helpful, `; annotation` naming the temporary,
 //! literal, selector or jump target. Trailing spaces are never emitted.
+//!
+//! A line is indented by two spaces for each of its levels, up to 40 of them. A deeper line has the
+//! spaces of level 40 and then its own level in brackets, `[41] code`.
 
 use std::fmt::Write;
 
 use crate::model::{CaptureKind, CompiledBlock, CompiledMethod, Literal, TempDecl};
 use crate::opcode::Instruction;
 
+/// The deepest level that is shown by spaces alone. Blocks one in another would make the text grow
+/// with the square of their depth: 4,000 of them with 10,000 sends in the innermost, 66 KB of
+/// source, made 370 MB.
+const DEEPEST_INDENT: usize = 40;
+
+/// What stands before a line of level `level`: two spaces for each level, and beyond
+/// [`DEEPEST_INDENT`] the spaces of that level and then the line's own, as in `[41] `. So the text
+/// says of every line how deep it is, and two methods that differ in a depth alone have two texts.
+///
+/// That holds for who reads the text from its start, not line by line. A String or a quoted Symbol
+/// is written with its line breaks, so it may hold what looks like such a line. But its quotes are
+/// doubled, so the reader knows where it ends.
+fn indentation(level: usize) -> String {
+    let mut indent = "  ".repeat(level.min(DEEPEST_INDENT));
+    if level > DEEPEST_INDENT {
+        let _ = write!(indent, "[{level}] ");
+    }
+    indent
+}
+
 /// Disassembles a method and all of its blocks.
 ///
 /// **The text is part of a lasting identity.** TESSERA names the code of a block request by a hash over
 /// it (`tessera/docs/edition.md`, section 3), which a home records with the request. So a change of a
 /// single character here makes a request sent again after an update look like another one under the
-/// same key: it needs a new version of TESSERA's profile and its edition.
+/// same key: it needs a new version of TESSERA's profile and its edition. And two methods whose code
+/// differs in anything that is shown must have two texts, in the depth of a block too: every line
+/// deeper than 40 levels names its own.
 pub fn disassemble_method(method: &CompiledMethod) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "method {}", method.reference());
@@ -206,37 +231,36 @@ fn annotate(
 /// Writes the blocks in `literals` and those nested in them, depth first; a nested block takes a
 /// turn of this loop, not a native frame. `temps` are the slots of the method.
 fn write_blocks(out: &mut String, literals: &[Literal], temps: &[TempDecl]) {
-    let mut indent = "  ".to_string();
     let mut chain = vec![temps];
     let mut open = vec![literals.iter().enumerate()];
     while let Some(literals) = open.last_mut() {
         match literals.next() {
             Some((index, Literal::Block(block))) => {
                 chain.push(&block.temps);
-                write_block(out, &indent, index, block, &chain);
-                indent.push_str("  ");
+                write_block(out, open.len(), index, block, &chain);
                 open.push(block.literals.iter().enumerate());
             }
             Some(_) => {}
             None => {
                 open.pop();
                 chain.pop();
-                indent.truncate(indent.len() - 2);
             }
         }
     }
 }
 
-/// Writes one block without those nested in it; `chain` ends with its own slots.
+/// Writes one block without those nested in it: its first line at `level`, the others one deeper.
+/// `chain` ends with its own slots.
 fn write_block(
     out: &mut String,
-    indent: &str,
+    level: usize,
     index: usize,
     block: &CompiledBlock,
     chain: &[&[TempDecl]],
 ) {
+    let indent = indentation(level);
     let _ = writeln!(out, "{indent}block {index} depth {}", block.home_depth);
-    let inner = format!("{indent}  ");
+    let inner = indentation(level + 1);
     let _ = writeln!(
         out,
         "{inner}arguments {} temporaries {} max-stack {} nlr {}",
@@ -494,5 +518,165 @@ method Foo>>bar:
             "{text}"
         );
         assert!(text.contains("          3 pushLiteral 9\n"), "{text}");
+    }
+
+    /// A block that says nothing of its depth but by its indentation.
+    fn block_of(literals: Vec<Literal>) -> Literal {
+        Literal::Block(Box::new(CompiledBlock {
+            num_args: 0,
+            num_temps: 0,
+            max_stack: 1,
+            temps: vec![],
+            literals,
+            bytecodes: code(&[I::PushNil, I::ReturnBlock]),
+            manifest: CaptureManifest::default(),
+            contains_lexical_nlr: false,
+            home_depth: 1,
+            source_span: SourceSpan::default(),
+        }))
+    }
+
+    /// The text of a method that has `literals` within `blocks` blocks one in another.
+    fn text_within(blocks: usize, mut literals: Vec<Literal>) -> String {
+        for _ in 0..blocks {
+            literals = vec![block_of(literals)];
+        }
+        disassemble_method(&CompiledMethod {
+            selector: "x".into(),
+            class_name: "Foo".into(),
+            num_args: 0,
+            num_temps: 0,
+            max_stack: 1,
+            temps: vec![],
+            literals,
+            bytecodes: code(&[I::PushSelf, I::ReturnMethod]),
+            primitive: None,
+            pragmas: vec![],
+            source_span: SourceSpan::default(),
+        })
+    }
+
+    #[test]
+    fn a_line_deeper_than_forty_levels_names_its_own() {
+        // The whole text of sixty blocks, by what stands before a line of a level.
+        let expected = |shown: &dyn Fn(usize) -> String| {
+            let mut text = String::from("method Foo>>x\n");
+            let counts = "arguments 0 temporaries 0 max-stack 1";
+            for level in 0..=60 {
+                let inner = shown(level + 1);
+                if level > 0 {
+                    let _ = writeln!(text, "{}block 0 depth 1", shown(level));
+                    let _ = writeln!(text, "{inner}{counts} nlr false\n{inner}manifest (none)");
+                } else {
+                    let _ = writeln!(text, "{inner}{counts}");
+                }
+                let _ = writeln!(text, "{inner}literals");
+                if level < 60 {
+                    let _ = writeln!(text, "{inner}  0 <block>");
+                }
+                let (push, answer) = match level {
+                    0 => ("pushSelf", "returnMethod"),
+                    _ => ("pushNil", "returnBlock"),
+                };
+                let _ = writeln!(
+                    text,
+                    "{inner}code\n{inner}      0 {push}\n{inner}      1 {answer}"
+                );
+            }
+            text
+        };
+        let text = text_within(60, vec![]);
+        let spaces = " ".repeat(80);
+        let shown = expected(&|level| match level {
+            0..=40 => "  ".repeat(level),
+            _ => format!("{spaces}[{level}] "),
+        });
+        assert_eq!(text, shown);
+        // Nothing else has a bracket at that place, so the levels can be read back.
+        let mut read = String::new();
+        for line in text.lines() {
+            let deeper = line
+                .strip_prefix(&spaces)
+                .and_then(|rest| rest.strip_prefix('['));
+            let (level, rest) = deeper.map_or(("0", line), |rest| rest.split_once("] ").unwrap());
+            let _ = writeln!(read, "{}{rest}", "  ".repeat(level.parse().unwrap()));
+        }
+        assert_eq!(read, expected(&|level| "  ".repeat(level)));
+    }
+
+    /// Two methods whose texts differ in the level of one block alone, 41 and 42 for instance. A
+    /// literal by hand, which is shown as a block is, makes the frames alike.
+    #[test]
+    fn a_block_one_level_deeper_makes_another_text() {
+        let leaf = || block_of(vec![]);
+        let shown_alike = || Literal::Integer {
+            text: "<block>".into(),
+            value: None,
+        };
+        // The lines without what stands before them.
+        let lines = |text: &str| -> Vec<String> {
+            let line = |line: &str| {
+                let line = line.trim_start();
+                let deeper = line
+                    .strip_prefix('[')
+                    .and_then(|rest| rest.split_once("] "));
+                deeper
+                    .map_or(line, |(_, rest)| rest.trim_start())
+                    .to_string()
+            };
+            text.lines().map(line).collect()
+        };
+        for around in [1, 38, 39, 40, 41, 1000] {
+            let beside = vec![block_of(vec![shown_alike(), shown_alike()]), leaf()];
+            let within = vec![block_of(vec![shown_alike(), leaf()]), shown_alike()];
+            let (beside, within) = (text_within(around, beside), text_within(around, within));
+            assert_eq!(lines(&beside), lines(&within));
+            assert_ne!(beside, within, "around {around}");
+        }
+    }
+
+    /// A String or a Symbol may hold what looks like a line of a deep block. It stands within quotes,
+    /// so the text is another one than that of the method which has the line.
+    #[test]
+    fn a_line_within_a_string_is_not_one_of_the_text() {
+        // What a reader from the start finds outside the quotes: a doubled one closes and opens.
+        let outside_quotes = |text: &str| -> String {
+            let mut quoted = false;
+            let kept = text.chars().filter(|&c| {
+                quoted ^= c == '\'';
+                !quoted && c != '\''
+            });
+            kept.collect()
+        };
+        let line = format!("\n{}[41] code\n", " ".repeat(80));
+        let deep = text_within(41, vec![Literal::String("x".into())]);
+        assert!(outside_quotes(&deep).contains(&line));
+        // The line alone, with quotes around it, and all of the other's text from its literals on.
+        let rest = &deep[deep.find("  literals\n").unwrap()..];
+        for held in [line.clone(), format!("x'{line}'"), rest.to_string()] {
+            for literal in [Literal::String(held.clone()), Literal::Symbol(held.clone())] {
+                let text = text_within(0, vec![literal]);
+                assert!(text.contains(&line));
+                assert!(!outside_quotes(&text).contains(&line), "{text}");
+                assert_ne!(text, deep);
+            }
+        }
+    }
+
+    /// 4,000 blocks one in another with 10,000 sends in the innermost, which made 370 MB of text.
+    #[test]
+    fn the_text_of_deep_blocks_grows_with_their_number() {
+        let mut innermost = block_of(vec![Literal::Symbol("foo".into())]);
+        if let Literal::Block(block) = &mut innermost {
+            let send = I::Send {
+                selector: 0,
+                arity: 0,
+            };
+            block.bytecodes = code(&[I::PushSelf, send, I::Pop].repeat(10_000));
+        }
+        let text = text_within(3_999, vec![innermost]);
+        assert_eq!(text.matches("block 0 depth ").count(), 4_000);
+        assert_eq!(text.matches("; #foo\n").count(), 10_000);
+        assert!(text.len() < 8_000_000, "{} bytes", text.len());
     }
 }

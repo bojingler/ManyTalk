@@ -457,7 +457,7 @@ doits stay on the Rust path (D37, question 13).
   `BlockModel`, `ManifestModel`, `TempDecl`, `PragmaModel`, `PrimitiveModel`, `BindingReference`.
   They are values mirroring `mt_bytecode::model` field by field, naming classes and bindings
   instead of holding heap objects, printed in the disassembler's format over the opcode table
-  `Bytecodes`.
+  `Bytecodes`. Both printers indent by at most 40 levels; a deeper line names its own.
 - **`ClassDefinitionReader`** reads a header, never a file (B.6), into a `ClassDefinition` with
   its `VariableDeclaration`s, `EscapeSchemaDefinition` and `ExportProjectionDefinition`. It reads
   the declaration grammar of `mt_syntax::tonel` with its refusals and positions. Its `equalityKey`

@@ -850,7 +850,13 @@ another actor; three kernel rows do it (`blockCleanRefusal`, `blockCleanParts`,
   (`literal_index`), so the index is unique; an inlined form's block is none.
 - **The disassembly's text lasts.** TESSERA hashes it into the code identity of a block request, which
   a home records (`tessera/docs/edition.md`, section 3): a change of the text, as of an instruction's
-  mnemonic, needs a new version of TESSERA's profile.
+  mnemonic, needs a new version of TESSERA's profile. And two methods whose code differs in what is
+  shown have two texts. Both hold for the indentation too, which is bounded since 2026-12-28, for the
+  text grew with the square of the depth: a line has two spaces for each of its levels up to 40, and a
+  deeper one has those 80 spaces, its own level in brackets and one space, `[41] code`. The text is
+  read from its start, not line by line: a String or a quoted Symbol keeps its line breaks and may
+  hold such a line, but its quotes are doubled, so it is known where it ends. The bound came before the first release with
+  TESSERA, and no method of the corpus or of TESSERA is that deep.
 - **A rebuilt closure** is a `BlockClosure` of the three slots `createBlock` fills, allocated where
   `createBlock` allocates one (ADR-018 C.2): `COMPILED_BLOCK` the block; `OUTER_CONTEXT` the
   innermost of one fresh runtime-protected `Context` per scope level the manifest names, chained

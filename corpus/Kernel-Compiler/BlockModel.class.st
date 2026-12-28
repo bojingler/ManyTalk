@@ -118,5 +118,5 @@ BlockModel >> blocks [
 { #category : #printing }
 BlockModel >> printOn: aStream [
 	"The block as the disassembler prints a top-level block section, without a method around it."
-	MethodModel printBlock: self index: 0 chain: (Array with: #()) indent: '' on: aStream
+	MethodModel printBlock: self index: 0 chain: (Array with: #()) level: 0 on: aStream
 ]

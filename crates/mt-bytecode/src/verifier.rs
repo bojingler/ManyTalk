@@ -1736,7 +1736,7 @@ mod tests {
         let small = std::thread::Builder::new().stack_size(64 << 10);
         let done = small.spawn(|| {
             let text = crate::disassemble_method(&nested_blocks(1000));
-            let innermost = format!("\n{}block 0 depth 1000\n", "  ".repeat(1000));
+            let innermost = format!("\n{}[1000] block 0 depth 1000\n", "  ".repeat(40));
             assert!(text.contains(&innermost));
             assert_eq!(text.matches("block 0 depth ").count(), 1000);
         });
