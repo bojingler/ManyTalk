@@ -184,11 +184,11 @@ impl<T: Copy> Stack<T> {
         reserved
     }
 
-    /// Gives storage back where a large stack uses less than a quarter of it: twice the elements in use
-    /// stay, or what [`LARGE_BYTES`] hold. Keeps the storage where the system refuses the smaller one.
+    /// Gives storage of a large stack back: twice the elements in use stay, or what [`LARGE_BYTES`] hold.
+    /// Keeps the storage where the system refuses the smaller one.
     pub fn trim(&mut self) {
         let keep = (self.len * 2).max(Self::LARGE);
-        if self.is_large() && self.len < self.cap / 4 && keep < self.cap {
+        if self.is_large() && keep < self.cap {
             let mut smaller = Vec::new();
             if smaller.try_reserve_exact(keep).is_ok() {
                 smaller.extend_from_slice(self);
@@ -619,9 +619,6 @@ mod tests {
     fn a_large_stack_gives_back_what_it_no_longer_uses() {
         let large = Stack::<u64>::LARGE;
         let mut s: Stack<u64> = Stack::from((0..8 * large as u64).collect::<Vec<_>>());
-        s.truncate(2 * large);
-        s.trim();
-        assert_eq!(s.capacity(), 8 * large, "a quarter in use stays");
         s.truncate(large);
         s.trim();
         assert_eq!((s.len(), s.capacity()), (large, 2 * large));

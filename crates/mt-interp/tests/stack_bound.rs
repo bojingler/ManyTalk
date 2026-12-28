@@ -932,6 +932,40 @@ fn the_storage_stays_near_the_bound_and_is_given_back() {
 }
 
 #[test]
+fn a_deep_recursion_that_is_repeated_gets_its_storage_once() {
+    in_every_way(|s, way| {
+        // Below the bound, five times, with little on the stack in between.
+        let mut process = s.process(&rec!(
+            "1 to: 5 do: [ :i | a := a + (rec value: 9000). \
+                 1 to: 3000 do: [ :k | b := b + 1 ] ]. { a. b }"
+        ));
+        let (mut storage, mut changes, mut deep, mut shallow) = ((0, 0), 0, 0, true);
+        let run = loop {
+            let step = s.interp.run_for(&mut s.heap, &mut process, 1024);
+            let now = (process.frames.capacity(), process.stack.capacity());
+            if process.frames.len() > 6_000 && shallow {
+                (deep, shallow) = (deep + 1, false);
+            } else if process.frames.len() < 100 {
+                shallow = true;
+            }
+            if deep > 1 {
+                changes += usize::from(now != storage);
+            }
+            storage = now;
+            match step {
+                Step::Continue | Step::Yield => {}
+                Step::Done(value) => break Run::Done(value),
+                other => panic!("{way:?}: {other:?}"),
+            }
+        };
+        assert_eq!(s.text(&run), "#(45000 15000)", "{way:?}");
+        assert!(deep >= 4, "{way:?}: seen {deep} times at depth");
+        assert_eq!(changes, 0, "{way:?}: the storage changed after the first");
+        assert!(process.has_large_stacks(), "{way:?}");
+    });
+}
+
+#[test]
 fn a_deep_process_can_be_cancelled() {
     in_every_way(|s, way| {
         let source = rec!(

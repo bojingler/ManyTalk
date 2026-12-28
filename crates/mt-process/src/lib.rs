@@ -682,6 +682,10 @@ pub struct Process {
     /// has been signalled in it and until they are within the bound again; 0 otherwise (ADR-003's
     /// amendment "the bound of a process's stacks").
     pub stack_end: usize,
+    /// Whether the stacks give storage back once the unwinding has left little of it in use: from the signal
+    /// for their bound until then. A stack that was never signalled keeps its storage, however deep the
+    /// process was, since it will be as deep again ([`trim_stacks`](Self::trim_stacks)).
+    pub gives_storage_back: bool,
     /// Whether the process holds an unspent tag credit its admission secured (ADR-018 D.2,
     /// G.3): the tag of the home region it creates should it ever allocate in its default
     /// domain. A child's region is created at that first allocation (`Interpreter::home_tag`,
@@ -760,6 +764,7 @@ impl Process {
             invocation: None,
             reserved_exhaustion: Oop::NULL,
             stack_end: 0,
+            gives_storage_back: false,
             tag_credit: false,
             access_exit: None,
             pending: None,
@@ -811,6 +816,7 @@ impl Process {
             invocation,
             reserved_exhaustion,
             stack_end,
+            gives_storage_back,
             tag_credit,
             access_exit,
             pending,
@@ -842,6 +848,7 @@ impl Process {
         *invocation = None;
         *reserved_exhaustion = Oop::NULL;
         *stack_end = 0;
+        *gives_storage_back = false;
         *tag_credit = false;
         *access_exit = None;
         *pending = None;
@@ -850,13 +857,15 @@ impl Process {
     }
 
     /// Empties the vectors that hold oops — frames, stack, authorities, bindings, locals,
-    /// handlers — keeping their capacity, but for that of a large stack, and drops the `Process` object reference and the
-    /// attempt table: a settled process kept for re-arming holds no oop a collection would have
-    /// to know of.
+    /// handlers — keeping their capacity, but for the stacks' after a signal for their bound, and drops the
+    /// `Process` object reference and the attempt table: a settled process kept for re-arming holds no oop a
+    /// collection would have to know of.
     pub fn empty(&mut self) {
         self.frames.clear();
         self.stack.clear();
-        self.trim_stacks();
+        if self.gives_storage_back {
+            self.trim_stacks();
+        }
         self.alloc_authorities.clear();
         self.dyn_bindings.clear();
         self.proc_local.clear();
@@ -933,10 +942,16 @@ impl Process {
         }
     }
 
-    /// Gives the storage back that the stacks no longer need ([`mt_core::Stack::trim`]).
+    /// Gives the storage back that the stacks no longer need after the signal for their bound
+    /// ([`mt_core::Stack::trim`]), once: when less than a quarter of it is in use.
     pub fn trim_stacks(&mut self) {
-        self.frames.trim();
-        self.stack.trim();
+        let held = self.frames.capacity() * std::mem::size_of::<Frame>()
+            + self.stack.capacity() * std::mem::size_of::<Oop>();
+        if self.stack_bytes() < held / 4 {
+            self.frames.trim();
+            self.stack.trim();
+            self.gives_storage_back = false;
+        }
     }
 
     /// Takes the reason the process was just woken from (ADR-011 B.1): the resumed primitive
@@ -3671,9 +3686,25 @@ mod tests {
             assert_eq!(got, free - 256);
             assert_eq!(refused.frames.capacity(), frames - 1_000 + free);
         }
-        // A process kept for another life keeps no large storage.
+        // A process kept for another life keeps its storage, but after a signal for the bound: then it goes
+        // back as soon as less than a quarter of it is in use, and once.
+        let held = far.frames.capacity();
         far.empty();
-        assert!(!far.has_large_stacks());
+        assert_eq!(far.frames.capacity(), held);
+        let mut signalled = deep();
+        signalled.gives_storage_back = true;
+        let held = signalled.frames.capacity();
+        signalled.frames.truncate(held / 3);
+        signalled.trim_stacks();
+        assert_eq!(signalled.frames.capacity(), held, "a third is in use");
+        signalled.frames.truncate(held / 5);
+        signalled.trim_stacks();
+        assert_eq!(signalled.frames.capacity(), 2 * (held / 5));
+        assert!(!signalled.gives_storage_back);
+        let mut signalled = deep();
+        signalled.gives_storage_back = true;
+        signalled.empty();
+        assert!(!signalled.has_large_stacks());
     }
 
     #[test]

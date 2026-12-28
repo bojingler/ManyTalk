@@ -1796,8 +1796,8 @@ impl Interpreter {
 
     /// Runs `process` for at most `budget` steps (`run_dispatched`), with what belongs to a quantum and not
     /// to a step: the bound of the process's two stacks (`stack_bound.rs`; ADR-003's amendment "the bound of
-    /// a process's stacks") before it, once a stack is large, and the storage given back after it that an
-    /// unwinding has left unused.
+    /// a process's stacks") before it, once a stack is large, and after a signal for it the storage given back
+    /// that the unwinding has left unused.
     pub fn run_for(&mut self, heap: &mut Heap, process: &mut Process, budget: u32) -> Step {
         let mut budget = budget.max(1);
         let ended = if process.has_large_stacks() {
@@ -1808,7 +1808,7 @@ impl Interpreter {
         let step = ended.unwrap_or_else(|| {
             heap.with_growth_alarm(|heap| self.run_dispatched(heap, process, budget))
         });
-        if process.has_large_stacks() {
+        if process.gives_storage_back {
             process.trim_stacks();
         }
         step
