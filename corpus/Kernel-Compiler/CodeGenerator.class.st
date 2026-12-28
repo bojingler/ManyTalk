@@ -44,7 +44,8 @@ the generator's own errors: an undeclared variable (#undeclaredVariable), a dupl
 (#duplicateVariable), a malformed primitive pragma (#invalidPragma: an unknown keyword, a wrong
 argument, an unknown effect category, two primitives, a category that contradicts the primitive
 table's — ScopeAnalyser primitiveEffectOf:, the VM's registry, which is also where a declaration
-without effect: gets its category), a resource limit (#limit: 65535 slots or literals, a jump beyond 65535 bytes, maxCaptures), a
+without effect: gets its category), a resource limit (#limit: 65535 slots or literals, a jump beyond 65535 bytes, maxCaptures,
+maxNameBytes), a
 literal the Rust lowering refuses (#unsupportedLiteral: a scaled decimal written with a radix or
 with a scale above 1000, refused with the lowering's words), and the verifier's rejection of the generated code (#verifier, a defect
 of mine). After a method compiled, the first binding violation of ADR-012 §2 is reported (BindingRules
@@ -65,7 +66,7 @@ it). Built by slice WS-B6.2; the forms' desugaring by WS-B6.3."
 Class {
 	#name : #CodeGenerator,
 	#superclass : #IdentityObject,
-	#instVars : [ 'context', 'className', 'selector', 'policy', 'analysis', 'scopes', 'source', 'bindsFacilities', 'inlineForms', 'captureCount' ],
+	#instVars : [ 'context', 'className', 'selector', 'policy', 'analysis', 'scopes', 'source', 'bindsFacilities', 'inlineForms', 'captureCount', 'nameBytes' ],
 	#category : 'Kernel-Compiler'
 }
 
@@ -103,6 +104,16 @@ CodeGenerator class >> maxCaptures [
 	^ 1048576
 ]
 
+{ #category : #constants }
+CodeGenerator class >> maxNameBytes [
+	"The most bytes of names that the code of a method keeps beside those in its source, counting each
+	name of more than 64 wherever it is kept (codegen's MAX_NAMES): that of a variable in every block
+	that captures it, the class's and the selector in every block, and that of the class that declares
+	a class variable in every literal frame with the variable. A source has a long name once, and room
+	for very many blocks beside it."
+	^ 33554432
+]
+
 { #category : #initialization }
 CodeGenerator >> setContext: aScopeAnalyser policy: aSymbol [
 	context := aScopeAnalyser.
@@ -111,7 +122,8 @@ CodeGenerator >> setContext: aScopeAnalyser policy: aSymbol [
 	scopes := OrderedCollection new.
 	bindsFacilities := false.
 	inlineForms := Array with: IdentityDictionary new with: IdentityDictionary new.
-	captureCount := 0
+	captureCount := 0.
+	nameBytes := 0
 ]
 
 { #category : #constants }
@@ -476,6 +488,8 @@ CodeGenerator >> literalIndexOf: aLiteral key: aKeyOrNil at: aNode [
 	aKeyOrNil isNil ifFalse: [ (scope literalKeys at: aKeyOrNil ifAbsent: [ nil ]) ifNotNil: [ :found | ^ found ] ].
 	scope literals size >= self class maxSlots ifTrue: [
 		^ self compileError: #limit problem: 'too many literals (at most ' , self class maxSlots printString , ')' at: aNode ].
+	((aLiteral isKindOf: BindingReference) and: [ aLiteral className notNil ]) ifTrue: [
+		self keepName: aLiteral className times: 1 at: aNode ].
 	index := scope literals size.
 	scope literals add: aLiteral.
 	aKeyOrNil isNil ifFalse: [ scope literalKeys at: aKeyOrNil put: index ].
@@ -745,13 +759,31 @@ CodeGenerator >> resolve: aVariableNode [
 CodeGenerator >> captureLevel: aLevel slot: aSlot kind: aKind at: aVariableNode [
 	"Every block between the use and the owner, aLevel levels out, depends on the slot (§6.8.3). Where
 	one does already, so do those around it."
-	aLevel to: 1 by: -1 do: [ :level |
-		((scopes at: scopes size - aLevel + level) captureLevel: level slot: aSlot kind: aKind) ifFalse: [ ^ self ].
-		captureCount := captureCount + 1 ].
+	| var level |
+	level := aLevel.
+	[ level > 0 and: [ (scopes at: scopes size - aLevel + level) captureLevel: level slot: aSlot kind: aKind ] ] whileTrue: [
+		captureCount := captureCount + 1.
+		level := level - 1 ].
 	captureCount > self class maxCaptures ifTrue: [
 		^ self compileError: #limit
 			problem: 'too many captured variables (at most ' , self class maxCaptures printString , ', each counted in every block that captures it)'
-			at: aVariableNode ]
+			at: aVariableNode ].
+	self keepName: aVariableNode name times: aLevel - level at: aVariableNode
+]
+
+{ #category : #variables }
+CodeGenerator >> keepName: aSymbol times: anInteger at: aNode [
+	"Count a name that the code keeps anInteger times (Compiler::keep_name; maxNameBytes). A Character
+	is four bytes at most, so that a name of sixteen is short whatever they are."
+	| bytes |
+	(anInteger = 0 or: [ aSymbol size <= 16 ]) ifTrue: [ ^ self ].
+	bytes := aSymbol asByteArray size.
+	bytes <= 64 ifTrue: [ ^ self ].
+	nameBytes := nameBytes + (bytes * anInteger).
+	nameBytes > self class maxNameBytes ifTrue: [
+		^ self compileError: #limit
+			problem: 'names too long (at most ' , self class maxNameBytes printString , ' bytes together, one of more than 64 counted in every block that keeps it)'
+			at: aNode ]
 ]
 
 { #category : #forms }
@@ -1132,6 +1164,8 @@ CodeGenerator >> closure: aBlockNode [
 	self blockBody: aBlockNode statements.
 	scope := self popScope.
 	depth := scopes size.
+	self keepName: className times: 1 at: aBlockNode.
+	self keepName: selector times: 1 at: aBlockNode.
 	model := BlockModel
 		numArgs: aBlockNode arguments size
 		numTemps: scope temps size

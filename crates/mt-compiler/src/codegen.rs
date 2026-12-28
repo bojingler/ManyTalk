@@ -132,6 +132,16 @@ const MAX_JUMP: usize = u16::MAX as usize;
 /// innermost uses the variables of all of them, have as many as the square of the depth.
 const MAX_CAPTURES: usize = 1 << 20;
 
+/// The most bytes of names that the code of a method keeps beside those in its source, counting each
+/// name longer than [`SHORT_NAME`] wherever it is kept: that of a variable in every block that
+/// captures it, the class's and the selector in every block, and that of the class that declares a
+/// class variable in every literal frame with the variable. A source has a long name once, and room
+/// for very many blocks beside it.
+const MAX_NAMES: usize = 32 << 20;
+
+/// A name of up to so many bytes takes no more than the entry that holds it.
+const SHORT_NAME: usize = 64;
+
 /// Whether an expression left one value on the stack or control never continues past it
 /// (every path returned or loops forever).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -310,6 +320,8 @@ pub(crate) struct Compiler<'a> {
     policy: TemporariesPolicy,
     /// How many entries the unit's manifests have so far ([`MAX_CAPTURES`]).
     captures: usize,
+    /// How many bytes of names the unit's code keeps so far ([`MAX_NAMES`]).
+    names: usize,
     /// The ADR-012 analysis of the unit being compiled.
     analysis: BindingAnalysis,
     /// What [`Self::inline_form`] decided for the unit's sends.
@@ -544,6 +556,7 @@ impl<'a> Compiler<'a> {
             scopes: Vec::new(),
             policy,
             captures: 0,
+            names: 0,
             analysis: BindingAnalysis::default(),
             inlined: RefCell::default(),
             record_findings: false,
@@ -561,6 +574,7 @@ impl<'a> Compiler<'a> {
         self.analysis = method_analysis(node, self.policy);
         self.inlined.get_mut().clear();
         self.captures = 0;
+        self.names = 0;
         let method = self.method(node)?;
         self.check_bindings()?;
         Ok(method)
@@ -637,6 +651,7 @@ impl<'a> Compiler<'a> {
         self.analysis = doit_analysis(node, self.policy);
         self.inlined.get_mut().clear();
         self.captures = 0;
+        self.names = 0;
         let method = self.doit(node)?;
         self.check_bindings()?;
         Ok(method)
@@ -954,6 +969,10 @@ impl<'a> Compiler<'a> {
                 span,
             ));
         }
+        if let Literal::ClassVariable { class_name, .. } = &literal {
+            self.keep_name(class_name.len(), 1, span)?;
+        }
+        let scope = self.scope_mut();
         let index = scope.literals.len() as u16;
         scope.literals.push(literal);
         if let Some(key) = key {
@@ -1029,6 +1048,25 @@ impl<'a> Compiler<'a> {
         self.scope().loop_depth > 0
     }
 
+    /// Counts a name of `bytes` bytes that the code keeps `times` times ([`MAX_NAMES`]).
+    fn keep_name(&mut self, bytes: usize, times: usize, span: Span) -> Result<()> {
+        if bytes <= SHORT_NAME {
+            return Ok(());
+        }
+        self.names = self.names.saturating_add(bytes.saturating_mul(times));
+        if self.names > MAX_NAMES {
+            return Err(CompileError::new(
+                CompileErrorKind::Limit,
+                format!(
+                    "names too long (at most {MAX_NAMES} bytes together, one of more than \
+                     {SHORT_NAME} counted in every block that keeps it)"
+                ),
+                span,
+            ));
+        }
+        Ok(())
+    }
+
     // ----- variables --------------------------------------------------------------------
 
     fn resolve(&mut self, variable: &Variable) -> Result<Binding> {
@@ -1051,16 +1089,14 @@ impl<'a> Compiler<'a> {
             let level = (innermost - owner) as u16;
             // Every block between the use and the owner depends on the slot (§6.8.3). Where one
             // does already, so do those around it.
+            let mut captured = 0;
             for (distance, scope) in self.scopes[owner + 1..].iter_mut().rev().enumerate() {
-                let captured = (level - distance as u16, slot);
-                if scope
-                    .captures
-                    .insert(captured, kind.capture_kind())
-                    .is_some()
-                {
+                let entry = (level - distance as u16, slot);
+                if scope.captures.insert(entry, kind.capture_kind()).is_some() {
                     break;
                 }
                 self.captures += 1;
+                captured += 1;
             }
             if self.captures > MAX_CAPTURES {
                 return Err(CompileError::new(
@@ -1072,6 +1108,7 @@ impl<'a> Compiler<'a> {
                     variable.span,
                 ));
             }
+            self.keep_name(name.len(), captured, variable.span)?;
             return Ok(Binding::Temp { level, slot, kind });
         }
         if let Some(index) = self.class.instance_variables.iter().position(|v| v == name) {
@@ -1695,6 +1732,8 @@ impl<'a> Compiler<'a> {
         self.block_body(&block.statements)?;
         let scope = self.scopes.pop().expect("block scope");
         let depth = self.scopes.len() as u16;
+        self.keep_name(self.class_name.len(), 1, block.span)?;
+        self.keep_name(self.selector.len(), 1, block.span)?;
         let mut entries: Vec<CaptureEntry> = scope
             .captures
             .iter()

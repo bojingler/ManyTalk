@@ -813,6 +813,17 @@ nothing, `lint` ends with the reason, and a doit or a method that was not checke
 A copy of a tree would be a walk that cannot answer an error. So there is none: the definitions read from a
 file share their trees (`MethodDef::node`).
 
+**The names.** The home descriptor of a block names the class and the selector, and an entry its variable. So
+a selector of half a megabyte with half a megabyte of `[].` behind it would take 80 GB. A name of more than 64
+bytes therefore counts wherever the code keeps it: a variable's in every block that captures it, the class's
+and the selector in every block, and that of the class that declares a class variable in every literal frame
+with the variable. They are at most 32 MiB together (`MAX_NAMES`, `CodeGenerator class >> maxNameBytes`).
+Beyond it both compilers answer the error "names too long", at the variable or at the block. That is what
+`check_shared` allows a model, so what the compiler in the image makes is assembled. Names of up to 64
+bytes take no more than what refers to them and are not counted. No ordinary source comes near the bound: the
+longest selector of the corpus with a block has 77 bytes, and no method there keeps more than about a
+kilobyte of long names.
+
 **While it compiles** the worker that asked waits in its primitive, as in every compilation, so a collection
 that another worker calls waits for it. That is some tens of milliseconds for most sources at the bound, a
 few times what a flat source of the same length takes. Inlined blocks one in another are the exception,
@@ -847,7 +858,8 @@ program can make without any source.
 code. Thirty Arrays, each holding the next one twice, would be a method of gigabytes. So
 `compiledMethodAssemble` computes first how large the model is written out, looking at each object once, and
 refuses one that takes more than 32 MiB beyond its own size with a `CompilationError`. An element counts 64
-bytes there, and text of more than 64 bytes its length. What the compilers make shares nothing but Symbols.
+bytes there, and text of more than 64 bytes its length. What the compilers make shares only Symbols and the
+references to class variables.
 
 **The in-image compiler** compiles what is saved in a running image. Its own activations are objects and
 need no bound. But the file is read again, by `manytalk build` and by the tools, which refused it, and the

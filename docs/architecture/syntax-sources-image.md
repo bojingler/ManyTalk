@@ -54,7 +54,8 @@ walks a stack for them (ADR-004's amendment on nesting):
 - The parser in the image counts the same and refuses the same, though it needs no stack: what it lets a
   save keep, the next build must read.
 - The entries of a method's manifests are bounded together, at 1,048,576 (`MAX_CAPTURES`): blocks one in
-  another multiply them.
+  another multiply them. So are the long names in them, at 32 MiB (`MAX_NAMES`): every block keeps the
+  class's and the selector.
 - That thread touches no heap. `Unit::compile` looks the names in the tree up in the caller's scope
   before.
 - Compiled code nests by its blocks and literal arrays alone. The walks over it, some of which need the

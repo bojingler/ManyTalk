@@ -394,6 +394,13 @@ with one of these names is refused when its image is built: give it another name
   interrupts and that a garbage collection waits for. A save or a `disassembly` with 40,000 digits took nearly two
   seconds, a million would have taken a good quarter of an hour. Now nine digits are taken at a time, and a save takes
   them without arithmetic. A scaled decimal such as `123…9.5s2` took longer still. In 0.10.1 and before.
+- **A method with a very long name and very many blocks no longer takes all memory.** The compiler kept the selector and
+  the name of the class in every block, and the name of a variable in every block that captures it. A selector of
+  100,000 letters over 16,000 empty blocks, 148 KB of source, took 1.9 GB, and a megabyte of source could take 80. Names
+  of more than 64 bytes that the code keeps take 32 MiB together at most now. Beyond that a save and `Compiler evaluate:`
+  signal a `CompilationError`, and `manytalk build` a compile error: "names too long", with the position. The save
+  refused such a method already, in other words and without a position. A name of up to 64 bytes is not counted, and the
+  corpus' own method with the most long names keeps one kilobyte of them. In 0.10.1 and before.
 - **Loops one in another compile in time.** The compiler, and the one in the image, looked through the body of an
   inlined loop two or three times, and at each level again: 20 loops with a temporary each took 12 seconds, two more
   took a minute and a half, and collections waited as long. Now 1,000 take a tenth of a second. And a save in the

@@ -242,6 +242,24 @@ DeepSourceTest >> testALongNumberIsTheSameFromEveryReader [
 ]
 
 { #category : #tests }
+DeepSourceTest >> testBoundsTheNamesThatAMethodKeeps [
+	"Every block keeps the selector, and the name of a variable that it captures: 839 times 40000 bytes
+	are more than 32 MiB. Both compilers refuse it with the same words at the same place, and neither
+	refuses 838."
+	| long repeat |
+	long := String new: 20000 withAll: $ä.
+	repeat := [ :aString :times | self class open: '' around: '' close: aString times: times ].
+	{
+		[ :times | long , ' ' , (repeat value: '[ 1 ]. ' value: times) , '^ self' ].
+		[ :times | 'foo: ' , long , ' ^ ' , (self class open: '[ ' around: long close: ' ]' times: times) ] } do: [ :source | | refusal |
+			#(#compile:in:classified: #primCompile:in:classified:) do: [ :selector |
+				self assert: ((Compiler perform: selector with: (source value: 838) with: DeepSourceTest with: nil) isKindOf: CompiledMethod) ].
+			refusal := self class errorTextOf: [ Compiler primCompile: (source value: 839) in: DeepSourceTest classified: nil ].
+			self assert: (refusal includesSubstring: ': names too long (at most 33554432 bytes together, ').
+			self assert: refusal equals: (self class errorTextOf: [ Compiler compile: (source value: 839) in: DeepSourceTest classified: nil ]) ]
+]
+
+{ #category : #tests }
 DeepSourceTest >> testBoundsTheCapturesOfAMethod [
 	"Blocks one in another, each with 32 arguments, whose innermost uses all of them: the manifests of
 	257 would name 1052672 variables together, a megabyte of source would take gigabytes."

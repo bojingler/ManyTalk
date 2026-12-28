@@ -1,5 +1,5 @@
 "A CodeGenerator that counts how many expressions its capture analysis looks at, and that allows a
-method few captures, for CodeGeneratorTest."
+method few captures and few bytes of names, for CodeGeneratorTest."
 Class {
 	#name : #CodeGeneratorCounter,
 	#superclass : #CodeGenerator,
@@ -19,6 +19,11 @@ CodeGeneratorCounter class >> lookedAtFor: aString in: aScopeAnalyser [
 { #category : #constants }
 CodeGeneratorCounter class >> maxCaptures [
 	^ 100
+]
+
+{ #category : #constants }
+CodeGeneratorCounter class >> maxNameBytes [
+	^ 1000
 ]
 
 { #category : #initialization }

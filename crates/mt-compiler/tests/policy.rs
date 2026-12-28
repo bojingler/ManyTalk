@@ -4,9 +4,9 @@
 
 use mt_bytecode::EffectCategory;
 use mt_compiler::{
-    ClassContext, CompileError, CompileErrorKind, CompileOptions, GlobalNames, PermissiveGlobals,
-    PolicyRule, TemporariesPolicy, compile_doit_source, compile_method, compile_method_source,
-    compile_method_source_with,
+    ClassContext, ClassSideForm, ClassVariable, CompileError, CompileErrorKind, CompileOptions,
+    GlobalNames, PermissiveGlobals, PolicyRule, TemporariesPolicy, compile_doit_source,
+    compile_method, compile_method_source, compile_method_source_with,
 };
 use mt_syntax::Span;
 use mt_syntax::ast::{Expression, Literal, MethodNode, Statement, Variable};
@@ -459,6 +459,59 @@ fn a_limit_on_the_captures_of_a_method() {
     // room is in block 240.
     let name = &source[error.span.start..error.span.end];
     assert!(name.starts_with("a24"), "{name}");
+}
+
+/// Every block keeps the selector and the class's name, and the name of every variable that it
+/// captures; a literal frame keeps the name of the class that declares a class variable. A long one
+/// is counted each time.
+#[test]
+fn a_limit_on_the_names_that_a_method_keeps() {
+    // 838 names of 40,000 bytes are within 32 MiB, 839 are not; the letters take two bytes.
+    let long = "ä".repeat(20_000);
+    let refused = |source: &str, class: &ClassContext, at: &str| {
+        let error = compile_method_source(source, class, &PermissiveGlobals).unwrap_err();
+        assert_eq!(error.kind, CompileErrorKind::Limit);
+        assert_eq!(
+            error.message,
+            "names too long (at most 33554432 bytes together, one of more than 64 counted in every \
+             block that keeps it)"
+        );
+        assert_eq!(&source[error.span.start..error.span.end], at);
+        error.span.start
+    };
+    let compiles = |source: &str, class: &ClassContext| {
+        compile_method_source(source, class, &PermissiveGlobals).unwrap()
+    };
+
+    let blocks = |count: usize| format!("{long} {}^ self", "[ 1 ]. ".repeat(count));
+    compiles(&blocks(838), &class());
+    let source = blocks(2_000);
+    let at = refused(&source, &class(), "[ 1 ]");
+    assert_eq!(source[..at].matches('[').count(), 838);
+
+    let nested = |count: usize| {
+        let (open, close) = ("[ ".repeat(count), " ]".repeat(count));
+        format!("foo: {long} ^ {open}{long}{close}")
+    };
+    compiles(&nested(838), &class());
+    refused(&nested(839), &class(), &long);
+
+    let mut owner = ClassContext::new("T", &[], &[], false);
+    owner.class_variables.push(ClassVariable {
+        name: "Known".to_string(),
+        declaring_class: long.clone(),
+        form: ClassSideForm::Constant,
+    });
+    let uses = |count: usize| format!("foo {}^ 1", "[ Known ]. ".repeat(count));
+    compiles(&uses(838), &owner);
+    refused(&uses(839), &owner, "Known");
+
+    // A name of 64 bytes is no more than what refers to it.
+    let short = "a".repeat(64);
+    compiles(
+        &format!("{short} {}^ self", "[ 1 ]. ".repeat(60_000)),
+        &class(),
+    );
 }
 
 /// ADR-012 §2: each rule with its error kind, the span it points at and the fix it names.

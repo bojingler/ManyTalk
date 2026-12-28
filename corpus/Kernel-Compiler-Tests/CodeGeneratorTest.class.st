@@ -474,6 +474,30 @@ CodeGeneratorTest >> testTheCapturesOfAMethodAreBounded [
 ]
 
 { #category : #tests }
+CodeGeneratorTest >> testTheNamesThatAMethodKeepsAreBounded [
+	"A name of more than 64 bytes counts wherever the code keeps it: the selector in every block, a
+	variable in every block that captures it, the class that declares a class variable in every literal
+	frame. Here ten times 100 bytes are the most. The bound is that of the Rust compiler, whose error is
+	the same (DeepSourceTest)."
+	| long repeat errorOf |
+	long := String new: 50 withAll: $ä.
+	repeat := [ :aString :times | '' join: (Array new: times withAll: aString) ].
+	errorOf := [ :source | | context |
+		context := self pointContext.
+		context addClassVariable: #Known declaredBy: long asSymbol.
+		[ (CodeGeneratorCounter context: context policy: #immutable) compileMethod: (Parser parseMethod: source). nil ]
+			on: CompileError do: [ :error | error return: error messageText ] ].
+	{
+		[ :times | long , ' ' , (repeat value: '[ 1 ]. ' value: times) , '^ self' ].
+		[ :times | 'foo: ' , long , ' ^ ' , (repeat value: '[ ' value: times) , long , (repeat value: ' ]' value: times) ].
+		[ :times | 'foo ' , (repeat value: '[ Known ]. ' value: times) , '^ self' ] } do: [ :source |
+			self assert: (errorOf value: (source value: 10)) isNil.
+			self assert: ((errorOf value: (source value: 11)) includesSubstring: ': names too long (at most 1000 bytes together, one of more than 64 counted in every block that keeps it)') ].
+	self assert: (errorOf value: (String new: 64 withAll: $a) , ' ' , (repeat value: '[ 1 ]. ' value: 50) , '^ self') isNil.
+	self assert: CodeGenerator maxNameBytes equals: 33554432
+]
+
+{ #category : #tests }
 CodeGeneratorTest >> testInlinedCellsAreResetBeforeInitialisersRun [
 	"semantics.rs inlined_cells_are_reset_before_initialisers_run (ADR-012 §3): in an inlined block
 	every temporary without an initialiser is reset before any initialiser runs."
