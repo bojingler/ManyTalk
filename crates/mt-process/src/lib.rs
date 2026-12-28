@@ -1458,7 +1458,8 @@ impl Process {
 
     /// Pushes a native continuation frame over the receiver and `nargs` arguments already on
     /// the stack (the receiver-slot convention: the receiver sits below the arguments). Answers
-    /// the frame's reference.
+    /// the frame's reference. Only a [`NativeKind::Resend`] can lie over more than 65,535, whose number it
+    /// has itself; nothing asks for that frame's operands, and its receiver is found from `base`.
     pub fn push_native(&mut self, kind: NativeKind, marker: Marker, nargs: usize) -> FrameRef {
         let base = self.stack.len() - nargs;
         let receiver = self.stack[base - 1];
@@ -1466,7 +1467,7 @@ impl Process {
             FrameKind::Native(kind),
             Oop::NULL,
             base,
-            nargs as u16,
+            u16::try_from(nargs).unwrap_or(u16::MAX),
             receiver,
         );
         frame.marker = marker;

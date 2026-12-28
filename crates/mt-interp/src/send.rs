@@ -25,6 +25,9 @@ use crate::unwind::{
 };
 use crate::{Interpreter, Step, VmError, declarations};
 
+/// How many sends of primitives run within one another at most ([`Interpreter::send`]).
+const NESTED_SENDS: u32 = 16;
+
 /// What [`Interpreter::send_prelude`] answers: the class a send looks its method up in, and
 /// whether an inline cache may record the resolution under the receiver's key (ADR-036 B.6; slice
 /// WS-J1b).
@@ -874,7 +877,54 @@ impl Interpreter {
     /// — a primitive that re-dispatches (`perform:`), the signal helpers, a block invocation
     /// that falls back to `value` — which pays one load of `Process.txn`. The bytecode loop and
     /// the native frames send through [`send_in`](Self::send_in) in their own mode.
+    ///
+    /// What is sent may be such a primitive again, and so on, each one within the last. The
+    /// [`NESTED_SENDS`]th leaves its send to the run loop, under a `Resend` frame. So a chain of them takes a
+    /// bounded part of the native stack, however long it is, and one without an end is like any other
+    /// loop of the program (ADR-011's amendment on a send that a primitive makes).
     pub(crate) fn send(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        selector: Oop,
+        arity: usize,
+        lookup_class: Option<Oop>,
+    ) -> Step {
+        if self.nested_sends == NESTED_SENDS {
+            return self.send_later(heap, process, selector, arity, lookup_class);
+        }
+        self.nested_sends += 1;
+        let step = self.send_now(heap, process, selector, arity, lookup_class);
+        self.nested_sends -= 1;
+        step
+    }
+
+    /// The send as the next step of the process, over the receiver and the arguments on the stack. An
+    /// attempt of Level 0 is dropped, as where it would wait.
+    #[cold]
+    #[inline(never)]
+    fn send_later(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        selector: Oop,
+        arity: usize,
+        lookup_class: Option<Oop>,
+    ) -> Step {
+        if process.kind.is_shell() {
+            return self.level0_drop(heap, process, mt_process::DropCause::Guard);
+        }
+        let later = NativeKind::Resend {
+            selector,
+            arity: arity as u32,
+            lookup_class: lookup_class.unwrap_or(Oop::NULL),
+        };
+        process.push_native(later, Marker::None, arity);
+        Step::Continue
+    }
+
+    /// [`send`](Self::send) at once and uncounted.
+    fn send_now(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -1685,7 +1735,7 @@ impl Interpreter {
                         process.push_native(
                             NativeKind::Resend {
                                 selector,
-                                arity: arity as u16,
+                                arity: arity as u32,
                                 lookup_class: lookup_class.unwrap_or(Oop::NULL),
                             },
                             Marker::None,
@@ -1822,7 +1872,7 @@ impl Interpreter {
         process.push_native(
             NativeKind::Resend {
                 selector,
-                arity: arity as u16,
+                arity: arity as u32,
                 lookup_class: lookup_class.unwrap_or(Oop::NULL),
             },
             Marker::None,

@@ -246,6 +246,8 @@ grants its next member the footprint (ADR-020's amendment on whom a regrant wait
 SelectorNameTest holds that a selector may begin with any letter: what counts its arguments, and what
 asks for them.
 PrimitiveArgumentsTest holds that a method with fewer arguments than its primitive takes runs its body.
+SendMadeAgainTest, with SendMadeAgainFixture and SendMadeAgainError, follows chains of perform:withArguments: to their
+end, and cancels one that has none.
 CopyRangeTest copies ranges at the edges of every kind of sequence and far beyond them.
 LargeCommitTest has a
 small transaction beside a large commit (ADR-019 B.9), apart from ConformanceRetryTest because of its

@@ -2239,3 +2239,23 @@ fn nil_the_booleans_and_every_number_as_arguments_of_a_restart() {
     assert!(satisfies(&s.interp, &s.heap, kind, nil));
     assert!(!satisfies(&s.interp, &s.heap, kind, yes));
 }
+
+#[test]
+fn a_hosts_entry_send_of_a_chain_answers() {
+    // ADR-011's amendment on a send that a primitive makes: `perform:withArguments:` that comes to a
+    // primitive after n others. From the sixteenth on the run loop makes the send, and no activation is there
+    // to take the value: the process ends with it.
+    let mut s = Session::open();
+    let perform = s.symbol("perform:withArguments:");
+    let small = |n: i64| Oop::small_integer(n).unwrap();
+    for sends in [0, 1, 13, 14, 15, 16, 17, 31, 32, 40] {
+        let plus = s.symbol("+");
+        let four = s.eval(s.global("Array"), "with:", &[small(4)]);
+        let mut arguments = s.eval(s.global("Array"), "with:with:", &[plus, four]);
+        for _ in 0..sends {
+            arguments = s.eval(s.global("Array"), "with:with:", &[perform, arguments]);
+        }
+        let answer = s.send(small(3), "perform:withArguments:", &[perform, arguments]);
+        assert_eq!(answer, Step::Done(small(7)), "{sends} sends");
+    }
+}

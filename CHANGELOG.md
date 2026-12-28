@@ -9,6 +9,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **A `perform:` that performs itself no longer ends the whole program** (§27.2; ADR-011's amendment on a send that
+  a primitive makes). In 0.10.1 and before, a `perform:withArguments:` whose arguments are a
+  `perform:withArguments:` again, and so on, took stack of the thread that ran it for each, and a long chain
+  overflowed it. No handler and no `ensure:` block ran. Now a chain may have any length, and one without an end is a
+  loop like any other: it can be cancelled, and other processes go on beside it.
 - **A JSON text whose arrays and objects stand more than 1,024 deep in each other is refused** by `Json parse:`
   (ADR-008), with the `Error` that any malformed text gets. In 0.10.1 and before there was no limit, and reading
   such a text could take more memory than the heap's limit allows. `Json render:` still writes deeper ones.
