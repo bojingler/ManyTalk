@@ -3302,12 +3302,16 @@ the call sites in `fresh.rs`:
   `insert` at the acceptance allocation-free, and `remove` at a return never allocates. A node
   names its grant by lease and part and holds no oop — the grant table confirms its target against
   the grant's coverage (`part_over`) —, so the index is no root, adds nothing to a collection's
-  root count and needs no tracing.
+  root count and needs no tracing. A tree's entry stays when its last part leaves, and stayed for every
+  object that was ever lent. *Since 2026-12-28* step 2 drops the entries of the empty trees once they are
+  more than half of all and more than 64 (`forget_emptied`), before the plan secures its own.
 - **The grant table** (`GrantTable`). `by_region` keeps only the grants with a part that is not a
   range (`Coverage::only_ranges`: a range, or a non-empty union of ranges only, is in no list),
   read through `subtrees_of`; every range part of every live grant, a listed union's included, is
   in the index; `ranged` counts per region its grants of ranges only, which `region_has_grants`
-  reads and which tells the rare paths below whether to look for them. The queries are
+  reads and which tells the rare paths below whether to look for them. Both kept an entry for every region
+  that was ever lent in. *Since 2026-12-28* they go with the region's record (`retire`): a region with a
+  live grant never retires, and in one that does nobody lends any more. The queries are
   `visit_ranges_over(probe, f)` — `range_overlaps`' rule, a positive part meeting the slots or, for
   an access to the named slots, any part over them —, `any_range_over`, `find_range_over` and
   `names_object`; `ranges_of` and `of_region` are gone.

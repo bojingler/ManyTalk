@@ -2003,8 +2003,10 @@ impl AuthorityTables {
         }
         let mut stack = Vec::new();
         for (&region, &(kind, sealed)) in &retiring {
-            // The region's range index goes with its footprint records (E.4 e).
+            // The region's range index goes with its footprint records (E.4 e), and what the grants
+            // keep for it: nobody lends in it any more, since only its owner did, who has gone.
             self.ranges.remove(&region);
+            self.grants.forget_region(RegionId(region));
             let entry = self
                 .regions
                 .remove(&region)

@@ -7,7 +7,7 @@
 //! the footprint's validity, the requests' pairwise compatibility and their compatibility with
 //! the live grants —; [`AuthorityTables::reserve_grants`] secures the table's capacity outside
 //! acceptance; [`AuthorityTables::install_grants`] validates once more under the write lock and
-//! installs every grant or none, without allocating: the acceptance point. **Return** (B.6):
+//! installs every grant or none, in the room secured: the acceptance point. **Return** (B.6):
 //! [`AuthorityTables::remove_grant`] removes one, without allocating; it only restores authority,
 //! so it needs no quiescence.
 //!
@@ -1272,6 +1272,16 @@ impl GrantTable {
         self.by_holder.get(&pid).map_or(&[], Vec::as_slice)
     }
 
+    /// Forgets the lists of `region`, which retires: no grant names it any more, and none will.
+    pub(crate) fn forget_region(&mut self, region: RegionId) {
+        let listed = self.by_region.remove(&region.0);
+        let ranged = self.ranged.remove(&region.0);
+        debug_assert!(
+            listed.is_none_or(|l| l.is_empty()) && ranged.is_none_or(|n| n == 0),
+            "a region with a live grant never retires"
+        );
+    }
+
     /// Whether no grant lives.
     pub(crate) fn is_empty(&self) -> bool {
         let empty = self.by_lease.is_empty();
@@ -2507,6 +2517,12 @@ impl AuthorityTables {
     /// each holder's list by the grants it takes, a tree of the range index per target hash and a
     /// node per part that names slots (ADR-022 J row 4), and the room of the plan's pairwise check.
     pub fn reserve_grants(&mut self, requests: &[GrantRequest]) {
+        self.grants.ranges.forget_emptied();
+        self.secure_grants(requests);
+    }
+
+    /// [`reserve_grants`](Self::reserve_grants) with the entries that are there left alone.
+    fn secure_grants(&mut self, requests: &[GrantRequest]) {
         let n = requests.len();
         self.grants.by_lease.reserve(n);
         self.grants.shared.reserve(n);
@@ -2575,10 +2591,12 @@ impl AuthorityTables {
 
     /// Step 4 of B.3, the acceptance point: validates `requests` once more — another holder may
     /// have installed a grant since step 1 — and installs one grant per request under `leases`
-    /// (the indices the ledger reservation pre-assigned, in request order), all or none. Allocates
-    /// nothing after [`reserve_grants`](Self::reserve_grants) for the same requests. The caller
-    /// flushes the issuer's caches afterwards; under ownership no other principal can hold a
-    /// verdict the new grants suspend (B.3).
+    /// (the indices the ledger reservation pre-assigned, in request order), all or none. After
+    /// [`reserve_grants`](Self::reserve_grants) for the same requests it allocates nothing for the
+    /// table's room, unless another step 2 or acceptance came between, one of the same plan too:
+    /// what these took or dropped is secured again, after the validation and before the first
+    /// effect, and that may allocate. The caller flushes the issuer's caches afterwards; under
+    /// ownership no other principal can hold a verdict the new grants suspend (B.3).
     pub fn install_grants(
         &mut self,
         issuer: &AuthorityContext,
@@ -2626,8 +2644,9 @@ impl AuthorityTables {
         self.grants.scratch = scratch;
         validated.map_err(|(refusal, _)| refusal)?;
         // Nothing grows when step 2 reserved for these requests; an acceptance over the same
-        // region that ran in between may have taken that capacity, which this tops up.
-        self.reserve_grants(requests);
+        // region that ran in between may have taken that capacity, and another step 2 may have
+        // dropped an entry that was still empty, which this tops up.
+        self.secure_grants(requests);
         for (request, &lease) in requests.iter().zip(leases) {
             // §3.4.1, §4.14.2: from here on the grant suspends others, so an attempt that was
             // admitted before is placed before this event. A transaction-local grant suspends
@@ -5462,6 +5481,58 @@ mod tests {
         ));
         assert!(!union.has_ranges() && range(0, 1).has_ranges());
         assert_eq!(Tag(w.root.0), w.root.tag());
+    }
+
+    #[test]
+    fn nothing_stays_for_the_regions_and_objects_that_were_lent() {
+        // ADR-018 G.3, ADR-022 J row 4: 500 processes lend a region of their own and a range of an object
+        // in it, get both back and end. The grants keep no entry for the regions, and few for the
+        // objects. A plan whose entries another plan's step 2 has dropped is accepted all the same.
+        let mut w = world();
+        let object = |n: u32| Oop::small_integer(i64::from(n)).unwrap();
+        let regions = |w: &World| (w.t.grants.by_region.len(), w.t.grants.ranged.len());
+        let before = regions(&w);
+        for n in 0..500 {
+            let pid = 1_000 + u64::from(n);
+            let region = w.t.create_region(Domain::Process(pid));
+            let root = SubdivisionId(w.t.root_tag(region).0);
+            let owner = AuthorityContext::new(pid, region, root);
+            let whole = w.t.whole_region_footprint(pid, region).unwrap();
+            let range = w.t.register_range(pid, region, n, 4, 0, 2).unwrap();
+            let slots = (object(n), n, 0, 2);
+            for lent in [
+                request(&w, LeaseKind::Exclusive, (root, whole), 7),
+                range_request(&w, LeaseKind::Exclusive, range, slots, root, 7),
+            ] {
+                let lent = GrantRequest {
+                    region: Some(region),
+                    ..lent
+                };
+                let leases = w.install(&owner, vec![lent], 0).unwrap();
+                assert!(!w.t.retire_region(region), "a loan of it lives");
+                w.t.remove_grant(leases[0]).unwrap();
+            }
+            assert!(w.t.retire_region(region));
+        }
+        assert_eq!(regions(&w), before);
+        assert!(w.t.grants.ranges.entries() < 100);
+
+        let owner = w.owner.clone();
+        let of = |w: &mut World, n: u32| {
+            let range = w.t.register_range(1, w.region, n, 4, 0, 2).unwrap();
+            let slots = (object(n), n, 0, 2);
+            range_request(w, LeaseKind::Exclusive, range, slots, w.root, 7)
+        };
+        let mut plan: Vec<GrantRequest> = (1_000..1_200).map(|n| of(&mut w, n)).collect();
+        let leases: Vec<LeaseIdx> = (1..=200).map(lease).collect();
+        w.t.reserve_grants(&plan);
+        assert!(w.t.grants.ranges.entries() >= 200);
+        let other = of(&mut w, 2_000);
+        w.install(&owner, vec![other], 0).unwrap();
+        assert_eq!(w.t.grants.ranges.entries(), 1);
+        (w.t.install_grants(&owner, &mut plan, &leases)).unwrap();
+        assert_eq!(w.t.grants.ranges.len(), 201);
+        assert!((1_000..1_200).all(|n| w.t.grants.names_object(n, object(n))));
     }
 
     #[test]

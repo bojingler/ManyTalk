@@ -26,7 +26,9 @@
 //! [`RangeIndex::reserve`]), so that [`RangeIndex::insert`] at the acceptance point allocates
 //! nothing, and [`RangeIndex::remove`] never does: a return runs inside a settlement. A tree's
 //! entry stays when its last part leaves, as the per-hash lists of M4 did, so that a later
-//! acceptance over the same object finds it reserved.
+//! acceptance over the same object finds it reserved. Once more than half of the entries are of
+//! empty trees, step 2 drops these ([`RangeIndex::forget_emptied`]): they would else stay for every
+//! object that was ever lent.
 //!
 //! **No oops.** A node names its grant by lease and part; the grant table confirms a node's target
 //! against the grant's coverage, which the tables trace as their roots — the index adds no root,
@@ -93,7 +95,12 @@ pub(crate) struct RangeIndex {
     free_count: usize,
     /// How many parts are indexed.
     live: usize,
+    /// How many of `roots` are `NIL`: trees that a plan has secured, or whose last part has left.
+    emptied: usize,
 }
+
+/// So many entries of empty trees may always stay.
+const EMPTIED_KEPT: usize = 64;
 
 impl Default for RangeIndex {
     fn default() -> RangeIndex {
@@ -103,6 +110,7 @@ impl Default for RangeIndex {
             free: NIL,
             free_count: 0,
             live: 0,
+            emptied: 0,
         }
     }
 }
@@ -130,7 +138,27 @@ impl RangeIndex {
     /// Secures the entry of the tree of identity hash `hash` (B.3 step 2), so that an
     /// [`insert`](Self::insert) into it allocates nothing.
     pub(crate) fn reserve_tree(&mut self, hash: u32) {
-        self.roots.entry(hash).or_insert(NIL);
+        self.roots.entry(hash).or_insert_with(|| {
+            self.emptied += 1;
+            NIL
+        });
+    }
+
+    /// Drops the entries of the trees that are empty, once they are more than half of all and more
+    /// than [`EMPTIED_KEPT`]: in constant time for each part that left. Allocates nothing. For step 2,
+    /// before a plan secures its own. Another plan may have secured an entry that goes here and not
+    /// be accepted yet; its acceptance makes sure of its entries once more.
+    pub(crate) fn forget_emptied(&mut self) {
+        if self.emptied > EMPTIED_KEPT.max(self.roots.len() / 2) {
+            self.roots.retain(|_, root| *root != NIL);
+            self.emptied = 0;
+        }
+    }
+
+    /// How many trees have an entry, the empty ones among them.
+    #[cfg(test)]
+    pub(crate) fn entries(&self) -> usize {
+        self.roots.len()
     }
 
     /// Secures room for `parts` more nodes (B.3 step 2), the free ones counted.
@@ -166,9 +194,16 @@ impl RangeIndex {
             self.nodes[at as usize] = node;
             at
         };
-        let root = self.roots.get(&hash).copied().unwrap_or(NIL);
-        let root = self.insert_at(root, at);
-        self.roots.insert(hash, root);
+        let root = self.roots.get(&hash).copied();
+        self.emptied -= usize::from(root == Some(NIL));
+        let root = self.insert_at(root.unwrap_or(NIL), at);
+        // Not by `insert` alone, which makes room for one more also where the key is there.
+        match self.roots.get_mut(&hash) {
+            Some(entry) => *entry = root,
+            None => {
+                self.roots.insert(hash, root);
+            }
+        }
         self.live += 1;
     }
 
@@ -186,6 +221,7 @@ impl RangeIndex {
         if removed == NIL {
             return false;
         }
+        self.emptied += usize::from(root == NIL);
         let free = self.free;
         let node = &mut self.nodes[removed as usize];
         node.left = free;
@@ -422,6 +458,8 @@ mod tests {
                 assert_eq!(n.max_end, max_end, "the greatest end of the subtree");
                 (1 + cl + cr, max_end)
             }
+            let empty = self.roots.values().filter(|&&root| root == NIL).count();
+            assert_eq!(self.emptied, empty, "the empty trees counted");
             self.roots
                 .values()
                 .map(|&root| walk(self, root, None, None, u32::MAX).0)
@@ -585,6 +623,34 @@ mod tests {
             }
         }
         assert_eq!(index.check(), 10_000);
+    }
+
+    #[test]
+    fn the_entries_of_empty_trees_go_once_they_are_the_greater_part() {
+        // An object that was lent once would else keep its entry for the session.
+        let mut index = RangeIndex::default();
+        let trees = |keep: bool| (0..1_000u32).filter(move |hash| (hash % 10 == 0) == keep);
+        for hash in 0..1_000 {
+            index.reserve_tree(hash);
+            index.reserve(1);
+            index.insert(hash, hash, 1, LeaseIdx::new(hash, 0), 0);
+        }
+        for hash in trees(false) {
+            assert!(index.remove(hash, hash, LeaseIdx::new(hash, 0), 0));
+        }
+        assert_eq!((index.check(), index.entries()), (100, 1_000));
+        index.forget_emptied();
+        assert_eq!((index.check(), index.entries()), (100, 100));
+        for hash in trees(true) {
+            let part = (hash, 1, LeaseIdx::new(hash, 0), 0);
+            assert_eq!(index.overlapping(hash, 0, 1_000), [part]);
+        }
+        // A few may stay, and as many as there are others.
+        for (secured, entries) in [(64, 164), (100, 200), (101, 100)] {
+            (2_000..2_000 + secured).for_each(|hash| index.reserve_tree(hash));
+            index.forget_emptied();
+            assert_eq!((index.check(), index.entries()), (100, entries));
+        }
     }
 
     #[test]

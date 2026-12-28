@@ -561,6 +561,9 @@ with one of these names is refused when its image is built: give it another name
 - **A union of footprints can be lent however deep unions lie within it** (§4.13.1; ADR-018's amendment on the parts of a
   descriptor). A program that collects footprints one by one, `FootprintDescriptor unionOf: { union. next }`, had a valid
   union, and from the tenth footprint on a borrow of it was refused with `InvalidFootprint`. In 0.10.1 and before.
+- **Nothing is kept for a region that is gone because something in it was once lent** (ADR-018 G.3, ADR-022's amendment on
+  the range index). Each such region cost some 70 to 100 bytes until the program ended, and each object of which a range was
+  lent an entry of its own. In 0.10.1 and before.
 - **The numbers of the regions and the footprints no longer run out** (ADR-018 G.3). A session had 4,294,967,295 of
   each. Every actor takes a region number, and so does each future and each task that allocates, and each region that a
   program creates; every footprint takes a number, a registered range for example. At 100,000 a second they lasted
