@@ -177,6 +177,15 @@ class SeededDisagreementTests(unittest.TestCase):
     def test_the_helpers(self):
         self.assertEqual(level0_diff.without_seed("[seed 17] boom [seed 2]"), "boom [seed 2]")
         self.assertEqual(level0_diff.program_trace(["a", "level0Issued", "b", "level0Rewound"]), ["a", "b"])
+
+    def test_the_end_of_a_turn_that_began_before_the_test_is_left_out(self):
+        # A redefined global is told to the image's own actor, whose turn may outlive the test that did it.
+        trace = level0_diff.program_trace
+        self.assertEqual(trace(["childAccepted", "actorTurnEnded", "atomicEntered"]), ["childAccepted", "atomicEntered"])
+        own = ["actorTurnStarted", "a", "actorTurnEnded", "b"]
+        self.assertEqual(trace(own), own)
+        self.assertEqual(trace(["actorTurnEnded", *own]), own)
+        self.assertEqual(trace([*own, "actorTurnEnded"]), own)
         self.assertEqual(level0_diff.parse_workload_line("noise\n'0 3 2 #(1 ''a'' 2)'\n"), (0, 3, 2, "#(1 'a' 2)"))
         self.assertIsNone(level0_diff.parse_workload_line("'0 3 #(1 2)'\n"), "since WS-D9.2 four fields")
         self.assertIsNone(level0_diff.parse_workload_line("#(1 2)\n"))

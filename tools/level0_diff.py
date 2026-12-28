@@ -98,7 +98,8 @@ The rules of a comparison (F.2, K.4):
   attempts it interleaves being invisible to the program (F.2) — the pass trace the results file
   records (``checkpoints``: a failing entry's, and since WS-D8.2 a passing single-seed scripted
   test's) is compared flag on against off with the runtime-internal ``level0…`` names left out
-  (ADR-022 L1.1's departure 10: every attempt's arrivals are recorded). The tests are named in
+  (ADR-022 L1.1's departure 10: every attempt's arrivals are recorded), and without the end of a turn
+  that an actor had begun before the test. The tests are named in
   ``conformance/level0-trace-tests.toml``: the results file names no process and no role, so the
   list is how a test is recognised as single-process (F.2's explicit list). A trace is compared in
   a pair of single-seed runs of one executor and one seed; a listed test without a trace in such a
@@ -459,8 +460,18 @@ def load_trace_tests(path: Path) -> list[str]:
 
 
 def program_trace(checkpoints: list[str]) -> list[str]:
-    """A pass trace with the runtime-internal ``level0…`` names left out (ADR-022 N.2)."""
-    return [name for name in checkpoints if not name.startswith(LEVEL0_CHECKPOINT)]
+    """A pass trace with the runtime-internal ``level0…`` names left out (ADR-022 N.2), and the end of an
+    actor's turn that had begun before the test: a turn that the test before it left behind, which ends
+    wherever the scheduler puts it."""
+    trace, begun = [], 0
+    for name in checkpoints:
+        if name.startswith(LEVEL0_CHECKPOINT):
+            continue
+        if name == "actorTurnEnded" and begun == 0:
+            continue
+        begun += (name == "actorTurnStarted") - (name == "actorTurnEnded")
+        trace.append(name)
+    return trace
 
 
 def compare_traces(oracle: Results, flagged: Results, tests: list[str]) -> Report:
