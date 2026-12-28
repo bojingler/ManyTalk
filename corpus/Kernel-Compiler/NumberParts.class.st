@@ -375,8 +375,8 @@ NumberParts >> integerValue [
 		ifTrue: [ digits ]
 		ifFalse: [
 			exponent > 0
-				ifTrue: [ LongArithmetic new times: digits by: (radix raisedTo: exponent) ]
-				ifFalse: [ (LongArithmetic new divide: digits by: (radix raisedTo: exponent negated)) at: 1 ] ].
+				ifTrue: [ LongArithmetic times: digits by: (radix raisedTo: exponent) ]
+				ifFalse: [ LongArithmetic divide: digits by: (radix raisedTo: exponent negated) into: [ :quotient :rest | quotient ] ] ].
 	^ negative ifTrue: [ scaled negated ] ifFalse: [ scaled ]
 ]
 

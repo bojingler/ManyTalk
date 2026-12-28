@@ -843,8 +843,9 @@ bound on its digits (§1.11 knows none). The work can neither be cancelled nor b
 the midst of a compilation or a lowering that is one primitive. `asNumber`, `readFrom:`, `Json parse:` and
 `printString` work in the image. They put a long number together from halves and divide it into halves, and
 what they need of multiplication and division they ask for in pieces: one of them takes four million steps of
-one limb at most, some milliseconds (`LongArithmetic >> mostWork`). Between two pieces the process can be
+one limb at most, some milliseconds (`LongArithmetic class >> mostWork`). Between two pieces the process can be
 interrupted, and a collection waits no longer than for one. The work still grows with the square of the length.
+On the way there are Integers and blocks alone, so a number is read under any selected region (§4.12.2).
 A Float needs no long number: its first 800 digits decide it, and whether anything but zeros follows
 (`NumberParts class >> floatOfDigits:at:scale:`). An exponent, a scale and a radix are read no further than
 they can matter.

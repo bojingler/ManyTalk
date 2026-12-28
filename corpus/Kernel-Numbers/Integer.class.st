@@ -14,10 +14,35 @@ Class {
 { #category : #'instance creation' }
 Integer class >> base: base digits: count at: aBlock [
 	"The Integer that count digits of base, 36 at most, write, the most significant first: aBlock answers
-	the value of the one at an index. Many digits are put together from halves (LongArithmetic >>
-	base:digits:at:)."
-	count <= (self digitsTogetherIn: base) ifTrue: [ ^ self base: base digitsFrom: 1 to: count at: aBlock ].
-	^ LongArithmetic new base: base digits: count at: aBlock
+	the value of the one at an index, and is asked for each once, from the first to the last. Very many
+	digits are put together from halves (LongArithmetic class >> base:digits:at:). No object is
+	allocated but Integers, so that a number can be read whatever region the process has selected (§4.12.2)."
+	^ count <= (self digitsInGroupsIn: base)
+		ifTrue: [ self base: base digitsInGroupsFrom: 1 to: count at: aBlock ]
+		ifFalse: [ LongArithmetic base: base digits: count at: aBlock ]
+]
+
+{ #category : #'instance creation' }
+Integer class >> base: base digitsInGroupsFrom: first to: last at: aBlock [
+	"The Integer of these digits, one at least: as many as stay a SmallInteger are put together one by one,
+	and such a group goes behind the ones before it with one multiplication (base:digits:at:)."
+	| size power var value var next |
+	size := self digitsTogetherIn: base.
+	next := first + (last - first \\ size).
+	value := self base: base digitsFrom: first to: next at: aBlock.
+	next = last ifTrue: [ ^ value ].
+	power := base raisedTo: size.
+	[ next < last ] whileTrue: [
+		value := value * power + (self base: base digitsFrom: next + 1 to: next + size at: aBlock).
+		next := next + size ].
+	^ value
+]
+
+{ #category : #'instance creation' }
+Integer class >> digitsInGroupsIn: base [
+	"How many digits of base are read in groups. A thousand or so are some sixty short products, and
+	beyond that halves are less work."
+	^ (self digitsTogetherIn: base) * 64
 ]
 
 { #category : #'instance creation' }
@@ -42,8 +67,9 @@ Integer class >> readFrom: aStringOrStream [
 	Characters read from its position (Pharo's; slice WS-L1a): an optional - and decimal digits,
 	separators before them skipped; a stream is left right after the digits. InvalidArgument when
 	there are no digits, a stream left where it was. Number class >> readFrom: reads every
-	numeric literal."
-	| stream start var negative digits value |
+	numeric literal. Each element of a stream is read once and none is kept: 18 digits at a time are
+	put together to a SmallInteger, and that goes behind the ones before."
+	| stream start var negative var value var group var power var digits |
 	stream := aStringOrStream isString
 		ifTrue: [ ReadStream on: aStringOrStream ]
 		ifFalse: [ aStringOrStream ].
@@ -51,12 +77,22 @@ Integer class >> readFrom: aStringOrStream [
 	[ stream atEnd not and: [ stream peek isSeparator ] ] whileTrue: [ stream next ].
 	negative := stream atEnd not and: [ stream peek = $- ].
 	negative ifTrue: [ stream next ].
-	digits := OrderedCollection new.
-	[ stream atEnd not and: [ stream peek isDigit ] ] whileTrue: [ digits add: stream next digitValue ].
-	digits isEmpty ifTrue: [
+	value := 0.
+	group := 0.
+	power := 1.
+	digits := 0.
+	[ stream atEnd not and: [ stream peek isDigit ] ] whileTrue: [
+		group := group * 10 + stream next digitValue.
+		power := power * 10.
+		digits := digits + 1.
+		power = 1000000000000000000 ifTrue: [
+			value := value * power + group.
+			group := 0.
+			power := 1 ] ].
+	digits = 0 ifTrue: [
 		stream position: start.
 		^ InvalidArgument signal: 'no integer to read' ].
-	value := self base: 10 digits: digits size at: [ :index | digits at: index ].
+	value := value * power + group.
 	^ negative ifTrue: [ value negated ] ifFalse: [ value ]
 ]
 
@@ -397,7 +433,7 @@ Integer >> printOn: aStream base: base [
 	magnitude := self abs.
 	magnitude < base ifTrue: [ ^ aStream nextPut: (Character digitValue: magnitude) ].
 	(magnitude > SmallInteger maxVal and: [ base isInteger and: [ base between: 2 and: 36 ] ]) ifTrue: [
-		^ LongArithmetic new print: magnitude on: aStream base: base ].
+		^ LongArithmetic print: magnitude on: aStream base: base ].
 	digits := OrderedCollection new.
 	[ magnitude > 0 ] whileTrue: [
 		digits addFirst: (Character digitValue: magnitude \\ base).
@@ -408,13 +444,11 @@ Integer >> printOn: aStream base: base [
 { #category : #printing }
 Integer >> printOn: aStream base: base digits: count [
 	"The last count digits of the receiver, a natural number, with zeros before them where it has fewer."
-	| digits var rest |
-	digits := Array new: count.
-	rest := self.
-	count to: 1 by: -1 do: [ :index |
-		digits at: index put: rest \\ base.
-		rest := rest // base ].
-	digits do: [ :each | aStream nextPut: (Character digitValue: each) ]
+	| var power |
+	power := base raisedTo: count - 1.
+	count timesRepeat: [
+		aStream nextPut: (Character digitValue: self // power \\ base).
+		power := power // base ]
 ]
 
 { #category : #printing }
