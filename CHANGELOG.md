@@ -513,6 +513,9 @@ with one of these names is refused when its image is built: give it another name
   every connection has one, by which the image's `NetListener` and `NetSocket` name it. They had 32 bits and began
   again after 2³², which a thousand connections a second reach in 50 days; a new connection could then take the
   place of one that was still open. They have 64 bits now.
+- **`manytalk convert --initialised` converts a first statement whose value has a first statement of its own to fold**
+  (ADR-012), as in `| a | a := [ | b | b := 1. b ] value. ^ a`. It ended with a panic and wrote nothing; the value takes
+  along now what is folded within it, however deep. In 0.10.1 and before.
 
 ### Known limits
 

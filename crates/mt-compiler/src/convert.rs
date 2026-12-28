@@ -227,16 +227,56 @@ fn to_immutable(
         let marked: Vec<Span> = conversion.marked.iter().map(|m| m.declaration).collect();
         let mut folds = Vec::new();
         for_each_scope(node, &mut |temporaries, statements| {
-            if let Some(edits) = fold(source, &analysis, &marked, temporaries, statements) {
-                folds.push(edits);
-            }
+            folds.extend(fold(source, &analysis, &marked, temporaries, statements));
         });
         conversion.folded = folds.len();
-        conversion.edits.extend(folds.into_iter().flatten());
+        folds.sort_by_key(|fold| fold.statement.start);
+        conversion.edits.extend(fold_edits(source, &folds));
     }
 }
 
-/// The edits folding a scope's first statement into an initialised declaration, if it binds a
+/// A scope's first statement that becomes an initialised declaration.
+struct Fold {
+    /// Where the initialiser goes: behind the temporary's name in its bar.
+    declaration: usize,
+    /// The statement with the full stop and the white space after it.
+    statement: Span,
+    /// The value it assigns, which moves.
+    value: Span,
+    /// Whether the value is a primary, which needs no parentheses.
+    primary: bool,
+}
+
+/// The edits of `folds`, sorted by their statements. A value that moves takes along the folds of the
+/// scopes within it, applied to its text, so that no two edits meet.
+fn fold_edits(source: &str, folds: &[Fold]) -> Vec<TextEdit> {
+    let mut edits = Vec::new();
+    let mut rest = folds;
+    while let [fold, others @ ..] = rest {
+        let within = others.partition_point(|other| other.statement.start < fold.value.end);
+        let (inner, after) = others.split_at(within);
+        let mut moved = fold_edits(source, inner);
+        moved.sort_by_key(|edit| (edit.span.start, edit.span.end));
+        for edit in &mut moved {
+            let from = fold.value.start;
+            edit.span = Span::new(edit.span.start - from, edit.span.end - from);
+        }
+        let value = apply_edits(fold.value.slice(source), &moved);
+        edits.push(TextEdit::insert(
+            fold.declaration,
+            if fold.primary {
+                format!(" := {value}")
+            } else {
+                format!(" := ({value})")
+            },
+        ));
+        edits.push(TextEdit::delete(fold.statement));
+        rest = after;
+    }
+    edits
+}
+
+/// The fold of a scope's first statement into an initialised declaration, if it binds a
 /// conforming plain temporary of the scope and the bar has no initialised declaration.
 fn fold(
     source: &str,
@@ -244,7 +284,7 @@ fn fold(
     marked: &[Span],
     temporaries: &[Temporary],
     statements: &[Statement],
-) -> Option<Vec<TextEdit>> {
+) -> Option<Fold> {
     if temporaries
         .iter()
         .any(|t| matches!(t.form, TemporaryForm::Initialised { .. }))
@@ -281,17 +321,13 @@ fn fold(
         // that temporary's statement (or, in a loop body, before its reset); keep the statement.
         return None;
     }
-    let value_text = value.span().slice(source);
-    let initialiser = if is_primary(value) {
-        value_text.to_string()
-    } else {
-        format!("({value_text})")
-    };
     let removal_end = skip_whitespace(source, statement_end(source, span.end));
-    Some(vec![
-        TextEdit::insert(temporary.variable.span.end, format!(" := {initialiser}")),
-        TextEdit::delete(Span::new(span.start, removal_end)),
-    ])
+    Some(Fold {
+        declaration: temporary.variable.span.end,
+        statement: Span::new(span.start, removal_end),
+        value: value.span(),
+        primary: is_primary(value),
+    })
 }
 
 /// Whether `expression` mentions one of `names` (as a variable or an assignment target,
@@ -944,6 +980,22 @@ mod tests {
             folded("foo | var y x | x := y. y := 2. ^ x"),
             "foo | var y x | x := y. y := 2. ^ x"
         );
+        // A value that moves takes along what is folded within it, however deep; what comes after the
+        // statement is folded in its place, and converting again changes nothing.
+        for (source, expected) in [
+            (
+                "foo | a | a := [ | b | b := 1. b ] value. ^ a",
+                "foo | a := ([ | b := 1 | b ] value) | ^ a",
+            ),
+            (
+                "foo | a | a := [ | b | b := [ | c | c := 1 + 2. c ]. b value ]. ^ [ | d | d := a. d value ]",
+                "foo | a := [ | b := [ | c := (1 + 2) | c ] | b value ] | ^ [ | d := a | d value ]",
+            ),
+        ] {
+            assert_eq!(folded(source), expected);
+            assert_eq!(folded(expected), expected);
+            assert_eq!(to_classic(expected), source);
+        }
         // The round trip through the classic form is exact for one statement per line.
         for source in [
             "foo\n\t| x |\n\tx := self bar.\n\t^ x",
