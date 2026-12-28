@@ -181,6 +181,8 @@ struct Scope {
     captures: BTreeMap<(u16, u16), CaptureKind>,
     uses_self: bool,
     has_nlr: bool,
+    /// Whether the code emitted so far has a non-local return, here or in a nested block.
+    returns_home: bool,
     /// Nesting of inlined loop bodies being compiled in this scope.
     loop_depth: u32,
     hidden: u32,
@@ -202,6 +204,7 @@ impl Scope {
             captures: BTreeMap::new(),
             uses_self: false,
             has_nlr: false,
+            returns_home: false,
             loop_depth: 0,
             hidden: 0,
             assign_once: BTreeSet::new(),
@@ -1286,11 +1289,20 @@ impl<'a> Compiler<'a> {
             ));
         }
         let depth = self.depth();
+        use Instruction as I;
         if self.expression(value)? == Flow::Diverges {
             self.set_depth(depth);
+            // Nothing reaches the store, but the block captures the variable that its source names,
+            // as it does with a statement that nothing reaches; left out, the store would
+            // contradict the manifest.
+            if let Binding::Temp { level, slot, .. } = binding
+                && level > 0
+            {
+                self.emit(I::PushNil);
+                self.emit(I::PopStoreOuterTemporary { level, index: slot });
+            }
             return Ok(Flow::Diverges);
         }
-        use Instruction as I;
         match binding {
             Binding::Temp { level: 0, slot, .. } => self.emit(if for_effect {
                 I::PopStoreTemporary(slot)
@@ -1409,12 +1421,7 @@ impl<'a> Compiler<'a> {
             }
         }
         match last {
-            Statement::Return { value, .. } => {
-                self.mark_non_local_return();
-                if self.expression(value)? == Flow::Value {
-                    self.emit(Instruction::ReturnNonLocal);
-                }
-            }
+            Statement::Return { value, .. } => self.non_local_return(value)?,
             Statement::Expression(expression) => {
                 if self.expression(expression)? == Flow::Value {
                     self.emit(Instruction::ReturnBlock);
@@ -1444,15 +1451,29 @@ impl<'a> Compiler<'a> {
     /// non-local return of the enclosing real block.
     fn inlined_return(&mut self, value: &Expression) -> Result<()> {
         if self.scopes.len() > 1 {
-            self.mark_non_local_return();
+            return self.non_local_return(value);
         }
         if self.expression(value)? == Flow::Value {
-            self.emit(if self.scopes.len() == 1 {
-                Instruction::ReturnMethod
-            } else {
-                Instruction::ReturnNonLocal
-            });
+            self.emit(Instruction::ReturnMethod);
         }
+        Ok(())
+    }
+
+    /// `^ value` in a real block. The block contains the return as its source does (§6.9.6), also
+    /// where the value is a loop without an end and nothing reaches the instruction: left out, it
+    /// would contradict the block's flag.
+    fn non_local_return(&mut self, value: &Expression) -> Result<()> {
+        self.mark_non_local_return();
+        let depth = self.depth();
+        if self.expression(value)? == Flow::Diverges {
+            if self.scope().returns_home {
+                return Ok(());
+            }
+            self.set_depth(depth);
+            self.emit(Instruction::PushNil);
+        }
+        self.scope_mut().returns_home = true;
+        self.emit(Instruction::ReturnNonLocal);
         Ok(())
     }
 
@@ -1731,6 +1752,7 @@ impl<'a> Compiler<'a> {
         self.initialise(&block.temporaries)?;
         self.block_body(&block.statements)?;
         let scope = self.scopes.pop().expect("block scope");
+        self.scope_mut().returns_home |= scope.has_nlr;
         let depth = self.scopes.len() as u16;
         self.keep_name(self.class_name.len(), 1, block.span)?;
         self.keep_name(self.selector.len(), 1, block.span)?;

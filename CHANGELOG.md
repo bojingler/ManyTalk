@@ -401,6 +401,9 @@ with one of these names is refused when its image is built: give it another name
   signal a `CompilationError`, and `manytalk build` a compile error: "names too long", with the position. The save
   refused such a method already, in other words and without a position. A name of up to 64 bytes is not counted, and the
   corpus' own method with the most long names keeps one kilobyte of them. In 0.10.1 and before.
+- **A loop without an end can be returned or assigned in a block,** as in `[ ^ [ self serve ] repeat ]` or
+  `on: Error do: [ :e | answer := [ e retry ] repeat ]`. Until now both compilers refused the method with an internal
+  error, "generated code failed verification". At a method's top level it compiled. In 0.10.1 and before.
 - **Loops one in another compile in time.** The compiler, and the one in the image, looked through the body of an
   inlined loop two or three times, and at each level again: 20 loops with a temporary each took 12 seconds, two more
   took a minute and a half, and collections waited as long. Now 1,000 take a tenth of a second. And a save in the

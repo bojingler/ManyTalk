@@ -896,7 +896,14 @@ CodeGenerator >> assignment: aTargetNode value: aValueNode forEffect: aBoolean [
 			problem: 'cannot store into ' , ((binding at: 4) == #argument ifTrue: [ 'argument' ] ifFalse: [ 'binding (a binding-block parameter, an ifNotNil: parameter or a loop variable)' ]) , ' ' , aTargetNode name asString , ': arguments are immutable bindings (ADR-004, §6.8.4)'
 			at: aTargetNode ].
 	depth := self depth.
-	(self expression: aValueNode) == #diverges ifTrue: [ self setDepth: depth. ^ #diverges ].
+	(self expression: aValueNode) == #diverges ifTrue: [
+		self setDepth: depth.
+		"Nothing reaches the store, but the block captures the variable that its source names, as it does
+		with a statement that nothing reaches; left out, the store would contradict the manifest."
+		(kind == #temp and: [ (binding at: 2) > 0 ]) ifTrue: [
+			self emit: #pushNil.
+			self emit: #popStoreOuterTemporary a: (binding at: 2) b: (binding at: 3) ].
+		^ #diverges ].
 	kind == #temp ifTrue: [
 		(binding at: 2) = 0
 			ifTrue: [ self emit: (aBoolean ifTrue: [ #popStoreTemporary ] ifFalse: [ #storeTemporary ]) a: (binding at: 3) ]
@@ -964,9 +971,7 @@ CodeGenerator >> blockBody: statementNodes [
 	1 to: statementNodes size - 1 do: [ :index | self effect: (statementNodes at: index) ].
 	last := statementNodes last.
 	last isReturnNode
-		ifTrue: [
-			self markNonLocalReturn.
-			(self expression: last value) == #value ifTrue: [ self emit: #returnNonLocal ] ]
+		ifTrue: [ self nonLocalReturn: last value ]
 		ifFalse: [ (self expression: last) == #value ifTrue: [ self emit: #returnBlock ] ]
 ]
 
@@ -986,9 +991,24 @@ CodeGenerator >> inlinedStatementsForEffect: statementNodes [
 CodeGenerator >> inlinedReturn: aValueNode [
 	"^ inside an inlined block: a method return at method level, else a non-local return of the
 	enclosing real block."
-	scopes size > 1 ifTrue: [ self markNonLocalReturn ].
-	(self expression: aValueNode) == #value ifTrue: [
-		self emit: (scopes size = 1 ifTrue: [ #returnMethod ] ifFalse: [ #returnNonLocal ]) ]
+	scopes size > 1 ifTrue: [ ^ self nonLocalReturn: aValueNode ].
+	(self expression: aValueNode) == #value ifTrue: [ self emit: #returnMethod ]
+]
+
+{ #category : #statements }
+CodeGenerator >> nonLocalReturn: aValueNode [
+	"^ value in a real block. The block contains the return as its source does (§6.9.6), also where the
+	value is a loop without an end and nothing reaches the instruction: left out, it would contradict the
+	block's flag (Compiler::non_local_return)."
+	| depth |
+	self markNonLocalReturn.
+	depth := self depth.
+	(self expression: aValueNode) == #diverges ifTrue: [
+		self scope returnsHome ifTrue: [ ^ self ].
+		self setDepth: depth.
+		self emit: #pushNil ].
+	self scope beReturningHome.
+	self emit: #returnNonLocal
 ]
 
 { #category : #statements }
@@ -1163,6 +1183,7 @@ CodeGenerator >> closure: aBlockNode [
 	self initialise: aBlockNode temporaries.
 	self blockBody: aBlockNode statements.
 	scope := self popScope.
+	scope hasNlr ifTrue: [ self scope beReturningHome ].
 	depth := scopes size.
 	self keepName: className times: 1 at: aBlockNode.
 	self keepName: selector times: 1 at: aBlockNode.

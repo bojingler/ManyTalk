@@ -867,6 +867,13 @@ project had no image any more. So its parser counts what the Rust parser counts 
 sources, with the same words at the same place (`Parser class >> mostLevels`, `mostBlocks`): in a save, and
 in the methods of a class definition before the class is defined.
 
+**What nothing reaches.** `[ … ] repeat` never completes, so the code generator leaves out what would take its
+value. Two things say what a block contains, though, whether or not it is reached: the flag for a non-local
+return, by which a safe callable is refused (§6.9.6), and the manifest (§6.8.3). So `^` and a store into a
+variable of a scope around are emitted behind such a loop too, where nothing reaches them; a statement behind
+it always was. Without them the verifier refused the block. What is an argument beside such a loop, or an arm
+behind it, is not compiled at all, as before, and neither flag nor manifest names it.
+
 The header of a Tonel file nests at most 256 arrays and dictionaries; the keys that mean something take
 four at most.
 

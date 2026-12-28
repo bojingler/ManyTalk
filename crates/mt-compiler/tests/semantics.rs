@@ -858,3 +858,33 @@ fn a_selectors_arity_is_its_patterns() {
         );
     }
 }
+
+/// A loop without an end is a value that never comes. The return or the store behind it is not
+/// reached, but the block contains it, as it contains a statement behind such a loop: the flag and
+/// the manifest that say so are those of the code. `compile` verifies each.
+#[test]
+fn a_loop_without_an_end_may_be_returned_or_assigned_in_a_block() {
+    let returned = compile("m ^ [ ^ [ self foo ] repeat ]");
+    let block = returned.blocks()[0];
+    assert!(block.contains_lexical_nlr);
+    assert!(block.manifest.references_self());
+
+    let source = "m: b | var t | b on: Error do: [ :e | t := [ e retry ] repeat ]";
+    let assigned = compile(source);
+    assert_eq!(
+        assigned.blocks()[0].manifest.entries,
+        [entry("t", CaptureKind::MutableCell, 1, 1)]
+    );
+    // A return that the code has anyway is not added again.
+    let twice = compile("m ^ [ :x | ^ x ifTrue: [ ^ 1 ] ifFalse: [ ^ 2 ] ]");
+    let code = mt_compiler::disassemble_method(&twice);
+    assert_eq!(code.matches("returnNonLocal").count(), 2, "{code}");
+    // At the method's top level nothing says that the instruction is there, and it is left out.
+    for source in [
+        "m ^ [ self foo ] repeat",
+        "m | var t | t := [ self foo ] repeat",
+    ] {
+        let code = mt_compiler::disassemble_method(&compile(source));
+        assert!(!code.contains("popStoreTemporary"), "{code}");
+    }
+}

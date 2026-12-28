@@ -8,13 +8,14 @@ literals share one slot, blocks never), the operand-stack bookkeeping (depth and
 captures of outer slots my code or a nested block uses — keyed by level and slot, each
 { level. slot. kind } with the capture kind the slot's kind implies (§6.8.3), sorted by (level,
 slot) for the manifest —, whether self, an instance variable or super is used (usesSelf), whether a
-^ occurs lexically inside (hasNlr), the nesting of inlined loop bodies being compiled (loopDepth),
+^ occurs lexically inside (hasNlr), whether the code emitted so far has a non-local return, here or in
+a nested block (returnsHome), the nesting of inlined loop bodies being compiled (loopDepth),
 the count of hidden slots (limit#1) and the slots of assign-once bindings that their one statement
 binds (assignOnce). An identity object of one compilation."
 Class {
 	#name : #CodeScope,
 	#superclass : #IdentityObject,
-	#instVars : [ 'isBlock', 'temps', 'frames', 'code', 'literals', 'literalKeys', 'depth', 'maxDepth', 'captures', 'usesSelf', 'hasNlr', 'loopDepth', 'hidden', 'assignOnce' ],
+	#instVars : [ 'isBlock', 'temps', 'frames', 'code', 'literals', 'literalKeys', 'depth', 'maxDepth', 'captures', 'usesSelf', 'hasNlr', 'returnsHome', 'loopDepth', 'hidden', 'assignOnce' ],
 	#category : 'Kernel-Compiler'
 }
 
@@ -37,6 +38,7 @@ CodeScope >> setBlock: aBoolean [
 	captures := Dictionary new.
 	usesSelf := false.
 	hasNlr := false.
+	returnsHome := false.
 	loopDepth := 0.
 	hidden := 0.
 	assignOnce := Set new
@@ -153,6 +155,16 @@ CodeScope >> nextHiddenNumber [
 CodeScope >> assignOnce [
 	"The slots of the assign-once bindings their one statement binds."
 	^ assignOnce
+]
+
+{ #category : #accessing }
+CodeScope >> returnsHome [
+	^ returnsHome
+]
+
+{ #category : #accessing }
+CodeScope >> beReturningHome [
+	returnsHome := true
 ]
 
 { #category : #frames }
