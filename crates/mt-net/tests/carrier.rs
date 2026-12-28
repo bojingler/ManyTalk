@@ -1092,7 +1092,13 @@ fn a_waiting_connect_reaches_a_machine_far_off() {
         connect(addr, 5_000),
         Ok(Outcome::Connected { .. })
     ));
-    assert!(listener.accept().is_ok());
+    // The connecting side may know of the connection before the listener has it to give.
+    let until = Instant::now() + Duration::from_secs(5);
+    while let Err(error) = listener.accept() {
+        assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+        assert!(Instant::now() < until, "no connection arrived");
+        std::thread::sleep(Duration::from_millis(1));
+    }
     assert_eq!(
         listener.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
