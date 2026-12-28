@@ -77,7 +77,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **The poll of the sources root asks whether the process may read the paths that it is given** (§4.1; ADR-002's
   note on primitives), the Array and each path in it. In 0.10.1 and before, the host read them without asking. Now a
   refusal is an `OwnershipError`, as for a single String, and the host is given nothing. An Array in a shared
-  region, or one with a path there, is refused with an `Error`.
+  region, or one with a path there, is refused with an `Error`, and so is one of more than 65,536 paths. The tools
+  ask for a longer list in portions, so any number of files can have changed on disk.
 - **A value class with a very long Array of fields no longer holds up every other process** (§27.2; ADR-002's note
   on primitives). What `ValueClass named:fields:` is given is read in one go, up to 65,536 slots, and beyond that it
   is refused with `InvalidDeclaration`. In 0.10.1 and before, numbers and `nil` were not counted: an Array of a

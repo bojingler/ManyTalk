@@ -4,7 +4,7 @@ Since slice WS-MV5 (ADR-035 K.7, K.8) I stand in for the host's bases too, once 
 Class {
 	#name : #RecordingFiles,
 	#superclass : #IdentityObject,
-	#instVars : [ 'contents', 'writes', 'refused', 'bases', 'writer', 'textFiles', 'adoptions', 'takingOver', 'setAside' ],
+	#instVars : [ 'contents', 'writes', 'refused', 'bases', 'writer', 'textFiles', 'adoptions', 'takingOver', 'setAside', 'pathsAtOnce', 'unanswered' ],
 	#category : 'Web-Tools'
 }
 
@@ -135,10 +135,32 @@ RecordingFiles >> textFiles: anInteger [
 ]
 
 { #category : #bases }
+RecordingFiles >> pathsAtOnce [
+	"How many paths a poll may name (pathsAtOnce:), as SystemSources says it for the host."
+	^ pathsAtOnce ifNil: [ SystemSources pathsAtOnce ]
+]
+
+{ #category : #bases }
+RecordingFiles >> pathsAtOnce: anInteger [
+	"Refuse a poll that names more than anInteger paths, as the host refuses a list beyond its bound."
+	pathsAtOnce := anInteger
+]
+
+{ #category : #bases }
+RecordingFiles >> refusePollOf: aRelativePathOrNil texts: aBoolean [
+	"Refuse, until I am told another, every poll with or without texts that names aRelativePathOrNil."
+	unanswered := { aRelativePathOrNil. aBoolean }
+]
+
+{ #category : #bases }
 RecordingFiles >> diverged: somePathsOrNil texts: aBoolean [
 	"As the host's sourcesDiverged (SystemSources diverged:texts:): JSON text of the files that differ from their bases — every one, or those somePathsOrNil names, relative to the writer's directory —, each with its hash and its base's and, with aBoolean, both texts for at most textFiles files (the others deferred); an Error without bases."
 	| candidates files var handed |
 	bases isNil ifTrue: [ ^ self error: 'no sources root is granted' ].
+	somePathsOrNil isNil ifFalse: [
+		somePathsOrNil size > self pathsAtOnce ifTrue: [ ^ self error: 'too many paths' ].
+		(unanswered notNil and: [ (unanswered at: 2) = aBoolean and: [ somePathsOrNil includes: (unanswered at: 1) ] ])
+			ifTrue: [ ^ self error: 'no answer' ] ].
 	candidates := Set new.
 	somePathsOrNil isNil
 		ifTrue: [

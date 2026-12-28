@@ -689,6 +689,62 @@ SourcesWriterTest >> testTheComparisonIsLinearInAFilesMethodsAndNotRedone [
 	self assert: 0 equals: writer compareSteps - before
 ]
 
+{ #category : #support }
+SourcesWriterTest >> filesChanged: aNumber atOnce: anInteger [
+	"The paths of aNumber files, in order, each of which differs from its base in one method; a poll may name anInteger of them."
+	| paths |
+	paths := (1 to: aNumber) collect: [ :i | 'Web-Tools/SourcesWriterProbe', i printString, '.class.st' ].
+	#(nil 1) do: [ :changing |
+		paths doWithIndex: [ :path :i |
+			files at: '/sources/', path put: (self probeClassFile: 'SourcesWriterProbe', i printString methods: 2 changing: changing) ].
+		changing isNil ifTrue: [ files takeBases ] ].
+	files pathsAtOnce: anInteger.
+	^ paths asArray
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testMoreFilesThanTheHostTakesAtOnceAreAskedForInPortions [
+	"A checkout can change more files than the host takes in one list: all are compared, announced in the order of their
+	paths, whether the poll names them or not. One that is back at its base is forgotten, and no other."
+	| paths var polled |
+	paths := self filesChanged: 5 atOnce: 2.
+	{ nil. paths reversed asReadOnlyCopy } do: [ :named | | seq |
+		writer := SourcesWriter on: '/sources' files: files.
+		seq := SystemChangeNotifier latestSeq.
+		polled := writer diskChangesOf: named.
+		self assert: paths equals: (polled collect: [ :entry | entry at: 1 ]) asArray.
+		self assert: #(1 1 1 1 1) asArray equals: (polled collect: [ :entry | (entry at: 3) size ]) asArray.
+		SystemChangeNotifier flush.
+		self
+			assert: #('SourcesWriterProbe1' 'SourcesWriterProbe2' 'SourcesWriterProbe3' 'SourcesWriterProbe4' 'SourcesWriterProbe5') asArray
+			equals: ((((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each kind == #methodOnDisk ])
+				collect: [ :each | each className asString ]) asArray ].
+	files at: '/sources/', (paths at: 3) put: (self probeClassFile: 'SourcesWriterProbe3' methods: 2 changing: nil).
+	polled := writer diskChangesOf: paths asReadOnlyCopy.
+	self assert: (paths copyWithout: (paths at: 3)) equals: (polled collect: [ :entry | entry at: 1 ]) asArray.
+	self assert: #(1 1 1 1) asArray equals: (polled collect: [ :entry | (entry at: 3) size ]) asArray
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAPortionWithoutAnAnswerLosesNothing [
+	"Asked for its texts, a portion without an answer leaves its own files to the next poll. Asked which files differ, it
+	leaves everything as it was: a file that nobody has asked for is not back at its base."
+	| paths var polled |
+	paths := self filesChanged: 5 atOnce: 2.
+	files refusePollOf: (paths at: 3) texts: true.
+	self assert: { paths at: 1. paths at: 2. paths at: 5 } equals: (writer poll collect: [ :entry | entry at: 1 ]) asArray.
+	files refusePollOf: nil texts: true.
+	polled := writer poll.
+	self assert: paths equals: (polled collect: [ :entry | entry at: 1 ]) asArray.
+	files refusePollOf: (paths at: 5) texts: false.
+	files at: '/sources/', (paths at: 1) put: (self probeClassFile: 'SourcesWriterProbe1' methods: 2 changing: nil).
+	self assert: polled equals: (writer diskChangesOf: paths asReadOnlyCopy).
+	files refusePollOf: nil texts: false.
+	self
+		assert: (paths copyFrom: 2 to: 5)
+		equals: ((writer diskChangesOf: paths asReadOnlyCopy) collect: [ :entry | entry at: 1 ]) asArray
+]
+
 { #category : #tests }
 SourcesWriterTest >> testAPollHandsOverAFewFilesAndComparesTheRestLater [
 	"The review of slice WS-MV5, M2: the host hands over the texts of a few files a poll (here one), the others deferred — listed, refusing their writes, compared at a later poll —, so that a poll's work is bounded; a file compared before costs nothing at the next."
