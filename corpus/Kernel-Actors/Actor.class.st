@@ -124,7 +124,7 @@ Actor class >> declareEnvironment: somePairs [
 
 { #category : #private }
 Actor class >> privateDeclareEnvironment: anArray [
-	"The actorDeclareEnvironment primitive (slice WS-MV3b): the init turn's one declaration of its actor's environment, a flat Array of binding, value pairs."
+	"The actorDeclareEnvironment primitive (slice WS-MV3b): the init turn's one declaration of its actor's environment, a flat Array of binding, value pairs. The runtime keeps a copy of it."
 	<primitive: #actorDeclareEnvironment>
 	^ InvalidArgument signal: 'only an actor''s init turn declares its initialization environment, once, of bindings its spawner had, with their values'
 ]

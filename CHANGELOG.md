@@ -614,6 +614,10 @@ with one of these names is refused when its image is built: give it another name
   another process had borrowed exclusively. Now it asks first whether the process may read the exception, and
   then shows a String or a Symbol, which nobody can change any more. With anything else, a `ByteBuffer` for example,
   also one of the process's own, it names the class alone: `Unhandled Error`. In 0.10.1 and before.
+- **An actor's environment stays as its init turn has declared it** (§13.3; ADR-017's amendment on the declared
+  environment). The runtime compared the pairs that `Actor class >> declareEnvironment:` hands to it with those of
+  the spawner, but then kept the Array that it had been given, which could still change. It reads the Array once now,
+  with the turn's authority, and keeps a copy of what it has compared. In 0.10.1 and before.
 - **An append to a `StringBuilder` ends no process and no system any more** (§4.4, §4.14.5). In 0.10.1 and before,
   processes that appended to one builder of a shared region without coordination could end with a fault of the
   virtual machine, or drop in silence what the others had appended, and a program that had put something else

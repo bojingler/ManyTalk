@@ -993,6 +993,28 @@ ActorTest >> testClosingLeavesWaitingEnvelopesWithTheirSenders [
 ]
 
 { #category : #tests }
+ActorTest >> testTheEnvironmentIsWhatTheInitTurnHasDeclared [
+	"§13.3: the later turns receive the pairs that the init turn has declared. The Array that it named them in
+	stays the caller's, and what is stored into it afterwards declares nothing. Of a pair that the spawner did
+	not have, nothing is declared."
+	| region binding pairs spawn actor another |
+	region := SharedRegion create.
+	binding := region allocateDuring: [ DynamicBinding default: #default ].
+	pairs := region allocateDuring: [ Array with: binding with: #spawners ].
+	spawn := [ binding value: #spawners during: [
+		(Actor spawn: ActorTestEnvironment with: (ActorSpec build: [ :spec |
+			spec name: 'environment'; arguments: pairs ])) reference ] ].
+	actor := spawn value.
+	self assert: #declared equals: (actor request: #declared) value.
+	pairs at: 2 put: #another.
+	self assert: #spawners equals: (actor request: #valueOf: with: binding) value.
+	self assert: #another equals: (pairs at: 2).
+	another := spawn value.
+	self assert: #InvalidArgument equals: (another request: #declared) value.
+	self assert: #default equals: (another request: #valueOf: with: binding) value
+]
+
+{ #category : #tests }
 ActorTest >> testTransferReplyMovesThroughTheReceiver [
 	"§15.5, ADR-017 D.1: a request in transfer mode publishes the turn's TransferResult into
 	escrow for the requester's receiver; the requester claims it and owns it; the reply future

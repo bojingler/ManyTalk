@@ -1948,6 +1948,11 @@ as the evaluation's are (ADR-035 K.4 item 6; WS-MV3b's review, m2 and m3). Built
   or a `ChangeJournalCarrier` given another writer — cannot name another writer than the
   evaluation's (ADR-035's WS-MV3b notes, the second review). The cost: one Array per spawn whose
   spawner has bindings. `ChangeJournal class >> environmentOf:origin:` leaves a nil value out.
+- *Since 2026-12-28* the record keeps **a copy** of the pairs. It had kept the caller's Array, so whoever stored
+  something else into that after the comparison gave the later turns what the spawner never had.
+  `prim_declare_environment` reads the Array once, through the barrier (an Array that is lent exclusively
+  declares nothing: `AccessSuspended`), and compares and keeps what it has read, in an Array of the runtime's
+  that is a value. The caller's stays the caller's.
 
 ## Amendment (ADR-035 slice WS-MV6: an actor's protocol, the spawn's caller, 2026-11-25)
 

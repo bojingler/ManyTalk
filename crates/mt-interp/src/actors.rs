@@ -2368,6 +2368,7 @@ pub fn prim_current(
 /// since the slice's second review — for a pair that is not one of the spawner's own bindings
 /// with its value at the spawn (`prim_spawn`'s offer), so that the init turn of an actor an
 /// evaluation started names no other writer than the evaluation's.
+/// The record keeps a copy of the pairs, the runtime's own, and the Array stays the caller's.
 pub fn prim_declare_environment(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2380,15 +2381,35 @@ pub fn prim_declare_environment(
     if turn.kind != MessageKind::Init || interp.turn_actor(process) != Some(turn.actor) {
         return Ok(PrimResult::Fail);
     }
-    let environment = call.arg(process, 0);
-    // ADR-037 C.4, G (slice WS-Y3): the declared environment goes into the actor's record.
-    heap.local_escape(environment);
-    if !environment.is_reference()
-        || heap.format(environment) != mt_core::Format::Pointers
-        || !heap.len(environment).is_multiple_of(2)
-    {
+    let given = call.arg(process, 0);
+    if !given.is_reference() || heap.format(given) != mt_core::Format::Pointers {
         return Ok(PrimResult::Fail);
     }
+    let len = interp.logical_len(heap, given);
+    if !len.is_multiple_of(2) {
+        return Ok(PrimResult::Fail);
+    }
+    // The Array is the caller's, who can store something else into it at any time, and others can where it
+    // lies in a shared region. So it is read once, and what was read is compared and kept.
+    let pairs = match crate::primitives::read_arguments(interp, heap, process, given, len) {
+        Ok(pairs) => pairs,
+        Err(refused) => {
+            return Ok(crate::primitives::fault(
+                interp, heap, process, call, refused,
+            ));
+        }
+    };
+    let mark = interp.scratch.len();
+    interp.scratch.extend_from_slice(&pairs);
+    let environment = interp.new_runtime_array(heap, process, len);
+    let pairs = interp.scratch.split_off(mark);
+    let environment = environment?;
+    for (i, &each) in pairs.iter().enumerate() {
+        rt_set_slot(heap, environment, i, each)?;
+    }
+    heap.set_tag(environment, Tag::VALUE);
+    // ADR-037 C.4, G (slice WS-Y3): the declared environment goes into the actor's record.
+    heap.local_escape(environment);
     // Only what the spawner offered (`prim_spawn`; slice WS-MV3b, its second review): every
     // pair a binding the spawner had, with the spawner's value, compared by identity; nothing
     // when it had none. An even Array is a declaration made already.
@@ -2404,12 +2425,11 @@ pub fn prim_declare_environment(
     } else {
         heap.len(offered) - 1
     };
-    for i in 0..heap.len(environment) / 2 {
-        let key = rt_slot(heap, environment, 2 * i)?;
-        let value = rt_slot(heap, environment, 2 * i + 1)?;
+    for [key, value] in pairs.as_chunks().0 {
         let mut had = false;
         for j in 0..offered_len / 2 {
-            if rt_slot(heap, offered, 2 * j)? == key && rt_slot(heap, offered, 2 * j + 1)? == value
+            if rt_slot(heap, offered, 2 * j)? == *key
+                && rt_slot(heap, offered, 2 * j + 1)? == *value
             {
                 had = true;
                 break;
@@ -2431,7 +2451,7 @@ pub fn prim_declare_environment(
         })
         .unwrap_or(false);
     Ok(if declared {
-        PrimResult::Return(environment)
+        PrimResult::Return(call.arg(process, 0))
     } else {
         PrimResult::Fail
     })

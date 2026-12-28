@@ -4686,6 +4686,39 @@ fn an_exception_of_a_settled_process_is_described_with_its_text() {
     assert_eq!(report.lines().next(), Some("Unhandled Error: text"));
 }
 
+/// §13.3, §4.15.4: what an init turn declares as its actor's environment is read once, with the turn's
+/// authority. An Array that is lent exclusively declares nothing. Where a loan begins after the reading,
+/// while the runtime makes its copy, what the borrower writes is no part of the declaration.
+#[cfg(debug_assertions)]
+#[test]
+fn a_loan_leaves_an_actors_environment_as_it_was_declared() {
+    use mt_interp::held::Point::Allocation;
+    let pairs = "| pairs | pairs := Array new: 46 withAll: #spawners. \
+         pairs at: 1 put: (SharedRegion create allocateDuring: [ DynamicBinding default: #default ]). \
+         3 to: 45 by: 2 do: [ :i | pairs at: i put: (pairs at: 1) ]. pairs";
+    let ask = "| binding actor | binding := data at: 1. \
+         actor := binding value: #spawners during: [ \
+             (Actor spawn: ActorTestEnvironment with: (ActorSpec build: [ :spec | \
+                 spec name: 'environment'; arguments: data ])) reference ]. \
+         { (actor request: #declared) value. (actor request: #valueOf: with: binding) value } printString";
+    for (point, answer) in [
+        (47, "#('#(#AccessSuspended #default)' 0)"),
+        (46, "#('#(#declared #spawners)' 0)"),
+    ] {
+        let declared = while_lent(
+            Allocation(point),
+            pairs,
+            ask,
+            (
+                "2 to: 46 by: 2 do: [ :i | data at: i put: #theBorrowers ]",
+                "2 to: 46 by: 2 do: [ :i | data at: i put: #spawners ]",
+            ),
+            "0",
+        );
+        assert_eq!(declared.0, answer);
+    }
+}
+
 /// ADR-018 C.8 (§4.13.4): the completion of a value under construction in a shared region stops the world,
 /// and a loan that has begun in a stop just before refuses it.
 #[cfg(debug_assertions)]
