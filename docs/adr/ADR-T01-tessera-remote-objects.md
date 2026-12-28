@@ -277,7 +277,11 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    and copy bits 6 and 7 with it). A primitive alone makes one, from a class, an OID and a
    timeline; `basicNew` never does. It is immutable, and the boundary engine admits it by its bit
    wherever it admits an `ActorReference`, so it crosses actors, futures and shared cells. Held in
-   a field it is TESSERA's stored reference, a bare OID (§1.1.1). Anyone may make one: an OID is
+   a field it is TESSERA's stored reference, a bare OID (§1.1.1). (*Amended 2026-12-28:* that is its
+   encoding. The field holds a stand-in once the entry is applied too, of the class `TesseraObject`,
+   since the OID names no class; until then it held a `TesseraStoredReference`, a value that was `==`
+   to no stand-in of its object, although the turn that stored it had found the two identical.)
+   Anyone may make one: an OID is
    not a capability (TESSERA §6.3), and authority is decided at the home.
 2. **The send path.** A send reads its receiver's H0 already, for the class (`send_at`,
    `class_of`). When `REMOTE` is set, the selector is looked up not in the class but in the method
@@ -372,7 +376,9 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    answers every send of `==` and `~~` with that computation, D.3), and their identity hash
    is the OID's, as their resident's is (B.4). A stand-in of the home's own resident that arrives
    in a request's binding is resolved to the resident at admission, one in a tuple too since
-   2026-12-28; the reply path converts
+   2026-12-28, and so is one that the code of a turn makes itself since then: the maker asks the
+   object's class (`RemoteObject class >> objectOfStandIn:`), and TESSERA's asks the turn, which
+   answers its home's object (`TesseraNamedObject`); the reply path converts
    residents to stand-ins; so a resident and a stand-in of it never meet inside one evaluation.
    Two stand-ins of equal bodies, OID and timeline, are `==` whatever the class their headers
    name: TESSERA's identity is the pair (timeline, OID), and a remote object's class never changes
@@ -629,6 +635,7 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 | H12 | A node process (TESSERA's decision T28): `manytalk run --no-step-limit`, the evaluation without the step budget of 200 million steps of its own, until it answers or the process is stopped by `SIGTERM` or `SIGINT` (their default action), its Transcript not kept in the host's memory; and `run --project … --build-dir <dir>`, the project's image built into `<dir>/<name>.mtimage`, so that the nodes started together on one project each write and load their own and nothing lands in the project's `build/`; built by slice tessera-hood-run | TM3 | S |
 | H13 | A clock that keeps counting while the machine sleeps, for a lease holder's timer (TESSERA's Appendix A L3366: "on a timer that keeps counting while its machine is suspended"; §6.4.3; TESSERA's decisions T43 and T46): `SystemClock class >> continuousMicros` in Web-Server over the row `clockContinuousMicros` (an external effect, as `clockMonotonicMillis` is), microseconds since the machine's boot, never decreasing, the same clock for every process of the machine; `mt_platform::continuous_micros` — `clock_gettime` with `CLOCK_MONOTONIC` on macOS and with `CLOCK_BOOTTIME` on 64-bit Linux, `QueryInterruptTime` on Windows (ADR-007 amended) —, `mt-net` depending on `mt-platform` on every platform; where there is none the primitive fails and no lease is granted; built by slice tessera-hood-clock | TM4 (slice 4f: fencing mechanism 3's lease) | S |
 | H14 | The read set of an attempt, for a turn's dependency set (TESSERA v1.6 §1.3 L582: "each published object of the turn's own home that it read, tested, or stored into, counted once"; the administrator's decision of 2026-12-05, the v1.6 port impact's item 2: a read set of the own home's objects only): `Transaction class >> recordReads` and `readObjects` in Kernel-Transactions over the rows `transactionRecordReads` and `transactionReadObjects` (process state, transactional). From `recordReads` until the attempt ends the attempt records the distinct objects whose contents its code reads as owned storage — slots, bytes and words, by bytecode and by primitives, told to the mode by the barrier (`AccessMode::read_owned`, empty for `Plain`) —, never its own allocations, completed values and read-only objects (tag 1), runtime-protected objects (tag 0), shared storage or an object's header; `readObjects` answers them once each, in the order of their first read. A retry or an abort drops the record, an `atomicNested:` layer's end keeps its reads; a recording attempt runs interpreted, and `parallelCollect:` and its kin are refused while it records, as is `recordReads` inside a member (ADR-019 B.3 and C.12 as amended); built by slice tessera-hood-readset; the home maps the answer to its published objects as it maps `writtenObjects` (H2) | TM5 (v1.6 L582) | M |
+| H15 | A reference that the code of a turn makes to an object of its own home is that object (D.4): `RemoteStandIn class >> for:oid:timeline:` hands the stand-in it has made to `RemoteObject class >> objectOfStandIn:`, which answers it unchanged; TESSERA's override asks the turn. The row `standInNew` serves the private `privateFor:oid:timeline:`. In Smalltalk alone | after the merge (2026-12-28) | S |
 
 Optional, only on evidence: a strict gate refusing diagnostics in a turn's transaction; a mark
 on residents, so that the boundary engine substitutes their stand-ins (D.7; H0.7, once meant for

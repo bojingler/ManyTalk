@@ -45,6 +45,15 @@ RemoteObject class >> remoteForward: aSelector arguments: anArray to: aStandIn [
 	^ RemoteRouteMissing signalFor: self selector: aSelector
 ]
 
+{ #category : #forwarding }
+RemoteObject class >> objectOfStandIn: aStandIn [
+	"What RemoteStandIn class >> for:oid:timeline: answers for aStandIn, the stand-in it has just
+	made for a class of mine: aStandIn. A subclass whose homes run in this image answers the object
+	itself, where the sender is the code of a turn at the object's home (ADR-T01 D.4): there a
+	reference to the object is the object, so that the two are ==."
+	^ aStandIn
+]
+
 { #category : #testing }
 RemoteObject class >> describesRemoteObjects [
 	"My instances, and my subclasses', are remote objects: residents, or stand-ins (ADR-T01 B.1,

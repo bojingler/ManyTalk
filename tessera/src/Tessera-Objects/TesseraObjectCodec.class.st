@@ -1,8 +1,8 @@
-"I translate between the objects of one home (its TesseraHomeTable) and the object versions of TESSERA edition 18, R3 (ADR-T01 E.3). Persistent are the instances of TesseraObject's subclasses — encoded by their named fields, the field identifier the instance variable's index and the shape version 1 (decision T15), their class by the port's class identity, C of [4, name] (T14) — and the kernel's collections they hold — OrderedCollection and Array by their elements, Set by its elements and Dictionary by its keys and values, each in the order of their encodings' bytes, ByteBuffer by its bytes (format 2). A field holding a persistent object of the home is the stored reference [6, oid]; a TesseraStoredReference names an object of another home the same way; a value is its form in R2 (TesseraValues); anything else cannot be persisted and is refused with TesseraEncodingError. versionOf: answers an object's version, its flags bit 0 the immutable flag the table holds for it (§1.1.3); reachableUnpublishedFrom: the persistent objects not yet in the table that some objects reach, which a turn publishes (T16); applyAll: installs versions in the table in two passes — every object made or found, with its flag, then every field filled — so that versions may refer to each other in any order; a stored reference of the home that no version and no object of the table has is refused, one of another home becomes a TesseraStoredReference. storageOf: answers what holds a kernel collection's elements (an OrderedCollection's or a hashed collection's array), which the home records after each install so that a turn finds a store into it (TesseraHomeTable holdStorage:of:). copyGraphOf:sharing: copies a persistent object and what it reaches into new objects, sharing values and the parts a block names (deeplyImmutableCopy, §1.1.3). foreign, while a turn runs, maps the staged copies of other homes' objects that the turn may hold to the OIDs of the objects they copy (TESSERA §1.2 rule 7; TM5's slice 5b4; foreign:, TesseraHome stagedRead:in:): a field holding one is the stored reference [6, oid] of its object, and none is persistent here, so that none is published with the turn; a TesseraStagedCodec makes the copies."
+"I translate between the objects of one home (its TesseraHomeTable) and the object versions of TESSERA edition 18, R3 (ADR-T01 E.3). Persistent are the instances of TesseraObject's subclasses — encoded by their named fields, the field identifier the instance variable's index and the shape version 1 (decision T15), their class by the port's class identity, C of [4, name] (T14) — and the kernel's collections they hold — OrderedCollection and Array by their elements, Set by its elements and Dictionary by its keys and values, each in the order of their encodings' bytes, ByteBuffer by its bytes (format 2). A field holding a persistent object of the home is the stored reference [6, oid]; an object of another home is named the same way, and a stand-in in the field (valueOf:); a value is its form in R2 (TesseraValues); anything else cannot be persisted and is refused with TesseraEncodingError. versionOf: answers an object's version, its flags bit 0 the immutable flag the table holds for it (§1.1.3); reachableUnpublishedFrom: the persistent objects not yet in the table that some objects reach, which a turn publishes (T16); applyAll: installs versions in the table in two passes — every object made or found, with its flag, then every field filled — so that versions may refer to each other in any order; a stored reference of the home that no version and no object of the table has is refused, one of another home becomes a TesseraStoredReference. storageOf: answers what holds a kernel collection's elements (an OrderedCollection's or a hashed collection's array), which the home records after each install so that a turn finds a store into it (TesseraHomeTable holdStorage:of:). copyGraphOf:sharing: copies a persistent object and what it reaches into new objects, sharing values and the parts a block names (deeplyImmutableCopy, §1.1.3). foreign, while a turn runs, maps the staged copies of other homes' objects that the turn may hold to the OIDs of the objects they copy (TESSERA §1.2 rule 7; TM5's slice 5b4; foreign:, TesseraHome stagedRead:in:): a field holding one is the stored reference [6, oid] of its object, and none is persistent here, so that none is published with the turn; a TesseraStagedCodec makes the copies."
 Class {
 	#name : #TesseraObjectCodec,
 	#superclass : #IdentityObject,
-	#instVars : [ 'table', 'classes', 'foreign', 'budget', 'awaited', 'awaiting', 'holder' ],
+	#instVars : [ 'table', 'classes', 'foreign', 'budget', 'awaited', 'awaiting', 'holder', 'timeline' ],
 	#category : 'Tessera-Objects'
 }
 
@@ -15,6 +15,12 @@ TesseraObjectCodec class >> classOidOf: aClass [
 { #category : #classes }
 TesseraObjectCodec class >> kernelCollectionClasses [
 	^ { OrderedCollection. Array. Set. Dictionary. ByteBuffer }
+]
+
+{ #category : #'instance creation' }
+TesseraObjectCodec class >> on: aTable classes: someClasses timeline: aTimeline [
+	"A codec of a home in aTimeline, in which a field's references are resolved (TESSERA §1.1.1)."
+	^ (self on: aTable classes: someClasses) setTimeline: aTimeline
 ]
 
 { #category : #'instance creation' }
@@ -169,7 +175,9 @@ TesseraObjectCodec >> collectionVersionOf: aCollection oid: anOid [
 TesseraObjectCodec >> fieldStructureOf: aValue [
 	"A field's structure: a persistent object of the home or a stand-in held in a field is a stored reference [6, oid] (TESSERA §1.1.1; ADR-T01 D.1), and so is a staged copy of another home's object (foreign; §1.2 rule 7), a value its R2 form."
 	(self isForeign: aValue) ifTrue: [ ^ { 6. foreign at: aValue } ].
-	(self isStandIn: aValue) ifTrue: [ ^ { 6. aValue oid } ].
+	(self isStandIn: aValue) ifTrue: [
+		aValue timeline = timeline ifFalse: [ ^ TesseraEncodingError new signal: 'a field names no timeline: a home cannot keep a reference to an object of another one' ].
+		^ { 6. aValue oid } ].
 	(self isPersistent: aValue) ifTrue: [ ^ { 6. self oidOfRegistered: aValue } ].
 	aValue class == TesseraStoredReference ifTrue: [ ^ aValue tesseraStructure ].
 	aValue isValue ifFalse: [ ^ TesseraEncodingError new signal: 'a home cannot persist a ' , aValue class name ].
@@ -316,8 +324,14 @@ TesseraObjectCodec >> reachableUnpublishedFrom: someObjects [
 ]
 
 { #category : #initialization }
+TesseraObjectCodec >> setTimeline: aTimeline [
+	timeline := aTimeline
+]
+
+{ #category : #initialization }
 TesseraObjectCodec >> setTable: aTable classes: someClasses [
 	table := aTable.
+	timeline := 1.
 	classes := Dictionary new.
 	(someClasses , self class kernelCollectionClasses) do: [ :each | classes at: (self class classOidOf: each) put: each ]
 ]
@@ -335,14 +349,14 @@ TesseraObjectCodec >> table [
 
 { #category : #applying }
 TesseraObjectCodec >> valueOf: aStructure [
-	"A field's value: an object of the home, a value, or a reference to an object of another home. One to an OID of the home under which nothing is published stays a reference too, since a turn may store it (TESSERA §1.1.2); it becomes the object once one is published there (holdersAwaiting:)."
+	"A field's value: a value, an object of the home, or, for a stored reference to an object of another home, its stand-in in the home's timeline, == to every other stand-in of the object. Its class is TesseraObject, since a field names an object by its OID alone (§1.1.1) and only its own home knows the class. A reference to an OID of the home under which nothing is published is a stand-in too, since a turn may store one (§1.1.2); it becomes the object once one is published there (holdersAwaiting:)."
 	| oid |
 	(aStructure isArray and: [ aStructure notEmpty and: [ aStructure first = 6 ] ]) ifFalse: [ ^ TesseraValues valueOf: aStructure ].
 	oid := aStructure at: 2.
-	(table isOwnOid: oid) ifFalse: [ ^ TesseraStoredReference oid: oid ].
-	^ (table objectAt: oid) ifNil: [
-		self await: oid.
-		TesseraStoredReference oid: oid ]
+	(table isOwnOid: oid) ifTrue: [
+		(table objectAt: oid) ifNotNil: [ :resident | ^ resident ].
+		self await: oid ].
+	^ RemoteStandIn for: TesseraObject oid: oid timeline: timeline
 ]
 
 { #category : #encoding }
@@ -410,14 +424,14 @@ TesseraObjectCodec >> fillCopy: aCopy of: anOriginal from: someCopies [
 
 { #category : #storage }
 TesseraObjectCodec >> storageOf: aCollection [
-	"What holds the elements of a kernel collection of the home — an OrderedCollection's or a hashed collection's array —: the objects it reaches through its slots, named and indexed, that are neither values nor objects of the table, in the order found; none for an Array or a ByteBuffer, which hold their elements themselves. A store into one of them changes the collection without writing it (TesseraHomeTable ownerOfStorage:, TesseraHome writtenPublished)."
+	"What holds the elements of a kernel collection of the home — an OrderedCollection's or a hashed collection's array —: the objects it reaches through its slots, named and indexed, that are neither values nor objects of the table nor stand-ins, in the order found; none for an Array or a ByteBuffer, which hold their elements themselves. A store into one of them changes the collection without writing it (TesseraHomeTable ownerOfStorage:, TesseraHome writtenPublished)."
 	| queue marked found |
 	queue := OrderedCollection with: aCollection.
 	marked := IdentitySet with: aCollection.
 	found := OrderedCollection new.
 	[ queue isEmpty ] whileFalse: [
 		(self slotsOf: queue removeFirst) do: [ :each |
-			(each isValue or: [ (marked includes: each) or: [ table includes: each ] ]) ifFalse: [
+			(each isValue or: [ (self isStandIn: each) or: [ (marked includes: each) or: [ table includes: each ] ] ]) ifFalse: [
 				marked add: each.
 				found add: each.
 				queue add: each ] ] ].

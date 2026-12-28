@@ -45,6 +45,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   nobody again, after a restart neither. An argument that names an invented OID was enough, so any caller whose request
   a home stores could do it. The reference is kept now; a send to it is `Rejected(NotYetPublished)`, or `ObjectGone`,
   and once an object is published under the OID, the field holds that object.
+- **References to one object are always `==`.** A field that names an object of another home held a value of its own once
+  the entry was applied: `aField == anArgument` was true in the turn that stored it and false in every later one, and
+  `identityHash` differed. The field holds a stand-in now. And a reference that the code of a turn makes to an object of
+  its own home is that object, as one among its arguments is. A field's stand-in is of the class `TesseraObject`, since
+  a field names an object by its ID alone; a reference to an object of another timeline is refused there
+  (`#notPersistable`), because a field names no timeline.
 - **No image carries a home.** A home that a class-side `initialize` of a project opened, while its image was built,
   was in the image; two systems started from it both went on with it and gave out the same OIDs and the same sessions.
   `manytalk build` ends with an error now that names the actor: a home, its log, the identity authority or a simulated

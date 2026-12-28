@@ -87,7 +87,8 @@ class side, or the home does not open (decision T47); `new` it may.
   declares nothing. Two objects that their class makes `=` by content are `=` in their home and
   differ through their stand-ins; a class whose objects are to be compared by content from outside
   offers a selector of its own. The weak collections refuse a stand-in.
-- **A field may hold a stand-in of another home's object**, stored as its OID. Holding it is
+- **A field may hold a stand-in of another home's object**, stored as its OID, so `aField class` is
+  `TesseraObject` once the turn has committed, while `==` finds every stand-in of the object. Holding it is
   allowed; a turn that sends to it reads the object only where its request declared it for
   reading and it is deeply immutable, from a read-only copy of what was staged. A declared
   mutable object is `Rejected(CrossHomeTransaction)`, an undeclared one `Rejected(UndeclaredRead)`

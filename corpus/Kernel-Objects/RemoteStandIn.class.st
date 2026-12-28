@@ -54,10 +54,18 @@ Class {
 
 { #category : #'instance creation' }
 RemoteStandIn class >> for: aClass oid: aByteArray timeline: anInteger [
-	"A fresh stand-in of the remote object aByteArray names (its 16-byte OID, TESSERA §1.1.1) on
+	"A reference to the remote object aByteArray names (its 16-byte OID, TESSERA §1.1.1) on
 	timeline anInteger (0 <= t < 2^64), of class aClass, a subclass of RemoteObject other than me
-	(ADR-T01 D.1). Anyone may make one: an OID is not a capability (TESSERA §6.3), authority is
-	decided at the home. Its identity hash is the OID's (TESSERA edition 18 R5.4)."
+	(ADR-T01 D.1): a fresh stand-in, or the object itself where aClass says that the sender runs at
+	the object's home, in whose turn the object is no stand-in (RemoteObject class >>
+	objectOfStandIn:; D.4). Anyone may make one: an OID is not a capability (TESSERA §6.3), authority
+	is decided at the home. A stand-in's identity hash is the OID's (TESSERA edition 18 R5.4)."
+	^ aClass objectOfStandIn: (self privateFor: aClass oid: aByteArray timeline: anInteger)
+]
+
+{ #category : #private }
+RemoteStandIn class >> privateFor: aClass oid: aByteArray timeline: anInteger [
+	"The fresh stand-in of for:oid:timeline:, the one place where one is made."
 	<primitive: #standInNew>
 	^ InvalidArgument signal: 'RemoteStandIn for:oid:timeline: takes a subclass of RemoteObject other than RemoteStandIn, an OID of 16 bytes as a ByteArray and an Integer timeline 0 <= t < 2^64 (ADR-T01 D.1)'
 ]

@@ -407,6 +407,48 @@ TesseraShopFixture >> keepFirstOf: aShelf [
 ]
 
 { #category : #staging }
+TesseraShopFixture >> comparing: anObject [
+	"The object that a field holds, or that a collection in it holds, compared with anObject in every way that must agree (TESSERA §1.1.1): ==, both ways round, =, both ways round, identityHash, and what a Set and an IdentityDictionary find."
+	| held set map |
+	held := (large isKindOf: Array) ifTrue: [ large first ] ifFalse: [ (large isKindOf: Set) ifTrue: [ large anyOne ] ifFalse: [ large ] ].
+	set := (large isKindOf: Set) ifTrue: [ large ] ifFalse: [ Set with: held ].
+	map := IdentityDictionary new.
+	map at: held put: 1.
+	^ { held == anObject. anObject == held. held = anObject. anObject = held. held identityHash = anObject identityHash. set includes: anObject. map includesKey: anObject }
+]
+
+{ #category : #staging }
+TesseraShopFixture >> refersToItself: anOid timeline: aTimeline [
+	"Whether a reference that this code makes to the object of anOid, this object's, is this object."
+	| made |
+	made := RemoteStandIn for: TesseraShopFixture oid: anOid timeline: aTimeline.
+	^ made == self and: [ made = self and: [ self == made and: [ made identityHash = self identityHash ] ] ]
+]
+
+{ #category : #staging }
+TesseraShopFixture >> keepComparing: anObject in: aSymbol [
+	"keep:in:, and comparing: in the same turn."
+	self keep: anObject in: aSymbol.
+	^ self comparing: anObject
+]
+
+{ #category : #requests }
+TesseraShopFixture >> oddState: aSymbol [
+	"Leave large in a state that no ordinary method leaves, of the kind that aSymbol names (TesseraHomeTest >> testWhateverATurnLeavesTheHomeGoesOn)."
+	aSymbol = #keysOfEveryKind ifTrue: [ large := Dictionary new. large at: 1 put: 1; at: 1.0 put: 2; at: 'a' put: 3; at: #a put: 4; at: nil put: 5; at: 0.0 / 0.0 put: 6; at: 0.0 put: 7; at: -0.0 put: 8 ].
+	aSymbol = #aSetOfItself ifTrue: [ large := Set new. large add: large ].
+	aSymbol = #aDictionaryOfItself ifTrue: [ large := Dictionary new. large at: large put: large ].
+	aSymbol = #aReadOnlyArray ifTrue: [ large := { 1. 2 } asReadOnlyCopy ].
+	aSymbol = #aListCutShort ifTrue: [ large := OrderedCollection withAll: (1 to: 200). large removeFirst: 199 ].
+	aSymbol = #anEmptiedSet ifTrue: [ large := Set withAll: (1 to: 200). 1 to: 200 do: [ :i | large remove: i ] ].
+	aSymbol = #anArray ifTrue: [ large := Array new: 3 ].
+	aSymbol = #anArrayResized ifTrue: [ large basicResize: 5 ].
+	aSymbol = #halfACharacter ifTrue: [ large := String with: (Character value: 16rD800) ].
+	aSymbol = #anotherTimeline ifTrue: [ large := RemoteStandIn for: TesseraItemFixture oid: (ByteArray new: 16) timeline: 99 ].
+	^ true
+]
+
+{ #category : #staging }
 TesseraShopFixture >> isKept: anObject [
 	"Whether the object that large holds, or that its first element is where it is a collection, is anObject; and, of a Set, whether the Set finds it."
 	(large isKindOf: Set) ifTrue: [ ^ { large anyOne == anObject. large includes: anObject } ].

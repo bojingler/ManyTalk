@@ -264,6 +264,18 @@ TesseraHomeTest >> testAClassThatTheHomeDoesNotNameCannotBePersisted [
 ]
 
 { #category : #tests }
+TesseraHomeTest >> testWhateverATurnLeavesTheHomeGoesOn [
+	"The decision T83: a turn's changes are committed only if every replica can apply them. Whatever state a turn leaves an object in, its request is committed, recorded as rejected or not admitted; the home answers afterwards, and a replica that is rebuilt from the log has the same state."
+	#(#keysOfEveryKind #aSetOfItself #aDictionaryOfItself #aReadOnlyArray #aListCutShort #anEmptiedSet #anArray #anArrayResized #halfACharacter #anotherTimeline) do: [ :kind | | response replica |
+		response := self submit: #oddState: with: { kind } token: kind asString.
+		self assert: response isCommitted = (#(#anArrayResized #halfACharacter #anotherTimeline) includes: kind) not description: kind , ': ' , response printString.
+		self assert: (self query: #sold with: #()) result = 0 description: kind.
+		replica := TesseraHome spawnWith: configuration log: log.
+		self assert: (self ask: replica to: #recover) = (self ask: home to: #revision) description: kind.
+		self assert: (self ask: replica to: #stateDigest) = (self ask: home to: #stateDigest) description: kind ]
+]
+
+{ #category : #tests }
 TesseraHomeTest >> testAHomeWhoseRootClassIsNotNamedDoesNotOpen [
 	"As a turn's: the genesis of a root whose class the configuration does not name is refused before anything is committed."
 	| fresh other opened |

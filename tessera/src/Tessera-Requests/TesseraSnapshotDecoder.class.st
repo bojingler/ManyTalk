@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraSnapshotDecoder,
 	#superclass : #TesseraObjectCodec,
-	#instVars : [ 'objects', 'copier', 'timeline' ],
+	#instVars : [ 'objects', 'copier' ],
 	#category : 'Tessera-Requests'
 }
 

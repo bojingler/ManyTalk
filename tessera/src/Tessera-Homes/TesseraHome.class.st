@@ -352,7 +352,7 @@ TesseraHome >> argumentOf: aStructure references: somePairs [
 
 { #category : #admission }
 TesseraHome >> objectOf: aValue references: somePairs [
-	"A value as it is; a live reference to a published object of this home as that object; one to another home's object, or to an OID of this home under which the table holds nothing (TM5's slice 5e2: a send to it is decided at the slot from this home's state, ownRead:in:, §1.2 rule 5), as a stand-in of the class somePairs names, if it names a remote class (no route trusts it, ADR-T01 D.4), otherwise the qualified reference; a tuple that holds one of these as a tuple of the same length, read-only as every tuple that arrives, and any other as it is."
+	"A value as it is; a live reference to a published object of this home as that object; one to another home's object, or to an OID of this home under which the table holds nothing (TM5's slice 5e2: a send to it is decided at the slot from this home's state, ownRead:in:, §1.2 rule 5), as a stand-in of the class somePairs names (no route trusts it, ADR-T01 D.4), or of TesseraObject where it names no remote class; a tuple that holds one of these as a tuple of the same length, read-only as every tuple that arrives, and any other as it is."
 	| entry class |
 	aValue class == Array ifTrue: [ | objects |
 		objects := (aValue collect: [ :each | self objectOf: each references: somePairs ]) asArray.
@@ -361,10 +361,11 @@ TesseraHome >> objectOf: aValue references: somePairs [
 	aValue class == TesseraQualifiedReference ifFalse: [ ^ aValue ].
 	(aValue timeline = configuration timeline and: [ table isOwnOid: aValue oid ]) ifTrue: [ (table objectAt: aValue oid) ifNotNil: [ :resident | ^ resident ] ].
 	entry := somePairs detect: [ :each | each first = aValue oid ] ifNone: [ nil ].
-	entry ifNil: [ ^ aValue ].
-	class := Smalltalk at: entry last ifAbsent: [ nil ].
-	((class isKindOf: Behavior) and: [ class inheritsFrom: TesseraObject ]) ifFalse: [ ^ aValue ].
-	^ RemoteStandIn for: class oid: aValue oid timeline: aValue timeline
+	class := entry ifNil: [ nil ] ifNotNil: [ :pair | Smalltalk at: pair last ifAbsent: [ nil ] ].
+	^ RemoteStandIn
+		for: (((class isKindOf: Behavior) and: [ class inheritsFrom: TesseraObject ]) ifTrue: [ class ] ifFalse: [ TesseraObject ])
+		oid: aValue oid
+		timeline: aValue timeline
 ]
 
 { #category : #serving }
@@ -593,10 +594,9 @@ TesseraHome >> deeplyImmutableCopyOf: anObject in: aTurn [
 
 { #category : #immutability }
 TesseraHome >> freeze: anObject in: aTurn [
-	"Freeze a temporary at the send (§1.1.3): every other object it holds must be deeply immutable — a value, a frozen temporary, a flagged object of the home, the turn's copy of a staged object, or the object a stand-in or a stored reference names, judged by freezeReferent:oid:in: —; a published mutable one of the home is an immutability violation. Told by each child's class, read without a message to it (codec is:kindOf:), since the walk runs with the turn's step limit paused (T47)."
+	"Freeze a temporary at the send (§1.1.3): every other object it holds must be deeply immutable — a value, a frozen temporary, a flagged object of the home, the turn's copy of a staged object, or the object a stand-in names, judged by freezeReferent:oid:in: —; a published mutable one of the home is an immutability violation. Told by each child's class, read without a message to it (codec is:kindOf:), since the walk runs with the turn's step limit paused (T47)."
 	(codec childrenOf: anObject) do: [ :child |
 		(codec isStandIn: child) ifTrue: [ self freezeReferent: child timeline oid: child oid in: aTurn ].
-		(codec is: child kindOf: TesseraStoredReference) ifTrue: [ self freezeReferent: nil oid: child oid in: aTurn ].
 		((table includes: child) and: [ (table isImmutable: child) not ]) ifTrue: [ ^ self violate: (self referenceOf: child) in: aTurn ] ].
 	^ aTurn freeze: anObject snapshot: (self snapshotOf: anObject)
 ]
@@ -652,6 +652,7 @@ TesseraHome >> answerTo: aQuestion in: aTurn [
 	"An outbox instruction is added to the turn and answered its ordinal (TesseraEnqueue), charged its encoded bytes / 64, rounded up (edition 18 R5.4 row 83, R5.5), measured with the turn's work bound paused (chargeOfInstruction:); one of §1.1.3's primitives is answered by immutability:in:, a send to an object of another home by stagedRead:in: (TM5's slice 5b4)."
 	| ordinal |
 	(aQuestion isKindOf: TesseraStagedRead) ifTrue: [ ^ self stagedRead: aQuestion in: aTurn ].
+	(aQuestion isKindOf: TesseraNamedObject) ifTrue: [ ^ self objectNamedBy: aQuestion standIn ].
 	(aQuestion isKindOf: TesseraEnqueue) ifFalse: [ ^ self immutability: aQuestion in: aTurn ].
 	ordinal := aTurn addInstruction: aQuestion instruction.
 	Transaction chargeSteps: (Transaction uncounted: [ self chargeOfInstruction: aQuestion instruction ] key: aTurn workKey) key: aTurn workKey.
@@ -1559,7 +1560,7 @@ TesseraHome >> worldCheckpoint [
 TesseraHome >> resetState [
 	"The applied state of a replica that has applied nothing: no objects, blocks, further ranges, completions, sessions or outbox items, an empty ledger, no checkpoint known or captured, no key retired, no session closed or retired, no range closed, no certified coverage and no retired range, no record of a disposition, no term led, no slot entry counted — the last taken for an observation of publication until an entry that takes the slot is applied, since a copy knows nothing of the entry before its cut (TM5's slice 5e1). The configuration, the port, the attempt queue with what waits in it, the ledger's schedule epoch and a gate run's probe are not applied state, and stay (resetFromCopy); nor is what the machine trusts, the floor and the authority's credentials: a floor never goes back (§6.5.3), and nobody would tell me of it again (trustIs:; TM7's slice 7g)."
 	table := TesseraHomeTable home: configuration home.
-	codec := TesseraObjectCodec on: table classes: (configuration classNames collect: [ :each | Smalltalk at: each ]).
+	codec := TesseraObjectCodec on: table classes: (configuration classNames collect: [ :each | Smalltalk at: each ]) timeline: configuration timeline.
 	revision := 0.
 	completions := Dictionary new.
 	sessions := Dictionary new.
@@ -2309,10 +2310,10 @@ TesseraHome >> stagingDeadline: aPass [
 
 { #category : #'staged reads' }
 TesseraHome >> stagedRead: aQuestion in: aTurn [
-	"A send inside the turn to an object named by a stand-in or a stored reference (TesseraStagedRead; TESSERA §1.1.4, §1.2 rule 7; TM5's slice 5b4), decided from what was staged for the turn's attempt, what staging found coming before the kind of declaration: an object whose OID a range of this home's applied state holds joins the turn (ownRead:in:) — the home's own state decides it, before anything staged (§1.2 rule 5, 'The decision', L456: 'Where the home's applied state there holds a range that contains the OID, the OID is of the turn's own home and is decided as one, and the staged fact is not used'; holdsRangeOf:; TESSERA v1.6, slice 5m) —; an object for which an observation of publication answered that nothing is published under its OID rejects the turn, whatever the send, a flag test too (unpublishedRead:code:home:position:in:; §1.2 rule 5, 'The decision'; TM5's slice 5e2), and so does one that a lookup at the identity authority found in no reserved range, Rejected(NotYetPublished) naming the OID, this home and the revision of its applied state at the serialization point, as for an object of this home (L456, L2287: below the revision at which the turn is recorded where a tick is appended while it is evaluated; TESSERA v1.6, slice 5m; until then the port named the revision the turn is recorded at); the flag test is answered from what was staged (§1.1.3: true for a staged member or an immutable fact, false for a mutable one), and so is publishDeeplyImmutable (the receiver unchanged, or Rejected(ImmutabilityViolation) for a mutable object, which comes before §1.1.4's table); any other send goes to the turn's copy of a staged member of the declared closure (copyOf:in:); otherwise the turn is rejected, the reason recorded in the turn whether or not the application catches the signal: Rejected(CrossHomeTransaction) for a declared mutable object, Rejected(UndeclaredRead) for a deeply immutable one declared for testing alone and for anything that nothing declared covers. Answers what the notification is resumed with: { #send. receiver }, { #answer. result } or { #unchanged }."
+	"A send inside the turn to an object named by a stand-in (TesseraStagedRead; TESSERA §1.1.4, §1.2 rule 7; TM5's slice 5b4), decided from what was staged for the turn's attempt, what staging found coming before the kind of declaration: an object whose OID a range of this home's applied state holds joins the turn (ownRead:in:) — the home's own state decides it, before anything staged (§1.2 rule 5, 'The decision', L456: 'Where the home's applied state there holds a range that contains the OID, the OID is of the turn's own home and is decided as one, and the staged fact is not used'; holdsRangeOf:; TESSERA v1.6, slice 5m) —; an object for which an observation of publication answered that nothing is published under its OID rejects the turn, whatever the send, a flag test too (unpublishedRead:code:home:position:in:; §1.2 rule 5, 'The decision'; TM5's slice 5e2), and so does one that a lookup at the identity authority found in no reserved range, Rejected(NotYetPublished) naming the OID, this home and the revision of its applied state at the serialization point, as for an object of this home (L456, L2287: below the revision at which the turn is recorded where a tick is appended while it is evaluated; TESSERA v1.6, slice 5m; until then the port named the revision the turn is recorded at); the flag test is answered from what was staged (§1.1.3: true for a staged member or an immutable fact, false for a mutable one), and so is publishDeeplyImmutable (the receiver unchanged, or Rejected(ImmutabilityViolation) for a mutable object, which comes before §1.1.4's table); any other send goes to the turn's copy of a staged member of the declared closure (copyOf:in:); otherwise the turn is rejected, the reason recorded in the turn whether or not the application catches the signal: Rejected(CrossHomeTransaction) for a declared mutable object, Rejected(UndeclaredRead) for a deeply immutable one declared for testing alone and for anything that nothing declared covers. Answers what the notification is resumed with: { #send. receiver }, { #answer. result } or { #unchanged }."
 	| oid answer member fact |
 	oid := aQuestion oid.
-	(aQuestion timeline isNil or: [ aQuestion timeline = configuration timeline ]) ifFalse: [ ^ self undeclaredRead: aQuestion in: aTurn ].
+	aQuestion timeline = configuration timeline ifFalse: [ ^ self undeclaredRead: aQuestion in: aTurn ].
 	(self holdsRangeOf: oid) ifTrue: [ ^ self ownRead: aQuestion in: aTurn ].
 	answer := aTurn staging isNil ifTrue: [ nil ] ifFalse: [ aTurn staging answerOf: oid ].
 	answer ifNotNil: [
@@ -2332,9 +2333,16 @@ TesseraHome >> stagedRead: aQuestion in: aTurn [
 	^ self undeclaredRead: aQuestion in: aTurn
 ]
 
+{ #category : #evaluating }
+TesseraHome >> objectNamedBy: aStandIn [
+	"The object of this home that aStandIn names, or aStandIn: for an object of another home or timeline, and for an OID under which the table holds nothing, a send to which decides ownRead:in: (TesseraNamedObject)."
+	(aStandIn timeline = configuration timeline and: [ table isOwnOid: aStandIn oid ]) ifFalse: [ ^ aStandIn ].
+	^ (table objectAt: aStandIn oid) ifNil: [ aStandIn ]
+]
+
 { #category : #'staged reads' }
 TesseraHome >> ownRead: aQuestion in: aTurn [
-	"A send inside the turn to a stand-in or stored reference of an object of this home: its resident receives it (§1.1.4, 'Object in the turn's home'); for one that the table does not hold the home's own state at the serialization point decides (§1.2 rule 5, 'An object of the turn's own home'; TM5's slice 5e2): Rejected(ObjectGone) where the OID is spent (isSpent:), Rejected(NotYetPublished) where it is not, naming this home and its revision (unpublishedRead:code:home:position:in:)."
+	"A send inside the turn to a stand-in of an object of this home: its resident receives it (§1.1.4, 'Object in the turn's home'); for one that the table does not hold the home's own state at the serialization point decides (§1.2 rule 5, 'An object of the turn's own home'; TM5's slice 5e2): Rejected(ObjectGone) where the OID is spent (isSpent:), Rejected(NotYetPublished) where it is not, naming this home and its revision (unpublishedRead:code:home:position:in:)."
 	(table objectAt: aQuestion oid) ifNotNil: [ :resident | ^ { #send. resident } ].
 	^ self
 		unpublishedRead: aQuestion
@@ -2346,8 +2354,8 @@ TesseraHome >> ownRead: aQuestion in: aTurn [
 
 { #category : #'staged reads' }
 TesseraHome >> referenceOfRead: aQuestion [
-	"The qualified reference of the object a TesseraStagedRead names, a stored reference's in this home's timeline."
-	^ TesseraQualifiedReference timeline: (aQuestion timeline ifNil: [ configuration timeline ]) oid: aQuestion oid
+	"The qualified reference of the object a TesseraStagedRead names."
+	^ TesseraQualifiedReference timeline: aQuestion timeline oid: aQuestion oid
 ]
 
 { #category : #'staged reads' }
@@ -2379,7 +2387,7 @@ TesseraHome >> copyOf: anOid in: aTurn [
 TesseraHome >> makeCopiesIn: aTurn [
 	"Make the turn's copies of what was staged for its attempt, by the classes of this home's configuration, and keep each copy's OID and snapshot in the turn."
 	| maker made originals |
-	maker := TesseraStagedCodec on: table classes: (configuration classNames collect: [ :each | Smalltalk at: each ]).
+	maker := TesseraStagedCodec on: table classes: (configuration classNames collect: [ :each | Smalltalk at: each ]) timeline: configuration timeline.
 	made := maker copiesOf: aTurn staging memberVersions.
 	originals := IdentityDictionary new.
 	made do: [ :each | originals at: each put: (self snapshotOf: each) ].
@@ -2419,7 +2427,7 @@ TesseraHome >> leaveFromRequest: aBinding arguments: someArguments blocks: someB
 
 { #category : #immutability }
 TesseraHome >> freezeReferent: aTimeline oid: anOid in: aTurn [
-	"A frozen graph's reference to the object a stand-in or a stored reference names, which must be deeply immutable (§1.1.3, 'The frozen graph must be closed over immutable objects'): an object of another home judged by what was staged for the attempt, as publishDeeplyImmutable sent to it is (stagedRead:in:; TM5's slice 5b4) — Rejected(UndeclaredRead) where nothing declared covers it, Rejected(ImmutabilityViolation) naming it where it was staged as mutable —, an object of this home by its resident's flag."
+	"A frozen graph's reference to the object a stand-in names, which must be deeply immutable (§1.1.3, 'The frozen graph must be closed over immutable objects'): an object of another home judged by what was staged for the attempt, as publishDeeplyImmutable sent to it is (stagedRead:in:; TM5's slice 5b4) — Rejected(UndeclaredRead) where nothing declared covers it, Rejected(ImmutabilityViolation) naming it where it was staged as mutable —, an object of this home by its resident's flag."
 	| outcome |
 	outcome := self stagedRead: (TesseraStagedRead timeline: aTimeline oid: anOid selector: #publishDeeplyImmutable) in: aTurn.
 	outcome first = #send ifFalse: [ ^ self ].
@@ -3157,6 +3165,7 @@ TesseraHome >> queryAnswerTo: aQuestion in: aTurn [
 	(aQuestion isKindOf: TesseraStagedRead) ifTrue: [
 		aQuestion selector == #publishDeeplyImmutable ifTrue: [ ^ TesseraNotAdmitted new signal: 'MutationRequiresRequest' ].
 		^ self stagedRead: aQuestion in: aTurn ].
+	(aQuestion isKindOf: TesseraNamedObject) ifTrue: [ ^ self objectNamedBy: aQuestion standIn ].
 	((aQuestion isKindOf: TesseraImmutability) and: [ aQuestion kind == #test ]) ifTrue: [ ^ self isDeeplyImmutable: aQuestion object in: aTurn ].
 	^ TesseraNotAdmitted new signal: 'MutationRequiresRequest'
 ]

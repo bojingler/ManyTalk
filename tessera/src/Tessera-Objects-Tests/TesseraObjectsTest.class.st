@@ -58,7 +58,7 @@ TesseraObjectsTest >> testAGraphRoundTrips [
 	self assert: (copiedStock tags includes: 7).
 	self assert: copiedStock supplier name equals: 'acme'.
 	self assert: copiedStock supplier == (copy objectAt: (table oidOf: supplier)).
-	self assert: copiedStock elsewhere = self foreign description: 'a reference to another home stays a stored reference'.
+	self assert: copiedStock elsewhere == (RemoteStandIn for: TesseraStockFixture oid: self foreign oid timeline: 1) description: 'a reference to another home is its object''s stand-in, whatever class a stand-in names'.
 	again := (versions collect: [ :each | codecCopy versionOf: (copy objectAt: (TesseraObjectVersions oidOf: each)) ]) asArray.
 	self
 		assert: (versions collect: [ :each | TesseraTce encode: each ]) asArray = (again collect: [ :each | TesseraTce encode: each ]) asArray

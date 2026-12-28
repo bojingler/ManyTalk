@@ -101,6 +101,9 @@ with one of these names is refused when its image is built: give it another name
   on either side `=` is `==` (§1.12): two stand-ins are equal when they name the same object. The `=` and
   `hash` of a class decide within the home alone, so two objects with the same content can be `=` there,
   and a `Set` outside holds both. To compare by content from outside, give the class a selector of its own.
+  Whoever makes a reference with `RemoteStandIn class >> for:oid:timeline:` gets what the class makes of the
+  new stand-in (`RemoteObject class >> objectOfStandIn:`, H15): the stand-in, or at the object's home the
+  object itself.
 - **`deepCopy` where remote objects are reached** (T53 to T57; D174, D180). A stand-in's `deepCopy` and
   `level1Copy` go to its class. A local deep copy that meets a stand-in copies a deeply immutable remote
   object in and refuses another with `DeepCopyRefused`, which says why and whether to try again;

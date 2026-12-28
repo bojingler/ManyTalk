@@ -301,6 +301,29 @@ TesseraRequestsTest >> testAReferenceToAnUnpublishedObjectOfItsOwnHomeIsKept [
 ]
 
 { #category : #tests }
+TesseraRequestsTest >> testAFieldsReferenceIsEveryOtherOfItsObject [
+	"§1.1.1 ('Within a timeline, == and identityHash are invariant'), F-34.3-899: a reference to an object of another home that a turn stores is == and = to any other reference to it, with the same identityHash, in that turn, in every later one and in a query, held in a field or in a collection. A field held a value of its own once its entry was applied, and compared different from then on."
+	| other again same |
+	other := self openShop.
+	again := RemoteStandIn for: TesseraShopFixture oid: other oid timeline: timeline.
+	same := (1 to: 7) collect: [ :i | true ].
+	#(#field #array #set) do: [ :kind |
+		self assert: (self on: root request: 'k' , kind send: #keepComparing:in: with: { other. kind }) asArray = same asArray description: 'in the turn, ' , kind.
+		self assert: (self on: root request: 'l' , kind send: #comparing: with: { again }) asArray = same asArray description: 'in a later turn, ' , kind.
+		self assert: (root comparing: again) asArray = same asArray description: 'in a query, ' , kind.
+		self assert: (root comparing: root) asArray = (same collect: [ :each | false ]) asArray description: 'another object, ' , kind ]
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testAReferenceThatATurnMakesToItsOwnObjectIsTheObject [
+	"§1.1.1, F-34.3-899: in the code of a turn, or of a query, a reference made to an object of its own home is that object; made anywhere else, or on another timeline, it is a stand-in."
+	self assert: (self on: root request: 'r1' send: #refersToItself:timeline: with: { root oid. timeline }).
+	self assert: (root refersToItself: root oid timeline: timeline).
+	self deny: (self on: root request: 'r2' send: #refersToItself:timeline: with: { root oid. timeline + 1 }).
+	self assert: (RemoteStandIn for: TesseraShopFixture oid: root oid timeline: timeline) isRemote
+]
+
+{ #category : #tests }
 TesseraRequestsTest >> testAReferenceKeptBeforeItsObjectIsPublishedIsTheObject [
 	"§1.1.1: once an object is published under the OID that a field holds, the field holds that object, as it does at a replica that is rebuilt then: == and a Set's includes: find it. The fields that hold such an OID are filled again."
 	#(#field #array #set) doWithIndex: [ :kind :i | | last item |
