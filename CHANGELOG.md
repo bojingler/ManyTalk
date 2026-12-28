@@ -651,6 +651,9 @@ with one of these names is refused when its image is built: give it another name
 - **A power without room is refused at once** (`raisedTo:`; §27.6.1). It squared its way up for hours first, a negative
   exponent likewise.
 - **A shift to the right by more bits than a SmallInteger counts answers 0 or -1** (`bitShift:`). It was refused.
+- **A JSON text whose arrays and objects stand more than 1,024 deep in each other is refused** by `Json parse:`, with
+  the `Error` that a malformed text gets. There was no limit, and a client's message could take more memory than the
+  heap's limit allows. In 0.10.1 and before.
 
 ### Known limits
 

@@ -162,3 +162,35 @@ JsonTest >> testReadsTheNearestFloatOverTheWholeRange [
 	self assert: (Json parse: '0.1') equals: 0.1.
 	self assert: (Json parse: '-1234.5') equals: -1234.5
 ]
+
+{ #category : #tests }
+JsonTest >> testReadsArraysAndObjectsUpToTheirDepth [
+	"1,024 in each other, of one kind or of both, and as many beside each other as there are."
+	| repeat levels |
+	repeat := [ :text :count | String streamContents: [ :out | count timesRepeat: [ out nextPutAll: text ] ] ].
+	levels := [ :value | | var rest var count |
+		rest := value.
+		count := 0.
+		[ rest = 7 ] whileFalse: [
+			rest := rest isArray ifTrue: [ rest at: 1 ] ifFalse: [ rest at: 'a' ].
+			count := count + 1 ].
+		count ].
+	self assert: Json maxDepth equals: 1024.
+	#(#('[' ']' 1024) #('{"a":' '}' 1024) #('[{"a":' '}]' 512)) do: [ :each | | text |
+		text := (repeat value: (each at: 1) value: (each at: 3)) , '7' , (repeat value: (each at: 2) value: (each at: 3)).
+		self assert: (levels value: (Json parse: text)) equals: 1024 ].
+	self assert: (Json parse: '[' , (repeat value: '[],{"a":[]},' value: 2000) , '[[]]]') size equals: 4001
+]
+
+{ #category : #tests }
+JsonTest >> testRefusesATextThatIsNestedDeeper [
+	"The first array or object too many is refused where it opens, whether the text goes on or ends there."
+	| repeat |
+	repeat := [ :text :count | String streamContents: [ :out | count timesRepeat: [ out nextPutAll: text ] ] ].
+	#(#('[' 1025 '' 1025) #('[' 1025 '7' 1025) #('[' 100000 '' 1025) #('{"a":' 1025 '1' 5121) #('[{"a":' 512 '[]' 3073) #('[{"a":' 512 ' {}' 3074)) do: [ :each |
+		self
+			assert: ([ Json parse: (repeat value: (each at: 1) value: (each at: 2)) , (each at: 3) ]
+				on: Error
+				do: [ :error | error return: error messageText ])
+			equals: 'JSON text nested more than 1024 levels deep, at byte ' , (each at: 4) printString ]
+]
