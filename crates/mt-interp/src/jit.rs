@@ -521,12 +521,12 @@ impl Interpreter {
             }
             let hash = heap.ident_hash(code);
             let bytecodes = rt_slot(heap, code, method::BYTECODES).ok()?;
-            let lookup = {
+            let (lookup, seen) = {
                 let world = &self.world;
                 let array = Oop::from_raw(world.jit_methods.load(Ordering::Acquire));
                 let len = if array.is_null() { 0 } else { heap.len(array) };
                 let shared: &Heap = heap;
-                jit.find_or_add(
+                let lookup = jit.find_or_add(
                     hash,
                     mode,
                     |i| {
@@ -547,13 +547,14 @@ impl Interpreter {
                         shared.set_slot(array, k + 1, bytecodes);
                         true
                     },
-                )
+                );
+                (lookup, len)
             };
             match lookup {
                 Lookup::Found(idx) => return Some(idx),
                 Lookup::Full => return None,
                 Lookup::NoRoom => {
-                    if !self.jit_grow(jit, heap, process) {
+                    if !self.jit_grow(jit, heap, process, seen) {
                         return None;
                     }
                 }
@@ -566,7 +567,13 @@ impl Interpreter {
     /// attempt's chunks, a GC point, under no lock (a collection traces the array), then the copy
     /// and the replacement under the code table's lock. Keeps the current array where another
     /// worker grew it meanwhile. `false` when the allocation failed.
-    fn jit_grow(&mut self, jit: &Jit, heap: &mut Heap, process: &mut Process) -> bool {
+    ///
+    /// `seen` is the length of the array in which the caller found no room. Where the world's is
+    /// longer by now, another worker has replaced it, and the caller looks again. For whoever waits
+    /// for the lock while an array is copied has read the old one: if each of them doubled the new
+    /// one, their copies would hold up others in turn, and the array would grow for as long as
+    /// several workers bring new methods, whatever room it has.
+    fn jit_grow(&mut self, jit: &Jit, heap: &mut Heap, process: &mut Process, seen: usize) -> bool {
         let wanted = {
             let methods = Oop::from_raw(self.world.jit_methods.load(Ordering::Acquire));
             let len = if methods.is_null() {
@@ -574,6 +581,9 @@ impl Interpreter {
             } else {
                 heap.len(methods)
             };
+            if len > seen {
+                return true;
+            }
             (len * 2).max(2 * FIRST_ENTRIES)
         };
         let array = mt_core::layout::well_known_classes::ARRAY;
@@ -855,6 +865,30 @@ impl Interpreter {
     pub fn jit_withhold(&mut self) {
         self.jit = None;
         self.jit_made = true;
+    }
+
+    /// The slots of the world's array of the code table's methods, two for each entry that it has room
+    /// for (a test's).
+    #[doc(hidden)]
+    pub fn jit_method_slots(&self, heap: &Heap) -> usize {
+        let methods = Oop::from_raw(self.world.jit_methods.load(Ordering::Acquire));
+        if methods.is_null() {
+            0
+        } else {
+            heap.len(methods)
+        }
+    }
+
+    /// Asks for a longer array of the code table's methods as a worker does that has found no room in
+    /// one of `seen` slots, whatever the world's is by now (a test's). Whether it may look again.
+    #[doc(hidden)]
+    pub fn jit_grow_from(&mut self, heap: &mut Heap, process: &mut Process, seen: usize) -> bool {
+        let Some(jit) = self.jit.take().or_else(|| self.make_jit(heap)) else {
+            return false;
+        };
+        let answer = self.jit_grow(&jit, heap, process, seen);
+        self.jit = Some(jit);
+        answer
     }
 
     /// The seeded failure of slice WS-J3b1's tests (debug builds alone): from now on the turns of

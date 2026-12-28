@@ -1094,6 +1094,70 @@ fn a_working_set_past_the_budget_is_not_recompiled_at_every_pass() {
     mt_interp::jit::collect_stats(false);
 }
 
+/// Of the workers that found the array of the code table's methods full, the first one doubles it. The
+/// others come with the length of the old one and find a longer one.
+#[test]
+fn the_code_tables_array_is_doubled_by_the_first_worker_that_finds_it_full() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let mut session = open(Mode::Parallel { workers: 1 }, JIT_ON);
+    assert_eq!(session.eval("3 + 4"), "7");
+    let mut process = session.process("nil");
+    let full = session.interp.jit_method_slots(&session.heap);
+    assert!(full > 0);
+    for (seen, slots) in [
+        (full, 2 * full),
+        (full, 2 * full),
+        (0, 2 * full),
+        (2 * full, 4 * full),
+        (2 * full, 4 * full),
+        (full, 4 * full),
+    ] {
+        let Session { interp, heap, .. } = &mut session;
+        assert!(interp.jit_grow_from(heap, &mut process, seen));
+        assert_eq!(interp.jit_method_slots(heap), slots, "seen: {seen}");
+    }
+}
+
+/// Eight workers run 500 new blocks each at once. The array is as long as their entries need, so it
+/// has doubled as often as for one worker. It grew to millions of slots. (`yourself` keeps the compiler
+/// from inlining the block.)
+#[test]
+fn the_code_tables_array_is_as_long_as_its_entries_need_on_eight_workers() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if !region_available() {
+        return;
+    }
+    let child = |c: usize| {
+        let sends: String = (1..=500)
+            .map(|k| format!("s := [ :x | x + {} ] yourself value: s. ", c * 500 + k))
+            .collect();
+        format!("[ | var s | s := 0. {sends}s ] future")
+    };
+    let children: Vec<String> = (0..8).map(child).collect();
+    let doit = format!(
+        "({{ {} }} collect: [ :f | f value ]) inject: 0 into: [ :a :b | a + b ]",
+        children.join(". ")
+    );
+    for round in 0..5 {
+        let (mut session, _pool) = open_pool(8, JIT_ON, registry());
+        assert_eq!(session.eval(&doit), "8002000");
+        let entries = session
+            .interp
+            .world
+            .jit_region()
+            .expect("a region")
+            .entries();
+        let slots = session.interp.jit_method_slots(&session.heap);
+        assert!(
+            entries >= 4000 && slots >= 2 * entries && slots < 4 * entries,
+            "round {round}: {slots} slots for {entries} entries"
+        );
+    }
+}
+
 /// A doit whose compiled frames and inline caches live across the region's growths (slice WS-K80):
 /// the doit's method and `Array>>do:` are compiled and on the stack, the send site `f value:`
 /// fills its inline cache with `f`'s code at the first pass, and `blocks` distinct blocks, called

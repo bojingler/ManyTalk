@@ -707,6 +707,11 @@ with one of these names is refused when its image is built: give it another name
   longer one far more. Now a Float is computed from the first 800 digits and from whether anything but zeros
   follows them. That is as exact: every text denotes the same Float as before. Integers and scaled decimals keep all
   their digits, and a very long Integer still takes its time, in short steps.
+- **Compiled code's table of methods is as long as it needs to be when many workers run new methods at once.** A
+  worker that had waited while another one doubled the table doubled it again, and that made others wait and do the
+  same. 16 tasks that ran 250 new blocks each on 16 workers left a table of 4 MiB where 64 KiB do, larger programs one
+  of 32 MiB and more. It lies in the heap, counts against `--heap-limit`, is gone through at each collection and is never
+  given back. Now the table doubles only when it is full. In 0.10.1 and before.
 
 ### Known limits
 

@@ -4845,3 +4845,17 @@ By the administrator's decision D206 the checks bind, from 0.9 on, the arm that 
   `D38_BY_SERIES`, the one place that decides it. The criterion D172 (2) took from a reading with the
   JIT off keeps more room under the JIT-on readings above; 5× is not met in either arm and stays an
   open target, bound to no release. A series without a row is at 5×.
+
+## Amendment (the code table's array grows when it is full, 2026-12-28)
+
+B.2's weak array (`World::jit_methods`) holds two slots for each entry of the code table and doubles
+under the table's lock. A worker reads the array first and waits for the lock then. Where another one had
+replaced the array meanwhile, it was told "no room" as if the array it had read were full, and doubled
+the new one. That kept others waiting who had read the array before, so the growth went on by itself while
+several workers brought new methods: 16 workers with 250 new blocks each went from 1,024 to 524,288 slots
+while 87 entries were added, and four evaluations of 3,000 new blocks each on 8 workers to 4,194,304.
+
+`jit_grow` is given the length of the array in which the caller found no room. Where the world's is longer
+by now, the caller looks again. So a doubling happens at a full array alone. The bound is then the
+entries' own, one for 256 bytes of the region: 2^19 slots, 4 MiB, for a region of 64 MiB. The array is
+still not made shorter when a flush empties the table.
