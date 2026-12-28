@@ -316,7 +316,13 @@ exhaustion is without it: `ResourceExhausted` under an allocation lease; in plai
 fatal error of the main process, exit status 1, and in any other process — a Task, a `future`, a
 scope's fork, an invocation, an actor's turn — a line on the session's reporter (`fatal
 interpreter error in process 7 (a Task): …`) and `ResourceExhausted` where its creator observes it
-(the administrator's decision of 2026-12-17, D199; slice WS-K96).
+(the administrator's decision of 2026-12-17, D199; slice WS-K96). The ceiling counts the heap alone.
+What the runtime takes beside it is not counted: its tables, the compiler's memory, the buffers of
+files and connections, and the copies that arithmetic makes of long numbers, for a moment up to nine
+times their length. The system is asked for the copies of numbers of a megabyte or more first.
+Where it refuses them, the arithmetic signals an `Error`; `=` and a comparison with a Fraction or a
+Float are a heap exhaustion then. Asking is no promise: where another thread or program takes the
+memory in between, the program can still end.
 
 **On Windows the ceiling bounds the commit charge too** ([ADR-034
 C.6](adr/ADR-034-sliding-compaction.md); the administrator's decisions D124 and D125; slice

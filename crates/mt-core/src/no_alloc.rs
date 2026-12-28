@@ -11,6 +11,7 @@ use std::cell::Cell;
 thread_local! {
     static SETTLING: Cell<u32> = const { Cell::new(0) };
     static BOUND: Cell<usize> = const { Cell::new(usize::MAX) };
+    static REFUSES: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Whether the current thread is inside a settlement zone.
@@ -24,6 +25,12 @@ pub fn bound() -> usize {
     BOUND.with(Cell::get)
 }
 
+/// Whether an allocation beyond the [`bound`] is refused, as a system without room refuses it, and not a panic
+/// ([`BoundedZone::refusing`]).
+pub fn refuses() -> bool {
+    REFUSES.with(Cell::get)
+}
+
 /// Leaves every zone of the current thread at once: the allocator calls this before panicking
 /// so that the panic machinery's own allocations do not recurse into the guard.
 pub fn disarm() {
@@ -35,12 +42,24 @@ pub fn disarm() {
 /// thread until it is dropped. So a test shows that nothing long is asked for, and takes no memory where
 /// that is not so.
 #[derive(Debug)]
-pub struct BoundedZone(usize);
+pub struct BoundedZone(usize, bool);
 
 impl BoundedZone {
     /// Enters a zone whose bound is `bytes`.
     pub fn enter(bytes: usize) -> BoundedZone {
-        BoundedZone(BOUND.with(|b| b.replace(bytes)))
+        BoundedZone(
+            BOUND.with(|b| b.replace(bytes)),
+            REFUSES.with(|r| r.replace(false)),
+        )
+    }
+
+    /// Enters a zone in which the system seems to have no more than `bytes` in one piece: whoever asks with
+    /// `try_reserve` is refused, and any other allocation ends the program, as it would there.
+    pub fn refusing(bytes: usize) -> BoundedZone {
+        BoundedZone(
+            BOUND.with(|b| b.replace(bytes)),
+            REFUSES.with(|r| r.replace(true)),
+        )
     }
 }
 
@@ -52,6 +71,7 @@ impl Drop for BoundedZone {
                 b.set(self.0);
             }
         });
+        REFUSES.with(|r| r.set(self.1));
     }
 }
 

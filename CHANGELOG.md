@@ -13,6 +13,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   answer was built in other memory before the heap was asked, and where the system refused that memory, the whole
   program ended, whatever handlers it had. Now the heap is asked first, and a shift without room signals an `Error`
   that says so. Where there was an `Error` before, its text was that of a wrong argument.
+- **Arithmetic with numbers of a megabyte or more asks the system for memory first** (§27.6.1). It copies them out
+  of the heap to compute with them, which `--heap-limit` doesn't count. In 0.10.1 and before, the whole program
+  ended where the system refused that memory, also with a number that had just found its room. Now the operation
+  signals an `Error`. For `=`, and for a comparison with a Fraction or a Float, it is what any object without room
+  is: the process ends, and whoever made it receives a `ResourceExhausted`. Asking is no promise: where something
+  else takes the memory in between, the program can still end. Nothing changes for shorter numbers.
 - **A `perform:` that performs itself no longer ends the whole program** (§27.2; ADR-011's amendment on a send that
   a primitive makes). In 0.10.1 and before, a `perform:withArguments:` whose arguments are a
   `perform:withArguments:` again, and so on, took stack of the thread that ran it for each, and a long chain

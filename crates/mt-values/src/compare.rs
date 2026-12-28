@@ -73,7 +73,7 @@ const _: () = assert!(size_of::<Result<bool, ComparisonExhausted>>() == 2);
 
 impl ComparisonExhausted {
     #[cold]
-    fn asking(words: usize) -> ComparisonExhausted {
+    pub(crate) fn asking(words: usize) -> ComparisonExhausted {
         ComparisonExhausted {
             log2_words: words.max(1).ilog2() as u8,
         }
@@ -108,6 +108,8 @@ pub(crate) enum Look {
     },
     /// Equal exactly when these parts are, pair by pair.
     Parts(Parts),
+    /// No answer: the system has no memory to compare two long numbers with.
+    Exhausted(ComparisonExhausted),
 }
 
 impl Look {
@@ -186,6 +188,7 @@ pub(crate) fn compare(
     match relation.look(heap, a, b) {
         Look::Different => Ok(false),
         Look::Same { .. } => Ok(true),
+        Look::Exhausted(exhausted) => Err(exhausted),
         Look::Parts(parts) => {
             let mut budget = QUICK_BUDGET;
             match quick(relation, heap, parts, QUICK_DEPTH, &mut budget) {
@@ -214,6 +217,8 @@ fn quick(
         }
         match relation.look(heap, a, b) {
             Look::Different => return Some(false),
+            // `bounded` looks again and answers it.
+            Look::Exhausted(_) => return None,
             Look::Same { words } => *budget = budget.checked_sub(1 + words / QUICK_WORDS)?,
             Look::Parts(inner) => {
                 *budget = budget.checked_sub(1 + inner.count / QUICK_WORDS)?;
@@ -251,6 +256,7 @@ fn bounded(
         }
         match relation.look(heap, a, b) {
             Look::Different => return Ok(false),
+            Look::Exhausted(exhausted) => return Err(exhausted),
             Look::Same { .. } => merged.link(heap, class_a, class_b)?,
             Look::Parts(inner) => {
                 merged.link(heap, class_a, class_b)?;

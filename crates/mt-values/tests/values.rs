@@ -2247,3 +2247,43 @@ fn a_shift_takes_no_memory_beside_the_heap() {
         "the heap goes on"
     );
 }
+
+/// §27.6.1: where the system has no memory for the copies of long numbers, `=` has no answer, and a Fraction of
+/// them is not completed. Whoever copied without asking would end this test's process. Numbers of less
+/// than a megabyte together are copied without a question.
+#[test]
+fn long_numbers_are_copied_only_where_the_system_has_memory() {
+    if !mt_heap::guard::settlement_guard_enabled() {
+        return;
+    }
+    let mut fx = Fx::new(83);
+    // 2 MiB and 256 KiB.
+    let (long, short) = (Integer::pow2(1 << 24), Integer::pow2(1 << 21));
+    let first = fx.roots.len();
+    for number in [&long, &long, &short, &short] {
+        let oop = fx.integer(number);
+        fx.roots.push(oop);
+    }
+    let fraction = fx.known.fraction;
+    let ratio = fx.storage(fraction);
+    let [long, again, short, short_again] = [0, 1, 2, 3].map(|i| fx.roots[first + i]);
+    fx.heap.set_slot(ratio, 0, long);
+    fx.heap.set_slot(ratio, 1, Oop::small_integer(3).unwrap());
+    // Under construction it is no number, and its parts are not looked at.
+    assert_eq!(fx.values.number_length(&fx.heap, ratio), 0);
+    let zone = mt_core::no_alloc::BoundedZone::refusing(1 << 20);
+    let refused = fx.values.semantic_equal(&fx.heap, long, again);
+    let completed = fx.values.complete(&mut fx.heap, ratio);
+    drop(zone);
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(completed, Err(CompletionError::NoMemory));
+    // The question for these would be one of half a megabyte.
+    let zone = mt_core::no_alloc::BoundedZone::enter((1 << 18) + 64);
+    let equal = fx.values.semantic_equal(&fx.heap, short, short_again);
+    drop(zone);
+    assert_eq!(equal, Ok(true));
+    // With memory the long ones have their answers.
+    assert_eq!(fx.values.semantic_equal(&fx.heap, long, again), Ok(true));
+    assert_eq!(fx.values.complete(&mut fx.heap, ratio), Ok(()));
+    assert_eq!(fx.values.number_length(&fx.heap, ratio), 1 << 21);
+}

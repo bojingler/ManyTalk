@@ -4,6 +4,7 @@
 use mt_core::{Branch, ClassIndex, Format, Oop, OopKind};
 use mt_heap::Heap;
 
+use crate::alloc::has_memory_for;
 use crate::bigint::Integer;
 use crate::compare::{ComparisonExhausted, Look, Parts, Relation, compare};
 use crate::domain::{DomainId, PrivilegedDomain};
@@ -184,6 +185,16 @@ impl Values {
         self.ctx().number_of(heap, oop)
     }
 
+    /// The bytes that hold the magnitudes of the number `oop`, in whole words; none for anything that
+    /// [`Values::number_of`] does not take for a number.
+    pub fn number_length(&self, heap: &Heap, oop: Oop) -> usize {
+        if Ctx::is_number(self.ctx().classify(heap, oop)) {
+            number_words(heap, oop) * 8
+        } else {
+            0
+        }
+    }
+
     /// The Integer a SmallInteger or completed LargeInteger denotes.
     pub fn integer_of(&self, heap: &Heap, oop: Oop) -> Option<Integer> {
         self.ctx().integer_of(heap, oop)
@@ -336,11 +347,12 @@ impl Ctx {
         }
         let (ma, mb) = (self.classify(heap, a), self.classify(heap, b));
         if Self::is_number(ma) && Self::is_number(mb) {
+            let words = number_words(heap, a) + number_words(heap, b);
+            if !has_memory_for(words * 8, EQUAL) {
+                return Look::Exhausted(ComparisonExhausted::asking(words * EQUAL));
+            }
             return match (self.number_of(heap, a), self.number_of(heap, b)) {
-                (Some(x), Some(y)) => Look::content(
-                    numeric_equal(&x, &y),
-                    number_words(heap, a) + number_words(heap, b),
-                ),
+                (Some(x), Some(y)) => Look::content(numeric_equal(&x, &y), words),
                 _ => Look::Different,
             };
         }
@@ -408,8 +420,12 @@ impl Ctx {
     }
 }
 
-/// The words that hold the magnitudes of a number, which a comparison of it reads.
-fn number_words(heap: &Heap, number: Oop) -> usize {
+/// How many times the length of two numbers `=` holds beside the heap at its most ([`has_memory_for`]).
+const EQUAL: usize = 2;
+
+/// The words that hold the magnitudes of a number, which a comparison of it reads. Its fields are read, so it
+/// is asked of what is known to be one.
+pub(crate) fn number_words(heap: &Heap, number: Oop) -> usize {
     if !number.is_reference() {
         return 0;
     }

@@ -11,7 +11,8 @@ mod enabled {
     /// The system allocator behind the settlement check.
     pub struct SettlementGuardedAlloc;
 
-    fn check(size: usize) {
+    /// Whether the allocation goes on to the system; a zone's panic if it may not be asked for.
+    fn check(size: usize) -> bool {
         if mt_core::no_alloc::is_active() {
             // Leave the zone first: the panic machinery allocates.
             mt_core::no_alloc::disarm();
@@ -20,17 +21,24 @@ mod enabled {
             );
         }
         let bound = mt_core::no_alloc::bound();
-        if size > bound {
-            mt_core::no_alloc::disarm();
-            panic!("a {size}-byte allocation inside a BoundedZone of {bound} bytes");
+        if size <= bound {
+            return true;
         }
+        if mt_core::no_alloc::refuses() {
+            return false;
+        }
+        mt_core::no_alloc::disarm();
+        panic!("a {size}-byte allocation inside a BoundedZone of {bound} bytes");
     }
 
     // SAFETY: every method forwards to `System` with the same layout after a check that does
-    // not allocate; the contract of `GlobalAlloc` is `System`'s.
+    // not allocate, or answers null, which says that there is no memory; the contract of `GlobalAlloc` is
+    // `System`'s.
     unsafe impl GlobalAlloc for SettlementGuardedAlloc {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            check(layout.size());
+            if !check(layout.size()) {
+                return std::ptr::null_mut();
+            }
             // SAFETY: forwarded unchanged.
             unsafe { System.alloc(layout) }
         }
@@ -41,13 +49,17 @@ mod enabled {
         }
 
         unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-            check(layout.size());
+            if !check(layout.size()) {
+                return std::ptr::null_mut();
+            }
             // SAFETY: forwarded unchanged.
             unsafe { System.alloc_zeroed(layout) }
         }
 
         unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-            check(new_size);
+            if !check(new_size) {
+                return std::ptr::null_mut();
+            }
             // SAFETY: `ptr` was allocated by `System` with `layout`; `new_size` is the caller's.
             unsafe { System.realloc(ptr, layout, new_size) }
         }
@@ -102,6 +114,10 @@ mod tests {
             v.reserve_exact(1 << 20);
         });
         assert!(grown.is_err());
+        let zone = mt_core::no_alloc::BoundedZone::refusing(1 << 16);
+        assert!(Vec::<u8>::new().try_reserve_exact(1 << 20).is_err());
+        assert!(Vec::<u8>::new().try_reserve_exact(1 << 10).is_ok());
+        drop(zone);
         drop(vec![0u8; 1 << 20]);
     }
 }

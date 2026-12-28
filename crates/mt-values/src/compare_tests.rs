@@ -422,6 +422,7 @@ fn bounded_alone(relation: impl Relation, heap: &Heap, a: Oop, b: Oop) -> (bool,
         Look::Different => false,
         Look::Same { .. } => true,
         Look::Parts(parts) => bounded(counted, heap, parts).unwrap(),
+        Look::Exhausted(exhausted) => panic!("{exhausted}"),
     };
     (answer, tally.looks.get())
 }
@@ -441,6 +442,7 @@ fn within(
             Some(answer) => (answer, false),
             None => (bounded(relation, heap, parts).unwrap(), true),
         },
+        Look::Exhausted(exhausted) => panic!("{exhausted}"),
     }
 }
 

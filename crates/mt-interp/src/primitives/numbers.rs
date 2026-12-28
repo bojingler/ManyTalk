@@ -84,6 +84,39 @@ fn is_integer(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
         || interp.is_instance_of_well_known(heap, oop, well_known_classes::LARGE_INTEGER)
 }
 
+/// The bytes of two operands that [`is_integer`] takes for Integers, which an operation copies.
+fn lengths(heap: &Heap, a: Oop, b: Oop) -> usize {
+    let length = |integer: Oop| {
+        if integer.is_reference() {
+            heap.len(integer)
+        } else {
+            0
+        }
+    };
+    length(a) + length(b)
+}
+
+/// How many times the length of its operands an operation holds beside the heap at its most, its answer
+/// included ([`mt_values::has_memory_for`]): measured over operands of every relation of lengths.
+mod holds {
+    use super::IntegerOp;
+
+    /// `integerArithmetic`. The buffers of an answer double where they grow; a shift to the left by less than
+    /// the receiver's length makes one of twice that length.
+    pub(super) fn arithmetic(op: IntegerOp) -> usize {
+        if op == IntegerOp::BitShift { 9 } else { 5 }
+    }
+
+    /// `integerCompare` of two Integers.
+    pub(super) const COMPARE: usize = 1;
+    /// A comparison across the kinds of numbers, by exact value.
+    pub(super) const DOMAIN_COMPARE: usize = 3;
+    /// `integerAsFloat`.
+    pub(super) const INTEGER_AS_FLOAT: usize = 2;
+    /// `numberAsFloat`.
+    pub(super) const NUMBER_AS_FLOAT: usize = 7;
+}
+
 /// `Integer >> + - * // \\ quo: rem: bitAnd: bitOr: bitXor: bitShift:`.
 pub fn integer_arithmetic(
     interp: &mut Interpreter,
@@ -111,27 +144,39 @@ pub fn integer_arithmetic(
     if !is_integer(interp, heap, a) || !is_integer(interp, heap, b) {
         return Ok(PrimResult::Fail);
     }
-    let shifted = (op == IntegerOp::BitShift)
+    let has_memory = mt_values::has_memory_for(lengths(heap, a, b), holds::arithmetic(op));
+    let shifted = (has_memory && op == IntegerOp::BitShift)
         .then(|| shift_left(interp, heap, process, a, b))
         .flatten();
     let result = match shifted {
+        _ if !has_memory => None,
         Some(shifted) => shifted.ok(),
         None => large_arithmetic(interp, heap, process, op, a, b)?,
     };
     match result {
         Some(v) => Ok(PrimResult::Return(v)),
         // The method's body signals a failure, for a zero divisor or a shift out of range, and for
-        // no room too. Beside a live attempt, whose rewind point may hold the room, the signal
-        // would stand; so it counts as an error there and goes back to the send (ADR-022 C.8 as
-        // amended). Met again without one, it is the failure it always was.
-        None if Interpreter::level0_error_goes_back(process) => {
-            Err(VmError::Allocation(mt_heap::AllocError::OutOfMemory {
-                requested_words: 0,
-                capacity_words: heap.capacity_words(),
-            }))
-        }
-        None => Ok(PrimResult::Fail),
+        // no room too.
+        None => without_room(heap, process),
     }
+}
+
+/// The end of a primitive that has no room for its answer or for its copies: it fails, and the method's body
+/// signals. Beside a live attempt, whose rewind point may hold the room, the signal would stand; so it
+/// counts as an error there and goes back to the send (ADR-022 C.8 as amended). Met again without
+/// one, it is the failure it always was.
+fn without_room(heap: &Heap, process: &Process) -> Out {
+    if Interpreter::level0_error_goes_back(process) {
+        return Err(no_room(heap));
+    }
+    Ok(PrimResult::Fail)
+}
+
+fn no_room(heap: &Heap) -> VmError {
+    VmError::Allocation(mt_heap::AllocError::OutOfMemory {
+        requested_words: 0,
+        capacity_words: heap.capacity_words(),
+    })
 }
 
 /// `a op b` by the session's big integers; `None` where they decline it, or where the heap has no room for the
@@ -214,6 +259,9 @@ pub fn integer_compare(
         return Ok(PrimResult::Return(interp.boolean(r)));
     }
     if is_integer(interp, heap, a) && is_integer(interp, heap, b) {
+        if !mt_values::has_memory_for(lengths(heap, a, b), holds::COMPARE) {
+            return without_room(heap, process);
+        }
         return Ok(match interp.bigints.compare(heap, op, a, b) {
             Some(r) => PrimResult::Return(interp.boolean(r)),
             None => PrimResult::Fail,
@@ -225,11 +273,17 @@ pub fn integer_compare(
 
 /// `a op b` in the total order of the numeric domain (§1.8.4): exact for finite numbers, the
 /// infinities around them, every NaN above every other number and equal to every NaN. Fails
-/// when either operand is no number, so the method body decides.
+/// when either operand is no number, so the method body decides. Where the system has no memory for the
+/// copies of long ones that is an allocation without room, as for `=`: the body would compare with the
+/// nearest Float, and might answer what is not so.
 fn domain_compare(interp: &Interpreter, heap: &Heap, op: CompareOp, a: Oop, b: Oop) -> Out {
     let Some(values) = interp.numeric_values(heap) else {
         return Ok(PrimResult::Fail);
     };
+    let length = values.number_length(heap, a) + values.number_length(heap, b);
+    if !mt_values::has_memory_for(length, holds::DOMAIN_COMPARE) {
+        return Err(no_room(heap));
+    }
     let (Some(x), Some(y)) = (values.number_of(heap, a), values.number_of(heap, b)) else {
         return Ok(PrimResult::Fail);
     };
@@ -320,8 +374,17 @@ pub fn integer_as_float(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let Some(i) = values(interp, heap).and_then(|v| v.integer_of(heap, call.receiver(process)))
-    else {
+    let receiver = call.receiver(process);
+    let Some(values) = values(interp, heap) else {
+        return Ok(PrimResult::Fail);
+    };
+    if !mt_values::has_memory_for(
+        values.number_length(heap, receiver),
+        holds::INTEGER_AS_FLOAT,
+    ) {
+        return without_room(heap, process);
+    }
+    let Some(i) = values.integer_of(heap, receiver) else {
         return Ok(PrimResult::Fail);
     };
     let f = mt_values::integer_as_float(&i);
@@ -336,8 +399,14 @@ pub fn number_as_float(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let Some(n) = values(interp, heap).and_then(|v| v.number_of(heap, call.receiver(process)))
-    else {
+    let receiver = call.receiver(process);
+    let Some(values) = values(interp, heap) else {
+        return Ok(PrimResult::Fail);
+    };
+    if !mt_values::has_memory_for(values.number_length(heap, receiver), holds::NUMBER_AS_FLOAT) {
+        return without_room(heap, process);
+    }
+    let Some(n) = values.number_of(heap, receiver) else {
         return Ok(PrimResult::Fail);
     };
     Ok(PrimResult::Return(alloc_float(
