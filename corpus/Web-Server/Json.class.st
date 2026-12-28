@@ -311,8 +311,9 @@ Json >> hexValueOfCode: code [
 
 { #category : #reading }
 Json >> parseNumber [
-	"RFC 8259 section 6. Without a fraction or exponent the result is an Integer, otherwise a Float."
-	| var negative integerStart integerDigits var fractionDigits var exponent var isFloat mantissa value |
+	"RFC 8259 section 6. Without a fraction or exponent the result is an Integer, otherwise a Float. The
+	digits are read when it is clear which: a Float needs no more than the first of them."
+	| var negative integerStart integerDigits var fractionDigits var exponent var isFloat value |
 	negative := false.
 	self peekCode = 45 ifTrue: [ negative := true. self nextCode ].
 	(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected in JSON number' ].
@@ -337,16 +338,16 @@ Json >> parseNumber [
 		self peekCode = 43 ifTrue: [ self nextCode ].
 		self peekCode = 45 ifTrue: [ self nextCode. exponentNegative := true ].
 		(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected in JSON exponent' ].
-		exponent := self parseDigits.
+		exponent := self parseExponent.
 		exponentNegative ifTrue: [ exponent := exponent negated ] ].
-	"The digits before the point and those after it write one number."
-	mantissa := Integer base: 10 digits: integerDigits + fractionDigits at: [ :index |
-		(text at: integerStart - 1 + index + (index > integerDigits ifTrue: [ 1 ] ifFalse: [ 0 ])) asInteger - 48 ].
-	isFloat ifFalse: [ ^ negative ifTrue: [ mantissa negated ] ifFalse: [ mantissa ] ].
-	value := NumberParts
-		floatOf: mantissa
-		digits: integerDigits + fractionDigits
-		scale: exponent - fractionDigits.
+	value := isFloat
+		ifTrue: [
+			"The digits before the point and those after it write one number."
+			NumberParts
+				floatOfDigits: integerDigits + fractionDigits
+				at: [ :index | self digitAt: integerStart - 1 + index + (index > integerDigits ifTrue: [ 1 ] ifFalse: [ 0 ]) ]
+				scale: exponent - fractionDigits ]
+		ifFalse: [ Integer base: 10 digits: integerDigits at: [ :index | self digitAt: integerStart - 1 + index ] ].
 	^ negative ifTrue: [ value negated ] ifFalse: [ value ]
 ]
 
@@ -356,9 +357,19 @@ Json >> skipDigits [
 ]
 
 { #category : #private }
-Json >> parseDigits [
-	| before |
-	before := position - 1.
-	self skipDigits.
-	^ Integer base: 10 digits: position - 1 - before at: [ :index | (text at: before + index) asInteger - 48 ]
+Json >> parseExponent [
+	"The digits of an exponent as an Integer. It stops to grow where it is far greater than the number of digits
+	any text has: from there on the Float is 0 or infinite, whatever stands before the exponent."
+	| var value |
+	value := 0.
+	[ self isDigitCode: self peekCode ] whileTrue: [ | digit |
+		digit := self nextCode - 48.
+		value < 1000000000000000 ifTrue: [ value := value * 10 + digit ] ].
+	^ value
+]
+
+{ #category : #private }
+Json >> digitAt: index [
+	"The value of the digit at index of my text."
+	^ (text at: index) asInteger - 48
 ]

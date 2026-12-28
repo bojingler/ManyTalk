@@ -105,17 +105,6 @@ LongArithmetic >> remainderOf: anInteger by: divisor from: aQuotient [
 	^ { quotient. rest }
 ]
 
-{ #category : #arithmetic }
-LongArithmetic >> raise: anInteger to: exponent [
-	"anInteger raisedTo: exponent, both natural numbers."
-	| var result |
-	result := 1.
-	exponent highBit to: 1 by: -1 do: [ :bit |
-		result := self times: result by: result.
-		(exponent bitAnd: (1 bitShift: bit - 1)) = 0 ifFalse: [ result := self times: result by: anInteger ] ].
-	^ result
-]
-
 { #category : #digits }
 LongArithmetic >> base: base digits: count at: aBlock [
 	"The Integer that count digits of base write (Integer class >> base:digits:at:). As many as stay a

@@ -690,6 +690,12 @@ with one of these names is refused when its image is built: give it another name
   `asInteger`, `asNumber`, `readFrom:`, `Json parse:`, the in-image compiler and `printString`. With 100,000 digits each of
   them took about 17 seconds, and four times as long for twice as many. In 0.10.1 and before. No step of it takes
   longer than some milliseconds however long the number is, so other processes and a cancellation don't wait for it.
+- **A decimal number with a very long fraction no longer stops the other processes** (`Json parse:`,
+  `String >> asNumber`, a Float in a source text; §1.11). In 0.10.1 and before, a power of ten as long as the
+  fraction was computed in one step, and nothing else ran meanwhile: for a JSON text of 1 MB some seconds, for a
+  longer one far more. Now a Float is computed from the first 800 digits and from whether anything but zeros
+  follows them. That is as exact: every text denotes the same Float as before. Integers and scaled decimals keep all
+  their digits, and a very long Integer still takes its time, in short steps.
 
 ### Known limits
 

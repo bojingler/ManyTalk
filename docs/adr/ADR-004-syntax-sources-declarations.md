@@ -845,6 +845,9 @@ the midst of a compilation or a lowering that is one primitive. `asNumber`, `rea
 what they need of multiplication and division they ask for in pieces: one of them takes four million steps of
 one limb at most, some milliseconds (`LongArithmetic >> mostWork`). Between two pieces the process can be
 interrupted, and a collection waits no longer than for one. The work still grows with the square of the length.
+A Float needs no long number: its first 800 digits decide it, and whether anything but zeros follows
+(`NumberParts class >> floatOfDigits:at:scale:`). An exponent, a scale and a radix are read no further than
+they can matter.
 
 **What was decided for a send is kept**, in both compilers (`Compiler::inline_form`, `CodeGenerator >>
 inlineFormOf:`). Whether a send is compiled inline depends on what the blocks in it capture, and that on

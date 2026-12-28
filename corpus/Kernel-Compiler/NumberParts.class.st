@@ -59,8 +59,8 @@ NumberParts class >> scanBytes: aByteArray from: anOffset ifInvalid: aBlock [
 	integerDigits := aByteArray decodeUtf8From: intStart + 1 to: pos.
 	(self byte: pos of: aByteArray) = 114 ifTrue: [
 		| radixValue digitsStart |
-		radixValue := integerDigits asInteger.
-		(radixValue notNil and: [ radixValue between: 2 and: 36 ])
+		radixValue := self valueOf: integerDigits upTo: 36.
+		(radixValue between: 2 and: 36)
 			ifFalse: [ ^ aBlock value: 'invalid radix ''' , integerDigits , ''' (2 to 36 allowed)' value: anOffset value: pos + 1 ].
 		radix := radixValue.
 		pos := pos + 1.
@@ -82,7 +82,7 @@ NumberParts class >> scanBytes: aByteArray from: anOffset ifInvalid: aBlock [
 		digitsEnd := self scanDigitsIn: aByteArray from: digitsStart radix: 10.
 		digitsEnd > digitsStart ifTrue: [
 			| magnitude |
-			magnitude := (aByteArray decodeUtf8From: digitsStart + 1 to: digitsEnd) asInteger.
+			magnitude := self valueOf: (aByteArray decodeUtf8From: digitsStart + 1 to: digitsEnd) upTo: 2147483647.
 			magnitude > 2147483647 ifTrue: [ ^ aBlock value: 'exponent too large' value: anOffset value: digitsEnd ].
 			exponent := exponentNegative ifTrue: [ magnitude negated ] ifFalse: [ magnitude ].
 			pos := digitsEnd ] ].
@@ -93,7 +93,7 @@ NumberParts class >> scanBytes: aByteArray from: anOffset ifInvalid: aBlock [
 		digitsEnd > digitsStart
 			ifTrue: [
 				| explicit |
-				explicit := (aByteArray decodeUtf8From: digitsStart + 1 to: digitsEnd) asInteger.
+				explicit := self valueOf: (aByteArray decodeUtf8From: digitsStart + 1 to: digitsEnd) upTo: 4294967295.
 				explicit > 4294967295 ifTrue: [ ^ aBlock value: 'scale too large' value: anOffset value: digitsEnd ].
 				scale := explicit.
 				pos := digitsEnd ]
@@ -117,6 +117,18 @@ NumberParts class >> scanBytes: aByteArray from: anOffset ifInvalid: aBlock [
 			value: anOffset
 			value: pos ].
 	^ parts
+]
+
+{ #category : #scanning }
+NumberParts class >> valueOf: digits upTo: aLimit [
+	"The Integer that the decimal digits of a String write, and aLimit + 1 for each that is greater than
+	aLimit: the reading ends there, however many digits follow."
+	| var value |
+	value := 0.
+	digits do: [ :each |
+		value := value * 10 + each digitValue.
+		value > aLimit ifTrue: [ ^ aLimit + 1 ] ].
+	^ value
 ]
 
 { #category : #scanning }
@@ -179,32 +191,47 @@ NumberParts class >> floatOf: mantissa digits: digits scale: scale [
 	range of Float doesn't need: from 10 raisedTo: 309 on the value is infinite, and below
 	10 raisedTo: -324, less than half of the smallest Float, it is 0. In between the calculation is
 	exact and rounded once; where the mantissa and the power are exact Floats themselves, their
-	product or quotient is that already. The digits may be a client's text, so no single step takes
-	long however many they are (LongArithmetic)."
+	product or quotient is that already."
 	| power |
 	mantissa = 0 ifTrue: [ ^ 0.0 ].
 	scale > 308 ifTrue: [ ^ Float infinity ].
 	digits + scale < -324 ifTrue: [ ^ 0.0 ].
-	(self isInfinite: mantissa scale: scale) ifTrue: [ ^ Float infinity ].
-	power := scale abs > 1000
-		ifTrue: [ LongArithmetic new raise: 10 to: scale abs ]
-		ifFalse: [ 10 raisedTo: scale abs ].
+	power := 10 raisedTo: scale abs.
 	(mantissa <= 9007199254740992 and: [ scale abs <= 22 ]) ifTrue: [
 		^ scale >= 0
 			ifTrue: [ mantissa asFloat * power asFloat ]
 			ifFalse: [ mantissa asFloat / power asFloat ] ].
 	^ scale >= 0
-		ifTrue: [ (LongArithmetic new times: mantissa by: power) asFloat ]
+		ifTrue: [ (mantissa * power) asFloat ]
 		ifFalse: [ self quotientFloatOf: mantissa over: power ]
 ]
 
 { #category : #'float conversion' }
-NumberParts class >> isInfinite: mantissa scale: scale [
-	"Whether the length of mantissa says by itself that mantissa * (10 raisedTo: scale) is
-	2 raisedTo: 1024 at least, scale being below 0. Then no quotient of a million digits needs to be
-	computed. A LargeInteger of n bytes is 2 raisedTo: 8 * n - 9 at least, and 10 is less than
-	2 raisedTo: 3.322."
-	^ scale < 0 and: [ mantissa isSmallInteger not and: [ (mantissa basicSize * 8 - 9) * 1000 + (scale * 3322) >= 1024000 ] ]
+NumberParts class >> floatOfDigits: count at: digitAt scale: scale [
+	"The Float nearest to the natural number of count decimal digits, times 10 raisedTo: scale. digitAt
+	answers the value of the digit at an index from 1 to count.
+	Its first maxFloatDigits digits decide, counted from the first that is not 0, and whether all that follow
+	them are zeros. For a point half way between two Floats has fewer digits, so that none lies between the
+	number and the one that has a single 1 in the place of all the rest. No Integer gets longer than that,
+	however long the text is, and no step takes longer."
+	| var first last var next mantissa digits |
+	first := 1.
+	[ first <= count and: [ (digitAt value: first) = 0 ] ] whileTrue: [ first := first + 1 ].
+	first > count ifTrue: [ ^ 0.0 ].
+	last := count min: first + self maxFloatDigits - 1.
+	digits := last - first + 1.
+	mantissa := Integer base: 10 digits: digits at: [ :index | digitAt value: first + index - 1 ].
+	next := last + 1.
+	[ next <= count and: [ (digitAt value: next) = 0 ] ] whileTrue: [ next := next + 1 ].
+	next > count ifTrue: [ ^ self floatOf: mantissa digits: digits scale: scale + count - last ].
+	^ self floatOf: mantissa * 10 + 1 digits: digits + 1 scale: scale + count - last - 1
+]
+
+{ #category : #'float conversion' }
+NumberParts class >> maxFloatDigits [
+	"How many digits of a decimal number's text a Float is computed from (floatOfDigits:at:scale:). The
+	longest point half way between two Floats has 768."
+	^ 800
 ]
 
 { #category : #'float conversion' }
@@ -214,12 +241,13 @@ NumberParts class >> quotientFloatOf: aNumerator over: aDenominator [
 	lowest bit can stand for a remainder; Integer >> asFloat rounds it once, and the power of two
 	scales the result exactly. Below the normal numbers the quotient is taken to 1076 binary places,
 	two more than the smallest Float has, and the scaling is what rounds."
-	| shift both var quotient |
+	| shift var quotient numerator remainder |
 	aNumerator = 0 ifTrue: [ ^ 0.0 ].
 	shift := ((55 + (self bitLengthOf: aDenominator) - (self bitLengthOf: aNumerator)) max: 0) min: 1076.
-	both := LongArithmetic new divide: (aNumerator bitShift: shift) by: aDenominator.
-	quotient := both at: 1.
-	(both at: 2) = 0 ifFalse: [ quotient := quotient bitOr: 1 ].
+	numerator := aNumerator bitShift: shift.
+	quotient := numerator // aDenominator.
+	remainder := numerator \\ aDenominator.
+	remainder = 0 ifFalse: [ quotient := quotient bitOr: 1 ].
 	^ self scaleFloat: quotient asFloat downBy: shift
 ]
 
@@ -383,13 +411,13 @@ NumberParts >> floatValue [
 { #category : #converting }
 NumberParts >> decimalFloatValue [
 	"mantissa × 10^e rounded once to nearest even, however large the exponent is."
-	| fraction digits mantissa magnitude |
+	| fraction whole magnitude |
 	fraction := fractionDigits isNil ifTrue: [ '' ] ifFalse: [ fractionDigits ].
-	digits := integerDigits , fraction.
-	mantissa := Integer base: 10 digits: digits size at: [ :index | (digits at: index) digitValue ].
+	whole := integerDigits size.
 	magnitude := self class
-		floatOf: mantissa
-		digits: digits size
+		floatOfDigits: whole + fraction size
+		at: [ :index |
+			(index <= whole ifTrue: [ integerDigits at: index ] ifFalse: [ fraction at: index - whole ]) digitValue ]
 		scale: (exponent isNil ifTrue: [ 0 ] ifFalse: [ exponent ]) - fraction size.
 	^ negative ifTrue: [ magnitude negated ] ifFalse: [ magnitude ]
 ]

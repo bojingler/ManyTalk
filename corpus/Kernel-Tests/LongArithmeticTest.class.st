@@ -39,15 +39,6 @@ LongArithmeticTest >> testProductsAndQuotientsInPieces [
 ]
 
 { #category : #tests }
-LongArithmeticTest >> testPowers [
-	| arithmetic |
-	arithmetic := CountedLongArithmetic mostWork: 200.
-	#(0 1 2 3 17 324 1000 1001) do: [ :exponent |
-		self assert: (10 raisedTo: exponent) equals: (arithmetic raise: 10 to: exponent) ].
-	self assert: arithmetic largest <= 200
-]
-
-{ #category : #tests }
 LongArithmeticTest >> testNoStepOfALongNumberIsLong [
 	"Around a hundred thousand digits and three times as many: no product or quotient is above the bound,
 	and the work that is counted is at least that of the longest product or quotient, half the number by
