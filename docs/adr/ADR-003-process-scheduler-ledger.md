@@ -939,20 +939,27 @@ the bound, an eighth of it and at least 4 MiB.
 activation is on top, the next instruction is a send or a backward jump, before its effect, and no
 cancellation is masked. So a cleanup block runs whole, and what is written against a cancellation holds here
 too, as `DynamicBinding >> value:during:` and `AllocationDomain class >> select:during:` are, whose `ensure:`
-blocks restore the former binding or domain. A process that is elsewhere goes on in the room above the bound
-and is asked again:
+blocks restore the former binding or domain.
 
-- between two such instructions, the quantum ends at the next one, by the bit in the attention word;
-- in a wait, a commit, an unwinding or a cleanup, the question comes again after the quantum.
+A process that is elsewhere goes on in the room above the bound: between two such instructions, in a wait, a
+commit, an unwinding or a cleanup. It takes its quantum step by step and is asked after each, so the signal
+comes at the first such place, as a recorded cancellation does. A question for each quantum alone can meet the
+same cleanup every time, in a recursion whose levels have as many steps as a quantum. Nothing is recorded: once
+the stacks are within the bound again there is no signal, and nothing of it is left in the process or at the
+worker. Only a process above the bound pays for the questions.
 
 A recursion within a cleanup must end as well. Where it has used up the room above the bound, the signal comes
 in spite of the mask, and cuts that cleanup short. The same happens where the system refuses most of the
-storage that a quantum needs. Handlers and the unwinding then have as much room once more.
+storage that a quantum needs. A cleanup block has always begun by then: the signal does not come between the
+end of the protected block and it. Handlers and the unwinding have as much room once more.
 
 A process that uses up that room too ends as a full heap ends one: `VmError::StackExhausted`, with the record
 of D199, so that whoever observes it gets a `ResourceExhausted` (`STACK_USED_UP` says that it was the stack).
 A handler that recurses in turn comes there, and also a handler for an object that does not understand
-`handles:`, whose search signals again and again. A handler around that one is not asked.
+`handles:`, whose search signals again and again. A handler around that one is not asked. The signal comes once,
+until the stacks are within the bound again. So a handler that has finished above the bound has used it up too:
+a recursion with a handler for `ResourceExhausted` of its own at each level, which goes on recursing after it,
+ends its process there, without a second signal and without the `ensure:` blocks further out.
 
 This is more than a full heap does. Outside an allocation lease that ends the process at once, without its
 `ensure:` blocks.
