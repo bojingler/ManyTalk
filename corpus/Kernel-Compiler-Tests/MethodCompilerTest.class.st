@@ -167,6 +167,37 @@ MethodCompilerTest >> testTheBrowsersSaveCompilesInTheImage [
 ]
 
 { #category : #tests }
+MethodCompilerTest >> testTheAssemblyRefusesANameThatIsNone [
+	"The disassembly writes a name as it is, so a character that ends it there would give two methods one
+	text. From source no name has one; a name that the compiler makes itself, limit#1, passes. A pragma
+	may be binary, so its selector may have < and >."
+	| assemble refuse |
+	assemble := [ :temps :literals :pragmas |
+		(MethodModel
+			selector: #zork className: #Object numArgs: 0 numTemps: temps size maxStack: 1 temps: temps literals: literals
+			bytecodes: (Bytecodes encode: #pushSelf a: 0 b: 0) , (Bytecodes encode: #returnMethod a: 0 b: 0)
+			primitive: nil pragmas: pragmas sourceStart: 0 sourceEnd: 0) privateAssembleIn: Object source: nil category: nil ].
+	refuse := [ :what :characters :block |
+		self
+			assert: (self errorTextOf: block)
+			equals: what , ' is empty or has white space, a control character or one of ' , characters ].
+	('( ) ; '' < >' substrings: ' ') , { ' '. String with: Character lf. String with: Character tab. String with: (Character value: 160). String with: (Character value: 0) } do: [ :each |
+		{ 'a' , each. each , 'a'. 'a' , each , 'b' } do: [ :text | | name |
+			name := text asSymbol.
+			refuse value: 'a temporary''s name' value: '();''<>' value: [ assemble value: { TempDecl name: name kind: #temporary } value: #() value: #() ].
+			refuse value: 'a binding''s name' value: '();''<>' value: [ assemble value: #() value: { BindingReference global: name } value: #() ].
+			('<>' includesSubstring: each) ifFalse: [
+				refuse value: 'a pragma selector' value: '();''' value: [ assemble value: #() value: #() value: { PragmaModel selector: name arguments: #() } ] ] ] ].
+	refuse value: 'a temporary''s name' value: '();''<>' value: [ assemble value: { TempDecl name: '' asSymbol kind: #temporary } value: #() value: #() ].
+	{ 'limit#1'. 'a_1'. 'größe' } do: [ :name |
+		self assert: ((assemble value: { TempDecl name: name asSymbol kind: #temporary } value: #() value: #()) disassembly
+			includesSubstring: '  temps ' , name , '(temporary)') ].
+	#(#< #> #>=) do: [ :selector |
+		self assert: ((assemble value: #() value: #() value: { PragmaModel selector: selector arguments: #(1) }) disassembly
+			includesSubstring: '  pragma <' , selector , ' 1>') ]
+]
+
+{ #category : #tests }
 MethodCompilerTest >> testTheAssemblyRefusesWhatItCannotInstall [
 	"compiledMethodAssemble: a model compiled for another class, a binding the image does not
 	have, code the verifier of record rejects — each a CompilationError, nothing assembled."

@@ -915,6 +915,36 @@ fn symbol(interp: &Interpreter, heap: &Heap, oop: Oop, what: &str) -> Converted<
     Ok(String::from_utf8_lossy(rt_bytes(heap, oop).map_err(layout)?).into_owned())
 }
 
+/// The characters, beside white space and control characters, that end a name in the text of a method
+/// or begin something else there.
+const NO_PART_OF_A_NAME: &str = "();'<>";
+
+/// The Symbol `oop` as a name that the code keeps and [`mt_bytecode::disassemble_method`] writes as
+/// it is, without quotes.
+///
+/// A name from source is an identifier, and one that the compiler makes, such as `limit#1`, has a `#`
+/// besides; a model made by hand may hold anything. So a name that is empty or has one of `refused` is
+/// an error: two methods with other code could have one text, and TESSERA names code by its text. The
+/// method's own selector and class are not asked, for TESSERA's name has them beside the text. Nor is
+/// an image that is loaded: every command refuses one of another format or runtime layout, and the
+/// names in the others' methods came from a compiler or through this assembly.
+fn plain_name(
+    interp: &Interpreter,
+    heap: &Heap,
+    oop: Oop,
+    what: &str,
+    refused: &str,
+) -> Converted<String> {
+    let name = symbol(interp, heap, oop, what)?;
+    let ends = |c: char| c.is_whitespace() || c.is_control() || refused.contains(c);
+    if name.is_empty() || name.contains(ends) {
+        return Err(format!(
+            "{what} is empty or has white space, a control character or one of {refused}"
+        ));
+    }
+    Ok(name)
+}
+
 fn value_elements(interp: &Interpreter, heap: &Heap, oop: Oop, what: &str) -> Converted<Vec<Oop>> {
     value(interp, heap, oop, what)?;
     if !interp.is_array(heap, oop) {
@@ -1025,11 +1055,12 @@ fn temps_from_model(
             return Err("a temps entry is not a TempDecl".to_string());
         }
         value(interp, heap, decl, "a TempDecl")?;
-        let name = symbol(
+        let name = plain_name(
             interp,
             heap,
             classes.temp.field(heap, decl, "name")?,
             "a temporary's name",
+            NO_PART_OF_A_NAME,
         )?;
         let kind = symbol(
             interp,
@@ -1053,17 +1084,24 @@ fn primitive_from_model(
         return Err("the primitive is not a PrimitiveModel".to_string());
     }
     value(interp, heap, model, "the primitive model")?;
-    let name = symbol(
+    let name = plain_name(
         interp,
         heap,
         p.field(heap, model, "name")?,
         "the primitive name",
+        NO_PART_OF_A_NAME,
     )?;
     let module = p.field(heap, model, "module")?;
     let module = if is_nil(interp, module) {
         None
     } else {
-        Some(symbol(interp, heap, module, "the primitive module")?)
+        Some(plain_name(
+            interp,
+            heap,
+            module,
+            "the primitive module",
+            NO_PART_OF_A_NAME,
+        )?)
     };
     let effect = symbol(
         interp,
@@ -1077,7 +1115,13 @@ fn primitive_from_model(
     let error_variable = if is_nil(interp, error) {
         None
     } else {
-        Some(symbol(interp, heap, error, "the error variable")?)
+        Some(plain_name(
+            interp,
+            heap,
+            error,
+            "the error variable",
+            NO_PART_OF_A_NAME,
+        )?)
     };
     Ok(PrimitiveDecl {
         name,
@@ -1098,11 +1142,14 @@ fn pragma_from_model(
         return Err("a pragma is not a PragmaModel".to_string());
     }
     value(interp, heap, model, "a pragma model")?;
-    let selector = symbol(
+    // A binary one may be `<` or `>=`. It stands right behind the bracket that opens the pragma, and a
+    // space ends it, or the bracket with which the line ends.
+    let selector = plain_name(
         interp,
         heap,
         p.field(heap, model, "selector")?,
         "a pragma selector",
+        "();'",
     )?;
     let arguments = value_elements(
         interp,
@@ -1218,7 +1265,13 @@ fn manifest_from_model(
         if parts.len() != 4 {
             return Err("a manifest entry is not { name. kind. level. index }".to_string());
         }
-        let name = symbol(interp, heap, parts[0], "a capture's name")?;
+        let name = plain_name(
+            interp,
+            heap,
+            parts[0],
+            "a capture's name",
+            NO_PART_OF_A_NAME,
+        )?;
         let kind = capture_kind(&symbol(interp, heap, parts[1], "a capture's kind")?)?;
         let scope_level = small(interp, heap, parts[2], "a capture's level")?;
         let index = small(interp, heap, parts[3], "a capture's index")?;
@@ -1324,18 +1377,25 @@ fn flat_from_model(
     value(interp, heap, oop, "a literal")?;
     if classes.binding.is(interp, heap, oop) {
         let b = &classes.binding;
-        let name = symbol(
+        let name = plain_name(
             interp,
             heap,
             b.field(heap, oop, "name")?,
             "a binding's name",
+            NO_PART_OF_A_NAME,
         )?;
         let class_name = b.field(heap, oop, "className")?;
         return Ok(if is_nil(interp, class_name) {
             Literal::Global(name)
         } else {
             Literal::ClassVariable {
-                class_name: symbol(interp, heap, class_name, "a binding's class")?,
+                class_name: plain_name(
+                    interp,
+                    heap,
+                    class_name,
+                    "a binding's class",
+                    NO_PART_OF_A_NAME,
+                )?,
                 name,
             }
         });

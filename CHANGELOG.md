@@ -409,6 +409,11 @@ with one of these names is refused when its image is built: give it another name
   its block: 4,000 blocks with 10,000 sends in the innermost, 66 KB of source, made 370 MB of text. Now a line is indented
   by at most 40 levels, and a deeper one names its own level behind them, `[41] code`. Up to 40 levels the text is letter
   for letter what it was. In 0.10.1 and before.
+- **A method that is assembled from a `MethodModel` has names that are names** (§28.3). The name of a temporary, a
+  captured variable, a binding, a primitive or a pragma is refused with a `CompilationError` when it is empty or has white
+  space, a control character or one of `( ) ; ' < >`; a binary pragma may have `<` and `>`. `disassembly` writes names as
+  they are, so such a one made its text ambiguous. No source has such a name, and the compilers make none. In 0.10.1 and
+  before.
 - **Loops one in another compile in time.** The compiler, and the one in the image, looked through the body of an
   inlined loop two or three times, and at each level again: 20 loops with a temporary each took 12 seconds, two more
   took a minute and a half, and collections waited as long. Now 1,000 take a tenth of a second. And a save in the
