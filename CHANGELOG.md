@@ -84,7 +84,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   arguments ask for the object again after each allocation. Where a loan has begun meanwhile, they are refused with
   `AccessSuspended`, or leave that part out of the description. A message to an actor carries the arguments that
   were checked. A failure's description also asks for each `Association` of a dictionary now, which can be lent on
-  its own.
+  its own. The signaled exception itself is not asked for yet: where it lies in an owned region that is lent
+  exclusively at that moment, the failure that leaves a transaction can hold what the borrower has written into it.
 - **The poll of the sources root asks whether the process may read the paths that it is given** (§4.1; ADR-002's
   note on primitives), the Array and each path in it. In 0.10.1 and before, the host read them without asking. Now a
   refusal is an `OwnershipError`, as for a single String, and the host is given nothing. An Array in a shared
