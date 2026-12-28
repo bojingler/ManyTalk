@@ -1314,8 +1314,8 @@ pub(crate) struct Tracker {
     /// no string and no integer that fits an `i64` (`null`, `true`, `{}`, `[]`, `1.5`, a bigger
     /// integer), one whose `method` is no string, one whose `jsonrpc` is not `"2.0"` and that is
     /// no keyed request ([`answered_unkeyed`]). Each is owed until an answer comes that no tracked
-    /// request takes: the endpoint answers every such line once, under `id` null or an id the
-    /// tracker does not keep (`McpEndpoint>>receive:exchange:session:`).
+    /// request takes: the endpoint answers every such line once, under `id` null or an id that
+    /// the tracker does not keep for want of a method (`McpEndpoint>>receive:exchange:session:`).
     unkeyed: usize,
     /// The pings sent so far.
     probes: u64,
@@ -1642,9 +1642,9 @@ fn is_answer(message: &[u8]) -> bool {
 
 /// Whether the endpoint answers the client's `message` under an id the tracker does not key (slice
 /// WS-K63's re-review), as `McpEndpoint>>receive:exchange:session:` answers: a batch or a scalar
-/// with `id` null; a `jsonrpc` other than `"2.0"` under the message's id, whatever it is; a
-/// `method` that is no string under its id or null; a request under its id when that is a string
-/// or an integer — keyed when the integer fits an `i64` — and else under `id` null. A notification
+/// with `id` null; a `jsonrpc` other than `"2.0"`, a `method` that is no string and a request
+/// under the message's id when that is a string or an integer that fits an `i64`, by which it is
+/// keyed here, and else under `id` null (`McpEndpoint class>>isRequestId:`). A notification
 /// and a response of the client's are answered by nothing.
 fn answered_unkeyed(message: &Value) -> bool {
     if !matches!(message, Value::Object(_)) {
@@ -4072,10 +4072,8 @@ mod tests {
             tracker.owes_answers(),
             "the bigger integer's answer still owed"
         );
-        assert!(tracker.child_message(
-            &line(r#"{"jsonrpc":"2.0","id":99999999999999999999,"result":{}}"#),
-            t0
-        ));
+        // Refused under `id` null, as the endpoint does it (`McpEndpoint class>>isRequestId:`).
+        assert!(tracker.child_message(&line(null_error), t0));
         assert!(!tracker.owes_answers(), "every line answered");
         // A notification of the child's takes nothing; a stray answer never goes below none.
         assert!(tracker.child_message(

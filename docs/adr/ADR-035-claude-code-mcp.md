@@ -804,6 +804,17 @@ a hundred at a time and elements 64 at a time (the `ToolSession` limits). `expor
 `_meta["anthropic/maxResultSizeChars"]` of 200 000 — a package's text is the one result that passes
 Claude Code's 50 000 characters —, a key other clients ignore.
 
+*What a client sends and an answer carries is bounded before anything is done with it* (2026-12-28),
+since the endpoint reads, looks up and prints it in its own turn, in which it answers no other client:
+a request's `id` and a `progressToken` are a string or an integer of at most 64 bits — both eras' base
+protocol asks for "a string or integer ID", never null, and `manytalk mcp`'s supervisor keeps a request
+under no longer one (`McpEndpoint class >> isRequestId:`; an id that is neither is refused with -32600 under
+`id` null, another token asks for no progress) —, so are a tool's numbers, and a tool's name has at most
+4 096 characters (`McpTools class >> nameLimit`): every string of its arguments but source text, a
+class's definition, a comment and the background tasks. The uri of `resources/read` has the same limit,
+and a refusal repeats no longer name. A number of more than 100 digits in a message isn't even read
+(`McpEndpoint class >> messageIn:`, `Json class >> parse:maxDigits:`): an infinite Float stands for it.
+
 **E.7 Resources** (read-only, by template): `manytalk://class/{name}` (a class's Tonel text),
 `manytalk://package/{name}` (a package's), `manytalk://transcript` and `manytalk://image` (as
 `image_info`). They are for a person to pull into a conversation with an `@` mention in Claude Code;

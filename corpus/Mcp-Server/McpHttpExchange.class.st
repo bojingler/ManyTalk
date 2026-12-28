@@ -76,19 +76,19 @@ McpHttpExchange >> servePost [
 	| text message method problem kind |
 	text := [ request body utf8Decoded ] on: Error do: [ :error | error return: nil ].
 	text isNil ifTrue: [ ^ self refuse: 400 code: -32700 message: 'Parse error: the body is not UTF-8 text' id: nil ].
-	message := [ Json parse: text ] on: Error do: [ :error | error return: #unreadable ].
+	message := [ McpEndpoint messageIn: text ] on: Error do: [ :error | error return: #unreadable ].
 	message == #unreadable ifTrue: [ ^ self refuse: 400 code: -32700 message: 'Parse error: the body is not JSON' id: nil ].
 	(message isKindOf: Dictionary) ifFalse: [ ^ self refuse: 400 code: -32600 message: 'Invalid Request: one JSON-RPC request or notification per POST (no batches)' id: nil ].
 	method := message at: 'method' ifAbsent: [ nil ].
-	requestId := message at: 'id' ifAbsent: [ nil ].
+	requestId := McpEndpoint idIn: message.
 	(self isLegacyResponse: message) ifTrue: [ ^ self serveResponse: text ].
-	(method isKindOf: String) ifFalse: [ ^ self refuse: 400 code: -32600 message: 'Invalid Request: a POST carries a JSON-RPC request or notification, or in a legacy session the response to the server''s request' id: (message at: 'id' ifAbsent: [ nil ]) ].
+	(method isKindOf: String) ifFalse: [ ^ self refuse: 400 code: -32600 message: 'Invalid Request: a POST carries a JSON-RPC request or notification, or in a legacy session the response to the server''s request' id: requestId ].
 	modern := self isModern: message.
 	problem := modern
 		ifTrue: [ (message includesKey: 'id') ifTrue: [ self headerProblemOf: message method: method ] ifFalse: [ nil ] ]
 		ifFalse: [ self legacyProblemOf: method ].
-	(problem notNil and: [ modern ]) ifTrue: [ ^ self refuse: 400 code: self class headerMismatchCode message: 'Header mismatch: ', problem id: (message at: 'id') ].
-	problem isNil ifFalse: [ ^ self refuse: 400 code: -32600 message: problem id: (message at: 'id' ifAbsent: [ nil ]) ].
+	(problem notNil and: [ modern ]) ifTrue: [ ^ self refuse: 400 code: self class headerMismatchCode message: 'Header mismatch: ', problem id: requestId ].
+	problem isNil ifFalse: [ ^ self refuse: 400 code: -32600 message: problem id: requestId ].
 	kind := (message includesKey: 'id')
 		ifTrue: [ (modern not and: [ method = 'initialize' ]) ifTrue: [ #initialize ] ifFalse: [ #request ] ]
 		ifFalse: [ #notification ].

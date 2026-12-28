@@ -963,7 +963,10 @@ from the menu. In `claude -p` a mention stays plain text.
 **Limits** (E.4, E.6). `evaluate` stops at its `timeoutSeconds`, 60 by default and at most 1 500
 over stdio, 240 attached; `run_tests` limits each test to 10 s by default. An evaluation's print
 string is cut at 10 000 characters; lists come a hundred at a time. `export_tonel` declares a result
-of up to 200 000 characters, above Claude Code's 50 000 at which it saves a result to a file.
+of up to 200 000 characters, above Claude Code's 50 000 at which it saves a result to a file. A name
+in a call — a class, a selector, a package, a path, a handle, a `base` — has at most 4 096 characters;
+`source`, `definition`, `comment` and `backgroundTasks` have no limit but the message's 1 MiB. A
+number, and a request's `id`, has at most 64 bits.
 
 **What a limit cannot end.** A limit, like every cancel, lets the cleanup of an `ensure:` that has
 begun run to its end (§8.3), so a cleanup that never ends outlives it. An evaluation also goes on

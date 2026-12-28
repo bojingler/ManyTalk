@@ -2,7 +2,7 @@
 Class {
 	#name : #Json,
 	#superclass : #IdentityObject,
-	#instVars : [ 'text', 'position', 'depth' ],
+	#instVars : [ 'text', 'position', 'depth', 'maxDigits' ],
 	#category : 'Web-Server'
 }
 
@@ -10,6 +10,15 @@ Class {
 Json class >> parse: aString [
 	"The object aString denotes."
 	^ (self basicNew setText: aString) parse
+]
+
+{ #category : #reading }
+Json class >> parse: aString maxDigits: anInteger [
+	"The object aString denotes, where a number with more than anInteger digits in a row is not read: an
+	infinite Float of its sign stands for it, which is no Integer and is written as null. For a text
+	from outside in which no number needs so many (RFC 8259, section 6, lets a reader set the limit):
+	reading a number takes more than twice as long for twice the digits."
+	^ (self basicNew setText: aString) maxDigits: anInteger; parse
 ]
 
 { #category : #reading }
@@ -127,6 +136,12 @@ Json >> setText: aString [
 	text := (aString isKindOf: String) ifTrue: [ aString utf8Encoded ] ifFalse: [ aString ].
 	position := 1.
 	depth := 0
+]
+
+{ #category : #initialization }
+Json >> maxDigits: anInteger [
+	"The most digits in a row of a number that is read; without it there is no limit."
+	maxDigits := anInteger
 ]
 
 { #category : #reading }
@@ -312,14 +327,16 @@ Json >> hexValueOfCode: code [
 { #category : #reading }
 Json >> parseNumber [
 	"RFC 8259 section 6. Without a fraction or exponent the result is an Integer, otherwise a Float. The
-	digits are read when it is clear which: a Float needs no more than the first of them."
-	| var negative integerStart integerDigits var fractionDigits var exponent var isFloat value |
+	digits are read when it is clear which: a Float needs no more than the first of them. An infinite
+	Float where one of the three runs of digits is too long (parse:maxDigits:)."
+	| var negative integerStart integerDigits var fractionDigits var exponent var isFloat var isUnread value |
 	negative := false.
 	self peekCode = 45 ifTrue: [ negative := true. self nextCode ].
 	(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected in JSON number' ].
 	integerStart := position.
 	self skipDigits.
 	integerDigits := position - integerStart.
+	isUnread := self isTooLongFrom: integerStart.
 	(integerDigits > 1 and: [ (text at: integerStart) asInteger = 48 ]) ifTrue: [ ^ self error: 'leading zero in JSON number' ].
 	fractionDigits := 0.
 	exponent := 0.
@@ -330,16 +347,20 @@ Json >> parseNumber [
 		start := position.
 		(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected after the decimal point' ].
 		self skipDigits.
-		fractionDigits := position - start ].
-	(self peekCode = 101 or: [ self peekCode = 69 ]) ifTrue: [ | var exponentNegative |
+		fractionDigits := position - start.
+		isUnread := isUnread or: [ self isTooLongFrom: start ] ].
+	(self peekCode = 101 or: [ self peekCode = 69 ]) ifTrue: [ | var exponentNegative start |
 		self nextCode.
 		isFloat := true.
 		exponentNegative := false.
 		self peekCode = 43 ifTrue: [ self nextCode ].
 		self peekCode = 45 ifTrue: [ self nextCode. exponentNegative := true ].
 		(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected in JSON exponent' ].
+		start := position.
 		exponent := self parseExponent.
+		isUnread := isUnread or: [ self isTooLongFrom: start ].
 		exponentNegative ifTrue: [ exponent := exponent negated ] ].
+	isUnread ifTrue: [ ^ negative ifTrue: [ Float infinity negated ] ifFalse: [ Float infinity ] ].
 	value := isFloat
 		ifTrue: [
 			"The digits before the point and those after it write one number."
@@ -354,6 +375,12 @@ Json >> parseNumber [
 { #category : #private }
 Json >> skipDigits [
 	[ self isDigitCode: self peekCode ] whileTrue: [ position := position + 1 ]
+]
+
+{ #category : #private }
+Json >> isTooLongFrom: start [
+	"Whether the run of digits from start to my position has more of them than are read (maxDigits:)."
+	^ maxDigits notNil and: [ position - start > maxDigits ]
 ]
 
 { #category : #private }

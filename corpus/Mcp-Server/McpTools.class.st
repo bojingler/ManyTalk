@@ -269,9 +269,11 @@ McpTools class >> problemOf: someArguments for: aRow [
 			^ (aRow at: 1), ' needs the argument ', name ] ].
 	someArguments keysAndValuesDo: [ :key :value | | property |
 		property := properties detect: [ :each | (each at: 1) = key ] ifNone: [ nil ].
-		property isNil ifTrue: [ ^ (aRow at: 1), ' takes no argument ', key printString ].
+		property isNil ifTrue: [ ^ (aRow at: 1), ' takes no argument ', (key size > self nameLimit ifTrue: [ self inRefusal: key ] ifFalse: [ key printString ]) ].
 		(value == nil or: [ self value: value fits: (property at: 2) ]) ifFalse: [
-			^ 'the argument ', key, ' of ', (aRow at: 1), ' must be ', (self wordOf: (property at: 2)) ] ].
+			^ 'the argument ', key, ' of ', (aRow at: 1), ' must be ', (self wordOf: (property at: 2)) ].
+		(self sizeOfLongNameIn: value of: key) ifNotNil: [ :size |
+			^ 'the argument ', key, ' of ', (aRow at: 1), ' has a name of ', size printString, ' characters: no name is longer than ', self nameLimit printString ] ].
 	^ nil
 ]
 
@@ -291,10 +293,10 @@ McpTools class >> value: anObject fits: aType [
 	"Whether anObject, a parsed JSON value, has the property type aType."
 	aType isArray ifTrue: [ ^ aType includes: anObject ].
 	aType == #string ifTrue: [ ^ anObject isKindOf: String ].
-	aType == #integer ifTrue: [ ^ anObject isInteger ].
-	aType == #tasks ifTrue: [ ^ anObject isInteger or: [ anObject isArray or: [ anObject isKindOf: String ] ] ].
+	aType == #integer ifTrue: [ ^ self isPlainInteger: anObject ].
+	aType == #tasks ifTrue: [ ^ (self isPlainInteger: anObject) or: [ anObject isArray or: [ anObject isKindOf: String ] ] ].
 	aType == #boolean ifTrue: [ ^ anObject == true or: [ anObject == false ] ].
-	aType == #integers ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | each isInteger ] ] ].
+	aType == #integers ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | self isPlainInteger: each ] ] ].
 	aType == #strings ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | each isKindOf: String ] ] ].
 	aType == #methods ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | each isKindOf: Dictionary ] ] ].
 	aType == #items ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | each isKindOf: Dictionary ] ] ].
@@ -303,15 +305,48 @@ McpTools class >> value: anObject fits: aType [
 ]
 
 { #category : #checking }
+McpTools class >> isPlainInteger: anObject [
+	"Whether anObject is an Integer of at most 64 bits. No count, handle, sequence number or id needs more, and one that a refusal names is printed."
+	^ anObject isInteger and: [ anObject between: -9223372036854775808 and: 9223372036854775807 ]
+]
+
+{ #category : #checking }
+McpTools class >> nameLimit [
+	"The most characters of a name in a tool's arguments: a class, a selector, a package, a path, a handle, a token."
+	^ 4096
+]
+
+{ #category : #checking }
+McpTools class >> inRefusal: aName [
+	"aName as a refusal repeats it: itself, or its size when it is longer than any name."
+	^ aName size > self nameLimit ifTrue: [ '(a name of ', aName size printString, ' characters)' ] ifFalse: [ aName ]
+]
+
+{ #category : #checking }
+McpTools class >> sizeOfLongNameIn: aValue of: aKey [
+	"The size of the first name in aValue, the argument aKey, that is longer than nameLimit, or nil. Everything is a name but the arguments that hold a text of any length: source text, comments and the background tasks. A longer one names nothing, and a tool that looked for it would search, print and send it in the endpoint's turn."
+	(#('source' 'definition' 'comment' 'backgroundTasks') includes: aKey) ifTrue: [ ^ nil ].
+	(aValue isKindOf: String) ifTrue: [ ^ aValue size > self nameLimit ifTrue: [ aValue size ] ifFalse: [ nil ] ].
+	aValue isArray ifTrue: [
+		aValue do: [ :each | (self sizeOfLongNameIn: each of: aKey) ifNotNil: [ :size | ^ size ] ].
+		^ nil ].
+	(aValue isKindOf: Dictionary) ifTrue: [
+		aValue keysAndValuesDo: [ :key :each |
+			key size > self nameLimit ifTrue: [ ^ key size ].
+			(self sizeOfLongNameIn: each of: key) ifNotNil: [ :size | ^ size ] ] ].
+	^ nil
+]
+
+{ #category : #checking }
 McpTools class >> wordOf: aType [
 	"The words a type's refusal uses."
 	aType isArray ifTrue: [ ^ 'one of ', (aType inject: '' into: [ :text :each | text isEmpty ifTrue: [ each ] ifFalse: [ text, ', ', each ] ]) ].
-	aType == #integers ifTrue: [ ^ 'an array of integers' ].
+	aType == #integers ifTrue: [ ^ 'an array of integers of at most 64 bits' ].
 	aType == #strings ifTrue: [ ^ 'an array of strings' ].
 	aType == #methods ifTrue: [ ^ 'an array of { side, source, category, base } objects' ].
 	aType == #items ifTrue: [ ^ 'an array of { class, side, selector } or { package } objects' ].
 	aType == #bases ifTrue: [ ^ 'an object of at least one selector, each its base' ].
-	aType == #integer ifTrue: [ ^ 'an integer' ].
+	aType == #integer ifTrue: [ ^ 'an integer of at most 64 bits' ].
 	aType == #tasks ifTrue: [ ^ 'a count, an array or a JSON text of either' ].
 	aType == #boolean ifTrue: [ ^ 'true or false' ].
 	^ 'a string'

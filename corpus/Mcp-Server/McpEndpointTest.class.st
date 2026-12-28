@@ -155,6 +155,31 @@ McpEndpointTest >> text: aResult [
 ]
 
 { #category : #support }
+McpEndpointTest >> checkNamesOf: aRow property: aProperty into: texts [
+	"Give the argument aProperty of the tool aRow a string of nameLimit characters and one of one more, wherever its type takes strings: refused alone the second, or neither for an argument that holds a text, whose name goes into texts."
+	| type shapes |
+	type := aProperty at: 2.
+	shapes := type isArray ifTrue: [ #() ] ifFalse: [ Dictionary new
+		at: #string put: { [ :text | text ] };
+		at: #tasks put: { [ :text | text ] };
+		at: #strings put: { [ :text | { 'a'. text } ] };
+		at: #items put: { [ :text | { Dictionary new at: 'class' put: text; yourself } ] };
+		at: #bases put: { [ :text | Dictionary new at: 'a' put: text; yourself ]. [ :text | Dictionary new at: text put: 'a'; yourself ] };
+		at: #methods put: { [ :text | { Dictionary new at: 'source' put: (String new: 5000 withAll: $a); at: 'category' put: text; yourself } ] };
+		at: type ifAbsent: [ #() ] ].
+	shapes do: [ :shape | | problems |
+		problems := #(4096 4097) collect: [ :size | | arguments |
+			arguments := Dictionary new.
+			(aRow at: 9) do: [ :name | arguments at: name put: nil ].
+			arguments at: (aProperty at: 1) put: (shape value: (String new: size withAll: $a)).
+			McpTools problemOf: arguments for: aRow ].
+		self assert: (problems at: 1) isNil.
+		(problems at: 2) isNil
+			ifTrue: [ texts add: (aProperty at: 1) ]
+			ifFalse: [ self assert: ((problems at: 2) includesSubstring: 'has a name of 4097 characters') ] ]
+]
+
+{ #category : #support }
 McpEndpointTest >> open: aName [
 	"Open a workspace named aName; its handle."
 	^ (self structured: (self call: 'open_workspace' arguments: (Dictionary new at: 'name' put: aName; yourself))) at: 'workspace'
@@ -294,6 +319,73 @@ McpEndpointTest >> testDiscoveryAnswersEveryRevisionTheIdentityAndTheInstruction
 	self assert: ((result at: 'instructions') includesSubstring: 'open_workspace').
 	self assert: 'private' equals: (result at: 'cacheScope').
 	self assert: McpEndpoint listTtlMillis equals: (result at: 'ttlMs')
+]
+
+{ #category : #'tests - protocol' }
+McpEndpointTest >> testAnIdIsAStringOrAnIntegerOf64Bits [
+	"MCP's base protocol, both eras: a request's id is a string or an integer, never null. A longer integer than manytalk mcp keeps a request under is refused as well, and no refusal carries what is no id."
+	| ping refused |
+	ping := [ :id | '{"jsonrpc":"2.0","id":', id, ',"method":"ping"}' ].
+	#('9223372036854775807' '-9223372036854775808' '0' '"9223372036854775808"' '""') do: [ :id |
+		endpoint receive: (ping value: id).
+		self assert: (Json parse: id) equals: (transport sentObjects last at: 'id').
+		self assert: (transport sentObjects last includesKey: 'result') ].
+	refused := OrderedCollection withAll: #('9223372036854775808' '-9223372036854775809' '1.5' 'null' 'true' '{}' '[7]').
+	refused add: (String new: 1000 withAll: $7).
+	self assert: { 10 raisedTo: 99. Float infinity } equals: (McpEndpoint messageIn: '[1', (String new: 99 withAll: $0), ',1', (String new: 100 withAll: $0), ']').
+	refused do: [ :id |
+		{ ping value: id. '{"jsonrpc":"1.0","id":', id, ',"method":"ping"}'. '{"jsonrpc":"2.0","id":', id, ',"method":7}' } do: [ :text |
+			endpoint receive: text.
+			self assert: { nil. -32600 } equals: { transport sentObjects last at: 'id'. (transport sentObjects last at: 'error') at: 'code' } ] ].
+	#('"1.0"' '7') with: #('"ping"' '7') do: [ :version :method |
+		endpoint receive: '{"jsonrpc":', version, ',"id":5,"method":', method, '}'.
+		self assert: { 5. -32600 } equals: { transport sentObjects last at: 'id'. (transport sentObjects last at: 'error') at: 'code' } ]
+]
+
+{ #category : #'tests - protocol' }
+McpEndpointTest >> testNoOtherNumberOfARequestComesBackAtLength [
+	"What else a request brings that an answer carries: a protocol version is a string, and a progressToken what an id is; another token asks for no progress."
+	| first long |
+	long := 10 raisedTo: 30.
+	self send: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: 800; at: 'method' put: 'tools/list'; at: 'params' put: (Dictionary new at: '_meta' put: (Dictionary new at: 'io.modelcontextprotocol/protocolVersion' put: long; yourself); yourself); yourself).
+	self assert: { -32022. nil } equals: { ((transport responseTo: 800) at: 'error') at: 'code'. (((transport responseTo: 800) at: 'error') at: 'data') at: 'requested' }.
+	first := self open: 'tokens'.
+	{ { long. nil }. { 7. 7 }. { 'seven'. 'seven' } } do: [ :pair |
+		self runSchedule: (self holding: #mcpTokenHeld until: #mcpTokenReleased) during: [ | id |
+			id := self nextId.
+			self request: 'tools/call' params: (Dictionary new
+				at: 'name' put: 'evaluate';
+				at: 'arguments' put: (Dictionary new at: 'workspace' put: first; at: 'source' put: 'Checkpoint reach: #mcpTokenHeld. 1'; yourself);
+				at: '_meta' put: (Dictionary new at: 'progressToken' put: (pair at: 1); yourself);
+				yourself) id: id.
+			self serveUntil: [ (endpoint workspaceAt: first) evaluationPid notNil ].
+			self assert: (pair at: 2) equals: (endpoint workspaceAt: first) current progressToken.
+			Checkpoint reach: #mcpTokenReleased.
+			self awaitResponse: id ] ]
+]
+
+{ #category : #'tests - protocol' }
+McpEndpointTest >> testANameLongerThanAnyIsRefusedBeforeItIsLookedFor [
+	"Every string of a tool's arguments is a name of at most nameLimit characters, but source text, comments and the background tasks; a new tool's as well."
+	| texts var result |
+	texts := OrderedCollection new.
+	McpTools rows do: [ :row | (row at: 8) do: [ :property |
+		self checkNamesOf: row property: property into: texts ] ].
+	self assert: #('backgroundTasks' 'comment' 'definition' 'source') asArray equals: (texts asSet asArray sorted: [ :a :b | a <= b ]).
+	result := self call: 'describe_class' arguments: (Dictionary new at: 'class' put: (String new: 4097 withAll: $a); yourself).
+	self assert: true equals: (result at: 'isError').
+	self assert: 'badRequest' equals: (((self structured: result) at: 'error') at: 'tag').
+	self assert: ((self text: result) includesSubstring: 'has a name of 4097 characters').
+	self assert: (self text: result) size < 1000.
+	result := self call: 'describe_class' arguments: (Dictionary new at: (String new: 4097 withAll: $a) put: 1; at: 'class' put: 'Object'; yourself).
+	self assert: ((self text: result) includesSubstring: 'takes no argument (a name of 4097 characters)').
+	#('tools/call' 'resources/read' nil) with: #('name' 'uri' nil) do: [ :method :key | | id |
+		id := self nextId.
+		self request: (method ifNil: [ String new: 4097 withAll: $a ]) params: (key isNil
+			ifTrue: [ Dictionary new ]
+			ifFalse: [ Dictionary new at: key put: 'manytalk://class/', (String new: 4080 withAll: $a); yourself ]) id: id.
+		self assert: ((((transport responseTo: id) at: 'error') at: 'message') includesSubstring: '(a name of 4097 characters)').
+		self assert: (((transport responseTo: id) at: 'error') includesKey: 'data') not ]
 ]
 
 { #category : #'tests - protocol' }

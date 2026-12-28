@@ -587,6 +587,13 @@ with one of these names is refused when its image is built: give it another name
 - **No progress is reported for an MCP call that its client has cancelled** (ADR-035 E.4). An `evaluate` whose cleanup
   block went on after the cancel could still send `notifications/progress`, and so could a `run_tests` that had ended a
   test just before. A call past its limit reports until it is answered, as before. In 0.10.1 and before.
+- **The MCP endpoint looks at the length of what a request names before it uses it** (ADR-035 E.6). A request's `id` is a
+  string or an integer, as MCP has it, of at most 64 bits; any other is refused as an invalid request (-32600) under
+  `id` null. A tool's numbers have the same limit, and its names, of classes, selectors, packages, paths and handles, at
+  most 4,096 characters; the tool's error says so. Source text, definitions and comments may be as long as a message.
+  A number of more than 100 digits is not read at all (`Json parse:maxDigits:`, new; `Json parse:` has no limit still).
+  The endpoint answers one request after the other, so that a request with less to look up and repeat keeps the others
+  waiting for less.
 - **A process that runs for long does not run out of numbers for its connections** (ADR-008). Every listener and
   every connection has one, by which the image's `NetListener` and `NetSocket` name it. They had 32 bits and began
   again after 2³², which a thousand connections a second reach in 50 days; a new connection could then take the

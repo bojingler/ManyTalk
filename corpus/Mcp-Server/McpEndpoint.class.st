@@ -681,6 +681,26 @@ McpEndpoint >> changesNotWritten [
 ]
 
 { #category : #receiving }
+McpEndpoint class >> messageIn: aText [
+	"The JSON value aText, a client's text, denotes, or an Error. No number in it needs more than 100 digits: a longer one stays unread (Json class >> parse:maxDigits:) and fits nothing that asks for an integer or a string."
+	^ Json parse: aText maxDigits: 100
+]
+
+{ #category : #receiving }
+McpEndpoint class >> isRequestId: anObject [
+	"Whether anObject, a parsed JSON value, can name a request, or its progress: a string or an integer in either era (MCP's base protocol; null and a fraction are none), the integer of at most 64 bits, by which manytalk mcp keeps a request as well (supervisor.rs, Tracker)."
+	^ (anObject isKindOf: String) or: [ McpTools isPlainInteger: anObject ]
+]
+
+{ #category : #receiving }
+McpEndpoint class >> idIn: aMessage [
+	"The id under which aMessage, a JSON object, is answered: its own, or nil, JSON's null, where that can name no request (isRequestId:)."
+	| id |
+	id := aMessage at: 'id' ifAbsent: [ nil ].
+	^ (self isRequestId: id) ifTrue: [ id ] ifFalse: [ nil ]
+]
+
+{ #category : #receiving }
 McpEndpoint >> receive: aText [
 	"One message of the stdio stream."
 	^ self receive: aText exchange: nil session: nil
@@ -690,23 +710,23 @@ McpEndpoint >> receive: aText [
 McpEndpoint >> receive: aText exchange: anExchangeOrNil session: aSessionKeyOrNil [
 	"One JSON-RPC message: anExchangeOrNil the HTTP exchange the carrier routes its reply to (nil for stdio), aSessionKeyOrNil the legacy session it was sent in (an Mcp-Session-Id; nil for stdio). A batch, a malformed message or a wrong jsonrpc is answered with JSON-RPC's errors; a response from the client is the answer to my elicitation/create request in the legacy era (takeClientResponse:session:; slice WS-MV3), any other ignored."
 	| message id params method key |
-	message := [ Json parse: aText ] on: Error do: [ :error | error return: #unreadable ].
+	message := [ self class messageIn: aText ] on: Error do: [ :error | error return: #unreadable ].
 	message == #unreadable ifTrue: [ ^ self respondError: nil code: -32700 message: 'Parse error: the message is not JSON' data: nil exchange: anExchangeOrNil ].
 	(message isKindOf: Dictionary) ifFalse: [ ^ self respondError: nil code: -32600 message: 'Invalid Request: one JSON-RPC object per message (no batches)' data: nil exchange: anExchangeOrNil ].
-	(message at: 'jsonrpc' ifAbsent: [ nil ]) = '2.0' ifFalse: [ ^ self respondError: (message at: 'id' ifAbsent: [ nil ]) code: -32600 message: 'Invalid Request: jsonrpc must be "2.0"' data: nil exchange: anExchangeOrNil ].
+	id := self class idIn: message.
+	(message at: 'jsonrpc' ifAbsent: [ nil ]) = '2.0' ifFalse: [ ^ self respondError: id code: -32600 message: 'Invalid Request: jsonrpc must be "2.0"' data: nil exchange: anExchangeOrNil ].
 	method := message at: 'method' ifAbsent: [ nil ].
 	method isNil ifTrue: [
 		"A response of the client's: the answer to my elicitation/create in the legacy era (slice WS-MV3), any other ignored."
 		(message includesKey: 'id') ifTrue: [ self takeClientResponse: message session: (aSessionKeyOrNil ifNil: [ #stdio ]) ].
 		^ self ].
-	(method isKindOf: String) ifFalse: [ ^ self respondError: (message at: 'id' ifAbsent: [ nil ]) code: -32600 message: 'Invalid Request: method must be a string' data: nil exchange: anExchangeOrNil ].
+	(method isKindOf: String) ifFalse: [ ^ self respondError: id code: -32600 message: 'Invalid Request: method must be a string' data: nil exchange: anExchangeOrNil ].
 	params := message at: 'params' ifAbsent: [ Dictionary new ].
 	key := aSessionKeyOrNil ifNil: [ #stdio ].
 	(message includesKey: 'id') ifFalse: [
 		(params isKindOf: Dictionary) ifTrue: [ self notification: method params: params session: key ].
 		^ self ].
-	id := message at: 'id'.
-	((id isKindOf: String) or: [ id isInteger ]) ifFalse: [ ^ self respondError: nil code: -32600 message: 'Invalid Request: the id is a string or an integer' data: nil exchange: anExchangeOrNil ].
+	id isNil ifTrue: [ ^ self respondError: nil code: -32600 message: 'Invalid Request: the id is a string or an integer of at most 64 bits' data: nil exchange: anExchangeOrNil ].
 	(params isKindOf: Dictionary) ifFalse: [ ^ self respondError: id code: -32602 message: 'Invalid params: params must be an object' data: nil exchange: anExchangeOrNil ].
 	^ self request: method id: id params: params exchange: anExchangeOrNil session: key
 ]
@@ -781,7 +801,7 @@ McpEndpoint >> modern: aMethod id: anId params: someParams meta: aMeta version: 
 	((aVersion isKindOf: String) and: [ self class modernVersions includes: aVersion ]) ifFalse: [
 		^ self respondError: anId code: -32022 message: 'Unsupported protocol version' data: (Dictionary new
 			at: 'supported' put: self class supportedVersions;
-			at: 'requested' put: aVersion;
+			at: 'requested' put: ((aVersion isKindOf: String) ifTrue: [ McpTools inRefusal: aVersion ] ifFalse: [ nil ]);
 			yourself) exchange: anExchange ].
 	((aMeta at: 'io.modelcontextprotocol/clientCapabilities' ifAbsent: [ nil ]) isKindOf: Dictionary) ifFalse: [
 		^ self respondError: anId code: -32602 message: 'Invalid params: a modern request carries _meta io.modelcontextprotocol/clientCapabilities, an object' data: nil exchange: anExchange ].
@@ -821,7 +841,7 @@ McpEndpoint >> dispatch: aMethod id: anId params: someParams era: anEra version:
 	aMethod = 'resources/read' ifTrue: [ ^ self readResource: anId params: someParams era: anEra exchange: anExchange ].
 	((#('tasks/get' 'tasks/update' 'tasks/cancel') includes: aMethod) and: [ anEra == #modern ]) ifTrue: [
 		^ self task: aMethod id: anId params: someParams exchange: anExchange ].
-	self respondError: anId code: -32601 message: 'Method not found: ', aMethod data: nil exchange: anExchange
+	self respondError: anId code: -32601 message: 'Method not found: ', (McpTools inRefusal: aMethod) data: nil exchange: anExchange
 ]
 
 { #category : #discovery }
@@ -937,6 +957,8 @@ McpEndpoint >> readResource: anId params: someParams era: anEra exchange: anExch
 	| uri var text var mime |
 	uri := someParams at: 'uri' ifAbsent: [ nil ].
 	(uri isKindOf: String) ifFalse: [ ^ self respondError: anId code: -32602 message: 'Invalid params: resources/read needs a uri' data: nil exchange: anExchange ].
+	uri size > McpTools nameLimit ifTrue: [
+		^ self respondError: anId code: (anEra == #modern ifTrue: [ -32602 ] ifFalse: [ -32002 ]) message: 'Resource not found: ', (McpTools inRefusal: uri) data: nil exchange: anExchange ].
 	mime := 'text/plain'.
 	text := nil.
 	uri = 'manytalk://image' ifTrue: [
@@ -1012,14 +1034,15 @@ McpEndpoint >> send: aDictionary exchange: anExchange [
 { #category : #calls }
 McpEndpoint >> callTool: anId params: someParams era: anEra version: aVersion scope: aScope exchange: anExchange [
 	"tools/call: a tool of the profile with an arguments object, else -32602; arguments that do not fit the tool's schema are a tool execution error; then the tool's handler, which answers the call now or once its workspace's session replied. A handler that fails answers a tool error with the failure's text. Since slice WS-MV3 (ADR-035 K.4) the call keeps the client's capabilities as this request declared them — a modern request's _meta, a legacy session's initialize — and a multi round-trip retry's requestState and inputResponses, read from the request's params and never from the tool's arguments, and the notice gate holds a call that changes or runs code while its workspace has notices not yet delivered (gate:). Since slice WS-MV5 (ADR-035 K.8) the sources writer polls the files before every call (pollDisk), so that what changed on disk reaches the workspaces' notices before the gate settles them."
-	| name arguments row meta call problem |
+	| name arguments row meta token call problem |
 	name := someParams at: 'name' ifAbsent: [ nil ].
 	(name isKindOf: String) ifFalse: [ ^ self respondError: anId code: -32602 message: 'Invalid params: tools/call needs a tool name' data: nil exchange: anExchange ].
 	arguments := someParams at: 'arguments' ifAbsent: [ Dictionary new ].
 	(arguments isKindOf: Dictionary) ifFalse: [ ^ self respondError: anId code: -32602 message: 'Invalid params: arguments must be an object' data: nil exchange: anExchange ].
 	row := (McpTools rowsFor: profile) detect: [ :each | (each at: 1) = name ] ifNone: [ nil ].
-	row isNil ifTrue: [ ^ self respondError: anId code: -32602 message: 'Unknown tool: ', name data: nil exchange: anExchange ].
+	row isNil ifTrue: [ ^ self respondError: anId code: -32602 message: 'Unknown tool: ', (McpTools inRefusal: name) data: nil exchange: anExchange ].
 	meta := someParams at: '_meta' ifAbsent: [ nil ].
+	token := (meta isKindOf: Dictionary) ifTrue: [ meta at: 'progressToken' ifAbsent: [ nil ] ] ifFalse: [ nil ].
 	call := McpCall
 		id: anId
 		scope: aScope
@@ -1028,7 +1051,7 @@ McpEndpoint >> callTool: anId params: someParams era: anEra version: aVersion sc
 		version: aVersion
 		row: row
 		arguments: arguments
-		progressToken: ((meta isKindOf: Dictionary) ifTrue: [ meta at: 'progressToken' ifAbsent: [ nil ] ] ifFalse: [ nil ]).
+		progressToken: ((self class isRequestId: token) ifTrue: [ token ] ifFalse: [ nil ]).
 	call capabilities: (anEra == #modern
 		ifTrue: [ (meta isKindOf: Dictionary) ifTrue: [ meta at: 'io.modelcontextprotocol/clientCapabilities' ifAbsent: [ nil ] ] ifFalse: [ nil ] ]
 		ifFalse: [ (legacy at: aScope ifAbsent: [ nil ]) ifNotNil: [ :state | state at: 'capabilities' ifAbsent: [ nil ] ] ]).
@@ -3165,7 +3188,7 @@ McpEndpoint >> backgroundTasksOf: anArgumentOrNil [
 	anArgumentOrNil isInteger ifTrue: [ ^ anArgumentOrNil ].
 	anArgumentOrNil isArray ifTrue: [ ^ anArgumentOrNil size ].
 	(anArgumentOrNil isKindOf: String) ifFalse: [ ^ nil ].
-	parsed := [ Json parse: anArgumentOrNil ] on: Error do: [ :error | error return: nil ].
+	parsed := [ self class messageIn: anArgumentOrNil ] on: Error do: [ :error | error return: nil ].
 	parsed isInteger ifTrue: [ ^ parsed ].
 	parsed isArray ifTrue: [ ^ parsed size ].
 	^ nil

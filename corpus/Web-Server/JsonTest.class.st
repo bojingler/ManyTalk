@@ -203,3 +203,17 @@ JsonTest >> testReadsANumberOfManyDigitsAtOnce [
 	self assert: (Json parse: '0.' , digits) equals: 0.7013701370137013.
 	self assert: (Json parse: digits , 'e-100000') equals: 0.7013701370137013
 ]
+
+{ #category : #tests }
+JsonTest >> testLeavesANumberOfMoreDigitsUnread [
+	"parse:maxDigits: counts the digits of each run; everything else in the text is read as ever."
+	| read |
+	read := [ :text | Json parse: text maxDigits: 5 ].
+	self assert: (read value: '{"a":[12345,-12345,12345.12345,1e00002],"b":"123456"}') equals: (Json parse: '{"a":[12345,-12345,12345.12345,1e00002],"b":"123456"}').
+	#('123456' '1.123456' '1e000001' '0.123456e1' '1.5E-123456') do: [ :text |
+		self assert: (read value: '[', text, ',7]') equals: { Float infinity. 7 }.
+		self assert: (read value: '[-', text, ',7]') equals: { Float infinity negated. 7 } ].
+	self assert: 'null' equals: (Json render: (read value: '123456')).
+	#('012345' '123456.' '123456e' '123456x') do: [ :text |
+		self should: [ read value: text ] raise: Error ]
+]

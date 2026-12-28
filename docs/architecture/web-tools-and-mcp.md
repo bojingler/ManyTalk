@@ -344,7 +344,9 @@ from (ADR-021 D.6; WS-E8.4, WS-E8.2; D37, question 9):
 `corpus/Mcp-Server`'s `McpEndpoint` answers the Model Context Protocol's JSON-RPC in both eras —
 2026-07-28 statelessly, the legacy revisions through `initialize` — over whatever carries its
 lines: standard input and output (WS-MC1b), HTTP (WS-MC3). It is corpus code over `Json`, the host
-moving bytes only (ADR-035 C, E, J.9; WS-MC1a).
+moving bytes only (ADR-035 C, E, J.9; WS-MC1a). It answers one message after the other, so it looks at
+the length of a message's numbers and names before it uses them (`McpEndpoint class >> messageIn:` and
+`idIn:`, `McpTools class >> problemOf:for:`; ADR-035 E.6).
 
 Each tool is one `ToolSession` operation or a few, so the browser and an agent share one
 implementation:

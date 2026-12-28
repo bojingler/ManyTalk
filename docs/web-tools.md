@@ -3435,6 +3435,7 @@ binary, two tabs at once.
 | `GET /ws?token=…` without the upgrade headers | `400` |
 | any request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>` | `403`, once the head is read, before the token and any body (since WS-MC3) |
 | `POST /mcp` with the MCP token and a body above 1 MiB | `413` with JSON-RPC's parse error (-32700); the body is not read |
+| `POST /mcp` with the MCP token and a request whose `id` is no string and no integer of at most 64 bits | JSON-RPC's error -32600 under `id` null |
 | `POST /mcp` with the MCP token and a malformed `Content-Length` | `400` with JSON-RPC's parse error (since WS-MC3b) |
 | a `GET` to any route but `/mcp` that declares a body (`Content-Length` other than 0, `Transfer-Encoding`) | `400`, before a byte of the body is read (since WS-MC3b) |
 | `GET /ws` with an `Origin` other than the server's | `403`, before the token (since WS-MC3) |

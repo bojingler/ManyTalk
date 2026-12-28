@@ -110,6 +110,18 @@ McpHttpTest >> testAModernRequestsHeadersMustMatchItsBody [
 ]
 
 { #category : #tests }
+McpHttpTest >> testARefusalCarriesAnIdOnlyWhereItCanNameARequest [
+	"As the endpoint has it (McpEndpoint class >> idIn:): a string or an integer of at most 64 bits, else null."
+	#('4' '"4"' '1.5' '9223372036854775808' 'true') with: #('4' '"4"' 'null' 'null' 'null') do: [ :id :answered |
+		{ { ',"method":"tools/list"'. #('MCP-Protocol-Version: 2026-07-28' 'Mcp-Method: tools/list') }.
+			{ ',"method":"tools/list"'. #() }.
+			{ ',"method":7'. #() } } do: [ :pair | | written |
+				written := self post: '{"jsonrpc":"2.0","id":', id, (pair at: 1), ',"params":{}}' headers: (pair at: 2).
+				self assert: (written beginsWith: 'HTTP/1.1 400').
+				self assert: (written includesSubstring: '"id":', answered, '}') | (written includesSubstring: '"id":', answered, ',') ] ]
+]
+
+{ #category : #tests }
 McpHttpTest >> testTheNameHeaderDecodesItsBase64Form [
 	| exchange |
 	exchange := McpHttpExchange basicNew.
