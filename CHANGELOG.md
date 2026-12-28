@@ -633,8 +633,11 @@ with one of these names is refused when its image is built: give it another name
   with `return:`. Integers and Floats are resumed as they should be.
 - **A shared region stays until the program ends**, also when nothing refers to it any more (§4.13): a few hundred bytes
   each, and whatever is registered in it. A server that makes one for every request grows by that. Make it once and
-  use it again. And the manager of a shared storage keeps a record of every `footprint` it has asked the control for,
-  until it ends. Shared storages themselves and the regions of a process or an actor go when they are done with.
+  use it again.
+- **The footprints of a shared storage that is gone stay until its manager ends** (§4.14.1): one record of a few hundred bytes
+  if `footprint` was asked for, and one for each range that was never unregistered. A process or an actor that makes a
+  storage for every request and lends it grows by that. Unregister the ranges, and use a storage again. The storages
+  themselves and the regions of a process or an actor go when they are done with.
 - **Two of 0.10.1's limits below hold here too:** `on:do:` with something that is no exception class, and that others can read
   the name that a process gives itself in a transaction before the transaction has ended. Its other four are lifted.
 - 0.9.1's, 0.9.0's and 0.8.2's limits below that still hold. 0.10.0's others are lifted.
