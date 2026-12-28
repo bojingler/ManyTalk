@@ -789,6 +789,11 @@ This bound refuses methods that 0.10.0 compiled. More than 1,448 blocks one in a
 an argument of each: its main thread held 2,700 blocks. And fewer blocks with many arguments each, all used
 by the innermost: 640 blocks, which a worker held too, may have five each now, not six.
 
+The compiler in the image takes about an eighth of a millisecond for each entry, in several passes, so a save
+at the bound would take some two minutes. It is a process like any other, which can be cancelled, and no
+collection waits for it. Its verifier looks an entry up in a Set (`BytecodeVerifier >> checkManifest:enclosing:deps:`);
+it compared each one with every other, and 400 such blocks took 39 seconds instead of ten.
+
 **The stack.** The parser counts the height of what it builds. Up to 64 levels are read, compiled and
 dropped on the stack the caller has, which is every method that a person writes. A higher source is read
 again from its start on a thread with a stack of its own, and what walks its tree afterwards does so

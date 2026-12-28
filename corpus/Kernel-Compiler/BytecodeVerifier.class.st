@@ -322,8 +322,8 @@ BytecodeVerifier >> checkStack: aUnit instructions: instructions [
 { #category : #checks }
 BytecodeVerifier >> checkManifest: aBlockModel enclosing: aChain deps: deps [
 	"The manifest lists exactly the dependencies the code and the nested blocks need
-	(Verifier::check_manifest)."
-	| expected declared missing extra |
+	(Verifier::check_manifest). An entry is looked up in a Set: a block may have thousands."
+	| expected declared known needed missing extra |
 	expected := OrderedCollection new.
 	(deps at: 1) keysAndValuesDo: [ :key :kind |
 		| level index |
@@ -332,11 +332,13 @@ BytecodeVerifier >> checkManifest: aBlockModel enclosing: aChain deps: deps [
 		expected add: (ManifestModel entryNamed: ((aChain at: aChain size - level + 1) at: index + 1) name kind: kind level: level index: index) ].
 	(deps at: 2) ifTrue: [ expected add: ManifestModel selfEntry ].
 	declared := aBlockModel manifest entries.
-	declared asSet size = declared size ifFalse: [ ^ self fail: #Manifest pc: nil problem: 'the manifest lists an entry twice' ].
-	missing := self sortEntries: (expected reject: [ :each | declared includes: each ]).
+	known := declared asSet.
+	known size = declared size ifFalse: [ ^ self fail: #Manifest pc: nil problem: 'the manifest lists an entry twice' ].
+	missing := self sortEntries: (expected reject: [ :each | known includes: each ]).
 	missing isEmpty ifFalse: [
 		^ self fail: #Manifest pc: nil problem: 'the manifest lacks ' , (self describeEntry: missing first) , ' which the block or a nested block uses' ].
-	extra := self sortEntries: (declared reject: [ :each | expected includes: each ]).
+	needed := expected asSet.
+	extra := self sortEntries: (declared reject: [ :each | needed includes: each ]).
 	extra isEmpty ifFalse: [
 		^ self fail: #Manifest pc: nil problem: 'the manifest lists ' , (self describeEntry: extra first) , ' which the block does not use or misclassifies' ]
 ]

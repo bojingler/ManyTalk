@@ -391,7 +391,8 @@ with one of these names is refused when its image is built: give it another name
   was not found there, and nothing said so.
 - **Loops one in another compile in time.** The compiler, and the one in the image, looked through the body of an
   inlined loop two or three times, and at each level again: 20 loops with a temporary each took 12 seconds, two more
-  took a minute and a half, and collections waited as long. Now 1,000 take a tenth of a second.
+  took a minute and a half, and collections waited as long. Now 1,000 take a tenth of a second. And a save in the
+  running image compared every variable that a block captures with every other one; it looks them up now.
 - **The answer plan of a block is asked for a passed exception also when its signal has ended** (§19.12.4; ADR-041).
   A cleanup block in the failing body of a task scope signals, a handler outside takes that, and the body fails
   again in the handler, which ends the signal. If the handler then passes the exception out of a transaction, the
@@ -608,6 +609,10 @@ with one of these names is refused when its image is built: give it another name
   change journal or to a file under a sources root: if one comes while such a call hangs, every process
   stands still until the call returns. Ordinary network traffic, accepting, reading and writing, holds up
   no worker and no collection.
+- **A save of a method whose blocks capture very much takes long** in the running image: about an eighth of a
+  millisecond for each variable in each block that captures it, ten seconds for 400 blocks one in another whose innermost
+  uses an argument of each. Other processes go on meanwhile, and `manytalk build` compiles such a method at once. No
+  method that is written by hand comes near it. In 0.10.0 too, and longer.
 - **A value under construction that its owner completes while a transaction of another process already holds
   a reference to it** is read as completed there, whatever that transaction read before (§3.4.1, §16.3).
   Pass a value on only when it is complete; one made by its class's constructor always is.

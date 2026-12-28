@@ -367,6 +367,37 @@ BytecodeVerifierTest >> testPrimitiveMethodsStillNeedABody [
 	self assert: (self kindOf: (self method: #() numArgs: 0 numTemps: 0 literals: #() bytecodes: #[] maxStack: 1 primitive: primitive)) equals: #FallsOffEnd
 ]
 
+{ #category : #helpers }
+BytecodeVerifierTest >> stepsToVerifyCapturesOf: anInteger [
+	"The steps that this process takes to verify a block that captures anInteger variables of its method."
+	| names entries block model before |
+	names := (1 to: anInteger) collect: [ :i | ('t' , i printString) asSymbol ].
+	entries := (1 to: anInteger) collect: [ :i | self entry: (names at: i) kind: #mutableCell level: 1 index: i - 1 ].
+	block := self
+		block: #()
+		literals: #()
+		code: ((1 to: anInteger) inject: #() into: [ :code :i | code , { { #pushOuterTemporary. 1. i - 1 }. #(#pop) } ]) , #(#(#pushNil) #(#returnBlock))
+		maxStack: 1
+		entries: entries
+		depth: 1
+		nlr: false.
+	model := self method: (names collect: [ :each | { each. #temporary } ]) literals: { block } code: #(#(#createBlock 0 0) #(#returnMethod)) maxStack: 1.
+	before := (RuntimeDiagnostics processes at: 1) at: 6.
+	self assert: (BytecodeVerifier verify: model) isNil.
+	^ ((RuntimeDiagnostics processes at: 1) at: 6) - before
+]
+
+{ #category : #tests }
+BytecodeVerifierTest >> testAManifestIsComparedByLookups [
+	"Twice the captured variables take twice the steps, and a little more where a Set grows. Each entry
+	compared with every other one would take four times as many."
+	| some twice |
+	some := self stepsToVerifyCapturesOf: 200.
+	twice := self stepsToVerifyCapturesOf: 400.
+	self assert: some > 200.
+	self assert: twice < (3 * some)
+]
+
 { #category : #tests }
 BytecodeVerifierTest >> testErrorsReadAsTheRustVerifierDisplaysThem [
 	"Kind, the block path, the pc, the problem: `Kind in block 0/1 at pc 3: problem`."
