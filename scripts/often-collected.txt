@@ -1,0 +1,76 @@
+# The test classes that scripts/check.sh runs with a collection at every 100th allocation (slice
+# WS-DV), one a line: those whose objects cross the boundary of a transaction, a scope or a process,
+# or are named by a program. Each took less than 30 s so, by itself. Left out for their time:
+# ProjectedReportGraphTest, ConformanceFallbackOfferTest, BlockForAnotherProcessTest,
+# IdentityEqualityTest and ChildFailureExportTest; and classes that need fault injection.
+
+# Footprints, primitives, processes, stand-ins
+FootprintDescriptorTest
+PrimitiveArgumentsTest
+ProcessNameTest
+TransactionFailureTest
+RemoteStandInTest
+ConformanceCollectionTest
+
+# Offers and answer plans
+ConformanceOfferTest
+ConformanceOfferEndingTest
+ConformanceOfferWakeTest
+ConformanceScopeBodyOfferTest
+ConformanceTransferOfferTest
+ConformanceRestartOfferTest
+ConformanceAnswerPlanTest
+ConformanceScopePlanTest
+ConformanceAnsweredTransactionTest
+ConformanceAuthorityPlanTest
+StructuredPlanTest
+
+# Restarts
+ConformanceRestartTest
+ConformanceRestartDeclarationTest
+ConformanceRestartExitTest
+ConformanceRestartTransferTest
+
+# Captures
+CapturePlanTest
+ConformanceClosuresTest
+ConformanceForeignBlockTest
+ConformanceTransferredBlockTest
+ConformanceTransactionalCallableTest
+SafeCallableTest
+CleanBlockTest
+
+# Allocation
+ConformanceTransactionalAllocationTest
+ConformanceDefaultAllocationTest
+ConformanceAllocationLeaseTest
+ConformanceAllocationLeaseReturnTest
+ConformanceBuiltPartsTest
+ConformanceTemporaryFootprintTest
+AllocationLeaseTest
+
+# Failures and descriptions
+ProjectionFilledByAProgramTest
+ProjectionAtFurtherBoundariesTest
+ExportProjectionTest
+ConformanceFailureExitTest
+ConformanceResignalTest
+ConformanceCrossedDefaultActionTest
+BytesThatAreNoTextTest
+SelectorNameTest
+
+# Storages, loans, weak references
+SharedStorageRangeTest
+SharedStorageLoanTest
+SharedStorageLocalLoanTest
+ConformanceSharedStorageRangesTest
+ConformanceSharedStorageLoansTest
+ConformanceFormerMemberTest
+ConformanceWithheldFailureTest
+BorrowTest
+WeakReferencesTest
+
+# Code
+ContextReflectionTest
+DeepCopyContextTest
+BytecodeVerifierTest

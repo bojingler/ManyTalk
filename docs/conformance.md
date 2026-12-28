@@ -4097,7 +4097,7 @@ on`, the setting that ships, D136), the oracle's runs too, and once more without
 setting on every run and never lets one inherit the variable from the environment. The parts that
 run the release binary without the option (the suites, GC stress, the soak) run its default. And
 the verifying binary of step 0 (`target/barrier-verify`: `barrier-verify`, `heap-verify` and
-`frozen-verify`, never shipped) runs `scripts/check.sh`'s verifier runs at the machine's counts,
+`frozen-verify`, since slice WS-DV with the debug assertions, never shipped) runs `scripts/check.sh`'s verifier runs at the machine's counts,
 the image suite under `MANYTALK_GC_STRESS=10000` with the region formed, its write guard in every
 physical store and after every collection the region verifier, the heap verifier and the store
 site's comparison: `gc-verify-reference` (the reference executor), `gc-verify-workers` (the

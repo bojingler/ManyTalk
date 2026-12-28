@@ -751,10 +751,10 @@ build_oracle() {
         --target-dir target/oracle
 }
 # The verifying binary of step 1d's verifier runs (slice WS-FC4), check.sh's features and target
-# directory, so that step 7 finds it built.
+# directory, so that step 7 finds it built; with the debug assertions since slice WS-DV.
 build_verify() {
     run_step 0 build-verify 3600 cargo build --release --features barrier-verify,heap-verify,frozen-verify \
-        -p manytalk --target-dir target/barrier-verify
+        --config profile.release.debug-assertions=true -p manytalk --target-dir target/barrier-verify
 }
 if [[ -n $build ]]; then
     start_lane build_release

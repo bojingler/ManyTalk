@@ -217,7 +217,7 @@ and pass criteria as when they ran one after another.
   load); I `lint corpus`
   and `Conformance-LevelZero` under the reference executor, deterministic per seed, then (since
   slice WS-Z0) the verifying binary (`barrier-verify`, since slice WS-RC1 `heap-verify`, since
-  slice WS-FC4 `frozen-verify`) built under `nice` into `target/barrier-verify`, a target
+  slice WS-FC4 `frozen-verify`, since slice WS-DV with the debug assertions) built under `nice` into `target/barrier-verify`, a target
   directory of its own; and since slice WS-K85 F, the measuring and test builds' tests (the
   region's seeded defects, `frozen-verify`, first, its longest) compiled under `nice`, as lanes
   L's and I's builds are, and run in `target/check-features`, a target directory of their own, so
@@ -231,7 +231,8 @@ and pass criteria as when they ran one after another.
   real time), whose results file is the JIT's oracle; (c) side by side, each into a log of its own
   printed whole in a fixed order with its verdict, every run going whatever another answered: the
   legs under the parallel executor, the image suite under the parallel executor (`--jit off`), the
-  verifying binary's four runs with `MANYTALK_GC_STRESS=10000` (the frozen code region formed,
+  verifying binary's run of the classes at the boundaries with a collection at every 100th allocation
+  (slice WS-DV) and its four runs of the suite with `MANYTALK_GC_STRESS=10000` (the frozen code region formed,
   `--gc-frozen-code on`, stated: ADR-033 B.8, G.8 — the reference executor, 15 workers and
   `--gc-compact always` at 15 workers —, and once more under `--gc-compact always` at `off`), and
   the JIT's gates (ADR-036 B.8): the exit stress in two shards, a process each, planned by class

@@ -19,7 +19,8 @@
 #      beside them, then the
 #      verifying binary built under nice into target/barrier-verify (slice WS-Z0's barrier-verify),
 #      since slice WS-RC1 with heap-verify as well (ADR-034 E.4), since slice WS-FC4 with the
-#      frozen code region's verifier, frozen-verify (ADR-033 G.8, H.3); since slice WS-K85 F, the
+#      frozen code region's verifier, frozen-verify (ADR-033 G.8, H.3), since slice WS-DV with the
+#      debug assertions of the release's own code on; since slice WS-K85 F, the
 #      measuring and test builds' tests, built under nice, in a target directory of their own
 #      (target/check-features), the region's seeded defects among them (frozen-verify), so that
 #      nothing relinks target/debug/manytalk while the other lanes run it;
@@ -33,7 +34,9 @@
 #         region formed — the reference executor and 15 workers (barrier-verify, ADR-033 B.8), and
 #         since slice WS-RC1 --gc-compact always with the heap verifier after every compaction
 #         (ADR-034 E.4), the region verifier after every collection in all three (slice WS-FC4) —
-#         and one run without the region (`--gc-frozen-code off`), since slice WS-Y2 the image suite
+#         and one run without the region (`--gc-frozen-code off`), since slice WS-DV the classes
+#         whose objects cross a boundary with a collection at every 100th allocation, since slice
+#         WS-Y2 the image suite
 #         with the process-local young space engaged (`--low-latency`) under the reference
 #         executor and the parallel one interpreted — since slice WS-Y3 with the local space's
 #         checks on, the interpreter's leg under the verifying binary, since slice WS-Y4 a
@@ -538,9 +541,12 @@ lane_i() {
     # every compaction, in the tail's runs. Since slice WS-FC4 with frozen-verify (ADR-033 G.8,
     # H.3): the frozen region's write guard in every physical store, and after every collection the
     # region against its load's snapshot, the outward list's exactness and the symbol table's region
-    # Symbols.
-    step "cargo build --release --features barrier-verify,heap-verify,frozen-verify into target/barrier-verify (ADR-033 B.8's and G.8's and ADR-034 E.4's test builds, never shipped)"
+    # Symbols. Since slice WS-DV with the debug assertions, which the release's code has and the
+    # shipped binary leaves out: an object of a discarded attempt in a value, a tag that no region
+    # has. They cost the suite 8 % of its time.
+    step "cargo build --release --features barrier-verify,heap-verify,frozen-verify, debug assertions on, into target/barrier-verify (ADR-033 B.8's and G.8's and ADR-034 E.4's test builds, never shipped)"
     CARGO_TARGET_DIR=target/barrier-verify ${low[@]+"${low[@]}"} cargo build --release -p manytalk \
+        --config profile.release.debug-assertions=true \
         --features manytalk/barrier-verify,manytalk/heap-verify,manytalk/frozen-verify --quiet
 
     step "lane I done"
@@ -706,6 +712,35 @@ tail_verify_workers() {
     step "done"
 }
 
+# Slice WS-DV: the classes of scripts/often-collected.txt, whose objects cross the boundary of a
+# transaction, a scope or a process or are named by a program, under the verifying binary with a
+# collection at every 100th allocation, on the reference executor and on eight workers. What keeps an
+# oop across an allocation, or hands an object of a discarded attempt on, goes well for most of 10,000
+# allocations.
+often_collected() {
+    local name file filters=()
+    while IFS= read -r name; do
+        name=${name%$'\r'}
+        [[ -z $name || $name == \#* ]] && continue
+        for file in corpus/*/"$name.class.st"; do
+            [[ -f $file ]] || { echo "check.sh: scripts/often-collected.txt names $name, which corpus/ does not have"; return 1; }
+        done
+        filters+=(--filter ".$name>>")
+    done < scripts/often-collected.txt
+    MANYTALK_GC_STRESS=100 ./target/barrier-verify/release/manytalk test \
+        --image "$image" --gc-frozen-code on "$@" "${filters[@]}"
+}
+tail_often_reference() {
+    step "the classes at the boundaries under the verifying binary, the reference executor, MANYTALK_GC_STRESS=100 (slice WS-DV)"
+    often_collected
+    step "done"
+}
+tail_often_workers() {
+    step "the classes at the boundaries under the verifying binary, 8 workers, --jit off, MANYTALK_GC_STRESS=100 (slice WS-DV)"
+    often_collected --workers 8 --jit off --timeout 60
+    step "done"
+}
+
 # ADR-034 E.4 (slice WS-RC1): the sliding compaction under stress, every collection compacting at
 # 15 workers, whose stopped workers take its seats: the check before each slide, the roots'
 # records and third visit, the heap verifier after each compaction, and barrier-verify's
@@ -868,7 +903,8 @@ case $jit_system in
 esac
 jit_off=$("${jit_clean[@]}" "$jit_release" run --image "$image" --parallel --jit on --eval nil 2>&1 > /dev/null \
     | grep 'the JIT is off' || true)
-tail_runs=(legs parallel verify_reference verify_workers compact_region compact_noregion
+tail_runs=(legs parallel verify_reference verify_workers often_reference often_workers
+    compact_region compact_noregion
     low_latency_reference low_latency_interp low_latency_compact low_latency_stress
     tessera_reference tessera_workers tessera_parallel tessera_peers)
 if [[ $jit_compiles -eq 0 ]]; then

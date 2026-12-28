@@ -190,6 +190,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
             ("0", "build-oracle"): (3600, "cargo build --release --features copier-oracle,gc-log -p manytalk "
                                           "--target-dir target/oracle"),
             ("0", "build-verify"): (3600, "cargo build --release --features barrier-verify,heap-verify,frozen-verify "
+                                          "--config profile.release.debug-assertions=true "
                                           "-p manytalk --target-dir target/barrier-verify"),
             ("0", "image"): (600, f"./target/release/manytalk build corpus -o {image}"),
             ("1", "stage6-runs"): (3600 + 24 * 7, f"scripts/stage6-gate.sh --seeds 7 --out {out}/stage6 --no-build"
