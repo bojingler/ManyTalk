@@ -443,6 +443,13 @@ TesseraRaftNode >> timeout: aTime random: aRandom into: someActions [
 ]
 
 { #category : #elections }
+TesseraRaftNode >> dueAt [
+	"The time at which timeout:random:into: has something to do, or nil for never: a leader's next heartbeat, for one without a live lease its next look at the fence; otherwise the deadline of an election."
+	(stopped or: [ role = #crashed ]) ifTrue: [ ^ nil ].
+	^ role = #leader ifTrue: [ heartbeatDue ] ifFalse: [ deadline ]
+]
+
+{ #category : #elections }
 TesseraRaftNode >> leaveAt: aTime random: aRandom into: someActions [
 	"As leader: step down in memory, in my term, and wait for an election deadline."
 	role := #follower.

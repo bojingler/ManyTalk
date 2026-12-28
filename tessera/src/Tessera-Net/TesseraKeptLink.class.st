@@ -54,6 +54,12 @@ TesseraKeptLink >> connect [
 			e return: nil ]
 ]
 
+{ #category : #stepping }
+TesseraKeptLink >> dueAt [
+	"When stepAt: tries again to make my channel, on the loop's clock, or nil where I have one or one is being made. A channel that is behind is replaced by the pass that finds it so (stepAt:), which nothing else hastens: the peer takes the old one until then."
+	^ (link isNil and: [ next isNil ]) ifTrue: [ retryAt ] ifFalse: [ nil ]
+]
+
 { #category : #testing }
 TesseraKeptLink >> isOpen [
 	^ link notNil and: [ link isOpen ]

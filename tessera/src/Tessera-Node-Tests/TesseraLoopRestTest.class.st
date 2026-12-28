@@ -1,0 +1,178 @@
+"How long a node's loop rests between two passes (TesseraNodeLoop class >> run:, restMillis): not at all while something is under way, else until the first of its deadlines, quietMillis at most; and that no lease hangs on it (TESSERA §6.4.3). One loop alone, whose voter is the only one of its group and leads; the test sets the loop's clock and its lease holder's timer, so that nothing waits but where a test says so."
+Class {
+	#name : #TesseraLoopRestTest,
+	#superclass : #TestCase,
+	#instVars : [ 'loop', 'inbox', 'connections', 'timer' ],
+	#category : 'Tessera-Node-Tests'
+}
+
+{ #category : #running }
+TesseraLoopRestTest >> setUp [
+	"The loop's clock begins at 0, and the voter leads from 200 s on, so that its next heartbeat is due at 250 s and nothing but the look at the channels once a second is due before."
+	| address actions |
+	address := TesseraNodeAddress node: 1 inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife.
+	inbox := SharedQueue on: address inbox.
+	connections := TesseraConnections trust: (TesseraTestDeployment trustOf: 'node-1' deployment: 'rest').
+	timer := OrderedCollection with: 0.
+	loop := TesseraNodeLoop
+		address: address
+		peers: #()
+		group: 'group-r' utf8Encoded
+		store: (TesseraFileStore node: 1 disk: TesseraMemoryDisk empty quota: 64 * 1024 * 1024)
+		home: nil
+		timing: #(100000 200000 50000 64).
+	loop connections: connections machines: TesseraTestDeployment voters group: 1.
+	actions := OrderedCollection new.
+	loop raft timeout: 200000 random: (TesseraSeededRandom seed: 7) into: actions.
+	loop perform: actions.
+	self assert: loop raft isLeader.
+	self quieten
+]
+
+{ #category : #helpers }
+TesseraLoopRestTest >> quieten [
+	"Nothing was asked or told for stirredMillis, and the channels were looked at just now."
+	loop instVarNamed: 'notified' put: loop raft commitIndex.
+	loop instVarNamed: 'stirredAt' put: loop now - TesseraNodeLoop stirredMillis.
+	connections instVarNamed: 'tendDueAt' put: 0.
+	connections step
+]
+
+{ #category : #helpers }
+TesseraLoopRestTest >> assertRest: aDeadline [
+	"The loop rests until aDeadline, in milliseconds from now, but for what passed meanwhile."
+	| rest |
+	rest := loop restMillis.
+	self assert: (rest <= aDeadline and: [ rest > (aDeadline - 500) ]) description: 'a rest of ' , rest printString , ' for a deadline in ' , aDeadline printString
+]
+
+{ #category : #helpers }
+TesseraLoopRestTest >> leaseOf: aDuration [
+	"The loop's voter under a lease of aDuration microseconds that begins now on the test's timer; the authority grants each further one as soon as the loop asks. Answers the holder."
+	| authority holder grant |
+	authority := TesseraAuthority new setDeployment: 'rest' utf8Encoded machines: TesseraTestDeployment voters lease: aDuration journal: TesseraAuthorityJournal inMemory.
+	holder := TesseraLeaseHolder
+		machine: 'node-1' utf8Encoded
+		group: 1
+		servingEpoch: 1
+		suite: TesseraOpenSuite open
+		credential: authority credentialBytes
+		floor: authority floorBytes
+		bootNonce: 7.
+	grant := [ :id | | reading |
+		reading := timer first.
+		authority requestLease: { 'node-1' utf8Encoded. 1. id } at: reading.
+		loop authorityAnswered: { #grant. id. ((authority commitGrants: (authority proposeGrantsAt: reading) at: reading) detect: [ :each | (each at: 2) = id ]) at: 3 } ].
+	holder timer: [ timer first ].
+	loop instVarNamed: 'holder' put: holder.
+	loop raft fence: holder.
+	loop instVarNamed: 'authority' put: (TesseraOpenLinkStub answering: [ grant value: (holder instVarNamed: 'requests') last first ]).
+	loop serviceLease.
+	self assert: holder isLive.
+	^ holder
+]
+
+{ #category : #tests }
+TesseraLoopRestTest >> testARestEndsAtTheFirstDeadline [
+	"Each of the loop's deadlines ends a rest: the look at the channels, a home's wake, the voter's heartbeat, a channel to be made again, the lease's request. A wake that is over ends it at once."
+	| link |
+	self assertRest: 1000.
+	loop wakeAfter: 700000 token: #(#test) home: nil.
+	self assertRest: 700.
+	loop raft instVarNamed: 'heartbeatDue' put: loop now + 600.
+	self assertRest: 600.
+	link := TesseraKeptLink to: 'node-2' utf8Encoded port: 1 role: loop role peerRole: loop role over: connections.
+	link instVarNamed: 'retryAt' put: loop now + 550.
+	(loop instVarNamed: 'outgoing') at: 2 put: link.
+	self assertRest: 550.
+	self leaseOf: 1000000.
+	self assertRest: 500.
+	timer at: 1 put: 460000.
+	self assertRest: 40.
+	loop wakeAfter: 0 token: #(#test) home: nil.
+	self assert: loop restMillis <= 0
+]
+
+{ #category : #tests }
+TesseraLoopRestTest >> testALoopLooksInEachPassWhileSomethingIsUnderWay [
+	"No rest for stirredMillis after a question on the inbox or a message to a home, nor while a message waits for a full mailbox, pieces of a checkpoint wait to go, or a commit was not told on."
+	| cell |
+	cell := SharedQueue new: 1.
+	inbox nextPut: { #leaderHint. #(). cell reference } asReadOnlyCopy.
+	loop serveInboxInto: OrderedCollection new.
+	self assert: cell isEmpty not.
+	self assert: loop restMillis equals: 0.
+	self quieten.
+	self assert: loop restMillis > 0.
+	loop tell: nil selector: #applyThrough: arguments: #(1).
+	self assert: loop restMillis equals: 0.
+	#('untold' 'going' 'notified') with: { { nil }. (Dictionary new at: 2 put: nil; yourself). -1 } do: [ :name :value | | before |
+		self quieten.
+		before := loop instVarNamed: name.
+		loop instVarNamed: name put: value.
+		self assert: loop restMillis = 0 description: name.
+		loop instVarNamed: name put: before ].
+	self quieten.
+	self assert: loop restMillis > 0
+]
+
+{ #category : #tests }
+TesseraLoopRestTest >> testALeaseThatEndsInARestServesNothing [
+	"§6.4.3: a voter writes and reports nothing once its lease has ended, however long its loop rests: the holder's timer is read at each proposal and each message, and no pass is needed to find the end. A microsecond before, the same proposal is appended."
+	| propose actions |
+	self leaseOf: 1000000.
+	self quieten.
+	propose := [ | cell |
+		cell := SharedQueue new: 1.
+		loop propose: { #mutationCompletion. 1. #[1 2 3] } reply: cell reference into: OrderedCollection new.
+		{ cell isEmpty. loop raft store lastIndex } ].
+	timer at: 1 put: 999999.
+	self assert: propose value last equals: 1.
+	self assert: loop raft isPaused not.
+	timer at: 1 put: 1000000.
+	self assert: loop raft isPaused.
+	self assert: propose value last equals: 1.
+	actions := OrderedCollection new.
+	loop raft receive: { #append. loop raft term + 1. 2. 0. 0. #(). 0 } from: 2 at: loop now random: (TesseraSeededRandom seed: 7) into: actions.
+	self assert: actions isEmpty.
+	self assert: loop raft store lastIndex equals: 1
+]
+
+{ #category : #tests }
+TesseraLoopRestTest >> testTheLongestRestsLoseNoLeaseAtATightMargin [
+	"A holder asks again when its margin remains, half of a scaled lease (TesseraProfile leaseMarginMicrosFor:), Appendix A's being 30 minutes. Here the margin is half of the longest rest, so that a rest that went past the moment to ask could outlast the lease. Every rest is as long as the loop allows, but for those that a connection ends early, by which the rests fall out of step with the lease; the authority answers at once. The lease never ends, since the rest ends when the request is due."
+	| holder var rests |
+	holder := self leaseOf: 1000 * TesseraNodeLoop quietMillis.
+	rests := 0.
+	1 to: 500 do: [ :i | | var rest |
+		self quieten.
+		rest := (loop restMillis min: TesseraNodeLoop quietMillis) max: 1.
+		i \\ 3 = 0 ifTrue: [ rest := rest min: i \\ 23 + 1 ].
+		rests := rests + rest.
+		timer at: 1 put: timer first + (1000 * rest).
+		self assert: holder isLive description: 'the lease ended after ' , i printString , ' rests'.
+		loop serviceLease ].
+	self assert: rests > (10 * TesseraNodeLoop quietMillis)
+]
+
+{ #category : #tests }
+TesseraLoopRestTest >> testAServerLooksWhileAnAnswerIsAwaited [
+	"The answer of a home comes on a cell, which ends no rest: while a delivery waits the server looks in each pass."
+	| server |
+	server := TesseraNodeServer homes: { { nil. #(1 1 nil) } } group: 1 connections: connections.
+	self assert: (server restMillis between: 1 and: 1000).
+	(server instVarNamed: 'waiting') add: { nil. [ false ]. nil. 0 }.
+	self assert: server restMillis equals: 0
+]
+
+{ #category : #tests }
+TesseraLoopRestTest >> testALoopAtRestPassesSeldom [
+	"In a second and a half on the real clock, of which a loop at rest used to make 300 passes: far fewer now, and it ends when it is told to."
+	| passes task theInbox |
+	(TesseraNodeLoopTest new sleepsInRealTime) ifFalse: [ ^ self skip: 'a virtual clock (manytalk test''s reference executor)' ].
+	theInbox := inbox reference.
+	task := Task execute: [ SystemClock sleepMillis: 1500. (SharedQueue on: theInbox) nextPut: { #stop. #(). nil } asReadOnlyCopy ].
+	passes := TesseraNodeLoop run: { loop }.
+	task value.
+	self assert: passes < 100 description: passes printString , ' passes'
+]

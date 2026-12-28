@@ -415,6 +415,12 @@ TesseraChannelLink >> flushAt: aReading [
 	movedAt := nil
 ]
 
+{ #category : #opening }
+TesseraChannelLink >> deadline [
+	"The reading at which an opening that is not done ends (isLateAt:)."
+	^ deadline
+]
+
 { #category : #sending }
 TesseraChannelLink >> hasWaiting [
 	"Whether something of mine waits for the peer to take it."

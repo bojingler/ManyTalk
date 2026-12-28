@@ -311,6 +311,22 @@ TesseraConnections >> setTrust: aTrust pools: somePools [
 	trust whenFloorRises: [ :floor | self meetFloor: floor ]
 ]
 
+{ #category : #waiting }
+TesseraConnections >> isSending [
+	"Whether bytes wait on a link for the peer to take them, which wait:millis: does not tell."
+	^ links anySatisfy: [ :each | each hasWaiting and: [ each isClosed not ] ]
+]
+
+{ #category : #waiting }
+TesseraConnections >> restMillis [
+	"In how many milliseconds step has something to do that no peer's bytes tell of, 0 or less for now: the bytes that wait to go, the end of an opening at its deadline, the look at the open channels once a second (tendAt:)."
+	| reading |
+	self isSending ifTrue: [ ^ 0 ].
+	reading := self reading.
+	^ links inject: (tendDueAt - reading + 999) // 1000 into: [ :least :each |
+		(each isOpen or: [ each isClosed ]) ifTrue: [ least ] ifFalse: [ least min: (each deadline - reading + 999) // 1000 ] ]
+]
+
 { #category : #stepping }
 TesseraConnections >> step [
 	"One pass over my connections (my class comment)."

@@ -173,6 +173,13 @@ TesseraNodeServer >> setHomes: someHomes group: aGroupNumber connections: someCo
 ]
 
 { #category : #running }
+TesseraNodeServer >> restMillis [
+	"How long I may rest now if no connection ends the rest before (TesseraNodeLoop class >> run:): not at all while a delivery waits for its home, whose answer comes on a cell and ends no rest; else until my connections or the next look at the idle channels are due. What the machine's trust learned meanwhile I take in the next pass."
+	waiting isEmpty ifFalse: [ ^ 0 ].
+	^ connections restMillis min: sweptAt + (1000 min: idleMillis) - self now
+]
+
+{ #category : #running }
 TesseraNodeServer >> start [
 	"Nothing to begin (TesseraNodeLoop run: starts every loop)."
 	^ self

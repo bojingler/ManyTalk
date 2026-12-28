@@ -19,13 +19,19 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   all; a grant's time left is compared with the time that has passed; the isolated quorum begins to commit as soon as
   the credentials are revoked. A test that is cut off while its machines set up their leases leaves no listener open.
 
-### The load of a node at rest (2026-12-27)
+### The load of a node at rest (2026-12-27 and 28)
 
 - **A node at rest does less than a quarter of the work that it did**, 2.3 million steps a second where it was 10.4
   million. In each of its passes, 200 a second, a node asked of every channel whether its own credential was a later one
   by now, and took the whole credential apart and hashed it each time. The trust keeps the record of it, made once as it
   is installed. What that takes of a processor core depends on the core that the system gives a small load: on one Mac
   between 12 and 24 % were measured, and between 31 and 45 % before.
+- **And it looks seldom while nothing is under way.** A loop looked every 5 ms whether its homes had asked something. It
+  does so now for a second after a question or a message to a home, and otherwise rests until its next deadline, 25 ms
+  at most. On a Linux machine a node at rest takes 5 to 9 % of a core where it took 14 to 22 in the same minutes, and the
+  authority 3 % where it took 8 to 12; one commit after another takes as long as before. What it costs: the first
+  request after more than a second of quiet takes some 10 ms longer (a median of 48 to 50 ms, where it was 38 to 39), and
+  some 25 where the node that the caller asks first does not lead.
 
 ### Repairs after the cases of ManyTalk 0.11 (2026-12-28)
 

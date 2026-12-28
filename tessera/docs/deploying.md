@@ -605,8 +605,10 @@ keys where nobody else can read them, and exclude a machine as soon as you doubt
   class of another shape ends with `a version of <class> with another shape`, and so does the next one: start them
   with the earlier class again, nothing is lost. For another shape, add a class and move the state by a
   request. Methods may change: stop every node, then start all of them with the new code.
-- **A node at rest uses an eighth to a quarter of a processor core** and 500 MB of memory: its loop looks at its
-  connections every 5 ms.
+- **A node at rest uses 5 to 9 % of a processor core**, measured on a Linux machine, and 500 MB of memory; the identity
+  authority uses 3 %. The first request after more than a second without one takes some 10 ms longer than the ones
+  that follow it, and some 25 where the node that the caller asks first does not lead: a node at rest looks every
+  25 ms whether its homes ask it something.
 - Where a path forgets its connections, only the side that made a channel finds it out by the
   silence ("When a machine is not reached"). The other side's half keeps its place until a newer
   channel of the same voter comes, or of the same machine where it stays at the authority; or until

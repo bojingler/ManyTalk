@@ -69,6 +69,14 @@ TesseraJournalLoop >> notesFrom: anIndex [
 ]
 
 { #category : #running }
+TesseraJournalLoop >> restMillis [
+	"How long I may rest now if no connection ends the rest before (TesseraNodeLoop class >> run:): until my connections or my keeper have something due."
+	| kept |
+	kept := keeper isNil ifTrue: [ nil ] ifFalse: [ keeper restMillis ].
+	^ kept isNil ifTrue: [ connections restMillis ] ifFalse: [ connections restMillis min: kept ]
+]
+
+{ #category : #running }
 TesseraJournalLoop >> pass [
 	"One round: the connections stepped, then every open channel's whole requests answered."
 	stopped ifTrue: [ ^ self ].

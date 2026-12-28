@@ -248,10 +248,10 @@ linked in every `manytalk` (T67, T68), with private keys in files of a directory
 
 **Left for later**, since both are about speed and change no answer:
 
-- **A node that nobody asks for anything takes an eighth to a quarter of a processor core** on a Mac. Its
-  loop starts a pass every 5 ms (`TesseraNodeLoop passMillis`) to look at the inboxes of its replicas,
-  since the wait for its connections does not end when one of them gets something. A wait that both end
-  would let it sleep until its next heartbeat.
+- **What a home asks of its node's loop ends no rest of that loop.** The loop looks every 5 ms while something is under
+  way, and every 25 ms at rest (`TesseraNodeLoop restMillis`), so the first request after a quiet second waits for its
+  next look. A wait that ends for a connection and for an inbox alike would spare that, and let a loop sleep until its
+  next deadline; it is a change to ManyTalk (`NetSocket class >> readyAmong:timeoutMillis:`).
 - **A voter writes the entries of one message one by one**, each synced by itself (`TesseraFileStore
   append:acceptedIn:by:`). On a Mac that is 4.7 ms an entry, 4.3 of them the sync; eight in one write
   take 0.6 ms each. A voter that comes back after a long absence is held up by it: it took in some

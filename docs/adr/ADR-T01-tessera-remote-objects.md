@@ -7419,3 +7419,34 @@ twice what it cost before.
   exchange and on both sides (`deep-nesting`).
 - **One case is outside the history format.** `testADeepCopyInATurnFindsItsKeys` (D.11) sends two operations that the
   checker's `shop-2` does not have. It is named so (`isOutsideTheFormat`) and is judged by its own assertions alone.
+
+## Implementation notes of the rest of a node's loop (2026-12-28)
+
+A loop rested 5 ms between the starts of two passes, since a question that a home puts on its inbox ends no rest: only a
+connection does (F row H7). So a node that nobody asked for anything made 200 passes a second.
+
+- **Two rests.** `restMillis` answers how long a loop may rest: not at all while something is under way that only a pass
+  moves on (`isStirred`: a home was asked or told something within the last second, a full mailbox, pieces of a
+  checkpoint, bytes that a peer has not taken), else until the first of its deadlines. `TesseraNodeLoop class >> run:`
+  bounds it by 5 and by 25 ms. The server of the callers looks in each pass while a home owes it an answer, the
+  authority while a revocation waits.
+- **Every deadline of the loop's own ends a rest:** the voter's (`TesseraRaftNode dueAt`), a home's wake, the request for
+  the lease, a channel that is made again (`TesseraKeptLink dueAt`), the openings under way and the look at the channels
+  once a second (`TesseraConnections restMillis`), the keeper's questions (`TesseraCredentialKeeper restMillis`).
+- **What another process of the node sets ends none,** and waits 25 ms at most: a home's question or proposal, a wake
+  that it asks for, a floor that the Task which serves callers met, what that Task is told of the machine's trust. A wake
+  comes after its time and not at it, and the ledger reads the clock when it ticks. A floor reaches the machine's other
+  channels by themselves as well, and the time that it may take is counted in renewal periods (§6.5.3).
+- **No lease hangs on it** (§6.4.3). The holder reads its timer whenever it is asked, and it is asked at each proposal,
+  each write and each message (`TesseraRaftNode isPaused`, `isUnleased`). `TesseraLoopRestTest` ends a lease in the middle
+  of a rest: the proposal that was appended a microsecond before is not, and a message is not answered. It also keeps a
+  lease through 500 rests with a margin of half a rest, where Appendix A's is 30 minutes.
+- **Measured** on a Linux machine, release build, three groups of each kind side by side, 16 processors a group, twice,
+  with much other work on the machine. A node at rest: 5.4 to 9.4 % of a core against 13.9 to 21.5, the most where it
+  leads; the loop 0.81 million steps a second, 1.26 where it leads, against 2.6 to 3.0; the authority 2.7 to 3.4 %
+  against 8.1 to 12.0. A hundred commits, each 40 ms after the last: 8.4 to 9.4 s against 8.4 to 8.9 where the caller's
+  first node leads, 22.0 to 23.2 against 22.1 to 23.3 where another does, since the caller pauses before it follows a
+  redirect. The first request after 1.5 s of quiet, medians of 21 and the longest: 48 to 50 ms, 66, against 38 to 39, 55;
+  behind a redirect, where two nodes at rest are asked, 175 to 178, 205, against 148 to 154, 192.
+- **Why 25.** With rests of 50 ms the same medians were 71 to 81 and 223 to 233 ms, for a node at 4 to 7 % of a core: the
+  price grows with the rest and the gain hardly.

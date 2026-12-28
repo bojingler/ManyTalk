@@ -65,6 +65,12 @@ TesseraJournalLink >> dropFor: aLoop [
 	kept do: [ :each | self answer: { each first. each at: 5. #(#unavailable) } for: aLoop ]
 ]
 
+{ #category : #resting }
+TesseraJournalLink >> isStirred [
+	"Whether an answer waits for room in its home's mailbox."
+	^ undelivered notEmpty
+]
+
 { #category : #calls }
 TesseraJournalLink >> readFor: aLoop [
 	"The answers a full mailbox refused before, then those that came, each to the home it names; then the end of my channel, if it ended, or its replacement, once it is drained (isDraining)."

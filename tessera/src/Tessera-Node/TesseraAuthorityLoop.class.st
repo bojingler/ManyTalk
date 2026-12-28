@@ -149,6 +149,13 @@ TesseraAuthorityLoop >> pass [
 	self tellStaying
 ]
 
+{ #category : #running }
+TesseraAuthorityLoop >> restMillis [
+	"How long I may rest now if no connection ends the rest before (TesseraNodeLoop class >> run:): not at all while a revocation waits for the machines in reach (serveHeldActs); else until my connections or the next sweep are due."
+	heldActs isEmpty ifFalse: [ ^ 0 ].
+	^ connections restMillis min: (sweptAt + 1000000 - self reading + 999) // 1000
+]
+
 { #category : #accessing }
 TesseraAuthorityLoop >> port [
 	^ port

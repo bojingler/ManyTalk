@@ -284,6 +284,19 @@ TesseraCredentialKeeper >> refreshWithin: someMillis [
 ]
 
 { #category : #keeping }
+TesseraCredentialKeeper >> restMillis [
+	"In how many milliseconds step has something to do that no connection tells of, 0 or less for now, or nil for nothing: the next question to the issuer, the end of the wait for an answer to the last, the next question for a rotation's key. A retired key pair whose channel has ended is destroyed by whichever pass comes next."
+	| due |
+	due := OrderedCollection new.
+	link isNil
+		ifTrue: [ due add: (self awaitsRotation ifTrue: [ askAgainAt ] ifFalse: [ dueAt ]) ]
+		ifFalse: [ link isOpen ifTrue: [ due add: (answered ifTrue: [ dueAt ] ifFalse: [ askedAt + (TesseraProfile openingDeadlineMicros // 1000) + 1 ]) ] ].
+	(asking isNil and: [ self wantsRotation ]) ifTrue: [ due add: askAgainAt ].
+	due isEmpty ifTrue: [ ^ nil ].
+	^ (due inject: due first into: [ :least :each | least min: each ]) - self now
+]
+
+{ #category : #keeping }
 TesseraCredentialKeeper >> isDue [
 	"Whether an order check interval has passed since my last answer, or a rotation is to be asked for again, for a client that steps me nowhere else."
 	^ link isNil and: [ asking isNil and: [ self now >= dueAt or: [ self wantsRotation and: [ self now >= askAgainAt ] ] ] ]

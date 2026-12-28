@@ -1,4 +1,4 @@
-"I am one TESSERA node's loop (the TESSERA session's TM3 design, slice 3c): I own everything of the node that blocks — its voter (TesseraRaftNode) over its store (a TesseraFileStore over the process's data directory), the connections of its machine (TesseraConnections) and its deadlines — and I run in the one process that holds them (a connection is its process's, WS-MV3b), never in an actor, whose waiting turn would block its mailbox. Each pass (pass) answers the questions on my inbox — the home replica's port (TesseraNodeLogPort) and a controller put them there —, steps the connections, reads every whole frame that the peers' channels hold and steps the voter on each message, fires the voter's deadlines, performs what the voter asks — a message written as a frame (TesseraPeerWire) on my channel to that peer, the home's waiting proposal answered on its reply cell once the voter committed it ({ index. term }) or left leadership first (#lost), the home told when the voter is elected (led) —, keeps a channel to every peer (TesseraKeptLink), wakes the home where it asked to be woken (wake:) — a wake of the ledger's schedule that falls due while the home's proposal waits going on that proposal's reply cell, where the waiting turn takes it, since a tick may be proposed while an entry of the home is unresolved (wakeWaitingProposal:; §1.2; TM5's slice 5e5a) —, and tells the home to apply what the voter committed (applyThrough:, §2.2). A message to a peer to which no channel of mine is open is lost, as Raft allows: the voter sends again; so is one beyond the frame bound, such as a checkpoint larger than a frame, which I note (#unsent). The home's ticks and inclusion records (§1.5) are appended by the voter as leader, which takes its commit index and then my monotonic clock's reading in microseconds (proposeTick:into:, proposeInclusion:into:); nobody waits for their commit, and the home is answered the position each was appended at, or nil, so that the entry it proposes next names the revision it will be applied at (TesseraHome nextRevision; TM5's slice 5e5a). The home's full checkpoints (TM4's slice 4b) go to the voter's store on its question; after an inclusion record the store drops its log's prefix through the cut (#compactThrough, TM4's slice 4b2), committed entries some of which are gone are answered #compacted, and a leader's checkpoint the voter installs in place of entries is noted (#installed). Time is milliseconds since I started; timing is the voter's { electionMin. electionMax. heartbeat. batch } in milliseconds, the batch small enough that an append of entries at the entry bound fits a frame. stop answers the waiting proposal #lost, sets the life cell to 2 — so that the home's port answers its questions itself from then on and never waits on a loop that is gone —, answers what is still on the inbox, detaches the voter from its store and closes every connection. run: runs loops pass after pass until each is stopped, resting between two until a connection of one has something, passMillis at most: one in a node's process, three in one process for a test in one image.
+"I am one TESSERA node's loop (the TESSERA session's TM3 design, slice 3c): I own everything of the node that blocks — its voter (TesseraRaftNode) over its store (a TesseraFileStore over the process's data directory), the connections of its machine (TesseraConnections) and its deadlines — and I run in the one process that holds them (a connection is its process's, WS-MV3b), never in an actor, whose waiting turn would block its mailbox. Each pass (pass) answers the questions on my inbox — the home replica's port (TesseraNodeLogPort) and a controller put them there —, steps the connections, reads every whole frame that the peers' channels hold and steps the voter on each message, fires the voter's deadlines, performs what the voter asks — a message written as a frame (TesseraPeerWire) on my channel to that peer, the home's waiting proposal answered on its reply cell once the voter committed it ({ index. term }) or left leadership first (#lost), the home told when the voter is elected (led) —, keeps a channel to every peer (TesseraKeptLink), wakes the home where it asked to be woken (wake:) — a wake of the ledger's schedule that falls due while the home's proposal waits going on that proposal's reply cell, where the waiting turn takes it, since a tick may be proposed while an entry of the home is unresolved (wakeWaitingProposal:; §1.2; TM5's slice 5e5a) —, and tells the home to apply what the voter committed (applyThrough:, §2.2). A message to a peer to which no channel of mine is open is lost, as Raft allows: the voter sends again; so is one beyond the frame bound, such as a checkpoint larger than a frame, which I note (#unsent). The home's ticks and inclusion records (§1.5) are appended by the voter as leader, which takes its commit index and then my monotonic clock's reading in microseconds (proposeTick:into:, proposeInclusion:into:); nobody waits for their commit, and the home is answered the position each was appended at, or nil, so that the entry it proposes next names the revision it will be applied at (TesseraHome nextRevision; TM5's slice 5e5a). The home's full checkpoints (TM4's slice 4b) go to the voter's store on its question; after an inclusion record the store drops its log's prefix through the cut (#compactThrough, TM4's slice 4b2), committed entries some of which are gone are answered #compacted, and a leader's checkpoint the voter installs in place of entries is noted (#installed). Time is milliseconds since I started; timing is the voter's { electionMin. electionMax. heartbeat. batch } in milliseconds, the batch small enough that an append of entries at the entry bound fits a frame. stop answers the waiting proposal #lost, sets the life cell to 2 — so that the home's port answers its questions itself from then on and never waits on a loop that is gone —, answers what is still on the inbox, detaches the voter from its store and closes every connection. run: runs loops pass after pass until each is stopped, resting between two until a connection of one has something or one has something due (restMillis): one in a node's process, three in one process for a test in one image.
 
 The voters speak over channels (§6.5.4; TM7's slice 7d): my owner gives me, before I listen, the connections of my machine, which is certified as a replica of my group, and the machine identity of every voter (connections:machines:group:). I open one channel to each peer, on which I send alone, and accept one from each, on which I read alone; a new one from a voter takes the place of its older one, whose other end may have been gone for long. Where this machine or the peer shows a later credential than a channel was opened under, the channel's successor opens beside it first (slice 7g). A peer's machine says which voter it is, and a message that names another voter as its sender ends the channel.
 
@@ -14,7 +14,7 @@ The non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1789): w
 Class {
 	#name : #TesseraNodeLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'connections', 'machines', 'groupNumber', 'ports', 'outgoing', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authority', 'leaseDueAt', 'validations', 'lookups', 'ranges', 'journalLinks', 'paused', 'keeper', 'sharing', 'toldTrust', 'untold', 'teller', 'going', 'arriving', 'number' ],
+	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'connections', 'machines', 'groupNumber', 'ports', 'outgoing', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authority', 'leaseDueAt', 'validations', 'lookups', 'ranges', 'journalLinks', 'paused', 'keeper', 'sharing', 'toldTrust', 'untold', 'teller', 'going', 'arriving', 'number', 'stirredAt' ],
 	#category : 'Tessera-Node'
 }
 
@@ -44,13 +44,25 @@ TesseraNodeLoop class >> defaultTiming [
 
 { #category : #bounds }
 TesseraNodeLoop class >> passMillis [
-	"The shortest time between the starts of two passes."
+	"The shortest time between the starts of two passes, and how often a loop looks while something is under way (restMillis)."
 	^ 5
+]
+
+{ #category : #bounds }
+TesseraNodeLoop class >> quietMillis [
+	"The longest rest of a loop at which nothing is under way. A question that another process of the node puts on an inbox ends no rest, so that the first one after a quiet time lies there for as long as this. Longer rests cost the first request more and spare hardly anything (ADR-T01's last notes)."
+	^ 25
+]
+
+{ #category : #bounds }
+TesseraNodeLoop class >> stirredMillis [
+	"How long after a question on its inbox or a message to a home a loop looks every passMillis: what a home does then asks the loop again, mostly at once."
+	^ 1000
 ]
 
 { #category : #running }
 TesseraNodeLoop class >> run: someLoops [
-	"Start the loops, then run them pass after pass until each is stopped; answer how many passes ran. A pass shorter than passMillis is followed by a rest, which ends as soon as a connection of a loop has something, and at passMillis at the latest, when the inboxes are looked at again; the clock is read once for it: read twice, a pass that ends at its limit could ask for a rest of less than no time. However the run ends — a failure, a cancellation — every loop is stopped, so that no home's port waits on a loop that is gone."
+	"Start the loops, then run them pass after pass until each is stopped; answer how many passes ran. A pass is followed by a rest, which ends as soon as a connection of a loop has something, and else when the first loop has something due (restMillis): after quietMillis at the latest, when the inboxes are looked at again, and no sooner than passMillis after the pass began. The clock is read once for it: read twice, a pass that ends at its limit could ask for a rest of less than no time. However the run ends — a failure, a cancellation — every loop is stopped, so that no home's port waits on a loop that is gone."
 	| var passes |
 	passes := 0.
 	[ someLoops do: [ :each | each start ].
@@ -58,7 +70,7 @@ TesseraNodeLoop class >> run: someLoops [
 		began := SystemClock monotonicMillis.
 		someLoops do: [ :each | each isStopped ifFalse: [ each pass ] ].
 		passes := passes + 1.
-		rest := self passMillis - (SystemClock monotonicMillis - began).
+		rest := ((someLoops reject: [ :each | each isStopped ]) inject: self quietMillis into: [ :least :each | least min: each restMillis ]) max: self passMillis - (SystemClock monotonicMillis - began).
 		rest > 0 ifTrue: [ TesseraConnections wait: (someLoops collect: [ :each | each connections ]) millis: rest ] ] ]
 		ensure: [ someLoops do: [ :each | each isStopped ifFalse: [ each stop ] ] ].
 	^ passes
@@ -204,6 +216,36 @@ TesseraNodeLoop >> notifyHome [
 TesseraNodeLoop >> now [
 	"Milliseconds since I started."
 	^ SystemClock monotonicMillis - origin
+]
+
+{ #category : #resting }
+TesseraNodeLoop >> isStirred [
+	"Whether something is under way that another pass moves on, and nothing but a pass: a home was told something or asked something just now (stirredMillis), a message waits for room in a home's mailbox, pieces of a checkpoint or bytes wait to go, an answer of the journal waits for its home."
+	^ self now - stirredAt < self class stirredMillis or: [
+		untold notEmpty or: [
+			raft commitIndex > notified or: [
+				going notEmpty or: [
+					connections isSending or: [
+						journalLinks anySatisfy: [ :each | each isStirred ] ] ] ] ] ]
+]
+
+{ #category : #resting }
+TesseraNodeLoop >> restMillis [
+	"How long I may rest now if no connection ends the rest before, in milliseconds, 0 or less for not at all: until the first of my deadlines — the voter's, a home's wake, the request for the lease, a channel that is made again, my connections', my keeper's —, and not at all while something is under way (isStirred). Whoever calls bounds it (TesseraNodeLoop class >> run:).
+	What comes to me without a connection waits for the end of a rest: a question on my inbox, a wake among them, and a floor that the Task which serves callers met (TesseraSharedTrust). None of them is a promise about time: a wake comes after its time and not at it, and the ledger reads the clock when it ticks. No safety hangs on a rest either: whether my voter holds a live lease is asked of the holder's own clock at each write, each report and each proposal (TesseraRaftNode isPaused, validated; TesseraLeaseHolder isLive; §6.4.3), and not found out by a pass."
+	| now due |
+	self isStirred ifTrue: [ ^ 0 ].
+	now := self now.
+	due := OrderedCollection new.
+	raft dueAt ifNotNil: [ :at | due add: at - now ].
+	wakes do: [ :each | due add: each first - now ].
+	outgoing do: [ :each | each dueAt ifNotNil: [ :at | due add: at - now ] ].
+	holder isNil ifFalse: [
+		authority isOpen
+			ifTrue: [ due add: (leaseDueAt - holder readTimer) // 1000 ]
+			ifFalse: [ authority dueAt ifNotNil: [ :at | due add: at - now ] ] ].
+	keeper isNil ifFalse: [ keeper restMillis ifNotNil: [ :millis | due add: millis ] ].
+	^ due inject: connections restMillis into: [ :least :each | least min: each ]
 ]
 
 { #category : #running }
@@ -396,6 +438,7 @@ TesseraNodeLoop >> serveInboxInto: someActions [
 	"Answer the questions waiting on the inbox, at most 64 a pass."
 	64 timesRepeat: [
 		(stopped or: [ inbox isEmpty ]) ifTrue: [ ^ self ].
+		stirredAt := self now.
 		self answer: inbox next into: someActions ]
 ]
 
@@ -574,6 +617,7 @@ TesseraNodeLoop >> setAddress: anAddress peers: someIds group: aGroup store: aSt
 	going := Dictionary new.
 	arriving := IdentityDictionary new.
 	number := 0.
+	stirredAt := self class stirredMillis negated.
 	random := self class newRandom.
 	origin := SystemClock monotonicMillis.
 	pending := Dictionary new.
@@ -596,6 +640,7 @@ TesseraNodeLoop >> setAddress: anAddress peers: someIds group: aGroup store: aSt
 TesseraNodeLoop >> tell: aReplica selector: aSelector arguments: someArguments [
 	"Send aReplica aSelector without waiting; whether it was sent (a full mailbox refuses it, and so do I while the replica has not been told what my machine trusts now, tellTrust)."
 	(untold anySatisfy: [ :each | each == aReplica ]) ifTrue: [ ^ false ].
+	stirredAt := self now.
 	^ [ aReplica send: aSelector withArguments: someArguments asReadOnlyCopy.
 		true ]
 		on: Error
