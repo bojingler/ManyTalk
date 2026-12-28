@@ -72,11 +72,23 @@ impl Interpreter {
         }
         heap.with_growth_alarm(|heap| {
             loop {
-                match self.step(heap, process) {
-                    Step::Continue => {}
+                // Each step goes the way of a quantum, with all that the process's mode does around one: its
+                // local domain attached, the bounds of Level 0 asked. Compiled code goes on to its next poll,
+                // which is the next place where a signal could come.
+                let before = process.steps;
+                self.budget_spent = false;
+                match self.run_modes(heap, process, &mut 1) {
+                    // A yield that a send has asked for, which its next step would perform.
+                    Step::Yield if self.budget_spent => {
+                        if std::mem::take(&mut self.yield_requested) {
+                            return Some(Step::Yield);
+                        }
+                    }
+                    // Any other yield is performed, that of a stop too.
                     step => return Some(step),
                 }
-                *budget -= 1;
+                let taken = process.steps.saturating_sub(before).max(1);
+                *budget = u32::try_from(taken).map_or(0, |taken| budget.saturating_sub(taken));
                 if *budget == 0 {
                     return Some(Step::Yield);
                 }

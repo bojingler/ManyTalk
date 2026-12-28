@@ -310,6 +310,7 @@ impl Interpreter {
         let mut resume = false;
         loop {
             if *left == 0 {
+                self.budget_spent = true;
                 return Step::Yield;
             }
             // ADR-036 D.2 (slice WS-J3b1): the run is one mode. A step that began or ended an
@@ -344,7 +345,10 @@ impl Interpreter {
                     let result = rt.result.take();
                     *left = u32::try_from((i64::from(*left) - consumed).max(0)).unwrap_or(0);
                     match cause {
-                        mt_jit::EXIT_BUDGET => return Step::Yield,
+                        mt_jit::EXIT_BUDGET => {
+                            self.budget_spent = true;
+                            return Step::Yield;
+                        }
                         mt_jit::EXIT_RESULT => {
                             return result.unwrap_or(Step::Error(VmError::Layout(
                                 "a JIT helper ended the run without its step",
@@ -371,6 +375,7 @@ impl Interpreter {
                         c => panic!("compiled code exited with the unknown cause {c}"),
                     }
                     if *left == 0 {
+                        self.budget_spent = true;
                         return Step::Yield;
                     }
                 }
