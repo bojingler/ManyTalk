@@ -574,20 +574,21 @@ impl Interpreter {
         let Some(rows) = rows(self, heap, plan) else {
             return Ok(None);
         };
-        let counted = self.is_instance_of_well_known(heap, counts, well_known_classes::ARRAY)
+        // Its own, and one that can be written: a refused store would be an error of this very block, which
+        // asks for the plan again.
+        let own = self.is_instance_of_well_known(heap, counts, well_known_classes::ARRAY)
             && heap.tag(counts) != Tag::VALUE
+            && matches!(
+                local_grants::resolve_object_of(self, heap, process, counts, Access::Write),
+                Ok(Resolution::Plain | Resolution::ValidateStores(_))
+            );
+        let counted = own
             && heap.len(counts) >= heap.len(rows)
             && (0..heap.len(rows)).all(|entry| {
                 let applied = heap.slot(counts, entry).small_integer_value();
                 applied.is_some_and(|applied| Oop::small_integer(applied + 1).is_some())
             });
-        // A count that cannot be written would be asked for again by the error that says so.
-        let writable = counted
-            && matches!(
-                local_grants::resolve_object_of(self, heap, process, counts, Access::Write),
-                Ok(Resolution::Plain | Resolution::ValidateStores(_))
-            );
-        Ok(writable.then_some((rows, counts)))
+        Ok(counted.then_some((rows, counts)))
     }
 
     /// The offered restart that the entry `row` answers with: the one of its name, if the arguments are
