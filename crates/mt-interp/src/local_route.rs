@@ -238,6 +238,8 @@ impl Interpreter {
         process: &mut Process,
         request: AllocRequest,
     ) -> Result<Oop, VmError> {
+        #[cfg(debug_assertions)]
+        self.held_at(heap, process, crate::held::Point::Allocation(request.len));
         if self.local_route_holds(process, &request)
             && let Some(oop) = heap.alloc_local_fast(&request, process.pid)
         {

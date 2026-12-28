@@ -27,6 +27,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **A JSON text whose arrays and objects stand more than 1,024 deep in each other is refused** by `Json parse:`
   (ADR-008), with the `Error` that any malformed text gets. In 0.10.1 and before there was no limit, and reading
   such a text could take more memory than the heap's limit allows. `Json render:` still writes deeper ones.
+- **A copy of an object in a shared region holds nothing that a borrower of the region writes** (§4.14.2, §4.15.4;
+  ADR-018's amendment on what a verdict rests on). In 0.10.1 and before it could, where an exclusive loan began
+  during the copy, and so could the arguments of a host operation or of a message to an actor. A transaction could
+  commit such a copy. Now `shallowCopy`, `asReadOnlyCopy`, a failure's description and a host operation with several
+  arguments ask for the object again after each allocation. Where a loan has begun meanwhile, they are refused with
+  `AccessSuspended`, or leave that part out of the description. A message to an actor carries the arguments that
+  were checked. A failure's description also asks for each `Association` of a dictionary now, which can be lent on
+  its own.
 
 ## [0.10.1] - 2026-12-28
 

@@ -4606,6 +4606,19 @@ pub fn prim_array_as_read_only_copy(
     // process's mode — `Plain`'s versioned reads, an attempt's view, a conflict retrying it
     // (J.3; `resolve_object`'s audit, WS-A9.4).
     let shared = mt_authority::shares(&interp.authority, heap, receiver);
+    if shared {
+        // The allocation was a point at which this worker may have stopped, and a loan may have begun.
+        let read = mt_authority::Access::Read;
+        if let Err(f) = crate::local_grants::resolve_again(interp, heap, process, receiver, read) {
+            interp.refund_refused(heap, process, copy);
+            return Ok(crate::primitives::fault(interp, heap, process, call, f));
+        }
+        // No resize reaches an object of a shared region; if one did, the copy would begin again.
+        if interp.logical_len(heap, receiver) != len {
+            interp.refund_refused(heap, process, copy);
+            return prim_array_as_read_only_copy(interp, heap, process, call);
+        }
+    }
     for i in 0..len {
         let element = if shared {
             let read = mt_authority::read_shared_location_trusted(

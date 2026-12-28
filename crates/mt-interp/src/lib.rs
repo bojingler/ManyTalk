@@ -179,6 +179,9 @@ pub mod exec;
 pub mod executor;
 pub mod families;
 mod fetch;
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub mod held;
 #[cfg(feature = "interp-stats")]
 pub mod interp_stats;
 mod invocations;
@@ -573,6 +576,9 @@ pub struct World {
     pending_settlements: Mutex<HashMap<u64, executor::PendingSettlement>>,
     /// How many settlements are parked: the executor's every pick asks without the lock.
     pending_count: AtomicUsize,
+    /// The points at which a test holds the processes ([`held`]).
+    #[cfg(debug_assertions)]
+    held: held::Held,
     /// Exceptions reconstructed from failure descriptions (ADR-011 F.3): fresh identities
     /// without resumption authority, so `exceptionResume` on one signals
     /// `ProtectedSemanticsError` (F-34.3-185). Held weakly (WS-F3.6): a collection clears the
@@ -715,6 +721,8 @@ impl World {
             outcomes: Mutex::new(HashMap::new()),
             pending_settlements: Mutex::new(HashMap::new()),
             pending_count: AtomicUsize::new(0),
+            #[cfg(debug_assertions)]
+            held: held::Held::default(),
             non_resumable: IdentitySet::new(),
             boundary_non_resumable: IdentitySet::new(),
             fault_scope: Mutex::new(None),
@@ -2084,6 +2092,8 @@ impl Interpreter {
         request: mt_heap::AllocRequest,
     ) -> Result<Oop, VmError> {
         debug_assert!(!self.settling, "settlement must never allocate (§27.6.8)");
+        #[cfg(debug_assertions)]
+        self.held_at(heap, process, held::Point::Allocation(request.len));
         // ADR-028 C.2 (slice WS-L2.1): as built no chain of broader Level 0 allocates in a shared
         // tag — candidacy refuses an allocation domain or a default lease, and selecting a domain
         // is a barrier —, so J.7's shortcut, which the chain gives its innermost segment only,
@@ -2322,6 +2332,8 @@ impl Interpreter {
         heap: &'h mut Heap,
         process: &mut Process,
     ) -> mt_heap::WorldStop<'h> {
+        #[cfg(debug_assertions)]
+        self.held_at(heap, process, held::Point::Stop);
         let mut roots: [&mut dyn Roots; 2] = [process, self];
         heap.stop_world(&mut roots)
     }

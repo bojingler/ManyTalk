@@ -5562,7 +5562,13 @@ A verdict is made under the lock of the tables, and what it allows happens after
 1. **A grant over the cells of a shared storage, or over a shared region, appears only in a stop of the
    world.** One over an owned region appears without a stop, but it changes the verdicts of its issuer alone.
 2. **No safepoint lies between a verdict and the access that goes by it.** So no stop of the world, and no new
-   grant, can fall between the two. Where a process has to wait there, it asks anew.
+   grant, can fall between the two. Where a process has to wait there, it asks anew. So does a primitive that
+   allocates or stops the world itself between the two (`local_grants::resolve_again`): it asks for the object
+   read anew, and where it is refused it gives back what it has charged and signals, as after the first
+   question. Until 2026-12-28 several did not, and went by a verdict that a loan had overtaken: the copies of
+   an object (`shallow_copy`, `prim_array_as_read_only_copy`), the arguments of a host operation
+   (`host_arguments`), the fields of a failure's description (`Encoder::field`, `Encoder::bytes_of`) and the
+   completion of a value under construction in a shared region (`complete_unless_changed`).
 3. **A return can come at any moment, and it makes the accesses of all others freer.** Who loses something is the
    holder, who returns the loan itself or has ended, and is in no access then.
 

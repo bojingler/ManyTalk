@@ -1025,13 +1025,15 @@ fn authorize_host_arguments(
 /// protocol (the host has no access mode, and these primitives are refused inside transactions,
 /// H.2), each unit one shared access; every other argument as itself. The copies are allocated in
 /// the process's home region (the runtime's objects, ADR-018 C.2), each a GC point: the caller
-/// has authorized the arguments ([`authorize_host_arguments`]) and holds nothing across.
+/// has authorized the arguments ([`authorize_host_arguments`]) and holds nothing across. A loan over a
+/// shared region may begin there, so each argument in one is asked for again before it is read; where
+/// it is refused, the host has seen nothing.
 fn host_arguments(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
-) -> Result<Vec<Oop>, VmError> {
+) -> Result<Result<Vec<Oop>, AccessFault>, VmError> {
     let mark = interp.scratch.len();
     for i in 0..call.arity {
         let arg = call.arg(process, i);
@@ -1040,6 +1042,11 @@ fn host_arguments(
             && mt_authority::shares(&interp.authority, heap, arg))
         {
             continue;
+        }
+        let read = mt_authority::Access::Read;
+        if let Err(f) = crate::local_grants::resolve_again(interp, heap, process, arg, read) {
+            interp.scratch.truncate(mark);
+            return Ok(Err(f));
         }
         let bytes = mt_authority::bytes_in_trusted(
             &mut mt_authority::Plain,
@@ -1072,7 +1079,7 @@ fn host_arguments(
         }
     }
     interp.scratch.truncate(mark);
-    Ok(args)
+    Ok(Ok(args))
 }
 
 /// The synchronous `Web-*` host primitives: forwarded to `Host::net_operation` by name; a
@@ -1096,7 +1103,10 @@ pub fn host_operation(
     if let Err(f) = authorize_host_arguments(interp, heap, process, call) {
         return Ok(fault(interp, heap, process, call, f));
     }
-    let args = host_arguments(interp, heap, process, call)?;
+    let args = match host_arguments(interp, heap, process, call)? {
+        Ok(args) => args,
+        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+    };
     let name = call.name;
     let caller = host_caller(interp, process);
     let result = interp.in_operating_system(|interp| {
@@ -1159,7 +1169,10 @@ pub fn host_service(
     if let Err(f) = authorize_host_arguments(interp, heap, process, call) {
         return Ok(fault(interp, heap, process, call, f));
     }
-    let args = host_arguments(interp, heap, process, call)?;
+    let args = match host_arguments(interp, heap, process, call)? {
+        Ok(args) => args,
+        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+    };
     let name = call.name;
     if interp.sched.slot(pid).is_some() {
         let submitted = with_host(interp, heap, process, |host, heap, roots| {

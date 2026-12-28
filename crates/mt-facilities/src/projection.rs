@@ -488,6 +488,7 @@ impl Encoder<'_> {
             draft.marks |= pd::MARK_UNREADABLE;
             return self.build(interp, heap, process, pins, &draft);
         }
+        let (marks, truncation) = (draft.marks, draft.truncation);
         if inherited {
             draft.marks |= pd::MARK_INHERITED;
         }
@@ -532,6 +533,20 @@ impl Encoder<'_> {
             interp.exported_mut().carried.close();
         }
         attempt!(filled);
+        // A loan can begin at any allocation while the fields are described. What may no longer be read
+        // then is described as if that had been so from the start (§19.11.5): none of the fields, and of
+        // the object itself its class name alone, where its own slots were refused and not those of the
+        // storage it refers to. What the fields have counted stays counted.
+        if draft.marks & pd::MARK_UNREADABLE != 0 {
+            draft.fields.clear();
+            draft.truncation = truncation;
+            draft.marks = marks | pd::MARK_UNREADABLE;
+            if matches!(kernel, None | Some(KernelKind::Indexed | KernelKind::Bytes)) {
+                draft.projection = None;
+            } else if inherited {
+                draft.marks |= pd::MARK_INHERITED;
+            }
+        }
         self.build(interp, heap, process, pins, &draft)
     }
 
@@ -804,6 +819,20 @@ impl Encoder<'_> {
             }
             Err(_) => false,
         }
+    }
+
+    /// Whether `object`, which was [`readable`](Self::readable), still is after the allocations since: the
+    /// question again for an object of a shared region, and nothing for any other, which nobody but the
+    /// process itself could have lent (`mt_interp::local_grants::resolve_again`).
+    pub(crate) fn still_readable(
+        &mut self,
+        interp: &Interpreter,
+        heap: &Heap,
+        process: &mut Process,
+        object: Oop,
+    ) -> bool {
+        !mt_authority::shares(&interp.authority, heap, object)
+            || self.readable(interp, heap, process, object)
     }
 
     /// The indices of the slots of `array` — a hashed collection's table — that hold anything but
@@ -1107,6 +1136,26 @@ impl Encoder<'_> {
         }
     }
 
+    /// The description of the pinned `object`, which the execution may not read: its class name and the mark,
+    /// or the end of the node budget.
+    fn unreadable(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        pins: &Pins,
+        object: usize,
+    ) -> Attempt<Oop> {
+        let room = interp.exported_mut().carried.position();
+        let mut draft = Draft::of(interp, heap, pins, pins.get(interp, object));
+        if room {
+            draft.marks |= pd::MARK_UNREADABLE;
+        } else {
+            draft.truncate("nodes");
+        }
+        self.build(interp, heap, process, pins, &draft)
+    }
+
     /// One association of a dictionary: itself when it crosses as a value, else a fresh
     /// `Association` (a value, Reporting) of the encoded key and value.
     #[allow(clippy::too_many_arguments)]
@@ -1132,24 +1181,27 @@ impl Encoder<'_> {
         let pins = Pins::open(interp);
         let result = (|| -> Attempt<Oop> {
             let association_h = pins.hold(interp, association);
+            // An identity Association has a domain and loans of its own, whatever holds it (§4.4, §19.11.5):
+            // one that the execution may not read, or no longer when its key has been described, is
+            // unreadable like any other object.
+            if !self.readable(interp, heap, process, association) {
+                return self.unreadable(interp, heap, process, &pins, association_h);
+            }
             // C.11, J.3, L.3 (WS-X1.2): an identity Association of the projected dictionary, read
             // as the kernel layouts are — through the mode, in the attempt's view inside one, when
-            // it is a region-0 or shared region's object (`Encoder::field`); an unreadable slot
-            // reads as nil, and one that marked the export a retry ends its reads.
-            let key = self
-                .field(interp, heap, process, association, association_object::KEY)?
-                .unwrap_or_else(|| interp.nil());
+            // it is a region-0 or shared region's object (`Encoder::field`); one that marked the
+            // export a retry ends its reads.
+            let key = association_object::KEY;
+            let Some(key) = self.field(interp, heap, process, association, key)? else {
+                return self.unreadable(interp, heap, process, &pins, association_h);
+            };
             let key = attempt!(self.project(interp, heap, process, key, caps, depth + 1, path));
             let key_h = pins.hold(interp, key);
-            let value = self
-                .field(
-                    interp,
-                    heap,
-                    process,
-                    pins.get(interp, association_h),
-                    association_object::VALUE,
-                )?
-                .unwrap_or_else(|| interp.nil());
+            let association = pins.get(interp, association_h);
+            let value = association_object::VALUE;
+            let Some(value) = self.field(interp, heap, process, association, value)? else {
+                return self.unreadable(interp, heap, process, &pins, association_h);
+            };
             let value = attempt!(self.project(interp, heap, process, value, caps, depth + 1, path));
             let value_h = pins.hold(interp, value);
             if let Err(e) = reporting_check() {

@@ -632,6 +632,11 @@ impl Encoder<'_> {
     /// from then on the export reads nothing: a further read would act on a view the attempt
     /// cannot keep (B.9's opacity), and nothing it built is delivered ([`refused`]).
     ///
+    /// The caller has asked whether it may read `object` ([`readable`](Self::readable)), and may have
+    /// allocated since. A loan over a shared region can begin at any allocation, so an object in one is
+    /// asked for again here (ADR-018's amendment "what a verdict rests on once the lock is released",
+    /// point 2).
+    ///
     /// `Ok(None)`: the field could not be read, which the caller treats as a kind violation —
     /// never as a silent omission (§19.11.6) —, or a projection as an unreadable object.
     pub(crate) fn field(
@@ -642,7 +647,7 @@ impl Encoder<'_> {
         object: Oop,
         slot: usize,
     ) -> Result<Option<Oop>, VmError> {
-        if self.conflict.is_some() {
+        if self.conflict.is_some() || !self.still_readable(interp, heap, process, object) {
             return Ok(None);
         }
         let read = rt_shared_slot(
@@ -667,7 +672,7 @@ impl Encoder<'_> {
         process: &mut Process,
         object: Oop,
     ) -> Result<Option<Vec<u8>>, VmError> {
-        if self.conflict.is_some() {
+        if self.conflict.is_some() || !self.still_readable(interp, heap, process, object) {
             return Ok(None);
         }
         let read = rt_shared_bytes(
