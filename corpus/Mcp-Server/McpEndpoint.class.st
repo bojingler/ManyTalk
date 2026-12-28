@@ -1443,7 +1443,6 @@ McpEndpoint >> serveWorkspace: aWorkspace [
 McpEndpoint >> progressOf: aCall [
 	"notifications/progress for an evaluation that asked for it (E.4): the seconds since it reached its session — increasing, the notifications being progressIntervalMillis apart — and the steps of the turn running it."
 	| seconds var steps |
-	aCall noteProgress.
 	seconds := aCall sentMillis // millisPerSecond.
 	steps := nil.
 	aCall workspace evaluationPid ifNotNil: [ :pid | | row |
@@ -1453,7 +1452,7 @@ McpEndpoint >> progressOf: aCall [
 		notify: 'notifications/progress'
 		params: (Dictionary new
 			at: 'progressToken' put: aCall progressToken;
-			at: 'progress' put: (seconds max: aCall progressCount);
+			at: 'progress' put: (aCall noteProgress: seconds);
 			at: 'message' put: 'evaluating for ', seconds printString, ' s', (steps isNil ifTrue: [ '' ] ifFalse: [ ', ', steps printString, ' steps' ]);
 			yourself)
 		exchange: aCall exchange
@@ -1791,14 +1790,13 @@ McpEndpoint >> serveTestRun: aCall [
 McpEndpoint >> testProgressOf: aCall done: anInteger [
 	"notifications/progress for a test run (E.4): progress the tests done — increasing, a notification following only a test's end —, total the tests selected, and the running test's name."
 	| selected running |
-	aCall noteProgress.
 	selected := aCall workspace testsSelected.
 	running := aCall workspace runningTest.
 	self
 		notify: 'notifications/progress'
 		params: (Dictionary new
 			at: 'progressToken' put: aCall progressToken;
-			at: 'progress' put: anInteger;
+			at: 'progress' put: (aCall noteProgress: anInteger);
 			at: 'total' put: selected;
 			at: 'message' put: anInteger printString, ' of ', selected printString, ' tests done', (running isNil ifTrue: [ '' ] ifFalse: [ '; running ', running ]);
 			yourself)

@@ -507,6 +507,8 @@ with one of these names is refused when its image is built: give it another name
   `release`, could begin its next one in the moment after its cancel had ended the running one, by the client, by the
   limit or by `cancel_evaluation`. Printing an object of yours then began once more and was stopped at once.
   In 0.9.1 to 0.10.1.
+- **Every progress that an MCP call reports is above the one before** (ADR-035 E.4), as the protocol wants it, also where two
+  reports come within one second. They come five seconds apart, so nobody will have seen two alike. In 0.10.1 and before.
 - **A process that runs for long does not run out of numbers for its connections** (ADR-008). Every listener and
   every connection has one, by which the image's `NetListener` and `NetSocket` name it. They had 32 bits and began
   again after 2³², which a thousand connections a second reach in 50 days; a new connection could then take the

@@ -575,6 +575,14 @@ McpEndpointTest >> testATimeoutCancelsTheEvaluationAndProgressIsReported [
 	self assert: '7' equals: ((self structured: (self evaluate: '3 + 4' in: handle)) at: 'printString')
 ]
 
+{ #category : #tests }
+McpEndpointTest >> testEachProgressOfACallIsAboveTheOneBefore [
+	"E.4; MCP, 'The progress value MUST increase with each notification': two notifications within one second, which a late round of the endpoint brings, have different values, and a later one has the seconds again once they are more. The first may be 0, as a test run's is."
+	| call |
+	call := McpCall id: 1 scope: nil exchange: nil era: #modern version: '2026-07-28' row: (McpTools rowNamed: 'evaluate') arguments: Dictionary new progressToken: 'tok'.
+	self assert: '#(0 1 2 3 4 9 10)' equals: (#(0 0 2 2 3 9 9) collect: [ :seconds | call noteProgress: seconds ]) asArray printString
+]
+
 { #category : #'tests - code' }
 McpEndpointTest >> testCodeToolsWriteOnTheirBaseAndReadsRegister [
 	"Toolset 2 (ADR-035 K.4 item 3; slice WS-MV3): a write names its workspace and its base — absent for a new method, the base method_source answered for one that exists —; the reply answers the new base; a missing base, a base of another kind and a stale one are refused before any effect; remove_method removes on its base. A read with a workspace registers what it read: workspace A's change of a method B read comes as a notice heading B's next reply — who, the source now, the base now —, delivered once, and A's own reply carries none."

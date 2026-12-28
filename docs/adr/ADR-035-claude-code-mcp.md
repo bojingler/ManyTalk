@@ -779,7 +779,8 @@ evaluator, so that it is cancelled as an evaluation is.
   of a browsing call is ignored: it has answered.
 - *Progress*, for a request that carried a `progressToken`: `run_tests` reports the tests done of
   those selected, with the running test's name; `evaluate` every 5 seconds the seconds elapsed (an
-  increasing value) and the turn's steps from `diag.processes`. On HTTP progress needs the stream of
+  increasing value: one more than the last where a late round brings two within a second,
+  `McpCall >> noteProgress:`) and the turn's steps from `diag.processes`. On HTTP progress needs the stream of
   C.5. Claude Code shows it in the background task's entry it makes after two minutes.
 - *One evaluator per workspace*: a second `evaluate` in a workspace waits for the first; other
   workspaces evaluate meanwhile, and browsing and diagnostics answer at once.

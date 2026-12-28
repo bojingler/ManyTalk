@@ -4,7 +4,7 @@ Since slice WS-MV3 (ADR-035 K.4; the administrator's decision D140) also: the cl
 Class {
 	#name : #McpCall,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'scope', 'exchange', 'era', 'version', 'row', 'arguments', 'workspace', 'progressToken', 'started', 'deadline', 'limitSeconds', 'lastProgress', 'progressCount', 'requestIds', 'replies', 'cancelling', 'cancelHanded', 'transcriptCursor', 'kind', 'sent', 'limitMillis', 'testsDone', 'capMillis', 'capDeadline', 'filesChanged', 'capabilities', 'requestState', 'inputResponses', 'readBase', 'approved', 'task', 'clientName' ],
+	#instVars : [ 'id', 'scope', 'exchange', 'era', 'version', 'row', 'arguments', 'workspace', 'progressToken', 'started', 'deadline', 'limitSeconds', 'lastProgress', 'progress', 'requestIds', 'replies', 'cancelling', 'cancelHanded', 'transcriptCursor', 'kind', 'sent', 'limitMillis', 'testsDone', 'capMillis', 'capDeadline', 'filesChanged', 'capabilities', 'requestState', 'inputResponses', 'readBase', 'approved', 'task', 'clientName' ],
 	#category : 'Mcp-Server'
 }
 
@@ -25,7 +25,7 @@ McpCall >> setId: anId scope: aScope exchange: anExchange era: anEra version: aV
 	progressToken := aTokenOrNil.
 	started := SystemClock monotonicMillis.
 	lastProgress := started.
-	progressCount := 0.
+	progress := -1.
 	requestIds := OrderedCollection new.
 	replies := Dictionary new.
 	cancelHanded := false
@@ -209,16 +209,10 @@ McpCall >> progressDueAt: anIntervalMillis [
 ]
 
 { #category : #progress }
-McpCall >> noteProgress [
-	"A progress notification was sent now; answers its count."
+McpCall >> noteProgress: anInteger [
+	"A progress notification is sent now, that anInteger is reached. Answers its progress: anInteger, or one more than the last notification's where that is more, since every progress has to be above the one before (MCP: 'The progress value MUST increase with each notification'), also where a late round brings two within one second."
 	lastProgress := SystemClock monotonicMillis.
-	progressCount := progressCount + 1.
-	^ progressCount
-]
-
-{ #category : #progress }
-McpCall >> progressCount [
-	^ progressCount
+	^ progress := progress + 1 max: anInteger
 ]
 
 { #category : #progress }
