@@ -694,8 +694,8 @@ operations, and its answers gain fields:
   adds the families and the members by state. There is no new asset path; `web/embed.py` re-embeds
   the changed files.
 - **Names are copies.** `RuntimeDiagnostics attempts` and `processes` answer a `String` name as a
-  copy. A member names itself inside its own attempt, so the name it set lives in provisional
-  storage (ADR-020's notes, departure 7). The page is unaffected.
+  copy, which holds nothing of the process it describes (ADR-020's notes, departure 7). The page is
+  unaffected.
 - **The browser check** (`--attempts`, a throw-away server) gains `attempts.families_rendering`, a
   synthetic tree with a candidate member, and `attempts.families`: a transaction held after its
   first member's establishment, its second member complete and waiting for its turn with a

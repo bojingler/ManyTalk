@@ -67,7 +67,7 @@ privateWithRestart: aName report: aText offering: aDeclaration do: restartBlock 
 ]
 ```
 
-`restartMarker` never succeeds. It stamps the activation with the new `Marker::Restart`, as
+`restartMarker` never succeeds. Once its arguments are checked, it stamps the activation with the new `Marker::Restart`, as
 `handlerMarker` stamps `on:do:`. The name, the text, the declaration and the block are the argument
 slots 0 to 3. `Marker` stays 2 bytes, `NativeKind` 48, `Frame` 160 (ADR-036 B.10).
 
@@ -75,6 +75,14 @@ slots 0 to 3. `Marker` stays 2 bytes, `NativeKind` 48, `Frame` 160 (ADR-036 B.10
   is no Symbol, a report text that is no completed text, a restart block that is no block, and
   (ADR-041) a declaration that is unsupported or whose length differs from the block's arity. A
   local restart declares its parameters by its block's arity alone.
+- **The runtime checks the four arguments itself** (amended 2026-12-27; `Interpreter::establish_restart`), as
+  it marks the activation, whoever sends the message. It asks for the class and for a completed value, never
+  the object: a name, a Symbol; a report, nil or a text, of a class below String too; a declaration, nil or one
+  as `checkedDeclaration:` answers it, of as many parameters as the block has; a block. Anything else is
+  `InvalidArgument`, and nothing is established. The slot of the name holds the interned Symbol; a name to choose
+  by, a handler's or an answer plan's, is compared as the interned one too. What the public methods check before
+  only gives the better message. A method that names the primitive and has another number of arguments is no
+  restart.
 - **The rules of §5.5.2 follow from the frames.** A new process has no frame, so its stack is empty,
   an inlined callback included, which runs as a process of its own. An establishment ends with its
   activation. A rollback and an internal retry drop the frames and run no `ensure:` block (§5.5.8):
@@ -369,7 +377,7 @@ receiving label and answers the final operands or the refusal. The body is `mt-t
 
 | Primitive | Method | Effect |
 |---|---|---|
-| `restartMarker` | `BlockClosure >> privateWithRestart:report:offering:do:` | pure |
+| `restartMarker` | `BlockClosure >> privateWithRestart:report:offering:do:`; checks its arguments (section A) | pure |
 | `exceptionRestarts` | `Exception >> primRestarts` | process state |
 | `restartInvoke` | `Exception >> primInvokeRestart:withArguments:standard:` | process state |
 | `exceptionPass` | `Exception >> pass` | process state |

@@ -48,9 +48,11 @@ TransactionPrecedenceWaitTest class >> write: bytes in: attemptSymbol note: chan
 
 { #category : #tasks }
 TransactionPrecedenceWaitTest class >> first: bytes awaiting: lent [
-	"The transaction of the class comment; lent is the storage it waits for. Answer the number of the
-	attempt that was published."
+	"The transaction of the class comment; lent is the storage it waits for, so it begins once that is
+	lent (lend:untilTheFirstWaitsAfter:): a loan that came after attempt 17 would find nobody waiting.
+	Answer the number of the attempt that was published."
 	Processor activeProcess name: 'first'.
+	Checkpoint await: #isLent.
 	self note: #firstBegins.
 	^ Transaction atomic: [ | old k |
 		old := bytes at: 1.
@@ -416,6 +418,7 @@ TransactionPrecedenceWaitTest >> lend: aFootprint untilTheFirstWaitsAfter: aSymb
 	TaskScope run: [ :scope |
 		scope
 			fork: [
+				TransactionPrecedenceWaitTest note: #isLent.
 				TransactionPrecedenceWaitTest until: aSymbol passed: 1.
 				TransactionPrecedenceWaitTest until: 'first' waitsOn: #access ]
 			under: (BorrowRequest exclusive: aFootprint) ]

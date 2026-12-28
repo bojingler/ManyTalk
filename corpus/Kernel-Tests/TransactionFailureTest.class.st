@@ -405,3 +405,52 @@ TransactionFailureTest >> testANonErrorUnderExhaustionAnswersNilUnhandled [
 		answer := [ (Transaction atomic: [ TransactionSchemalessFailureFixture new signal: 'not an error'. #fellThrough ]) -> #continued ] future value ].
 	self assert: nil -> #continued equals: answer
 ]
+
+{ #category : #fixture }
+TransactionFailureTest class >> failureMadeTyped: aBoolean [
+	"A TransactionFailure with a tag and an origin that no table knows, all made where this is sent. It crosses typed,
+	or as a description, since an OrderedCollection does not cross."
+	| symbol failure |
+	symbol := [ :text | | bytes |
+		bytes := Symbol basicNew: text size.
+		text asByteArray doWithIndex: [ :byte :index | bytes basicAt: index put: byte ].
+		bytes complete ].
+	failure := TransactionFailure basicNew.
+	failure
+		instVarNamed: 'tag' put: (symbol value: 'aTagOfItsOwn');
+		instVarNamed: 'origin' put: (symbol value: 'anOrigin').
+	aBoolean ifFalse: [ failure instVarNamed: 'description' put: OrderedCollection new ].
+	^ failure
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testATagAndAnOriginThatAProgramMadeCross [
+	"L.6, §1.1, §19.11.5: a program makes a TransactionFailure with a tag and an origin of its own. What leaves the
+	transaction, typed or not, and the process has the interned Symbols, which outlive both."
+	#(true false) do: [ :typed |
+		{ [ Transaction atomic: [ (TransactionFailureTest failureMadeTyped: typed) signal ] ].
+		[ Transaction atomic: [ Transaction atomicNested: [ (TransactionFailureTest failureMadeTyped: typed) signal ] ] ].
+		[ [ Transaction atomic: [ (TransactionFailureTest failureMadeTyped: typed) signal ] ] future value ] }
+			doWithIndex: [ :leaving :index | | failure |
+				failure := leaving on: TransactionFailure do: [ :e | e return: e ].
+				RuntimeDiagnostics collectGarbage.
+				self
+					assert: { typed. index. #aTagOfItsOwn. #anOrigin }
+					equals: { typed. index. failure tag. failure origin } ] ]
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testATagThatIsNoCompletedSymbolDoesNotCross [
+	"L.6: with an unfinished Symbol as the tag or the origin, the failure that crosses is told as any other
+	exception is, by its class."
+	#(true false) do: [ :typed |
+		#('tag' 'origin') do: [ :slot | | failure |
+			failure := [ Transaction atomic: [ | made |
+				made := TransactionFailureTest failureMadeTyped: typed.
+				made instVarNamed: slot put: (Symbol basicNew: 3).
+				made signal ] ] on: TransactionFailure do: [ :e | e return: e ].
+			RuntimeDiagnostics collectGarbage.
+			self
+				assert: { typed. slot. #TransactionFailure. #error }
+				equals: { typed. slot. failure tag. failure origin } ] ]
+]

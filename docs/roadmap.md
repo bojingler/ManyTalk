@@ -10,8 +10,11 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
+**ManyTalk 0.10.1** (2026-12-28), the 0.10 series' first patch release (D258), is the current release: 0.10.0 with
+repairs, cut from its tag; its section of the CHANGELOG has them.
+
 **ManyTalk 0.10.0** (2026-12-27), the first release on the Foundation Specification of 2026-12-24 (D221,
-D241), is the current release: both release gates passed but for one item, since eleven repairs followed the
+D241), came before it: both release gates passed but for one item, since eleven repairs followed the
 full baseline (D254) and what they can reach was measured again, and the administrator accepted it (D255). Code
 around an error offers ways to go on, and stricter rules hold for transactions, cleanups and cancellations. The
 0.10 series is the one supported series (D45); it is repaired from a branch at its tag, since `main` goes on to

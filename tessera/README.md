@@ -34,7 +34,7 @@ More on this is in [docs/deploying.md](docs/deploying.md#limits); what comes nex
 
 ## Install
 
-You build ManyTalk and TESSERA from the repository. **The download of ManyTalk 0.10.0 can't run TESSERA**,
+You build ManyTalk and TESSERA from the repository. **The download of ManyTalk 0.10 can't run TESSERA**,
 since the parts that TESSERA needs in ManyTalk itself are newer than it. This holds until the next release.
 
 You need:

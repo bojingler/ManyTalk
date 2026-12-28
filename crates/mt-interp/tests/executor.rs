@@ -1936,6 +1936,122 @@ fn a_reclaimed_actors_unit_stays_out_of_reach_of_the_slots_next_actor() {
     );
 }
 
+/// ADR-018 G.3: a session goes on from its image's count of regions, so an image that leaves it no
+/// number is refused before anything is made of the count.
+#[test]
+fn an_image_without_a_number_for_a_region_is_refused() {
+    use mt_core::layout::session_marks;
+    let mut s = Session::open(1, None);
+    s.int("(Actor spawn: ActorTestRecorder) reference send: #note: with: 1. 1");
+    s.drain();
+    let roots = s.interp.persist_actors(&mut s.heap).unwrap().unwrap();
+    let roots = [s.interp.nil(), roots[0], roots[1]];
+    for (count, refused) in [
+        (i64::from(u32::MAX), "no number left for a region"),
+        (1 << 40, "no number left for a region"),
+        (-1, "the region count"),
+    ] {
+        let count = Oop::small_integer(count).unwrap();
+        s.heap
+            .set_slot(roots[2], session_marks::REGION_COUNT, count);
+        let mut opened = Interpreter::new(&s.heap);
+        let said = opened.restore_actors(&s.heap, &roots).unwrap_err();
+        assert!(said.contains(refused), "{said}");
+        assert_eq!(opened.authority.next_region_id(), 1, "nothing was made");
+    }
+}
+
+/// A program of each kind of record of the ledger; each answers 3.
+#[cfg(debug_assertions)]
+const EACH_RECORD: [(&str, &str); 8] = [
+    ("future", "[ 3 ] future value"),
+    ("task", "(Task execute: [ 3 ]) value"),
+    (
+        "scope",
+        "TaskScope run: [ :scope | (scope fork: [ 3 ]) value ]",
+    ),
+    (
+        "borrow",
+        "| r a | r := OwnedRegion create. a := r allocateDuring: [ Array with: 1 ].
+         TaskScope run: [ :scope | (scope fork: [ a at: 1 put: 3. a at: 1 ]
+             under: (BorrowRequest exclusive: (r registerSubregionContaining: { a }))) value ]",
+    ),
+    (
+        "allocation lease",
+        "| r | r := OwnedRegion create.
+         TaskScope run: [ :scope | (scope
+             fork: [ :mine | ((mine allocationNamed: #growth) allocateDuring: [ Array new: 3 ]) size ]
+             under: (AllocationRequest into: r named: #growth)) value ]",
+    ),
+    (
+        "endpoint",
+        "| receiver | receiver := TransferReceiver new.
+         [ TransferResult build: [ Array new: 3 ] ] futureTransferTo: receiver.
+         receiver claim size",
+    ),
+    (
+        "offer",
+        "[ [ [ Error signal: 'no entry' ] withRestart: #three offering: #() do: [ 3 ] ]
+             futureSupervised value ]
+             on: RestartOffered do: [ :offer | offer answer: #three ]",
+    ),
+    (
+        "sequential lending",
+        "| r a | r := OwnedRegion create. a := r allocateDuring: [ Array with: 1 ].
+         (#(1 1) parallelCollect: [ :i | a at: 1 put: (a at: 1) + i. a at: 1 ]
+             under: (BorrowRequest sequential: (r registerSubregionContaining: { a }))) last",
+    ),
+];
+
+/// ADR-011 C.3: a slot of the ledger retires while an index still carries its generation, so no
+/// operation meets the end of the generations. The records of every kind cross it here under both
+/// executors, from the last generation that a slot is taken under and from the last but one that an
+/// index can carry. A sequential lending advances the generation within one record, for which the
+/// second leaves it no room.
+#[cfg(debug_assertions)]
+#[test]
+fn no_operation_ends_with_the_generations_of_a_slot() {
+    use mt_core::INDEX_HALF_MAX;
+    for workers in [1, 4] {
+        let (mut s, pool) = match workers {
+            1 => (Session::open(1, None), None),
+            _ => {
+                let (s, pool) = open_parallel(workers);
+                (s, Some(pool))
+            }
+        };
+        let run = |s: &mut Session, kind: &str, program: &str| {
+            let source = format!(
+                "| each | each := [ {program} ].
+                 1 to: 40 do: [ :i | each value = 3 ifFalse: [ ^ i ] ]. 0"
+            );
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            let wrong = s.int_until(&source, Some(deadline));
+            assert_eq!(wrong, 0, "{kind}, {workers} workers");
+        };
+        for (kind, program) in EACH_RECORD {
+            run(&mut s, kind, program);
+        }
+        for generation in [INDEX_HALF_MAX / 2, INDEX_HALF_MAX - 1] {
+            let before = s.interp.ledger.retired_slots();
+            for (kind, program) in EACH_RECORD {
+                if kind == "sequential lending" && generation > INDEX_HALF_MAX / 2 {
+                    continue;
+                }
+                s.interp.ledger.age_free_slots(generation);
+                run(&mut s, kind, program);
+            }
+            let after = s.interp.ledger.retired_slots();
+            let crossed = before
+                .iter()
+                .zip(after)
+                .all(|(&before, after)| before < after);
+            assert!(crossed, "{workers} workers: {before:?} {after:?}");
+        }
+        drop(pool);
+    }
+}
+
 /// ADR-017 H (slice A4.6): a save refuses an actor that is not idle and one holding a region the
 /// image cannot carry (here the sealed unit a turn built and kept), naming the actor.
 #[test]

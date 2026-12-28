@@ -1129,7 +1129,7 @@ const VALUE_SELECTORS: [&[u8]; 2] = [b"=", b"hash"];
 
 /// Whether the recorded behavior `class` is `ancestor` or inherits from it, along its
 /// `SUPERCLASS` chain (D141's test; at most 256 steps, as `Interpreter::is_exception_class` walks).
-fn descends_from(interp: &Interpreter, heap: &Heap, class: Oop, ancestor: Oop) -> bool {
+pub(crate) fn descends_from(interp: &Interpreter, heap: &Heap, class: Oop, ancestor: Oop) -> bool {
     if !ancestor.is_reference() || ancestor == interp.nil {
         return false;
     }

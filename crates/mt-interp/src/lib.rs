@@ -41,7 +41,7 @@
 //!   WS-M2 as many as the image's methods ask for (ADR-039 C.2; [`MethodCache`]).
 //! - **Primitive failure falls through** to the method body; a marker primitive
 //!   (`unwindMarker`, `handlerMarker`, `restartMarker`, `planMarker`, `deliveryMarker`) always fails
-//!   and stamps the activation with its marker.
+//!   and stamps the activation with its marker, `restartMarker` once it has checked its arguments.
 //! - **The allocation path follows the selection for the program only** (ADR-018 C.2–C.3;
 //!   [`allocation`]). What the program allocates takes [`Interpreter::alloc_tag`] — under a
 //!   selected allocation lease its fresh storage —, what the runtime creates for the execution
@@ -343,6 +343,9 @@ pub enum VmError {
     /// reference the destination's graph may not hold (ADR-018 C.3): nothing was stored, and the
     /// send signals `BoundaryViolation` in the allocating process.
     FillRefused(mt_authority::Violation),
+    /// A String or a Symbol was to be made of bytes that are no UTF-8 (§1.9.1): no such value is
+    /// completed, and the send signals `ValueConstructionError`, as `complete` does.
+    NotText,
     /// The activation of a block another process created, whose environment holds a mutable
     /// lexical cell (§6.8.1, §6.8.11; ADR-018 A9.1): refused before its body begins, and the send
     /// signals `OwnershipError` in the evaluating process.
@@ -413,6 +416,7 @@ impl std::fmt::Display for VmError {
             VmError::FillRefused(v) => {
                 write!(f, "a fill of fresh storage refused: {}", v.describe())
             }
+            VmError::NotText => f.write_str(NOT_TEXT),
             VmError::ForeignEnvironment => f.write_str(
                 "a block created by another process whose environment holds a mutable cell",
             ),
@@ -430,6 +434,10 @@ impl std::fmt::Display for VmError {
 }
 
 impl std::error::Error for VmError {}
+
+/// What [`VmError::NotText`] says.
+pub(crate) const NOT_TEXT: &str =
+    "completion rejected: a String or a Symbol holds UTF-8, and these bytes are none";
 
 /// The Symbols settlement writes into a handle (`future_object::STATE`, `KIND`), resolved
 /// once so that settlement allocates nothing (§27.6.8); `Oop::NULL` when the image lacks one.

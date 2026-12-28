@@ -242,8 +242,11 @@ impl Interpreter {
             return Err(bad("roots 1 and 2"));
         }
         let int = |oop: Oop, index: usize| rt_int(heap, oop, index).map_err(|_| bad("a field"));
-        let regions = u32::try_from(int(marks, session_marks::REGION_COUNT)?)
-            .map_err(|_| bad("the region count"))?;
+        let regions = int(marks, session_marks::REGION_COUNT)?;
+        if regions >= i64::from(u32::MAX) {
+            return Err("the image has no number left for a region: build it anew".to_owned());
+        }
+        let regions = u32::try_from(regions).map_err(|_| bad("the region count"))?;
         let next_tag =
             u32::try_from(int(marks, session_marks::NEXT_TAG)?).map_err(|_| bad("the next tag"))?;
         let slots =

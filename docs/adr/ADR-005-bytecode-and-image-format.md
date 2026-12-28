@@ -961,3 +961,25 @@ format (3) and bytecode (2) are unchanged by this. A header key of a schema is c
 lowered, as the others are (`mt_boot::escape_schema_problems`): the resumption kind is one of
 `exception_escape_schema::ANSWER_KINDS`, and `#summary` gives declared fields one of
 `SUMMARY_ALTERNATIVES`.
+
+## Amendment (the verifier asks the counts, 2026-12-27)
+
+Two instructions carry a number that has to agree with what they name, and the verifier asked only whether
+the stack held as many values. `VerifyErrorKind::Count` is the rule:
+
+- **`send` and `superSend`** have as many arguments as their selector takes, by the rule that `perform:`
+  and the installation of a method use (`mt_bytecode::selector_arity`; ADR-021's amendment on a selector's
+  first letter). Every Symbol has a count, so the rule needs none that is well formed: `#'a b'` takes none.
+  With the install primitive's check, which asks the same rule, a send reaches a method of its own number of
+  arguments.
+- **`createBlock`** copies no value. A block reaches the variables around it through its context (§6.8.3),
+  and the runtime has no other form; the operand stays in the encoding.
+
+Both compilers have always made such code, so nothing that they compile is refused. The in-image
+`BytecodeVerifier` has the same rule in the same words. The other operands name a literal, a slot or a place
+in the code, and these the verifier has always asked; `sendSpecial` carries no count, and the number of its
+selector is checked as it is decoded. An image is not verified when it is loaded, as before: its methods were
+verified when they were made. Bytecode version, image format and runtime layout are unchanged.
+
+Tests: `a_send_has_its_selectors_arguments` in `mt-bytecode`; `BytecodeVerifierTest >>
+testASendHasItsSelectorsArguments` and `testAModelWithAnotherCountIsNotAssembled`.

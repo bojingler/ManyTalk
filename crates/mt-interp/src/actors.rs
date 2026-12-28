@@ -1590,15 +1590,15 @@ pub fn prim_send(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // The message keeps the selector. Interning is a GC point, so everything is read after it.
+    let Some(selector) = crate::primitives::symbol_arg(interp, heap, process, call, 0)? else {
+        return Ok(PrimResult::Fail);
+    };
     let receiver = call.receiver(process);
     let Some(aid) = interp.actor_of_reference(heap, receiver) else {
         return Ok(PrimResult::Fail);
     };
-    let (selector, arguments, third) = (
-        call.arg(process, 0),
-        call.arg(process, 1),
-        call.arg(process, 2),
-    );
+    let (arguments, third) = (call.arg(process, 1), call.arg(process, 2));
     // `#send`, `#request`, or the TransferReceiver of a request in transfer mode (D.1).
     let (kind, transfer) = if symbol_is(heap, third, b"send") {
         (MessageKind::Send, false)
@@ -1614,9 +1614,7 @@ pub fn prim_send(
     } else {
         return Ok(PrimResult::Fail);
     };
-    if !interp.is_instance_of_well_known(heap, selector, well_known_classes::SYMBOL)
-        || !interp.is_array(heap, arguments)
-    {
+    if !interp.is_array(heap, arguments) {
         return Ok(PrimResult::Fail);
     }
     let count = interp.logical_len(heap, arguments);

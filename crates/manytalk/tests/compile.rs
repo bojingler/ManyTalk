@@ -281,6 +281,59 @@ fn effects() -> BTreeMap<String, mt_bytecode::EffectCategory> {
     .collect()
 }
 
+/// The interpreter resolves a method's primitive only if the method has the arguments that the
+/// primitive takes (ADR-011's amendment on a primitive's arguments): the table of these numbers names
+/// every row of the registry and nothing else, and the methods of the corpus have them.
+#[test]
+fn every_primitive_has_its_number_of_arguments() {
+    use mt_interp::primitives::ARGUMENTS;
+    let registry = PrimitiveRegistry::with(&[
+        mt_interp::primitives::PRIMITIVES,
+        mt_facilities::PRIMITIVES,
+        mt_tx::PRIMITIVES,
+    ]);
+    let table: BTreeMap<&str, u16> = ARGUMENTS.iter().map(|&(n, k)| (n, u16::from(k))).collect();
+    assert!(
+        ARGUMENTS.is_sorted_by(|a, b| a.0 < b.0),
+        "the table is searched by the names' order"
+    );
+    let rows: Vec<&str> = registry.names().collect();
+    let without: Vec<_> = rows.iter().filter(|n| !table.contains_key(**n)).collect();
+    assert!(
+        without.is_empty(),
+        "primitives without a number: {without:?}"
+    );
+    let unknown: Vec<_> = table.keys().filter(|n| !rows.contains(*n)).collect();
+    assert!(
+        unknown.is_empty(),
+        "numbers without a primitive: {unknown:?}"
+    );
+    // The least number of arguments of the corpus's methods with each primitive.
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+    let options = mt_boot::BootOptions {
+        primitive_effects: effects(),
+        ..mt_boot::BootOptions::default()
+    };
+    let plan = mt_boot::plan_corpus(&corpus, &options).expect("the corpus plans");
+    let mut least: BTreeMap<&str, u16> = BTreeMap::new();
+    for planned in &plan.methods {
+        if let Some(primitive) = &planned.method.primitive {
+            let args = planned.method.num_args;
+            least
+                .entry(&primitive.name)
+                .and_modify(|k| *k = args.min(*k))
+                .or_insert(args);
+        }
+    }
+    for (name, number) in &table {
+        assert_eq!(
+            least.get(name),
+            Some(number),
+            "{name}: the corpus, the table"
+        );
+    }
+}
+
 #[test]
 fn recompiled_methods_equal_the_installed_ones() {
     let Some(image) = kernel("round-trip") else {

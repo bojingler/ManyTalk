@@ -452,6 +452,69 @@ fn the_load_step_runs_the_applications_initialize_unprivileged() {
     let _ = std::fs::remove_dir_all(&project);
 }
 
+/// A method's name may begin with any letter (ADR-021's amendment on it): the load step installs
+/// such methods, a program sends and performs them, and the image proves its sources.
+#[test]
+fn a_methods_name_may_begin_with_any_letter() {
+    let Some(kernel) = kernel() else { return };
+    let project = scratch("letters");
+    let konto = [
+        ("Konto class >> öffne", "^ self new setze: 0"),
+        ("Konto >> setze: anInteger", "stand := anInteger"),
+        ("Konto >> änder", "^ stand"),
+        ("Konto >> ändere: anInteger", "stand := anInteger"),
+        (
+            "Konto >> ändere: old zu: new",
+            "stand = old ifTrue: [ stand := new ]",
+        ),
+        ("Konto >> 数える", "^ stand + 1"),
+    ]
+    .map(|(pattern, body)| format!("\n{{ #category : #probes }}\n{pattern} [\n\t{body}\n]\n"))
+    .concat();
+    write(
+        &project,
+        &[
+            (
+                "project.st",
+                "Project { #name : 'Letters', #sources : 'st' }",
+            ),
+            (
+                "st/Letters/package.st",
+                "\"Methods named with other letters.\"\nPackage { #name : #Letters, #requires : [ #'Kernel-Objects' ] }",
+            ),
+            (
+                "st/Letters/Konto.class.st",
+                &format!(
+                    "\"An account.\"\nClass {{\n\t#name : #Konto,\n\t#superclass : #IdentityObject,\n\t#instVars : [ 'stand' ],\n\t#category : 'Letters'\n}}\n{konto}"
+                ),
+            ),
+        ],
+    );
+    let (p, k) = (project.to_str().unwrap(), kernel.to_str().unwrap());
+    for command in ["build", "verify"] {
+        let done = run(&[command, "--project", p, "--kernel", k]);
+        let err = text(&done.stderr);
+        assert!(
+            done.status.success(),
+            "{command}: {}{err}",
+            text(&done.stdout)
+        );
+    }
+    let ran = run(&[
+        "run",
+        "--project",
+        p,
+        "--kernel",
+        k,
+        "--eval",
+        "| k | k := Konto öffne. k ändere: 3; ändere: 3 zu: 4. \
+         { k änder. k perform: #änder. k 数える. (Konto >> #ändere:zu:) numArgs }",
+    ]);
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(text(&ran.stdout).trim_end(), "#(4 4 5 2)");
+    let _ = std::fs::remove_dir_all(&project);
+}
+
 /// ADR-035 K.9's WS-MV1 row (the administrator's decision D140): the load step installs the
 /// application's methods through the private primitive method, which announces nothing, before
 /// anything subscribes — the built image's stream starts empty, `seq` 0 —, while in the running

@@ -105,7 +105,9 @@ use std::sync::PoisonError;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use mt_core::{ActorId, ChildIdx, EndpointIdx, ErrorCategory, ObjectId, Oop, Pid, PoolId};
+use mt_core::{
+    ActorId, ChildIdx, EndpointIdx, ErrorCategory, INDEX_HALF_MAX, ObjectId, Oop, Pid, PoolId,
+};
 pub use mt_core::{
     AllocationClass, ChannelIdx, FaultOperation, InjectionPoint, LeaseIdx, NoAllocZone, OfferIdx,
     ScopeIdx,
@@ -1231,6 +1233,12 @@ impl<'a, T> Iterator for LiveMut<'a, T> {
 /// word read per 64 slots of the peak. Only [`insert_taken`](Self::insert_taken) and
 /// [`remove`](Self::remove) fill or empty a slot, and each marks the bitmap; the walks check in
 /// debug builds that the bitmap counts the live records and that every marked slot holds one.
+///
+/// A slot takes records under the generations up to `LAST_FREE_GENERATION` and **retires** then: it is
+/// empty for good and in no free list, so that no index names two records, and every index fits where
+/// it is packed ([`mt_core::INDEX_HALF_MAX`]). It is no part of the capacity either. It retires as its
+/// last record goes, so that the live records and the capacity fall by one together, and a
+/// reservation made before still has its slots.
 #[derive(Debug)]
 pub struct Slab<T> {
     entries: Vec<Entry<T>>,
@@ -1239,7 +1247,14 @@ pub struct Slab<T> {
     live_bits: Vec<u64>,
     free_head: Option<u32>,
     live: u32,
+    /// The slots that have retired.
+    retired: u32,
 }
+
+/// The last generation under which a slot of a [`Slab`] takes a record: half of what a packed index
+/// can carry. The other half is for [`Slab::bump_generation`], since one record advances the
+/// generation as often as a sequential lending grants it (ADR-018 B.7).
+const LAST_FREE_GENERATION: u32 = INDEX_HALF_MAX / 2;
 
 impl<T> Default for Slab<T> {
     fn default() -> Self {
@@ -1255,6 +1270,7 @@ impl<T> Slab<T> {
             live_bits: Vec::new(),
             free_head: None,
             live: 0,
+            retired: 0,
         }
     }
 
@@ -1295,14 +1311,14 @@ impl<T> Slab<T> {
         self.live == 0
     }
 
-    /// Number of slots (live plus free).
+    /// Number of slots (live plus free), without those that have retired.
     pub fn capacity(&self) -> usize {
-        self.entries.len()
+        self.entries.len() - self.retired as usize
     }
 
     /// Grows the slab so that at least `total` records fit (outside acceptance).
     pub fn ensure_capacity(&mut self, total: usize) {
-        while self.entries.len() < total {
+        while self.capacity() < total {
             let index = self.entries.len() as u32;
             self.entries.push(Entry {
                 generation: 0,
@@ -1347,16 +1363,21 @@ impl<T> Slab<T> {
     }
 
     /// Frees the record at `slot` (generation `generation`), advancing the slot's generation so
-    /// that the stale index is recognised; answers the record.
+    /// that the stale index is recognised; answers the record. The slot retires when the next
+    /// generation is beyond `LAST_FREE_GENERATION`.
     pub fn remove(&mut self, slot: u32, generation: u32) -> Option<T> {
         let entry = self.entries.get_mut(slot as usize)?;
         if entry.generation != generation {
             return None;
         }
         let value = entry.value.take()?;
-        entry.generation = entry.generation.wrapping_add(1);
-        entry.next_free = self.free_head;
-        self.free_head = Some(slot);
+        entry.generation += 1;
+        if entry.generation <= LAST_FREE_GENERATION {
+            entry.next_free = self.free_head;
+            self.free_head = Some(slot);
+        } else {
+            self.retired += 1;
+        }
         self.live -= 1;
         self.mark(slot, false);
         Some(value)
@@ -1450,14 +1471,25 @@ impl<T> Slab<T> {
     /// the record: every index naming the old generation reads as stale from now on, while the
     /// record and its slot stay reserved (the one lease record a sequential-lending operation
     /// reuses for every grant, ADR-018 B.7). Answers the new generation, `None` for a stale
-    /// index. Allocates nothing.
+    /// index and after the last generation that an index can carry. Allocates nothing.
     pub fn bump_generation(&mut self, slot: u32, generation: u32) -> Option<u32> {
         let entry = self.entries.get_mut(slot as usize)?;
-        if entry.generation != generation || entry.value.is_none() {
+        if entry.generation != generation || entry.value.is_none() || generation >= INDEX_HALF_MAX {
             return None;
         }
-        entry.generation = entry.generation.wrapping_add(1);
+        entry.generation += 1;
         Some(entry.generation)
+    }
+
+    /// Gives every free slot `generation`, as if it had been used so often (`Ledger::age_free_slots`).
+    #[cfg(any(test, debug_assertions))]
+    fn age_free(&mut self, generation: u32) {
+        let mut next = self.free_head;
+        while let Some(slot) = next {
+            let entry = &mut self.entries[slot as usize];
+            entry.generation = generation;
+            next = entry.next_free;
+        }
     }
 
     /// Every live record, mutably, in slot order (the collector's root trace of the ledger):
@@ -2764,6 +2796,35 @@ impl Ledger {
         self.discarded_units.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Gives every free slot of every slab `generation`, for a test at the end of the generations, which
+    /// a slot reaches after 2³⁰ uses. In debug builds only.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn age_free_slots(&self, generation: u32) {
+        for shard in &*self.children {
+            lock(shard).slab.age_free(generation);
+        }
+        lock(&self.endpoints).slab.age_free(generation);
+        lock(&self.leases).slab.age_free(generation);
+        lock(&self.scopes).slab.age_free(generation);
+        lock(&self.offers).age_free(generation);
+    }
+
+    /// How many slots of the children, the endpoints, the leases, the scopes and the offers have
+    /// retired. In debug builds only.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn retired_slots(&self) -> [u32; 5] {
+        let children = self.children.iter().map(|shard| lock(shard).slab.retired);
+        [
+            children.sum(),
+            lock(&self.endpoints).slab.retired,
+            lock(&self.leases).slab.retired,
+            lock(&self.scopes).slab.retired,
+            lock(&self.offers).retired(),
+        ]
+    }
+
     /// The footprint snapshot (`ledgerCounts`).
     pub fn counts(&self) -> LedgerCounts {
         let (children, reserved_children) =
@@ -3083,6 +3144,63 @@ mod tests {
         assert_eq!(slab.get(99, 0), None);
         slab.ensure_capacity(1);
         assert_eq!(slab.capacity(), 2, "never shrinks, grows only when asked");
+    }
+
+    #[test]
+    fn a_slot_retires_after_its_last_generation() {
+        let mut slab: Slab<u32> = Slab::new();
+        slab.ensure_capacity(2);
+        slab.age_free(LAST_FREE_GENERATION);
+        // A record lives, and another is reserved.
+        let (last, generation) = slab.insert(1).unwrap();
+        assert_eq!(generation, LAST_FREE_GENERATION);
+        let reserved = 1;
+        assert!(slab.capacity() >= slab.len() + reserved);
+        assert_eq!(slab.remove(last, generation), Some(1));
+        assert_eq!((slab.len(), slab.capacity()), (0, 1), "both fell");
+        assert!(slab.capacity() >= slab.len() + reserved);
+        // Nothing names it any more, and it is never handed out.
+        for generation in [generation, generation + 1, 0] {
+            assert_eq!(slab.get(last, generation), None);
+            assert_eq!(slab.remove(last, generation), None);
+        }
+        assert!(!slab.insert_taken(last, generation, 2));
+        let (other, _) = slab.take_free().unwrap();
+        assert_ne!(other, last);
+        assert_eq!(slab.take_free(), None);
+        slab.put_free(other);
+        // Growth replaces it, and the walks pass it by.
+        slab.ensure_capacity(3);
+        assert_eq!(slab.capacity(), 3);
+        let held: Vec<(u32, u32)> = (0..3).map(|v| slab.insert(v).unwrap()).collect();
+        assert_eq!(slab.insert(3), None);
+        assert!(held.iter().all(|&(slot, _)| slot != last));
+        assert_eq!(slab.live_slots().count(), 3);
+        assert_eq!((slab.iter().count(), slab.iter_mut().count()), (3, 3));
+        // A sweep retires a slot as a removal does: `other`'s had its last generation, and the two new
+        // ones have nearly all of theirs.
+        slab.sweep(|_, _, _| true);
+        assert_eq!((slab.len(), slab.capacity()), (0, 2));
+    }
+
+    #[test]
+    fn the_generation_of_a_live_record_ends_where_an_index_does() {
+        // ADR-018 B.7: the one record of a sequential lending, from the last generation that a slot is
+        // taken under. The end of the range is refused, never passed.
+        let mut slab: Slab<u32> = Slab::new();
+        slab.ensure_capacity(1);
+        slab.age_free(LAST_FREE_GENERATION);
+        let (slot, generation) = slab.insert(1).unwrap();
+        let next = slab.bump_generation(slot, generation).unwrap();
+        assert_eq!(next, LAST_FREE_GENERATION + 1);
+        assert!(LeaseIdx::new(slot, next).pack().is_some());
+        slab.entries[slot as usize].generation = INDEX_HALF_MAX - 1;
+        let last = slab.bump_generation(slot, INDEX_HALF_MAX - 1).unwrap();
+        assert!(LeaseIdx::new(slot, last).pack().is_some());
+        assert_eq!(slab.bump_generation(slot, last), None);
+        assert_eq!(slab.get(slot, last), Some(&1), "the record stays");
+        assert_eq!(slab.remove(slot, last), Some(1));
+        assert_eq!((slab.len(), slab.capacity()), (0, 0), "retired");
     }
 
     #[test]

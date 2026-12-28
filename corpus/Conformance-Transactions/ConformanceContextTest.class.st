@@ -283,3 +283,37 @@ ConformanceContextTest >> testARetriedAttemptReadsNothingOfTheDiscardedOne [
 	self assert: #(11) asArray equals: (self entriesOf: log).
 	self assert: 101 equals: (cell at: 1)
 ]
+
+{ #category : #fixtures }
+ConformanceContextTest class >> renameAround: aCell for: aLog [
+	"The task of testTheNameOfAProcessIsNoPartOfAnAttempt: it logs its Process, renames itself in an attempt that a
+	write to aCell discards, and answers its name after the transaction."
+	self logEntry: Processor activeProcess in: aLog.
+	Transaction atomic: [
+		aCell at: 1 put: (aCell at: 1) + 1.
+		Processor activeProcess name: 'renamed' , (aCell at: 1) printString ].
+	^ Processor activeProcess name
+]
+
+{ #category : #tests }
+ConformanceContextTest >> testTheNameOfAProcessIsNoPartOfAnAttempt [
+	"§16.5, §8.11.7: every holder of a Process may read its name. What another process reads while an attempt of that
+	one runs is still that text when the attempt has been discarded."
+	| cell log script |
+	cell := SharedStorage size: 1 initial: 0.
+	log := self newLog.
+	script := ScheduleScript named: #renamed.
+	script checkpoint: #atomicBeforeCommit for: 'renamed1' occurrence: 1.
+	script checkpoint: #conflictWrittenRename.
+	script order: #conflictWrittenRename before: #atomicBeforeCommit.
+	self runSchedule: script during: [ | tests task seen |
+		tests := self class.
+		task := Task execute: [ tests renameAround: cell for: log ].
+		self waitUntil: [ self isProcessNamed: 'renamed1' waitingOn: #checkpoint ].
+		seen := (self entriesOf: log) first name.
+		cell at: 1 put: 100.
+		Checkpoint reach: #conflictWrittenRename.
+		self assert: 'renamed101' equals: task value.
+		RuntimeDiagnostics collectGarbage.
+		self assert: 'renamed1' equals: seen ]
+]
