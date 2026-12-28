@@ -230,6 +230,8 @@ impl Session {
         let (mut used, mut held) = (0, 0);
         loop {
             let step = self.interp.run_for(&mut self.heap, &mut process, quantum);
+            // The word is the worker's, whose next process would find it.
+            assert_eq!(self.heap.attention(), 0, "{source}");
             used = used.max(process.stack_bytes());
             held = held.max(storage(&process));
             let run = match step {
@@ -452,6 +454,14 @@ fn the_signal_comes_only_where_a_cancellation_could() {
                 "nil",
             ),
             ("[ 3 ] ensure: [ a := a + 1. c := c + 1 ]", "a - c", "0"),
+            // A cleanup within a cleanup: the mask falls with the outer one alone.
+            (
+                "[ 3 ] ensure: [ [ 3 ] ensure: [ a := a + 1 ]. c := c + 1 ]",
+                "a - c",
+                "0",
+            ),
+            // The protected block has ended: its cleanup runs.
+            ("[ a := 1 ] ensure: [ c := 1 ]", "a <= c", "true"),
             // The protected block has ended: its cleanup runs.
             ("[ a := 1 ] ensure: [ c := 1 ]", "a <= c", "true"),
             (
@@ -486,7 +496,8 @@ fn the_signal_comes_only_where_a_cancellation_could() {
 fn a_cleanup_block_may_go_on_in_the_room_above_the_bound() {
     in_every_way(|s, way| {
         // Past the bound and within the room: no signal, neither where the block runs after a return nor where
-        // an exit runs it.
+        // an exit runs it. When its mask falls the stacks are within the bound again, and nothing is left of
+        // the question.
         for run in ["[ 3 ]", "[ Error signal ]"] {
             let source = rec!(
                 "a := [ [ RUN ensure: [ b := rec value: 18000 ]. #ended ] on: Error do: [ :e | #left ] ] \
@@ -499,15 +510,206 @@ fn a_cleanup_block_may_go_on_in_the_room_above_the_bound() {
                 format!("#(#{ended} 18000)"),
                 "{way:?}, {run}"
             );
-            // A recursion without an end is signalled where that room ends, and a handler has as much again.
+            // A recursion without an end is signalled where that room ends, 4 MiB up, and a handler has as
+            // much again. The top is within a quantum, and `used` is what its end shows.
             let source = source.replace("18000", &DEEP.to_string());
             assert_eq!(s.eval(&source), "#(#left 0)", "{way:?}, {run}");
             let (outcome, used, held, _) = s.measured(&source, 1024);
             assert_eq!(outcome, "#(#left 0)", "{way:?}, {run}");
             assert!(
-                used > BOUND + (4 << 20) && used <= MOST && held <= MOST,
+                used > BOUND + (3 << 20) && used <= MOST && held <= MOST,
                 "{way:?}, {run}: {used} bytes, {held} held"
             );
+        }
+    });
+}
+
+#[test]
+fn a_cleanup_block_has_begun_before_the_last_signal_cuts_it() {
+    // Within a cleanup, where only the end of the room above the bound brings the signal, 6 MB up. It may come
+    // before the inner block or in it, or in its cleanup, but not between the two.
+    let many = (0..400)
+        .map(|i| format!("var t{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let source = rec!(
+        "rec := [ :n | | MANY | n = 0 \
+             ifTrue: [ b := 1. [ a := 1 ] ensure: [ c := 1 ]. 3 + 4. 0 ] \
+             ifFalse: [ 1 + (rec value: n - 1) ] ]. \
+         { [ [ 3 ] ensure: [ rec value: 1800 ]. #missed ] \
+             on: ResourceExhausted do: [ :e | #handled ]. a <= c }"
+    )
+    .replace("MANY", &many);
+    for way in [PLAIN, COMPILED] {
+        let s = &mut open(way);
+        let mut at = 0;
+        loop {
+            let mut process = s.process(&source);
+            // The bound of the session is out of the way until the innermost level has begun.
+            s.interp.world.set_stack_bound(64 << 20);
+            while process.frames.len() <= 1_800 {
+                let step = s.interp.run_for(&mut s.heap, &mut process, 1);
+                assert_eq!(step, Step::Yield, "{way:?}");
+            }
+            for _ in 0..at {
+                let step = s.interp.run_for(&mut s.heap, &mut process, 1);
+                assert_eq!(step, Step::Yield, "{way:?}");
+            }
+            if process.frames.len() <= 1_800 {
+                break;
+            }
+            assert!(process.stack_bytes() > (64 << 10) + (4 << 20), "{way:?}");
+            s.interp.world.set_stack_bound(64 << 10);
+            let run = loop {
+                match s.interp.run_for(&mut s.heap, &mut process, 1) {
+                    Step::Continue | Step::Yield => {}
+                    Step::Done(value) => break Run::Done(value),
+                    other => panic!("{way:?}: {other:?}"),
+                }
+            };
+            assert_eq!(s.text(&run), "#(#handled true)", "{way:?}: step {at}");
+            at += 1;
+        }
+        assert!(at > 5, "{way:?}: {at} steps");
+    }
+}
+
+#[test]
+fn a_level_as_long_as_a_quantum_is_signalled_like_any_other() {
+    // A question for each quantum alone would meet the same instruction of every level: the same cleanup or
+    // the same native frame, until the room above the bound was used up.
+    let many = (0..200)
+        .map(|i| format!("var t{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    for (level, after) in [
+        ("[ 3 ] ensure: [ a := a + 1. c := c + 1 ]", "a - c"),
+        ("b value: 7 during: [ 3 ]", "b value"),
+        (
+            "[ Warning signal: 'w' ] on: Warning do: [ :w | w resume: 3 ]",
+            "0",
+        ),
+    ] {
+        let source = rec!(
+            "b := DynamicBinding default: 0. \
+             rec := [ :n | | MANY | \
+                 n = 0 ifTrue: [ 0 ] ifFalse: [ LEVEL. 1 + (rec value: n - 1) ] ]. \
+             { [ rec value: DEEP ] on: ResourceExhausted do: [ :e | e messageText ]. AFTER }"
+        )
+        .replace("MANY", &many)
+        .replace("LEVEL", level)
+        .replace("AFTER", after);
+        for way in [PLAIN, COMPILED] {
+            let s = &mut open(way);
+            // The steps from one level to the next.
+            let mut process = s.process(&source);
+            let mut steps_at = |frames: usize| {
+                let mut steps = 0;
+                while process.frames.len() < frames {
+                    let step = s.interp.run_for(&mut s.heap, &mut process, 1);
+                    assert_eq!(step, Step::Yield, "{way:?}: {level}");
+                    steps += 1;
+                }
+                steps
+            };
+            steps_at(100);
+            let period = steps_at(101);
+            assert_eq!(steps_at(102), period, "{way:?}: {level}");
+            let mut found = Vec::new();
+            for offset in 0..period {
+                let mut process = s.process(&source);
+                for _ in 0..offset {
+                    let step = s.interp.run_for(&mut s.heap, &mut process, 1);
+                    assert_eq!(step, Step::Yield, "{way:?}: {level}");
+                }
+                let run = loop {
+                    match s.interp.run_for(&mut s.heap, &mut process, period) {
+                        Step::Continue | Step::Yield => {}
+                        Step::Done(value) => break Run::Done(value),
+                        other => panic!("{way:?}: {level}, {offset} of {period}: {other:?}"),
+                    }
+                };
+                let text = s.text(&run);
+                let message = text
+                    .strip_prefix("#(")
+                    .and_then(|rest| rest.strip_suffix(" 0)"))
+                    .unwrap_or_else(|| panic!("{way:?}: {level}, {offset} of {period}: {text}"));
+                found.push(levels(message));
+            }
+            // Wherever the quantum ends, the signal comes within a level or two of the bound.
+            let (least, most) = (found.iter().min(), found.iter().max());
+            assert!(
+                most.zip(least)
+                    .is_some_and(|(most, least)| most - least <= 12),
+                "{way:?}: {level}: {found:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_recursion_that_waits_is_signalled_like_any_other() {
+    // It wakes with a native frame on top, where no signal may come, and waits again before the quantum ends.
+    in_every_way(|s, way| {
+        let source = rec!(
+            "rec := [ :n | n \\\\ 20 = 0 ifTrue: [ a := a + ([ 1 ] future value) ]. \
+                 n = 0 ifTrue: [ 0 ] ifFalse: [ 1 + (rec value: n - 1) ] ]. \
+             { [ [ rec value: 60000 ] ensure: [ c := 1 ] ] \
+                 on: ResourceExhausted do: [ :e | e messageText ]. c }"
+        );
+        let text = s.eval(&source);
+        let message = text
+            .strip_prefix("#(")
+            .and_then(|rest| rest.strip_suffix(" 1)"))
+            .unwrap_or_else(|| panic!("{way:?}: {text}"));
+        let found = levels(message);
+        assert!((8_000..20_000).contains(&found), "{way:?}: {found}");
+    });
+}
+
+#[test]
+fn the_question_of_one_process_reaches_no_other() {
+    in_every_way(|s, way| {
+        // The first is over the bound in a cleanup, where it yields and waits for a future, and returns from
+        // there. The second ends there. The third has a large stack below the bound and cleanups of its own.
+        let source = "| one two three | \
+             one := [ | var r var k | k := 0. r := nil. \
+                 r := [ :n | n = 0 \
+                     ifTrue: [ 1 to: 30 do: [ :i | Processor yield. k := k + ([ i ] future value) ]. k ] \
+                     ifFalse: [ 1 + (r value: n - 1) ] ]. \
+                 [ 3 ] ensure: [ k := r value: 18000 ]. k ] future. \
+             two := [ | var r | r := nil. \
+                 r := [ :n | n = 0 ifTrue: [ Processor yield. 0 ] ifFalse: [ 1 + (r value: n - 1) ] ]. \
+                 [ 3 ] ensure: [ r value: DEEP ] ] future. \
+             three := [ | var r var k | k := 0. r := nil. \
+                 r := [ :n | n = 0 \
+                     ifTrue: [ 1 to: 60 do: [ :i | \
+                         Processor yield. [ k := k + 1 ] ensure: [ k := k + 1 ] ]. 0 ] \
+                     ifFalse: [ 1 + (r value: n - 1) ] ]. \
+                 (r value: 8000) + k ] future. \
+             { one value. [ two value ] on: Error do: [ :e | e class name ]. three value }"
+        .replace("DEEP", &DEEP.to_string());
+        assert_eq!(
+            s.eval(&source),
+            "#(18465 #ResourceExhausted 8120)",
+            "{way:?}"
+        );
+    });
+}
+
+#[test]
+fn a_join_within_a_cleanup_does_not_bring_the_signal_forward() {
+    in_every_way(|s, way| {
+        for before in 0..6 {
+            let source = rec!(
+                "rec := [ :n | BEFORE n > 11000 ifTrue: [ \
+                         [ 3 ] ensure: [ a := a + 1. \
+                             TaskScope run: [ :scope | scope fork: [ 3 ] ]. c := c + 1 ] ]. \
+                     n = 30000 ifTrue: [ 0 ] ifFalse: [ 1 + (rec value: n + 1) ] ]. \
+                 { [ rec value: 0 ] on: ResourceExhausted do: [ :e | #handled ]. a > 0. a - c }"
+            )
+            .replace("BEFORE", &"3 yourself. ".repeat(before));
+            assert_eq!(s.eval(&source), "#(#handled true 0)", "{way:?}: {before}");
         }
     });
 }

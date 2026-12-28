@@ -1846,19 +1846,9 @@ impl Interpreter {
         // The measuring build `interp-stats` (slice WS-J0A): a quantum.
         #[cfg(feature = "interp-stats")]
         crate::interp_stats::count(crate::interp_stats::Counter::Quanta);
-        heap.another_runs();
-        self.yield_requested = false;
         let mut left = budget.max(1);
-        // ADR-020 E.3, J.3 (slice WS-F4.2): a family member's poll of its transaction's doom and,
-        // as a candidate, of its turn, once per quantum — the safepoint it reaches anyway —, so
-        // the sends and backward jumps of every loop pay nothing for it.
-        if process.txn.is_some()
-            && let Some(step) = self.poll_member(heap, process)
-        {
-            match step {
-                Step::Continue | Step::ModeSwitch => {}
-                other => return other,
-            }
+        if let Some(step) = self.begin_quantum(heap, process) {
+            return step;
         }
         loop {
             let step = if process.kind != ProcessKind::Logical {
@@ -1934,6 +1924,25 @@ impl Interpreter {
             Step::Yield if part == 0 && process.steps >= limit => Step::ModeSwitch,
             other => other,
         }
+    }
+
+    /// What a quantum does before its first step. Some: it ends there.
+    #[inline(always)]
+    fn begin_quantum(&mut self, heap: &mut Heap, process: &mut Process) -> Option<Step> {
+        heap.another_runs();
+        self.yield_requested = false;
+        // ADR-020 E.3, J.3 (slice WS-F4.2): a family member's poll of its transaction's doom and,
+        // as a candidate, of its turn, once per quantum — the safepoint it reaches anyway —, so
+        // the sends and backward jumps of every loop pay nothing for it.
+        if process.txn.is_some()
+            && let Some(step) = self.poll_member(heap, process)
+        {
+            return match step {
+                Step::Continue | Step::ModeSwitch => None,
+                other => Some(other),
+            };
+        }
+        None
     }
 
     /// The steps of a process inside a transaction's attempt ([`transactions::InAttempt`]; ADR-019

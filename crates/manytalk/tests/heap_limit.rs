@@ -1009,6 +1009,8 @@ fn a_recursion_past_the_ceiling_ends_its_process_and_not_the_program() {
         &[][..],
         &["--parallel"][..],
         &["--parallel", "--jit", "off"][..],
+        &["--parallel", "--workers", "4", "--level0"][..],
+        &["--parallel", "--workers", "4", "--level0=broad"][..],
     ] {
         let run = |source: &str| {
             let mut args = vec!["run", "--image", image, "--eval", source];
@@ -1031,6 +1033,26 @@ fn a_recursion_past_the_ceiling_ends_its_process_and_not_the_program() {
             text.contains("nested calls are open, and the stack of a process ends at ")
                 && text.contains("#ResourceExhausted 7"),
             "{executor:?}: {text}"
+        );
+        // One that waits on its way, where the bound is near: it goes on with any of the workers.
+        let deepest: u32 = text
+            .split_once(" nested calls are open")
+            .and_then(|(before, _)| before.rsplit(|c: char| !c.is_ascii_digit()).next())
+            .and_then(|levels| levels.parse().ok())
+            .unwrap_or_else(|| panic!("{executor:?}: {text}"));
+        let waiting = run(&format!(
+            "| var r var c | r := nil. c := 0. \
+             r := [ :n | (n > {} and: [ n \\\\ 100 = 0 ]) ifTrue: [ SystemClock sleepMillis: 1 ]. \
+                 n = 2000000 ifTrue: [ 0 ] ifFalse: [ 1 + (r value: n + 1) ] ]. \
+             c := [ [ r value: 0 ] ensure: [ c := 1 ] ] \
+                 on: ResourceExhausted do: [ :e | #handled ]. c",
+            deepest - 20_000
+        ));
+        assert_eq!(
+            stdout(&waiting).trim(),
+            "#handled",
+            "{executor:?}: {}",
+            stderr(&waiting)
         );
         // Unhandled in the main process: its failure, reported without the hundred thousand lines.
         let unhandled = run(&format!("{rec} r value: 2000000"));

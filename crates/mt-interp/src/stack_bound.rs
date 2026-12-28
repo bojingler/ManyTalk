@@ -14,13 +14,15 @@
 //! **Where the signal comes.** Only where a cancellation could be accepted (§8.2, §8.3): at a send or a
 //! backward jump, before its effect, and not while cancellation is masked. So a cleanup runs whole, and what
 //! the library has written against a cancellation holds against this signal too. A process that is elsewhere
-//! goes on in the room above the bound, to the next such place. A recursion within a cleanup has to end as
-//! well: where the room is used up it is signalled in spite of the mask, and has as much room again for that.
+//! goes on in the room above the bound, step by step and asked after each, so that the first such place is
+//! found. Nothing is noted for it: with the stacks within the bound again there is no signal. A recursion
+//! within a cleanup has to end as well: where the room is used up it is signalled in spite of the mask, and
+//! has as much room again for that.
 
 use mt_bytecode::Instruction;
 use mt_core::layout::well_known_classes;
 use mt_heap::Heap;
-use mt_process::{FaultCompletion, Process, ProcessState};
+use mt_process::{FaultCompletion, Marker, Process, ProcessState};
 
 use crate::level0_chain::ChainResolution;
 use crate::{Interpreter, Step, VmError};
@@ -34,10 +36,24 @@ fn room(bound: usize) -> usize {
     (bound / 8).max(LEAST_ROOM)
 }
 
+/// What a process with a large stack does next.
+enum Asked {
+    /// It runs, with the signal's frames on top where it has one.
+    Runs,
+    /// It is over the bound, and the signal cannot come here: one step, and it is asked again.
+    Waits,
+    /// Its run ends: [`VmError::StackExhausted`], or a wait of Level 0.
+    Ends(Step),
+}
+
 impl Interpreter {
-    /// Asks whether the stacks of `process` are within their bound, and secures their room for the next
-    /// `budget` steps, or makes them fewer. `None` for a process that goes on, with the signal's frames on
-    /// top where it has one. Otherwise how its run ends: [`VmError::StackExhausted`], or a wait of Level 0.
+    /// Before a quantum of `budget` steps: asks whether the stacks of `process` are within their bound, and
+    /// secures their room for the quantum, or makes it shorter. `None` where the quantum runs. Otherwise how
+    /// it has ended.
+    ///
+    /// A process that is over the bound where no signal may come takes the quantum step by step here, until
+    /// one may or the stacks are within the bound. A question for each quantum alone could meet the same
+    /// cleanup every time, in a recursion whose levels have as many steps as a quantum.
     #[cold]
     #[inline(never)]
     pub(crate) fn poll_stacks(
@@ -46,6 +62,35 @@ impl Interpreter {
         process: &mut Process,
         budget: &mut u32,
     ) -> Option<Step> {
+        match self.ask_stacks(heap, process, budget) {
+            Asked::Runs => return None,
+            Asked::Ends(step) => return Some(step),
+            Asked::Waits => {}
+        }
+        if let Some(step) = self.begin_quantum(heap, process) {
+            return Some(step);
+        }
+        heap.with_growth_alarm(|heap| {
+            loop {
+                match self.step(heap, process) {
+                    Step::Continue => {}
+                    step => return Some(step),
+                }
+                *budget -= 1;
+                if *budget == 0 {
+                    return Some(Step::Yield);
+                }
+                match self.ask_stacks(heap, process, budget) {
+                    Asked::Runs => return None,
+                    Asked::Ends(step) => return Some(step),
+                    Asked::Waits => {}
+                }
+            }
+        })
+    }
+
+    /// One question of [`poll_stacks`](Self::poll_stacks), and the signal where it may come.
+    fn ask_stacks(&mut self, heap: &mut Heap, process: &mut Process, budget: &mut u32) -> Asked {
         let bound = self.world.stack_bound();
         let bytes = process.stack_bytes();
         let within = bytes <= bound;
@@ -53,8 +98,8 @@ impl Interpreter {
         if within && bytes.saturating_add(room(bound)) < process.stack_end {
             process.stack_end = 0;
         }
-        // Where the process ends. Before a signal the room is there twice: a process that is waiting, unwinding
-        // or in a cleanup is not signalled now and asked again after the quantum.
+        // Where the process ends. Before a signal the room is there twice: one for a process that is waiting,
+        // unwinding or in a cleanup, where no signal comes, and one for the signal and what it runs.
         let end = match process.stack_end {
             0 => bound.saturating_add(2 * room(bound)),
             end => end,
@@ -65,30 +110,39 @@ impl Interpreter {
             0
         };
         if within && steps == *budget {
-            return None;
+            return Asked::Runs;
         }
-        // Or the system refuses most of what the quantum needs, and there will be no more room than this.
-        let last = bytes > bound.saturating_add(room(bound)) || steps < *budget / 4;
-        let interrupts = process.stack_end == 0
-            && process.state == ProcessState::Runnable
-            && process.frames.last().is_some_and(|top| !top.is_native())
-            && (last || !process.cancel.is_masked());
-        if !interrupts {
+        // Once signalled it has the room up to its end.
+        if process.stack_end != 0 || process.state != ProcessState::Runnable {
             if steps == 0 {
                 return self.stack_exhausted(heap, process);
             }
             *budget = steps;
-            return None;
+            return Asked::Runs;
         }
-        if steps != 0 && !self.at_cancellation_point(heap, process) {
-            heap.end_quantum_at_safepoint();
-            *budget = steps;
-            return None;
+        // Or the system refuses most of what the quantum needs, and there will be no more room than this.
+        let last = bytes > bound.saturating_add(room(bound)) || steps < *budget / 4;
+        let may_come = match process.frames.last() {
+            Some(top) if !top.is_native() && (last || !process.cancel.is_masked()) => {
+                // Without room for a step it comes wherever the process is. Else at a place of its own, and
+                // not on top of an `ensure:` whose cleanup block is yet to begin, which only the last resort
+                // meets: that cleanup would never run.
+                steps == 0
+                    || (top.marker != Marker::MaskedCleanup
+                        && self.at_cancellation_point(heap, process))
+            }
+            _ => false,
+        };
+        if !may_come {
+            return match steps {
+                0 => self.stack_exhausted(heap, process),
+                _ => Asked::Waits,
+            };
         }
         if let Some(step) = self.settle_level0_for_stacks(heap, process) {
             return match step {
-                Step::Continue | Step::ModeSwitch => None,
-                parked => Some(parked),
+                Step::Continue | Step::ModeSwitch => Asked::Runs,
+                parked => Asked::Ends(parked),
             };
         }
         process.stack_end = bytes.max(bound).saturating_add(room(bound));
@@ -118,8 +172,8 @@ impl Interpreter {
             &message,
             FaultCompletion::Discard,
         ) {
-            Step::Continue | Step::ModeSwitch => None,
-            step => Some(step),
+            Step::Continue | Step::ModeSwitch => Asked::Runs,
+            step => Asked::Ends(step),
         }
     }
 
@@ -137,16 +191,16 @@ impl Interpreter {
             })
     }
 
-    /// How a process ends that has used up the room above the bound as well. `None` where Level 0 takes the
-    /// process back to a live send instead, as from any other error (ADR-022 C.8).
-    fn stack_exhausted(&mut self, heap: &mut Heap, process: &mut Process) -> Option<Step> {
+    /// How a process ends that has used up the room above the bound as well. It runs on where Level 0 takes
+    /// it back to a live send instead, as from any other error (ADR-022 C.8).
+    fn stack_exhausted(&mut self, heap: &mut Heap, process: &mut Process) -> Asked {
         let error = Step::Error(VmError::StackExhausted {
             frames: process.frames.len(),
             bytes: process.stack_bytes(),
         });
         match self.level0_past_error(heap, process, error) {
-            Step::ModeSwitch => None,
-            error => Some(error),
+            Step::ModeSwitch => Asked::Runs,
+            error => Asked::Ends(error),
         }
     }
 
