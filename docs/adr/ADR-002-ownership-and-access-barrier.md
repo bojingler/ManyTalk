@@ -329,7 +329,9 @@ M3 slice A4.0 implements ADR-017 A.3 in this record's terms:
     report hands the `messageText` to the host.
   - The host (`mt_interp::traits::Host`) has no authority context, so the primitive that calls
     it authorizes what the host reads. `host_operation` and `host_service` authorize every
-    byte-object argument (`netWrite`'s bytes, `fileRead`'s path). `valueClassDeclare` authorizes
+    byte-object argument (`netWrite`'s bytes, `fileRead`'s path), and since 2026-12-28 an Array with
+    the objects in it (`netReady`'s handles, the paths of `sourcesDiverged`; `host_list`), of which the
+    host gets a copy where one of them is shared. `valueClassDeclare` authorizes
     the declaration graph to the six steps the host reads (`primitives::authorize_graph_read`:
     the Arrays and Dictionaries, the Associations or pairs in them, their Symbols); a graph
     beyond 65,536 objects fails into `InvalidDeclaration`.

@@ -584,6 +584,10 @@ with one of these names is refused when its image is built: give it another name
   something that doesn't fit. **Coordinate such processes all the same**, by transactions or by one that writes:
   otherwise their texts still come mixed, and beside a `reset` or a transaction parts can be missing, without
   an error.
+- **The poll of the sources root asks whether the process may read the Array of paths it is given, and each path**
+  (§4.1, §4.14.2; ADR-002's note on primitives). A refusal is `OwnershipError` or `AccessSuspended`, as for a single
+  String, and the host is given nothing. So it is where a Symbol that is still under construction names a method's
+  category for the compiler. In 0.10.1 and before, these were read without asking.
 - **Lending large unions no longer holds up every other process** (§4.16.3; ADR-018's amendment on what a large union
   costs). A plan that lent two unions of n footprints compared each with each, twice, while others that registered, lent or
   returned waited: nine million comparisons for two unions of 3,000, three times as many for empty footprints. Whoever had

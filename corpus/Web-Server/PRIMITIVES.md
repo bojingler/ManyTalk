@@ -48,11 +48,11 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   remote binding, …); in M1 the kind is not passed to the image, so the Smalltalk message text
   describes the operation, not the operating-system reason.
 - **Authority**: the host reads the bytes of `netWrite`, the path of `fileRead`, the path and
-  contents of `fileWrite`, the paths and bytes of the `data*` primitives and the names and bytes of
-  the `trust*` ones without an authority
+  contents of `fileWrite`, the paths and bytes of the `data*` primitives, the names and bytes of
+  the `trust*` ones, the handles of `netReady` and the paths of `sourcesDiverged` without an authority
   context of its own, so the primitive authorizes
   the read first, under the calling process's authority (ADR-002, the note on primitives; §4.1).
-  A byte object the process may not read (another principal's, through a retained alias)
+  A byte object, or an Array, the process may not read (another principal's, through a retained alias)
   signals `OwnershipError` before anything is read, sent, written or submitted.
 - **Suspension**: `netAccept`, `netConnect`, `netRead`, `netWrite` and
   `netReady` block in the operating system;

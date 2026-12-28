@@ -256,6 +256,59 @@ PrimitiveBarrierTest >> testHostOperationsRefuseForeignBytes [
 ]
 
 { #category : #tests }
+PrimitiveBarrierTest >> testHostOperationsRefuseForeignLists [
+	"sourcesDiverged hands the host an Array of paths, and netReady one of handles. The host reads both
+	without an authority context, so the primitive asks for the Array, empty or not, and for each text in
+	it. This host has no sources root: a poll that reached it fails with another Error."
+	self withKeeper: [ :keeper | | paths path none handles |
+		paths := self foreign: [ Array with: 'Package/A.class.st' ] keptBy: keeper.
+		path := self foreign: [ ByteBuffer new: 4 ] keptBy: keeper.
+		none := self foreign: [ Array new: 0 ] keptBy: keeper.
+		handles := self foreign: [ Array with: 999999 ] keptBy: keeper.
+		self should: [ SystemSources primDiverged: paths texts: 0 ] raise: OwnershipError.
+		self should: [ SystemSources primDiverged: { 'Package/A.class.st'. path } texts: 0 ] raise: OwnershipError.
+		self should: [ SystemSources primDiverged: none texts: 0 ] raise: OwnershipError.
+		self should: [ NetSocket primReady: handles timeout: 0 ] raise: OwnershipError ]
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testAListInASharedRegionReachesTheHostUnlessItIsLent [
+	"The host is given a copy of an Array in a shared region, and refuses it itself: it has no sources
+	root. While the region is lent, the process may not read the Array (§4.15.4)."
+	| region paths handles asked poll |
+	region := SharedRegion create.
+	paths := region allocateDuring: [ Array with: (ByteBuffer new: 4) ].
+	handles := region allocateDuring: [ Array with: 999999 ].
+	asked := SharedStorage size: 1 initial: false.
+	poll := [ [ SystemSources primDiverged: paths texts: 0 ] on: Error do: [ :e | e return: e class name ] ].
+	self assert: #Error equals: poll value.
+	TaskScope run: [ :scope |
+		scope
+			fork: [ [ asked at: 1 ] whileFalse: [ Processor yield ] ]
+			under: (BorrowRequest exclusive: region control wholeRegionFootprint).
+		[ self assert: #AccessSuspended equals: poll value.
+		self should: [ NetSocket primReady: handles timeout: 0 ] raise: AccessSuspended ]
+			ensure: [ asked at: 1 put: true ].
+		scope join ]
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testASymbolUnderConstructionIsReadWithAuthority [
+	"§1.3: a Symbol before complete is storage like any other. Each of these primitives takes one as a
+	name and reads its bytes."
+	self withKeeper: [ :keeper | | name scope model |
+		name := self foreign: [ (Symbol basicNew: 3) basicAt: 1 put: 97; yourself ] keptBy: keeper.
+		scope := ReferenceFreeLinkFixture.
+		model := MethodCompiler modelFor: 'alpha ^ 1' in: scope.
+		self should: [ name basicAt: 1 ] raise: OwnershipError.
+		self should: [ Compiler primCompile: 'alpha ^ 1' in: scope classified: name ] raise: OwnershipError.
+		self should: [ model privateAssembleIn: scope source: nil category: name ] raise: OwnershipError.
+		self
+			should: [ ValueClass privateNamed: name fields: #(alpha) equalityKey: #(alpha) constraints: nil ]
+			raise: OwnershipError ]
+]
+
+{ #category : #tests }
 PrimitiveBarrierTest >> testValueClassDeclarationRefusesForeignArguments [
 	"The host reads a declaration's Arrays, Dictionaries, Associations and Symbols, down to the
 	pairs of an export projection. Each is authorized first, so a foreign one fails before any

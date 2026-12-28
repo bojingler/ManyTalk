@@ -436,7 +436,8 @@ pub struct ClassDefinitionSpec {
 /// A host has no authority context, so it reads application storage only where the calling
 /// primitive has authorized the read under the process's authority (§4.1, ADR-002, WS-K1
 /// note). For [`net_operation`](Self::net_operation) and [`submit`](Self::submit) that is
-/// every byte-object argument. For [`define_value_class`](Self::define_value_class) it is the
+/// every byte-object argument, and every object with slots and what lies directly in them. For
+/// [`define_value_class`](Self::define_value_class) it is the
 /// argument graph to six steps: the Arrays and Dictionaries, the Associations or pairs in them,
 /// and their Symbols. A host that reads anything else of an argument needs the primitive to
 /// authorize it first.
@@ -613,8 +614,9 @@ pub trait Host {
     /// and arguments; the answer is pushed as the primitive's result. Also the fallback of the
     /// suspending primitives when [`submit`](Self::submit) is not supported, so a host without
     /// a service pool still works for a process stepped outside the scheduler. The primitive
-    /// has authorized the read of every byte-object argument; the host reads no other argument
-    /// contents, and keeps no oop of `args` past the call (the trait's contract above).
+    /// has authorized the read of every byte-object argument, and of an Array and the objects in it;
+    /// the host reads no other argument contents, and keeps no oop of `args` past the call (the trait's
+    /// contract above).
     fn net_operation(
         &mut self,
         heap: &mut Heap,

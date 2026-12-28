@@ -2231,7 +2231,7 @@ pub fn value_class_declare(
         heap,
         process,
         call,
-        &[fields, key, constraints, projection],
+        &[name, fields, key, constraints, projection],
         DECLARATION_DEPTH,
     ) {
         return Ok(refused);
@@ -2808,7 +2808,11 @@ pub fn compiled_method_assemble(
     let category = if category == interp.nil {
         None
     } else if interp.is_instance_of_well_known(heap, category, well_known_classes::SYMBOL) {
-        Some(String::from_utf8_lossy(heap.bytes(category)).into_owned())
+        // A Symbol under construction is storage of whoever builds it.
+        match string_bytes(interp, heap, process, category) {
+            Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+            Err(f) => return Ok(fault(interp, heap, process, call, f)),
+        }
     } else {
         return Ok(PrimResult::Fail);
     };
@@ -3032,7 +3036,9 @@ pub fn primitive_effect(
     call: &PrimCall,
 ) -> Out {
     let name = call.arg(process, 0);
-    if !interp.is_instance_of_well_known(heap, name, well_known_classes::SYMBOL) {
+    if !interp.is_instance_of_well_known(heap, name, well_known_classes::SYMBOL)
+        || !heap.is_completed(name)
+    {
         return Ok(PrimResult::Fail);
     }
     let effect = {

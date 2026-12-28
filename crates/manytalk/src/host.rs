@@ -1265,7 +1265,8 @@ fn hex_of(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// `nil`, or an Array of Strings: the paths `sourcesDiverged` is asked about.
+/// `nil`, or an Array of Strings: the paths `sourcesDiverged` is asked about. The primitive has
+/// authorized the read of the Array and of each text, or has handed copies over.
 fn optional_paths(heap: &Heap, oop: Oop) -> Result<Option<Vec<String>>, HostError> {
     if oop == heap.nil() {
         return Ok(None);

@@ -915,7 +915,11 @@ pub fn compiler_compile(
     let category = if category == interp.nil {
         None
     } else if interp.is_instance_of_well_known(heap, category, well_known_classes::SYMBOL) {
-        Some(String::from_utf8_lossy(heap.bytes(category)).into_owned())
+        // A Symbol under construction is storage of whoever builds it.
+        match string_arg(interp, heap, process, category) {
+            Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+            Err(f) => return Ok(fault(interp, heap, process, call, f)),
+        }
     } else {
         return Ok(PrimResult::Fail);
     };
@@ -997,7 +1001,8 @@ pub fn compiler_warnings(
 /// F row H5) and the names and bytes of the trust suite's (row H8) are among the argument contents a host operation reads
 /// ([`crate::traits::Host::net_operation`]), and the host has no authority context, so the
 /// primitive is their barrier (§4.1, ADR-002): an argument another principal owns fails with
-/// `OwnershipError` before anything is read or submitted.
+/// `OwnershipError` before anything is read or submitted. An argument with slots is asked for where it
+/// is read ([`host_list`]).
 fn authorize_host_arguments(
     interp: &Interpreter,
     heap: &Heap,
@@ -1023,11 +1028,12 @@ fn authorize_host_arguments(
 /// a byte-object argument whose 64-bit units are shared locations — a region-0 object's or a shared
 /// region's — is handed over as a private copy read unit by unit through `Plain`'s versioned
 /// protocol (the host has no access mode, and these primitives are refused inside transactions,
-/// H.2), each unit one shared access; every other argument as itself. The copies are allocated in
-/// the process's home region (the runtime's objects, ADR-018 C.2), each a GC point: the caller
-/// has authorized the arguments ([`authorize_host_arguments`]) and holds nothing across. A loan over a
-/// shared region may begin there, so each argument in one is asked for again before it is read; where
-/// it is refused, the host has seen nothing.
+/// H.2), each unit one shared access; an object with slots, and the bytes in them, as [`host_list`]
+/// answers it; every other argument as itself. The copies are allocated in the process's home region
+/// (the runtime's objects, ADR-018 C.2), each a GC point: the caller has authorized the arguments
+/// ([`authorize_host_arguments`]) and holds nothing across. A loan over a shared region may begin
+/// there, so each argument in one is asked for again before it is read; where it is refused, the host
+/// has seen nothing.
 fn host_arguments(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1037,38 +1043,27 @@ fn host_arguments(
     let mark = interp.scratch.len();
     for i in 0..call.arity {
         let arg = call.arg(process, i);
-        if !(arg.is_reference()
-            && heap.format(arg) == Format::Bytes
-            && mt_authority::shares(&interp.authority, heap, arg))
-        {
+        if !arg.is_reference() || arg == interp.nil {
             continue;
         }
         let read = mt_authority::Access::Read;
-        if let Err(f) = crate::local_grants::resolve_again(interp, heap, process, arg, read) {
-            interp.scratch.truncate(mark);
-            return Ok(Err(f));
+        let copy = match heap.format(arg) {
+            Format::Bytes if mt_authority::shares(&interp.authority, heap, arg) => {
+                match crate::local_grants::resolve_again(interp, heap, process, arg, read) {
+                    Ok(()) => Ok(host_bytes(interp, heap, process, arg)?),
+                    Err(f) => Err(f),
+                }
+            }
+            Format::Pointers => host_list(interp, heap, process, call, i)?,
+            _ => continue,
+        };
+        match copy {
+            Ok(copy) => interp.scratch.extend([small(i as i64), copy]),
+            Err(f) => {
+                interp.scratch.truncate(mark);
+                return Ok(Err(f));
+            }
         }
-        let bytes = mt_authority::bytes_in_trusted(
-            &mut mt_authority::Plain,
-            &interp.authority,
-            heap,
-            arg,
-            mt_authority::Trusted::primitive(),
-        )
-        .map_err(|_| VmError::Layout("host argument bytes"))?
-        .into_owned();
-        let class = heap.class_index(arg);
-        let tag = interp.runtime_tag(process)?;
-        let copy = interp.alloc(
-            heap,
-            process,
-            AllocRequest::bytes(class, bytes.len())
-                .with_tag(tag)
-                .for_runtime(),
-        )?;
-        heap.set_bytes(copy, &bytes);
-        interp.scratch.push(small(i as i64));
-        interp.scratch.push(copy);
     }
     let mut args: Vec<Oop> = (0..=call.arity)
         .map(|i| process.stack[call.base - 1 + i])
@@ -1082,11 +1077,98 @@ fn host_arguments(
     Ok(Ok(args))
 }
 
+/// A copy for the host of `shared`, a byte object of region 0 or a shared region, which the process has
+/// just been admitted to read.
+fn host_bytes(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    shared: Oop,
+) -> Result<Oop, VmError> {
+    let bytes = mt_authority::bytes_in_trusted(
+        &mut mt_authority::Plain,
+        &interp.authority,
+        heap,
+        shared,
+        mt_authority::Trusted::primitive(),
+    )
+    .map_err(|_| VmError::Layout("host argument bytes"))?
+    .into_owned();
+    let class = heap.class_index(shared);
+    let tag = interp.runtime_tag(process)?;
+    let copy = interp.alloc(
+        heap,
+        process,
+        AllocRequest::bytes(class, bytes.len())
+            .with_tag(tag)
+            .for_runtime(),
+    )?;
+    heap.set_bytes(copy, &bytes);
+    Ok(copy)
+}
+
+/// Argument `i` of a host operation, an object whose slots the host reads, and the bytes of the byte
+/// objects in them: the handles of `netReady`, the paths of `sourcesDiverged`. Whether the process may read
+/// the object and each one in its slots is asked here, since the host cannot ask; a refusal is answered
+/// before the host has seen anything. Where the object, or a byte object in it, is shared, the host is given an Array of
+/// the process's own with copies. An allocation for one copy can let a loan begin, so each element is
+/// asked for directly before it is read.
+fn host_list(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    i: usize,
+) -> Result<Result<Oop, AccessFault>, VmError> {
+    let read = mt_authority::Access::Read;
+    let list = call.arg(process, i);
+    let size = interp.logical_len(heap, list);
+    // The object itself first: one without elements is refused as well.
+    let elements = crate::local_grants::resolve_object_of(interp, heap, process, list, read)
+        .and_then(|_| super::read_arguments(interp, heap, process, list, size));
+    let elements = match elements {
+        Ok(elements) => elements,
+        Err(f) => return Ok(Err(f)),
+    };
+    let mut copied = mt_authority::shares(&interp.authority, heap, list);
+    let mark = interp.scratch.len();
+    interp.scratch.extend(elements);
+    for at in mark..mark + size {
+        let element = interp.scratch[at];
+        if !element.is_reference() {
+            continue;
+        }
+        if let Err(f) = crate::local_grants::resolve_object_of(interp, heap, process, element, read)
+        {
+            interp.scratch.truncate(mark);
+            return Ok(Err(f));
+        }
+        if heap.format(element) == Format::Bytes
+            && mt_authority::shares(&interp.authority, heap, element)
+        {
+            interp.scratch[at] = host_bytes(interp, heap, process, element)?;
+            copied = true;
+        }
+    }
+    let list = if copied {
+        let copy = interp.new_runtime_object(heap, process, well_known_classes::ARRAY, size)?;
+        for slot in 0..size {
+            rt_set_slot(heap, copy, slot, interp.scratch[mark + slot])?;
+        }
+        copy
+    } else {
+        call.arg(process, i)
+    };
+    interp.scratch.truncate(mark);
+    Ok(Ok(list))
+}
+
 /// The synchronous `Web-*` host primitives: forwarded to `Host::net_operation` by name; a
 /// declined operation fails into the method body. A process the host does not admit to the
 /// operation (`Host::admits`; since slice WS-MC1b `manytalk mcp`'s line channel, its serving
 /// process's alone) fails before anything is read or done. A byte-object argument the process may
-/// not read fails with `OwnershipError` first ([`authorize_host_arguments`]); a shared one is
+/// not read fails with `OwnershipError` first ([`authorize_host_arguments`]), and so does an Array that
+/// it may not read, or that holds such an object ([`host_list`]); a shared one is
 /// handed over as a copy read through the mode ([`host_arguments`]). Every one of them may wait —
 /// for the disk, or for a free thread of the service pool, which even the clock's go through —, and
 /// a stop waits for it; what is queued behind the process runs on other workers meanwhile
@@ -3686,7 +3768,7 @@ pub fn compaction_set(
     call: &PrimCall,
 ) -> Out {
     let argument = call.arg(process, 0);
-    let Some(setting) = is_symbol(interp, heap, argument)
+    let Some(setting) = is_completed_symbol(interp, heap, argument)
         .then(|| mt_heap::Compaction::parse(&String::from_utf8_lossy(heap.bytes(argument))))
         .flatten()
     else {

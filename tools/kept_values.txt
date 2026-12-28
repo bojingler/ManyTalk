@@ -56,7 +56,6 @@ crates/mt-interp/src/primitives/remote.rs | stand_in_oid | BYTE_ARRAY | made | a
 crates/mt-interp/src/primitives/sha384.rs | sha384_digest | BYTE_ARRAY | read | the digest of completed bytes, and the ByteArray it is answered in
 crates/mt-interp/src/primitives/system.rs | class_bind | SYMBOL | completed | the name of a class, which is refused unless it is the table's own Symbol
 crates/mt-interp/src/primitives/system.rs | code_modification_state | SYMBOL | compared | with the names of globals
-crates/mt-interp/src/primitives/system.rs | compaction_set | SYMBOL | read | the name of a setting
 crates/mt-interp/src/primitives/system.rs | compiler_compile | STRING SYMBOL | read | source and category go on as text
 crates/mt-interp/src/primitives/system.rs | compiler_evaluate | STRING | read | the source goes on as text
 crates/mt-interp/src/primitives/system.rs | compiler_warnings | STRING | read | the source goes on as text

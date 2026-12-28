@@ -4225,13 +4225,18 @@ impl Host for Told {
         Err(HostError::Unsupported)
     }
 
+    /// Notes the paths it is given, too.
     fn net_operation(
         &mut self,
-        _heap: &mut Heap,
+        heap: &mut Heap,
         _roots: &mut dyn Roots,
-        _op: &str,
-        _args: &[Oop],
+        op: &str,
+        args: &[Oop],
     ) -> Result<Oop, HostError> {
+        if op == "sourcesDiverged" {
+            let paths = (0..heap.len(args[1])).map(|i| heap.bytes(heap.slot(args[1], i)).to_vec());
+            self.written.lock().unwrap().extend(paths);
+        }
         Ok(Oop::small_integer(0).unwrap())
     }
 }
@@ -4413,6 +4418,27 @@ fn a_loan_that_begins_while_the_arguments_of_the_host_are_copied_keeps_them_from
     );
     assert_eq!(answer, "#(#AccessSuspended 0)");
     assert_eq!(written, [vec![0, 0, 0]], "what the host was given, once");
+}
+
+/// The same for the texts of one Array: the copies are the host's, and while one is made a loan can begin
+/// over the next.
+#[cfg(debug_assertions)]
+#[test]
+fn a_loan_that_begins_while_a_list_for_the_host_is_copied_keeps_it_from_the_host() {
+    let ask = "SystemSources primDiverged: data texts: 0";
+    let (answer, given) = while_lent(
+        mt_interp::held::Point::Allocation(42),
+        "Array with: (ByteBuffer new: 42) with: (ByteBuffer new: 3)",
+        ask,
+        ("(data at: 2) at: 1 put: 9", "(data at: 2) at: 1 put: 0"),
+        ask,
+    );
+    assert_eq!(answer, "#(#AccessSuspended 0)");
+    assert_eq!(
+        given,
+        [vec![0; 42], vec![0; 3]],
+        "what the host was given, once"
+    );
 }
 
 /// §15.1, §15.3: an actor gets the arguments that were validated when they were sent. Their Array lies in a
