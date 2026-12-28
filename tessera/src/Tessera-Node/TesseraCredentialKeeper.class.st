@@ -10,7 +10,7 @@ I change the machine's key pair, too, where a rotation order names it (§6.5.3, 
 Class {
 	#name : #TesseraCredentialKeeper,
 	#superclass : #IdentityObject,
-	#instVars : [ 'store', 'connections', 'port', 'teller', 'random', 'link', 'answered', 'refused', 'dueAt', 'wait', 'told', 'attempts', 'failing', 'stays', 'askedAt', 'begunAt', 'orders', 'asking', 'askedOn', 'askAgainAt', 'askWait', 'askTold', 'asks', 'unable', 'destroying' ],
+	#instVars : [ 'store', 'connections', 'port', 'teller', 'random', 'link', 'answered', 'refused', 'dueAt', 'wait', 'told', 'attempts', 'failing', 'stays', 'askedAt', 'begunAt', 'orders', 'asking', 'askedOn', 'askAgainAt', 'askWait', 'askTold', 'asks', 'unable', 'destroying', 'stood', 'endings', 'endingToldAt' ],
 	#category : 'Tessera-Node'
 }
 
@@ -32,6 +32,7 @@ TesseraCredentialKeeper >> ask [
 	| made |
 	attempts := attempts + 1.
 	answered := false.
+	stood := false.
 	begunAt := self now.
 	made := [ self needsEnrollment ifTrue: [ self enroll ] ifFalse: [ self renew ] ]
 		on: NetError, TesseraTrustRefused, TesseraTrustUnavailable
@@ -55,7 +56,7 @@ TesseraCredentialKeeper >> connections [
 
 { #category : #private }
 TesseraCredentialKeeper >> end [
-	"What I asked on my link is over, or the channel on which this machine stayed has ended: that one is opened again at once, unless it stood for less than a second, when I wait as after an attempt that brought nothing."
+	"What I asked on my link is over, or the channel on which this machine stayed has ended: that one is opened again at once, unless it stood for less than a second, when I wait as after an attempt that brought nothing. So is one that had been answered on and gave no answer to a later question (stood): a path had forgotten it, or the issuer's process ended meanwhile."
 	| ended |
 	ended := link.
 	link := nil.
@@ -72,6 +73,11 @@ TesseraCredentialKeeper >> end [
 			dueAt := self now + (TesseraProfile orderCheckIntervalMicros // 1000).
 			^ self ].
 		self now - begunAt < 1000 ifTrue: [ ^ self waitLonger ].
+		wait := 50.
+		dueAt := self now.
+		^ self ].
+	stood ifTrue: [
+		self tellEnding: (ended failure ifNil: [ 'the connection ended' ]).
 		wait := 50.
 		dueAt := self now.
 		^ self ].
@@ -151,7 +157,10 @@ TesseraCredentialKeeper >> setStore: aStore port: aPort teller: aBlock [
 	askAgainAt := 0.
 	askWait := 50.
 	asks := 0.
-	unable := Set new
+	unable := Set new.
+	stood := false.
+	endings := 0.
+	endingToldAt := nil
 ]
 
 { #category : #keeping }
@@ -198,7 +207,18 @@ TesseraCredentialKeeper >> take: anAnswer [
 	refused := false.
 	told := nil.
 	stays ifFalse: [ ^ link close ].
-	dueAt := self now + (TesseraProfile orderCheckIntervalMicros // 1000)
+	stood := true.
+	dueAt := self now + self quietMillis
+]
+
+{ #category : #private }
+TesseraCredentialKeeper >> tellEnding: aString [
+	"My channel gave no answer any more, for aString, and I make another. The operator hears of the first at once and of further ones once an hour, with their number: again and again it means a path that forgets quiet connections."
+	endings := endings + 1.
+	(endingToldAt notNil and: [ self now - endingToldAt < 3600000 ]) ifTrue: [ ^ self ].
+	teller value: 'the channel to the identity authority gave no answer (' , aString , ') and is made again' , (endings = 1 ifTrue: [ '' ] ifFalse: [ ', ' , endings printString , ' times since the last such line' ]).
+	endings := 0.
+	endingToldAt := self now
 ]
 
 { #category : #private }
@@ -294,6 +314,20 @@ TesseraCredentialKeeper >> restMillis [
 	(asking isNil and: [ self wantsRotation ]) ifTrue: [ due add: askAgainAt ].
 	due isEmpty ifTrue: [ ^ nil ].
 	^ (due inject: due first into: [ :least :each | least min: each ]) - self now
+]
+
+{ #category : #bounds }
+TesseraCredentialKeeper class >> quietMillisWithin: orderCheckMillis [
+	"How long a machine that stays lets its channel to the issuer be quiet before it asks again: 30 s, or orderCheckMillis, Appendix A's order check interval, where that is shorter. The issuer tells it of every change on this channel, unasked. But a path that forgot the connection, as a firewall does that starts again, tells nobody, and whoever only listens never learns of it. So the machine asks: a question that finds no answer ends the channel (stay), the next one brings the newest floor, and a revocation reaches every machine that reaches the issuer within three quarters of a minute."
+	^ 30000 min: orderCheckMillis
+]
+
+{ #category : #keeping }
+TesseraCredentialKeeper >> quietMillis [
+	"How long I leave my channel quiet this time: as long as I may (quietMillisWithin:), less up to a quarter of it by chance. After the issuer's process started again all machines come back within a few seconds; so they do not go on asking all at once."
+	| most |
+	most := self class quietMillisWithin: TesseraProfile orderCheckIntervalMicros // 1000.
+	^ most - (random nextInt: most // 4)
 ]
 
 { #category : #keeping }

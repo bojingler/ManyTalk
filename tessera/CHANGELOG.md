@@ -33,6 +33,16 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   request after more than a second of quiet takes some 10 ms longer (a median of 48 to 50 ms, where it was 38 to 39), and
   some 25 where the node that the caller asks first does not lead.
 
+### How soon a revocation counts (2026-12-28)
+
+- **A node or a journal on a forgotten path hears of a revocation within some 40 seconds, and not after ten minutes.** The
+  authority tells every machine that stays on its channel of a new floor at once. Where a firewall had started again and
+  forgotten that channel, nobody was told, and the machine, which only listened there, found out when it asked for its
+  orders, once in ten minutes: until then it went on trusting the machine that was revoked. It asks after half a minute
+  of quiet now. Measured with leases of an hour, as the guide has them: 27 seconds for a node and for the journal, where
+  both took 597. The tests' leases of 20 seconds had hidden it at the nodes. What counts when is in
+  [docs/deploying.md](docs/deploying.md), "Excluding a machine".
+
 ### Repairs after the cases of ManyTalk 0.11 (2026-12-28)
 
 - **A store into a frozen `Array` is found.** The home compares what a turn froze with what it holds when the turn ends;

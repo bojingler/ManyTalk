@@ -271,7 +271,7 @@ lag bound, 1 hour; a manifest qualifies once verified copies of its checkpoint a
 | Rotation period of the credential epoch | 30 days | `credentialRotationMicros` |
 | The floor | one period behind the epoch; three epochs stand at most | – |
 | Revocations that a floor lists | 1,024; past half of them the epoch comes early | `revocationsBound` |
-| Order check interval | 10 minutes | `orderCheckIntervalMicros` |
+| Order check interval | 10 minutes; a machine that stays on its channel to the issuer asks after 22.5 to 30 seconds of quiet, by chance, and never later than the interval | `orderCheckIntervalMicros`, `TesseraCredentialKeeper quietMillis` |
 | An opening message, a request, an answer | 131,072 bytes | `openingBound` |
 | Its elements, at all depths (the port's own bound) | 128 | `openingElements` |
 | The elements of a credential or a floor (the port's own bound) | 4,608 | `recordElements` |

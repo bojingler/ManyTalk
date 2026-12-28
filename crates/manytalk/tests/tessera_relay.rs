@@ -1086,6 +1086,38 @@ fn a_path_that_forgot_its_connections_is_opened_anew() {
     });
 }
 
+/// The same for the path to the authority, on which a node has two channels: one for its lease, and
+/// one on which it stays, to be told of a new floor (§6.5.3). It says nothing on that one for long,
+/// and so would never miss an answer; whoever was revoked meanwhile would be believed for the ten
+/// minutes of Appendix A's order check interval. So it asks when the channel was quiet for half a
+/// minute (`TesseraCredentialKeeper quietMillis`), and both are opened anew.
+#[test]
+fn a_node_that_only_listens_finds_a_forgotten_path() {
+    with_group("listening", |mut group| {
+        let node = (group.call() + 1) % 3;
+        let relay = &group.authority[node + 1];
+        let (before, held) = (relay.links().len(), relay.open().len());
+        assert_eq!(held, 2, "node {} at the authority", node + 1);
+        relay.stall_present(&Way::BOTH);
+        let since = Instant::now();
+        let quiet = Duration::from_secs(30);
+        within(quiet + SILENCE * 2, "both channels made again", || {
+            let links = relay.links();
+            let new = links[before..]
+                .iter()
+                .filter(|link| link.carried_messages());
+            (new.count() >= 2).then_some(())
+        });
+        let began: Vec<Duration> = relay.links()[before..]
+            .iter()
+            .map(|link| link.began - since)
+            .collect();
+        println!("opened anew to the authority after {began:?}");
+        group.commits(5);
+        group.finish();
+    });
+}
+
 /// The same for a caller: its request is lost with the channels, and so would be an answer. It gives
 /// each channel up for its silence, asks again under the same key (§1.4), and is answered long
 /// before the minute that it waits for an answer from a node that lives. The count at the end says

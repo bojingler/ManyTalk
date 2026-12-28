@@ -256,7 +256,10 @@ is good for 30 to 60 days after a machine got it. Nobody has to do anything for 
 Each process asks the authority for its machine's credential when it starts, and once every ten
 minutes after that (Appendix A, "Order check interval"; `TesseraCredentialKeeper`), on a channel
 that it opens for the purpose. A node, and the journal's process, stay on that channel, and the
-authority tells them of a new epoch or floor at once (TM7's slice 7g). They open their other
+authority tells them of a new epoch or floor at once (TM7's slice 7g). They ask again after half a minute
+of quiet, so that they find out when the path has forgotten the channel. The operator reads then `the channel to
+the identity authority gave no answer (…) and is made again`: the first time at once, and once an hour at most with
+the number of times since. Again and again, it means a firewall or a router that forgets quiet connections early. They open their other
 channels again under the new credential, each beside the old one, which closes once the new one is
 open, so that a floor that rises interrupts nothing that is in reach. A caller's process asks again
 when it finds its credential refused. While the authority is down a process goes on with the
@@ -292,6 +295,18 @@ manytalk run --project tessera --kernel corpus \
 | `rotate: 'node-3'` | it is to change its key pair and goes on working (next section) |
 | `withdrawOrder: '<order>'` | it is not to, after all, and has not yet |
 | `stateOf: 'node-3'` | you want to see its number, credentials and unused orders, and the floor |
+
+**How soon a revocation counts.** Each process refuses the machine from the moment at which it has the new floor:
+
+| The process | It has the new floor |
+|---|---|
+| stays on its channel to the authority: a node, the journal | in less than a second |
+| the same, where the path forgot that channel (a firewall that started again) | after some 40 seconds at most; before ManyTalk 0.11 after ten minutes |
+| a caller's | with the next channel that it opens to the authority or to a node that has the floor; it holds no state that others rely on |
+| cannot reach the authority | not before it can again, or before a channel opens between it and a machine that has the floor: a floor passes when a channel opens, and not on one that is open |
+
+So a machine that is cut off from the authority may go on trusting one that you revoked. If a key is in other hands
+and a part of the network is cut off, stop the revoked machine itself, or the processes in that part.
 
 - **To bring a revoked node back**, ask for `expect:roles:`, which writes `node-3.prov` and the new
   secret, `node-3.p2`, into the directories of the authority's machine; stop the node, carry the two

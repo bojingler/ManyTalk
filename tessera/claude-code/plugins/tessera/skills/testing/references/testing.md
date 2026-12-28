@@ -579,6 +579,7 @@ history. The cases (TM7's slice 7l):
 | M2-04 | repeats a connection and a record, exchanges two records | no effect |
 | M2-05 | stalls the leader's connections and tells nobody | another leads; every strict read counts right |
 | M2-05 | stalls the connections that a node or the caller has, and passes new ones on: a path that forgot them (slice 7n) | after ten seconds of silence others are opened, and the caller has its answer |
+| M2-05 | does the same to a node's channels to the authority, on one of which it only listens | both are opened anew, the quiet one too, within 50 seconds |
 | M2-06 | loses what the leader sends, or what it is sent | another leads, and it learns so |
 | M2-07 | cuts at each stage of a connection | a connection that failed; the retry answers once |
 | M2-08 | passes the largest openings on in pieces of 1, 536 and 1,460 bytes, and slower than the deadline | they open; the slow one ends at the deadline |
