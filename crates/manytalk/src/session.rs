@@ -1786,6 +1786,13 @@ impl Session {
         // `RuntimeDiagnostics levelZeroMode`; the workers' siblings share the world. Since slice
         // M9.0 the session's form (ADR-028 A.2: off, restricted or broad).
         interp.world.set_level0_form(options.level0);
+        // The bound of each process's stacks (ADR-003's amendment of that name): a small heap ceiling
+        // brings it down with it.
+        interp.world.set_stack_bound(
+            usize::try_from(options.heap_ceiling_bytes())
+                .unwrap_or(usize::MAX)
+                .min(mt_interp::DEFAULT_STACK_BOUND),
+        );
         // ADR-039 I (slice WS-M2): the method cache's sets where the session fixes them, before the
         // workers' siblings take this one's size.
         if let Some(sets) = options.method_cache_sets.or_else(env_method_cache_sets) {

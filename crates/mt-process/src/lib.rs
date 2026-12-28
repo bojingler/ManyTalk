@@ -667,6 +667,10 @@ pub struct Process {
     /// the process selects a lease, signalled without allocating it when the heap refuses, and
     /// replenished after use; `Oop::NULL` when none is held.
     pub reserved_exhaustion: Oop,
+    /// The bytes of the two stacks at which the process ends, once a `ResourceExhausted` for their bound
+    /// has been signalled in it and until they are within the bound again; 0 otherwise (ADR-003's
+    /// amendment "the bound of a process's stacks").
+    pub stack_end: usize,
     /// Whether the process holds an unspent tag credit its admission secured (ADR-018 D.2,
     /// G.3): the tag of the home region it creates should it ever allocate in its default
     /// domain. A child's region is created at that first allocation (`Interpreter::home_tag`,
@@ -743,6 +747,7 @@ impl Process {
             turn: None,
             invocation: None,
             reserved_exhaustion: Oop::NULL,
+            stack_end: 0,
             tag_credit: false,
             access_exit: None,
             pending: None,
@@ -792,6 +797,7 @@ impl Process {
             turn,
             invocation,
             reserved_exhaustion,
+            stack_end,
             tag_credit,
             access_exit,
             pending,
@@ -821,6 +827,7 @@ impl Process {
         *turn = None;
         *invocation = None;
         *reserved_exhaustion = Oop::NULL;
+        *stack_end = 0;
         *tag_credit = false;
         *access_exit = None;
         *pending = None;
@@ -829,12 +836,13 @@ impl Process {
     }
 
     /// Empties the vectors that hold oops — frames, stack, authorities, bindings, locals,
-    /// handlers — keeping their capacity, and drops the `Process` object reference and the
+    /// handlers — keeping their capacity, but for that of a large stack, and drops the `Process` object reference and the
     /// attempt table: a settled process kept for re-arming holds no oop a collection would have
     /// to know of.
     pub fn empty(&mut self) {
         self.frames.clear();
         self.stack.clear();
+        self.trim_stacks();
         self.alloc_authorities.clear();
         self.dyn_bindings.clear();
         self.proc_local.clear();
@@ -849,6 +857,71 @@ impl Process {
         // the last to let it go.
         self.level0 = None;
         self.state = ProcessState::Runnable;
+    }
+
+    /// Whether the storage of one of the two stacks is large ([`mt_core::Stack::is_large`]): two loads
+    /// and two compares, once for each quantum.
+    #[inline(always)]
+    pub fn has_large_stacks(&self) -> bool {
+        self.frames.is_large() || self.stack.is_large()
+    }
+
+    /// The bytes in use in the two stacks, the frames and the values.
+    pub fn stack_bytes(&self) -> usize {
+        self.frames.bytes() + self.stack.bytes()
+    }
+
+    /// Room for a quantum of `steps` steps in each stack that is large, up to `end` bytes for both as far as
+    /// it may be chosen: a stack that has too little doubles, or takes what is left up to `end`. A stack that
+    /// is not large grows in its pushes. Answers the steps that have room: fewer than `steps` where the
+    /// system refuses the storage, and 0 where hardly any is left.
+    ///
+    /// A step pushes one frame, a signal some more, and few values; an activation with many temporaries
+    /// may need more than this, which [`mt_core::Stack`] then finds for itself.
+    #[must_use]
+    pub fn secure_stacks(&mut self, steps: u32, end: usize) -> u32 {
+        self.secure_within(steps as usize, end) as u32
+    }
+
+    /// [`secure_stacks`](Self::secure_stacks) for any number of steps.
+    fn secure_within(&mut self, steps: usize, end: usize) -> usize {
+        /// The fewest steps that a quantum is worth beginning with.
+        const FEWEST: usize = 64;
+        /// The steps of `wanted` that have room in `stack`, at `each` elements a step and `beside` more.
+        fn secure<T: Copy>(
+            stack: &mut mt_core::Stack<T>,
+            wanted: usize,
+            (each, beside): (usize, usize),
+            left: usize,
+        ) -> usize {
+            let len = stack.len();
+            let needed = len.saturating_add(wanted * each + beside);
+            if !stack.is_large() || stack.capacity() >= needed {
+                return wanted;
+            }
+            let chosen = len
+                .saturating_add(left / std::mem::size_of::<T>())
+                .min(len.saturating_mul(2))
+                .max(needed);
+            if stack.try_reserve_total(chosen) || stack.try_reserve_total(needed) {
+                return wanted;
+            }
+            ((stack.capacity() - len).saturating_sub(beside) / each).min(wanted)
+        }
+        let left = end.saturating_sub(self.stack_bytes());
+        let frames = secure(&mut self.frames, steps, (1, 256), left);
+        let values = secure(&mut self.stack, steps, (4, 1024), left);
+        match frames.min(values) {
+            all if all == steps => steps,
+            0..FEWEST => 0,
+            some => some,
+        }
+    }
+
+    /// Gives the storage back that the stacks no longer need ([`mt_core::Stack::trim`]).
+    pub fn trim_stacks(&mut self) {
+        self.frames.trim();
+        self.stack.trim();
     }
 
     /// Takes the reason the process was just woken from (ADR-011 B.1): the resumed primitive
@@ -3153,6 +3226,55 @@ mod tests {
         assert!(second.accept(), "the other member still receives it");
         let mut late = Cancellation::sticky(word);
         assert!(late.accept(), "a member that polls later sees the request");
+    }
+
+    #[test]
+    fn the_stacks_get_their_room_up_to_the_end_that_is_named() {
+        let size = std::mem::size_of::<Frame>();
+        let deep = || {
+            let mut p = process();
+            // A small stack grows in its pushes and is given nothing ahead.
+            let before = p.frames.capacity();
+            assert_eq!(p.secure_stacks(1024, 0), 1024);
+            assert_eq!(p.frames.capacity(), before);
+            for _ in 0..20_000 {
+                p.push_frame(Frame::new(FrameKind::Method, Oop::NULL, 0, 0, Oop::NULL));
+            }
+            assert!(p.has_large_stacks());
+            assert_eq!(p.stack_bytes(), p.frames.len() * size + p.stack.len() * 8);
+            p
+        };
+        // Doubled where the end is far, the rest up to the end where it is near, and the quantum's room
+        // in any case.
+        let mut far = deep();
+        let frames = far.frames.len();
+        assert_eq!(far.secure_stacks(8192, 100 << 20), 8192);
+        assert_eq!(far.frames.capacity(), 2 * frames);
+        let mut near = deep();
+        let end = near.stack_bytes() + 4_000 * size;
+        assert_eq!(near.secure_stacks(3_700, end), 3_700);
+        assert_eq!(near.frames.capacity(), frames + 4_000);
+        let mut over = deep();
+        let quantum = 2 * over.frames.capacity();
+        assert_eq!(over.secure_stacks(quantum as u32, 0) as usize, quantum);
+        assert_eq!(over.frames.capacity(), frames + quantum + 256);
+        assert!(
+            !over.stack.is_large(),
+            "the values' stack is small and stays so"
+        );
+        // Where the system refuses even that, the steps are those that have room, or none.
+        let mut refused = deep();
+        let free = refused.frames.capacity() - frames;
+        if std::mem::size_of::<Frame>() > 128 && usize::BITS == 64 {
+            refused.frames.truncate(frames - 1_000);
+            let free = free + 1_000;
+            let got = refused.secure_within(usize::MAX / 256, usize::MAX);
+            assert_eq!(got, free - 256);
+            assert_eq!(refused.frames.capacity(), frames - 1_000 + free);
+        }
+        // A process kept for another life keeps no large storage.
+        far.empty();
+        assert!(!far.has_large_stacks());
     }
 
     #[test]

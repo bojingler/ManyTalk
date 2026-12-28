@@ -940,3 +940,54 @@ fn a_shift_beyond_the_limit_is_an_error_that_a_handler_takes() {
         }
     }
 }
+
+/// ADR-003's amendment "the bound of a process's stacks": at this small ceiling a recursion is found after
+/// some hundred thousand levels, whichever process it runs in, and the program goes on. It would end by
+/// itself at two million.
+#[test]
+fn a_recursion_past_the_ceiling_ends_its_process_and_not_the_program() {
+    let Some(image) = kernel() else { return };
+    let [_, ceiling] = bounds(image);
+    let rec =
+        "| var r | r := nil. r := [ :n | n = 0 ifTrue: [ 0 ] ifFalse: [ 1 + (r value: n - 1) ] ].";
+    for executor in [
+        &[][..],
+        &["--parallel"][..],
+        &["--parallel", "--jit", "off"][..],
+    ] {
+        let run = |source: &str| {
+            let mut args = vec!["run", "--image", image, "--eval", source];
+            args.extend(ceiling);
+            args.extend(executor);
+            manytalk(&args)
+        };
+        let handled = run(&format!(
+            "| f | f := [ {rec} r value: 2000000 ] future. \
+             {{ [ f value ] on: ResourceExhausted do: [ :e | e messageText ]. \
+                [ {rec} r value: 2000000 ] on: ResourceExhausted do: [ :e | e class name ]. 3 + 4 }}"
+        ));
+        assert!(
+            handled.status.success(),
+            "{executor:?}: {}",
+            stderr(&handled)
+        );
+        let text = stdout(&handled);
+        assert!(
+            text.contains("nested calls are open, and the stack of a process ends at ")
+                && text.contains("#ResourceExhausted 7"),
+            "{executor:?}: {text}"
+        );
+        // Unhandled in the main process: its failure, reported without the hundred thousand lines.
+        let unhandled = run(&format!("{rec} r value: 2000000"));
+        assert_eq!(unhandled.status.code(), Some(1), "{executor:?}");
+        let text = stderr(&unhandled);
+        assert!(
+            text.contains("Unhandled ResourceExhausted: "),
+            "{executor:?}: {text}"
+        );
+        assert!(
+            text.contains(" more …") && text.lines().count() < 200,
+            "{executor:?}: {text}"
+        );
+    }
+}

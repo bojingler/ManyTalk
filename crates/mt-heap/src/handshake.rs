@@ -79,6 +79,12 @@ pub const ATTN_SAFEPOINT: u32 = 1;
 /// Attention bit: the worker thread should leave its loop (set by the executor's shutdown; the
 /// heap never sets it and never clears it).
 pub const ATTN_STOP: u32 = 2;
+/// Attention bit: a large stack of the running process has grown past the room that its quantum was
+/// given (`mt_core::stack::growth_alarmed`; ADR-003's amendment "the bound of a process's stacks"). The
+/// worker sets it for itself, the poll ends the quantum, and [`Heap::with_growth_alarm`] clears it.
+///
+/// [`Heap::with_growth_alarm`]: crate::Heap::with_growth_alarm
+pub const ATTN_STACK: u32 = 4;
 
 /// Running Smalltalk code (or anything else that may touch the heap): not acknowledged.
 pub(crate) const RUNNING: u32 = 0;

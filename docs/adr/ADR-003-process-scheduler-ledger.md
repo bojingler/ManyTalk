@@ -113,7 +113,8 @@ admission is `AdmissionExhausted`, reported through the facility's pre-acceptanc
 ## Consequences
 
 - Deep recursion costs segment allocation, not native stack; stack overflow is an ordinary
-  resource failure.
+  resource failure. *True since the amendment "the bound of a process's stacks" (2026-12-28): until
+  then nothing bounded the stacks, and Rust's allocator ended the program.*
 - Every blocking primitive must be written as park/unpark; a primitive that blocks a worker is a
   bug.
 - Slab sizes bound the number of simultaneously accepted obligations; the corpus documents the
@@ -897,6 +898,67 @@ itself, because its body is the default action.
   and signal `CannotReturn` there. `resignalAs:` is one of them, though it unwinds to the signal's
   frame as `resume:` does: §5.5.5 defines re-signaling relative to the handler that performs it, so
   `exceptionResumeEvaluating` asks `find_handler` before `signal_of`.
+
+## Amendment (the bound of a process's stacks, 2026-12-28)
+
+**Context.** A process has two stacks, the frames and the values (ADR-036 B.10), both in Rust's memory and
+beside the heap. They grew by doubling, without a bound, and by an allocation that ends the program where the
+system refuses it. A recursion without an end is the commonest mistake there is. In a process that no step
+budget ends, a future for example, it ended the whole program.
+
+**The bound.** Both stacks together, in bytes in use: the smaller of the heap's ceiling (`--heap-limit`,
+ADR-032 E.8) and 1 GiB, for each process (`World::stack_bound`). There is no option of its own. By a run, a
+block that calls itself gets this deep:
+
+| Ceiling | Nested calls |
+|---|---|
+| 64 MB | 364 752 |
+| 256 MB | 1 458 896 |
+| 1 GiB and above | 5 835 574 |
+
+A bound on the sum of all processes' stacks was left out. It would end a process for what the others hold,
+and would need a count that every growth on every worker writes.
+
+**Where it is asked.** Once for each quantum, before it (`Interpreter::run_for`, `stack_bound.rs`), and only
+of a process with a *large* stack, whose storage has passed 1 MiB: two loads and two compares a quantum. A
+push asks nothing, and a send costs what it did. At the same place a large stack gets its room for the
+quantum ahead, by `try_reserve`: doubled, but not past the bound and its room. So the doubling happens where a
+refusal by the system can still be told.
+
+A quantum pushes a frame a step at the most, but an activation may have 65,535 temporaries. A push that finds
+no room grows a large stack by an eighth and sets a bit in the worker's attention word (`ATTN_STACK`). The
+interpreter and compiled code load that word at every send and backward jump anyway, so the quantum ends there
+and the question is asked again. Only if the system refuses even the exact size at that push does the program
+still end.
+
+**What happens over the bound.** The runtime signals `ResourceExhausted` in the process, between two of its
+instructions, with the number of open calls and the bound. Handlers and `ensure:` blocks run as for any
+exception. For them there is room above the bound, an eighth of it and at least 4 MiB. The signal needs an
+activation on top. Where a native frame is there, as in a wait, a commit or an unwinding, the question comes
+again after the quantum, for which there is room once more.
+
+A process that uses up that room too ends as a full heap ends one: `VmError::StackExhausted`, with the record
+of D199, so that whoever observes it gets a `ResourceExhausted` (`STACK_USED_UP` says that it was the stack).
+A handler that recurses in turn comes there, and also a handler for an object that does not understand
+`handles:`, whose search signals again and again. A handler around that one is not asked.
+
+This is more than a full heap does. Outside an allocation lease that ends the process at once, without its
+`ensure:` blocks.
+
+Under Level 0 a live attempt takes the process back to its send first, and an open chain is resolved, as for
+an accepted cancellation (ADR-022 C.8; ADR-028 B.7).
+
+**The storage goes back** after the quantum in which a large stack has come to use less than a quarter of it.
+A process that is kept for another life (ADR-018 G.4) keeps no large storage either.
+
+**What it takes.** At 1 GiB the error comes about a second after the recursion has begun, the search of all
+frames for a handler takes about 30 ms, the unwinding about 80 ms (a run on each executor, no measurement). A
+cancellation gets in between two signals.
+
+**The report** of an unhandled exception has a line for each activation. Of more than a thousand it shows the
+innermost hundred, the outermost twenty, and how many lie between.
+
+**The record.** `Process::stack_end` is new: the bytes at which the process ends, once it has been signalled.
 
 ## Evidence
 

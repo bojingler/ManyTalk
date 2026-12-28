@@ -2896,3 +2896,38 @@ fn a_waiting_cleanup_that_never_ends_keeps_no_caller_under_the_reference_executo
 fn a_computing_cleanup_that_never_ends_keeps_no_caller_under_the_reference_executor() {
     a_cleanup_that_never_ends_keeps_no_caller("--reference", "computing");
 }
+
+#[test]
+fn an_evaluation_whose_future_recurses_without_an_end_leaves_the_workspace_as_it_was() {
+    // ADR-003's amendment "the bound of a process's stacks". The evaluation's own process has its limits;
+    // the future had none. It would end by itself at two million levels.
+    let Some(image) = kernel("recursion") else {
+        return;
+    };
+    let mut mcp = Mcp::start(&["--image", image.to_str().unwrap(), "--heap-limit", "128M"]);
+    let handle = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"deep"}"#)));
+    let mut evaluate = |id: u32, source: &str| {
+        let arguments = format!(r#"{{"workspace":"{handle}","source":"{source}"}}"#);
+        mcp.ask(id, &modern_call(id, "evaluate", &arguments))
+    };
+    let kept = evaluate(
+        2,
+        "Smalltalk at: #Kept put: (SharedStorage size: 1 initial: 42). 1",
+    );
+    assert!(kept.contains("\"isError\":false"), "{kept}");
+    let deep = evaluate(
+        3,
+        "| deep | deep := [ | var r | r := nil. \
+         r := [ :n | n = 0 ifTrue: [ 0 ] ifFalse: [ 1 + (r value: n - 1) ] ]. r value: 2000000 ] future. \
+         Smalltalk at: #Deep put: deep. [ deep value ] on: ResourceExhausted do: [ :e | e messageText ]",
+    );
+    assert!(
+        deep.contains("nested calls are open, and the stack of a process ends at 128 MB"),
+        "{deep}"
+    );
+    let after = evaluate(
+        4,
+        "{ (Smalltalk at: #Kept) at: 1. (Smalltalk at: #Deep) isPending. 3 + 4 }",
+    );
+    assert!(after.contains("42 false 7"), "{after}");
+}

@@ -585,6 +585,9 @@ pub mod flags {
     /// The failing process or transaction offered restarts, and the offer could not be described
     /// (§19.12.15, §27.6.4; ADR-041 H.3): the record says that it is missing.
     pub const OFFER_OMITTED: u8 = 16;
+    /// Beside [`OUT_OF_MEMORY`]: what the process used up is the bound of its two stacks, and the room
+    /// above it (ADR-003's amendment "the bound of a process's stacks").
+    pub const STACK_USED_UP: u8 = 32;
 }
 
 /// The no-allocation failure record of §27.6.4 (ADR-011 C.3): 24 bytes, no references.

@@ -9,6 +9,29 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **A recursion without an end ends its own process and no longer the whole program** (§27.6.1; ADR-003's
+  amendment). In 0.10.1 and before, a process's stack grew until the system refused the memory, and then the program
+  ended. Now it may use 1 GiB, or as much as the heap's limit where that is less (`--heap-limit`, or a quarter of
+  the machine's memory without it). Past that `ResourceExhausted` is signalled in the process: "5835574 nested calls
+  are open, and the stack of a process ends at 1024 MB. Is the recursion endless?". Handlers and `ensure:` blocks
+  run, and every other process goes on. The error comes only where a cancellation could, so it interrupts no cleanup
+  block, unless that recurses without an end itself.
+  - **What fails now:** a program that recurses deeper than that on purpose. A block that calls itself gets 5.8
+    million levels deep, with `--heap-limit 256M` 1.4 million, with `64M` 365,000.
+  - **What to write instead:** a loop with a collection of its own, `pending addLast: …` where the recursion called
+    itself and `[ pending isEmpty ] whileFalse: [ … pending removeLast … ]` around it, or a larger `--heap-limit` if
+    the limit is below 1 GiB.
+  - **How long it takes:** a plain recursion gets its error after about a second. With a large bound, handlers at
+    each level that forward the error (`pass`, `outer`, a new signal) take minutes, and so does a signal at each
+    level that nobody takes. The process can be cancelled meanwhile.
+  - **Where the outer handler isn't reached:** a handler at each level that passes the error on, or handles it and
+    goes on recursing, uses up the room that the stack has for handling it. The process ends then, without its outer
+    handlers and `ensure:` blocks.
+  - **What stays without a bound:** the stacks of all processes together. Many that recurse without an end at the
+    same time can still take the machine's memory.
+  - **What else is different:** a recursion deeper than about 44,000 levels of a small block can get another
+    schedule from a seed (`--seed`). An unhandled exception's report shows more than a thousand calls by the
+    innermost hundred, the outermost twenty and the number between.
 - **A shift to the left asks for room before it is made** (`bitShift:`; §27.6.1). In 0.10.1 and before, its whole
   answer was built in other memory before the heap was asked, and where the system refused that memory, the whole
   program ended, whatever handlers it had. Now the heap is asked first, and a shift without room signals an `Error`

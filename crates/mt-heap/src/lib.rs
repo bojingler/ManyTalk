@@ -239,7 +239,7 @@ pub use gc::{
     Visit,
 };
 pub use gc_par::{CopyPool, MAX_COPY_THREADS};
-pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, StopSleeps, WorkerSlot};
+pub use handshake::{ATTN_SAFEPOINT, ATTN_STACK, ATTN_STOP, StopSleeps, WorkerSlot};
 pub use hash::{SYMBOL_DOMAIN, SemanticMixer, symbol_hash};
 pub use idle::{IdleCollected, IdleReading};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
@@ -3030,6 +3030,18 @@ impl Heap {
     #[inline]
     pub fn attention(&self) -> u32 {
         self.slot.attention()
+    }
+
+    /// Runs `run`, a quantum of a process, with this worker's attention word as the alarm for a large
+    /// stack that grows meanwhile ([`ATTN_STACK`]). The bit is clear again when it answers.
+    pub fn with_growth_alarm<R>(&mut self, run: impl FnOnce(&mut Heap) -> R) -> R {
+        let slot = Arc::clone(&self.slot);
+        let word = slot.attention_word();
+        let answer = mt_core::stack::growth_alarmed(word, ATTN_STACK, || run(self));
+        if word.load(Ordering::Relaxed) & ATTN_STACK != 0 {
+            word.fetch_and(!ATTN_STACK, Ordering::Relaxed);
+        }
+        answer
     }
 
     /// The view the JIT's compiled code reads (ADR-036 B.3, B.7; [`JitView`]). On Windows'

@@ -212,6 +212,7 @@ pub mod retirement;
 pub mod rules;
 pub mod runtime;
 pub mod send;
+mod stack_bound;
 pub mod structured;
 pub mod subclasses;
 pub mod traits;
@@ -336,6 +337,15 @@ pub enum VmError {
     NotRunnable,
     /// A value was expected on the operand stack and was missing.
     StackUnderflow,
+    /// The process's stacks have passed their bound once more while a `ResourceExhausted` for it was being
+    /// handled, or could not be signalled at all (ADR-003's amendment "the bound of a process's stacks"). It
+    /// ends the process as a full heap does.
+    StackExhausted {
+        /// The frames on the stack.
+        frames: usize,
+        /// The bytes that the two stacks use.
+        bytes: usize,
+    },
     /// The admission ledger refused the record of a host-created process (§27.6.3), or the pid
     /// space (ADR-018 A.1) or the tag budget (G.3) is spent.
     AdmissionExhausted,
@@ -414,6 +424,11 @@ impl std::fmt::Display for VmError {
             }
             VmError::NotRunnable => f.write_str("the process has nothing to run"),
             VmError::StackUnderflow => f.write_str("operand stack underflow"),
+            VmError::StackExhausted { frames, bytes } => write!(
+                f,
+                "the stack of the process is full: {frames} nested calls are open, {} MB",
+                bytes >> 20
+            ),
             VmError::AdmissionExhausted => f.write_str("the admission ledger is exhausted"),
             VmError::AllocFault(e) => write!(f, "allocation refused: {e}"),
             VmError::FillRefused(v) => {
@@ -542,6 +557,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The bytes that the two stacks of a process may use, unless the heap's ceiling is lower: 1 GiB
+/// ([`World::stack_bound`]).
+pub const DEFAULT_STACK_BOUND: usize = 1 << 30;
+
 /// The state every interpreter of a session shares (ADR-011 A.2): what a process must find
 /// unchanged after migrating to another worker. Every field is behind a lock or an atomic; the
 /// locks are taken on slow paths only (settlement, reflection) and never held across an
@@ -635,6 +654,8 @@ pub struct World {
     /// session's form as its byte ([`Level0Form`]: `Off`, `Restricted`, `Broad`), which
     /// [`World::level0_form`] reads and [`World::level0`] answers as "not `Off`".
     level0: AtomicU8,
+    /// The bound of each process's two stacks in bytes ([`World::stack_bound`]).
+    stack_bound: AtomicUsize,
     /// The session's counters of restricted Level 0 (ADR-022 N.1, N.3; [`level0::SessionCounters`]:
     /// one record per worker on its own cache line since slice WS-L1.1), what `RuntimeDiagnostics
     /// levelZero` answers summed.
@@ -738,6 +759,7 @@ impl World {
             families: Mutex::new(HashMap::new()),
             family_count: AtomicUsize::new(0),
             level0: AtomicU8::new(Level0Form::Off as u8),
+            stack_bound: AtomicUsize::new(DEFAULT_STACK_BOUND),
             jit: AtomicU8::new(JIT_OFF),
             jit_region: OnceLock::new(),
             jit_methods: AtomicU64::new(Oop::NULL.raw()),
@@ -806,6 +828,18 @@ impl World {
         } else {
             Level0Form::Off
         });
+    }
+
+    /// The bytes that the two stacks of a process may use before a `ResourceExhausted` is signalled in it
+    /// (ADR-003's amendment "the bound of a process's stacks").
+    pub fn stack_bound(&self) -> usize {
+        self.stack_bound.load(Ordering::Relaxed)
+    }
+
+    /// Sets [`stack_bound`](Self::stack_bound), before anything runs: the session's, the smaller of
+    /// [`DEFAULT_STACK_BOUND`] and the heap's ceiling; a test's, a small one.
+    pub fn set_stack_bound(&self, bytes: usize) {
+        self.stack_bound.store(bytes, Ordering::Relaxed);
     }
 
     /// Sets the session's Level 0 form (`--level0`, `--level0=broad`; ADR-028 A.2, slice M9.0),
@@ -1733,6 +1767,26 @@ impl Interpreter {
         }
     }
 
+    /// Runs `process` for at most `budget` steps (`run_dispatched`), with what belongs to a quantum and not
+    /// to a step: the bound of the process's two stacks (`stack_bound.rs`; ADR-003's amendment "the bound of
+    /// a process's stacks") before it, once a stack is large, and the storage given back after it that an
+    /// unwinding has left unused.
+    pub fn run_for(&mut self, heap: &mut Heap, process: &mut Process, budget: u32) -> Step {
+        let mut budget = budget.max(1);
+        let ended = if process.has_large_stacks() {
+            self.poll_stacks(heap, process, &mut budget)
+        } else {
+            None
+        };
+        let step = ended.unwrap_or_else(|| {
+            heap.with_growth_alarm(|heap| self.run_dispatched(heap, process, budget))
+        });
+        if process.has_large_stacks() {
+            process.trim_stacks();
+        }
+        step
+    }
+
     /// Runs `process` for at most `budget` steps (ADR-011 A.1): answers `Step::Yield` when the
     /// budget is spent or `processYield` ran, else the step that ended the run. A stale yield
     /// request from another process is discarded first.
@@ -1756,7 +1810,7 @@ impl Interpreter {
     /// in [`transactions::Level0`] too, as under `--level0`, and since slice WS-L2.1 in
     /// [`transactions::Level0Chain`] while it has an open chain — the dispatch inside
     /// `run_level0`; the flag-off branch is unchanged.
-    pub fn run_for(&mut self, heap: &mut Heap, process: &mut Process, budget: u32) -> Step {
+    fn run_dispatched(&mut self, heap: &mut Heap, process: &mut Process, budget: u32) -> Step {
         // The measuring build `interp-stats` (slice WS-J0A): a quantum.
         #[cfg(feature = "interp-stats")]
         crate::interp_stats::count(crate::interp_stats::Counter::Quanta);

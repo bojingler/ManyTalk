@@ -324,6 +324,13 @@ Where it refuses them, the arithmetic signals an `Error`; `=` and a comparison w
 Float are a heap exhaustion then. Asking is no promise: where another thread or program takes the
 memory in between, the program can still end.
 
+**The ceiling also bounds the stacks of each process**, which lie beside the heap
+([ADR-003](adr/ADR-003-process-scheduler-ledger.md), "the bound of a process's stacks"): they may use as much
+as the ceiling, and at most 1 GiB. A block that calls itself gets about 365,000 levels deep at `64M`, 1.4
+million at `256M`, and 5.8 million at `1G` and above. Deeper, `ResourceExhausted` is signalled in the process,
+and its handlers and `ensure:` blocks run. That is more than a full heap does: it ends the process without its
+`ensure:` blocks.
+
 **On Windows the ceiling bounds the commit charge too** ([ADR-034
 C.6](adr/ADR-034-sliding-compaction.md); the administrator's decisions D124 and D125; slice
 WS-RC4). Windows charges the commit limit for every page the heap commits, touched or not, and a

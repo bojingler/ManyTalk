@@ -42,6 +42,13 @@ on twin's row tests the escape predicate and without the switch the row tests no
 F.3; slice WS-Y2; [part 9](bootstrap-and-corpus.md#the-primitive-table-and-the-versions), the on
 twin's table).
 
+**The bound of the stacks** (ADR-003's amendment; `mt_interp::stack_bound`). The frames and the values are
+two growable arrays beside the heap. Together they may use the smaller of the heap's ceiling and 1 GiB. Before
+a quantum, `Interpreter::run_for` asks a process whose stacks are large and secures their room. Over the bound
+it signals `ResourceExhausted` in the process. Handlers and `ensure:` blocks have room above it, and a process
+that uses this up as well ends as one that has found the heap full. A push that needs more than the quantum's
+room ends the quantum through the attention word. No send asks anything.
+
 **Migration** hands the `Process` to another worker; **helping** runs another process's
 continuation with that process's authority.
 
