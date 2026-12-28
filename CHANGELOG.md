@@ -792,6 +792,7 @@ with one of these names is refused when its image is built: give it another name
     felt from some 200,000 digits on, a few tenths of a second, and a million digits take 5.8 billion small steps, about
     seven seconds.
     `disassembly` of such a number is a step of that kind too, two or three times as long;
+  - one keyword message of tens of thousands of parts: 60,000 take sixteen seconds;
   - a method of tens of thousands of variables: 65,535 temporaries take four seconds, 30,000 with 60,000 uses of a global
     six;
   - some thousand loops one in another: one or two seconds.
