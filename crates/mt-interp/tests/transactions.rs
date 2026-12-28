@@ -395,6 +395,32 @@ fn a_rollback_allocates_nothing_and_leaves_nothing_for_the_collector_to_clear() 
 }
 
 #[test]
+fn a_failure_that_moves_while_its_origin_is_interned_is_told_of_by_its_class() {
+    // ADR-019 L.6, §19.11.5: the export reads the failure anew after an allocation.
+    for stress in [false, true] {
+        let mut s = Session::open(3);
+        s.heap.set_gc_stress(stress);
+        assert_eq!(
+            s.int(
+                "| failure | \
+                 failure := [ Transaction atomic: [ | origin | \
+                    origin := Symbol basicNew: 3. \
+                    #[113 55 122] doWithIndex: [ :byte :i | origin basicAt: i put: byte ]. \
+                    origin complete. \
+                    (TransactionFailure basicNew \
+                        instVarNamed: 'tag' put: 42; instVarNamed: 'origin' put: origin; yourself) \
+                        signal ] ] \
+                   on: TransactionFailure do: [ :e | e return: e ]. \
+                 (failure tag == #TransactionFailure and: [ failure origin == #error ]) \
+                    ifTrue: [ 1 ] ifFalse: [ 0 ]"
+            ),
+            1,
+            "stress {stress}"
+        );
+    }
+}
+
+#[test]
 fn a_fatal_end_inside_an_attempt_is_rolled_back_by_the_settlement() {
     // ADR-019 B.7: a process parked inside an attempt ends fatally (the settlement of D.6's test,
     // with an injected error); the settlement drops its frames at and above the boundary, rolls

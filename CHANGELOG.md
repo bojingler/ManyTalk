@@ -620,6 +620,9 @@ with one of these names is refused when its image is built: give it another name
   environment). The runtime compared the pairs that `Actor class >> declareEnvironment:` hands to it with those of
   the spawner, but then kept the Array that it had been given, which could still change. It reads the Array once now,
   with the turn's authority, and keeps a copy of what it has compared. In 0.10.1 and before.
+- **A failure that reflection has changed no longer ends the whole program when it leaves a transaction**
+  (§19.11.5; ADR-019 L.6). In 0.10.1 and 0.10.2 it could, where a collection came at one moment of its description.
+  Now it is described like any other.
 - **An append to a `StringBuilder` ends no process and no system any more** (§4.4, §4.14.5). In 0.10.1 and before,
   processes that appended to one builder of a shared region without coordination could end with a fault of the
   virtual machine, or drop in silence what the others had appended, and a program that had put something else
