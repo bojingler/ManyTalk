@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraObjectCodec,
 	#superclass : #IdentityObject,
-	#instVars : [ 'table', 'classes', 'foreign', 'budget' ],
+	#instVars : [ 'table', 'classes', 'foreign', 'budget', 'awaited', 'awaiting', 'holder' ],
 	#category : 'Tessera-Objects'
 }
 
@@ -38,17 +38,54 @@ TesseraObjectCodec >> fillAll: someVersions into: aBlock [
 	| placing fill |
 	placing := OrderedCollection new.
 	someVersions do: [ :version | | object |
+		self fillingFor: (TesseraObjectVersions oidOf: version).
 		object := aBlock value: version.
 		((self isHashed: object) and: [ self placesObjects: object from: (TesseraObjectVersions indexedOf: version) ])
 			ifTrue: [ placing add: { object. version } ]
 			ifFalse: [ self fill: object from: version ] ].
-	placing isEmpty ifTrue: [ ^ self ].
+	placing isEmpty ifTrue: [
+		holder := nil.
+		^ self ].
 	fill := TesseraHashedFill on: self.
 	self keepsFailingKeys ifTrue: [ fill keepFailingKeys ].
 	placing do: [ :each | | slots |
+		holder := TesseraObjectVersions oidOf: (each at: 2).
 		slots := self slotsOf: each first from: (TesseraObjectVersions indexedOf: (each at: 2)).
 		fill add: each first slots: slots keys: (self keysOf: slots in: each first) ].
+	holder := nil.
 	fill fill
+]
+
+{ #category : #awaiting }
+TesseraObjectCodec >> fillingFor: anOid [
+	"The object of anOid is filled from a version of it now: what it awaited until now, it holds no more, unless the version names it again."
+	holder := anOid.
+	awaiting ifNil: [ ^ self ].
+	(awaiting removeKey: anOid ifAbsent: [ ^ self ]) do: [ :oid | | holders |
+		holders := awaited at: oid.
+		holders remove: anOid.
+		holders isEmpty ifTrue: [ awaited removeKey: oid ] ]
+]
+
+{ #category : #awaiting }
+TesseraObjectCodec >> await: anOid [
+	"The object being filled holds a reference to anOid, an OID of the home under which nothing is published yet."
+	holder ifNil: [ ^ self ].
+	awaiting ifNil: [
+		awaited := Dictionary new.
+		awaiting := Dictionary new ].
+	(awaited at: anOid ifAbsentPut: [ Set new ]) add: holder.
+	(awaiting at: holder ifAbsentPut: [ Set new ]) add: anOid
+]
+
+{ #category : #awaiting }
+TesseraObjectCodec >> holdersAwaiting: someOids [
+	"The OIDs of the home's objects that hold a reference to one of someOids since before an object was published under it (valueOf:), each once: the home fills them again from their versions, so that they hold the object, as at a replica that is rebuilt."
+	| found |
+	awaited ifNil: [ ^ #() ].
+	found := Set new.
+	someOids do: [ :oid | (awaited at: oid ifAbsent: [ #() ]) do: [ :each | found add: each ] ].
+	^ found asArray
 ]
 
 { #category : #applying }
@@ -298,11 +335,14 @@ TesseraObjectCodec >> table [
 
 { #category : #applying }
 TesseraObjectCodec >> valueOf: aStructure [
+	"A field's value: an object of the home, a value, or a reference to an object of another home. One to an OID of the home under which nothing is published stays a reference too, since a turn may store it (TESSERA §1.1.2); it becomes the object once one is published there (holdersAwaiting:)."
 	| oid |
 	(aStructure isArray and: [ aStructure notEmpty and: [ aStructure first = 6 ] ]) ifFalse: [ ^ TesseraValues valueOf: aStructure ].
 	oid := aStructure at: 2.
 	(table isOwnOid: oid) ifFalse: [ ^ TesseraStoredReference oid: oid ].
-	^ (table objectAt: oid) ifNil: [ TesseraEncodingError new signal: 'a stored reference to an OID the home has not published' ]
+	^ (table objectAt: oid) ifNil: [
+		self await: oid.
+		TesseraStoredReference oid: oid ]
 ]
 
 { #category : #encoding }

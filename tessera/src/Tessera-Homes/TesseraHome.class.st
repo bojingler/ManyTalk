@@ -75,14 +75,17 @@ TesseraHome >> failureOf: anError [
 
 { #category : #applying }
 TesseraHome >> install: someVersions nextSerial: aSerial [
-	"Install the object versions that someVersions hold (TesseraHomeEntries recordOf:; the codec's applyAll:), keep the canonical bytes of each as the version applied, note each OID published for the first time at the revision the entry brings the home to (TesseraHomeTable notePublished:at:; the publication a supplier's statement names, edition 18 R9.3 type 14 — a restored checkpoint puts its own in place, restoreFrom:), and record anew what holds the elements of each kernel collection among them (TesseraObjectCodec storageOf:, TesseraHomeTable holdStorage:of:), since applying fills a collection into an array of its own."
-	| versions |
+	"Install the object versions that someVersions hold (TesseraHomeEntries recordOf:; the codec's applyAll:), and fill again what held a reference to one of their objects before it was published (TesseraObjectCodec holdersAwaiting:); keep the canonical bytes of each as the version applied, note each OID published for the first time at the revision the entry brings the home to (TesseraHomeTable notePublished:at:; the publication a supplier's statement names, edition 18 R9.3 type 14 — a restored checkpoint puts its own in place, restoreFrom:), and record anew what holds the elements of each kernel collection among them (TesseraObjectCodec storageOf:, TesseraHomeTable holdStorage:of:), since applying fills a collection into an array of its own."
+	| versions oids holders |
 	versions := (someVersions collect: [ :each | TesseraHomeEntries recordOf: each ]) asArray.
 	codec applyAll: versions.
-	versions doWithIndex: [ :each :i | | oid object |
-		oid := TesseraObjectVersions oidOf: each.
+	oids := (versions collect: [ :each | TesseraObjectVersions oidOf: each ]) asArray.
+	oids doWithIndex: [ :oid :i |
 		versionBytes at: oid put: (TesseraHomeEntries bytesOf: (someVersions at: i)).
-		table notePublished: oid at: revision + 1.
+		table notePublished: oid at: revision + 1 ].
+	holders := codec holdersAwaiting: oids.
+	holders isEmpty ifFalse: [ codec applyAll: (holders collect: [ :oid | TesseraHomeEntries recordOf: (versionBytes at: oid) ]) ].
+	oids , holders do: [ :oid | | object |
 		object := table objectAt: oid.
 		(object isKindOf: TesseraObject) ifFalse: [ table holdStorage: (codec storageOf: object) of: object ] ].
 	table advanceSerialTo: aSerial
@@ -3169,8 +3172,8 @@ TesseraHome >> leaveFromQuery: aQuery arguments: someArguments staging: aStaging
 	"Inside the transaction: evaluate the query in a turn of its own (TesseraTurn) on what aStaging staged for its attempt, or on nothing (nil), under the turn's work bound (TesseraProfile turnWork, Transaction stepLimit:key:during:, as a request's evaluation; perform:on:with:in:), refuse it where it stored into a published object or into its copy of a staged object (checkNoMutationIn:; R5.6), and leave with its RES, or with its REJ: the first violation of its declarations the turn met (§1.2 rule 7: UndeclaredRead, CrossHomeQuery — R7 reason 3, as a turn's CrossHomeTransaction —, NotYetPublished, ObjectGone), even where the application caught its signal, as a turn's is recorded, or else the failure it ended with (§1.1.4; §2.3, 'Queries that read across homes'; TM5's slice 5h1). The port's own operations of a copy (ADR-T01 D.11, the decisions T53 and T54; portOutcomeOf:arguments:) run no application code: their answers are read from the applied versions and the table."
 	| receiver turn answer |
 	receiver := table objectAt: ((aQuery at: 2) at: 3).
-	receiver ifNil: [ ^ self leaveWith: (self unpublished: (aQuery at: 2)) ].
 	(self portOutcomeOf: aQuery arguments: someArguments) ifNotNil: [ :outcome | ^ self leaveWith: outcome ].
+	receiver ifNil: [ ^ self leaveWith: (self unpublished: (aQuery at: 2)) ].
 	turn := TesseraTurn new.
 	turn staging: aStaging.
 	codec foreign: turn foreign.
@@ -3312,7 +3315,7 @@ TesseraHome >> snapshotRecordOf: anOid [
 		version := TesseraTce decode: (versionBytes at: oid).
 		classOids add: (TesseraObjectVersions classOidOf: version).
 		(TesseraObjectVersions referencesOf: version) do: [ :each |
-			(table isOwnOid: each)
+			((table isOwnOid: each) and: [ versionBytes includesKey: each ])
 				ifTrue: [
 					(seen includes: each) ifFalse: [
 						seen add: each.
@@ -3351,10 +3354,10 @@ TesseraHome >> snapshotOutcomeOf: anOid [
 
 { #category : #copying }
 TesseraHome >> portOutcomeOf: aQuery arguments: someArguments [
-	"The outcome of a strict query of the port's own operations of a copy (ADR-T01 D.11), or nil for any other send: tesseraSnapshot (TesseraRecords snapshotSelector, no argument; the decision T53), the SNAP of the receiver's graph (snapshotOutcomeOf:); tesseraClassesOf: (TesseraRecords classesSelector, an Array of OIDs; T54), the names of their objects' classes (classesOutcomeOf:). Neither runs a method of an application class, whatever the receiver's class defines."
+	"The outcome of a strict query of the port's own operations of a copy (ADR-T01 D.11), or nil for any other send: tesseraSnapshot (TesseraRecords snapshotSelector, no argument; the decision T53), the SNAP of the receiver's graph (snapshotOutcomeOf:); tesseraClassesOf: (TesseraRecords classesSelector, an Array of OIDs; T54), the names of their objects' classes (classesOutcomeOf:). Neither runs a method of an application class, whatever the receiver's class defines. A snapshot needs a published receiver; the classes are answered whatever is published under the OID that the query is sent to."
 	| selector |
 	selector := self selectorOf: aQuery.
-	(selector == TesseraRecords snapshotSelector and: [ someArguments isEmpty ]) ifTrue: [ ^ self snapshotOutcomeOf: ((aQuery at: 2) at: 3) ].
+	(selector == TesseraRecords snapshotSelector and: [ someArguments isEmpty and: [ (table objectAt: ((aQuery at: 2) at: 3)) notNil ] ]) ifTrue: [ ^ self snapshotOutcomeOf: ((aQuery at: 2) at: 3) ].
 	(selector == TesseraRecords classesSelector and: [ someArguments size = 1 ]) ifTrue: [ ^ self classesOutcomeOf: someArguments first ].
 	^ nil
 ]

@@ -40,6 +40,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   committed, but no replica could make the object from the entry: the home answered nobody again, after a restart
   neither. Such a request is recorded as rejected now (`#notPersistable`), and a home whose root's class is not named
   does not open ([docs/modelling.md](docs/modelling.md)).
+- **A made-up object ID no longer ends a home.** A turn may store a reference to an OID of its own home under which
+  nothing is published (§1.1.2). Such a turn was committed, but no replica could apply its entry, and the home answered
+  nobody again, after a restart neither. An argument that names an invented OID was enough, so any caller whose request
+  a home stores could do it. The reference is kept now; a send to it is `Rejected(NotYetPublished)`, or `ObjectGone`,
+  and once an object is published under the OID, the field holds that object.
 - **No image carries a home.** A home that a class-side `initialize` of a project opened, while its image was built,
   was in the image; two systems started from it both went on with it and gave out the same OIDs and the same sessions.
   `manytalk build` ends with an error now that names the actor: a home, its log, the identity authority or a simulated

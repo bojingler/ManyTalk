@@ -278,6 +278,39 @@ TesseraRequestsTest >> testACapturedStandInOfAnotherHomeIsAnUndeclaredRead [
 	self assert: reason = 9 description: 'Rejected(UndeclaredRead), R7 reason 9'
 ]
 
+{ #category : #helpers }
+TesseraRequestsTest >> itemAfter: anItem by: anInteger [
+	"A stand-in of the home's OID that comes anInteger after anItem's, under which nothing need be published."
+	^ RemoteStandIn for: TesseraItemFixture oid: (TesseraOids oidOfHome: (TesseraOids homeOf: anItem oid) serial: (TesseraOids serialOf: anItem oid) + anInteger) timeline: timeline
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testAReferenceToAnUnpublishedObjectOfItsOwnHomeIsKept [
+	"§1.1.2 ('Holding a reference is legal also where nothing is published under its OID … in the turn's own home as in another'; §7.2, 'A reference under which nothing is published'): a turn stores a reference to an OID of its own home that nobody has given out, and commits; a send to it is Rejected(NotYetPublished); and the home goes on. It answered nobody again, since no replica could apply the entry: any caller could end a home so, with an argument that names an OID it made up."
+	| item ghost |
+	item := self on: root request: 'i1' send: #publishNew:count: with: { 'catalog'. 3 }.
+	ghost := self itemAfter: item by: 5000.
+	#(#field #array #set) do: [ :kind |
+		self assert: (self on: root request: 'k' , kind send: #keep:in: with: { ghost. kind }) description: kind.
+		self assert: root sold = 0 description: kind ].
+	self assert: (self on: root request: 'k' send: #keep: with: { ghost }).
+	self assert: ([ self on: root request: 'l' send: #labelOfKept with: #() ] on: TesseraRejected do: [ :e | e return: e reason ]) equals: 10.
+	self assert: (self on: root request: 's' send: #stock:count: with: { 'widget'. 2 }) equals: 2.
+	self should: [ root deepCopy ] raise: DeepCopyRefused.
+	self assert: (root level1Copy isKept: ghost) equals: { true }
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testAReferenceKeptBeforeItsObjectIsPublishedIsTheObject [
+	"§1.1.1: once an object is published under the OID that a field holds, the field holds that object, as it does at a replica that is rebuilt then: == and a Set's includes: find it. The fields that hold such an OID are filled again."
+	#(#field #array #set) doWithIndex: [ :kind :i | | last item |
+		last := self on: root request: 'a' , kind send: #publishNew:count: with: { 'last'. i }.
+		self assert: (self on: root request: 'k' , kind send: #keep:in: with: { self itemAfter: last by: (kind = #field ifTrue: [ 1 ] ifFalse: [ 2 ]). kind }).
+		item := self on: root request: 'b' , kind send: #publishNew:count: with: { 'new'. i }.
+		self assert: item == (self itemAfter: last by: (kind = #field ifTrue: [ 1 ] ifFalse: [ 2 ])) description: 'the case names the OID given out next, ' , kind.
+		self assert: ((self on: root request: 'c' , kind send: #isKept: with: { item }) allSatisfy: [ :each | each ]) description: kind ]
+]
+
 { #category : #tests }
 TesseraRequestsTest >> testAValueIsAsImmutableAsWhatItHolds [
 	"§1.1.3 ('if … every object it references is deeply immutable'): a value counts as deeply immutable only where every identity object that it holds, in its fields or in those of a value it holds, is one. The flag test answered true for every value, in a turn and outside. publishDeeplyImmutable sent to a value freezes what it holds, or is refused as it is for the mutable object held; a value that holds one is not copied."

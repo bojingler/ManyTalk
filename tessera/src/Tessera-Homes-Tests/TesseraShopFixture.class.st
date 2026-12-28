@@ -407,6 +407,21 @@ TesseraShopFixture >> keepFirstOf: aShelf [
 ]
 
 { #category : #staging }
+TesseraShopFixture >> isKept: anObject [
+	"Whether the object that large holds, or that its first element is where it is a collection, is anObject; and, of a Set, whether the Set finds it."
+	(large isKindOf: Set) ifTrue: [ ^ { large anyOne == anObject. large includes: anObject } ].
+	(large isKindOf: TesseraObject) ifTrue: [ ^ { large == anObject } ].
+	^ { (large isKindOf: Array) ifTrue: [ large first == anObject ] ifFalse: [ large == anObject ] }
+]
+
+{ #category : #staging }
+TesseraShopFixture >> keep: anObject in: aSymbol [
+	"Keep anObject in a field, by itself, or in a new Array or a new Set there."
+	large := aSymbol = #array ifTrue: [ { anObject } ] ifFalse: [ aSymbol = #set ifTrue: [ Set with: anObject ] ifFalse: [ anObject ] ].
+	^ true
+]
+
+{ #category : #staging }
 TesseraShopFixture >> labelOfKept [
 	"The label of the shelf keepFirstOf: kept: local state that chooses the object of another home a turn reads (TESSERA §1.2 rule 7; TesseraStagingTest)."
 	^ large label

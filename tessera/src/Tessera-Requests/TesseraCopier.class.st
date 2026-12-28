@@ -173,7 +173,7 @@ TesseraCopier >> install: someVersions timeline: aTimeline [
 
 { #category : #'stand-ins' }
 TesseraCopier >> keepStandInsOf: someOids home: aHome timeline: aTimeline [
-	"Stand-ins of their classes for someOids, objects of aHome, named by one query of the port's classes operation there."
+	"Stand-ins of their classes for someOids, objects of aHome, named by one query of the port's classes operation there; of TesseraObject for one under which nothing is published."
 	| reference names kept |
 	reference := self referenceOf: someOids first timeline: aTimeline.
 	names := self
@@ -181,8 +181,8 @@ TesseraCopier >> keepStandInsOf: someOids home: aHome timeline: aTimeline [
 		about: reference.
 	kept := standIns at: aTimeline ifAbsent: [ standIns at: aTimeline put: Dictionary new ].
 	1 to: someOids size do: [ :i | | class |
-		class := (names at: i) ifNil: [ nil ] ifNotNil: [ :name | self classNamed: name ].
-		(class notNil and: [ class inheritsFrom: TesseraObject ]) ifFalse: [
+		class := (names at: i) ifNil: [ TesseraObject ] ifNotNil: [ :name | self classNamed: name ].
+		(class notNil and: [ class == TesseraObject or: [ class inheritsFrom: TesseraObject ] ]) ifFalse: [
 			^ self refuse: #classMissing subject: (names at: i) transient: false text: 'this image has no class of ' , (self referenceOf: (someOids at: i) timeline: aTimeline) printString ].
 		kept at: (someOids at: i) put: (RemoteStandIn for: class oid: (someOids at: i) timeline: aTimeline) ]
 ]

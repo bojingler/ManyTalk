@@ -7320,7 +7320,12 @@ The review found faults, two of them new with the changed rules, and the repair 
   *Amended 2026-12-28:* the same holds for an object of a class that the home's configuration does not name. No
   replica could make it from its version, so the home that had committed one answered nobody again. It has no version
   now (`TesseraObjectCodec >> namedVersionOf:oid:`): the turn is recorded as rejected, `#notPersistable`, and a home
-  whose root's class is not named does not open.
+  whose root's class is not named does not open. And for a reference to an OID of the home under which nothing is
+  published, which a turn may store (TESSERA §1.1.2; §7.2, 'A reference under which nothing is published'): applying
+  the entry failed, so an argument with an invented OID ended a home for good. The field keeps the reference
+  (`valueOf:`), and the codec keeps which objects await which OID. Once an object is published there, the home fills
+  these again from their versions, so that they hold the object, as they do at a replica that is rebuilt. A copy of
+  such an object is refused by `deepCopy`, and `level1Copy` keeps the reference as a stand-in of `TesseraObject`.
 - **A deep copy places a key once the stand-ins in it have their copies** (D.11; `RemoteDeepCopies`). An Array that
   holds a stand-in was placed by the stand-in's hash during the walk; then the copied object took the stand-in's place,
   and the key was in the collection and not found. Where a stand-in was the value beside such a key, its copy was
