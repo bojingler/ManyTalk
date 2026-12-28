@@ -188,6 +188,17 @@ impl Interpreter {
     /// the doomed operation, which sets the operation's word, and a candidate running beside the
     /// detector accepts it at a cancellation point before its next quantum's poll.
     pub fn unwind(&mut self, heap: &mut Heap, process: &mut Process, pending: Pending) -> Step {
+        self.unwind_on(heap, process, pending, false)
+    }
+
+    /// [`unwind`](Self::unwind); `goes_on` where a cleanup of that very transfer has ended.
+    fn unwind_on(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        pending: Pending,
+        goes_on: bool,
+    ) -> Step {
         // The measuring build `interp-stats` (slice WS-J0A): an unwind.
         #[cfg(feature = "interp-stats")]
         crate::interp_stats::count(crate::interp_stats::Counter::Unwinds);
@@ -260,7 +271,13 @@ impl Interpreter {
             },
             Pending::Terminate(_) => within.unwrap_or(0),
         };
-        if begins || within.is_some() {
+        // Where the transfer begins, and not again after each of its cleanups: a scope that one of them has
+        // opened is not concerned (§8.4), and it has settled.
+        if begins || within.is_some() && !goes_on {
+            #[cfg(debug_assertions)]
+            {
+                process.frames_looked_at += (process.frames.len() - floor) as u64;
+            }
             self.cancel_bodies_above(process, floor);
         }
         let stop = crate::structured::next_stop(process, floor);
@@ -330,7 +347,7 @@ impl Interpreter {
             process.pop_frame();
             process.stack.truncate(frame.receiver_slot());
         }
-        self.unwind(heap, process, pending)
+        self.unwind_on(heap, process, pending, true)
     }
 
     fn complete_unwind(

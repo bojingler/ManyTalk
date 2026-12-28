@@ -1028,8 +1028,9 @@ most five times as many as the stack has, where every cleanup looked at all belo
 80,000 levels takes 0.06 seconds (one run each on one machine, no measurement).
 
 **What still grows with the square of the depth** is a recursion in which each level begins a failure of its
-own: a cleanup that fails at each level, and a `TaskScope run:` at each. Each failure searches the whole stack
-below it for a handler.
+own: a cleanup that fails at each level, and a `TaskScope run:` at each. So does an exception that leaves an
+`atomicNested:` at each level, which crosses each layer anew. Each failure searches the whole stack below it
+for a handler.
 
 ## Evidence
 

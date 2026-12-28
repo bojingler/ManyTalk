@@ -16,7 +16,7 @@ use mt_interp::{
     CompletionFailure, Executor, Interpreter, JIT_OFF, JIT_ON, Level0Form, PrimitiveRegistry, Run,
     Step, ValueSemantics,
 };
-use mt_process::{Process, Termination};
+use mt_process::{Pending, Process, Termination};
 use mt_sched::{Mode, Scheduler};
 use mt_values::Values;
 
@@ -879,6 +879,16 @@ fn a_process_that_uses_up_the_room_of_its_handler_ends_and_no_other() {
             "| f | f := [ {search} ] future. \
              [ f value ] on: Error do: [ :e | {{ e class name. e messageText }} ]"
         )));
+        // A member of a transaction's parallel collection hands its end in to its owner.
+        let member = s.eval(&format!(
+            "Transaction atomic: [ [ (1 to: 3) parallelCollect: [ :i | \
+                 i = 2 ifTrue: [ {twice} ] ifFalse: [ i ] ] ] \
+                 on: CollectionFailure do: [ :e | e failures first messageText ] ]"
+        ));
+        assert!(
+            member.contains(" has used up its stack, and the room for handling that as well."),
+            "{way:?}: {member}"
+        );
         for source in [twice, search] {
             let (outcome, used, held, _) = s.measured(source, 1024);
             assert!(
@@ -1069,6 +1079,45 @@ fn an_unwinding_looks_at_each_frame_a_few_times_and_not_once_for_each_cleanup() 
             }
         }
     });
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_cancellation_delivered_in_a_cleanup_looks_for_the_bodies_it_ends_once() {
+    // §8.4, §8.8: an operation in a cleanup of the cancellation delivers cancellation as its outcome, which
+    // ends that cleanup and runs those within it. Here the test delivers it, at the bottom of a recursion.
+    for way in WAYS {
+        let s = &mut open(way);
+        let mut process = s.process(&rec!(
+            "rec := [ :n | n = 0 ifTrue: [ [ true ] whileTrue: [ 3 + 4 ] ] \
+                 ifFalse: [ [ rec value: n - 1 ] ensure: [ a := a + 1 ] ] ]. \
+             [ [ true ] whileTrue: [ 3 + 4 ] ] ensure: [ rec value: 600 ]"
+        ));
+        while process.next_cleanup_above(0).is_none() {
+            let step = s.interp.run_for(&mut s.heap, &mut process, 1);
+            assert_eq!(step, Step::Yield, "{way:?}");
+        }
+        process.cancel.request();
+        while process.frames.len() < 1_800 {
+            let step = s.interp.run_for(&mut s.heap, &mut process, 64);
+            assert_eq!(step, Step::Yield, "{way:?}");
+        }
+        assert!(process.cancel.is_masked(), "{way:?}");
+        let (most, before) = (process.frames.len() as u64, process.frames_looked_at);
+        let cancelled = Termination::Cancelled;
+        let mut step = s
+            .interp
+            .unwind(&mut s.heap, &mut process, Pending::Terminate(cancelled));
+        while matches!(step, Step::Continue | Step::Yield) {
+            step = s.interp.run_for(&mut s.heap, &mut process, 64);
+        }
+        assert_eq!(step, Step::Terminated(cancelled), "{way:?}");
+        let looked = process.frames_looked_at - before;
+        assert!(
+            looked <= 6 * most,
+            "{way:?}: {looked} looks at {most} frames"
+        );
+    }
 }
 
 #[test]

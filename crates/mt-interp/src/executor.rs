@@ -2074,17 +2074,13 @@ impl<'vm> Executor<'vm> {
         {
             self.interp.settling = true;
             self.return_unspent_credit(&mut process);
-            let out_of_memory = match raw {
-                Step::Error(VmError::Allocation(error)) => error.is_for_want_of_room(),
-                Step::Error(VmError::StackExhausted { .. }) => true,
-                _ => false,
-            };
+            let exhausted = exhausted(&raw, process.pid);
             let parked = self.interp.settle_family_member(
                 self.heap,
                 &mut process,
                 scope,
                 position,
-                out_of_memory,
+                exhausted,
             );
             self.interp.settling = false;
             if let Some(reason) = parked {
@@ -2867,6 +2863,20 @@ pub(crate) fn out_of_memory(origin: u64) -> MinimalFailure {
     MinimalFailure::new(Reason::ApplicationExhaustion, origin)
         .with_flag(failure_flags::DETAIL_OMITTED)
         .with_flag(failure_flags::OUT_OF_MEMORY)
+}
+
+/// That record for a process whose run ended in `raw`, or the one that says it was the stack (ADR-003's
+/// amendment "the bound of a process's stacks"). None for any other end.
+fn exhausted(raw: &Step, origin: u64) -> Option<MinimalFailure> {
+    match raw {
+        Step::Error(VmError::Allocation(error)) if error.is_for_want_of_room() => {
+            Some(out_of_memory(origin))
+        }
+        Step::Error(VmError::StackExhausted { .. }) => {
+            Some(out_of_memory(origin).with_flag(failure_flags::STACK_USED_UP))
+        }
+        _ => None,
+    }
 }
 
 /// Visits the oops a raw outcome carries, the same ones in the same order each time: the value, or

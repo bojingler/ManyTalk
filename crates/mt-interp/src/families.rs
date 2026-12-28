@@ -2814,8 +2814,8 @@ impl Interpreter {
     /// transactional operation's invocation): ADR-018 D.3's minus what its establishment did. A
     /// member settles after its establishment or abandoned. One that ended fatally — a VM error
     /// ending it before it handed its outcome in — hands in a failure (`VmFault`) on its own
-    /// behalf — `ApplicationExhaustion` marked out of memory when `out_of_memory` (D199, slice
-    /// WS-K96) —, for its owner to establish in order, and its settlement waits on `#turn` until
+    /// behalf — `exhausted`, the record of one that ended for want of memory or of stack (D199, slice
+    /// WS-K96), where there is one —, for its owner to establish in order, and its settlement waits on `#turn` until
     /// its position is established or abandoned (`Some`: the executor parks it, as D.6 parks an
     /// owner's), as one that ended with its outcome handed in does. Then its default allocation
     /// lease ends and its unsettled count drops (`Ledger::settle_established`, waking the owner at
@@ -2826,7 +2826,7 @@ impl Interpreter {
         process: &mut Process,
         scope: ScopeIdx,
         position: u32,
-        out_of_memory: bool,
+        exhausted: Option<MinimalFailure>,
     ) -> Option<WaitReason> {
         if let Some(family) = self.operation_family(heap, scope) {
             let mut guard = family.slots.lock(position);
@@ -2877,12 +2877,10 @@ impl Interpreter {
                     payload: Oop::NULL,
                     // D199 (slice WS-K96): out of memory outside a lease hands in the record
                     // its first observation makes a typed `ResourceExhausted`.
-                    minimal: Some(if out_of_memory {
-                        crate::executor::out_of_memory(process.pid)
-                    } else {
+                    minimal: Some(exhausted.unwrap_or_else(|| {
                         MinimalFailure::new(Reason::VmFault, process.pid)
                             .with_flag(flags::DETAIL_OMITTED)
-                    }),
+                    })),
                     report: None,
                 }));
                 drop(guard);

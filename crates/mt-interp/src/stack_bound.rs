@@ -205,12 +205,16 @@ impl Interpreter {
     }
 
     /// How a process ends that has used up the room above the bound as well. It runs on where Level 0 takes
-    /// it back to a live send instead, as from any other error (ADR-022 C.8).
+    /// it back to a live send instead, as from any other error (ADR-022 C.8). An attempt's shell has none of
+    /// its own: it ends, and the attempts of its owner are not its.
     fn stack_exhausted(&mut self, heap: &mut Heap, process: &mut Process) -> Asked {
         let error = Step::Error(VmError::StackExhausted {
             frames: process.frames.len(),
             bytes: process.stack_bytes(),
         });
+        if process.kind.is_shell() {
+            return Asked::Ends(error);
+        }
         match self.level0_past_error(heap, process, error) {
             Step::ModeSwitch => Asked::Runs,
             error => Asked::Ends(error),
