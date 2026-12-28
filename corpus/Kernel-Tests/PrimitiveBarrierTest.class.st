@@ -256,6 +256,22 @@ PrimitiveBarrierTest >> testHostOperationsRefuseForeignBytes [
 ]
 
 { #category : #tests }
+PrimitiveBarrierTest >> testAListThatIsTooLongIsRefusedUnread [
+	"A list for the host, and the graph of a value class's declaration, are read without a point at which the
+	worker stops (§27.2): with more than 65536 slots each is refused before the first is read. The last
+	element is another principal's, so whoever has read as far as that signals OwnershipError."
+	self withKeeper: [ :keeper | | foreign outcomes |
+		foreign := self foreign: [ ByteBuffer new: 4 ] keptBy: keeper.
+		outcomes := #(65536 65537) collect: [ :size | | list |
+			list := (Array new: size withAll: 7) at: size put: foreign; yourself.
+			{ [ SystemSources primDiverged: list texts: 0 ].
+				[ ValueClass named: #PrimitiveBarrierLongFields fields: list ] } collect: [ :each |
+					each on: Error do: [ :e | e return: e class name ] ] ].
+		self assert: #(#OwnershipError #OwnershipError) asArray equals: (outcomes at: 1).
+		self assert: #(#Error #InvalidDeclaration) asArray equals: (outcomes at: 2) ]
+]
+
+{ #category : #tests }
 PrimitiveBarrierTest >> testTheHostRefusesAForeignListOfPaths [
 	"sourcesDiverged hands the host an Array of paths, which it reads without an authority context, so the
 	primitive asks for the Array and for each text in it. This host has no sources root: what reached it

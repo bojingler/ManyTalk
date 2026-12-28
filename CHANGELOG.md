@@ -78,6 +78,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   note on primitives), the Array and each path in it. In 0.10.1 and before, the host read them without asking. Now a
   refusal is an `OwnershipError`, as for a single String, and the host is given nothing. An Array in a shared
   region, or one with a path there, is refused with an `Error`.
+- **A value class with a very long Array of fields no longer holds up every other process** (§27.2; ADR-002's note
+  on primitives). What `ValueClass named:fields:` is given is read in one go, up to 65,536 slots, and beyond that it
+  is refused with `InvalidDeclaration`. In 0.10.1 and before, numbers and `nil` were not counted: an Array of a
+  hundred million of them was read to its end, and whoever needed a stop of the others waited nearly two seconds.
 
 ## [0.10.1] - 2026-12-28
 

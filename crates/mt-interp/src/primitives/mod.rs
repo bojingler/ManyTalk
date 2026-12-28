@@ -1980,7 +1980,8 @@ pub(crate) fn fault(
     PrimResult::Control(interp.raise_fault(heap, process, fault, FaultCompletion::PushValue))
 }
 
-/// The most objects [`authorize_graph_read`] visits before it refuses a graph.
+/// The most slots that [`authorize_graph_read`] visits before it refuses a graph: whoever reads a graph or
+/// a list for the host does it without a safepoint, so every other worker that needs a stop waits.
 pub(crate) const GRAPH_READ_NODES: usize = 1 << 16;
 
 /// Authorizes a Read of every heap object reachable from `roots` within `depth` pointer steps
@@ -1990,7 +1991,8 @@ pub(crate) const GRAPH_READ_NODES: usize = 1 << 16;
 /// values pass without a check but are still walked, because their fields may embed identity
 /// references (§1.4, §1.6). A runtime-protected object, or one another principal owns, answers
 /// its fault (`OwnershipError`). The walk is breadth-first, visits each object once at its
-/// shallowest step, allocates nothing on the heap, and stops at [`GRAPH_READ_NODES`] objects:
+/// shallowest step, allocates nothing on the heap, and stops at [`GRAPH_READ_NODES`] slots, those that
+/// hold no object among them, before it visits the first of an object that goes beyond:
 /// a larger graph answers [`AccessFault::NoSuchSlot`], and the primitive then fails. So does a
 /// graph that reaches an object of a shared region of ordinary objects (ADR-019 J.3: its slots
 /// are read only through an access mode, which the code reading the graph has none of); region
@@ -2027,17 +2029,19 @@ pub(crate) fn authorize_graph_read(
             .try_for_each(|&oop| readable(oop));
     }
     let mut seen = std::collections::HashSet::new();
+    let mut slots = 0;
     let mut queue: std::collections::VecDeque<(Oop, usize)> =
         roots.iter().map(|&root| (root, 0)).collect();
     while let Some((oop, step)) = queue.pop_front() {
         if !oop.is_reference() || !seen.insert(oop) {
             continue;
         }
-        if seen.len() > GRAPH_READ_NODES {
-            return Err(AccessFault::NoSuchSlot);
-        }
         readable(oop)?;
         if step < depth && heap.format(oop).holds_oops() {
+            slots += heap.len(oop);
+            if slots > GRAPH_READ_NODES {
+                return Err(AccessFault::NoSuchSlot);
+            }
             queue.extend((0..heap.len(oop)).map(|i| (heap.slot(oop, i), step + 1)));
         }
     }
