@@ -1,8 +1,8 @@
-"A minimal JSON reader and writer (RFC 8259) for the tool protocol of ADR-008. Reading maps objects to Dictionary with String keys, arrays to Array, strings to String, integers to Integer, other numbers to Float, and true, false and null to true, false and nil. Writing maps those classes back, Symbols as strings, any other Collection and an array literal as an array, and any other object as the JSON string of its printString. Malformed text signals an Error. Characters are compared by code so the reader is independent of character literal syntax."
+"A minimal JSON reader and writer (RFC 8259) for the tool protocol of ADR-008. Reading maps objects to Dictionary with String keys, arrays to Array, strings to String, integers to Integer, other numbers to Float, and true, false and null to true, false and nil. Writing maps those classes back, Symbols as strings, any other Collection and an array literal as an array, and any other object as the JSON string of its printString. Malformed text signals an Error, and so does a text whose arrays and objects stand more than maxDepth deep in each other, where the first one too many opens. Characters are compared by code so the reader is independent of character literal syntax."
 Class {
 	#name : #Json,
 	#superclass : #IdentityObject,
-	#instVars : [ 'text', 'position' ],
+	#instVars : [ 'text', 'position', 'depth' ],
 	#category : 'Web-Server'
 }
 
@@ -10,6 +10,13 @@ Class {
 Json class >> parse: aString [
 	"The object aString denotes."
 	^ (self basicNew setText: aString) parse
+]
+
+{ #category : #reading }
+Json class >> maxDepth [
+	"How many arrays and objects may stand in each other, the outermost counted: reading takes a place on
+	the process's stack for each."
+	^ 1024
 ]
 
 { #category : #writing }
@@ -118,7 +125,8 @@ Json class >> renderControl: code on: writer [
 Json >> setText: aString [
 	"Read the UTF-8 bytes of aString, not its characters (slice WS-MC1a): a String's at: is not constant-time once it holds a character beyond ASCII (corpus/PRIMITIVES.md, stringAt), which made parsing such a text quadratic in its length — the MCP endpoint parses every reply of its workspaces' sessions. JSON's structure is ASCII, and a string's bytes beyond ASCII are copied as they are and decoded with the string (parseString)."
 	text := (aString isKindOf: String) ifTrue: [ aString utf8Encoded ] ifFalse: [ aString ].
-	position := 1
+	position := 1.
+	depth := 0
 ]
 
 { #category : #reading }
@@ -182,8 +190,13 @@ Json >> parseValue [
 	| code |
 	code := self peekCode.
 	code isNil ifTrue: [ ^ self error: 'unexpected end of JSON text' ].
-	code = 123 ifTrue: [ ^ self parseObject ].
-	code = 91 ifTrue: [ ^ self parseArray ].
+	(code = 123 or: [ code = 91 ]) ifTrue: [ | value |
+		depth = self class maxDepth ifTrue: [
+			^ self error: 'JSON text nested more than ', depth printString, ' levels deep, at byte ', position printString ].
+		depth := depth + 1.
+		value := code = 123 ifTrue: [ self parseObject ] ifFalse: [ self parseArray ].
+		depth := depth - 1.
+		^ value ].
 	code = 34 ifTrue: [ ^ self parseString ].
 	code = 116 ifTrue: [ self expectWord: 'true'. ^ true ].
 	code = 102 ifTrue: [ self expectWord: 'false'. ^ false ].

@@ -7,6 +7,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A JSON text whose arrays and objects stand more than 1,024 deep in each other is refused** by `Json parse:`
+  (ADR-008), with the `Error` that any malformed text gets. In 0.10.1 and before there was no limit, and reading
+  such a text could take more memory than the heap's limit allows. `Json render:` still writes deeper ones.
+
 ## [0.10.1] - 2026-12-28
 
 ManyTalk 0.10.1, the 0.10 series' first patch release (the administrator's decision D258): 0.10.0 with
