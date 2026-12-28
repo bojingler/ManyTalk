@@ -390,6 +390,128 @@ fn every_cleanup_block_of_the_recursion_runs() {
     });
 }
 
+/// The levels of a recursion with two hundred temporaries each, some 1.2 MB: less than [`BOUND`], and enough
+/// for a large stack, of which alone the bound is asked.
+const WIDE: usize = 700;
+
+/// The outcomes of a recursion of [`WIDE`] levels that does `operation` at its bottom, where the bound falls
+/// below its stacks at the first step of the operation, at the second and so on. `after` is asked when the
+/// handler around the recursion has answered.
+fn at_every_step(s: &mut Session, operation: &str, after: &str) -> Vec<String> {
+    let many = (0..200)
+        .map(|i| format!("var t{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let source = rec!(
+        "b := DynamicBinding default: 0. \
+         rec := [ :n | | MANY | n = 0 ifTrue: [ OPERATION. 3 + 4. 0 ] \
+             ifFalse: [ 1 + (rec value: n - 1) ] ]. \
+         { [ rec value: WIDE. #missed ] on: ResourceExhausted do: [ :e | #handled ]. AFTER }"
+    )
+    .replace("MANY", &many)
+    .replace("WIDE", &WIDE.to_string())
+    .replace("OPERATION", operation)
+    .replace("AFTER", after);
+    let mut outcomes = Vec::new();
+    loop {
+        let mut process = s.process(&source);
+        while process.frames.len() <= WIDE {
+            let step = s.interp.run_for(&mut s.heap, &mut process, 1);
+            assert_eq!(step, Step::Yield, "{operation}");
+        }
+        for _ in 0..outcomes.len() {
+            let step = s.interp.run_for(&mut s.heap, &mut process, 1);
+            assert_eq!(step, Step::Yield, "{operation}");
+        }
+        if process.frames.len() <= WIDE {
+            return outcomes;
+        }
+        s.interp.world.set_stack_bound(64 << 10);
+        let run = loop {
+            match s.interp.run_for(&mut s.heap, &mut process, 1) {
+                Step::Continue | Step::Yield => {}
+                Step::Done(value) => break Run::Done(value),
+                other => panic!("{operation}: {other:?}"),
+            }
+        };
+        s.interp.world.set_stack_bound(BOUND);
+        outcomes.push(s.text(&run));
+    }
+}
+
+#[test]
+fn the_signal_comes_only_where_a_cancellation_could() {
+    // What the library or a program has written against a cancellation holds against the bound too: no cleanup
+    // is cut in half, and nothing comes between two statements that send nothing.
+    in_every_way(|s, way| {
+        for (operation, after, expected) in [
+            ("b value: 7 during: [ 3 ]", "b value", "0"),
+            (
+                "(SharedRegion create) allocateDuring: [ 3 ]",
+                "AllocationDomain current",
+                "nil",
+            ),
+            ("[ 3 ] ensure: [ a := a + 1. c := c + 1 ]", "a - c", "0"),
+            // The protected block has ended: its cleanup runs.
+            ("[ a := 1 ] ensure: [ c := 1 ]", "a <= c", "true"),
+            (
+                "[ [ 1 / 0 ] ifCurtailed: [ a := a + 1. c := c + 1 ] ] on: ZeroDivide do: [ :e | 0 ]",
+                "a - c",
+                "0",
+            ),
+            ("a := 7. c := 7. a := 1. c := 1", "a = c", "true"),
+        ] {
+            let outcomes = at_every_step(s, operation, after);
+            // Compiled code answers at its polls, not at each step.
+            assert!(
+                outcomes.len() > 5,
+                "{way:?}: {operation}: {}",
+                outcomes.len()
+            );
+            let wrong: Vec<_> = (outcomes.iter().enumerate())
+                .filter(|(_, outcome)| **outcome != format!("#(#handled {expected})"))
+                .collect();
+            assert!(
+                wrong.is_empty(),
+                "{way:?}: {operation}: {} of {} steps: {:?}",
+                wrong.len(),
+                outcomes.len(),
+                &wrong[..wrong.len().min(6)]
+            );
+        }
+    });
+}
+
+#[test]
+fn a_cleanup_block_may_go_on_in_the_room_above_the_bound() {
+    in_every_way(|s, way| {
+        // Past the bound and within the room: no signal, neither where the block runs after a return nor where
+        // an exit runs it.
+        for run in ["[ 3 ]", "[ Error signal ]"] {
+            let source = rec!(
+                "a := [ [ RUN ensure: [ b := rec value: 18000 ]. #ended ] on: Error do: [ :e | #left ] ] \
+                     on: ResourceExhausted do: [ :e | #signalled ]. { a. b }"
+            )
+            .replace("RUN", run);
+            let ended = if run == "[ 3 ]" { "ended" } else { "left" };
+            assert_eq!(
+                s.eval(&source),
+                format!("#(#{ended} 18000)"),
+                "{way:?}, {run}"
+            );
+            // A recursion without an end is signalled where that room ends, and a handler has as much again.
+            let source = source.replace("18000", &DEEP.to_string());
+            assert_eq!(s.eval(&source), "#(#left 0)", "{way:?}, {run}");
+            let (outcome, used, held, _) = s.measured(&source, 1024);
+            assert_eq!(outcome, "#(#left 0)", "{way:?}, {run}");
+            assert!(
+                used > BOUND + (4 << 20) && used <= MOST && held <= MOST,
+                "{way:?}, {run}: {used} bytes, {held} held"
+            );
+        }
+    });
+}
+
 #[test]
 fn a_handler_has_room_of_its_own_above_the_bound() {
     // It works on top of the recursion for many quanta, some 0.9 MB higher at times.

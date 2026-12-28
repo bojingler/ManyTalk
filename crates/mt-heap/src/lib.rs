@@ -3032,6 +3032,14 @@ impl Heap {
         self.slot.attention()
     }
 
+    /// Ends the next quantum on this worker at its first safepoint, a send or a backward jump, as a large
+    /// stack's growth does ([`ATTN_STACK`]).
+    pub fn end_quantum_at_safepoint(&self) {
+        self.slot
+            .attention_word()
+            .fetch_or(ATTN_STACK, Ordering::Relaxed);
+    }
+
     /// Runs `run`, a quantum of a process, with this worker's attention word as the alarm for a large
     /// stack that grows meanwhile ([`ATTN_STACK`]). The bit is clear again when it answers.
     pub fn with_growth_alarm<R>(&mut self, run: impl FnOnce(&mut Heap) -> R) -> R {
