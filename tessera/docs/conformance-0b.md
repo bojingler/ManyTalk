@@ -345,4 +345,9 @@ drafts ask for, and what ran:
   alone, which did not run again; 265 histories. None failed, and the checker accepted every history. The runs on
   Windows, on Linux and between machines were not repeated: what crosses a machine's border changed in the profile's
   name alone.
+- **On Windows** (2026-12-28), for the first time the three programs of cases with processes: their 54 cases passed at
+  the second go. At the first, three failed over what the cases themselves had taken from macOS and Linux: how a path is
+  written, that a file can be read which a running process has locked, and that a connection to a port where nobody
+  listens is refused at once. The project's 1,181 tests ran there too: 1,130 passed and 51 were skipped under the
+  reference executor, 1,179 passed and 2 were skipped under the parallel one.
 

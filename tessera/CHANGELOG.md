@@ -33,6 +33,14 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   request after more than a second of quiet takes some 10 ms longer (a median of 48 to 50 ms, where it was 38 to 39), and
   some 25 where the node that the caller asks first does not lead.
 
+### The cases with processes on Windows (2026-12-28)
+
+- `tessera_gate`, `tessera_nodes` and `tessera_relay` run on Windows as on macOS and Linux, 54 cases. A directory of keys
+  or of secrets gets its access rights there by the function that `run` itself uses, and a node is ended, since Windows
+  asks no process gently that has no window.
+- In the case of the authority's outages a commit no longer waits for a session. Its bound between two commits is two
+  seconds in place of three, so that a node's loop which waited for a connection on Windows would be noticed.
+
 ### A caller's patience (2026-12-28)
 
 - **A client tries to open its channel for as long as it was told, and no longer.** `to:port:role:over:within:` counted the

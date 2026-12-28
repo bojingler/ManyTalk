@@ -65,9 +65,7 @@
 //! log as a node gives it. The checker written apart from the implementation
 //! (`crates/mt-conformance/tests/tessera_support`, TESSERA's decision T27) must accept it. A
 //! node gives the log because the harness starts it so (`givesEvidence: true`).
-//! Standard library only (ADR-007). Unix only: the processes are stopped by signals.
-
-#![cfg(unix)]
+//! Standard library and the workspace's own crates only (ADR-007).
 
 mod common;
 mod tessera_harness;
@@ -76,7 +74,7 @@ mod tessera_harness;
 #[path = "../../mt-conformance/tests/tessera_support/mod.rs"]
 mod tessera_support;
 
-use std::net::IpAddr;
+use std::net::{IpAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::mpsc::{Receiver, Sender};
@@ -97,7 +95,6 @@ const DRAIN_QUOTA: u64 = 420;
 /// start. Then a third party asks with a copy of the caller's secret and a key of its own.
 #[test]
 fn two_processes_exchange_a_request() {
-    use std::os::unix::process::ExitStatusExt;
     let Some((corpus, tessera)) = roots() else {
         return;
     };
@@ -165,7 +162,7 @@ fn two_processes_exchange_a_request() {
                 &exchange,
             ],
         ));
-        let status = stop(processes.0[1].take().expect("the node runs"));
+        stop(processes.0[1].take().expect("the node runs"));
         let printed = String::from_utf8_lossy(&caller.stdout);
         assert!(
             caller.status.success(),
@@ -178,7 +175,6 @@ fn two_processes_exchange_a_request() {
             "the caller's line: {printed}\n{}",
             errors(&dir)
         );
-        assert_eq!(status.signal(), Some(15), "the node: {status:?}");
         assert!(
             !seen.iter().any(|line| line.contains("contested")),
             "nobody was refused yet: {seen:#?}"
@@ -449,8 +445,11 @@ fn the_decisive_case(name: &str, address: Option<IpAddr>) {
 /// TM4's slice 4f4: the identity authority's outages across processes (§7.2 L2398–L2402), the
 /// nodes under its leases of 20 s with a margin of 10 s (T39), a caller in a fifth process
 /// committing a new request every 100 ms and asking for a session every 2 s
-/// (`TesseraNodeCaller commitsWithPorts:…`). A: the authority killed and back within 9 s, less
-/// than the margin less a renewal's own time — no gap of more than 3 s between commits, and a
+/// (`TesseraNodeCaller commitsWithPorts:…`), each in a Task of its own, so that no commit waits for
+/// a session: a connection to a port where nobody listens is refused at once on macOS and Linux, and
+/// on Windows after some two seconds. A: the authority killed and back within 9 s, less
+/// than the margin less a renewal's own time — no gap of more than 2 s between commits, less than a
+/// node's loop would stand on Windows if it waited for its connection to the dead authority, and a
 /// session refused only while it is away. B: the sessions issued after its return are new ones,
 /// its journal replayed. C: killed for 30 s — the leases held carry the group for a while, nothing
 /// commits once every lease has ended (20 s after the kill at most), and commits resume within
@@ -522,7 +521,15 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
         let (killed, back, after, outage, gap, refused) = loop {
             let killed = Instant::now();
             kill_slot(&mut processes, 3);
+            let untaken = std::thread::spawn(move || {
+                let began = Instant::now();
+                let made = TcpStream::connect(("127.0.0.1", authority));
+                (made.is_ok(), began.elapsed())
+            });
             run.drain(Duration::from_secs(5));
+            let (taken, lasted) = untaken.join().expect("a connection is tried");
+            println!("a connection that nobody takes: refused after {lasted:?}");
+            assert!(!taken, "somebody listens on the dead authority's port");
             restart_authority(&mut processes);
             let back = run.ready(&mut processes.0[3..4], &[AUTHORITY], &dir);
             let outage = back - killed;
@@ -538,14 +545,14 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
                 "phase A: a session refused while the authority was there:\n{}",
                 run.tail()
             );
-            if outage < Duration::from_secs(9) && gap <= Duration::from_secs(3) {
+            if outage < Duration::from_secs(9) && gap <= Duration::from_secs(2) {
                 break (killed, back, after, outage, gap, refused.len());
             }
             slow.push((outage, gap));
             println!("phase A: once more, the authority away {outage:?}, {gap:?} without a commit");
             assert!(
                 slow.len() < 3,
-                "phase A: no outage under 9 s with a commit every 3 s, (outage, longest time without \
+                "phase A: no outage under 9 s with a commit every 2 s, (outage, longest time without \
                  a commit) {slow:?}:\n{}",
                 run.tail()
             );

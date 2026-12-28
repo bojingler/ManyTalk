@@ -95,7 +95,7 @@ check them with the same checker.
 from the specification alone. `python3 -B tessera/tools/two_peer_run.py` runs it against this one (TESSERA
 §7.10). It needs a release build of `manytalk` and a Python linked to OpenSSL 3.5 or later, and does not run
 on Windows. The tests that start several processes (`tessera_gate`, `tessera_nodes` and `tessera_relay` in
-`crates/manytalk/tests`) do not run there either.
+`crates/manytalk/tests`) run on macOS, Linux and Windows.
 
 ## Pages and plugin
 

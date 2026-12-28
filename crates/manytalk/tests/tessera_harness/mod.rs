@@ -382,16 +382,24 @@ pub fn secrets(dir: &Path, machine: &str) -> PathBuf {
     dir.join(format!("{machine}-secrets"))
 }
 
+/// Makes the directory `path`, which its user alone may enter, as `run` wants one for keys and for
+/// secrets: mode 0700, and on Windows the access rights that say the same.
+pub fn private_directory(path: &Path) {
+    std::fs::create_dir(path).expect("a directory for keys or secrets");
+    owner_only(path);
+}
+
+fn owner_only(path: &Path) {
+    let access = mt_platform::make_owner_only_dir(path).expect("a directory of its user's alone");
+    assert_eq!(access, mt_platform::Access::OwnerOnly, "{}", path.display());
+}
+
 /// The operator carries the enrollment secret `name` from the authority's machine to `machine`, into
 /// a directory of its user's alone: `run` refuses any other.
 pub fn carry_secret(dir: &Path, name: &str, machine: &str) {
-    use std::os::unix::fs::DirBuilderExt;
     let to = secrets(dir, machine);
     if !to.is_dir() {
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&to)
-            .expect("a directory of secrets");
+        private_directory(&to);
     }
     std::fs::copy(secrets(dir, "authority").join(name), to.join(name)).expect("a secret to carry");
 }
@@ -429,7 +437,8 @@ pub fn answer_of(machine: &str, output: &std::process::Output) -> String {
 }
 
 /// Copies the directory `from` to `to`, with every permission: `run` refuses a directory of keys
-/// that others may enter.
+/// that others may enter. On Windows a copy has the access rights of the directory it is made in,
+/// so that one of keys or of secrets is given its own again.
 pub fn copy_directory(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).expect("a directory");
     for entry in std::fs::read_dir(from).expect("a directory to copy") {
@@ -443,24 +452,40 @@ pub fn copy_directory(from: &Path, to: &Path) {
     }
     let permissions = std::fs::metadata(from).unwrap().permissions();
     std::fs::set_permissions(to, permissions).expect("a directory's permissions");
+    if cfg!(windows) && keys::holds_keys(&to.file_name().unwrap().to_string_lossy()) {
+        owner_only(to);
+    }
 }
 
-/// Stops a node with `SIGTERM` and waits for it, at most ten seconds.
-pub fn stop(mut child: Child) -> std::process::ExitStatus {
-    let killed = Command::new("/bin/kill")
-        .arg("-TERM")
-        .arg(child.id().to_string())
-        .status()
-        .unwrap();
-    assert!(killed.success());
+/// Stops a node as its operator does and waits for it, at most ten seconds: with `SIGTERM`, which
+/// it must have ended by. Windows asks no process gently that has no window: there it is ended.
+pub fn stop(mut child: Child) {
+    #[cfg(unix)]
+    {
+        let killed = Command::new("/bin/kill")
+            .arg("-TERM")
+            .arg(child.id().to_string())
+            .status()
+            .unwrap();
+        assert!(killed.success());
+    }
+    #[cfg(not(unix))]
+    child.kill().expect("the node is ended");
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if let Some(status) = child.try_wait().unwrap() {
-            return status;
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                assert_eq!(status.signal(), Some(15), "the node: {status:?}");
+            }
+            #[cfg(not(unix))]
+            assert!(!status.success(), "the node: {status:?}");
+            return;
         }
         if Instant::now() > deadline {
             let _ = child.kill();
-            panic!("SIGTERM did not stop the node");
+            panic!("the node did not stop");
         }
         std::thread::sleep(Duration::from_millis(20));
     }

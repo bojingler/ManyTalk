@@ -20,10 +20,7 @@
 //! is that of the commits, the logs of the nodes agree, and the checker written apart from the
 //! implementation accepts the history (T27). A relay stands between every two processes, for what it
 //! sees of their connections from outside ([`tessera_harness::relay`]).
-//! Standard library and the workspace's own crates only (ADR-007). Unix only: the processes are
-//! stopped by signals.
-
-#![cfg(unix)]
+//! Standard library and the workspace's own crates only (ADR-007).
 
 mod common;
 mod tessera_harness;
@@ -501,7 +498,10 @@ fn the_search_for_keys_finds_a_planted_one() {
         .expect("a file");
         let finds = finds(&dir);
         assert!(
-            !finds.is_empty() && finds.iter().all(|find| find.contains(place)),
+            !finds.is_empty()
+                && finds
+                    .iter()
+                    .all(|find| find.replace('\\', "/").contains(place)),
             "{name} in {place}: {finds:?}"
         );
         std::fs::remove_file(dir.join(place)).expect("it goes");
@@ -514,15 +514,6 @@ fn the_search_for_keys_finds_a_planted_one() {
     std::fs::remove_file(data.join("planted")).expect("it goes");
     keys::watch(&dir);
     case_ends(&deployed, &dir);
-}
-
-/// An empty directory that its user alone may enter, as `run` wants one for keys.
-fn private_directory(path: &Path) {
-    use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(path)
-        .expect("a directory for keys");
 }
 
 /// Waits for the end of `child`, the group's lines read meanwhile.

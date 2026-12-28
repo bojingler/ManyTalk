@@ -84,7 +84,7 @@ fn collect(dir: &Path, found: &mut Found) {
 }
 
 /// Whether the runtime keeps a machine's keys or its secrets in the directory of that name.
-fn holds_keys(name: &str) -> bool {
+pub fn holds_keys(name: &str) -> bool {
     name.ends_with("-keys") || name.ends_with("-secrets")
 }
 

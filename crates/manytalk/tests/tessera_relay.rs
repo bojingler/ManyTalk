@@ -16,10 +16,7 @@
 //! runs on loopback, and again on an address of the machine on a network where
 //! `TESSERA_NETWORK_ADDRESS` names one ([`common::network_address`]). Part 1's others are in
 //! `run.rs` (M1-01 to M1-06) and `tessera_nodes.rs` (M1-07).
-//! Standard library and the workspace's own crates only (ADR-007). Unix only: the processes are
-//! stopped by signals.
-
-#![cfg(unix)]
+//! Standard library and the workspace's own crates only (ADR-007).
 
 mod common;
 mod tessera_harness;
@@ -499,6 +496,9 @@ fn a_recording_of_a_whole_run_tells_nothing() {
                 "{kinds:?}"
             );
         }
+        // The machines' files are whole once their processes have ended; and Windows lets nobody read
+        // the file by which a running process holds its directory.
+        group.processes = Processes(Vec::new());
         let mut known = HashSet::new();
         for machine in ["authority", "node-1", "node-2", "node-3", "caller"] {
             let (data, keys) = directories(&group.dir, machine);
@@ -820,6 +820,15 @@ fn a_changed_bit_ends_the_connection_and_nothing_else() {
     });
 }
 
+/// Whether the peer ended the connection without reading all that it was sent. Windows tells it in
+/// a second way where this side was sending.
+fn was_ended(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
+    )
+}
+
 /// A connection to the loopback port `to` on which `bytes` are sent as they are, and what comes
 /// back until the peer ends it: how much, and after what time.
 fn send_again(to: u16, bytes: &[u8]) -> (Vec<u8>, Duration) {
@@ -836,7 +845,7 @@ fn send_again(to: u16, bytes: &[u8]) -> (Vec<u8>, Duration) {
             Ok(0) => break,
             Ok(count) => back.extend_from_slice(&buffer[..count]),
             Err(error) => {
-                assert_eq!(error.kind(), ErrorKind::ConnectionReset, "it was not ended");
+                assert!(was_ended(&error), "it was not ended: {error}");
                 break;
             }
         }
@@ -1312,7 +1321,7 @@ fn ended_at_the_deadline(
         let sent = send(stream, at);
         let ended = match stream.read(&mut [0; 4096]) {
             Ok(count) => count == 0,
-            Err(error) => error.kind() == ErrorKind::ConnectionReset,
+            Err(error) => was_ended(&error),
         };
         if ended || !sent {
             let lasted = began.elapsed();
