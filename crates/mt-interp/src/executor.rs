@@ -127,7 +127,7 @@ use mt_core::{
     AllocationClass, AttemptId, CheckpointId, ChildIdx, EndpointIdx, ErrorCategory, FaultOperation,
     InjectionPoint, Oop, Pid, PoolId, ScopeIdx, Tag, WorkerId,
 };
-use mt_heap::{AllocError, AllocRequest, Heap, Roots};
+use mt_heap::{AllocRequest, Heap, Roots};
 use mt_ledger::{
     ChildInit, EndpointState, MessageKind, MinimalFailure, Plan, Reason,
     Recipient as EndpointRecipient, ResultMode, Settled, WaitList, flags as failure_flags,
@@ -2074,7 +2074,7 @@ impl<'vm> Executor<'vm> {
             self.return_unspent_credit(&mut process);
             let out_of_memory = matches!(
                 raw,
-                Step::Error(VmError::Allocation(AllocError::OutOfMemory { .. }))
+                Step::Error(VmError::Allocation(error)) if error.is_for_want_of_room()
             );
             let parked = self.interp.settle_family_member(
                 self.heap,
@@ -2394,9 +2394,9 @@ impl<'vm> Executor<'vm> {
             // outside a lease is a resource failure the creator catches, `ResourceExhausted`,
             // where it observes the process — a record that allocates nothing here, while the
             // process's live set is still rooted, and becomes a typed description at its first
-            // observation (`exhaustion_description`). A host's process keeps its raw outcome, the
-            // command's fatal error.
-            Step::Error(VmError::Allocation(AllocError::OutOfMemory { .. })) => {
+            // observation (`exhaustion_description`). So is a request for an object longer than any
+            // may be. A host's process keeps its raw outcome, the command's fatal error.
+            Step::Error(VmError::Allocation(error)) if error.is_for_want_of_room() => {
                 Assembled::Settled(Settled::Failed(Oop::NULL, out_of_memory(origin)))
             }
             Step::Error(_) | Step::Continue | Step::Yield | Step::Parked(_) | Step::ModeSwitch => {

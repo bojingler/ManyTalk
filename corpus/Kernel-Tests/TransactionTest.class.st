@@ -329,8 +329,8 @@ TransactionTest >> testAFatalEndInsideRollsBackBeforeItsOutcomeIsPublished [
 	"ADR-019 B.7: a process that ends fatally inside a transaction is rolled back by its
 	settlement before its outcome is published. A fork borrowing an Array exclusively writes it
 	inside a transaction and then ends fatally (an allocation the heap can never satisfy, outside
-	any lease): the lender finds the slot at its entry value once the fork's minimal VmFault is
-	delivered."
+	any lease): the lender finds the slot at its entry value once the fork's failure, a
+	ResourceExhausted (D199), is delivered."
 	| region data cells failure |
 	region := OwnedRegion create.
 	data := region allocateDuring: [ Array new: 1 ].
@@ -341,8 +341,7 @@ TransactionTest >> testAFatalEndInsideRollsBackBeforeItsOutcomeIsPublished [
 				under: (BorrowRequest exclusive: cells).
 			scope join.
 			nil ] ] on: ScopeFailure do: [ :e | e return: e failures first ].
-	self assert: failure isMinimal.
-	self assert: #vmFault equals: failure reason.
+	self assert: #ResourceExhausted equals: failure tag.
 	self assert: (data at: 1) isNil
 ]
 

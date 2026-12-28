@@ -797,7 +797,7 @@ NestedTransactionTest >> testAFatalEndInsideALayerRollsBackBeforeItsOutcomeIsPub
 	"ADR-020 B.2, F.5 (ADR-019 B.7): a process that ends fatally inside a layer — an allocation the
 	heap can never satisfy, outside any lease — is rolled back by its settlement with the layer
 	open: the layer's and the transaction's writes to an Array the fork borrows exclusively are
-	undone before the fork's minimal VmFault is delivered."
+	undone before the fork's failure, a ResourceExhausted (D199), is delivered."
 	| region data cells failure |
 	region := OwnedRegion create.
 	data := region allocateDuring: [ Array new: 1 ].
@@ -810,7 +810,6 @@ NestedTransactionTest >> testAFatalEndInsideALayerRollsBackBeforeItsOutcomeIsPub
 				under: (BorrowRequest exclusive: cells).
 			scope join.
 			nil ] ] on: ScopeFailure do: [ :e | e return: e failures first ].
-	self assert: failure isMinimal.
-	self assert: #vmFault equals: failure reason.
+	self assert: #ResourceExhausted equals: failure tag.
 	self assert: (data at: 1) isNil
 ]

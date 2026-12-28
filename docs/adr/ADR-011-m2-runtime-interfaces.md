@@ -596,7 +596,8 @@ context (`Interpreter::exhaustion_description`): a `Future`'s or a `Task`'s `val
 `ResourceExhausted`, `exception` answers it, a structured aggregate holds the typed entry, an
 actor's reporter is told it; where that cannot be allocated, the `#minimal` description of reason
 `applicationExhaustion` stands in. A host's process keeps its raw outcome, the command's fatal
-error. Every other `Error(e)` stays `Failed(minimal VmFault)`. "Fix notes (WS-K96, after
+error. Every other `Error(e)` stays `Failed(minimal VmFault)`; since 2026-12-28 a request for an
+object longer than any may be (`LengthTooLarge`) settles as out of memory does. "Fix notes (WS-K96, after
 0.8.1)" below.
 
 Exactly one terminal outcome is published (§8.5) because the outcome slot is write-once and
@@ -4539,8 +4540,9 @@ the observer itself finds no memory, or the encoding inside an attempt retries o
 witnesses, the `#minimal` description of reason `applicationExhaustion` stands in. A one-way or
 init turn's description is made after its settlement, while the turn's frames still root what it
 allocated: a turn whose own frames filled the heap leaves no room, and its reporter is told the
-failure without a description (the report line names it). Other VM errors — an element count
-beyond the allocation limit among them — keep the minimal `VmFault`. The typed description is
+failure without a description (the report line names it). Other VM errors keep the minimal
+`VmFault`; an element count beyond the allocation limit was among them until 2026-12-28 and
+settles as out of memory since: it is what a program asked for, and no fault of the runtime. The typed description is
 §19.11's, made by the trusted encoder: F-34.3-182's `IndependentFailure` stays the delivery of a
 `#descriptive` or `#minimal` description.
 
@@ -4549,7 +4551,7 @@ reports its line and the program goes on with `#failed`, a request's and a one-w
 actor likewise, the reporter told `ResourceExhausted`; `ResourceExhausted` caught from a Task's
 `value` — also of a Task that filled the heap itself —, a `future`'s, an actor's reply, and a
 `ScopeFailure`'s and a `CollectionFailure`'s entry tagged `ResourceExhausted`, `exception`'s
-reconstruction naming the process, an element count beyond the limit still `#vmFault`; a
+reconstruction naming the process, an element count beyond the limit the same since 2026-12-28; a
 transactional operation's member — `parallelCollect:`, `parallelDo:` and
 `parallelReduceFixed:initial:` inside `Transaction atomic:` — a typed `ResourceExhausted` entry,
 also when the transaction then aborts; under the reference executor and four

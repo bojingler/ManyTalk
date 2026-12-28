@@ -754,10 +754,10 @@ fn an_actor_turn_out_of_memory_reports_its_fatal_error() {
 /// observes it — `ResourceExhausted` from a Task's or a `future`'s `value` and from an actor's
 /// reply, a typed `ResourceExhausted` entry in a `ScopeFailure` or a `CollectionFailure` —, also
 /// when the process filled the heap itself, so that nothing of the failure could be allocated
-/// before it was gone; its report is printed as before. Another fatal error, an element count
-/// beyond the allocation limit, stays the minimal `#vmFault`. Under every executor, each run held
-/// to a minute; the main process's out-of-memory is the command's fatal error, exit status 1 (the
-/// tests above).
+/// before it was gone; its report is printed as before. An element count beyond what any object
+/// may have is the same failure (until 0.10 it was the minimal `#vmFault`). Under every executor,
+/// each run held to a minute; the main process's out-of-memory is the command's fatal error, exit
+/// status 1 (the tests above).
 #[test]
 fn out_of_memory_in_a_process_is_resource_exhausted_where_it_was_created() {
     let Some(image) = kernel() else { return };
@@ -836,13 +836,16 @@ fn out_of_memory_in_a_process_is_resource_exhausted_where_it_was_created() {
             ),
             "{executor:?}"
         );
-        // Another fatal error keeps the minimal `#vmFault`.
-        let too_long = "| t | t := Task execute: [ (Array new: (1 bitShift: 41)) size ]. \
-                        t awaitOutcome. t observation exception reason";
-        let output = limited_within(image, bounds(image)[0], too_long, executor);
+        // One longer than any object may be: the same failure, and its report says so.
+        let too_long = caught("(Task execute: [ (Array new: (1 bitShift: 41)) size ]) value");
+        let output = limited_within(image, bounds(image)[0], &too_long, executor);
         let text = stderr(&output);
         assert_eq!(output.status.code(), Some(0), "{executor:?}: {text}");
-        assert_eq!(stdout(&output).trim(), "#vmFault", "{executor:?}");
+        assert_eq!(
+            stdout(&output).lines().last().map(str::trim),
+            Some("#ResourceExhausted"),
+            "{executor:?}"
+        );
         assert!(
             process_report(&text).contains("exceeds the allocation limit"),
             "{executor:?}: {text}"

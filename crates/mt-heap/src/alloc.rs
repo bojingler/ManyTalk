@@ -164,6 +164,17 @@ pub enum AllocError {
     InjectedFault(AllocationClass),
 }
 
+impl AllocError {
+    /// Whether the request is refused for its size: there is no room for it, or no object may be as long.
+    /// Both are a resource failure of the program that asked (D199), and no fault of the runtime.
+    pub fn is_for_want_of_room(&self) -> bool {
+        matches!(
+            self,
+            AllocError::OutOfMemory { .. } | AllocError::LengthTooLarge(_)
+        )
+    }
+}
+
 impl std::fmt::Display for AllocError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

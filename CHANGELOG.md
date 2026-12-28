@@ -487,6 +487,10 @@ with one of these names is refused when its image is built: give it another name
   created it ended, the main process with the whole program, and the child was never settled: it kept its
   place in the ledger for the rest of the session. Now the child fails, `value` signals `ResourceExhausted`,
   and its creator goes on. A fork and a parallel operation did so already. In 0.9.3 and before too.
+- **An object longer than any may be is a shortage like any other** (§27.6.1; ADR-011's amendment to C.3). A child or an
+  actor's turn that asked for one, `ByteArray new: (1 bitShift: 44)`, ended with an `IndependentFailure` of reason `#vmFault`,
+  as if the runtime were at fault. Its creator gets `ResourceExhausted` now, as where an object has merely no room. In the
+  main process both still end the program. In 0.10.1 and before.
 - **A future or a task refuses a block that takes arguments** (§6.8.2, §4.11.4; ADR-011's amendment to C.4).
   `[ :x | x ] future`, `futureSupervised`, `Task execute:` and their other forms signal `InvalidArgument` in the
   process that sends them, before there is a child: "a future or a task takes a block of no argument". In 0.10.1

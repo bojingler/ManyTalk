@@ -46,7 +46,7 @@ use mt_core::layout::{
 use mt_core::{
     AllocationClass, ChildIdx, EndpointIdx, FaultOperation, InjectionPoint, Oop, Pid, PoolId, Tag,
 };
-use mt_heap::{AllocError, Heap, Roots};
+use mt_heap::{Heap, Roots};
 use mt_ledger::{
     ChildInit, CountingGovernor, MinimalFailure, Plan, Reason, ResultMode, Settled,
     flags as failure_flags,
@@ -1456,7 +1456,7 @@ pub fn child_create(
         );
         started.err().map(|error| match error {
             // D199: the creator observes that the heap was full as `ResourceExhausted`.
-            VmError::Allocation(AllocError::OutOfMemory { .. }) => out_of_memory(child_pid.0),
+            VmError::Allocation(error) if error.is_for_want_of_room() => out_of_memory(child_pid.0),
             error => denied(interp.reason_not_to_start("a future or a task", &error)),
         })
     };

@@ -141,7 +141,6 @@ Level0ErrorTest >> testAnErrorOfTheProgramStandsAfterWhatItWrote [
 	outcome := (Task execute: [
 		Level0ErrorTest countIn: storage thenBeyondTheLimit: (Array with: 0) ]) awaitOutcome.
 	self assert: outcome isFailed.
-	self assert: outcome failureDescription isMinimal.
-	self assert: #vmFault equals: outcome failureDescription reason.
+	self assert: #ResourceExhausted equals: outcome failureDescription tag.
 	self assert: 1 equals: (storage at: 1)
 ]
