@@ -250,5 +250,25 @@ NumberProtocolTest >> testAShiftSaysWhyItIsRefused [
 	{ 1. -1. 1 bitShift: 100 } do: [ :each |
 		self assert: 'no room for the answer of bitShift: 2199023255552' equals: (textOf value: each value: (1 bitShift: 41)).
 		self assert: 'no room for the answer of bitShift:' equals: (textOf value: each value: (1 bitShift: 70)).
-		self assert: 'bitShift: needs an Integer argument' equals: (textOf value: each value: 'x') ]
+		self assert: 'bitShift: needs an Integer argument' equals: (textOf value: each value: 'x').
+		self assert: (each negative ifTrue: [ -1 ] ifFalse: [ 0 ]) equals: (each bitShift: (1 bitShift: 70) negated).
+		self assert: (each negative ifTrue: [ -1 ] ifFalse: [ 0 ]) equals: (each bitShift: (1 bitShift: 62) negated) ]
+]
+
+{ #category : #tests }
+NumberProtocolTest >> testAPowerWithoutRoomIsRefusedAtOnce [
+	"Squaring up to a power of so many bits would take hours before it finds no room."
+	| most |
+	most := SmallInteger maxVal.
+	{ 2. -3. 1 bitShift: 100. 3 / 2. 2 / 3. 1.5s1 } do: [ :base |
+		{ most. most negated. 1 bitShift: 70 } do: [ :exponent |
+			self
+				assert: 'no room for the answer of raisedTo:'
+				equals: ([ base raisedTo: exponent. #none ] on: Error do: [ :e | e return: e messageText ]) ] ].
+	self assert: 1 equals: (1 raisedTo: most).
+	self assert: -1 equals: (-1 raisedTo: most).
+	self assert: 0 equals: (0 raisedTo: most).
+	self assert: (1 bitShift: 1000) equals: (2 raisedTo: 1000).
+	self assert: 1 / (1 bitShift: 1000) equals: (2 raisedTo: -1000).
+	self assert: 9 / 4 equals: (3 / 2 raisedTo: 2)
 ]

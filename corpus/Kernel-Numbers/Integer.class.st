@@ -66,32 +66,28 @@ Integer >> / aNumber [
 { #category : #arithmetic }
 Integer >> // aNumber [
 	<primitive: #integerArithmetic>
-	(aNumber isInteger or: [ aNumber isNumber and: [ aNumber isZero ] ])
-		ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
+	(aNumber isNumber and: [ aNumber isZero ]) ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
 	^ aNumber adaptToInteger: self andSend: #//
 ]
 
 { #category : #arithmetic }
 Integer >> \\ aNumber [
 	<primitive: #integerArithmetic>
-	(aNumber isInteger or: [ aNumber isNumber and: [ aNumber isZero ] ])
-		ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
+	(aNumber isNumber and: [ aNumber isZero ]) ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
 	^ aNumber adaptToInteger: self andSend: #\\
 ]
 
 { #category : #arithmetic }
 Integer >> quo: aNumber [
 	<primitive: #integerArithmetic>
-	(aNumber isInteger or: [ aNumber isNumber and: [ aNumber isZero ] ])
-		ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
+	(aNumber isNumber and: [ aNumber isZero ]) ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
 	^ aNumber adaptToInteger: self andSend: #quo:
 ]
 
 { #category : #arithmetic }
 Integer >> rem: aNumber [
 	<primitive: #integerArithmetic>
-	(aNumber isInteger or: [ aNumber isNumber and: [ aNumber isZero ] ])
-		ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
+	(aNumber isNumber and: [ aNumber isZero ]) ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
 	^ aNumber adaptToInteger: self andSend: #rem:
 ]
 
@@ -125,19 +121,22 @@ Integer >> factorial [
 { #category : #'bit manipulation' }
 Integer >> bitAnd: anInteger [
 	<primitive: #integerArithmetic>
-	^ self error: 'bitAnd: needs an Integer argument'
+	anInteger isInteger ifFalse: [ ^ self error: 'bitAnd: needs an Integer argument' ].
+	^ anInteger adaptToInteger: self andSend: #bitAnd:
 ]
 
 { #category : #'bit manipulation' }
 Integer >> bitOr: anInteger [
 	<primitive: #integerArithmetic>
-	^ self error: 'bitOr: needs an Integer argument'
+	anInteger isInteger ifFalse: [ ^ self error: 'bitOr: needs an Integer argument' ].
+	^ anInteger adaptToInteger: self andSend: #bitOr:
 ]
 
 { #category : #'bit manipulation' }
 Integer >> bitXor: anInteger [
 	<primitive: #integerArithmetic>
-	^ self error: 'bitXor: needs an Integer argument'
+	anInteger isInteger ifFalse: [ ^ self error: 'bitXor: needs an Integer argument' ].
+	^ anInteger adaptToInteger: self andSend: #bitXor:
 ]
 
 { #category : #'bit manipulation' }
@@ -146,7 +145,10 @@ Integer >> bitShift: anInteger [
 	there is no room for the answer, whose length anInteger says."
 	<primitive: #integerArithmetic>
 	anInteger isInteger ifFalse: [ ^ self error: 'bitShift: needs an Integer argument' ].
-	anInteger class == SmallInteger ifFalse: [ ^ self error: 'no room for the answer of bitShift:' ].
+	anInteger class == SmallInteger ifFalse: [
+		"No number has as many bits: to the right all of them are gone."
+		anInteger negative ifTrue: [ ^ self negative ifTrue: [ -1 ] ifFalse: [ 0 ] ].
+		^ self error: 'no room for the answer of bitShift:' ].
 	^ self error: 'no room for the answer of bitShift: ' , anInteger printString
 ]
 
@@ -327,7 +329,7 @@ Integer >> asInteger [
 Integer >> asFloat [
 	"The nearest Float (round to nearest even), infinity when out of range."
 	<primitive: #integerAsFloat>
-	self primitiveFailed
+	^ self error: 'no room to compute asFloat'
 ]
 
 { #category : #converting }
@@ -337,9 +339,9 @@ Integer >> asCharacter [
 
 { #category : #coercing }
 Integer >> adaptToInteger: anInteger andSend: aSelector [
-	"Both are Integers, so the primitive could not have failed on representation; the argument
-	type was wrong at a deeper level."
-	^ self error: 'integer primitive failed for ', aSelector printString
+	"Both are Integers, so the primitive has failed for want of room: for the answer in the heap, or for the
+	copies that arithmetic makes of long numbers."
+	^ self error: 'no room to compute ' , aSelector asString
 ]
 
 { #category : #coercing }
@@ -442,4 +444,18 @@ Integer >> atRandom [
 Integer >> atRandom: aRandom [
 	"An Integer from 1 to the receiver drawn from aRandom (Pharo's)."
 	^ aRandom nextInt: self
+]
+
+{ #category : #private }
+Integer >> hasRoomForPower: anInteger [
+	"The length of my power follows from the two numbers: it has at least as many bits as my magnitude has
+	below its highest, anInteger times. So one that has no room is refused at once, and not after the hours
+	that its squares take. Asked from a megabyte on, by a shift, which builds nothing that has no room.
+	An answer, and not an Error of mine: what follows a send may be computed ahead of it, and the
+	squares would be; what depends on an answer is not."
+	| bits |
+	self abs <= 1 ifTrue: [ ^ true ].
+	bits := (self class == SmallInteger ifTrue: [ self abs highBit - 1 ] ifFalse: [ 61 ]) * anInteger.
+	bits < 8388608 ifTrue: [ ^ true ].
+	^ [ (1 bitShift: bits) > 0 ] on: Error do: [ :e | e return: false ]
 ]

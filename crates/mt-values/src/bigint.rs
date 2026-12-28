@@ -389,12 +389,17 @@ impl Integer {
     /// The minimal little-endian two's complement encoding: as few bytes as reproduce the value
     /// with the top bit as sign (zero is the empty string, −1 is `[0xFF]`, 128 is `[0x80, 0]`).
     pub fn to_le_twos_complement(&self) -> Vec<u8> {
-        let mut limbs = self.mag.clone();
+        // Each of its length and no longer, for a number may be as long as the heap has room.
+        let mut limbs = Vec::with_capacity(self.mag.len() + 1);
+        limbs.extend_from_slice(&self.mag);
         limbs.push(0);
         if self.neg {
             negate_twos(&mut limbs);
         }
-        let mut bytes: Vec<u8> = limbs.iter().flat_map(|l| l.to_le_bytes()).collect();
+        let mut bytes = Vec::with_capacity(limbs.len() * 4);
+        for limb in &limbs {
+            bytes.extend_from_slice(&limb.to_le_bytes());
+        }
         while bytes.len() >= 2 {
             let last = bytes[bytes.len() - 1];
             let prev_sign = bytes[bytes.len() - 2] & 0x80 != 0;
@@ -662,8 +667,10 @@ impl Shl<u64> for &Integer {
         }
         let limbs = (n / LIMB_BITS) as usize;
         let bits = (n % LIMB_BITS) as u32;
-        let mut mag = vec![0u32; limbs];
-        mag.extend(shl_small(&self.mag, bits, self.mag.len() + 1));
+        let high = shl_small(&self.mag, bits, self.mag.len() + 1);
+        // Of its length at once: a vector that grows takes twice as much.
+        let mut mag = vec![0u32; limbs + high.len()];
+        mag[limbs..].copy_from_slice(&high);
         Integer::from_mag(self.neg, mag)
     }
 }

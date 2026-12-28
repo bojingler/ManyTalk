@@ -228,6 +228,8 @@ pub enum CompletionError {
     /// A ScaledDecimal is not such a ratio followed by a scale from 0 to `Number::MAX_SCALE`
     /// (D175).
     InvalidScaledDecimal,
+    /// The system has no memory to check the parts of a Fraction or a ScaledDecimal with.
+    NoMemory,
     /// An element of a LiteralArray is none of what an array literal may hold (§1.11): a number, a
     /// character, a symbol, a string, a byte sequence, `nil`, `true`, `false` or another array
     /// literal, each of exactly the class of its domain.
@@ -295,6 +297,9 @@ impl fmt::Display for CompletionError {
                 "not a ScaledDecimal of Integers in lowest terms with a positive denominator \
                  and a scale from 0 to 1000",
             ),
+            CompletionError::NoMemory => {
+                f.write_str("the system has no memory to check the parts of a long number with")
+            }
         }
     }
 }

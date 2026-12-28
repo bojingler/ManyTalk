@@ -85,6 +85,7 @@ pub mod layout;
 mod numeric;
 mod representation;
 
+pub use alloc::has_memory_for;
 pub use bigint::Integer;
 pub use compare::ComparisonExhausted;
 pub use descriptor::{Declaration, DeclaredDomain, Descriptor};

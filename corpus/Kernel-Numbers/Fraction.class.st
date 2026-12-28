@@ -135,8 +135,9 @@ Fraction >> asFloat [
 	"The nearest Float to my exact value (round to nearest even), rounded once, however large my
 	numerator and denominator are; infinity when the value is out of range. The primitive fails for
 	storage not completed yet and for an instance of a subclass, no numbers of the domain (§1.7.2):
-	their parts make the Fraction that answers."
+	their parts make the Fraction that answers. For any other it fails for want of room alone."
 	<primitive: #numberAsFloat>
+	(self class == Fraction and: [ self isCompleted ]) ifTrue: [ ^ self error: 'no room to compute asFloat' ].
 	^ (Fraction numerator: numerator denominator: denominator) asFloat
 ]
 
@@ -196,4 +197,9 @@ Fraction >> printOn: aStream base: base [
 	aStream nextPut: $/.
 	denominator printOn: aStream base: base.
 	aStream nextPut: $)
+]
+
+{ #category : #private }
+Fraction >> hasRoomForPower: anInteger [
+	^ (numerator abs max: denominator) hasRoomForPower: anInteger
 ]

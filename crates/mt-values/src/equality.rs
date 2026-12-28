@@ -220,6 +220,16 @@ impl Values {
         self.ctx().number_of(heap, oop)
     }
 
+    /// The bytes that hold the magnitudes of the number `oop`, in whole words; none for anything that
+    /// [`Values::number_of`] does not take for a number.
+    pub fn number_length(&self, heap: &Heap, oop: Oop) -> usize {
+        if Ctx::is_number(self.ctx().classify(heap, oop)) {
+            number_words(heap, oop) * 8
+        } else {
+            0
+        }
+    }
+
     /// The Integer a SmallInteger or completed LargeInteger denotes.
     pub fn integer_of(&self, heap: &Heap, oop: Oop) -> Option<Integer> {
         self.ctx().integer_of(heap, oop)
@@ -354,6 +364,40 @@ impl Ctx {
         }
     }
 
+    /// The numerator and the denominator of a completed number where they lie, the denominator of an Integer
+    /// being 1; `None` for a Float, for a scale out of range and for whatever is no number. Two numbers that
+    /// have them are equal exactly when these are, since each is in lowest terms (§1.8.4).
+    fn parts_there(&self, heap: &Heap, oop: Oop, member: Member) -> Option<(Oop, Oop)> {
+        let one = Oop::small_integer(1)?;
+        let integer = |part: Oop| match self.classify(heap, part) {
+            Member::SmallInteger
+            | Member::Value {
+                repr: Repr::LargeInteger,
+                completed: true,
+                ..
+            } => Some(part),
+            _ => None,
+        };
+        let Member::Value {
+            repr,
+            completed: true,
+            ..
+        } = member
+        else {
+            return integer(oop).map(|oop| (oop, one));
+        };
+        match repr {
+            Repr::LargeInteger => Some((oop, one)),
+            Repr::Fraction => Some((integer(heap.slot(oop, 0))?, integer(heap.slot(oop, 1))?)),
+            Repr::ScaledDecimal => {
+                let scale = u64::try_from(heap.slot(oop, 2).small_integer_value()?).ok()?;
+                (scale <= Number::MAX_SCALE).then_some(())?;
+                Some((integer(heap.slot(oop, 0))?, integer(heap.slot(oop, 1))?))
+            }
+            _ => None,
+        }
+    }
+
     #[inline(never)]
     pub(crate) fn semantic_equal(
         &self,
@@ -372,11 +416,19 @@ impl Ctx {
         }
         let (ma, mb) = (self.classify(heap, a), self.classify(heap, b));
         if Self::is_number(ma) && Self::is_number(mb) {
+            let words = number_words(heap, a) + number_words(heap, b);
+            if let (Some(x), Some(y)) =
+                (self.parts_there(heap, a, ma), self.parts_there(heap, b, mb))
+            {
+                let same = same_integer(heap, x.0, y.0) && same_integer(heap, x.1, y.1);
+                return Look::content(same, words);
+            }
+            // One of them is a Float, whose exact value no long number has.
+            if words > FLOAT_WORDS {
+                return Look::Different;
+            }
             return match (self.number_of(heap, a), self.number_of(heap, b)) {
-                (Some(x), Some(y)) => Look::content(
-                    numeric_equal(&x, &y),
-                    number_words(heap, a) + number_words(heap, b),
-                ),
+                (Some(x), Some(y)) => Look::content(numeric_equal(&x, &y), words),
                 _ => Look::Different,
             };
         }
@@ -447,8 +499,18 @@ impl Ctx {
     }
 }
 
-/// The words that hold the magnitudes of a number, which a comparison of it reads.
-fn number_words(heap: &Heap, number: Oop) -> usize {
+/// More words than the exact value of a Float takes: 1,074 bits in the denominator and 1,024 in the numerator.
+const FLOAT_WORDS: usize = 64;
+
+/// Whether two completed integers are the same: one word, or the same bytes, since each has one
+/// representation (§1.8). Nothing is copied: a number may be as long as the heap has room.
+fn same_integer(heap: &Heap, a: Oop, b: Oop) -> bool {
+    a == b || (a.is_reference() && b.is_reference() && heap.bytes(a) == heap.bytes(b))
+}
+
+/// The words that hold the magnitudes of a number, which a comparison of it reads. Its fields are read, so it
+/// is asked of what is known to be one.
+pub(crate) fn number_words(heap: &Heap, number: Oop) -> usize {
     if !number.is_reference() {
         return 0;
     }

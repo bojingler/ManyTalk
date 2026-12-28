@@ -3,12 +3,18 @@
 use mt_core::{Branch, Format, Oop};
 use mt_heap::Heap;
 
+use crate::alloc::has_memory_for;
 use crate::bigint::Integer;
 use crate::domain::{Constraint, DomainId, PrivilegedDomain};
+use crate::equality::number_words;
 use crate::error::CompletionError;
 use crate::hash::Mixer;
 use crate::numeric::{Number, Rational, integer_hash, numeric_hash};
 use crate::{Ctx, Values};
+
+/// How many times the length of its parts the completion of a Fraction or a ScaledDecimal holds beside
+/// the heap at its most ([`has_memory_for`]).
+const RATIO: usize = 4;
 
 impl Values {
     /// Completes the construction storage `oop` (`valueComplete`, §1.9.1).
@@ -98,6 +104,10 @@ impl Ctx {
             {
                 return Err(CompletionError::ConstraintViolated { field, constraint });
             }
+        }
+        let is_ratio = class == self.known.fraction || self.known.scaled_decimal == Some(class);
+        if is_ratio && !has_memory_for(number_words(heap, oop) * 8, RATIO) {
+            return Err(CompletionError::NoMemory);
         }
         let hash = if class == self.known.fraction {
             let num = self

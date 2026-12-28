@@ -1781,6 +1781,21 @@ impl SharedHeap {
         self.config.max_words
     }
 
+    /// Whether an object of `len` bytes could have room in this heap if nothing else were in it
+    /// (§27.6.1). For whoever would build so long an answer beside the heap first: what is refused here an
+    /// allocation refuses however much a collection frees. What is not refused may still find no room.
+    pub fn could_hold_bytes(&self, len: usize) -> Result<(), AllocError> {
+        let total = space::header_words(len).saturating_add(space::body_words(Format::Bytes, len));
+        let most = self.config.fixed_words.unwrap_or(self.config.max_words);
+        if total <= most {
+            return Ok(());
+        }
+        Err(AllocError::OutOfMemory {
+            requested_words: total,
+            capacity_words: self.capacity_words(),
+        })
+    }
+
     /// A copy of the words of the active semispace up to the chunk bump pointer, for diagnostics
     /// and tests (image comparisons); never for interpreter code.
     pub fn raw_words(&self) -> Vec<u64> {
@@ -4032,6 +4047,15 @@ mod tests {
             assert_eq!(heap.len(o), 100, "survivor {i}");
         }
         roots.clear();
+        // What could never have room is told without an allocation.
+        assert_eq!(heap.could_hold_bytes((limit - 8) * 8), Ok(()));
+        for bytes in [limit * 8, usize::MAX] {
+            let refused = heap.could_hold_bytes(bytes).unwrap_err();
+            assert!(
+                matches!(refused, AllocError::OutOfMemory { .. }),
+                "{refused}"
+            );
+        }
         // Larger than the fixed heap, smaller than the reservation.
         let error = heap
             .alloc(w, &mut roots, AllocRequest::pointers(class, limit + 100))

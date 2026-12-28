@@ -2571,3 +2571,107 @@ fn nil_the_booleans_and_every_number_as_arguments_of_a_restart() {
     assert!(satisfies(&s.interp, &s.heap, kind, nil));
     assert!(!satisfies(&s.interp, &s.heap, kind, yes));
 }
+
+/// §27.6.1: arithmetic, comparisons and conversions copy a long number out of the heap. The system is asked for
+/// that memory first. Where it refuses, the primitive fails and the method signals an Error that says so; a
+/// comparison by exact value, which has no method to signal it, is an allocation without room. `=` copies
+/// nothing. Whoever copied without asking would end this test's process.
+#[test]
+fn a_long_number_is_copied_only_where_the_system_has_memory() {
+    if !mt_heap::guard::settlement_guard_enabled() {
+        return;
+    }
+    let mut s = Session::open();
+    let int = |n: i64| Oop::small_integer(n).unwrap();
+    // `eval` pins its answer: these in a row. 8 MiB each but for the third and the last two.
+    let first = s.interp.pinned_roots().len();
+    let at = |s: &Session, k: usize| s.interp.pinned_roots()[first + k];
+    s.eval(int(1), "bitShift:", &[int(1 << 26)]);
+    s.eval(int(3), "bitShift:", &[int(1 << 26)]);
+    s.eval(int(1), "/", &[int(3)]);
+    let long = at(&s, 0);
+    s.eval(long, "/", &[int(3)]);
+    s.eval(int(1), "bitShift:", &[int(1 << 21)]);
+    s.eval(int(1), "bitShift:", &[int(1 << 21)]);
+    let (long, other, third, ratio, short, again) = (0, 1, 2, 3, 4, 5);
+    enum With {
+        Nothing,
+        Pinned(usize),
+        Number(i64),
+    }
+    use With::{Nothing, Number, Pinned};
+    let mut cases: Vec<(usize, &str, With, bool)> = [
+        "+", "-", "*", "//", "\\\\", "quo:", "rem:", "bitAnd:", "bitOr:", "bitXor:", "<", ">",
+        "<=", ">=",
+    ]
+    .into_iter()
+    .map(|selector| (long, selector, Pinned(other), true))
+    .collect();
+    cases.extend([
+        (long, "+", Number(1), true),
+        (long, "bitShift:", Number(1), true),
+        (long, "bitShift:", Number(-1), true),
+        (long, "asFloat", Nothing, true),
+        (ratio, "asFloat", Nothing, true),
+        (long, "/", Number(5), true),
+        (long, "<", Pinned(third), false),
+        (third, "<", Pinned(long), false),
+        (ratio, "<", Pinned(third), false),
+    ]);
+    for (receiver, selector, with, signalled) in cases {
+        let arguments: Vec<Oop> = match with {
+            Nothing => vec![],
+            Pinned(k) => vec![at(&s, k)],
+            Number(n) => vec![int(n)],
+        };
+        let receiver = at(&s, receiver);
+        let zone = mt_core::no_alloc::BoundedZone::refusing(4 << 20);
+        if signalled {
+            let sent = s.send(receiver, selector, &arguments);
+            let Step::Terminated(mt_process::Termination::Unhandled(failed)) = sent else {
+                panic!("{selector}: {sent:?}");
+            };
+            let text = (s.interp).describe_exception(&s.heap, &s.process, failed.exception);
+            assert!(text.contains("no room "), "{selector}: {text}");
+        } else {
+            // Decided by the send itself.
+            let symbol = s.symbol(selector);
+            let sent =
+                (s.interp).start_send(&mut s.heap, &mut s.process, receiver, symbol, &arguments);
+            let Err(mt_interp::VmError::Allocation(error)) = sent else {
+                panic!("{selector}: {sent:?}");
+            };
+            assert!(
+                matches!(error, mt_heap::AllocError::OutOfMemory { .. }),
+                "{error}"
+            );
+        }
+        drop(zone);
+        s.process = s.interp.new_process(&mut s.heap).unwrap();
+    }
+    let zone = mt_core::no_alloc::BoundedZone::refusing(4 << 20);
+    for (a, b, equal) in [
+        (long, long, true),
+        (long, other, false),
+        (ratio, long, false),
+        (ratio, ratio, true),
+    ] {
+        let answer = s.eval(at(&s, a), "=", &[at(&s, b)]);
+        assert_eq!(answer, s.interp.boolean(equal));
+    }
+    assert_eq!(s.eval(at(&s, long), "isZero", &[]), s.interp.boolean(false));
+    drop(zone);
+    // Two of 256 KiB are computed with as before; the question for them would be a panic in this zone.
+    let zone = mt_core::no_alloc::BoundedZone::enter((1 << 19) + 64);
+    let (a, b) = (at(&s, short), at(&s, again));
+    assert_eq!(s.eval(a, "=", &[b]), s.interp.boolean(true));
+    assert_eq!(s.eval(a, "<", &[b]), s.interp.boolean(false));
+    let sum = s.eval(a, "+", &[b]);
+    drop(zone);
+    // With memory the long ones have their answers too.
+    let half = s.eval(sum, "//", &[int(2)]);
+    assert_eq!(s.eval(half, "=", &[at(&s, short)]), s.interp.boolean(true));
+    let twice = s.eval(at(&s, long), "+", &[at(&s, long)]);
+    let half = s.eval(twice, "bitShift:", &[int(-1)]);
+    assert_eq!(s.eval(half, "=", &[at(&s, long)]), s.interp.boolean(true));
+}

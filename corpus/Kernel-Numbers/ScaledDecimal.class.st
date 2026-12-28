@@ -233,3 +233,8 @@ ScaledDecimal >> printOn: aStream base: base [
 	aStream nextPut: $s.
 	scale printOn: aStream base: 10
 ]
+
+{ #category : #private }
+ScaledDecimal >> hasRoomForPower: anInteger [
+	^ (numerator abs max: denominator) hasRoomForPower: anInteger
+]

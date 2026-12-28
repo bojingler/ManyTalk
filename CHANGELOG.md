@@ -636,6 +636,21 @@ with one of these names is refused when its image is built: give it another name
   a number, and the whole answer was built in other memory before the heap was asked for room: where the system refused
   that memory, the whole program ended, whatever handlers it had. Now the heap is asked first, and a shift without
   room signals an `Error` that says so. Where there was one before, its text was that of a wrong argument. In 0.10.1 too.
+- **Arithmetic with numbers of a megabyte or more asks the system for memory first** (§27.6.1). It copies them out of the
+  heap to compute with them, which `--heap-limit` does not count; where the system refused that memory, the
+  whole program ended: a long number that had just found its room could do so when it was added to, compared,
+  converted or printed. Now such an operation signals an `Error`. For a comparison with a Fraction or a Float it is
+  what any object without room is: the process ends, and whoever made it receives a `ResourceExhausted`.
+  Asking is no promise: where something else takes the memory in between, the program can still end. Shorter
+  numbers are computed with as before.
+- **Two numbers are compared for `=` where they lie**, without a copy, whatever their length and their kinds. So `=` has
+  its answer however little memory there is.
+- **An Integer operation without room says so** (§27.6.1). `//`, `\\`, `quo:` and `rem:` signalled `ZeroDivide` then,
+  `bitAnd:`, `bitOr:` and `bitXor:` named a wrong argument, and the others said that a primitive had failed. A product
+  longer than the whole heap is refused before it is computed.
+- **A power without room is refused at once** (`raisedTo:`; §27.6.1). It squared its way up for hours first, a negative
+  exponent likewise.
+- **A shift to the right by more bits than a SmallInteger counts answers 0 or -1** (`bitShift:`). It was refused.
 
 ### Known limits
 

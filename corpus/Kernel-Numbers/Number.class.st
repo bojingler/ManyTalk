@@ -149,6 +149,7 @@ Number >> raisedTo: aNumber [
 { #category : #arithmetic }
 Number >> raisedToPositiveInteger: anInteger [
 	| var result var base var exponent |
+	(self hasRoomForPower: anInteger) ifFalse: [ ^ self error: 'no room for the answer of raisedTo:' ].
 	result := 1.
 	base := self.
 	exponent := anInteger.
@@ -510,4 +511,10 @@ Number >> printShowingDecimalPlaces: placesDesired [
 	builder nextPut: $..
 	builder nextPutAll: (digits copyFrom: digits size - placesDesired + 1 to: digits size).
 	^ builder contents
+]
+
+{ #category : #private }
+Number >> hasRoomForPower: anInteger [
+	"Whether the heap can have room for my power. A Float's is as long as I am."
+	^ true
 ]

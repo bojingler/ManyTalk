@@ -15,7 +15,7 @@ use mt_values::layout::value_descriptor as vd;
 use mt_values::{
     ByteValueError, CompletionError, Constraint, Declaration, DeclarationError, DeclarationPart,
     DeclaredDomain, DomainId, Integer, KnownClasses, Number, NumericClassError, PrivilegedDomain,
-    StateError, Values, ValuesState, ieee_equal, numeric_compare,
+    StateError, Values, ValuesState, ieee_equal, numeric_compare, numeric_equal,
 };
 
 const W: WorkerId = WorkerId(0);
@@ -2246,4 +2246,119 @@ fn a_shift_takes_no_memory_beside_the_heap() {
         Some(Integer::pow2(1000)),
         "the heap goes on"
     );
+}
+
+/// §27.6.1: where the system has no memory for the copies of long numbers, a Fraction of them is not completed;
+/// `=` needs none. Whoever copied without asking would end this test's process.
+#[test]
+fn long_numbers_are_copied_only_where_the_system_has_memory() {
+    if !mt_heap::guard::settlement_guard_enabled() {
+        return;
+    }
+    let mut fx = Fx::new(83);
+    // 2 MiB.
+    let long = Integer::pow2(1 << 24);
+    let first = fx.roots.len();
+    for number in [&long, &long] {
+        let oop = fx.integer(number);
+        fx.roots.push(oop);
+    }
+    let fraction = fx.known.fraction;
+    let ratio = fx.storage(fraction);
+    let [long, again] = [0, 1].map(|i| fx.roots[first + i]);
+    fx.heap.set_slot(ratio, 0, long);
+    fx.heap.set_slot(ratio, 1, Oop::small_integer(3).unwrap());
+    // Under construction it is no number, and its parts are not looked at.
+    assert_eq!(fx.values.number_length(&fx.heap, ratio), 0);
+    let zone = mt_core::no_alloc::BoundedZone::refusing(1 << 20);
+    let equal = fx.values.semantic_equal(&fx.heap, long, again);
+    let completed = fx.values.complete(&mut fx.heap, ratio);
+    drop(zone);
+    assert_eq!(equal, Ok(true));
+    assert_eq!(completed, Err(CompletionError::NoMemory));
+    // With memory it is.
+    assert_eq!(fx.values.complete(&mut fx.heap, ratio), Ok(()));
+    assert_eq!(fx.values.number_length(&fx.heap, ratio), 1 << 21);
+}
+
+/// §1.8.4: `=` compares two numbers where they lie, without a copy, and answers what their exact values say,
+/// for every pair of kinds and of lengths.
+#[test]
+fn numbers_are_equal_where_they_lie_as_their_values_are() {
+    let mut fx = Fx::new(79);
+    let int = |n: i64| Integer::from_i64(n);
+    let long = &Integer::pow2(5000) + &Integer::one();
+    let ratio = |n: &Integer, d: &Integer| Number::rational(n.clone(), d.clone()).unwrap();
+    let scaled = |n: &Integer, d: i64, s| Number::scaled_decimal(n.clone(), int(d), s).unwrap();
+    let mut numbers: Vec<Number> = [0, 1, 3, -3].map(|n| Number::Integer(int(n))).to_vec();
+    numbers.extend(
+        [
+            Integer::pow2(64),
+            Integer::pow2(1023),
+            -&Integer::pow2(1023),
+            long.clone(),
+            -&long,
+            &long + &Integer::one(),
+        ]
+        .map(Number::Integer),
+    );
+    numbers.extend([
+        ratio(&int(1), &int(2)),
+        ratio(&int(3), &int(2)),
+        ratio(&int(1), &Integer::pow2(1074)),
+        ratio(&long, &int(2)),
+        ratio(&int(2), &long),
+        ratio(&long, &Integer::pow2(5001)),
+        scaled(&int(3), 2, 1),
+        scaled(&int(3), 2, 5),
+        scaled(&int(3), 1, 0),
+        scaled(&long, 2, 1),
+        scaled(&long, 1, 3),
+        scaled(&Integer::pow2(64), 1, 2),
+    ]);
+    numbers.extend(
+        [
+            0.0,
+            -0.0,
+            0.5,
+            1.5,
+            3.0,
+            2f64.powi(64),
+            2f64.powi(1023),
+            -(2f64.powi(1023)),
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+            f64::from_bits(1),
+        ]
+        .map(Number::Float),
+    );
+    let first = fx.roots.len();
+    for number in &numbers {
+        let oop = fx.number(number);
+        fx.roots.push(oop);
+        // Another object of the same value, so that the words differ.
+        let oop = fx.number(number);
+        fx.roots.push(oop);
+    }
+    let oops: Vec<Oop> = fx.roots.iter().skip(first).copied().collect();
+    for (i, x) in numbers.iter().enumerate() {
+        for (j, y) in numbers.iter().enumerate() {
+            assert_eq!(
+                fx.values
+                    .semantic_equal(&fx.heap, oops[2 * i], oops[2 * j + 1]),
+                Ok(numeric_equal(x, y)),
+                "{x:?} = {y:?}"
+            );
+        }
+    }
+    if mt_heap::guard::settlement_guard_enabled() {
+        // 625 bytes in each long number.
+        let _zone = mt_core::no_alloc::BoundedZone::enter(600);
+        for &a in &oops {
+            for &b in &oops {
+                let _ = fx.values.semantic_equal(&fx.heap, a, b);
+            }
+        }
+    }
 }

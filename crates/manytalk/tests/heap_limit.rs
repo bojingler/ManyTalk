@@ -943,3 +943,55 @@ fn a_shift_beyond_the_limit_is_an_error_that_a_handler_takes() {
         }
     }
 }
+
+/// §27.6.1: an answer of arithmetic that has no room is an `Error` that says so, whatever the selector, and
+/// not the error of a wrong argument or of a zero divisor; the program goes on. A product longer than the
+/// whole heap is refused before it is computed, which would take hours here.
+#[test]
+fn arithmetic_without_room_is_an_error_that_a_handler_takes() {
+    let Some(image) = kernel() else { return };
+    let refused =
+        |bound: [&str; 2], number: &str, selector: &str, with: &str, executor: &[&str]| {
+            let program = format!(
+                "| a | a := {number}. \
+             [ (a {selector} {with}) class ] on: Error do: [ :e | e return: e messageText ]"
+            );
+            let output = limited_within(image, bound, &program, executor);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{program}: {}",
+                stderr(&output)
+            );
+            assert_eq!(
+                stdout(&output).trim(),
+                format!("'no room to compute {selector}'"),
+                "{program}: {}",
+                stderr(&output)
+            );
+        };
+    let [fixed, ceiling] = bounds(image);
+    for executor in EXECUTORS {
+        // 8 MB, of which the fixed heap has room for one beside the image and not for two.
+        for (selector, with) in [
+            ("+", "1"),
+            ("-", "1"),
+            ("*", "3"),
+            ("//", "3"),
+            ("quo:", "3"),
+            ("bitOr:", "1"),
+            ("bitXor:", "1"),
+        ] {
+            refused(fixed, "1 bitShift: 64000000", selector, with, executor);
+        }
+    }
+    // A little more than half of the ceiling.
+    let mib = common::mib_beside(image, CEILING_ROOM) / 2 + 1;
+    refused(
+        ceiling,
+        &format!("1 bitShift: {}", mib << 23),
+        "*",
+        "a",
+        &[],
+    );
+}

@@ -20,6 +20,34 @@ impl Roots for Pair<'_> {
     }
 }
 
+/// Numbers that take fewer bytes than this together are copied without a question to the system.
+const LONG: usize = 1 << 20;
+
+/// Whether the system has memory for a computation with numbers of `bytes` together that holds at most
+/// `times` as much beside the heap, its answer included. True for less than a megabyte.
+///
+/// A computation copies its numbers out of the heap. The heap's limit says nothing about what the system
+/// still has for that, and a copy that it refuses ends the whole program, whatever handlers there are. So a
+/// primitive asks first, for all of it at once, and gives it back.
+///
+/// It is a question and no promise. Another thread may take the memory before the copies are made, and a
+/// system may grant what it does not have. So that end becomes rare and is not ruled out; only buffers that
+/// reserve for themselves and can fail would do that, and the operators of [`Integer`] cannot.
+#[inline]
+pub fn has_memory_for(bytes: usize, times: usize) -> bool {
+    bytes < LONG || system_has(bytes.saturating_mul(times))
+}
+
+#[cold]
+#[inline(never)]
+fn system_has(bytes: usize) -> bool {
+    let mut asked = Vec::<u8>::new();
+    let has = asked.try_reserve_exact(bytes).is_ok();
+    // Without this the compiler may leave out an allocation that nobody uses, and answer yes.
+    std::hint::black_box(&mut asked);
+    has
+}
+
 impl Values {
     /// The Integer `value` as an oop: the SmallInteger immediate when it fits, otherwise a
     /// completed LargeInteger (minimal two's complement bytes). `roots` must hold every oop the
