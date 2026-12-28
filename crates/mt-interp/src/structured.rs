@@ -1497,33 +1497,72 @@ enum ExitAction {
     Cancel,
 }
 
-/// The innermost boundary frame at or above `floor`: where an unwind stops (E.6). Four kinds — a
+/// Whether an unwind stops at `frame` (E.6): a boundary. Four kinds — a
 /// scope exit frame whose body still runs, the join of a collection or a reduction whose invoker
 /// handles an offer above it (§19.12.9; ADR-041 J.3), a transaction's boundary frame while its
 /// attempt is open, which keeps `Marker::AbortBoundary` from the entry to the commit or the rollback
 /// (ADR-019 B.5, B.7), and an `atomicNested:` layer's boundary frame while its layer is open, which
 /// keeps the marker from the layer's entry to its merge or discard (ADR-020 B.2, G.3–G.5; WS-T3.1):
 /// `Interpreter::unwind` hands each one the transfer.
-pub(crate) fn innermost_boundary(process: &Process, floor: usize) -> Option<usize> {
-    (floor..process.frames.len()).rev().find(|&i| {
+fn is_boundary(frame: &mt_process::Frame) -> bool {
+    match frame.kind {
+        FrameKind::Native(NativeKind::ScopeExit {
+            phase: ScopePhase::Body,
+            ..
+        })
+        | FrameKind::Native(NativeKind::StructuredJoin {
+            delivery: JoinDelivery::Operation,
+            ..
+        }) => true,
+        FrameKind::Native(
+            NativeKind::AtomicBoundary { .. }
+            | NativeKind::NestedBoundary { .. }
+            | NativeKind::ChildBoundary { .. },
+        ) => frame.marker == Marker::AbortBoundary,
+        _ => false,
+    }
+}
+
+/// Where an unwind acts next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NextStop {
+    /// The `ensure:` or `ifCurtailed:` activation at this index, whose cleanup has not run.
+    Cleanup(usize),
+    /// The boundary at this index.
+    Boundary(usize),
+}
+
+/// The innermost cleanup or boundary at or above `floor`, whichever comes first from the top. The walk ends
+/// there, so that an unwinding through many cleanups looks at each frame once.
+pub(crate) fn next_stop(process: &mut Process, floor: usize) -> Option<NextStop> {
+    let top = process.frames.len();
+    let mut walk = (floor..top).rev();
+    let stop = walk.find_map(|i| {
         let frame = &process.frames[i];
-        match frame.kind {
-            FrameKind::Native(NativeKind::ScopeExit {
-                phase: ScopePhase::Body,
-                ..
-            })
-            | FrameKind::Native(NativeKind::StructuredJoin {
-                delivery: JoinDelivery::Operation,
-                ..
-            }) => true,
-            FrameKind::Native(
-                NativeKind::AtomicBoundary { .. }
-                | NativeKind::NestedBoundary { .. }
-                | NativeKind::ChildBoundary { .. },
-            ) => frame.marker == Marker::AbortBoundary,
-            _ => false,
+        if frame.marker == (Marker::Unwind { done: false }) {
+            Some(NextStop::Cleanup(i))
+        } else {
+            is_boundary(frame).then_some(NextStop::Boundary(i))
         }
-    })
+    });
+    #[cfg(debug_assertions)]
+    {
+        process.frames_looked_at += (top.saturating_sub(floor) - walk.len()) as u64;
+    }
+    #[cfg(debug_assertions)]
+    if top <= mt_process::COMPARED_FRAMES {
+        // What two walks to `floor` find, of which the answer further up acts.
+        let cleanup = process.next_cleanup_above(floor);
+        let boundary = (floor..top)
+            .rev()
+            .find(|&i| is_boundary(&process.frames[i]));
+        let expected = match (cleanup, boundary) {
+            (cleanup, Some(b)) if cleanup.is_none_or(|i| b > i) => Some(NextStop::Boundary(b)),
+            (cleanup, _) => cleanup.map(NextStop::Cleanup),
+        };
+        assert_eq!(stop, expected, "one walk from the top answers as two do");
+    }
+    stop
 }
 
 impl Interpreter {

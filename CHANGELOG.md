@@ -32,6 +32,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   - **What else is different:** a recursion deeper than about 44,000 levels of a small block can get another
     schedule from a seed (`--seed`). An unhandled exception's report shows more than a thousand calls by the
     innermost hundred, the outermost twenty and the number between.
+- **Leaving a deep recursion with an `ensure:` at each level no longer takes time with the square of its depth**
+  (§5.4, §8.3; ADR-003's amendment). The same holds for `ifCurtailed:` and `value:during:`, and for an exception, a
+  return and a cancellation alike. In 0.10.1 and before, each cleanup block of an unwinding searched the whole stack
+  below it: an `Error` below 80,000 levels took about half a minute to unwind, and four times as long for twice as
+  many. Now it takes a moment, and the time grows with the depth alone. The blocks run in the same order. **Still
+  slow** are a recursion whose cleanup blocks fail at each level, and an error that leaves a transaction within
+  another at each level (`Transaction atomicNested:`). One of the first kind, without an end and at
+  `--heap-limit 64M`, was not through after eight minutes. A cancellation waits for both, and the other processes go
+  on meanwhile.
 - **A shift to the left asks for room before it is made** (`bitShift:`; §27.6.1). In 0.10.1 and before, its whole
   answer was built in other memory before the heap was asked, and where the system refused that memory, the whole
   program ended, whatever handlers it had. Now the heap is asked first, and a shift without room signals an `Error`

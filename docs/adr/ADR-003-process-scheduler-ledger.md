@@ -944,10 +944,10 @@ blocks restore the former binding or domain.
 A process that is elsewhere goes on in the room above the bound: between two such instructions, in a wait, a
 commit, an unwinding or a cleanup. It takes its quantum step by step and is asked after each, so the signal
 comes at the first such place, as a recorded cancellation does. Each of these steps goes the way of a quantum,
-with all that the mode does around one, such as the attached local space of `--low-latency` (ADR-037 H). A question for each quantum alone can meet the
-same cleanup every time, in a recursion whose levels have as many steps as a quantum. Nothing is recorded: once
-the stacks are within the bound again there is no signal, and nothing of it is left in the process or at the
-worker. Only a process above the bound pays for the questions.
+with all that the mode does around one, such as the attached local space of `--low-latency` (ADR-037 H). A
+question for each quantum alone can meet the same cleanup every time, in a recursion whose levels have as many
+steps as a quantum. Nothing is recorded: once the stacks are within the bound again there is no signal, and
+nothing of it is left in the process or at the worker. Only a process above the bound pays for the questions.
 
 A recursion within a cleanup must end as well. Where it has used up the room above the bound, the signal comes
 in spite of the mask, and cuts that cleanup short. The same happens where the system refuses most of the
@@ -983,6 +983,40 @@ innermost hundred, the outermost twenty, and how many lie between.
 
 **The record.** `Process::stack_end` is new: the bytes at which the process ends, once it has been signalled.
 So is `Process::gives_storage_back`, from the signal until the storage has gone back.
+
+## Amendment (an unwinding walks the stack once, 2026-12-28)
+
+**Context.** The unwinder runs one cleanup for each call and looks for the next. For each it also walked from
+there to the bottom of the stack, up to three times: for the innermost boundary, although only one above the
+next cleanup acts; for what decides the cleanup's mark (`Process::exit_mark`); and, in a cancellation, for a
+cleanup of the cancellation that runs further out. So leaving a recursion with an `ensure:`, an `ifCurtailed:`
+or a `value:during:` at each level took time with the square of its depth: 43 seconds at 80,000 levels, and by
+calculation hours at the depth that the bound of the stacks allows. No cancellation ends that, because a
+cleanup runs nearly all the time. And nobody looked at the attention word between two cleanups, so a
+collection on another worker waited for it.
+
+**One walk to the next stop.** `structured::next_stop` goes from the top to the first cleanup or boundary,
+whichever that is. It answers what the two walks did, of which the upper answer acted (`innermost_boundary` in
+ADR-018 E.6, ADR-019 B.5 and ADR-020 B.2).
+
+**What is below is noted.** The other two walks look for the nearest frame with one of a few marks below a
+cleanup. Their answers, and the rules that read them, are what they were. But how far down there is none of these
+marks is noted with the frame whose cleanup begins (`Process::nearest_marked`, `note_clear`), and the next
+cleanup takes it over. This holds as long as that frame lives: nothing below a frame leaves the stack before
+it, and a frame gets one of these marks only when it is pushed or while it is on top. A note names its frame
+by index and generation. There is one for each cleanup that runs within another, usually one.
+
+**A stop gets in** before each step that ends a cleanup, or leaves a task scope or a nested layer. It is a
+stop only: no cancellation is accepted there, and no signal for a full stack comes.
+
+**How it is shown.** A build with assertions makes the plain walks as well and compares, at every call on a
+stack of up to 16,384 frames; the corpus and the tests run so. Tests count the frames that are looked at: at
+most five times as many as the stack has, where every cleanup looked at all below it. The same recursion of
+80,000 levels takes 0.06 seconds (one run each on one machine, no measurement).
+
+**What still grows with the square of the depth** is a recursion in which each level begins a failure of its
+own: a cleanup that fails at each level, and a `TaskScope run:` at each. Each failure searches the whole stack
+below it for a handler.
 
 ## Evidence
 
