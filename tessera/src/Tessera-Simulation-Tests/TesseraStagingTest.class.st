@@ -452,6 +452,6 @@ TesseraStagingTest >> testTheHistoryOfVersionFiveCarriesTheDependencySets [
 
 { #category : #running }
 TesseraStagingTest >> isOutsideTheFormat [
-	"testADeepCopyInATurnFindsItsKeys sends publishCrates and keysOfTheCopyOf:innerFirst:, which show the kernel's deep copy inside a turn and are no operations of shop-2."
-	^ testSelector = #testADeepCopyInATurnFindsItsKeys
+	"Three cases send what is no operation of shop-2: publishCrates and keysOfTheCopyOf:innerFirst:, which show the kernel's deep copy inside a turn; emptyFirstOf:, which stores into a staged Array; and readingTheClockAfter:with:, by whose refusal a handler shows that it ran."
+	^ #(#testADeepCopyInATurnFindsItsKeys #testAStoreIntoAStagedArrayIsAnImmutabilityViolation #testNoCodeOfTheTurnRunsPastAReadThatItRefuses) includes: testSelector
 ]

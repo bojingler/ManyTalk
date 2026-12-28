@@ -946,8 +946,9 @@ to `tessera/build/histories/<scenario>.jsonl` (or the directory `--out` names), 
 --test tessera_oracle -- --nocapture` checks each one ([checker.md](checker.md)). With `--every` it
 writes the history of every simulated group case, except a case that runs a broken variant on
 purpose (`isCounterexample`, TM6's slice 6d2b): its history is a counterexample for the checker
-to reject, not one of the run's. Since 2026-12-26 one more is left out, which sends operations that no
-operation specification has (`isOutsideTheFormat`); no other case is, since version 12. The directory is not
+to reject, not one of the run's. Four more are left out, which send operations that no operation
+specification has (`isOutsideTheFormat`): one since 2026-12-26, three since 2026-12-28, which show a
+store into a staged `Array` and that no handler of a turn runs past its rejection. The directory is not
 emptied first; empty it before a run.
 
 TM3's gate across processes (`crates/manytalk/tests/tessera_nodes.rs`) writes its own: its caller,

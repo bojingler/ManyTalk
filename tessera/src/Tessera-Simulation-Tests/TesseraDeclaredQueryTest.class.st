@@ -207,16 +207,33 @@ TesseraDeclaredQueryTest >> testAFlagTestIsAnsweredFromWhatWasStaged [
 
 { #category : #tests }
 TesseraDeclaredQueryTest >> testAQueryThatStoresIntoItsStagedCopyStops [
-	"§1.1.4 ('If its evaluation attempts to mutate state … it stops with MutationRequiresRequest'), R5.6: a query that stores into its staged copy of the catalogue, which is deeply immutable, or into the copy of the Array that the catalogue holds, stops with MutationRequiresRequest once a NoOp has committed, and logs no observation."
-	| catalogue reads noOps |
+	"§1.1.4 ('If its evaluation attempts to mutate state … it stops with MutationRequiresRequest'), R5.6: a query that stores into its staged copy of the catalogue, which is deeply immutable, stops with MutationRequiresRequest once a NoOp has committed, and logs no observation."
+	self assertStops: #relabelKept
+]
+
+{ #category : #tests }
+TesseraDeclaredQueryTest >> testAQueryThatStoresIntoAStagedArrayStops [
+	"As testAQueryThatStoresIntoItsStagedCopyStops, for a store into the copy of the Array that the catalogue holds."
+	self assertStops: #emptyFirstOfKept
+]
+
+{ #category : #running }
+TesseraDeclaredQueryTest >> isOutsideTheFormat [
+	"emptyFirstOfKept, which stores into a staged Array, is no operation of shop-2."
+	^ testSelector = #testAQueryThatStoresIntoAStagedArrayStops
+]
+
+{ #category : #helpers }
+TesseraDeclaredQueryTest >> assertStops: aSelector [
+	"The query aSelector, which stores into what was staged for it, stops with MutationRequiresRequest, and a NoOp has committed, no observation."
+	| catalogue reads noOps refused |
 	catalogue := self keepCatalogue.
 	reads := self readsAt: second.
 	noOps := self noOpsAt: second.
-	#(#relabelKept #emptyFirstOfKept) do: [ :selector | | refused |
-		refused := self askSecond: selector with: #() reading: { catalogue } testing: #().
-		self assert: (refused notNil and: [ refused kind = #mutationRequiresRequest ]) description: selector , ' did not stop: ' , refused printString ].
+	refused := self askSecond: aSelector with: #() reading: { catalogue } testing: #().
+	self assert: (refused notNil and: [ refused kind = #mutationRequiresRequest ]) description: 'did not stop: ' , refused printString.
 	self assert: reads equals: (self readsAt: second).
-	self assert: noOps + 2 equals: (self noOpsAt: second)
+	self assert: noOps + 1 equals: (self noOpsAt: second)
 ]
 
 { #category : #tests }
