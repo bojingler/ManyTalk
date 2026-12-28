@@ -287,6 +287,19 @@ TesseraHomeTest >> testAHomeWhoseRootClassIsNotNamedDoesNotOpen [
 ]
 
 { #category : #tests }
+TesseraHomeTest >> testAHomeWhoseLogHoldsAnUnnamedClassSaysSoAndRecoversOnceItIsNamed [
+	"A home of a version before 0.11 could commit an object of a class that its configuration does not name, and answered nobody again (T83). Its log is whole: the replica that is rebuilt from it names the class it lacks, and one whose configuration names the class has the home's state."
+	| less said replica |
+	self assert: (self submit: #stock:count: with: { 'widget'. 1 } token: 't1') isCommitted.
+	less := TesseraHome spawnWith: (self configurationOfHome: configuration home classes: #(#TesseraShopFixture)) log: log.
+	said := [ self ask: less to: #recover. 'recovered' ] on: Error do: [ :e | e return: e messageText ].
+	self assert: (said includesSubstring: 'TesseraItemFixture') description: said.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: replica to: #recover) = (self ask: home to: #revision).
+	self assert: (self ask: replica to: #stateDigest) = (self ask: home to: #stateDigest)
+]
+
+{ #category : #tests }
 TesseraHomeTest >> testAnArrayLiteralStaysOneInAField [
 	"T74 (tessera/docs/edition.md, section 7): an array literal arrives as itself, a field holds it as the value it is, and a replica rebuilt from the log holds the same; an Array with the same elements arrives as a tuple and equals neither."
 	| replica query |

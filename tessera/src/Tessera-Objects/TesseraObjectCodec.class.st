@@ -154,7 +154,12 @@ TesseraObjectCodec >> childrenOf: anObject [
 
 { #category : #applying }
 TesseraObjectCodec >> classForOid: aClassOid [
-	^ classes at: aClassOid ifAbsent: [ TesseraEncodingError new signal: 'no class of the home has the class OID ' , (TesseraTce hexOf: aClassOid) ]
+	"The class of the home's configuration that aClassOid names (classOidOf:). One that it does not name, but the image has, is named in the error: a home whose log holds an object of it opens once its configuration names it."
+	^ classes at: aClassOid ifAbsent: [ | unnamed |
+		unnamed := TesseraObject allSubclasses detect: [ :each | (self class classOidOf: each) = aClassOid ] ifNone: [ nil ].
+		TesseraEncodingError new signal: (unnamed
+			ifNil: [ 'no class of the home, nor of this image, has the class OID ' , (TesseraTce hexOf: aClassOid) ]
+			ifNotNil: [ 'the home holds an object of ' , unnamed name , ', which its configuration does not name' ]) ]
 ]
 
 { #category : #encoding }
