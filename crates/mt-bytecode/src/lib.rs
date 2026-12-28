@@ -76,7 +76,7 @@ pub mod opcode;
 pub mod summary;
 pub mod verifier;
 
-pub use disassembler::{disassemble_code, disassemble_method};
+pub use disassembler::{NO_PART_OF_A_NAME, disassemble_code, disassemble_method, is_plain_name};
 pub use layout::BYTECODE_VERSION;
 pub use model::{
     CaptureEntry, CaptureKind, CaptureManifest, CompiledBlock, CompiledMethod, EffectCategory,

@@ -855,10 +855,11 @@ another actor; three kernel rows do it (`blockCleanRefusal`, `blockCleanParts`,
   text grew with the square of the depth: a line has two spaces for each of its levels up to 40, and a
   deeper one has those 80 spaces, its own level in brackets and one space, `[41] code`. The text is
   read from its start, not line by line: a String or a quoted Symbol keeps its line breaks and may
-  hold such a line, but its quotes are doubled, so it is known where it ends. Names are written without
-  quotes, so the assembly of a `MethodModel` refuses one that has a character which ends it there
-  (`compiled_code::plain_name`); a name from source has none. The bound came before the first release with
-  TESSERA, and no method of the corpus or of TESSERA is that deep.
+  hold such a line, but its quotes are doubled, so it is known where it ends. The bound of 40 levels came
+  before the first release with TESSERA, and in the corpus and in TESSERA only one method is deeper, a
+  test's. Names are written without quotes, so none may have a character that ends it there
+  (`disassembler::is_plain_name`). Those of a source are identifiers but for a `primitive:` pragma, where
+  both compilers refuse such a name; the assembly of a `MethodModel` refuses it everywhere.
 - **A rebuilt closure** is a `BlockClosure` of the three slots `createBlock` fills, allocated where
   `createBlock` allocates one (ADR-018 C.2): `COMPILED_BLOCK` the block; `OUTER_CONTEXT` the
   innermost of one fresh runtime-protected `Context` per scope level the manifest names, chained

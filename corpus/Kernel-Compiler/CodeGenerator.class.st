@@ -342,7 +342,7 @@ CodeGenerator >> primitiveOf: aPragmaNode [
 						keyword = 'error:'
 							ifTrue: [
 								(argument isLiteralNode and: [ argument kind == #symbol and: [ argument value asString notEmpty ] ])
-									ifTrue: [ errorVariable := argument value ]
+									ifTrue: [ errorVariable := self plainName: argument value keyword: keyword at: aPragmaNode ]
 									ifFalse: [ ^ self compileError: #invalidPragma problem: 'error: expects a variable name, found ' , (self debugTextOf: argument) at: aPragmaNode ] ]
 							ifFalse: [
 								^ self compileError: #invalidPragma
@@ -361,8 +361,17 @@ CodeGenerator >> primitiveOf: aPragmaNode [
 CodeGenerator >> primitiveName: aLiteralNode keyword: aKeyword at: aPragmaNode [
 	"A non-empty Symbol or String argument as a Symbol (Compiler::primitive's name_of)."
 	(aLiteralNode isLiteralNode and: [ (aLiteralNode kind == #symbol or: [ aLiteralNode kind == #string ]) and: [ aLiteralNode value asString notEmpty ] ])
-		ifTrue: [ ^ aLiteralNode value asSymbol ].
+		ifTrue: [ ^ self plainName: aLiteralNode value asSymbol keyword: aKeyword at: aPragmaNode ].
 	^ self compileError: #invalidPragma problem: aKeyword , ' expects a symbol, found ' , (self debugTextOf: aLiteralNode) at: aPragmaNode
+]
+
+{ #category : #pragmas }
+CodeGenerator >> plainName: aSymbol keyword: aKeyword at: aPragmaNode [
+	"A name that the disassembly can write without quotes (Compiler::primitive's plain)."
+	(MethodModel isPlainName: aSymbol) ifTrue: [ ^ aSymbol ].
+	^ self compileError: #invalidPragma
+		problem: aKeyword , ' expects a name without white space, control characters and ();''<>'
+		at: aPragmaNode
 ]
 
 { #category : #pragmas }

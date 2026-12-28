@@ -370,6 +370,17 @@ MethodModel class >> literalTextIn: literalValues at: anIndex [
 	^ [ :builder | self printLiteral: (literalValues at: anIndex + 1) on: builder. builder contents ] value: StringBuilder new
 ]
 
+{ #category : #testing }
+MethodModel class >> isPlainName: aString [
+	"Whether the disassembly can write the name as it is, without quotes (disassembler::is_plain_name):
+	it is not empty and has neither white space, a control character nor one of ( ) ; ' < >."
+	^ aString notEmpty and: [
+		aString asString allSatisfy: [ :each | | code |
+			code := each codePoint.
+			(code <= 32 or: [ (code between: 127 and: 160) or: [ ('();''<>' includes: each) or: [
+				(code between: 8192 and: 8202) or: [ #(5760 8232 8233 8239 8287 12288) includes: code ] ] ] ]) not ] ]
+]
+
 { #category : #printing }
 MethodModel class >> indentation: aLevel [
 	"What stands before a line (disassembler::indentation): two spaces for each level up to 40; a deeper

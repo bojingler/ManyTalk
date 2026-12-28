@@ -37,6 +37,20 @@ use std::fmt::Write;
 use crate::model::{CaptureKind, CompiledBlock, CompiledMethod, Literal, TempDecl};
 use crate::opcode::Instruction;
 
+/// The characters, beside white space and control characters, that end a name in the text of a method
+/// or begin something else there.
+pub const NO_PART_OF_A_NAME: &str = "();'<>";
+
+/// Whether [`disassemble_method`] can write `name` as it is, without quotes: it is not empty and has
+/// neither white space, a control character nor one of `refused`, mostly [`NO_PART_OF_A_NAME`]. With
+/// another one two methods with other code could have one text, so the compilers refuse it in a
+/// `primitive:` pragma, whose names may be any Symbols, and the assembly in a model made by hand. All
+/// other names of a source are identifiers; one that a compiler makes, `limit#1`, passes.
+pub fn is_plain_name(name: &str, refused: &str) -> bool {
+    let ends = |c: char| c.is_whitespace() || c.is_control() || refused.contains(c);
+    !name.is_empty() && !name.contains(ends)
+}
+
 /// The deepest level that is shown by spaces alone. Blocks one in another would make the text grow
 /// with the square of their depth: 4,000 of them with 10,000 sends in the innermost, 66 KB of
 /// source, made 370 MB.

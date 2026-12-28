@@ -100,8 +100,8 @@ pub enum CompileErrorKind {
     UndeclaredVariable,
     /// A name declared twice in one method pattern, temporary list or block header.
     DuplicateVariable,
-    /// A malformed `primitive:` pragma (unknown keyword, wrong argument type, unknown effect
-    /// category, or two primitive pragmas).
+    /// A malformed `primitive:` pragma (unknown keyword, wrong argument type, a name that the
+    /// disassembly cannot write as it is, unknown effect category, or two primitive pragmas).
     InvalidPragma,
     /// Too many literals, temporaries or bytecodes, or a jump too far.
     Limit,

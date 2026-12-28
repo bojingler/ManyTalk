@@ -38,8 +38,8 @@ use std::fmt::Write;
 use mt_bytecode::layout::{block, method};
 use mt_bytecode::{
     CaptureEntry, CaptureKind, CaptureManifest, CompiledBlock, CompiledMethod, EffectCategory,
-    HomeDescriptor, Instruction, Literal, PragmaDecl, PrimitiveDecl, SourceSpan, TempDecl,
-    TempKind,
+    HomeDescriptor, Instruction, Literal, NO_PART_OF_A_NAME, PragmaDecl, PrimitiveDecl, SourceSpan,
+    TempDecl, TempKind, is_plain_name,
 };
 use mt_core::layout::{class_object, global_binding, special_objects, well_known_classes};
 use mt_core::{Format, Oop, Tag};
@@ -644,6 +644,13 @@ fn plan_literal(
             ));
         }
     }
+    let answers = plan.field(heap, oop, "answering")?;
+    if !is_nil(interp, answers) || plan.field(heap, oop, "supervised")? != interp.false_object {
+        return Err(
+            "a capture-plan literal holds snapshot names only, no answer plan and no supervision"
+                .to_string(),
+        );
+    }
     let names = plan.field(heap, oop, "snapshotting")?;
     if !interp.is_array(heap, names) {
         return Err("a capture-plan literal's names are not an Array".to_string());
@@ -915,19 +922,11 @@ fn symbol(interp: &Interpreter, heap: &Heap, oop: Oop, what: &str) -> Converted<
     Ok(String::from_utf8_lossy(rt_bytes(heap, oop).map_err(layout)?).into_owned())
 }
 
-/// The characters, beside white space and control characters, that end a name in the text of a method
-/// or begin something else there.
-const NO_PART_OF_A_NAME: &str = "();'<>";
-
-/// The Symbol `oop` as a name that the code keeps and [`mt_bytecode::disassemble_method`] writes as
-/// it is, without quotes.
-///
-/// A name from source is an identifier, and one that the compiler makes, such as `limit#1`, has a `#`
-/// besides; a model made by hand may hold anything. So a name that is empty or has one of `refused` is
-/// an error: two methods with other code could have one text, and TESSERA names code by its text. The
-/// method's own selector and class are not asked, for TESSERA's name has them beside the text. Nor is
-/// an image that is loaded: every command refuses one of another format or runtime layout, and the
-/// names in the others' methods came from a compiler or through this assembly.
+/// The Symbol `oop` as a name that [`mt_bytecode::disassemble_method`] writes as it is
+/// ([`is_plain_name`]): a model made by hand may hold any. The method's own selector and class are not
+/// asked, for TESSERA's name of the code has them beside the text. Nor is an image that is loaded:
+/// every command refuses one of another format or runtime layout, and the names in the others'
+/// methods came from a compiler or through this assembly.
 fn plain_name(
     interp: &Interpreter,
     heap: &Heap,
@@ -936,8 +935,7 @@ fn plain_name(
     refused: &str,
 ) -> Converted<String> {
     let name = symbol(interp, heap, oop, what)?;
-    let ends = |c: char| c.is_whitespace() || c.is_control() || refused.contains(c);
-    if name.is_empty() || name.contains(ends) {
+    if !is_plain_name(&name, refused) {
         return Err(format!(
             "{what} is empty or has white space, a control character or one of {refused}"
         ));

@@ -346,6 +346,16 @@ fn malformed_primitive_pragmas() {
         invalid,
         "<primitive: #a error: 'x'>",
     );
+    // The disassembly writes the names without quotes: this one was the text of a name and a module.
+    for pragma in [
+        "<primitive: #'a module #b' effect: #pure>",
+        "<primitive: 'a b'>",
+        "<primitive: #a module: 'Some Module'>",
+        "<primitive: #a error: #'e c'>",
+        "<primitive: #a module: #'b>'>",
+    ] {
+        kind(&format!("foo {pragma} ^ nil"), invalid, pragma);
+    }
     let mut globals = GlobalNames::default();
     globals.declare_primitive("a", EffectCategory::ManagedReadWrite);
     let error = compile_method_source(

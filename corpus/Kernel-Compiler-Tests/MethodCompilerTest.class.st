@@ -169,32 +169,99 @@ MethodCompilerTest >> testTheBrowsersSaveCompilesInTheImage [
 { #category : #tests }
 MethodCompilerTest >> testTheAssemblyRefusesANameThatIsNone [
 	"The disassembly writes a name as it is, so a character that ends it there would give two methods one
-	text. From source no name has one; a name that the compiler makes itself, limit#1, passes. A pragma
-	may be binary, so its selector may have < and >."
-	| assemble refuse |
-	assemble := [ :temps :literals :pragmas |
+	text. A name that the compiler makes itself, limit#1, passes. A pragma may be binary, so its selector
+	may have < and >."
+	| code assemble block refuse kinds |
+	code := [ :first :second | (Bytecodes encode: first a: 0 b: 0) , (Bytecodes encode: second a: 0 b: 0) ].
+	assemble := [ :temps :literals :pragmas :primitive |
 		(MethodModel
 			selector: #zork className: #Object numArgs: 0 numTemps: temps size maxStack: 1 temps: temps literals: literals
-			bytecodes: (Bytecodes encode: #pushSelf a: 0 b: 0) , (Bytecodes encode: #returnMethod a: 0 b: 0)
-			primitive: nil pragmas: pragmas sourceStart: 0 sourceEnd: 0) privateAssembleIn: Object source: nil category: nil ].
-	refuse := [ :what :characters :block |
+			bytecodes: (code value: #pushSelf value: #returnMethod)
+			primitive: primitive pragmas: pragmas sourceStart: 0 sourceEnd: 0) privateAssembleIn: Object source: nil category: nil ].
+	block := [ :temps :entries |
+		BlockModel
+			numArgs: 0 numTemps: temps size maxStack: 1 temps: temps literals: #() bytecodes: (code value: #pushNil value: #returnBlock)
+			manifest: (ManifestModel entries: entries homeClassName: #Object homeSelector: #zork homeDepth: 1 hasNonLocalReturn: false)
+			hasNonLocalReturn: false homeDepth: 1 sourceStart: 0 sourceEnd: 0 ].
+	refuse := [ :what :characters :name :aBlock |
 		self
-			assert: (self errorTextOf: block)
+			assert: (self errorTextOf: aBlock)
 			equals: what , ' is empty or has white space, a control character or one of ' , characters ].
-	('( ) ; '' < >' substrings: ' ') , { ' '. String with: Character lf. String with: Character tab. String with: (Character value: 160). String with: (Character value: 0) } do: [ :each |
+	kinds := {
+		'a temporary''s name' -> [ :name | assemble value: { TempDecl name: name kind: #temporary } value: #() value: #() value: nil ].
+		'a temporary''s name' -> [ :name | assemble value: #() value: { block value: { TempDecl name: name kind: #temporary } value: #() } value: #() value: nil ].
+		'a capture''s name' -> [ :name | assemble value: #() value: { block value: #() value: { ManifestModel entryNamed: name kind: #immutableBinding level: 1 index: 0 } } value: #() value: nil ].
+		'a binding''s name' -> [ :name | assemble value: #() value: { BindingReference global: name } value: #() value: nil ].
+		'a binding''s name' -> [ :name | assemble value: #() value: { BindingReference classVariable: name of: #Object } value: #() value: nil ].
+		'a binding''s class' -> [ :name | assemble value: #() value: { BindingReference classVariable: #Known of: name } value: #() value: nil ].
+		'the primitive name' -> [ :name | assemble value: #() value: #() value: #() value: (PrimitiveModel name: name module: nil effect: #pure errorVariable: nil) ].
+		'the primitive module' -> [ :name | assemble value: #() value: #() value: #() value: (PrimitiveModel name: #a module: name effect: #pure errorVariable: nil) ].
+		'the error variable' -> [ :name | assemble value: #() value: #() value: #() value: (PrimitiveModel name: #a module: nil effect: #pure errorVariable: name) ].
+		'a pragma selector' -> [ :name | assemble value: #() value: #() value: { PragmaModel selector: name arguments: #() } value: nil ] }.
+	(self class charactersThatEndAName , { '' }) do: [ :each |
 		{ 'a' , each. each , 'a'. 'a' , each , 'b' } do: [ :text | | name |
-			name := text asSymbol.
-			refuse value: 'a temporary''s name' value: '();''<>' value: [ assemble value: { TempDecl name: name kind: #temporary } value: #() value: #() ].
-			refuse value: 'a binding''s name' value: '();''<>' value: [ assemble value: #() value: { BindingReference global: name } value: #() ].
-			('<>' includesSubstring: each) ifFalse: [
-				refuse value: 'a pragma selector' value: '();''' value: [ assemble value: #() value: #() value: { PragmaModel selector: name arguments: #() } ] ] ] ].
-	refuse value: 'a temporary''s name' value: '();''<>' value: [ assemble value: { TempDecl name: '' asSymbol kind: #temporary } value: #() value: #() ].
+			name := (each isEmpty ifTrue: [ '' ] ifFalse: [ text ]) asSymbol.
+			kinds do: [ :kind |
+				kind key = 'a pragma selector'
+					ifFalse: [ refuse value: kind key value: '();''<>' value: name value: [ kind value value: name ] ]
+					ifTrue: [
+						(each notEmpty and: [ '<>' includesSubstring: each ]) ifFalse: [
+							refuse value: kind key value: '();''' value: name value: [ kind value value: name ] ] ] ] ] ].
 	{ 'limit#1'. 'a_1'. 'größe' } do: [ :name |
-		self assert: ((assemble value: { TempDecl name: name asSymbol kind: #temporary } value: #() value: #()) disassembly
+		self assert: ((assemble value: { TempDecl name: name asSymbol kind: #temporary } value: #() value: #() value: nil) disassembly
 			includesSubstring: '  temps ' , name , '(temporary)') ].
 	#(#< #> #>=) do: [ :selector |
-		self assert: ((assemble value: #() value: #() value: { PragmaModel selector: selector arguments: #(1) }) disassembly
+		self assert: ((assemble value: #() value: #() value: { PragmaModel selector: selector arguments: #(1) } value: nil) disassembly
 			includesSubstring: '  pragma <' , selector , ' 1>') ]
+]
+
+{ #category : #fixture }
+MethodCompilerTest class >> charactersThatEndAName [
+	"Strings of one: what the disassembly writes behind a name, control characters, and white space."
+	^ (#(0 9 10 13 31 32 39 40 41 59 60 62 127 133 159 160 5760 8192 8202 8232 8233 8239 8287 12288)
+		collect: [ :each | String with: (Character value: each) ]) asArray
+]
+
+{ #category : #tests }
+MethodCompilerTest >> testBothCompilersRefuseAPrimitivesNameThatIsNone [
+	"In a source only the names of a primitive: pragma may be any Symbols. Two methods, one with the
+	name 'a module #b' and one with the module b, had one text."
+	| refusalOf |
+	refusalOf := [ :source | | inImage inRust |
+		inImage := self errorTextOf: [ Compiler compile: source in: MethodCompilerTest classified: nil. 'compiled' ].
+		inRust := self errorTextOf: [ Compiler primCompile: source in: MethodCompilerTest classified: nil. 'compiled' ].
+		self assert: inImage equals: inRust.
+		inRust ].
+	(self class charactersThatEndAName) do: [ :each | | name |
+		name := '''a' , (each = '''' ifTrue: [ '''''' ] ifFalse: [ each ]) , 'b'''.
+		{ 'primitive:' -> ('p <primitive: #' , name , ' effect: #pure> ^ 1').
+			'primitive:' -> ('p <primitive: ' , name , '> ^ 1').
+			'module:' -> ('p <primitive: #a module: #' , name , '> ^ 1').
+			'module:' -> ('p <primitive: #a module: ' , name , '> ^ 1').
+			'error:' -> ('p <primitive: #a error: #' , name , '> ^ 1') } do: [ :case |
+				self
+					assert: (refusalOf value: case value)
+					equals: '1:3: ' , case key , ' expects a name without white space, control characters and ();''<>' ] ].
+	{ 'p <primitive: #a module: #b effect: #pure> ^ 1'. 'p <primitive: ''a#b'' module: ''b.c''> ^ 1'. 'p <primitive: #größe error: ec> ^ ec' } do: [ :source |
+		self assert: (refusalOf value: source) equals: 'compiled' ]
+]
+
+{ #category : #tests }
+MethodCompilerTest >> testTheAssemblyRefusesAPlanOfMoreThanNames [
+	"A capture-plan literal holds the names alone, so whatever else a plan says would be lost."
+	| assemble |
+	assemble := [ :plan |
+		self errorTextOf: [
+			(MethodModel
+				selector: #zork className: #Object numArgs: 0 numTemps: 0 maxStack: 1 temps: #() literals: { plan }
+				bytecodes: (Bytecodes encode: #pushLiteral a: 0 b: 0) , (Bytecodes encode: #returnMethod a: 0 b: 0)
+				primitive: nil pragmas: #() sourceStart: 0 sourceEnd: 0) privateAssembleIn: Object source: nil category: nil.
+			'assembled' ] ].
+	self assert: (assemble value: (CapturePlan snapshotting: #(#a))) equals: 'assembled'.
+	{ CapturePlan supervised. CapturePlan answering: (AnswerPlan on: ZeroDivide choose: #return with: #(0)) } do: [ :plan |
+		self
+			assert: (assemble value: plan)
+			equals: 'a capture-plan literal holds snapshot names only, no answer plan and no supervision' ]
 ]
 
 { #category : #tests }

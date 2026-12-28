@@ -95,8 +95,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use mt_bytecode::{
     CaptureEntry, CaptureKind, CaptureManifest, CompiledBlock, CompiledMethod, EffectCategory,
-    HomeDescriptor, Instruction, Literal, PragmaDecl, PrimitiveDecl, SourceSpan, SpecialSelector,
-    TempDecl, TempKind, VerifyOptions, verify_method_with,
+    HomeDescriptor, Instruction, Literal, NO_PART_OF_A_NAME, PragmaDecl, PrimitiveDecl, SourceSpan,
+    SpecialSelector, TempDecl, TempKind, VerifyOptions, is_plain_name, verify_method_with,
 };
 use std::collections::BTreeSet;
 
@@ -725,8 +725,18 @@ impl<'a> Compiler<'a> {
         let invalid = |message: String| {
             CompileError::new(CompileErrorKind::InvalidPragma, message, pragma.span)
         };
+        // The disassembly writes the three names without quotes.
+        let plain = |name: &str, keyword: &str| {
+            if is_plain_name(name, NO_PART_OF_A_NAME) {
+                return Ok(name.to_string());
+            }
+            Err(invalid(format!(
+                "{keyword} expects a name without white space, control characters and \
+                 {NO_PART_OF_A_NAME}"
+            )))
+        };
         let name_of = |literal: &ast::Literal, keyword: &str| match literal {
-            ast::Literal::Symbol(s) | ast::Literal::String(s) if !s.is_empty() => Ok(s.clone()),
+            ast::Literal::Symbol(s) | ast::Literal::String(s) if !s.is_empty() => plain(s, keyword),
             other => Err(invalid(format!(
                 "{keyword} expects a symbol, found {other:?}"
             ))),
@@ -770,7 +780,7 @@ impl<'a> Compiler<'a> {
                 }
                 "error:" => match argument {
                     ast::Literal::Symbol(name) if !name.is_empty() => {
-                        error_variable = Some(name.clone());
+                        error_variable = Some(plain(name, keyword)?);
                     }
                     other => {
                         return Err(invalid(format!(
