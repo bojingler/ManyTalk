@@ -393,7 +393,8 @@ const TASKS: &str = r#"{"elicitation":{},"extensions":{"io.modelcontextprotocol/
 
 /// The workspace handle of an `open_workspace` reply.
 fn handle_of(reply: &str) -> String {
-    let handle = json_string(reply, "workspace").expect("a workspace handle");
+    let handle = json_string(reply, "workspace")
+        .unwrap_or_else(|| panic!("no workspace handle in the reply: {reply}"));
     assert!(handle.starts_with('w') && handle.len() == 17, "{handle}");
     handle
 }
