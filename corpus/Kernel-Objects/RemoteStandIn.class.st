@@ -110,7 +110,7 @@ RemoteStandIn >> perform: aSymbol withArguments: anArray [
 	my protocol answers what it defines and any other selector is forwarded as itself. The refusal
 	is signalled here, never forwarded."
 	<primitive: #performWithArguments>
-	^ InvalidArgument signal: 'perform: argument count does not match the selector'
+	^ InvalidArgument signal: 'perform: takes a completed Symbol, and as many arguments as that has'
 ]
 
 { #category : #accessing }

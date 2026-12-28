@@ -301,6 +301,23 @@ BehaviorSnapshotTest >> testASelectorIsTheInternedSymbol [
 ]
 
 { #category : #tests }
+BehaviorSnapshotTest >> testAnUnfinishedSelectorIsNotPerformed [
+	"§1.3: a Symbol under construction can still become another one. perform: refuses it, whatever its characters are
+	now, for any receiver; nothing is sent to it, and a stand-in forwards nothing."
+	#('yourself' 'hash' 'identityHash' 'class' 'nobodyHasThis') do: [ :text |
+		| unfinished |
+		unfinished := Symbol basicNew: text size.
+		text asByteArray doWithIndex: [ :byte :index | unfinished basicAt: index put: byte ].
+		{ 3. 'text'. OrderedCollection new.
+			RemoteStandIn for: RemoteStandInUnroutedFixture oid: #[0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15] timeline: 7 } do: [ :each |
+			self
+				assert: #refused
+				equals: ([ each perform: unfinished ]
+					on: Error
+					do: [ :e | e return: ((e messageText includesSubstring: 'completed Symbol') ifTrue: [ #refused ] ifFalse: [ e class name ]) ]) ] ]
+]
+
+{ #category : #tests }
 BehaviorSnapshotTest >> testAMadeSelectorIsPerformed [
 	"§1.1: a completed Symbol that the program has built is == to the literal, so perform: finds the method, with
 	arguments, by super's way, for a protected selector and inside a transaction too. What nobody understands

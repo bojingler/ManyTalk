@@ -575,6 +575,9 @@ with one of these names is refused when its image is built: give it another name
   the stack of the thread that ran it: from some thousand such messages one in another, or with an Array that holds
   itself. No handler and no `ensure:` block ran. Now a chain may have any length, and one without an end is a loop like any
   other: it can be cancelled, and other processes go on beside it. In 0.10.1 and before.
+- **`perform:` refuses a Symbol that is still under construction** (§1.3), with the error that a wrong number of arguments
+  gives. It was sent before, to the home of a remote object too, and when its characters had changed the method of
+  the old ones could still answer.
 
 ### Known limits
 

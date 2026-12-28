@@ -236,7 +236,7 @@ Object >> perform: aSymbol withArguments: anArray [
 	"Send aSymbol to the receiver with the elements of anArray as arguments; ordinary dynamic
 	dispatch, so the effect is that of the method found."
 	<primitive: #performWithArguments>
-	^ self error: 'perform: argument count does not match the selector'
+	^ self error: 'perform: takes a completed Symbol, and as many arguments as that has'
 ]
 
 { #category : #'message handling' }

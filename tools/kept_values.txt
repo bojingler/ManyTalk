@@ -46,7 +46,7 @@ crates/mt-interp/src/primitives/objects.rs | behavior_text | SYMBOL | read | for
 crates/mt-interp/src/primitives/objects.rs | compiled_method_assemble | STRING SYMBOL | read | source and category go on as text
 crates/mt-interp/src/primitives/objects.rs | method_bytecodes | BYTE_ARRAY | made | a fresh ByteArray
 crates/mt-interp/src/primitives/objects.rs | methods_holding_bindings_named | SYMBOL | compared | with the keys of bindings
-crates/mt-interp/src/primitives/objects.rs | perform_with_arguments | SYMBOL | read | the selector of one send, in this process; a method cache takes a selector only from a dictionary
+crates/mt-interp/src/primitives/objects.rs | perform_with_arguments | SYMBOL | completed | the function asks, since a method cache can keep the selector of a send
 crates/mt-interp/src/primitives/objects.rs | primitive_effect | SYMBOL | read | looked up by its text
 crates/mt-interp/src/primitives/objects.rs | value_class_declare | SYMBOL | read | the host takes the text of the name and interns that
 crates/mt-interp/src/primitives/ownership.rs | resolve_borrows_decided | SYMBOL | read | a Symbol here is refused, for a cell cannot be borrowed

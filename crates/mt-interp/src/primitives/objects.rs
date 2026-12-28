@@ -151,7 +151,8 @@ pub fn object_is_shared(
     ret(interp.boolean(shared))
 }
 
-/// `Object >> perform:withArguments:`: a flat re-dispatch.
+/// `Object >> perform:withArguments:`: a flat re-dispatch. A selector under construction is refused: its
+/// characters can still change, which nothing that keeps it, the method cache among them, would see (§1.3).
 pub fn perform_with_arguments(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -160,6 +161,7 @@ pub fn perform_with_arguments(
 ) -> Out {
     let (selector, array) = (call.arg(process, 0), call.arg(process, 1));
     if !interp.is_instance_of_well_known(heap, selector, well_known_classes::SYMBOL)
+        || !heap.is_completed(selector)
         || !interp.is_array(heap, array)
     {
         return Ok(PrimResult::Fail);
