@@ -855,17 +855,17 @@ SourcesWriter >> pollIfDue [
 
 { #category : #requests }
 SourcesWriter >> pollPaths: somePathsOrNil [
-	"Poll the files somePathsOrNil names — paths relative to the directory, Package/File —, or every file when nil, in two steps (the review of slice WS-MV5, M2): the host's hashes of the files that differ from their bases first (sourcesDiverged without texts); then the texts of those I have not compared at the same file's hash, base's hash and code-modification epoch — the image's code unchanged; a package.st since slice WS-K45 at the same state of its package's record instead (comparisonKeyOf:epoch:), since a record's changes advance no epoch —, which the host hands over within its bounds (a few files and bytes a poll, the rest deferred to the next poll), each compared with the image (take:). A file compared before is not compared again; one asked about that no longer differs is forgotten (forget:). Answers divergedFiles. A host that cannot be asked — no sources root granted — leaves everything as it was."
-	| light seen wanted epoch |
-	light := [ Json parse: (self host diverged: somePathsOrNil texts: false) ] on: Error do: [ :error | error return: nil ].
-	(light isKindOf: Dictionary) ifFalse: [ ^ self divergedFiles ].
+	"Poll the files somePathsOrNil names — paths relative to the directory, Package/File —, or every file when nil, in two steps (the review of slice WS-MV5, M2): the host's hashes of the files that differ from their bases first (sourcesDiverged without texts); then the texts of those I have not compared at the same file's hash, base's hash and code-modification epoch — the image's code unchanged; a package.st since slice WS-K45 at the same state of its package's record instead (comparisonKeyOf:epoch:), since a record's changes advance no epoch —, which the host hands over within its bounds (a few files and bytes a poll, the rest deferred to the next poll), each compared with the image (take:). A file compared before is not compared again; one asked about that no longer differs is forgotten (forget:). Answers divergedFiles. A host that cannot be asked — no sources root granted — leaves everything as it was. A list longer than the host takes is asked for in portions (portionsOf:): one without an answer leaves everything as it was in the first step, and its files to the next poll in the second."
+	| lights seen wanted epoch |
+	lights := (self portionsOf: somePathsOrNil) collect: [ :portion | self answerTo: portion texts: false ].
+	(lights includes: nil) ifTrue: [ ^ self divergedFiles ].
 	somePathsOrNil isNil ifTrue: [ lastPoll := SystemClock monotonicMillis ].
 	"Since slice WS-MV10 the floor is read again at every poll: a take-over opens it (floorFrom:)."
-	self floorFrom: light.
+	self floorFrom: lights last.
 	epoch := RuntimeDiagnostics codeModificationEpoch.
 	seen := Set new.
 	wanted := OrderedCollection new.
-	(light at: 'files' ifAbsent: [ #() ]) do: [ :file |
+	lights do: [ :light | (light at: 'files' ifAbsent: [ #() ]) do: [ :file |
 		((file isKindOf: Dictionary) and: [ (file at: 'path' ifAbsent: [ nil ]) isKindOf: String ]) ifTrue: [ | entry |
 			seen add: (file at: 'path').
 			directories add: (self packageOfPath: (file at: 'path')).
@@ -874,16 +874,35 @@ SourcesWriter >> pollPaths: somePathsOrNil [
 				and: [ (entry at: 1) = (file at: 'hash' ifAbsent: [ nil ])
 				and: [ (entry at: 3) = (file at: 'baseHash' ifAbsent: [ nil ])
 				and: [ (entry at: 4) = (self comparisonKeyOf: (file at: 'path') epoch: epoch) ] ] ])
-					ifFalse: [ wanted add: (file at: 'path') ] ] ].
-	wanted isEmpty ifFalse: [ | full |
-		full := [ Json parse: (self host diverged: wanted asArray asReadOnlyCopy texts: true) ] on: Error do: [ :error | error return: nil ].
-		(full isKindOf: Dictionary) ifTrue: [
+					ifFalse: [ wanted add: (file at: 'path') ] ] ] ].
+	wanted isEmpty ifFalse: [ (self portionsOf: wanted asArray) do: [ :portion | | full |
+		full := self answerTo: portion texts: true.
+		full isNil ifFalse: [
 			(full at: 'files' ifAbsent: [ #() ]) do: [ :file |
 				((file isKindOf: Dictionary) and: [ (file at: 'path' ifAbsent: [ nil ]) isKindOf: String ]) ifTrue: [
-					self take: file epoch: (self comparisonKeyOf: (file at: 'path') epoch: epoch) ] ] ] ].
+					self take: file epoch: (self comparisonKeyOf: (file at: 'path') epoch: epoch) ] ] ] ] ].
 	(somePathsOrNil isNil ifTrue: [ diverged keys asArray ] ifFalse: [ somePathsOrNil ]) do: [ :path |
 		(seen includes: path) ifFalse: [ self forgetReturned: path ] ].
 	^ self divergedFiles
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> answerTo: somePathsOrNil texts: aBoolean [
+	"The host's answer to a poll of the files somePathsOrNil names, every one when nil (SystemSources diverged:texts:), or nil when it has none."
+	| answer |
+	answer := [ Json parse: (self host diverged: somePathsOrNil texts: aBoolean) ] on: Error do: [ :error | error return: nil ].
+	^ (answer isKindOf: Dictionary) ifTrue: [ answer ] ifFalse: [ nil ]
+]
+
+{ #category : #'disk changes' }
+SourcesWriter >> portionsOf: somePathsOrNil [
+	"The lists by which a poll asks for somePathsOrNil: the one, or as many as it takes with at most pathsAtOnce paths each, in the order in which the host answers one list."
+	| most sorted |
+	most := self host pathsAtOnce.
+	(somePathsOrNil isNil or: [ somePathsOrNil size <= most ]) ifTrue: [ ^ { somePathsOrNil ifNotNil: [ :paths | paths asReadOnlyCopy ] } ].
+	sorted := somePathsOrNil asArray sorted: [ :a :b | a <= b ].
+	^ ((1 to: sorted size by: most) collect: [ :start |
+		(sorted copyFrom: start to: (start + most - 1 min: sorted size)) asReadOnlyCopy ]) asArray
 ]
 
 { #category : #'disk changes' }

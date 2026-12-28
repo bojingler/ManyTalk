@@ -20,6 +20,12 @@ SystemSources class >> primRebase: aPathString hash: aHashString journal: anInte
 ]
 
 { #category : #sources }
+SystemSources class >> pathsAtOnce [
+	"How many paths a poll names at most: the host takes a list of 65536 at most, and one that is read in one go keeps the other processes waiting."
+	^ 10000
+]
+
+{ #category : #sources }
 SystemSources class >> diverged: somePathsOrNil texts: aBoolean [
 	"The files that differ from what the image last read or wrote — every one when somePathsOrNil is nil, else those of the paths it names (relative to the sources root, Package/File) —, as JSON text: { readOnly, takingOver, files: [ { path, hash, baseHash } ], more } — takingOver since slice WS-MV10, true while a take-over's change journal waits for the image —, hash the file's SHA-256 now and baseHash its base's, nil for no file; with aBoolean each file also carries base and disk, the two texts (nil for no file) — for a few files and bytes a poll, the others deferred: true, counted in more —, or unread: true for a file that is no UTF-8 text. An Error when no sources root is granted."
 	^ (self primDiverged: (somePathsOrNil isNil ifTrue: [ nil ] ifFalse: [ somePathsOrNil asArray ]) texts: (aBoolean == true ifTrue: [ 1 ] ifFalse: [ 0 ])) asString

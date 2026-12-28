@@ -613,7 +613,8 @@ with one of these names is refused when its image is built: give it another name
 - **The poll of the sources root asks whether the process may read the Array of paths it is given, and each path**
   (§4.1, §4.14.2; ADR-002's note on primitives). A refusal is `OwnershipError` or `AccessSuspended`, as for a single
   String, and the host is given nothing. So it is where a Symbol that is still under construction names a method's
-  category for the compiler. In 0.10.1 and before, these were read without asking.
+  category for the compiler. In 0.10.1 and before, these were read without asking. An Array of more than 65,536 paths is
+  refused with an `Error`; the tools ask for a longer list in portions, so any number of files can have changed on disk.
 - **A declaration with a very long Array no longer holds up every other process** (§27.2; ADR-002's note on
   primitives). What `ValueClass named:fields:`, or the definition or update of a class, is given is read in one go,
   up to 65,536 slots; beyond that it is refused with `InvalidDeclaration`. Numbers and `nil` were not counted: in
