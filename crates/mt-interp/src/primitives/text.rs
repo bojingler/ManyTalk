@@ -7,6 +7,7 @@ use std::borrow::Cow;
 use mt_core::Tag;
 use mt_heap::AllocRequest;
 
+use crate::local_grants::resolve_again;
 use crate::placeholders::string_builder_object as sb;
 use crate::runtime::rt_set_owned_byte;
 use mt_core::Oop;
@@ -618,6 +619,271 @@ fn builder_slot<M: Mode>(
     )
 }
 
+/// What an append finds in its builder.
+struct Filled {
+    buffer: Oop,
+    /// The bytes that the buffer has room for.
+    capacity: usize,
+    /// Those that are text.
+    count: usize,
+    /// How many characters it has with those that are to be appended.
+    characters: Oop,
+}
+
+/// What the slots of a builder hold that is none: its buffer by its identity hash, or the word itself, and the
+/// counts that are integers. Two that are alike are of a builder that nobody has changed in between.
+#[derive(PartialEq, Eq)]
+struct Malformed(u64, Option<i64>, Option<i64>);
+
+/// Reads the slots of `builder`, to which the process was admitted: as plain loads, the attempt's mode's
+/// own read of owner-only storage (ADR-019 C.1, C.11), or — a builder that is a region-0 or shared
+/// region's object — through the mode, each slot one shared access in `Plain`'s versioned protocol or the
+/// attempt's view, its own redo first (J.3; WS-A9.4's audit of `resolve_object`'s callers).
+///
+/// Everything in the slots is the program's, which can put anything there (`instVarAt:put:`). `Malformed`
+/// for a builder that nothing can be appended to: its buffer is no identity object of bytes; a count is no
+/// integer, or negative; the bytes are more than the buffer has; or `more` characters do not fit into the
+/// count. The two counts need not fit each other: a `reset` beside an append can leave them so.
+fn filled<M: Mode>(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    builder: Oop,
+    more: i64,
+) -> Result<Result<Filled, Malformed>, AccessFault> {
+    let mut slot = |slot| builder_slot::<M>(interp, heap, process, builder, slot);
+    let mut buffer = slot(sb::PLACEHOLDER_BUFFER)?;
+    let (count, chars) = loop {
+        let count = slot(sb::PLACEHOLDER_BYTE_COUNT)?.small_integer_value();
+        let chars = slot(sb::PLACEHOLDER_CHARACTER_COUNT)?.small_integer_value();
+        // A transaction may have been published since the buffer was read. It takes every location
+        // before it writes the first (ADR-019 D.5), and a read waits for one that is taken: so where the
+        // count is the transaction's, the buffer read now is as well.
+        let now = slot(sb::PLACEHOLDER_BUFFER)?;
+        if now == buffer {
+            break (count, chars);
+        }
+        buffer = now;
+    };
+    let malformed = || {
+        let named = if buffer.is_reference() {
+            u64::from(heap.ident_hash(buffer))
+        } else {
+            buffer.raw()
+        };
+        Ok(Err(Malformed(named, count, chars)))
+    };
+    if !buffer.is_reference()
+        || heap.format(buffer) != mt_core::Format::Bytes
+        || heap.branch(buffer) != mt_core::Branch::Identity
+    {
+        return malformed();
+    }
+    let capacity = interp.logical_len(heap, buffer);
+    let characters = chars
+        .filter(|&chars| chars >= 0)
+        .and_then(|chars| chars.checked_add(more))
+        .and_then(Oop::small_integer);
+    match (count, characters) {
+        (Some(count), Some(characters)) if (0..=capacity as i64).contains(&count) => {
+            Ok(Ok(Filled {
+                buffer,
+                capacity,
+                count: count as usize,
+                characters,
+            }))
+        }
+        _ => malformed(),
+    }
+}
+
+/// How an [`append_step`] ends.
+enum Appended {
+    /// The bytes are in the builder's buffer.
+    InPlace,
+    /// The builder has the larger buffer, with the text and the bytes.
+    Replaced,
+    /// Neither has room; nothing is written.
+    NoRoom(Filled),
+    /// The builder has another buffer than the one that was copied; nothing is written.
+    Overtaken,
+    /// Nothing can be appended to what the builder holds, and nothing is written.
+    Malformed(Malformed),
+    /// A mark holds the write back (§16.8.2); nothing is written.
+    HeldBack(mt_authority::precedence::Mark),
+}
+
+/// Appends `bytes`, `chars` characters, to `builder`: into its buffer where that has room, or else into
+/// `grown`, a larger one that nobody else knows, with its room. The builder and its buffer are asked for
+/// ([`resolve_again`]: an allocation may lie before this), read once, and everything is decided and written
+/// by that.
+///
+/// **One step for other appends.** Any process that reaches a builder in a shared region, or in region 0,
+/// may append to it at any moment, and two that overlapped could leave the buffer of one with the count
+/// of the other: a builder that no later append can use. So a lock chosen by the builder's hash lies around
+/// the step (`Interpreter::append_to`).
+///
+/// - *Beneath it* nothing allocates in the heap, reaches a safepoint or makes an exception, and the copy of the
+///   text needs no memory of its own. Every index and count is checked, and a refusal is answered, not a panic.
+///   What it may wait for is the tables' lock, for a verdict, and one location that a commit or another write
+///   has just taken. Neither of those ever waits for this lock. A guard dropped by a panic would open it
+///   again, and it is taken whether it is poisoned or not.
+/// - *Every append takes it*, and nothing else writes the buffer of a builder in use. `reset` stores its two
+///   counts without it. Beside an append one of the two can be lost, but what it leaves is never more bytes
+///   than the buffer has. Only `initialize` and reflection put another buffer there; whoever does that to a
+///   builder in use can lose what others append, and an append looks at such a builder twice.
+/// - *Inside a transaction there is none.* The attempt writes into its own log, its reads are validated, and
+///   its commit publishes the buffer and the counts together.
+/// - *What stays open:* a transaction that is published just between the last look at the buffer and the store
+///   of the larger one. What it has appended is lost, and until the counts are stored, its count stands beside
+///   a smaller buffer: another transaction's append and `contents` can signal an error for that.
+fn append_step<M: Mode>(
+    interp: &Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    builder: Oop,
+    grown: Option<(Oop, usize)>,
+    (bytes, chars): (&[u8], i64),
+) -> Result<Appended, AccessFault> {
+    let reached_by_others =
+        process.attempt.is_none() && mt_authority::shares(&interp.authority, heap, builder);
+    let _step = reached_by_others.then(|| interp.append_to(heap.ident_hash(builder)));
+    let _no_stop = heap.no_stop();
+    resolve_again(interp, heap, process, builder, Access::Write)?;
+    let found = match filled::<M>(interp, heap, process, builder, chars)? {
+        Ok(found) => found,
+        Err(malformed) => return Ok(Appended::Malformed(malformed)),
+    };
+    let needed = found.count + bytes.len();
+    let larger = match grown {
+        _ if needed <= found.capacity => None,
+        Some((grown, room)) if needed <= room => Some(grown),
+        _ => return Ok(Appended::NoRoom(found)),
+    };
+    let Some(filled_to) = Oop::small_integer(needed as i64) else {
+        return Err(AccessFault::NoSuchSlot);
+    };
+    let buffer = found.buffer;
+    let op = if larger.is_some() {
+        Access::Read
+    } else {
+        Access::Write
+    };
+    crate::local_grants::resolve_object_of(interp, heap, process, buffer, op)?;
+    // §16.8.2 (`crate::progress`): the append writes several units and slots, and a mark may hold it
+    // back before the first of them only. A buffer that is replaced is not written.
+    const FIRST: usize = sb::PLACEHOLDER_BUFFER;
+    const { assert!(FIRST < sb::PLACEHOLDER_BYTE_COUNT && FIRST < sb::PLACEHOLDER_CHARACTER_COUNT) };
+    let units = match larger {
+        Some(_) => 0..0,
+        None => found.count / 8..needed.div_ceil(8),
+    };
+    let slots = FIRST..sb::PLACEHOLDER_BYTE_COUNT.max(sb::PLACEHOLDER_CHARACTER_COUNT) + 1;
+    let _pass = match interp.pass_for(heap, process, [(buffer, units), (builder, slots)]) {
+        Ok(pass) => pass,
+        Err(mark) => return Ok(Appended::HeldBack(mark)),
+    };
+    if let Some(grown) = larger {
+        // The new buffer is filled before anybody else can see it, an object the attempt allocated
+        // inside one (ADR-019 C.11): the trusted store.
+        for unit in 0..found.count.div_ceil(8) {
+            let mut mode = M::access(&mut process.attempt);
+            let t = Trusted::primitive();
+            let word = mt_authority::read_unit_trusted(
+                &mut mode,
+                &interp.authority,
+                heap,
+                buffer,
+                unit,
+                t,
+            )?;
+            let at = unit * 8;
+            for (i, b) in (word.to_le_bytes().into_iter().enumerate()).take(found.count - at) {
+                write_byte_trusted(heap, grown, at + i, b, Trusted::primitive())?;
+            }
+        }
+        for (i, &b) in bytes.iter().enumerate() {
+            write_byte_trusted(heap, grown, found.count + i, b, Trusted::primitive())?;
+        }
+        #[cfg(debug_assertions)]
+        crate::progress::before_an_append_writes(interp, heap, builder, FIRST);
+        // A transaction, which takes no lock, may have been published while the text was copied.
+        if builder_slot::<M>(interp, heap, process, builder, FIRST)? != buffer {
+            return Ok(Appended::Overtaken);
+        }
+        store::<M>(interp, heap, process, builder, FIRST, grown)?;
+    } else {
+        append_in_place::<M>(interp, heap, process, &found, bytes)?;
+    }
+    for (slot, count) in [
+        (sb::PLACEHOLDER_BYTE_COUNT, filled_to),
+        (sb::PLACEHOLDER_CHARACTER_COUNT, found.characters),
+    ] {
+        #[cfg(debug_assertions)]
+        crate::progress::before_an_append_writes(interp, heap, builder, slot);
+        store::<M>(interp, heap, process, builder, slot, count)?;
+    }
+    Ok(match larger {
+        Some(_) => Appended::Replaced,
+        None => Appended::InPlace,
+    })
+}
+
+/// Stores into slot `slot` of `builder` through the barrier, in the mode's form (ADR-037 F.3; slice WS-Y2),
+/// its off form testing nothing.
+fn store<M: Mode>(
+    interp: &Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    builder: Oop,
+    slot: usize,
+    value: Oop,
+) -> Result<(), AccessFault> {
+    mt_authority::write_slot_resolving_as::<_, M::Store>(
+        &mut M::access(&mut process.attempt),
+        &interp.authority,
+        &mut process.authority,
+        heap,
+        builder,
+        slot,
+        value,
+    )
+}
+
+/// Writes `bytes` behind the text of the buffer of `found`, which has the room and which the process was
+/// admitted to write, through the mode (ADR-019 C.2, C.11): inside an attempt a buffer older than the
+/// attempt has each 64-bit unit's old contents undo-logged first, so an abort restores its bytes as
+/// well as the builder's counts; the attempt's own buffer is written in place. A buffer that is a shared
+/// object — a region-0 or shared region's byte object (J.3) — is written unit by unit through the
+/// mode's shared write instead: `Plain`'s versioned writes, an attempt's redo entries, which an abort
+/// drops.
+fn append_in_place<M: Mode>(
+    interp: &Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    found: &Filled,
+    bytes: &[u8],
+) -> Result<(), AccessFault> {
+    let (buffer, count) = (found.buffer, found.count);
+    let shared = mt_authority::shares(&interp.authority, heap, buffer);
+    let tables = &interp.authority;
+    for (i, &b) in bytes.iter().enumerate() {
+        let mut mode = M::access(&mut process.attempt);
+        let (at, t) = (count + i, Trusted::primitive());
+        if shared {
+            mt_authority::write_shared_byte_trusted(&mut mode, tables, heap, buffer, at, b, t)?;
+        } else {
+            rt_set_owned_byte(&mut mode, tables, heap, buffer, at, b)?;
+        }
+    }
+    Ok(())
+}
+
+/// How often an append looks at a builder that nothing can be appended to, each time another one. Appends,
+/// transactions and `reset` leave none, so only a program that goes on writing nonsense into the slots of a
+/// builder comes near it, and the process that appends must not wait for the end of that.
+const LOOKS: u32 = 1000;
+
 /// Appends `bytes` (`chars` characters) to the `StringBuilder` receiver. The builder and its
 /// buffer are application storage, and both go through the barrier under the process's
 /// authority (§4.1, ADR-002). The builder must be writable. The `ByteBuffer` in its slot
@@ -629,7 +895,17 @@ fn builder_slot<M: Mode>(
 /// it, so it needs Read. Every check precedes the first effect, so a refused buffer leaves the
 /// builder and the buffer untouched (`OwnershipError`). The builder's own slots are stored
 /// through the barrier too: a builder in region 0 refuses a process-owned buffer
-/// (`BoundaryViolation`, §4.9; ADR-011 E.3).
+/// (`BoundaryViolation`, §4.9; ADR-011 E.3), and one in a shared region a buffer that is not admissible for
+/// repeated sharing (ADR-019 J.4). `None` when it is done.
+///
+/// The larger buffer is allocated between two steps ([`append_step`]). Where others have filled the builder
+/// beyond it meanwhile, the append begins again, as often as it takes: each time the buffer has at least
+/// doubled, since a repeated request is for twice what is needed then. A larger buffer that a step has not
+/// used gives its charge back (ADR-018 C.6).
+///
+/// A builder that nothing can be appended to is looked at once more after a safepoint: what somebody was just
+/// changing, slot by slot and without the lock, is no error. The primitive fails into its method for one that
+/// is still the same, and for one that somebody changes for the worse again and again ([`LOOKS`]).
 fn append_to_builder<M: Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -648,209 +924,60 @@ fn append_to_builder<M: Mode>(
     {
         return Ok(Some(PrimResult::Fail));
     }
-    let tag = heap.tag(builder);
-    if tag == Tag::VALUE {
-        return Ok(Some(fault(
-            interp,
-            heap,
-            process,
-            call,
-            AccessFault::Immutable,
-        )));
+    if heap.tag(builder) == Tag::VALUE {
+        let f = AccessFault::Immutable;
+        return Ok(Some(fault(interp, heap, process, call, f)));
     }
     if let Err(f) =
         crate::local_grants::resolve_object_of(interp, heap, process, builder, Access::Write)
     {
         return Ok(Some(fault(interp, heap, process, call, f)));
     }
-    // The builder is authorized (Write includes Read): its slots are read as plain loads, the
-    // attempt's mode's own read of owner-only storage (ADR-019 C.1, C.11), or — a builder that is
-    // a region-0 or shared region's object — through the mode, each slot one shared access in
-    // `Plain`'s versioned protocol or the attempt's view, its own redo first (J.3; WS-A9.4's
-    // audit of `resolve_object`'s callers).
-    let (buffer, count, chars_before) = match (|| {
-        Ok::<_, AccessFault>((
-            builder_slot::<M>(interp, heap, process, builder, sb::PLACEHOLDER_BUFFER)?,
-            builder_slot::<M>(interp, heap, process, builder, sb::PLACEHOLDER_BYTE_COUNT)?,
-            builder_slot::<M>(
-                interp,
-                heap,
-                process,
-                builder,
-                sb::PLACEHOLDER_CHARACTER_COUNT,
-            )?,
-        ))
-    })() {
-        Ok((buffer, count, chars)) => (buffer, count, chars),
-        Err(AccessFault::NoSuchSlot) => return Err(VmError::Layout("builder slots")),
-        Err(f) => return Ok(Some(fault(interp, heap, process, call, f))),
-    };
-    let Some(count) = count.small_integer_value() else {
-        return Ok(Some(PrimResult::Fail));
-    };
-    let Some(chars_before) = chars_before.small_integer_value() else {
-        return Ok(Some(PrimResult::Fail));
-    };
-    if !buffer.is_reference()
-        || heap.format(buffer) != mt_core::Format::Bytes
-        || heap.tag(buffer) == Tag::VALUE
-        || count < 0
-    {
-        return Ok(Some(PrimResult::Fail));
-    }
-    let count = count as usize;
-    let capacity = interp.logical_len(heap, buffer);
-    if count > capacity {
-        // A count beyond the buffer (planted with `instVarAt:put:`): a malformed builder.
-        return Ok(Some(PrimResult::Fail));
-    }
-    let grow = count + bytes.len() > capacity;
-    if let Err(f) = crate::local_grants::resolve_object_of(
-        interp,
-        heap,
-        process,
-        buffer,
-        if grow { Access::Read } else { Access::Write },
-    ) {
-        return Ok(Some(fault(interp, heap, process, call, f)));
-    }
-    // §16.8.2 (`crate::progress`): the append writes several units and slots, and a mark may hold it
-    // back before the first of them only. A buffer that grows is not written, but replaced by one
-    // that nobody else knows.
-    const FIRST: usize = sb::PLACEHOLDER_BUFFER;
-    const { assert!(FIRST < sb::PLACEHOLDER_BYTE_COUNT && FIRST < sb::PLACEHOLDER_CHARACTER_COUNT) };
-    let units = if grow {
-        0..0
-    } else {
-        count / 8..(count + bytes.len()).div_ceil(8)
-    };
-    let slots = FIRST..sb::PLACEHOLDER_BYTE_COUNT.max(sb::PLACEHOLDER_CHARACTER_COUNT) + 1;
-    let _pass = match interp.pass_for(heap, process, [(buffer, units), (builder, slots)]) {
-        Ok(pass) => pass,
-        Err(mark) => return Ok(Some(interp.park_held_back(process, mark))),
-    };
-    if grow {
-        let new_len = (capacity * 2).max(count + bytes.len()).max(16);
-        let class = heap.class_index(buffer);
-        let tag = interp.alloc_tag(heap, process)?;
-        let grown = interp.alloc_as::<M::Store>(
-            heap,
-            process,
-            AllocRequest::bytes(class, new_len).with_tag(tag),
-        )?;
-        // The allocation was a GC point: re-read the builder and its (authorized) old buffer —
-        // a shared one through the mode, unit by unit (ADR-019 J.3). The copy fills the fresh
-        // buffer, an object the attempt allocated inside one (C.11): the trusted store. A builder
-        // that is a shared object takes the fresh buffer only when it is admissible for repeated
-        // sharing — allocated in a shared region the process selected —, as any store into it
-        // (J.4): `BoundaryViolation` otherwise, the builder unchanged.
+    let (mut grown, mut again) = (None, false);
+    let (mut seen, mut looks) = (None, 0);
+    loop {
         let builder = call.receiver(process);
-        let old = builder_slot::<M>(interp, heap, process, builder, sb::PLACEHOLDER_BUFFER)
-            .and_then(|old| {
-                mt_authority::bytes_in_trusted(
-                    &mut M::access(&mut process.attempt),
-                    &interp.authority,
-                    heap,
-                    old,
-                    Trusted::primitive(),
-                )
-                .map(|bytes| bytes.get(..count).map(<[u8]>::to_vec))
-            });
-        let kept = match old {
-            Ok(Some(kept)) => kept,
-            Ok(None) | Err(AccessFault::NoSuchSlot) => return Err(VmError::Layout("buffer copy")),
-            Err(f) => {
-                interp.refund_refused(heap, process, grown);
-                return Ok(Some(fault(interp, heap, process, call, f)));
-            }
-        };
-        for (i, b) in kept.iter().enumerate() {
-            write_byte_trusted(heap, grown, i, *b, Trusted::primitive())
-                .map_err(|_| VmError::Layout("buffer copy"))?;
+        let step = append_step::<M>(interp, heap, process, builder, grown, (bytes, chars));
+        if let Some((unused, _)) = grown.take()
+            && !matches!(step, Ok(Appended::Replaced))
+        {
+            interp.refund_refused(heap, process, unused);
         }
-        // ADR-037 F.3 (slice WS-Y2): in the mode's form, its off form testing nothing.
-        let written = mt_authority::write_slot_resolving_as::<_, M::Store>(
-            &mut M::access(&mut process.attempt),
-            &interp.authority,
-            &mut process.authority,
-            heap,
-            builder,
-            sb::PLACEHOLDER_BUFFER,
-            grown,
-        );
-        if let Err(f) = written {
-            // The grown buffer is nobody's: its charge goes back (ADR-018 C.6).
-            interp.refund_refused(heap, process, grown);
-            return Ok(Some(fault(interp, heap, process, call, f)));
-        }
-    }
-    let builder = call.receiver(process);
-    let buffer = match builder_slot::<M>(interp, heap, process, builder, sb::PLACEHOLDER_BUFFER) {
-        Ok(buffer) => buffer,
-        Err(AccessFault::NoSuchSlot) => return Err(VmError::Layout("builder buffer")),
-        Err(f) => return Ok(Some(fault(interp, heap, process, call, f))),
-    };
-    // The append writes the buffer in place through the mode (ADR-019 C.2, C.11): inside an
-    // attempt a buffer older than the attempt has each 64-bit unit's old contents undo-logged
-    // first, so an abort restores its bytes as well as the builder's counts; the attempt's own
-    // buffer is written in place. A buffer that is a shared object — a region-0 or shared
-    // region's byte object (J.3) — is written unit by unit through the mode's shared write
-    // instead: `Plain`'s versioned writes, an attempt's redo entries, which an abort drops.
-    let shared = mt_authority::shares(&interp.authority, heap, buffer);
-    for (i, b) in bytes.iter().enumerate() {
-        let appended = {
-            let mut mode = M::access(&mut process.attempt);
-            if shared {
-                mt_authority::write_shared_byte_trusted(
-                    &mut mode,
-                    &interp.authority,
-                    heap,
-                    buffer,
-                    count + i,
-                    *b,
-                    Trusted::primitive(),
-                )
-            } else {
-                rt_set_owned_byte(&mut mode, &interp.authority, heap, buffer, count + i, *b)
+        match step {
+            Ok(Appended::InPlace | Appended::Replaced) => return Ok(None),
+            Ok(Appended::NoRoom(found)) => {
+                let needed = found.count + bytes.len();
+                let mut room = (found.capacity * 2).max(needed).max(16);
+                if again {
+                    room = room.max(needed * 2);
+                }
+                let class = heap.class_index(found.buffer);
+                let tag = interp.alloc_tag(heap, process)?;
+                let request = AllocRequest::bytes(class, room).with_tag(tag);
+                grown = Some((interp.alloc_as::<M::Store>(heap, process, request)?, room));
+                again = true;
             }
-        };
-        match appended {
-            Ok(()) => {}
-            Err(AccessFault::NoSuchSlot | AccessFault::Immutable) => {
-                return Err(VmError::Layout("buffer append"));
+            Ok(Appended::Overtaken) => {}
+            Ok(Appended::Malformed(now)) => {
+                looks += 1;
+                if seen.as_ref() == Some(&now) || looks == LOOKS {
+                    return Ok(Some(PrimResult::Fail));
+                }
+                seen = Some(now);
+                process.authority.flush();
+                let mut roots: [&mut dyn mt_heap::Roots; 2] = [process, interp];
+                heap.safepoint(&mut roots);
             }
+            Ok(Appended::HeldBack(mark)) => {
+                return Ok(Some(interp.park_held_back(process, mark)));
+            }
+            Err(AccessFault::NoSuchSlot) => return Ok(Some(PrimResult::Fail)),
+            // A builder the mode refuses — a region-0 one inside an attempt — is an exception of the
+            // attempt, not a fatal error; the bytes written past its count are no contents of it, and
+            // an abort restores them.
             Err(f) => return Ok(Some(fault(interp, heap, process, call, f))),
         }
     }
-    for (slot, value) in [
-        (
-            sb::PLACEHOLDER_BYTE_COUNT,
-            small((count + bytes.len()) as i64),
-        ),
-        (sb::PLACEHOLDER_CHARACTER_COUNT, small(chars_before + chars)),
-    ] {
-        #[cfg(debug_assertions)]
-        crate::progress::before_an_append_writes(interp, heap, builder, slot);
-        // ADR-037 F.3 (slice WS-Y2): in the mode's form, its off form testing nothing.
-        let written = mt_authority::write_slot_resolving_as::<_, M::Store>(
-            &mut M::access(&mut process.attempt),
-            &interp.authority,
-            &mut process.authority,
-            heap,
-            builder,
-            slot,
-            value,
-        );
-        match written {
-            Ok(()) => {}
-            Err(AccessFault::NoSuchSlot) => return Err(VmError::Layout("builder counts")),
-            // A builder the mode refuses — a region-0 one inside an attempt — is an
-            // exception of the attempt, not a fatal error; the bytes written past its count are
-            // no contents of it, and an abort restores them.
-            Err(f) => return Ok(Some(fault(interp, heap, process, call, f))),
-        }
-    }
-    Ok(None)
 }
 
 /// `StringBuilder >> nextPut: aCharacter`: appends the UTF-8 bytes of the character. In mode `M`

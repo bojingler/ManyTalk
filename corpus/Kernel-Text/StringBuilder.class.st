@@ -35,8 +35,11 @@ StringBuilder >> size [
 
 { #category : #accessing }
 StringBuilder >> contents [
-	"A completed String of everything written so far."
-	^ buffer decodeUtf8From: 1 to: byteCount
+	"A completed String of everything written so far. The count is read first: a larger buffer that another
+	process puts there meanwhile holds at least so much text."
+	| count |
+	count := byteCount.
+	^ buffer decodeUtf8From: 1 to: count
 ]
 
 { #category : #accessing }
@@ -50,7 +53,7 @@ StringBuilder >> nextPut: aCharacter [
 	"Append aCharacter (UTF-8 encoded into buffer, growing it when needed)."
 	<primitive: #stringBuilderNextPut>
 	aCharacter isCharacter ifFalse: [ ^ self error: 'a StringBuilder accepts Characters only' ].
-	self primitiveFailed
+	^ self error: 'the buffer of the StringBuilder, or one of its counts, was changed to something that does not fit'
 ]
 
 { #category : #writing }

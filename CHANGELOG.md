@@ -576,6 +576,14 @@ with one of these names is refused when its image is built: give it another name
   borrower wrote, inside a transaction too, which could commit it, and so could the arguments of a host
   operation or of a message to an actor. A failure's description now asks for the
   `Association` objects of a dictionary as well. It told of one that was lent on its own.
+- **An append to a `StringBuilder` ends no process and no system any more** (§4.4, §4.14.5). In 0.10.1 and before,
+  processes that appended to one builder of a shared region without coordination could end with a fault of the
+  virtual machine, or drop in silence what the others had appended, and a program that had put something else
+  into the slots of a builder could end the whole system. The append checks now what it finds there, and of
+  several that overlap each is one step for the others. An `Error` comes only for a builder whose slots hold
+  something that doesn't fit. **Coordinate such processes all the same**, by transactions or by one that writes:
+  otherwise their texts still come mixed, and beside a `reset` or a transaction parts can be missing, without
+  an error.
 - **Lending large unions no longer holds up every other process** (§4.16.3; ADR-018's amendment on what a large union
   costs). A plan that lent two unions of n footprints compared each with each, twice, while others that registered, lent or
   returned waited: nine million comparisons for two unions of 3,000, three times as many for empty footprints. Whoever had
