@@ -544,23 +544,23 @@ with one of these names is refused when its image is built: give it another name
   costs). A plan that lent two unions of n footprints compared each with each, twice, while others that registered, lent or
   returned waited: nine million comparisons for two unions of 3,000, three times as many for empty footprints. Whoever had
   borrowed a union and lent it on made half as many, and so did whoever borrowed a union of ranges for reading while another
-  read it. Each footprint is looked up now. In 0.10.0 and before.
+  read it. Each footprint is looked up now. In 0.10.1 and before.
 - **A child reaches what it has borrowed in many ranges without going through all of them** (§4.15.4; the same amendment).
   Each access to an object of which a range is lent went through the whole loan twice, so a child with a union of 3,000 ranges
-  that wrote each slot once took eighteen million steps, and others that registered, lent or returned waited. In 0.10.0 and
+  that wrote each slot once took eighteen million steps, and others that registered, lent or returned waited. In 0.10.1 and
   before.
 - **What a child captures of a large union is looked up once** (§6.8.7; the same amendment). Starting a child that captures
   two Arrays, each lent to it in 1,000 ranges of one union, took two million steps, and one that captures 1,000 objects, a
-  range of each lent to it, 500 million. In 0.10.0 and before.
+  range of each lent to it, 500 million. In 0.10.1 and before.
 - **The return of a loan does not search the others** (§4.16.1; the same amendment). It went through all the loans of its
-  region, or all those over shared storages, so 3,000 that lived at once took two million steps to return. In 0.10.0 and
+  region, or all those over shared storages, so 3,000 that lived at once took two million steps to return. In 0.10.1 and
   before.
 - **`FootprintDescriptor unionOf:` takes time in proportion to what it names** (§4.13.1; the same amendment). It compared each
   footprint with each, four and a half million times for 3,000, and went through a union anew for every part that names it. It
-  is one step for the rest of the program, which waits for it when memory is collected. In 0.10.0 and before.
+  is one step for the rest of the program, which waits for it when memory is collected. In 0.10.1 and before.
 - **A union of footprints can be lent however deep unions lie within it** (§4.13.1; ADR-018's amendment on the parts of a
   descriptor). A program that collects footprints one by one, `FootprintDescriptor unionOf: { union. next }`, had a valid
-  union, and from the tenth footprint on a borrow of it was refused with `InvalidFootprint`. In 0.10.0 and before.
+  union, and from the tenth footprint on a borrow of it was refused with `InvalidFootprint`. In 0.10.1 and before.
 - **The numbers of the regions and the footprints no longer run out** (ADR-018 G.3). A session had 4,294,967,295 of
   each. Every actor takes a region number, and so does each future and each task that allocates, and each region that a
   program creates; every footprint takes a number, a registered range for example. At 100,000 a second they lasted
@@ -635,9 +635,8 @@ with one of these names is refused when its image is built: give it another name
   each, and whatever is registered in it. A server that makes one for every request grows by that. Make it once and
   use it again. And the manager of a shared storage keeps a record of every `footprint` it has asked the control for,
   until it ends. Shared storages themselves and the regions of a process or an actor go when they are done with.
-- **Four of 0.10.1's limits below hold here too:** source text that nests very deep or chains very long, `on:do:` with something
-  that is no exception class, loops nested more than about a dozen deep in one method, and that others can read the name that a
-  process gives itself in a transaction before the transaction has ended. Its other two are lifted.
+- **Two of 0.10.1's limits below hold here too:** `on:do:` with something that is no exception class, and that others can read
+  the name that a process gives itself in a transaction before the transaction has ended. Its other four are lifted.
 - 0.9.1's, 0.9.0's and 0.8.2's limits below that still hold. 0.10.0's others are lifted.
 
 ## [0.10.1] - 2026-12-28
