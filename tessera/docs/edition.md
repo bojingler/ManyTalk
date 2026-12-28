@@ -94,6 +94,14 @@ H10), each as UTF-8 bytes, and the block's index among the method's blocks, from
 (`TesseraCode`). A retry's binding matches its key's recorded binding only if this identity is the
 same, so two images running one corpus agree on it.
 
+The disassembly is one text for one code and another for another code. It is read from its start: a string or a
+quoted Symbol reaches to its closing quote, whatever line breaks it holds, and no name in a method that a compiler or
+the assembly of a model has made can end early. A line has a level, 1 for the method's own lines and one more in each
+block. Up to level 40 it is indented by two spaces a level; a deeper line by 80 spaces, after which `[41]`, its own level,
+and a space stand before its content. So the text grows with the code, and not with the square of its depth. The deeper
+lines were indented like the others before ManyTalk 0.11. No method of ManyTalk's corpus or of TESSERA's was that deep,
+and the port was in no release, so no identity that anybody holds changed, and the edition kept its name.
+
 ## 4. The snapshot of a copy (decisions T53 to T55)
 
 A stand-in's `deepCopy` and `level1Copy` read the object's graph by a strict query of the port's

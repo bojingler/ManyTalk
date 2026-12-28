@@ -321,7 +321,7 @@ changes ([ADR-T01](../../docs/adr/ADR-T01-tessera-remote-objects.md)). None is o
 TESSERA v1.6's thirteenth draft, with edition 18 and `P0-default-24`, answers the two findings of the review
 before the merge, and the fourteenth the three that taking it in had brought (38 to 40). The claim above stands under the profile's version 7 and the port's edition MT-4
 ([edition.md](edition.md), SHA-384
-`ddb70dec59166974d113bbe485efd15becbde8f9066cb9a016a4b29692b369e03296ddb53f7e4a3bf0e4f2e868212c7e`). What the
+`b3b78144451f77c546a3babd9224d98529b98c86fb7fd5cd9ca7e9b8af28677429d99f2836a3b9f384d1959981208c02`). What the
 drafts ask for, and what ran:
 
 - **Too deep a value** (§7.2, L2195), at the depths that the case names and one level more: a binding and a result of
