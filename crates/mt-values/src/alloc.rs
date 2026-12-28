@@ -96,6 +96,8 @@ impl Values {
         let high = (value << (bits % 8)).to_le_twos_complement();
         let zeros = usize::try_from(bits / 8).unwrap_or(usize::MAX);
         if value.is_zero() || zeros < high.len().max(8) {
+            // Not held beside the answer, which is long as well.
+            drop(high);
             return self.alloc_integer(heap, worker, roots, &(value << bits));
         }
         let oop = heap.alloc(

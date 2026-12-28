@@ -2675,3 +2675,77 @@ fn a_long_number_is_copied_only_where_the_system_has_memory() {
     let half = s.eval(twice, "bitShift:", &[int(-1)]);
     assert_eq!(s.eval(half, "=", &[at(&s, long)]), s.interp.boolean(true));
 }
+
+/// §27.6.1: what a primitive asks the system for is enough. It asks for all of its copies in one piece and
+/// gives it back; what it holds at once afterwards, counted by a debug build's allocator, is no more than
+/// that, for every operation and for the lengths that take the most.
+#[test]
+fn a_primitive_holds_no_more_than_it_has_asked_for() {
+    if !mt_heap::guard::settlement_guard_enabled() {
+        return;
+    }
+    const LENGTH: usize = 1 << 20;
+    // What a collection of the heap may note beside the numbers.
+    const BESIDE: usize = 1 << 12;
+    let mut s = Session::open();
+    let int = |n: i64| Oop::small_integer(n).unwrap();
+    let first = s.interp.pinned_roots().len();
+    // A little more than a megabyte with bits all over it, its negative, another as long, and a Fraction.
+    s.eval(int(1), "bitShift:", &[int(8 * LENGTH as i64 + 100)]);
+    let at = |s: &Session, k: usize| s.interp.pinned_roots()[first + k];
+    s.eval(at(&s, 0), "//", &[int(7)]);
+    s.eval(int(0), "-", &[at(&s, 1)]);
+    s.eval(at(&s, 0), "//", &[int(11)]);
+    s.eval(at(&s, 1), "/", &[int(1 << 40)]);
+    let (long, negative, other, ratio) = (1, 2, 3, 4);
+    let mut cases: Vec<(usize, &str, Option<Oop>)> = vec![];
+    for receiver in [long, negative] {
+        for selector in [
+            "+", "-", "*", "//", "\\\\", "quo:", "rem:", "bitAnd:", "bitOr:", "bitXor:", "<",
+        ] {
+            cases.push((receiver, selector, Some(int(3))));
+            cases.push((receiver, selector, Some(int(-3))));
+            if selector != "*" {
+                cases.push((receiver, selector, None));
+            }
+        }
+        // By a little less than the number's length, by two thirds of it, by the length and by more; to
+        // the right.
+        let bits = 8 * LENGTH as i64;
+        for shift in [
+            0,
+            1,
+            bits * 2 / 3,
+            bits - 200,
+            bits,
+            bits * 3,
+            -1,
+            -bits / 2,
+        ] {
+            cases.push((receiver, "bitShift:", Some(int(shift))));
+        }
+    }
+    let mut most = 0.0f64;
+    let mut seen = |s: &mut Session, receiver: usize, selector: &str, arguments: &[Oop]| {
+        let receiver = at(s, receiver);
+        let symbol = s.symbol(selector);
+        let tally = mt_core::no_alloc::Tally::start();
+        (s.interp)
+            .start_send(&mut s.heap, &mut s.process, receiver, symbol, arguments)
+            .unwrap();
+        let (peak, asked) = (tally.peak(), tally.longest());
+        assert!(asked >= LENGTH, "{selector} asks: {asked}");
+        assert!(peak <= asked + BESIDE, "{selector}: {peak} after {asked}");
+        most = most.max(peak as f64 / asked as f64);
+    };
+    for (receiver, selector, with) in cases {
+        let argument = with.unwrap_or_else(|| at(&s, other));
+        seen(&mut s, receiver, selector, &[argument]);
+    }
+    for receiver in [long, negative, ratio] {
+        seen(&mut s, receiver, "asFloat", &[]);
+    }
+    let third = s.eval(int(1), "/", &[int(3)]);
+    seen(&mut s, ratio, "<", &[third]);
+    assert!(most >= 1.0, "the question itself is counted: {most}");
+}

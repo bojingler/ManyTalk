@@ -252,7 +252,10 @@ NumberProtocolTest >> testAShiftSaysWhyItIsRefused [
 		self assert: 'no room for the answer of bitShift:' equals: (textOf value: each value: (1 bitShift: 70)).
 		self assert: 'bitShift: needs an Integer argument' equals: (textOf value: each value: 'x').
 		self assert: (each negative ifTrue: [ -1 ] ifFalse: [ 0 ]) equals: (each bitShift: (1 bitShift: 70) negated).
-		self assert: (each negative ifTrue: [ -1 ] ifFalse: [ 0 ]) equals: (each bitShift: (1 bitShift: 62) negated) ]
+		self assert: (each negative ifTrue: [ -1 ] ifFalse: [ 0 ]) equals: (each bitShift: (1 bitShift: 62) negated) ].
+	{ 40. 41. 61. 62. 70 } do: [ :power |
+		self assert: 0 equals: (0 bitShift: (1 bitShift: power)).
+		self assert: 0 equals: 0 << (1 bitShift: power) ]
 ]
 
 { #category : #tests }

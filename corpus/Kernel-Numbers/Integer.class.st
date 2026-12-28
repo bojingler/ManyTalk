@@ -145,6 +145,7 @@ Integer >> bitShift: anInteger [
 	there is no room for the answer, whose length anInteger says."
 	<primitive: #integerArithmetic>
 	anInteger isInteger ifFalse: [ ^ self error: 'bitShift: needs an Integer argument' ].
+	self = 0 ifTrue: [ ^ 0 ].
 	anInteger class == SmallInteger ifFalse: [
 		"No number has as many bits: to the right all of them are gone."
 		anInteger negative ifTrue: [ ^ self negative ifTrue: [ -1 ] ifFalse: [ 0 ] ].

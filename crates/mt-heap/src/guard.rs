@@ -39,11 +39,13 @@ mod enabled {
             if !check(layout.size()) {
                 return std::ptr::null_mut();
             }
+            mt_core::no_alloc::count(layout.size(), 0);
             // SAFETY: forwarded unchanged.
             unsafe { System.alloc(layout) }
         }
 
         unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            mt_core::no_alloc::count(0, layout.size());
             // SAFETY: `ptr` was allocated by `System` with `layout` through this allocator.
             unsafe { System.dealloc(ptr, layout) }
         }
@@ -52,6 +54,7 @@ mod enabled {
             if !check(layout.size()) {
                 return std::ptr::null_mut();
             }
+            mt_core::no_alloc::count(layout.size(), 0);
             // SAFETY: forwarded unchanged.
             unsafe { System.alloc_zeroed(layout) }
         }
@@ -60,6 +63,7 @@ mod enabled {
             if !check(new_size) {
                 return std::ptr::null_mut();
             }
+            mt_core::no_alloc::count(new_size, layout.size());
             // SAFETY: `ptr` was allocated by `System` with `layout`; `new_size` is the caller's.
             unsafe { System.realloc(ptr, layout, new_size) }
         }
@@ -119,5 +123,19 @@ mod tests {
         assert!(Vec::<u8>::new().try_reserve_exact(1 << 10).is_ok());
         drop(zone);
         drop(vec![0u8; 1 << 20]);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_tally_counts_what_is_held_at_once() {
+        let held = vec![0u8; 1 << 12];
+        let tally = mt_core::no_alloc::Tally::start();
+        drop(held);
+        drop(vec![0u8; 1 << 10]);
+        assert_eq!((tally.peak(), tally.longest()), (0, 1 << 10));
+        let mut grown = Vec::<u8>::with_capacity(1 << 13);
+        grown.reserve_exact(1 << 14);
+        assert_eq!(tally.longest(), 1 << 14);
+        assert_eq!(tally.peak(), (1 << 13) + (1 << 14) - (1 << 12));
     }
 }
