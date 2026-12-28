@@ -50,7 +50,11 @@ around an error offers ways to go on, and stricter rules hold for transactions, 
     exception that left a transaction and that nobody handles (D228), and the first exit of a handler that counts
     in a failing scope (§10.8, D251);
   - collected actors as the specification has them, and finalizers as an optional facility (D252);
-  - a runtime layout that every command compares before it opens an image or a kernel.
+  - a runtime layout that every command compares before it opens an image or a kernel;
+- **TESSERA's repairs before 0.11:** a home that no request can stop for good, a turn that ends where its rejection
+  arises, object IDs that are given out once, and a node at rest that does less;
+- **checks that see a stale reference:** the verifying binary has the debug assertions, and the classes whose objects
+  cross a boundary run with a collection at every 100th allocation.
 
 **Released in 0.10.0** (the CHANGELOG's `[0.10.0]` has each): the Foundation and the Companion of
 2026-12-24, as drafts (D227), and what 0.10.0 takes from them (D221):
@@ -112,14 +116,12 @@ The [README](../README.md) gives the status in short, a line per release.
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
 What is released from `main` from now on is **0.11**: `main` holds TESSERA and writes image format 4 (D256).
-The 0.10 series is repaired from a branch at the tag `v0.10.0`: **0.10.1** comes next, with the faults of isolation
-that 0.11's review has found in 0.10.0 and with a large project's first start (D258).
+The 0.10 series is repaired from a branch at its last tag, now `v0.10.1` (D258, D259).
 
-**0.11** goes on in this order (D258): what is on `main` already; the checks that see more, next below; the rest of
+**0.11** goes on in this order (D258): what is on `main` already; the second part, next below; the rest of
 what 0.10.0 leaves; and the extensions last.
-- **Checks that see a stale reference:** the verifying binary of `scripts/check.sh` and of the release gate is built
-  with debug assertions, without which a reference below the end of the allocated part is read in silence, and one leg
-  collects at a small stress number with the code region off;
+- **The second part of what 0.10.0 left:** loans of many parts whose cost grows with what they name, numbers of 64 bits
+  for regions and footprints, and source text of any depth that is compiled or refused and ends no program;
 - what is left of the ten cases that D221 puts off, the known deviations of stage 10 among them;
 - an evaluation, in the workspace or over MCP, that waits at its error on request until somebody chooses how it goes
   on: a restart, a value, the message sent again after its method is defined, or giving up (D243);
