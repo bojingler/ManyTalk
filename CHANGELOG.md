@@ -494,6 +494,10 @@ with one of these names is refused when its image is built: give it another name
   not understood: selector". `selector` answers that of the method the block is written in now, and the context
   prints as `[] in OrderedCollection>>collect:`, in a future, a fork and a parallel callback too. The context of
   a method prints as before. In 0.10.1 and before.
+- **When a cancel has ended an `inspect`, nothing more of it begins** (ADR-035 E.4). A call of several requests, `inspect` or
+  `release`, could begin its next one in the moment after its cancel had ended the running one, by the client, by the
+  limit or by `cancel_evaluation`. Printing an object of yours then began once more and was stopped at once.
+  In 0.9.1 to 0.10.1.
 - **A process that runs for long does not run out of numbers for its connections** (ADR-008). Every listener and
   every connection has one, by which the image's `NetListener` and `NetSocket` name it. They had 32 bits and began
   again after 2³², which a thousand connections a second reach in 50 days; a new connection could then take the

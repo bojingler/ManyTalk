@@ -3841,6 +3841,35 @@ ToolSessionTest >> testAWorkspacesCancelEndsEveryRequestOfItsCall [
 ]
 
 { #category : #'tests - cleanups' }
+ToolSessionTest >> testACancelReachesTheRunningRequestLast [
+	"ADR-035 E.4: the evaluator takes the next request as soon as the running one has ended, so the session cancels those behind it first. Here the cancel of the running one returns only when the evaluator is past it (CancelledRequestFixture): it has begun a further request of the call, or has answered the one of the next call. Of the cancelled call the first alone has begun."
+	| session var requests var begun |
+	connection keepOpen.
+	session := self durableSessionOn: connection.
+	session beWorkspace: 'wlastingcleanup' named: 'ordered'.
+	LastingCleanupFixture hold: #waiting.
+	[ session announce: false.
+	#(1 2 3) do: [ :id | connection queue: '{"id": ', id printString, ', "op": "eval.evaluate", "args": {"source": "LastingCleanupFixture cleanUp"}}' ].
+	connection queue: '{"id": 4, "op": "eval.evaluate", "args": {"source": "3 + 4"}}'.
+	self serve: session until: [ LastingCleanupFixture hasBegun and: [ session pendingAnswers = 4 ] ].
+	requests := session instVarNamed: 'answers'.
+	requests at: 1 put: (CancelledRequestFixture
+		for: requests first
+		until: [ LastingCleanupFixture begun > 1 or: [ requests last isAnswered ] ]).
+	self assert: (session take: (SessionRequest cancelEvaluation: nil through: 3)).
+	self serve: session until: [ (self reply: 4 on: connection) notNil ].
+	begun := LastingCleanupFixture begun ]
+		ensure: [
+			LastingCleanupFixture release.
+			session finish ].
+	self assert: 1 equals: begun.
+	#(1 2 3) do: [ :id |
+		self assert: 'evaluationCancelled' equals: (((self reply: id on: connection) at: 'error') at: 'tag').
+		self assert: 1 equals: (self repliesTo: id on: connection) ].
+	self assert: '7' equals: (((self reply: 4 on: connection) at: 'result') at: 'printString')
+]
+
+{ #category : #'tests - cleanups' }
 ToolSessionTest >> testACancelAtTheEndOfARunLeavesOneEntry [
 	"Slice WS-LIM (ADR-035 J.9): a cancel that comes as a test run or an evaluation ends leaves exactly one entry in the change journal, wherever it comes (CancelledTurnFixture). One that waited for the run's last cleanup is accepted at the explicit point behind it, before the outcome is noted: #cancelled. One that comes when the entry is about to be written waits until it is, since that is a cleanup's work: #succeeded, what ran, though the turn is cancelled then."
 	| journal |

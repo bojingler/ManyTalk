@@ -10197,8 +10197,12 @@ request that ran: an object that prints for ever, and whose fields do, was stopp
 went on in the second, with no limit and beyond every further cancel. The endpoint has one call at a
 time in a workspace's session and numbers its requests upwards, so `SessionRequest
 cancelEvaluation:through:` carries the number of the last one sent, and the session cancels the
-running request, cancels those behind it before they run and refuses one it has not read yet
-(`ToolSession >> cancelRequestsThrough:in:`), all at one moment, from which the grace counts. The
+requests from the last to the first, so those behind the running one before they run and that one
+at the end, and refuses one it has not read yet (`ToolSession >> cancelRequestsThrough:in:`), all at
+one moment, from which the grace counts. The order matters: the evaluator takes the next request as
+soon as the running one has ended. Until 2026-12-28 the session began with the running one, and on
+another worker the next could begin before its own cancel came; it ended at once then
+(`ToolSessionTest >> testACancelReachesTheRunningRequestLast`). The
 endpoint need not wait for the turn's pid any more. So a cancel may come before a turn has recorded
 its pid, or just after, and the evaluator writes the pid inside the block whose cleanup clears it
 (`ToolEvaluator >> recordingTurn:`); one left there would keep the workspace busy for good. A cancel
