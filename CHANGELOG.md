@@ -754,6 +754,14 @@ with one of these names is refused when its image is built: give it another name
   1,000. Lend fewer and larger parts within a transaction (ADR-019's amendment on a turn for each slot). In 0.10.0 too.
 - **The new specification is not met as a whole**: the 95 known deviations and the facilities left out are in
   [the staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-010).
+- **While a shared region is selected, `parallelCollect:` answers a collection in that region, but the objects that
+  its block creates still belong to the calling process**: another process that takes one out of the collection gets
+  `OwnershipError` when it uses it. Let the block select the region itself: `shared allocateDuring: [ items
+  parallelCollect: [ :each | shared allocateDuring: [ Part from: each ] ] ]`.
+- **If the handler of an offer gives away the region in which `parallelCollect:` was called**, which only
+  `AllocationRequest private` permits, the operation ends as if nothing had happened, but its result now lies in the
+  new owner's region, and reading it signals `OwnershipError`. Don't give a region away before the operation in it has
+  ended.
 - **An answer plan cannot resume an error or a warning of ManyTalk's own classes**, such as `ZeroDivide`: a plan and a
   supervised child see `#resume` only where the class's escape schema declares a resumption value, and none of
   them does. `AnswerPlan on: ZeroDivide choose: #resume with: { 0 }` is accepted and never applies. Offer a restart
