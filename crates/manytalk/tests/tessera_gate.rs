@@ -1029,27 +1029,33 @@ fn a_caller_that_does_not_read_delays_nobody() {
 
 /// The harness's own: a port that a case drew is nobody else's until the case ends, though nothing
 /// listens on it, and is free again soon after.
+///
+/// Soon, not at once: a process that another case starts at that moment has a copy of every socket
+/// here until it runs its program, so a port just closed is taken for a millisecond more.
 #[test]
 fn a_port_drawn_is_kept_until_its_case_ends() {
-    let ports = std::thread::spawn(|| {
+    let soon = |holds: &dyn Fn() -> bool, what: &str| {
+        let since = Instant::now();
+        while !holds() {
+            assert!(since.elapsed() < Duration::from_secs(10), "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let ports = std::thread::spawn(move || {
         let ports = free_ports(3);
         for port in &ports {
             assert!(reserve(*port).is_none(), "{port} is this case's");
-            assert!(std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok());
+            let listens = || std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok();
+            soon(&listens, "the case listens on its own port");
         }
         ports
     })
     .join()
     .expect("the case ends");
-    // A process that another case starts at this moment has a copy of the sockets until it runs.
-    let ended = Instant::now();
-    while !ports.iter().any(|port| reserve(*port).is_some()) {
-        assert!(
-            ended.elapsed() < Duration::from_secs(10),
-            "{ports:?} are free once their case has ended"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    soon(
+        &|| ports.iter().any(|port| reserve(*port).is_some()),
+        "the ports are free once their case has ended",
+    );
 }
 
 /// §7.10, 'The issuer off the commit path' and 'A missed rotation': three rotation periods, the
