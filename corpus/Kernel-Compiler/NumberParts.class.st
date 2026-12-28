@@ -322,7 +322,7 @@ NumberParts >> trailingZeros [
 { #category : #converting }
 NumberParts >> digitsValue [
 	"The integer digits as an Integer of the radix."
-	^ integerDigits inject: 0 into: [ :accumulator :each | accumulator * radix + each digitValue ]
+	^ Integer base: radix digits: integerDigits size at: [ :index | (integerDigits at: index) digitValue ]
 ]
 
 { #category : #converting }
@@ -349,11 +349,12 @@ NumberParts >> scaledDecimalValue [
 	with the scale 3. nil when the literal is no scaled decimal,
 	is written with a radix or has a scale above ScaledDecimal maxScale, which the lowering
 	refuses, the scale checked before any power of ten is computed."
-	| fraction digits |
+	| fraction written digits |
 	(self kind == #scaledDecimal and: [ radix = 10 ]) ifFalse: [ ^ nil ].
 	fraction := fractionDigits isNil ifTrue: [ '' ] ifFalse: [ fractionDigits ].
 	(scale max: fraction size) > ScaledDecimal maxScale ifTrue: [ ^ nil ].
-	digits := (integerDigits , fraction) inject: 0 into: [ :accumulator :each | accumulator * 10 + each digitValue ].
+	written := integerDigits , fraction.
+	digits := Integer base: 10 digits: written size at: [ :index | (written at: index) digitValue ].
 	^ ScaledDecimal
 		numerator: (negative ifTrue: [ digits negated ] ifFalse: [ digits ])
 		denominator: (10 raisedTo: fraction size)
@@ -373,7 +374,7 @@ NumberParts >> decimalFloatValue [
 	| fraction digits mantissa magnitude |
 	fraction := fractionDigits isNil ifTrue: [ '' ] ifFalse: [ fractionDigits ].
 	digits := integerDigits , fraction.
-	mantissa := digits inject: 0 into: [ :accumulator :each | accumulator * 10 + each digitValue ].
+	mantissa := Integer base: 10 digits: digits size at: [ :index | (digits at: index) digitValue ].
 	magnitude := self class
 		floatOf: mantissa
 		digits: digits size

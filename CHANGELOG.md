@@ -654,6 +654,9 @@ with one of these names is refused when its image is built: give it another name
 - **A JSON text whose arrays and objects stand more than 1,024 deep in each other is refused** by `Json parse:`, with
   the `Error` that a malformed text gets. There was no limit, and a client's message could take more memory than the
   heap's limit allows. In 0.10.1 and before.
+- **An Integer of very many digits is read and printed without a long multiplication or division for each digit**, by
+  `asInteger`, `asNumber`, `readFrom:`, `Json parse:`, the in-image compiler and `printString`. With 100,000 digits each of
+  them took about 17 seconds, and four times as long for twice as many. In 0.10.1 and before.
 
 ### Known limits
 

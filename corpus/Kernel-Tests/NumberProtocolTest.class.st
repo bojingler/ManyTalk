@@ -215,6 +215,40 @@ NumberProtocolTest >> testPrinting [
 ]
 
 { #category : #tests }
+NumberProtocolTest >> testLongIntegersAreReadAndPrintedDigitForDigit [
+	"As the digits say one by one, around the lengths at which a number is put together from parts and taken apart
+	into them, with zeros at the borders of the parts too."
+	| random |
+	random := Random seed: 7.
+	#(2 3 10 11 16 36) do: [ :base |
+		#(1 2 10 11 12 17 18 19 22 23 36 37 54 55 73 145 400) do: [ :count |
+			{ [ :index | (random nextInt: base) - 1 ]. [ :index | base - 1 ]. [ :index | index = 1 ifTrue: [ 1 ] ifFalse: [ 0 ] ].
+			[ :index | index \\ 18 = 1 ifTrue: [ 1 ] ifFalse: [ 0 ] ] } do: [ :digitAt | | digits value text |
+				digits := (1 to: count) collect: [ :index | index = 1 ifTrue: [ (digitAt value: index) max: 1 ] ifFalse: [ digitAt value: index ] ].
+				value := digits inject: 0 into: [ :sum :each | sum * base + each ].
+				text := String streamContents: [ :out | digits do: [ :each | out nextPut: (Character digitValue: each) ] ].
+				self
+					assert: value equals: (Integer base: base digits: count at: [ :index | digits at: index ]);
+					assert: text equals: (value printString: base);
+					assert: '-' , text equals: (value negated printString: base);
+					assert: value equals: (Number readFrom: base printString , 'r' , text) ] ] ]
+]
+
+{ #category : #tests }
+NumberProtocolTest >> testAnIntegerOfManyDigitsIsReadAndPrintedAtOnce [
+	"A hundred thousand digits: with a long multiplication or division for each of them it would take many seconds."
+	| text value |
+	text := String streamContents: [ :out | 25000 timesRepeat: [ out nextPutAll: '7013' ] ].
+	value := text asInteger.
+	self
+		assert: 7013 * ((10 raisedTo: 100000) - 1) // 9999 equals: value;
+		assert: text equals: value printString;
+		assert: value negated equals: ('-' , text , ' and more') asInteger;
+		assert: value equals: (Integer readFrom: text);
+		assert: value equals: text asNumber
+]
+
+{ #category : #tests }
 NumberProtocolTest >> testReadFrom [
 	| var stream |
 	self assert: 42 equals: (Number readFrom: '42').

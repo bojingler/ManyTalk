@@ -350,8 +350,8 @@ Json >> parseNumber [
 
 { #category : #private }
 Json >> parseDigits [
-	| var value |
-	value := 0.
-	[ self isDigitCode: self peekCode ] whileTrue: [ value := value * 10 + (self nextCode - 48) ].
-	^ value
+	| before |
+	before := position - 1.
+	[ self isDigitCode: self peekCode ] whileTrue: [ position := position + 1 ].
+	^ Integer base: 10 digits: position - 1 - before at: [ :index | (text at: before + index) asInteger - 48 ]
 ]

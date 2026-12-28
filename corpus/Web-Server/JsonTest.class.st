@@ -194,3 +194,12 @@ JsonTest >> testRefusesATextThatIsNestedDeeper [
 				do: [ :error | error return: error messageText ])
 			equals: 'JSON text nested more than 1024 levels deep, at byte ' , (each at: 4) printString ]
 ]
+
+{ #category : #tests }
+JsonTest >> testReadsANumberOfManyDigitsAtOnce [
+	| digits |
+	digits := String streamContents: [ :out | 25000 timesRepeat: [ out nextPutAll: '7013' ] ].
+	self assert: (Json parse: '[-' , digits , ', 1]') equals: { digits asInteger negated. 1 }.
+	self assert: (Json parse: '0.' , digits) equals: 0.7013701370137013.
+	self assert: (Json parse: digits , 'e-100000') equals: 0.7013701370137013
+]

@@ -322,16 +322,13 @@ String >> asLowercase [
 { #category : #converting }
 String >> asInteger [
 	"The Integer denoted by the leading decimal digits (optional -), or nil."
-	| var value var sign var index |
-	index := 1.
-	sign := 1.
-	(self notEmpty and: [ self first = $- ]) ifTrue: [ sign := -1. index := 2 ].
-	(index <= self size and: [ (self at: index) isDigit ]) ifFalse: [ ^ nil ].
-	value := 0.
-	[ index <= self size and: [ (self at: index) isDigit ] ] whileTrue: [
-		value := value * 10 + (self at: index) digitValue.
-		index := index + 1 ].
-	^ value * sign
+	| before var count magnitude |
+	before := (self notEmpty and: [ self first = $- ]) ifTrue: [ 1 ] ifFalse: [ 0 ].
+	count := 0.
+	[ before + count < self size and: [ (self at: before + count + 1) isDigit ] ] whileTrue: [ count := count + 1 ].
+	count = 0 ifTrue: [ ^ nil ].
+	magnitude := Integer base: 10 digits: count at: [ :index | (self at: before + index) digitValue ].
+	^ before = 0 ifTrue: [ magnitude ] ifFalse: [ magnitude negated ]
 ]
 
 { #category : #converting }
