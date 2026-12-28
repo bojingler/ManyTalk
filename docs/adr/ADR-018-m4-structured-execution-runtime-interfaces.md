@@ -6087,9 +6087,10 @@ header, not the interpreter's own access to the slots of a receiver, which asks 
 not the plain trusted loads, which are for the runtime's own objects. A release build has none of it. The
 places that were found after it had passed over them lay beyond those limits. The report of an unhandled
 exception, and the tag and the origin of a failure that leaves a further transaction, were read by plain
-loads. And of an actor's environment nothing was read too late, but the program's own Array was kept. Where such
-a thing is kept, it goes into a table of the runtime's through `Heap::local_escape` (ADR-037 C.4), so its calls
-are the list to read for the second kind.
+loads. And of an actor's environment nothing was read too late, but the program's own Array was kept. The list to
+read for that second kind is where the runtime can keep an object at all: the object fields of the ledger's
+records, of `Process` and of `World`, and the roots of the authority tables. The calls of `Heap::local_escape`
+(ADR-037 C.4) are only a part of it.
 
 **A transaction is no exception.** An attempt records the state of the grants with its read, after the verdict
 (`admitted_under`). A loan that begins later changes that state, and the commit notices it. One that begins between
