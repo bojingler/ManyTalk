@@ -240,3 +240,15 @@ NumberProtocolTest >> testReadFrom [
 	self should: [ Number readFrom: stream ] raise: InvalidArgument.
 	self assert: 0 equals: stream position
 ]
+
+{ #category : #tests }
+NumberProtocolTest >> testAShiftSaysWhyItIsRefused [
+	"More bits than any number has are refused before anything is built. The text of a wrong argument is
+	for a wrong argument alone."
+	| textOf |
+	textOf := [ :receiver :count | [ receiver bitShift: count. #none ] on: Error do: [ :e | e return: e messageText ] ].
+	{ 1. -1. 1 bitShift: 100 } do: [ :each |
+		self assert: 'no room for the answer of bitShift: 2199023255552' equals: (textOf value: each value: (1 bitShift: 41)).
+		self assert: 'no room for the answer of bitShift:' equals: (textOf value: each value: (1 bitShift: 70)).
+		self assert: 'bitShift: needs an Integer argument' equals: (textOf value: each value: 'x') ]
+]

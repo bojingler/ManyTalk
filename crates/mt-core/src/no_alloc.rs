@@ -10,6 +10,7 @@ use std::cell::Cell;
 
 thread_local! {
     static SETTLING: Cell<u32> = const { Cell::new(0) };
+    static BOUND: Cell<usize> = const { Cell::new(usize::MAX) };
 }
 
 /// Whether the current thread is inside a settlement zone.
@@ -17,10 +18,41 @@ pub fn is_active() -> bool {
     SETTLING.with(|s| s.get() > 0)
 }
 
+/// The largest allocation in bytes that the current thread may ask for: `usize::MAX`, but inside a
+/// [`BoundedZone`].
+pub fn bound() -> usize {
+    BOUND.with(Cell::get)
+}
+
 /// Leaves every zone of the current thread at once: the allocator calls this before panicking
 /// so that the panic machinery's own allocations do not recurse into the guard.
 pub fn disarm() {
     SETTLING.with(|s| s.set(0));
+    BOUND.with(|b| b.set(usize::MAX));
+}
+
+/// An RAII guard for tests: a single allocation of more bytes than its bound is a debug panic on this
+/// thread until it is dropped. So a test shows that nothing long is asked for, and takes no memory where
+/// that is not so.
+#[derive(Debug)]
+pub struct BoundedZone(usize);
+
+impl BoundedZone {
+    /// Enters a zone whose bound is `bytes`.
+    pub fn enter(bytes: usize) -> BoundedZone {
+        BoundedZone(BOUND.with(|b| b.replace(bytes)))
+    }
+}
+
+impl Drop for BoundedZone {
+    fn drop(&mut self) {
+        // After `disarm` there is no bound to put back.
+        BOUND.with(|b| {
+            if b.get() != usize::MAX {
+                b.set(self.0);
+            }
+        });
+    }
 }
 
 /// An RAII guard: allocation on this thread is a debug panic until it is dropped (zones nest).

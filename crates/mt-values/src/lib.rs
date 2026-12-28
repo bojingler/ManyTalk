@@ -97,7 +97,7 @@ pub use error::{
 pub use numeric::{
     ArithmeticError, Exact, IntegerOp, Number, Rational, canonical_float_bits, float_exact,
     float_print_string, float_truncated, ieee_equal, integer_arithmetic, integer_as_float,
-    integer_compare, numeric_compare, numeric_equal, numeric_hash,
+    integer_compare, numeric_compare, numeric_equal, numeric_hash, shift_count,
 };
 pub use representation::{Added, Mark, Refusal, Representations, number_bytes};
 

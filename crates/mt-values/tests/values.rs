@@ -8,7 +8,8 @@ use std::collections::HashSet;
 
 use mt_core::{Branch, ClassIndex, Format, Oop, Tag, WorkerId};
 use mt_heap::{
-    AllocRequest, ClassRecord, Heap, HeapConfig, ImageMeta, ImmediateClasses, RootSet, Roots, mix64,
+    AllocError, AllocRequest, ClassRecord, Heap, HeapConfig, ImageMeta, ImmediateClasses, RootSet,
+    Roots, mix64,
 };
 use mt_values::layout::value_descriptor as vd;
 use mt_values::{
@@ -223,6 +224,16 @@ impl Fx {
 
     fn integer(&mut self, i: &Integer) -> Oop {
         self.number(&Number::Integer(i.clone()))
+    }
+
+    fn shifted(&mut self, i: &Integer, bits: u64) -> Result<Oop, AllocError> {
+        let Fx {
+            heap,
+            values,
+            roots,
+            ..
+        } = self;
+        values.alloc_shifted(heap, W, roots, i, bits)
     }
 
     fn float(&mut self, f: f64) -> Oop {
@@ -2157,5 +2168,82 @@ fn ascii_twins_are_equal_hash_alike_and_identical() {
     assert!(
         !fx2.eq(fx2.get(specimens[1]), fx2.get(fresh[4])),
         "'abc' ~= #abc"
+    );
+}
+
+/// §1.8: `alloc_shifted` answers the number that the arithmetic answers: the same bytes, the same hash, a
+/// SmallInteger where it is one.
+#[test]
+fn a_shifted_integer_is_the_one_that_arithmetic_builds() {
+    let mut fx = Fx::new(77);
+    let numbers = [
+        Integer::from_i64(1),
+        Integer::from_i64(-1),
+        Integer::from_i64(127),
+        Integer::from_i64(128),
+        Integer::from_i64(-128),
+        Integer::from_i64(-129),
+        Integer::from_i64(255),
+        Integer::from_i64(-256),
+        Integer::from_i64(0x1234_5678_9ABC),
+        Integer::zero(),
+        &Integer::pow2(200) - &Integer::one(),
+        -&Integer::pow2(200),
+        &Integer::from_i64(-3) - &Integer::pow2(333),
+    ];
+    for number in &numbers {
+        for bits in (0..200).chain([255, 256, 257, 511, 512, 1000, 4096, 100_003]) {
+            let made = fx.shifted(number, bits).unwrap();
+            let built = fx.integer(&(number << bits));
+            assert_eq!(
+                fx.values.integer_of(&fx.heap, made),
+                Some(number << bits),
+                "{number} << {bits}"
+            );
+            assert_eq!(made.is_reference(), built.is_reference());
+            if made.is_reference() {
+                assert_eq!(fx.heap.bytes(made), fx.heap.bytes(built));
+                assert_eq!(fx.heap.ident_hash(made), fx.heap.ident_hash(built));
+                assert!(fx.heap.is_completed(made));
+            } else {
+                assert_eq!(made, built);
+            }
+        }
+    }
+}
+
+/// §27.6.1: a number of bits asks for a long object, of which the system is asked for nothing beside the
+/// heap: in debug builds that is a panic here. One that the heap has room for is written and hashed
+/// where it lies, and one that it has no room for is refused before anything is built.
+#[test]
+fn a_shift_takes_no_memory_beside_the_heap() {
+    if !mt_heap::guard::settlement_guard_enabled() {
+        return;
+    }
+    let mut fx = Fx::new(78);
+    let zone = mt_core::no_alloc::BoundedZone::enter(1 << 20);
+    let long = fx.shifted(&Integer::from_i64(-3), 1 << 26).unwrap();
+    drop(zone);
+    assert_eq!(fx.heap.len(long), (1 << 23) + 1);
+    // A GiB, twice the words that this heap reserves.
+    let bits = 1 << 33;
+    assert!(fx.heap.max_words() < 1 << 27);
+    for number in [1, -1, 12_345] {
+        let zone = mt_core::no_alloc::BoundedZone::enter(1 << 20);
+        let refused = fx.shifted(&Integer::from_i64(number), bits);
+        drop(zone);
+        let Err(AllocError::OutOfMemory {
+            requested_words, ..
+        }) = refused
+        else {
+            panic!("{refused:?}");
+        };
+        assert!(requested_words > 1 << 27, "{requested_words}");
+    }
+    let next = fx.shifted(&Integer::one(), 1000).unwrap();
+    assert_eq!(
+        fx.values.integer_of(&fx.heap, next),
+        Some(Integer::pow2(1000)),
+        "the heap goes on"
     );
 }

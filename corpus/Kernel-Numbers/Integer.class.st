@@ -142,9 +142,12 @@ Integer >> bitXor: anInteger [
 
 { #category : #'bit manipulation' }
 Integer >> bitShift: anInteger [
-	"Shift left by anInteger bits (right when negative); arithmetic shift for negatives."
+	"Shift left by anInteger bits (right when negative); arithmetic shift for negatives. An Error where
+	there is no room for the answer, whose length anInteger says."
 	<primitive: #integerArithmetic>
-	^ self error: 'bitShift: needs an Integer argument'
+	anInteger isInteger ifFalse: [ ^ self error: 'bitShift: needs an Integer argument' ].
+	anInteger class == SmallInteger ifFalse: [ ^ self error: 'no room for the answer of bitShift:' ].
+	^ self error: 'no room for the answer of bitShift: ' , anInteger printString
 ]
 
 { #category : #'bit manipulation' }

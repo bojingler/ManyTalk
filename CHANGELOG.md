@@ -9,6 +9,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **A shift to the left asks for room before it is made** (`bitShift:`; §27.6.1). In 0.10.1 and before, its whole
+  answer was built in other memory before the heap was asked, and where the system refused that memory, the whole
+  program ended, whatever handlers it had. Now the heap is asked first, and a shift without room signals an `Error`
+  that says so. Where there was an `Error` before, its text was that of a wrong argument.
 - **A `perform:` that performs itself no longer ends the whole program** (§27.2; ADR-011's amendment on a send that
   a primitive makes). In 0.10.1 and before, a `perform:withArguments:` whose arguments are a
   `perform:withArguments:` again, and so on, took stack of the thread that ran it for each, and a long chain

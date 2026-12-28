@@ -1,7 +1,7 @@
 //! The debug global allocator of ADR-003 ("a debug `#[global_allocator]` wrapper asserts that
 //! no allocation happens inside settlement paths") and ADR-011 G requirement 5: while
 //! `mt_core::no_alloc::NoAllocZone` is entered on the current thread, a Rust allocation
-//! panics. Compiled into debug builds only; release builds use the system allocator directly.
+//! panics, and so does one beyond the bound of a test's `BoundedZone`. Compiled into debug builds only; release builds use the system allocator directly.
 //! This crate is one of the two allowed `unsafe` (ADR-007), which `GlobalAlloc` needs.
 
 #[cfg(debug_assertions)]
@@ -11,14 +11,18 @@ mod enabled {
     /// The system allocator behind the settlement check.
     pub struct SettlementGuardedAlloc;
 
-    fn check(layout: Layout) {
+    fn check(size: usize) {
         if mt_core::no_alloc::is_active() {
             // Leave the zone first: the panic machinery allocates.
             mt_core::no_alloc::disarm();
             panic!(
-                "settlement must never allocate (§27.6.8): a {}-byte allocation inside a NoAllocZone",
-                layout.size()
+                "settlement must never allocate (§27.6.8): a {size}-byte allocation inside a NoAllocZone"
             );
+        }
+        let bound = mt_core::no_alloc::bound();
+        if size > bound {
+            mt_core::no_alloc::disarm();
+            panic!("a {size}-byte allocation inside a BoundedZone of {bound} bytes");
         }
     }
 
@@ -26,7 +30,7 @@ mod enabled {
     // not allocate; the contract of `GlobalAlloc` is `System`'s.
     unsafe impl GlobalAlloc for SettlementGuardedAlloc {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            check(layout);
+            check(layout.size());
             // SAFETY: forwarded unchanged.
             unsafe { System.alloc(layout) }
         }
@@ -37,13 +41,13 @@ mod enabled {
         }
 
         unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-            check(layout);
+            check(layout.size());
             // SAFETY: forwarded unchanged.
             unsafe { System.alloc_zeroed(layout) }
         }
 
         unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-            check(layout);
+            check(new_size);
             // SAFETY: `ptr` was allocated by `System` with `layout`; `new_size` is the caller's.
             unsafe { System.realloc(ptr, layout, new_size) }
         }
@@ -79,5 +83,25 @@ mod tests {
         let _zone = NoAllocZone::enter();
         let v: Vec<u64> = Vec::with_capacity(64);
         drop(v);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_long_allocation_inside_a_bounded_zone_panics_in_debug_builds() {
+        let long = |bytes: usize| {
+            std::panic::catch_unwind(|| {
+                let _zone = mt_core::no_alloc::BoundedZone::enter(1 << 16);
+                drop(vec![0u8; bytes]);
+            })
+        };
+        assert!(long(1 << 16).is_ok());
+        assert!(long((1 << 16) + 1).is_err());
+        let grown = std::panic::catch_unwind(|| {
+            let mut v = vec![0u8; 1 << 10];
+            let _zone = mt_core::no_alloc::BoundedZone::enter(1 << 16);
+            v.reserve_exact(1 << 20);
+        });
+        assert!(grown.is_err());
+        drop(vec![0u8; 1 << 20]);
     }
 }

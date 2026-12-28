@@ -50,6 +50,43 @@ impl Values {
         Ok(oop)
     }
 
+    /// The Integer `value · 2^bits` as an oop.
+    ///
+    /// Its length follows from `bits`, a number, and not from an object that has found its room already.
+    /// So the heap is asked for the object before anything of that length is built, and a request that it
+    /// refuses takes no other memory. In two's complement the bytes below `value`'s are zero, as the
+    /// heap hands them out; only those of `value` are written. A shift that adds less than `value` holds is
+    /// built as any other result.
+    pub fn alloc_shifted(
+        &self,
+        heap: &mut Heap,
+        worker: WorkerId,
+        roots: &mut dyn Roots,
+        value: &Integer,
+        bits: u64,
+    ) -> Result<Oop, AllocError> {
+        let high = (value << (bits % 8)).to_le_twos_complement();
+        let zeros = usize::try_from(bits / 8).unwrap_or(usize::MAX);
+        if value.is_zero() || zeros < high.len().max(8) {
+            return self.alloc_integer(heap, worker, roots, &(value << bits));
+        }
+        let oop = heap.alloc(
+            worker,
+            roots,
+            AllocRequest::bytes(self.known().large_integer, zeros.saturating_add(high.len()))
+                .in_branch(Branch::Value)
+                .with_tag(CONSTRUCTION_TAG)
+                .in_class(AllocationClass::Application),
+        )?;
+        for (i, &byte) in high.iter().enumerate() {
+            heap.set_byte(oop, zeros + i, byte);
+        }
+        self.ctx()
+            .complete_indexed(heap, oop)
+            .expect("a minimal LargeInteger outside the SmallInteger range completes");
+        Ok(oop)
+    }
+
     /// A completed Float holding `value`, every NaN as the canonical NaN (§1.8.4).
     pub fn alloc_float(
         &self,

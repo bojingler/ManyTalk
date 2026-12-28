@@ -111,20 +111,13 @@ pub fn integer_arithmetic(
     if !is_integer(interp, heap, a) || !is_integer(interp, heap, b) {
         return Ok(PrimResult::Fail);
     }
-    // A large integer is a value completed at once, never fresh storage (ADR-018 C.2).
-    let alloc = AllocContext {
-        worker: interp.worker,
-        tag: interp.runtime_tag(process)?,
+    let shifted = (op == IntegerOp::BitShift)
+        .then(|| shift_left(interp, heap, process, a, b))
+        .flatten();
+    let result = match shifted {
+        Some(shifted) => shifted.ok(),
+        None => large_arithmetic(interp, heap, process, op, a, b)?,
     };
-    // Hand the interpreter's own roots to the implementation as well: take the box out so that
-    // `interp` can be a root while it runs.
-    let big = std::mem::replace(&mut interp.bigints, Box::new(StubBigIntegers));
-    let result = {
-        let mut roots: [&mut dyn Roots; 2] = [process, interp];
-        let mut both = BothRoots(&mut roots);
-        big.arithmetic(heap, &mut both, alloc, op, a, b)
-    };
-    interp.bigints = big;
     match result {
         Some(v) => Ok(PrimResult::Return(v)),
         // The method's body signals a failure, for a zero divisor or a shift out of range, and for
@@ -139,6 +132,54 @@ pub fn integer_arithmetic(
         }
         None => Ok(PrimResult::Fail),
     }
+}
+
+/// `a op b` by the session's big integers; `None` where they decline it, or where the heap has no room for the
+/// answer.
+fn large_arithmetic(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    op: IntegerOp,
+    a: Oop,
+    b: Oop,
+) -> Result<Option<Oop>, VmError> {
+    // A large integer is a value completed at once, never fresh storage (ADR-018 C.2).
+    let alloc = AllocContext {
+        worker: interp.worker,
+        tag: interp.runtime_tag(process)?,
+    };
+    // Hand the interpreter's own roots to the implementation as well: take the box out so that
+    // `interp` can be a root while it runs.
+    let big = std::mem::replace(&mut interp.bigints, Box::new(StubBigIntegers));
+    let result = {
+        let mut roots: [&mut dyn Roots; 2] = [process, interp];
+        let mut both = BothRoots(&mut roots);
+        big.arithmetic(heap, &mut both, alloc, op, a, b)
+    };
+    interp.bigints = big;
+    Ok(result)
+}
+
+/// `a bitShift: b` to the left ([`Values::alloc_shifted`]): a short number can ask for an answer of any
+/// length, so the heap is asked for it before it is built. A refusal is the answer of the heap; the method's
+/// body signals it, as for any other selector. `None` for a shift to the right, whose answer is no longer
+/// than `a`, and for one beyond what any representation could hold.
+fn shift_left(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    a: Oop,
+    b: Oop,
+) -> Option<Result<Oop, mt_heap::AllocError>> {
+    let values = interp.numeric_values(heap)?;
+    let value = values.integer_of(heap, a)?;
+    let count = mt_values::shift_count(&values.integer_of(heap, b)?)?;
+    let bits = u64::try_from(count).ok()?;
+    let worker = interp.worker;
+    let mut roots: [&mut dyn Roots; 2] = [process, interp];
+    let mut both = BothRoots(&mut roots);
+    Some(values.alloc_shifted(heap, worker, &mut both, &value, bits))
 }
 
 /// Two root holders presented as one.

@@ -412,7 +412,15 @@ impl Integer {
 
     /// `true` when `bytes` is the minimal encoding of the value it denotes.
     pub fn is_minimal_twos_complement(bytes: &[u8]) -> bool {
-        Integer::from_le_twos_complement(bytes).to_le_twos_complement() == bytes
+        match bytes {
+            [] => true,
+            [only] => *only != 0,
+            // The last byte is needed where the one below it has another sign.
+            [.., below, last] => {
+                let sign = if below & 0x80 == 0 { 0x00 } else { 0xFF };
+                *last != sign
+            }
+        }
     }
 
     /// Two's complement limbs sign-extended to `len` limbs (`len > self.mag.len()`).
@@ -850,6 +858,17 @@ mod tests {
         assert!(!Integer::is_minimal_twos_complement(&[0]));
         assert!(!Integer::is_minimal_twos_complement(&[1, 0]));
         assert!(!Integer::is_minimal_twos_complement(&[0xFF, 0xFF]));
+        // Every pair of last bytes, alone and above another: minimal is what is written back the same.
+        for (last, below) in (0..=255u8).flat_map(|a| (0..=255u8).map(move |b| (a, b))) {
+            for bytes in [&[last][..], &[below, last], &[7, below, last]] {
+                let written = Integer::from_le_twos_complement(bytes).to_le_twos_complement();
+                assert_eq!(
+                    Integer::is_minimal_twos_complement(bytes),
+                    written == bytes,
+                    "{bytes:?}"
+                );
+            }
+        }
         assert_eq!(
             Integer::from_le_twos_complement(&[0xFF, 0xFF]),
             Integer::from_i64(-1)
