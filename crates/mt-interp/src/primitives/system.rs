@@ -1110,9 +1110,11 @@ fn host_bytes(
 /// Argument `i` of a host operation, an object whose slots the host reads, and the bytes of the byte
 /// objects in them: the handles of `netReady`, the paths of `sourcesDiverged`. Whether the process may read
 /// the object and each one in its slots is asked here, since the host cannot ask; a refusal is answered
-/// before the host has seen anything. Where the object, or a byte object in it, is shared, the host is given an Array of
-/// the process's own with copies. An allocation for one copy can let a loan begin, so each element is
-/// asked for directly before it is read.
+/// before the host has seen anything. Where the object, or a byte object in it, is shared, the host is
+/// given an Array of the process's own with copies. An allocation for one copy can let a loan begin, so
+/// each element is asked for directly before it is read. More than [`super::GRAPH_READ_NODES`] slots are
+/// `NoSuchSlot`, for which the primitive fails, and none of them is read: there may be no safepoint from
+/// the first to the last.
 fn host_list(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1125,7 +1127,10 @@ fn host_list(
     let size = interp.logical_len(heap, list);
     // The object itself first: one without elements is refused as well.
     let elements = crate::local_grants::resolve_object_of(interp, heap, process, list, read)
-        .and_then(|_| super::read_arguments(interp, heap, process, list, size));
+        .and_then(|_| match size {
+            0..=super::GRAPH_READ_NODES => super::read_arguments(interp, heap, process, list, size),
+            _ => Err(AccessFault::NoSuchSlot),
+        });
     let elements = match elements {
         Ok(elements) => elements,
         Err(f) => return Ok(Err(f)),
@@ -1187,6 +1192,7 @@ pub fn host_operation(
     }
     let args = match host_arguments(interp, heap, process, call)? {
         Ok(args) => args,
+        Err(AccessFault::NoSuchSlot) => return Ok(PrimResult::Fail),
         Err(f) => return Ok(fault(interp, heap, process, call, f)),
     };
     let name = call.name;
@@ -1254,6 +1260,7 @@ pub fn host_service(
     }
     let args = match host_arguments(interp, heap, process, call)? {
         Ok(args) => args,
+        Err(AccessFault::NoSuchSlot) => return Ok(PrimResult::Fail),
         Err(f) => return Ok(fault(interp, heap, process, call, f)),
     };
     let name = call.name;
@@ -1367,7 +1374,8 @@ struct ParsedUpdate {
 /// runtime-protected metadata (§28.2) that every execution reads through its primitives and that
 /// the graph walk would otherwise refuse with `OwnershipError` — and nothing of a class object is
 /// read here but its identity, which `parse_definition` checks. Every other node is authorized
-/// before its slots are walked; a graph beyond [`super::GRAPH_READ_NODES`] fails the primitive.
+/// before its slots are walked; a graph with more slots than [`super::GRAPH_READ_NODES`] fails the
+/// primitive.
 fn authorize_definition_reads(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1376,6 +1384,7 @@ fn authorize_definition_reads(
     argument: Oop,
 ) -> Option<PrimResult> {
     let mut seen = std::collections::HashSet::new();
+    let mut slots = 0;
     let mut queue = std::collections::VecDeque::from([(argument, 0usize)]);
     while let Some((oop, step)) = queue.pop_front() {
         // Slice WS-K34: a recorded class alone is skipped; a forged one is authorized as the
@@ -1383,13 +1392,14 @@ fn authorize_definition_reads(
         if !oop.is_reference() || !seen.insert(oop) || interp.is_recorded_behavior(heap, oop) {
             continue;
         }
-        if seen.len() > super::GRAPH_READ_NODES {
-            return Some(PrimResult::Fail);
-        }
         if let Some(refused) = super::authorize_reads(interp, heap, process, call, &[oop], 0) {
             return Some(refused);
         }
         if step < DEFINITION_DEPTH && heap.format(oop).holds_oops() {
+            slots += heap.len(oop);
+            if slots > super::GRAPH_READ_NODES {
+                return Some(PrimResult::Fail);
+            }
             queue.extend((0..heap.len(oop)).map(|i| (heap.slot(oop, i), step + 1)));
         }
     }

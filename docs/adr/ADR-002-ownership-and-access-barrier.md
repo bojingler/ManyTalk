@@ -334,7 +334,8 @@ M3 slice A4.0 implements ADR-017 A.3 in this record's terms:
     host gets a copy where one of them is shared. `valueClassDeclare` authorizes
     the declaration graph to the six steps the host reads (`primitives::authorize_graph_read`:
     the Arrays and Dictionaries, the Associations or pairs in them, their Symbols); a graph
-    beyond 65,536 objects fails into `InvalidDeclaration`.
+    beyond 65,536 slots fails into `InvalidDeclaration`, and an Array of more fails its host
+    operation. Until 2026-12-28 only the objects were counted, and not before the slots were queued.
   - `scheduleInstall` reads its Arrays with `read_arguments`; it, `checkpointReach`,
     `checkpointAwait` and `faultInject` authorize the names they read.
 

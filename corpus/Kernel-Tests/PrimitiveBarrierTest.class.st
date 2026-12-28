@@ -272,6 +272,25 @@ PrimitiveBarrierTest >> testHostOperationsRefuseForeignLists [
 ]
 
 { #category : #tests }
+PrimitiveBarrierTest >> testAListThatIsTooLongIsRefusedUnread [
+	"A list for the host, and the graph of a declaration, are read without a point at which the worker
+	stops (§27.2): with more than 65536 slots each is refused before the first is read. The last element is
+	another principal's, so whoever has read as far as that signals OwnershipError."
+	self withKeeper: [ :keeper | | foreign outcomes |
+		"An object that can be printed without a look at its slots, as the text of a refusal does."
+		foreign := self foreign: [ IdentityObject new ] keptBy: keeper.
+		outcomes := #(65536 65537) collect: [ :size | | list |
+			list := (Array new: size withAll: 7) at: size put: foreign; yourself.
+			{ [ SystemSources primDiverged: list texts: 0 ].
+				[ NetSocket primReady: list timeout: 0 ].
+				[ ValueClass named: #PrimitiveBarrierLongFields fields: list ].
+				[ Behavior privateDefine: (list copy at: 1 put: nil; yourself) ] } collect: [ :each |
+					each on: Error do: [ :e | e return: e class name ] ] ].
+		self assert: #(#OwnershipError #OwnershipError #OwnershipError #OwnershipError) asArray equals: (outcomes at: 1).
+		self assert: #(#Error #NetError #InvalidDeclaration #InvalidDeclaration) asArray equals: (outcomes at: 2) ]
+]
+
+{ #category : #tests }
 PrimitiveBarrierTest >> testAListInASharedRegionReachesTheHostUnlessItIsLent [
 	"The host is given a copy of an Array in a shared region, and refuses it itself: it has no sources
 	root. While the region is lent, the process may not read the Array (§4.15.4)."
