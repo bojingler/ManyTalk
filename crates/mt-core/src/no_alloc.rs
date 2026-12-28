@@ -12,6 +12,9 @@ thread_local! {
     static SETTLING: Cell<u32> = const { Cell::new(0) };
     static BOUND: Cell<usize> = const { Cell::new(usize::MAX) };
     static REFUSES: Cell<bool> = const { Cell::new(false) };
+    static LIVE: Cell<isize> = const { Cell::new(0) };
+    static PEAK: Cell<isize> = const { Cell::new(0) };
+    static LONGEST: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Whether the current thread is inside a settlement zone.
@@ -29,6 +32,40 @@ pub fn bound() -> usize {
 /// ([`BoundedZone::refusing`]).
 pub fn refuses() -> bool {
     REFUSES.with(Cell::get)
+}
+
+/// Counts an allocation of `taken` bytes of the current thread, and then the release of `freed`, for [`Tally`]. A
+/// block that grows counts as both, as if it moved.
+pub fn count(taken: usize, freed: usize) {
+    let live = LIVE.with(Cell::get) + taken as isize;
+    PEAK.with(|p| p.set(p.get().max(live)));
+    LONGEST.with(|l| l.set(l.get().max(taken)));
+    LIVE.with(|l| l.set(live - freed as isize));
+}
+
+/// What the current thread takes from a debug build's allocator from [`Tally::start`] on. For tests, one at a
+/// time on each thread.
+#[derive(Debug)]
+pub struct Tally(isize);
+
+impl Tally {
+    /// Starts to count.
+    pub fn start() -> Tally {
+        let live = LIVE.with(Cell::get);
+        PEAK.with(|p| p.set(live));
+        LONGEST.with(|l| l.set(0));
+        Tally(live)
+    }
+
+    /// The most bytes held at once so far, beyond those held at the start.
+    pub fn peak(&self) -> usize {
+        usize::try_from(PEAK.with(Cell::get) - self.0).unwrap_or(0)
+    }
+
+    /// The bytes of the longest single allocation so far.
+    pub fn longest(&self) -> usize {
+        LONGEST.with(Cell::get)
+    }
 }
 
 /// Leaves every zone of the current thread at once: the allocator calls this before panicking

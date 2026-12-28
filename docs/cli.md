@@ -318,7 +318,7 @@ scope's fork, an invocation, an actor's turn — a line on the session's reporte
 interpreter error in process 7 (a Task): …`) and `ResourceExhausted` where its creator observes it
 (the administrator's decision of 2026-12-17, D199; slice WS-K96). The ceiling counts the heap alone.
 What the runtime takes beside it is not counted: its tables, the compiler's memory, the buffers of
-files and connections, and the copies that arithmetic makes of long numbers, for a moment up to nine
+files and connections, and the copies that arithmetic makes of long numbers, for a moment up to ten
 times their length. The system is asked for the copies of numbers of a megabyte or more first.
 Where it refuses them, the arithmetic signals an `Error`; `=` and a comparison with a Fraction or a
 Float are a heap exhaustion then. Asking is no promise: where another thread or program takes the

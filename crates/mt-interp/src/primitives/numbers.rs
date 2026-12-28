@@ -104,7 +104,7 @@ mod holds {
     /// `integerArithmetic`. The buffers of an answer double where they grow; a shift to the left by less than
     /// the receiver's length makes one of twice that length.
     pub(super) fn arithmetic(op: IntegerOp) -> usize {
-        if op == IntegerOp::BitShift { 9 } else { 5 }
+        if op == IntegerOp::BitShift { 10 } else { 5 }
     }
 
     /// `integerCompare` of two Integers.
