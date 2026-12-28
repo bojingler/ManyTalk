@@ -1780,6 +1780,7 @@ impl Interpreter {
         // The measuring build `interp-stats` (slice WS-J0A): a quantum.
         #[cfg(feature = "interp-stats")]
         crate::interp_stats::count(crate::interp_stats::Counter::Quanta);
+        heap.another_runs();
         self.yield_requested = false;
         let mut left = budget.max(1);
         // ADR-020 E.3, J.3 (slice WS-F4.2): a family member's poll of its transaction's doom and,

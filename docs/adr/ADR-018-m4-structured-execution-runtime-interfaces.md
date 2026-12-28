@@ -6068,6 +6068,24 @@ What rests on them:
 its access (an allocation in the heap, a send, a wait that goes on where it stopped), or a return that takes
 something from somebody else has to look at every row. A new place that keeps a verdict belongs in the table.
 
+**A build with debug assertions checks point 2 for shared objects** (2026-12-28; mt-heap's `admitted.rs`,
+`barrier::check_admitted`). The worker's handle on the heap lists the objects that a verdict has admitted, each
+with whether it may be written, and empties the list at every call that could reach a safepoint, whether it
+does or not, and when it goes on with another process. A trusted access to an object of a shared region, or to a cell of a shared storage, that is not on
+the list ends the process and names the line of the access. So a test needs no loan, no second worker and no
+collection to find such a place: it only has to pass there. Region 0 is exempt, since nobody can lend it. **The
+check knows the trusted accessors of shared objects and the cells, and nothing else:** no write of an object's
+header, not the interpreter's own access to the slots of a receiver, which asks and accesses in one step, and
+not the plain trusted loads, which are for the runtime's own objects. A release build has none of it.
+
+**A transaction is no exception.** An attempt records the state of the grants with its read, after the verdict
+(`admitted_under`). A loan that begins later changes that state, and the commit notices it. One that begins between
+the verdict and the read is recorded as if it had stood all along: the attempt commits what the borrower wrote.
+Within the barrier nothing can begin there. The verdict, the record and the access take the heap for reading,
+and every safepoint needs it for writing (`&mut Heap`), so the compiler keeps them apart, and an attempt's
+logs lie outside the heap. That leaves a primitive that asks in one call and accesses in another, which is what
+the check watches, in an attempt as elsewhere.
+
 ## Amendment: the members of an ended registration (2026-12-27)
 
 A member of a subregion kept the subdivision of the registration after `unregister:`, and no other subregion

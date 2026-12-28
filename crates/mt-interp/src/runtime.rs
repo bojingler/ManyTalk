@@ -262,6 +262,7 @@ pub(crate) fn rt_set_owned_byte<A: mt_authority::AccessMode>(
 /// shared string builder's slots through it (`primitives::text`).
 #[cfg_attr(not(test), allow(dead_code))]
 #[inline]
+#[cfg_attr(debug_assertions, track_caller)]
 pub(crate) fn rt_shared_slot<A: mt_authority::AccessMode>(
     mode: &mut A,
     tables: &mt_authority::SharedTables,

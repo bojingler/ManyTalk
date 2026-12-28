@@ -825,6 +825,7 @@ pub fn resolve_object_in<M: AccessMode>(
             Counter::SharedHitRead,
             Counter::SharedHitWrite
         )));
+        heap.note_admitted(oop, op == Access::Write);
         return Ok(Resolution::Shared);
     }
     #[cfg(feature = "barrier-stats")]
@@ -878,7 +879,10 @@ pub fn resolve_object_in<M: AccessMode>(
         }
     ));
     Ok(match (verdict, op, verdict.lease_domain()) {
-        (Verdict::Shared { .. }, _, _) => Resolution::Shared,
+        (Verdict::Shared { .. }, _, _) => {
+            heap.note_admitted(oop, op == Access::Write);
+            Resolution::Shared
+        }
         (_, Access::Write, Some(domain)) => Resolution::ValidateStores(domain),
         _ => Resolution::Plain,
     })
@@ -895,6 +899,36 @@ pub fn resolve_object_in<M: AccessMode>(
 #[inline]
 pub fn shares(tables: &SharedTables, heap: &Heap, oop: Oop) -> bool {
     oop.is_reference() && tables.is_shared_tag(heap.tag(oop))
+}
+
+/// Builds with debug assertions: a trusted access to an object of a shared region of ordinary objects
+/// goes by a verdict that this worker has taken since it might have stopped last ([`resolve_object_in`],
+/// `Heap::note_admitted`). A loan over the region appears in a stop, so an older verdict says nothing
+/// (ADR-018's amendment "what a verdict rests on once the lock is released", point 2). Inside a
+/// transaction as well: an attempt records the state of the grants with its read, so it would take a
+/// loan that began since the verdict for one that had stood all along, and commit. Region 0 is never
+/// lent.
+#[inline]
+#[cfg_attr(debug_assertions, track_caller)]
+pub fn check_admitted(tables: &SharedTables, heap: &Heap, oop: Oop, op: Access) {
+    if cfg!(debug_assertions)
+        && oop.is_reference()
+        && heap.tag(oop).0 != mt_core::layout::IMAGE_SHARED_TAG
+        && shares(tables, heap, oop)
+        && !heap.is_admitted(oop, op == Access::Write)
+    {
+        access_without_a_verdict(op);
+    }
+}
+
+/// The panic of [`check_admitted`].
+#[cold]
+#[inline(never)]
+#[cfg_attr(debug_assertions, track_caller)]
+fn access_without_a_verdict(op: Access) -> ! {
+    panic!(
+        "a {op:?} of a shared region's object by a verdict older than a point at which this worker may have stopped: ask again first (ADR-018, what a verdict rests on)"
+    );
 }
 
 /// Validates `value` for a store under `resolution` into an object tagged `target` (ADR-018
@@ -1622,6 +1656,7 @@ pub fn read_slot_trusted(
 /// A conflict reaches the caller as [`AccessFault::Conflict`], which the interpreter turns into
 /// the attempt's retry.
 #[inline]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn read_shared_slot_trusted<M: AccessMode>(
     mode: &mut M,
     tables: &SharedTables,
@@ -1645,6 +1680,7 @@ pub fn read_shared_slot_trusted<M: AccessMode>(
 /// [`AccessMode::read_shared`] — `Plain`'s versioned read, an attempt's view —, one shared access.
 /// A conflict reaches the caller as [`AccessFault::Conflict`].
 #[inline]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn read_shared_location_trusted<M: AccessMode>(
     mode: &mut M,
     tables: &SharedTables,
@@ -1653,6 +1689,7 @@ pub fn read_shared_location_trusted<M: AccessMode>(
     index: usize,
     _: Trusted,
 ) -> Result<Oop, AccessFault> {
+    check_admitted(tables, heap, oop, Access::Read);
     let location = Location::Slot {
         object: oop,
         slot: index,
@@ -1664,6 +1701,7 @@ pub fn read_shared_location_trusted<M: AccessMode>(
 /// through the mode's [`AccessMode::read_shared_unit`] when the object [`shares`] — a region-0
 /// object or a shared region's, one shared access —, a plain load of the unit otherwise. The
 /// bytes of a byte object are the unit's, little-endian, those past its end zero.
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn read_unit_trusted<M: AccessMode>(
     mode: &mut M,
     tables: &SharedTables,
@@ -1680,6 +1718,7 @@ pub fn read_unit_trusted<M: AccessMode>(
         slot: unit,
     };
     if shares(tables, heap, oop) {
+        check_admitted(tables, heap, oop, Access::Read);
         return mode
             .read_shared_unit(tables, heap, location)
             .map_err(fault_of);
@@ -1693,6 +1732,7 @@ pub fn read_unit_trusted<M: AccessMode>(
 /// (`BoundaryViolation`, inside an attempt as outside), then written through the mode's
 /// [`AccessMode::write_shared`] — `Plain`'s versioned write, an attempt's redo entry (or in place
 /// for an object the attempt allocated, J.7).
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn write_shared_slot_trusted<M: AccessMode>(
     mode: &mut M,
     tables: &SharedTables,
@@ -1705,6 +1745,7 @@ pub fn write_shared_slot_trusted<M: AccessMode>(
     if !slot_ok(heap, oop, index) {
         return Err(AccessFault::NoSuchSlot);
     }
+    check_admitted(tables, heap, oop, Access::Write);
     let location = Location::Slot {
         object: oop,
         slot: index,
@@ -1723,6 +1764,7 @@ pub fn write_shared_slot_trusted<M: AccessMode>(
 /// for writing (the string builder's appends): the byte written into its 64-bit unit through the
 /// mode's [`AccessMode::write_shared_unit`], the unit's other bytes kept — `Plain`'s versioned
 /// write, an attempt's redo entry of the whole unit. A completed value refuses.
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn write_shared_byte_trusted<M: AccessMode>(
     mode: &mut M,
     tables: &SharedTables,
@@ -1738,6 +1780,7 @@ pub fn write_shared_byte_trusted<M: AccessMode>(
     if heap.tag(oop) == Tag::VALUE {
         return Err(AccessFault::Immutable);
     }
+    check_admitted(tables, heap, oop, Access::Write);
     let shift = byte_shift(index);
     mode.write_shared_unit(
         tables,
@@ -1799,6 +1842,7 @@ pub fn shared_writes_admitted(
 /// The bytes of a byte object for a trusted bulk read (ADR-019 C.11, J.3): borrowed from the
 /// heap, or — when the object [`shares`], a region-0 object or a shared region's — read unit by
 /// unit through the mode into a copy, each unit one shared access ([`read_bytes`]'s rule).
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn bytes_in_trusted<'h, M: AccessMode>(
     mode: &mut M,
     tables: &SharedTables,
@@ -1810,6 +1854,7 @@ pub fn bytes_in_trusted<'h, M: AccessMode>(
         return Err(AccessFault::NoSuchSlot);
     }
     if shares(tables, heap, oop) {
+        check_admitted(tables, heap, oop, Access::Read);
         return shared_bytes(mode, tables, heap, oop)
             .map(Cow::Owned)
             .map_err(fault_of);

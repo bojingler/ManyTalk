@@ -286,6 +286,16 @@ fn validate(
     Some((storage, i))
 }
 
+/// Notes that the grants admit `op` on a cell of `storage`, which the access checks in a build with debug
+/// assertions: no point at which this worker may stop lies between the two (ADR-018's amendment "what a
+/// verdict rests on once the lock is released", point 2).
+fn admitted(heap: &Heap, storage: Oop, op: Access) {
+    heap.note_admitted(storage, op == Access::Write);
+}
+
+/// What an access asserts of that.
+const ASK_AGAIN: &str = "an access to a shared storage by a verdict older than a point at which this worker may have stopped";
+
 /// The mode's read of cell `i` of `storage`, which the grants admit; the mode's access over the
 /// process's attempt record is built here, for this one access.
 fn read_in<M: transactions::Mode>(
@@ -295,6 +305,7 @@ fn read_in<M: transactions::Mode>(
     storage: Oop,
     i: usize,
 ) -> Out {
+    debug_assert!(heap.is_admitted(storage, false), "{ASK_AGAIN}");
     let cell = Location::Cell { storage, index: i };
     let read = M::access(&mut process.attempt).read_shared(&interp.authority, heap, cell);
     match read {
@@ -323,6 +334,7 @@ fn write_in<M: transactions::Mode>(
     i: usize,
     value: Oop,
 ) -> Out {
+    debug_assert!(heap.is_admitted(storage, true), "{ASK_AGAIN}");
     let cell = Location::Cell { storage, index: i };
     if cells::has_grants(heap, storage) && cells::cell_granted(heap, storage, i) {
         let logged = M::access(&mut process.attempt).write_owned(&interp.authority, heap, cell);
@@ -456,6 +468,7 @@ fn ordinary_in_attempt<M: transactions::Mode>(
             }
         }
     }
+    admitted(heap, storage, op);
     perform::<M>(interp, heap, process, call, (storage, i), op)
 }
 
@@ -772,6 +785,7 @@ fn access_in<M: transactions::Mode>(
     // Nothing queued and the cell not lent: the access performs at once, as it always has (one load
     // of `STATE`, and of the cell's orec while other parts of the storage are lent).
     if queued.is_none() && !cells::cell_is_lent(heap, storage, i) {
+        admitted(heap, storage, op);
         return perform::<M>(interp, heap, process, call, (storage, i), op);
     }
     // A re-executed access whose last arrival at #awaitParked held re-arrives there first: only
@@ -863,6 +877,9 @@ fn access_in<M: transactions::Mode>(
         }
         (decision, released, turn)
     };
+    if matches!(decision, Decision::Perform | Decision::PerformQueued) {
+        admitted(heap, storage, op);
+    }
     if let Some(next) = turn {
         interp.sched.wake(next.pid);
     }
@@ -1043,6 +1060,7 @@ fn await_in_attempt<M: transactions::Mode>(
             }
         }
     }
+    admitted(heap, storage, op);
     match op {
         Access::Read => read_in::<M>(interp, heap, process, storage, i),
         Access::Write => write_checked::<M>(interp, heap, process, call, storage, i),

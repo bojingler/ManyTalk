@@ -106,6 +106,7 @@
 // This crate owns raw heap access. Every `unsafe` block carries a `// SAFETY:` comment (ADR-007).
 #![allow(unsafe_code)]
 
+mod admitted;
 mod alloc;
 // ADR-034 A.9, B.2, C.4, C.5 (slice WS-RC3): the compaction on Windows' reservation arm — the side
 // tables' reservation, its commit ahead and decommit, the refusals —, run on that arm alone.
@@ -1531,6 +1532,8 @@ impl SharedHeap {
             published: std::cell::Cell::new(None),
             running_domain: DomainId::NONE,
             local_tally: local::LocalTally::default(),
+            #[cfg(debug_assertions)]
+            admitted: admitted::Admitted::default(),
         }
     }
 
@@ -3017,6 +3020,9 @@ pub struct Heap {
     /// This worker's per-allocation counts of the local space (ADR-037; the review RV-Y4's S2),
     /// plain, added into the heap's counters at the worker's slow points.
     pub(crate) local_tally: local::LocalTally,
+    /// The shared objects admitted since this worker might have stopped last ([`admitted`]).
+    #[cfg(debug_assertions)]
+    admitted: admitted::Admitted,
 }
 
 impl std::fmt::Debug for Heap {
@@ -3277,6 +3283,7 @@ impl Heap {
             !self.stopping,
             "a round inside this worker's own world stop"
         );
+        self.may_stop();
         let me = self.worker.0;
         if !self.shared.handshake.try_lead(me) {
             if self.park_if_requested(roots) {
@@ -3505,6 +3512,7 @@ impl Heap {
     /// [`ATTN_SAFEPOINT`] set, lends `roots` and parks until the round is released; a no-op
     /// otherwise. The caller flushes its authority caches first (quiescence, ADR-002).
     pub fn safepoint(&mut self, roots: &mut [&mut dyn Roots]) {
+        self.may_stop();
         self.park_if_requested(roots);
     }
 
@@ -3517,6 +3525,7 @@ impl Heap {
     /// releases the round, which every worker acquires before it runs again. Waiting to lead is
     /// a GC point: no oop may live in a Rust local across this call.
     pub fn stop_world(&mut self, roots: &mut [&mut dyn Roots]) -> WorldStop<'_> {
+        self.may_stop();
         let me = self.worker.0;
         let mut backoff = handshake::Backoff::new();
         while !self.shared.handshake.try_lead(me) {
@@ -3553,6 +3562,7 @@ impl Heap {
     /// after the worker took its roots back: they lie in frames the unwinding leaves, which a
     /// leader must not trace.
     pub fn idle<R>(&mut self, roots: &mut [&mut dyn Roots], wait: impl FnOnce() -> R) -> R {
+        self.may_stop();
         self.publish_tlab();
         self.local_flush_tally();
         let mut several = Several(roots);
