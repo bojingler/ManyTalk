@@ -7,6 +7,32 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-28
+
+ManyTalk 0.10.2, the 0.10 series' second patch release (decision D260): 0.10.1 with
+repairs, cut from its tag. **Whoever runs 0.10 should update.** Two ordinary mistakes ended the whole program,
+past every handler: a recursion without an end in a future, a task or an actor, and a number that is too large
+in `bitShift:`. Both are errors of the process that makes them now, and everybody else goes on. **Whoever runs a
+server that reads JSON from others should update at once:** a decimal number with some million digits in a message
+stopped every process for so long that `serve` and `mcp` took the image for hung and started it again. Besides, a copy
+of an object in a shared region could hold what another process was writing under an exclusive loan, also in a
+transaction, and processes that append to one shared `StringBuilder` lost text or ended with a fault.
+
+**One thing to know before you update: the stack of a process has a limit now**, the smaller of `--heap-limit` and
+1 GB, which is some 5.8 million nested calls of a small block. A program that recurses deeper on purpose worked in 0.10.1
+and gets `ResourceExhausted` in 0.10.2: keep what is still to do in a collection instead of on the stack. And
+`Json parse:` refuses a text nested more than 1,024 levels deep. Everything else that worked in 0.10.1 answers the same.
+
+**Programs and images of 0.10.0 and 0.10.1 run as they are otherwise**: image format 3, bytecode 2 and runtime layout 14,
+as there; the repairs of the library's own methods come with a rebuilt image (`manytalk build`, or `build --project`
+for an application's). Coming from 0.9, read "What to change in a program of 0.9" under 0.10.0, below.
+
+For macOS on Apple Silicon and Windows 11 on x86_64. Built with rustc 1.100.1 (20ddd0171 2026-11-25) on both
+platforms; the archives `manytalk-0.10.2-macos-arm64.tar.gz` and `manytalk-0.10.2-windows-x86_64.zip`, which
+replace 0.10.1's as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows),
+`kernel.mtimage`, `corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents, each with
+its SHA-256 beside it.
+
 ### Fixed
 
 - **A recursion without an end ends its own process and no longer the whole program** (§27.6.1; ADR-003's
@@ -95,6 +121,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   on primitives). What `ValueClass named:fields:` is given is read in one go, up to 65,536 slots, and beyond that it
   is refused with `InvalidDeclaration`. In 0.10.1 and before, numbers and `nil` were not counted: an Array of a
   hundred million of them was read to its end, and whoever needed a stop of the others waited nearly two seconds.
+
+### Known limits
+
+- **One calculation with very long numbers holds up every other process until it has ended** (§27.2), and cannot be
+  cancelled meanwhile: `*` with two numbers of a million digits for 12 seconds, a `Fraction` or a division of two numbers
+  of 200,000 digits for 8, `10 raisedTo: 1000000` for more than 2. Limit the size of numbers and exponents that a server
+  takes from others and calculates with. A literal of 100,000 digits in source text does the same while it is saved, for
+  almost 13 seconds. Reading a long number from a String or from JSON holds up nobody.
+- **A message with more than 4,096 arguments ends the program on Apple Silicon with the JIT** (`--jit on`, the default
+  under `--parallel`).
+- **On macOS a program keeps the memory of its deepest recursion** for the next one: about 1 GB after a recursion that
+  has reached the limit, and no more after many one after another; after several at once about as much as ran at the
+  same time. On Windows it goes back to the system.
+- 0.10.1's limits below hold here too, but for the chains of `perform:withArguments:`.
 
 ## [0.10.1] - 2026-12-28
 

@@ -113,7 +113,9 @@ them, in children, lent storage and waiting accesses above all; the seventeenth,
 version `0.10.0`, as the administrator's decisions D221 and D241 took it, with the changes to the
 Foundation, image format 3 and a full baseline of its own; the eighteenth, the 0.10 series' patch
 release, ManyTalk 0.10.1, version `0.10.1`, as the administrator's decision D258 took it, with the
-faults of isolation that the review of 0.11's first part found):
+faults of isolation that the review of 0.11's first part found; the nineteenth, the series'
+second, ManyTalk 0.10.2, version `0.10.2`, as the integrator's decision D260 took it, with a recursion
+without an end and a number too large for `bitShift:` that no longer end the program):
 
 1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8, WS-D9, WS-H6.2, WS-RC1,
    WS-FC4; ADR-021 J.1, ADR-022 K.4, ADR-028 N.4, ADR-032 G.4, ADR-034 E.4, ADR-033 G.8) passes on the release candidate
@@ -188,7 +190,7 @@ faults of isolation that the review of 0.11's first part found):
    ADR-036 for 0.8.0 at J0's go, before its build, D167; none of its own for 0.8.1, D181; for 0.8.2
    ADR-037, the young space's, accepted before its build, D193; for 0.9.0 ADR-038 and ADR-039,
    accepted before their build, D201; none of its own for 0.9.1 to 0.9.3, D213, D215, D217; for 0.10.0
-   ADR-040, ADR-041 and ADR-042; none of its own for 0.10.1, D258), and
+   ADR-040, ADR-041 and ADR-042; none of its own for 0.10.1, D258, and 0.10.2, D260), and
    the toolchain of the release build (`rustc --version`) is recorded in the CHANGELOG section and
    the baseline (G.3). Should that toolchain not be the one `tools/third_party_notices.toml` names —
    `scripts/check.sh` warns, the release gate's step 0 fails, `scripts/package.sh` refuses —, the

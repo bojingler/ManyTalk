@@ -10,8 +10,9 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.10.1** (2026-12-28), the 0.10 series' first patch release (D258), is 0.10.0 with repairs, cut
-from its tag; its section of the CHANGELOG has them. 0.11 is made on `main`, whose roadmap goes on from
+**ManyTalk 0.10.2** (2026-12-28), the 0.10 series' second patch release (D260), is 0.10.1 with repairs, and
+0.10.1 (2026-12-28; D258) is 0.10.0 with repairs, each cut from the tag before; their sections of the CHANGELOG
+have them. 0.11 is made on `main`, whose roadmap goes on from
 here. What follows is as it stood when 0.10.0 was cut.
 
 **ManyTalk 0.9.3** (2026-12-25), the 0.9 series' third patch release (D217), was the release before 0.10:
