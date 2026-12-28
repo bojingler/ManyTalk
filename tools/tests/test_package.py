@@ -39,6 +39,7 @@ from helpers import REPO
 import proctree
 
 SCRIPT = REPO / "scripts" / "package.sh"
+FLAGS = REPO / "scripts" / "release-flags.sh"
 BASH = proctree.which("bash")
 WINDOWS = os.name == "nt"
 
@@ -133,6 +134,7 @@ class StubRepository:
         self.root = root
         self.windows = windows
         self.write("scripts/package.sh", SCRIPT.read_text(encoding="utf-8"), executable=True)
+        self.write("scripts/release-flags.sh", FLAGS.read_text(encoding="utf-8"))
         stub = STUB.replace("VERSION_LINE", version_line).replace("ANSWER", answer)
         self.binary = self.write("target/release/manytalk" + (".exe" if windows else ""), stub, executable=True)
         self.write("tools/docs_check.py", DOCS_CHECK.read_text(encoding="utf-8"))
@@ -346,6 +348,42 @@ class PackageScriptTests(unittest.TestCase):
                 self.assertNotIn("package: ok", result.stdout)
                 self.assertEqual([p for p in (root / "out").iterdir() if p.suffix in (".gz", ".zip")], [],
                                  "no archive is written")
+
+    def test_a_directory_of_the_machine_in_the_binary_fails_the_packaging(self):
+        # G.1's amendment of 2026-12-28: a crate's panics name its source by the builder's path.
+        for name in ("HOME", "CARGO_HOME"):
+            with self.subTest(name=name):
+                own = self.tmp / name.lower() / "someone"
+                own.mkdir(parents=True)
+                repo = StubRepository(self.tmp / ("repo-" + name.lower()))
+                with repo.binary.open("a", encoding="utf-8", newline="\n") as binary:
+                    binary.write(f"# {own}{os.sep}registry/src/index/rustls-0.23.49/src/lib.rs\n")
+                result = repo.package(**{name: str(own)})
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("names directories of this machine", result.stderr)
+                self.assertIn("someone", result.stderr)
+                self.assertNotIn("package: ok", result.stdout)
+                self.assertEqual([p for p in (repo.root / "out").iterdir() if p.suffix in (".gz", ".zip")], [],
+                                 "no archive is written")
+
+    def test_the_release_flags_name_the_cargo_home_once(self):
+        # Joined to what the target's variable holds, and not again where the gate has set them.
+        script = ('. "$1"; release_flags && release_flags && '
+                  'env | grep "^CARGO_TARGET_.*_RUSTFLAGS=" | grep -v "^CARGO_TARGET_OTHER_"')
+        host = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True).stdout
+        host = next(line[6:] for line in host.splitlines() if line.startswith("host: "))
+        name = "CARGO_TARGET_" + host.upper().replace("-", "_") + "_RUSTFLAGS"
+        home = self.tmp / "cargo-home"
+        home.mkdir()
+        environ = {k: v for k, v in os.environ.items() if not k.startswith("CARGO_TARGET_")}
+        environ.update({"CARGO_HOME": str(home), name: "--cfg one"})
+        run = subprocess.run([BASH, "-c", script, "-", str(FLAGS)], capture_output=True, text=True, env=environ)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.strip(), f"{name}=--cfg one --remap-path-prefix={home}=/cargo")
+        environ["CARGO_HOME"] = str(self.tmp / "cargo home")
+        run = subprocess.run([BASH, "-c", script, "-", str(FLAGS)], capture_output=True, text=True, env=environ)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("white space", run.stderr)
 
     def test_rustflags_refuses_the_windows_build(self):
         # A.4: cargo ignores .cargo/config.toml's target rustflags when RUSTFLAGS is set; the script

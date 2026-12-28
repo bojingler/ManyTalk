@@ -10,7 +10,8 @@
 #               running cargo build --release -p manytalk first
 #
 # The steps, each ending the script with exit status 1 when it fails:
-#   1. the release binary: cargo build --release -p manytalk (unless --no-build);
+#   1. the release binary: cargo build --release -p manytalk (unless --no-build), with the flags of
+#      scripts/release-flags.sh;
 #   2. the version: manytalk --version — `manytalk <version> (image format …)` — names the archive
 #      manytalk-<version>-<os>-<arch>.tar.gz, manytalk-0.1.0-macos-arm64.tar.gz for 0.1;
 #   3. the embedded browser tools are current: python3 web/embed.py --check (the archive carries
@@ -22,7 +23,9 @@
 #      plugin's marketplace (ADR-035 H.1), and since slice WS-K48 THIRD-PARTY-NOTICES.txt beside
 #      LICENSE (the administrator's decision D154); the sources and documents as the tracked files
 #      of the checkout (git ls-files: nothing untracked travels, an eval run's results/ among it) —
-#      and nothing else (no web/, no target/), checked against that list. The notice comes first:
+#      and nothing else (no web/, no target/), checked against that list. Before them the binary and
+#      the image are searched for the packer's home, its Cargo home and the checkout: a release names
+#      no directory of the machine that built it. The notice comes next:
 #      python3 tools/third_party_notices.py write for the staged binary and the toolchain's host
 #      target — the Rust standard library, the crates built into it, compiler_builtins and core's
 #      Unicode data, from the toolchain's copyright records and tools/third_party_notices.toml —,
@@ -118,6 +121,8 @@ if [[ -n $build ]]; then
     if [[ -n $windows && -n ${RUSTFLAGS:-}${CARGO_ENCODED_RUSTFLAGS:-} ]]; then
         fail "RUSTFLAGS is set: cargo would ignore .cargo/config.toml's Windows flags, the C runtime linked in and the main thread's 8 MiB stack (ADR-024 A.4); unset it"
     fi
+    . scripts/release-flags.sh
+    release_flags || fail "no flags for the release build (above)"
     step "cargo build --release -p manytalk"
     limit 1800 cargo build --release -p manytalk || fail "the release build failed"
 fi
@@ -159,6 +164,22 @@ ls -l "$top/$bin"
 
 step "a fresh image with sources (manytalk build corpus -o kernel.mtimage)"
 limit 600 "$manytalk" build corpus -o "$top/kernel.mtimage" || fail "manytalk build failed"
+
+step "neither names a directory of this machine (ADR-021 G.1)"
+own=()
+for path in "${HOME:-}" "${CARGO_HOME:-}" "$PWD"; do
+    [[ ${#path} -gt 1 ]] || continue
+    own+=( -e "${path%/}/" )
+    if command -v cygpath > /dev/null 2>&1; then
+        own+=( -e "$(cygpath -w "$path")\\" -e "$(cygpath -m "$path")/" )
+    fi
+done
+for file in "$bin" kernel.mtimage; do
+    found=$(LC_ALL=C grep -a -o -F "${own[@]}" "$top/$file" | sort | uniq -c)
+    [[ -z $found ]] || fail "$file names directories of this machine (how often, and which): $found
+build it with the flags of scripts/release-flags.sh, as this script does without --no-build, and with RUSTFLAGS unset"
+done
+echo "$bin, kernel.mtimage: none"
 
 step "the third-party notice: $notice for $bin (tools/third_party_notices.py; D154)"
 limit 300 "$python" -B "$tools/third_party_notices.py" write --binary "$top/$bin" --version "$version" \

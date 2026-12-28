@@ -735,7 +735,10 @@ fi
 
 # 0. The third-party notice's list against the toolchain first (slice WS-K48; D154): step 9's
 #    package refuses a binary of another toolchain than the list's, so the gate says so at once.
-#    Then the release binaries and a fresh image.
+#    Then the release binaries and a fresh image. Every build of the gate has the flags of a release
+#    build, check.sh's in step 7 too, which builds the target/release that step 9 packages.
+. scripts/release-flags.sh
+release_flags || exit 1
 run_step 0 notices 120 python3 -B tools/third_party_notices.py check
 build_release() {
     run_step 0 build-release 3600 cargo build --release -p manytalk

@@ -9718,3 +9718,19 @@ of remote objects** among what is left out, and the kernel's tests show what a s
 `scripts/check.sh` runs. Their notes name them. So do `F-34.3-893`, `F-34.3-894`, `F-34.3-896` and `F-34.3-899`,
 of which the notes say what is not met yet. An image that is built with TESSERA has the homes, and its statement
 is still the kernel's.
+
+## Amendment (a release names no directory of the machine that built it, 2026-12-28)
+
+To G.1. A panic in a crate of the registry names its source file by the full path in the Cargo home of the machine
+that builds. Up to 0.10.1 no such path was in the binary; with TESSERA's libraries there were 44, each with the
+name of the builder's account. Cargo's own setting for this, `trim-paths`, is not stable in the toolchain of the
+release. So `scripts/release-flags.sh` hands rustc `--remap-path-prefix`, which writes `/cargo` for that directory:
+the crate, its version and the line stay readable, and `tools/third_party_notices.py` finds the crates as before.
+The flags go into the variable of the host's target, which cargo joins with the flags of `.cargo/config.toml`
+(ADR-024 A.4), where `RUSTFLAGS` would replace them.
+
+`scripts/package.sh` builds with them. `scripts/release-gate.sh` sets them for all of its steps, since
+`scripts/check.sh` in step 7 builds the same `target/release` that step 9 packages; the binary that the gate judges
+and measures is so the one that is shipped, and a baseline is measured on a binary built with them. Before it writes
+an archive, `scripts/package.sh` searches the binary and the image for the packer's home, its Cargo home and the
+checkout, and refuses what names one of them. A build by hand is as before.

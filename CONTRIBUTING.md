@@ -217,7 +217,9 @@ faults of isolation that the review of 0.11's first part found):
    its SHA-256 beside it, and smoke-tests it in a scratch directory (unpack, `./manytalk
    --version`, `./manytalk run --eval '3 + 4'` with the image found next to the executable,
    `./manytalk verify corpus kernel.mtimage`, the notice beside `LICENSE`; G.1, J.1 step 9;
-   `docs/development.md`). The archive is unsigned and not notarised (D37, question 15): the
+   `docs/development.md`). The binary is built with the flags of `scripts/release-flags.sh`, as the gate
+   builds it, and the script refuses a binary or an image that names a directory of the machine that built
+   it (G.1's amendment of 2026-12-28). The archive is unsigned and not notarised (D37, question 15): the
    README's Gatekeeper note tells its user what to do.
 4. **The tag.** After the administrator accepts the release's record as built, the integrator tags
    the release commit `v<version>` and attaches the archive and its `.sha256` to it in the
