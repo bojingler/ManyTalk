@@ -759,6 +759,9 @@ with one of these names is refused when its image is built: give it another name
   them does. `AnswerPlan on: ZeroDivide choose: #resume with: { 0 }` is accepted and never applies. Offer a restart
   around the expression, `[ a / b ] withRestart: #useValue offering: { #value -> #scalar } do: [ :value | value ]`,
   and choose that. A handler in the process itself resumes them as before.
+- **An error that no entry of an answer plan fits, in a recursion with a `TaskScope run:answering:` at each level, takes
+  time with the cube of the depth**: some seconds at 1,000 levels. On the reference executor no other process has a
+  turn meanwhile.
 - **Short pieces of work inside one transaction scale less than we want** (D242): the 0.10 series is held to
   2.5 times one worker's speed on 15 workers, as 0.9 was; 5 times stays an open target.
 - **A worker can still hold up the processes in its queue while every other worker is busy** (§27.2):
