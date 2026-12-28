@@ -1293,7 +1293,7 @@ fn the_report_of_a_very_deep_stack_leaves_its_middle_out() {
             assert_eq!(s.interp.run_for(&mut s.heap, &mut process, 16), Step::Yield);
         }
         let shown = process.frames.iter().filter(|f| !f.is_native()).count();
-        let report = s.interp.describe_exception(&s.heap, &process, nil);
+        let report = s.interp.describe_exception(&s.heap, &mut process, nil);
         (shown, report.lines().map(str::to_owned).collect::<Vec<_>>())
     };
     let (shown, lines) = lines_at(900);

@@ -609,6 +609,11 @@ with one of these names is refused when its image is built: give it another name
   borrower wrote, inside a transaction too, which could commit it, and so could the arguments of a host
   operation or of a message to an actor. A failure's description now asks for the
   `Association` objects of a dictionary as well. It told of one that was lent on its own.
+- **The report of an unhandled exception shows a completed text alone** (§8.3, §4.15.4; ADR-018's amendment on
+  what a verdict rests on). It showed whatever bytes `messageText` held, also those of a buffer in a region that
+  another process had borrowed exclusively. Now it asks first whether the process may read the exception, and
+  then shows a String or a Symbol, which nobody can change any more. With anything else, a `ByteBuffer` for example,
+  also one of the process's own, it names the class alone: `Unhandled Error`. In 0.10.1 and before.
 - **An append to a `StringBuilder` ends no process and no system any more** (§4.4, §4.14.5). In 0.10.1 and before,
   processes that appended to one builder of a shared region without coordination could end with a fault of the
   virtual machine, or drop in silence what the others had appended, and a program that had put something else

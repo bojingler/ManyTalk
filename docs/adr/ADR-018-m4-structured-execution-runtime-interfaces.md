@@ -6064,6 +6064,7 @@ What rests on them:
 | A process's verdicts by tag, and the inline check of compiled code, which reads the same caches | 1, with the caches emptied at the acceptance: the issuer's, or everybody's in the round of a shared region (ADR-019 J.6) | `AuthorityContext`, `Interpreter::install_in_round` |
 | The members and loans of a subregion that is registered in a shared region: judged before the round, the members again in it | 1, and that only the manager could lend them meanwhile, which is the process that registers | `region_register_subregion`, `register_members` |
 | What a primitive reads of an object after an allocation, or completes after a stop of its own: a copy, the arguments of a host operation, the fields of a failure's description, a value under construction | nothing: it asks again before it reads or writes | `shallow_copy`, `prim_array_as_read_only_copy`, `host_arguments` and `host_list`, `Encoder::field` and `Encoder::bytes_of`, `complete_unless_changed` |
+| What the report of an unhandled exception shows of it, after its offer has been described | nothing: it asks for the exception again, and shows a completed text alone, which no loan concerns | `describe_exception` |
 | The builder and the buffer of an append, which may allocate a larger one between two looks | nothing: each look asks for both and reads them anew; and of the appends to one builder each is one step for the others, under a lock with no safepoint beneath it (`Heap::no_stop`) | `append_step` in `text.rs` |
 | What `target` and `parts` answer | 3, and that the object is read once, before the question | `told` |
 | The note of a verdict in a member's witness | nothing: it is made under the lock and decides nothing by itself (ADR-020 D.3) | `verdict_subject` |
@@ -6081,7 +6082,9 @@ the list ends the process and names the line of the access. So a test needs no l
 collection to find such a place: it only has to pass there. Region 0 is exempt, since nobody can lend it. **The
 check knows the trusted accessors of shared objects and the cells, and nothing else:** no write of an object's
 header, not the interpreter's own access to the slots of a receiver, which asks and accesses in one step, and
-not the plain trusted loads, which are for the runtime's own objects. A release build has none of it.
+not the plain trusted loads, which are for the runtime's own objects. A release build has none of it. A
+place that was found after it had passed over it lay beyond those limits: the report of an unhandled
+exception, which read the exception and its text by plain loads.
 
 **A transaction is no exception.** An attempt records the state of the grants with its read, after the verdict
 (`admitted_under`). A loan that begins later changes that state, and the commit notices it. One that begins between

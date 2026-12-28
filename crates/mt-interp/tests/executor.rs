@@ -4186,7 +4186,7 @@ fn a_full_actor_table_is_collected_once_and_an_unreached_idle_actor_reclaimed() 
 }
 
 /// What the processes of a test tell (`TranscriptStream >> primWrite:`), and what they write to files, on
-/// whichever worker.
+/// whichever worker; the first line of each report of an unhandled exception among it.
 #[cfg(debug_assertions)]
 #[derive(Clone, Default)]
 struct Told {
@@ -4209,6 +4209,11 @@ impl Host for Told {
         _request: CompileRequest,
     ) -> Result<Oop, HostError> {
         Err(HostError::Unsupported)
+    }
+
+    fn report_unhandled(&mut self, report: &str) {
+        let first = report.lines().next().unwrap_or_default();
+        self.written.lock().unwrap().push(first.into());
     }
 
     /// Notes what it is given, and leaves the work to [`net_operation`](Self::net_operation).
@@ -4596,6 +4601,89 @@ fn a_loan_that_begins_while_an_exception_is_described_leaves_its_type_tag_alone(
         described.0,
         "#('#(#ProjectionPairFailureFixture false nil 0 0 true 1)' 0)"
     );
+}
+
+/// §8.3, §4.15.4: the report of an unhandled exception goes to whoever runs the program, and shows a text
+/// that nobody can change any more. Any other could be what a borrower has written into it: here one of a
+/// region that is lent exclusively. The class is told alone then.
+#[cfg(debug_assertions)]
+#[test]
+fn the_report_of_an_unhandled_exception_shows_a_completed_text_alone() {
+    for (text, report) in [
+        ("'a String'", "Unhandled Error: a String"),
+        ("#aSymbol", "Unhandled Error: aSymbol"),
+        ("nil", "Unhandled Error"),
+        ("42", "Unhandled Error"),
+        ("ByteBuffer new: 3", "Unhandled Error"),
+        (
+            "shared allocateDuring: [ ByteBuffer new: 3 ]",
+            "Unhandled Error",
+        ),
+        ("#[ 97 98 99 ]", "Unhandled Error"),
+        ("Array with: 'a String'", "Unhandled Error"),
+    ] {
+        let signal = format!(
+            "| shared | shared := SharedRegion create. \
+             [ Error new messageText: ({text}); signal ] future awaitOutcome. 'done'"
+        );
+        let (_, reports) = run_beside(vec![], &signal);
+        assert_eq!(reports, [report.as_bytes()], "{text}");
+    }
+
+    let (_, reports) = while_lent(
+        mt_interp::held::Point::Allocation(43),
+        "ByteBuffer new: 6",
+        "[ Array new: 43. Error new messageText: data; signal ] future awaitOutcome. 0",
+        (
+            "1 to: 6 do: [ :i | data at: i put: 87 ]",
+            "1 to: 6 do: [ :i | data at: i put: 0 ]",
+        ),
+        "0",
+    );
+    assert_eq!(reports, [b"Unhandled Error"]);
+}
+
+/// The same for the exception itself: the default action has asked for it, and then the restart that was
+/// offered with it is described, which allocates. A loan that begins there has the report leave out its text.
+#[cfg(debug_assertions)]
+#[test]
+fn a_loan_that_begins_before_the_report_of_an_exception_leaves_out_its_text() {
+    let ask = format!(
+        "[ [ [ (ProjectionPairFailureFixture \
+                 first: (OrderedCollection new addAll: (1 to: 29); yourself) second: 7) \
+                 messageText: 'text'; signal ] \
+             withRestart: #again offering: {{ #item -> #completedValue }} do: [ :item | item ] ] \
+             on: Error \
+             do: [ :exception | | beside | \
+                 beside := data. \
+                 Array new: {MOVES_AN_OBJECT}. \
+                 exception pass. beside size ] ] future awaitOutcome. 0"
+    );
+    let (_, reports) = while_lent(
+        mt_interp::held::Point::Allocation(29),
+        "Array new: 1",
+        &ask,
+        ("data yourself", "data yourself"),
+        "0",
+    );
+    assert_eq!(reports, [b"Unhandled ProjectionPairFailureFixture"]);
+}
+
+/// The report of a process that has settled, for a command that has shown none: it may still read its own.
+#[test]
+fn an_exception_of_a_settled_process_is_described_with_its_text() {
+    let mut s = Session::open(1, None);
+    let (run, pid) = s.eval("Error signal: 'text'");
+    let Run::Terminated(Termination::Unhandled(failed)) = run else {
+        panic!("{run:?}");
+    };
+    let (interp, heap) = (&s.interp, &s.heap);
+    let report = (s.sched)
+        .with_process(pid, |process| {
+            interp.describe_exception(heap, process, failed.exception)
+        })
+        .expect("the process is there");
+    assert_eq!(report.lines().next(), Some("Unhandled Error: text"));
 }
 
 /// ADR-018 C.8 (§4.13.4): the completion of a value under construction in a shared region stops the world,

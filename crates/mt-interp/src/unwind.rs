@@ -1950,17 +1950,28 @@ impl Interpreter {
 
     /// `ClassName: messageText` plus the logical stack of the process, for diagnostics: of more than
     /// a thousand activations the innermost hundred and the outermost twenty, and how many lie between.
-    pub fn describe_exception(&self, heap: &Heap, process: &Process, exception: Oop) -> String {
+    ///
+    /// The report is read by whoever runs the program, and shows of its objects what `process` may read
+    /// now (§4.15.4): since the default action asked for the exception, what was offered with it has been
+    /// described, and a loan can have begun over it. The text is told where it is a completed one, as that
+    /// of a restart is (§19.12.2): nobody can change it. Any other could be somebody else's by now, and
+    /// the report has the class alone.
+    pub fn describe_exception(&self, heap: &Heap, process: &mut Process, exception: Oop) -> String {
         let mut out = String::from("Unhandled ");
         out.push_str(&self.class_name_of(heap, exception));
+        let readable = |process: &mut Process| {
+            let read = mt_authority::Access::Read;
+            crate::local_grants::resolve_object_of(self, heap, process, exception, read).is_ok()
+        };
         if exception.is_reference()
+            && readable(process)
             && heap.format(exception).holds_oops()
             && heap.len(exception) > exception_object::PLACEHOLDER_MESSAGE_TEXT
             && let Ok(text) = rt_slot(heap, exception, exception_object::PLACEHOLDER_MESSAGE_TEXT)
-            && let Ok(bytes) = rt_bytes(heap, text)
+            && crate::declarations::is_report(self, heap, text)
         {
             out.push_str(": ");
-            out.push_str(&String::from_utf8_lossy(bytes));
+            out.push_str(&String::from_utf8_lossy(heap.bytes(text)));
         }
         // A recursion can have millions of activations, of which the first and the last tell what matters.
         const WHOLE: usize = 1000;

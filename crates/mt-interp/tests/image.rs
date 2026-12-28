@@ -2631,7 +2631,7 @@ fn a_long_number_is_copied_only_where_the_system_has_memory() {
             let Step::Terminated(mt_process::Termination::Unhandled(failed)) = sent else {
                 panic!("{selector}: {sent:?}");
             };
-            let text = (s.interp).describe_exception(&s.heap, &s.process, failed.exception);
+            let text = (s.interp).describe_exception(&s.heap, &mut s.process, failed.exception);
             assert!(text.contains("no room "), "{selector}: {text}");
         } else {
             // Decided by the send itself.
