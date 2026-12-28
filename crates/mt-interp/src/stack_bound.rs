@@ -158,6 +158,7 @@ impl Interpreter {
             };
         }
         process.stack_end = bytes.max(bound).saturating_add(room(bound));
+        process.gives_storage_back = true;
         *budget = process.secure_stacks(*budget, process.stack_end);
         if *budget == 0 {
             return self.stack_exhausted(heap, process);

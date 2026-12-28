@@ -968,8 +968,11 @@ This is more than a full heap does. Outside an allocation lease that ends the pr
 Under Level 0 a live attempt takes the process back to its send first, and an open chain is resolved, as for
 an accepted cancellation (ADR-022 C.8; ADR-028 B.7).
 
-**The storage goes back** after the quantum in which a large stack has come to use less than a quarter of it.
-A process that is kept for another life (ADR-018 G.4) keeps no large storage either.
+**The storage goes back** once after the signal, when the unwinding has left less than a quarter of it in use,
+or with the end of the process. A process that was not signalled keeps its storage, as before: a deep recursion
+is often repeated, and storage that goes back and is taken anew each time costs more memory than it saves, since
+the system's allocator keeps the freed blocks. The same holds for a process that is kept for another life
+(ADR-018 G.4).
 
 **What it takes.** At 1 GiB the error comes about a second after the recursion has begun, the search of all
 frames for a handler takes about 30 ms, the unwinding about 80 ms (a run on each executor, no measurement). A
@@ -979,6 +982,7 @@ cancellation gets in between two signals.
 innermost hundred, the outermost twenty, and how many lie between.
 
 **The record.** `Process::stack_end` is new: the bytes at which the process ends, once it has been signalled.
+So is `Process::gives_storage_back`, from the signal until the storage has gone back.
 
 ## Evidence
 
