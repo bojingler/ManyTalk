@@ -570,6 +570,11 @@ with one of these names is refused when its image is built: give it another name
   Symbol that the program has built, one signalled `MessageNotUnderstood` and the other `KeyNotFound`, although it
   is `==` to the literal. And a `perform:` of `==`, `=` or `class` to a remote object was sent to its home with such a
   Symbol; it is answered here now, as with the literal.
+- **A `perform:` that performs itself no longer ends the whole program** (§27.2; ADR-011's amendment on a send that a
+  primitive makes). `perform:withArguments:` whose arguments are a `perform:withArguments:` again, and so on, overflowed
+  the stack of the thread that ran it: from some thousand such messages one in another, or with an Array that holds
+  itself. No handler and no `ensure:` block ran. Now a chain may have any length, and one without an end is a loop like any
+  other: it can be cancelled, and other processes go on beside it. In 0.10.1 and before.
 
 ### Known limits
 

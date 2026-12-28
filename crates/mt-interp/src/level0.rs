@@ -2785,7 +2785,7 @@ impl Interpreter {
         process.push_native(
             NativeKind::Resend {
                 selector,
-                arity: arity as u16,
+                arity: arity as u32,
                 lookup_class: lookup_class.unwrap_or(Oop::NULL),
             },
             Marker::None,

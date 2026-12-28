@@ -5157,3 +5157,42 @@ context did not understand it and did not print.
 
 Test: `ContextReflectionTest`, in every kind of process, after the exit, and by another process while the
 activation runs and when it has ended.
+
+## Amendment (a send that a primitive makes, 2026-12-28)
+
+`perform:withArguments:` is a primitive that sends the message it has been given in place of its own, from its own
+function. Where that message was a `perform:withArguments:` again, the second primitive ran within the first, and so
+on: from some thousand of them on, the stack of the thread overflowed, which ends the whole program. An Array that
+holds itself as the arguments makes a chain without an end, which nothing could stop.
+
+**The rule:** at most 16 sends of primitives run within one another (`NESTED_SENDS`). `Interpreter::send`, through
+which every primitive sends, counts them. The next one is not made there: it pushes a `Resend` frame over the
+receiver and the arguments (B.2) and returns, and the run loop makes the send at the next step of the process, with
+the native stack empty. The count is the worker's, since the stack is: when a process waits, yields or ends, all of
+these sends have returned, so that it is 0 whenever a worker takes up a process. A debug build asserts that at every
+`Resend` frame.
+
+- **What it costs:** two additions for a send that a primitive makes, and nothing for any other send. The sends of
+  bytecodes and of a frame's step do not come through here.
+- **What it is for the program:** a loop like any other. The step is a safepoint, so the process can be cancelled there, it
+  gives way at the end of its quantum, a collection stops it, and its steps count towards a limit. What the last send
+  answers or signals is that of the first.
+- **An attempt of Level 0** is dropped at the seventeenth, as where it would wait.
+- **A host's entry send** (`Interpreter::start_send`) may be such a chain. No activation lies below its `Resend` frame, so
+  where a primitive answers it, the process ends with that value.
+- **`value` to a block that is refused** (`Interpreter::invoke_block`) is sent at once at any depth. The primitive that
+  evaluates the block may need the frame that this pushes: `Transaction stepLimit:during:` binds its limit to it,
+  and it is the error's then. No chain comes of it: the primitive fails into a method's body, or the error's `signal` is
+  counted.
+- **`value` to another object in place of a block** is counted. A cleanup of `ensure:` may be any object, and its `value` a
+  primitive that completes a handler: the unwinding goes on to the next cleanup within that primitive.
+- **The `Resend` frame** has the number of arguments in 32 bits now, where B.2 gave it 16: a parked primitive has few, but a
+  send that `perform:withArguments:` makes has as many as its selector has colons. The size of a frame is as before.
+- **Who sends so:** `performWithArguments`, through which all the `perform:` forms go, those of a stand-in too;
+  `actorMessageRun`; and the runtime, which sends `signal` to an error that it has made, and `value` in place of a
+  block that is none. A program can make chains of these as well: with a method `signal` of its own in the class of an
+  error, whose primitive ends in the same error, and with cleanups as above.
+- **What is no such chain:** methods and blocks that call each other. They push frames, as ever.
+
+Test: `SendMadeAgainTest`, with chains around 16 and of 20,000, some of which end in a wait or are repeated with their
+transaction, and with two that have no end, until a cancellation or a limit of steps ends them.

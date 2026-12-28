@@ -29,7 +29,9 @@ Conventions:
   with as many arguments as the method has). The receiver and arguments are those of the method.
 - A primitive that re-enters Smalltalk (`blockValue`, `performWithArguments`, `exceptionSignal`, the
   handler machinery, `compilerEvaluate`) pushes frames and returns to the interpreter loop; no
-  native frame lives across a logical suspension point (`docs/development.md`).
+  native frame lives across a logical suspension point (`docs/development.md`). At most 16 sends that
+  primitives make run within one another; the run loop makes the next one (ADR-011's amendment on a send
+  that a primitive makes).
 - Access to object slots (`instVarAt`, `basicAt`, their `Put` variants, `shallowCopy`,
   `contextTempAt`) goes through the access barrier (ADR-002): a completed value or read-only object
   rejects writes with `ImmutableError`, a runtime-protected object (tag 0) rejects access with

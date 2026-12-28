@@ -580,16 +580,25 @@ impl Interpreter {
                 if process.pop_frame().is_none() {
                     return Step::Error(VmError::NotRunnable);
                 }
+                debug_assert_eq!(self.nested_sends, 0, "a step of the run loop");
                 // §16.8.2: what a transaction's pause held back once passes now.
                 let _pass = Interpreter::pass_once(process);
                 let lookup = (!lookup_class.is_null()).then_some(lookup_class);
                 // ADR-020 I.5: a re-issued operation that waited registered in a pending count
                 // releases its registration once it has its verdict (`local_grants`); any other
                 // re-issues its send as before.
-                if process.pending.is_some() {
+                let step = if process.pending.is_some() {
                     self.reissue::<M>(heap, process, selector, arity as usize, lookup)
                 } else {
                     self.send_in::<M>(heap, process, selector, arity as usize, lookup)
+                };
+                // The entry send of a host (`start_send`) has nothing below it: where a primitive has answered
+                // it, the process ends with the value.
+                match process.stack.last() {
+                    Some(&value) if step == Step::Continue && process.frames.is_empty() => {
+                        self.finish(process, value)
+                    }
+                    _ => step,
                 }
             }
             NativeKind::FaultScope => {

@@ -263,6 +263,8 @@ grants its next member the footprint (ADR-020's amendment on whom a regrant wait
 SelectorNameTest holds that a selector may begin with any letter: what counts its arguments, and what
 asks for them.
 PrimitiveArgumentsTest holds that a method with fewer arguments than its primitive takes runs its body.
+SendMadeAgainTest, with SendMadeAgainFixture and SendMadeAgainError, follows chains of perform:withArguments: to their
+end, and cancels one that has none.
 CopyRangeTest copies ranges at the edges of every kind of sequence and far beyond them.
 SharedStorageRangeTest registers ranges of a shared storage's slots (§4.14.1), with
 SharedStorageManagerFixture, an actor that manages a storage from turn to turn (§4.14.4).

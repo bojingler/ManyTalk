@@ -895,7 +895,7 @@ impl Cx {
 
     /// The receiver's H0 in `h0` against `Header0::SEND_PRELUDE_MASK` (the review of 038eee19):
     /// any bit set takes the miss path, the interpreter's send, whose prelude acts on it. Emitted
-    /// only while the mask is not 0 (none on main); clobbers `x17`.
+    /// only while the mask is not 0, as it is for stand-ins (`Header0::REMOTE`); clobbers `x17`.
     fn prelude_test(&mut self, h0: R, slow: Label) {
         let mask = Header0::SEND_PRELUDE_MASK;
         if mask == 0 {

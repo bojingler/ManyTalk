@@ -398,8 +398,9 @@ pub enum NativeKind {
     Resend {
         /// The selector of the parked send.
         selector: Oop,
-        /// Its argument count.
-        arity: u16,
+        /// Its argument count: any that the stack holds, since `perform:withArguments:` can give a send
+        /// more than a method takes.
+        arity: u32,
         /// The class the method was looked up in (`Oop::NULL` for the receiver's class).
         lookup_class: Oop,
     },

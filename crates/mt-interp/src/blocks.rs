@@ -549,8 +549,8 @@ impl Interpreter {
         let num_args = rt_int(heap, cb, block::NUM_ARGS)?;
         if num_args != nargs as i64 {
             return Err(VmError::WrongArity {
-                expected: num_args as u16,
-                actual: nargs as u16,
+                expected: num_args as u32,
+                actual: nargs as u32,
             });
         }
         self.admit_foreign(heap, process, closure, cb)?;
@@ -691,7 +691,9 @@ impl Interpreter {
     ) -> Step {
         process.stack.push(block);
         process.stack.extend_from_slice(args);
-        if self.is_instance_of_well_known(heap, block, well_known_classes::BLOCK_CLOSURE) {
+        let closure =
+            self.is_instance_of_well_known(heap, block, well_known_classes::BLOCK_CLOSURE);
+        if closure {
             match self.activate_block(heap, process, block, args.len()) {
                 Ok(()) => return Step::Continue,
                 // Slice WS-K34: a forged closure is sent `value`, whose primitive refuses it the
@@ -712,6 +714,13 @@ impl Interpreter {
             _ => Err(VmError::MissingSelector("value:value:")),
         };
         match selector {
+            // A closure whose activation was refused, at once, whatever the depth: a caller may look at the
+            // frame that this pushes, as a step limit does for its meter. The send leads to no chain: it fails
+            // into a method's body, or ends in the error's `signal`, which is counted.
+            Ok(s) if closure => self.send_now(heap, process, s, args.len(), None),
+            // Any other object may be a cleanup (`ensure:`), a handler's block or what `retryUsing:` evaluates.
+            // Its `value` is the program's, and can be a primitive that completes a handler, whose unwinding
+            // comes here again for the next cleanup: a chain, and counted.
             Ok(s) => self.send(heap, process, s, args.len(), None),
             Err(e) => Step::Error(e),
         }

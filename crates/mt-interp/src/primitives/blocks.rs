@@ -455,8 +455,8 @@ pub(crate) fn activate_safe_callable_for(
     let num_args = rt_int(heap, code, block::NUM_ARGS)?;
     if num_args != nargs as i64 {
         return Err(VmError::WrongArity {
-            expected: num_args as u16,
-            actual: nargs as u16,
+            expected: num_args as u32,
+            actual: nargs as u32,
         });
     }
     let num_temps = rt_int(heap, code, block::NUM_TEMPS)? as u16;

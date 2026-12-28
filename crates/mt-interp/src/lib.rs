@@ -326,9 +326,9 @@ pub enum VmError {
     /// A send or activation with the wrong number of arguments.
     WrongArity {
         /// Arguments the code expects.
-        expected: u16,
-        /// Arguments supplied.
-        actual: u16,
+        expected: u32,
+        /// Arguments supplied: any that the stack holds.
+        actual: u32,
     },
     /// `createBlock` with a non-zero `copied` operand (reserved).
     CopiedValuesUnsupported,
@@ -1165,6 +1165,9 @@ pub struct Interpreter {
     /// the grant it met has returned meanwhile (`local_grants`). Left clear, the operation had its
     /// verdict, and the registration goes.
     pub(crate) pending_renewed: bool,
+    /// The sends of primitives that run within one another on this worker's stack now
+    /// ([`send`](Self::send)).
+    pub(crate) nested_sends: u32,
     /// Whether the primitive the `Level0Chain` mode runs now met a barrier of broader Level 0's
     /// chain inside its function (ADR-028 B.5, I.1; slice WS-L2.1): a refusal meant for a
     /// transaction (`AccessFault::TransactionEffect`), a read that could no longer be made
@@ -1351,6 +1354,7 @@ impl Interpreter {
             yield_requested: false,
             level0_chain_switch: false,
             pending_renewed: false,
+            nested_sends: 0,
             level0_chain_fault: false,
             level0_chain_call: false,
             level0: None,

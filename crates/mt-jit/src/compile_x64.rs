@@ -844,7 +844,7 @@ impl Cx {
     }
 
     /// The receiver's H0 in `h0` against `Header0::SEND_PRELUDE_MASK` (`compile.rs`'s
-    /// `prelude_test`); emitted only while the mask is not 0 (none on main).
+    /// `prelude_test`); emitted only while the mask is not 0, as it is for stand-ins.
     fn prelude_test(&mut self, h0: Reg, slow: Label, scratch: Reg) {
         let mask = Header0::SEND_PRELUDE_MASK;
         if mask != 0 {
