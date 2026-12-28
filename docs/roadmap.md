@@ -141,11 +141,14 @@ what 0.10.0 leaves; and the extensions last.
   nobody meanwhile, and which the supervisor still ends after 120 s;
 - **a stop of the world with many processes:** `flush_parked_caches` costs about 400 instructions for every live
   process, 4 million at 10,000;
-- **TESSERA after its merge:** a loop that turns without a rest while something stands unread on a connection, a
-  shorter bound for a process that goes on under an old floor when the authority vanishes without a word, and cases
-  across processes that run on Windows too;
+- **TESSERA after its merge:** a loop that turns without a rest while something stands unread on a connection, and
+  cases across processes that run on Windows too;
 - a faster multiplication of large Integers, quadratic today, which also shortens the time in which one
-  product holds its worker;
+  product holds its worker; and with it the reading and printing of numbers by halves: 100,000 digits take some
+  17 s today, and twice as many four times as long;
+- **text is written byte by byte,** each through the barrier: some 6 ns a byte, so that an append of 200 bytes takes
+  about 1.3 µs and `,` of two Strings of 100 about 3 µs. By words it would take a fraction of that, for every program
+  that makes text;
 - for the readings: nested blocks whose answer plans do not apply walk the frames again for each plan,
   and each offer walks again from the signal, so N nested blocks cost about N²/2 frames;
 - what 0.10.0 costs beside 0.9.3 by instruction counts (217 programs on one worker, half of them within 1 %):
