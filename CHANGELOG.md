@@ -770,6 +770,12 @@ with one of these names is refused when its image is built: give it another name
 - **An error that no entry of an answer plan fits, in a recursion with a `TaskScope run:answering:` at each level, takes
   time with the cube of the depth**: some seconds at 1,000 levels. On the reference executor no other process has a
   turn meanwhile.
+- **An exception that a default action signals after many handlers have passed the first one takes long to find its
+  handler** (§5.5.5; ADR-040): the time grows with the square of their number. It shows from about a hundred handlers
+  on, and some ten thousand take seconds, several times as long as in 0.10.2. Since a handler that has passed may be
+  asked again by what the default action signals, each of them is a question more than before. A cancellation and a
+  garbage collection get in between two handlers, and other processes have their turn at the end of a quantum. That
+  all these handlers end together is one step, in which each is compared with the others.
 - **Short pieces of work inside one transaction scale less than we want** (D242): the 0.10 series is held to
   2.5 times one worker's speed on 15 workers, as 0.9 was; 5 times stays an open target.
 - **A worker can still hold up the processes in its queue while every other worker is busy** (§27.2):
