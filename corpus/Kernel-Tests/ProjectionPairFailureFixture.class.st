@@ -1,5 +1,5 @@
-"Fixture of mt-interp's tests/executor.rs (§19.11.5): a failure with two fields declared #projection, so
-that the second is read after the first has been described."
+"Fixture of ChildFailureExportTest and of mt-interp's tests/executor.rs (§19.11.5): a failure with two
+fields declared #projection, so that the second is read after the first has been described."
 Class {
 	#name : #ProjectionPairFailureFixture,
 	#superclass : #Error,

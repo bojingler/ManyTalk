@@ -6066,6 +6066,7 @@ What rests on them:
 | What a primitive reads of an object after an allocation, or completes after a stop of its own: a copy, the arguments of a host operation, the fields of a failure's description, a value under construction | nothing: it asks again before it reads or writes | `shallow_copy`, `prim_array_as_read_only_copy`, `host_arguments` and `host_list`, `Encoder::field` and `Encoder::bytes_of`, `complete_unless_changed` |
 | What the report of an unhandled exception shows of it, after its offer has been described | nothing: it asks for the exception again, and shows a completed text alone, which no loan concerns | `describe_exception` |
 | What the runtime keeps beyond the call that has named it: an actor's environment, the arguments of an answer to an offer | nothing: the program's Array is read once, through the barrier, and what was read is judged and kept, in an Array of the runtime's | `prim_declare_environment`, `prim_answer` |
+| The tag and the origin of a `TransactionFailure` that leaves a further transaction, which the new one takes over | nothing: it asks for the failure and reads both before it allocates; where it may not read it, the class says them, as in the description | `first_crossing` in mt-tx's `export.rs` |
 | The builder and the buffer of an append, which may allocate a larger one between two looks | nothing: each look asks for both and reads them anew; and of the appends to one builder each is one step for the others, under a lock with no safepoint beneath it (`Heap::no_stop`) | `append_step` in `text.rs` |
 | What `target` and `parts` answer | 3, and that the object is read once, before the question | `told` |
 | The note of a verdict in a member's witness | nothing: it is made under the lock and decides nothing by itself (ADR-020 D.3) | `verdict_subject` |
@@ -6083,11 +6084,12 @@ the list ends the process and names the line of the access. So a test needs no l
 collection to find such a place: it only has to pass there. Region 0 is exempt, since nobody can lend it. **The
 check knows the trusted accessors of shared objects and the cells, and nothing else:** no write of an object's
 header, not the interpreter's own access to the slots of a receiver, which asks and accesses in one step, and
-not the plain trusted loads, which are for the runtime's own objects. A release build has none of it. The two
-places that were found after it had passed over them lay beyond those limits: the report of an unhandled
-exception, which read the exception and its text by plain loads, and an actor's environment, where nothing was
-read too late, but the program's own Array was kept. Where such a thing is kept, it goes into a table of the
-runtime's through `Heap::local_escape` (ADR-037 C.4), so its calls are the list to read for the second kind.
+not the plain trusted loads, which are for the runtime's own objects. A release build has none of it. The
+places that were found after it had passed over them lay beyond those limits. The report of an unhandled
+exception, and the tag and the origin of a failure that leaves a further transaction, were read by plain
+loads. And of an actor's environment nothing was read too late, but the program's own Array was kept. Where such
+a thing is kept, it goes into a table of the runtime's through `Heap::local_escape` (ADR-037 C.4), so its calls
+are the list to read for the second kind.
 
 **A transaction is no exception.** An attempt records the state of the grants with its read, after the verdict
 (`admitted_under`). A loan that begins later changes that state, and the commit notices it. One that begins between

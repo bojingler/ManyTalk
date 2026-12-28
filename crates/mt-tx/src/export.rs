@@ -290,9 +290,15 @@ pub fn export(
     // tag at `mark + 3`.
     interp.pinned().extend([failed.exception, failed.offer]);
     let result = (|| -> Result<Export, VmError> {
-        if !first_crossing(interp, heap, process, mark) {
-            // L.6: a class test, no application method — `isResumable` included.
-            let origin = if interp.is_error(heap, failed.exception) {
+        let crossed = match first_crossing(interp, heap, process, mark) {
+            Ok(crossed) => crossed,
+            Err(conflict) => return Ok(Export::Retry(conflict)),
+        };
+        if !crossed {
+            // L.6: a class test, no application method — `isResumable` included. The exception read anew:
+            // interning a Symbol for the first crossing may have moved it.
+            let exception = interp.pinned_roots()[mark];
+            let origin = if interp.is_error(heap, exception) {
                 "error"
             } else {
                 "nonError"
@@ -343,29 +349,36 @@ pub fn export(
 /// well (L.6). Pins both above what is pinned; the exception is pinned at `mark`. They go into a failure
 /// that outlives the attempt, so each is the interned Symbol, whoever made the one in the exception
 /// (§19.11.5). `false`, with nothing pinned, for any other exception, where a program has put something
-/// else there, and where memory is too short to intern one: the exception's own class says them then.
+/// else there, where the process may not read the exception now, and where memory is too short to intern
+/// one: the exception's own class says them then, as it does in the description (`failure::encode_one`).
+/// The conflict where the attempt has to begin again.
 fn first_crossing(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     mark: usize,
-) -> bool {
+) -> Result<bool, Conflict> {
     let exception = interp.pinned_roots()[mark];
+    // Whoever has borrowed the exception exclusively can have written something else there.
     if !interp.is_instance_of_well_known(heap, exception, well_known_classes::TRANSACTION_FAILURE)
         || !is_failure_record(heap, exception)
+        || !failure::may_read(interp, heap, process, exception)?
     {
-        return false;
+        return Ok(false);
     }
+    // Both are read by this one verdict, before an allocation: interning a Symbol can be one.
     let above = interp.pinned().len();
-    for slot in [tf::ORIGIN, tf::TAG] {
-        let value = heap.slot(interp.pinned_roots()[mark], slot);
+    let found = [tf::ORIGIN, tf::TAG].map(|slot| heap.slot(exception, slot));
+    interp.pinned().extend(found);
+    for at in [above, above + 1] {
+        let value = interp.pinned_roots()[at];
         let Ok(Some(symbol)) = interp.interned_symbol(heap, process, value) else {
             interp.pinned().truncate(above);
-            return false;
+            return Ok(false);
         };
-        interp.pinned().push(symbol);
+        interp.pinned()[at] = symbol;
     }
-    true
+    Ok(true)
 }
 
 /// The fault hook of the reconstruction (ADR-019 L.4; A.3's `FailureReconstruct`).

@@ -1884,6 +1884,28 @@ pub fn reconstruct(
     })
 }
 
+/// Whether `process` may read `object`, which a failure of its is about, now (§19.11.5): what
+/// `Encoder::readable` says, there with its reasons. The conflict where the attempt that `process` runs has
+/// to begin again: the export ends, and nothing is said of the object.
+pub fn may_read(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    object: Oop,
+) -> Result<bool, Conflict> {
+    match mt_interp::local_grants::resolve_object_of(interp, heap, process, object, Access::Read) {
+        Ok(_) => Ok(true),
+        Err(AccessFault::Conflict(conflict)) => Err(conflict),
+        Err(AccessFault::Turn) => {
+            if let Some(attempt) = process.attempt.as_deref_mut() {
+                attempt.witness.give_up();
+            }
+            Err(Conflict::Exhausted)
+        }
+        Err(_) => Ok(false),
+    }
+}
+
 /// The tag an export of `exception` carries (§19.11.2, §33.3): the tag name of its exact class's
 /// escape schema, or the class name for a class without one — a Symbol either way, held by the
 /// class or its schema, so no rollback discards it (ADR-019 L.6–L.7). Allocates nothing.

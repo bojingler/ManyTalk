@@ -608,7 +608,9 @@ with one of these names is refused when its image is built: give it another name
   0.10.1 and before, a copy made at the moment at which another process borrowed the region could hold what the
   borrower wrote, inside a transaction too, which could commit it, and so could the arguments of a host
   operation or of a message to an actor. A failure's description now asks for the
-  `Association` objects of a dictionary as well. It told of one that was lent on its own.
+  `Association` objects of a dictionary as well. It told of one that was lent on its own. And a failure that
+  leaves a transaction asks for the `TransactionFailure` whose `tag` and `origin` it takes over: of one that is
+  lent exclusively it tells the class alone.
 - **The report of an unhandled exception shows a completed text alone** (§8.3, §4.15.4; ADR-018's amendment on
   what a verdict rests on). It showed whatever bytes `messageText` held, also those of a buffer in a region that
   another process had borrowed exclusively. Now it asks first whether the process may read the exception, and

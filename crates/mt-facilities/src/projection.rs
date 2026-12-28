@@ -125,8 +125,6 @@
 
 use std::collections::HashMap;
 
-use mt_authority::tm::Conflict;
-use mt_authority::{Access, AccessFault};
 use mt_core::layout::{
     association_object, class_object, export_projection as ep, projected_description as pd,
     well_known_classes as w,
@@ -138,7 +136,8 @@ use mt_process::Process;
 
 use crate::carry::{Excess, attempt};
 use crate::failure::{
-    Attempt, Encoder, Exhausted, Kind, named_slot_count, reporting, reporting_check, text_prefix,
+    Attempt, Encoder, Exhausted, Kind, may_read, named_slot_count, reporting, reporting_check,
+    text_prefix,
 };
 use crate::support::{
     Pins, is_nil, is_well_known, rt_int, rt_slot, slot_index_of, small, sym, symbol_is,
@@ -1386,27 +1385,10 @@ impl Encoder<'_> {
         if self.conflict.is_some() {
             return false;
         }
-        match mt_interp::local_grants::resolve_object_of(
-            interp,
-            heap,
-            process,
-            object,
-            Access::Read,
-        ) {
-            Ok(_) => true,
-            Err(AccessFault::Conflict(conflict)) => {
-                self.conflicted(conflict);
-                false
-            }
-            Err(AccessFault::Turn) => {
-                if let Some(attempt) = process.attempt.as_deref_mut() {
-                    attempt.witness.give_up();
-                }
-                self.conflicted(Conflict::Exhausted);
-                false
-            }
-            Err(_) => false,
-        }
+        may_read(interp, heap, process, object).unwrap_or_else(|conflict| {
+            self.conflicted(conflict);
+            false
+        })
     }
 
     /// Whether `object`, which was [`readable`](Self::readable), still is after the allocations since: the

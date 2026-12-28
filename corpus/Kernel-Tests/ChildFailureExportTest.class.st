@@ -249,6 +249,58 @@ ChildFailureExportTest >> testATransactionFailureCrossesLaterBoundariesAsItself 
 				equals: (ChildFailureExportTest partsOf: failure) ] ]
 ]
 
+{ #category : #fixture }
+ChildFailureExportTest >> toldOf: anException in: aRegion writing: someNames [
+	"What the handler outside is told of anException, which leaves a transaction while aRegion, where it lies,
+	is lent exclusively. The borrower has written into its variables someNames by then. A child has made it:
+	so its signal puts no Context of mine there, with which the region could not be lent."
+	^ [ [ anException signal ] on: Error do: [ :first |
+		TaskScope run: [ :scope |
+			scope
+				fork: [
+					someNames do: [ :each | anException instVarNamed: each put: #theBorrowers ].
+					Checkpoint reach: #written.
+					Checkpoint await: #told ]
+				under: (BorrowRequest exclusive: aRegion control wholeRegionFootprint).
+			Checkpoint await: #written.
+			self should: [ anException messageText ] raise: AccessSuspended.
+			Transaction atomic: [ first pass ] ] ] ]
+		on: Error
+		do: [ :failure |
+			Checkpoint reach: #told.
+			failure return: { failure class name } , (ChildFailureExportTest partsOf: failure) ]
+]
+
+{ #category : #'tests - several boundaries' }
+ChildFailureExportTest >> testATransactionFailureThatIsLentIsToldOfByItsClass [
+	"§19.11.5, §4.15.4: a failure that the process may not read when it leaves a further transaction is told
+	of by its class alone, and not by the exception that crossed first, which its slots name. What its borrower
+	has written there stays with the borrower."
+	| region lent |
+	region := OwnedRegion create.
+	lent := (region allocateDuring: [ #(1) parallelCollect: [ :each |
+		ChildFailureExportTest new failureOf: [ ChildFailureExportTest forward: TransactionSchemalessNotificationFixture new ] ] ]) first.
+	self assert: { #TransactionSchemalessNotificationFixture. #nonError } equals: { lent tag. lent origin }.
+	self
+		assert: { #TransactionFailure. #TransactionFailure. #TransactionFailure. #descriptive. #error. #TransactionFailure. nil. false. true. true }
+		equals: (self toldOf: lent in: region writing: #(#messageText #tag #origin)).
+	self assert: { #theBorrowers. #theBorrowers } equals: { lent tag. lent origin }
+]
+
+{ #category : #'tests - several boundaries' }
+ChildFailureExportTest >> testAnErrorThatIsLentIsToldOfByItsClass [
+	"§19.11.5, §4.15.4: the same for an Error of a program, whose schema delivers it as itself where the process may
+	read it."
+	| region lent |
+	region := OwnedRegion create.
+	lent := (region allocateDuring: [ #(1) parallelCollect: [ :each |
+		(ProjectionPairFailureFixture first: 1 second: 2) messageText: 'mine'; yourself ] ]) first.
+	self
+		assert: { #TransactionFailure. #ProjectionPairFailureFixture. #ProjectionPairFailureFixture. #descriptive. #error. #ProjectionPairFailureFixture. nil. false. true. true }
+		equals: (self toldOf: lent in: region writing: #(#messageText #first)).
+	self assert: #theBorrowers equals: lent messageText
+]
+
 { #category : #'tests - several boundaries' }
 ChildFailureExportTest >> testAForwardedNotificationWithoutASchemaEndsTheProcess [
 	"§18.2, §19.8; ADR-019 L.6: with no handler outside the transaction the delivered failure ends the process,
