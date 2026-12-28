@@ -2,11 +2,14 @@
 # WS-DV), one a line: those whose objects cross the boundary of a transaction, a scope or a process,
 # or are named by a program. Each took less than 30 s so, by itself. Left out for their time:
 # ProjectedReportGraphTest, ConformanceFallbackOfferTest, BlockForAnotherProcessTest,
-# IdentityEqualityTest and ChildFailureExportTest; and classes that need fault injection.
+# IdentityEqualityTest, ChildFailureExportTest, BehaviorSnapshotTest, CodeGeneratorTest and
+# DeepSourceTest; and classes that need fault injection.
 
 # Footprints, primitives, processes, stand-ins
 FootprintDescriptorTest
 PrimitiveArgumentsTest
+PrimitiveBarrierTest
+SendMadeAgainTest
 ProcessNameTest
 TransactionFailureTest
 RemoteStandInTest
@@ -63,6 +66,7 @@ SelectorNameTest
 SharedStorageRangeTest
 SharedStorageLoanTest
 SharedStorageLocalLoanTest
+ConformanceOwnershipTest
 ConformanceSharedStorageRangesTest
 ConformanceSharedStorageLoansTest
 ConformanceFormerMemberTest
@@ -80,3 +84,4 @@ TransactionStepLimitTest
 TransactionStepChargeTest
 TransactionReadObjectsTest
 TransactionWrittenObjectsTest
+EndlessLoopTest
