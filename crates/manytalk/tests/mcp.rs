@@ -2652,6 +2652,34 @@ fn a_low_space_entry_and_exit_head_the_workspaces_replies() {
     assert!(stderr.contains("manytalk: low space: "), "{stderr}");
 }
 
+/// §27.6.1: an evaluation whose shift asks for a number that the heap has no room for is answered with the
+/// method's Error, and the workspace goes on.
+#[test]
+fn a_shift_without_room_is_an_error_and_the_workspace_goes_on() {
+    let Some(image) = kernel("shift") else {
+        return;
+    };
+    let size = std::fs::metadata(&image).expect("the kernel image").len();
+    let bound = format!("{}K", size.div_ceil(1024) + LOW_SPACE_ROOM);
+    let mut mcp = Mcp::start(&["--heap-fixed", &bound, "--image", image.to_str().unwrap()]);
+    let handle = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", r#"{"name":"shift"}"#)));
+    let shift = mcp.evaluate(2, &handle, "(1 bitShift: 512000000) class name");
+    assert!(
+        shift.contains("no room for the answer of bitShift: 512000000"),
+        "{shift}"
+    );
+    let after = mcp.evaluate(3, &handle, "(1 bitShift: 70) printString size");
+    assert_eq!(
+        json_string(&after, "printString").as_deref(),
+        Some("22"),
+        "{after}"
+    );
+    mcp.close();
+    let (status, _, stderr) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{stderr}");
+    assert!(!stderr.contains("panicked"), "{stderr}");
+}
+
 impl Mcp {
     /// The response to `id`, whether [`Mcp::response`] read past it or not: for calls that run
     /// beside each other, whose responses come in either order.

@@ -632,6 +632,10 @@ with one of these names is refused when its image is built: give it another name
 - **`perform:` refuses a Symbol that is still under construction** (§1.3), with the error that a wrong number of arguments
   gives. It was sent before, to the home of a remote object too, and when its characters had changed the method of
   the old ones could still answer.
+- **A shift to the left asks for room before it is made** (`bitShift:`; §27.6.1). The length of its answer comes from
+  a number, and the whole answer was built in other memory before the heap was asked for room: where the system refused
+  that memory, the whole program ended, whatever handlers it had. Now the heap is asked first, and a shift without
+  room signals an `Error` that says so. Where there was one before, its text was that of a wrong argument. In 0.10.1 too.
 
 ### Known limits
 

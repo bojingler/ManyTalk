@@ -913,3 +913,33 @@ fn a_transactional_member_out_of_memory_is_resource_exhausted_to_its_owner() {
         }
     }
 }
+
+/// `bitShift:` to the left, whose answer is as long as its argument says (§27.6.1): where the bound has no
+/// room for it, the method signals an `Error` that says so, which a handler takes in the main process and in
+/// a task alike, and the program goes on. One that has room is answered under the same bound.
+#[test]
+fn a_shift_beyond_the_limit_is_an_error_that_a_handler_takes() {
+    let Some(image) = kernel() else { return };
+    // 64 MB, as `LARGE`.
+    const SHIFT: &str = "(1 bitShift: 512000000) bitAnd: 1";
+    const TEXT: &str = "no room for the answer of bitShift: 512000000";
+    let caught = format!("[ {SHIFT} ] on: Error do: [ :e | e return: e messageText ]");
+    let in_a_task = format!("(Task execute: [ {caught} ]) value");
+    let goes_on = format!("({caught}) size + ((1 bitShift: 800000) bitShift: -799999)");
+    for executor in EXECUTORS {
+        for bound in bounds(image) {
+            for (program, answer) in [
+                (&caught, format!("'{TEXT}'")),
+                (&in_a_task, format!("'{TEXT}'")),
+                (&goes_on, (TEXT.len() + 2).to_string()),
+            ] {
+                let output = limited(image, bound, program, executor);
+                assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+                assert_eq!(stdout(&output).trim(), answer, "{}", stderr(&output));
+            }
+            let output = limited(image, bound, SHIFT, executor);
+            assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+            assert!(stderr(&output).contains(TEXT), "{}", stderr(&output));
+        }
+    }
+}

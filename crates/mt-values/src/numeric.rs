@@ -411,6 +411,15 @@ pub fn numeric_hash(n: &Number, salt: u64) -> u32 {
     m.finish()
 }
 
+/// [`numeric_hash`] of the Integer whose minimal two's complement `bytes` holds, least significant byte first.
+pub(crate) fn integer_hash(bytes: &[u8], salt: u64) -> u32 {
+    let mut m = Mixer::new(salt, DomainId::NUMERIC);
+    m.word(0);
+    m.bytes(bytes);
+    m.bytes(&Integer::one().to_le_twos_complement());
+    m.finish()
+}
+
 /// The selectors of `integerArithmetic` (`corpus/PRIMITIVES.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IntegerOp {
@@ -438,9 +447,17 @@ pub enum IntegerOp {
     BitShift,
 }
 
+/// The bits that `bitShift: count` shifts by, or `None` where they are more than 2^40 to the left or
+/// beyond an `i64`: more than any representation could hold.
+pub fn shift_count(count: &Integer) -> Option<i64> {
+    count.to_i64().filter(|&bits| bits <= 1 << 40)
+}
+
 /// Exact Integer arithmetic on any two Integers (`integerArithmetic`). The result is an
 /// [`Integer`]; the caller normalises it to a SmallInteger when it fits
-/// ([`Integer::to_small_integer`]).
+/// ([`Integer::to_small_integer`]). It is built in memory, whatever its length: for a shift to the
+/// left that follows from a number, so the primitive asks the heap first
+/// ([`Values::alloc_shifted`](crate::Values::alloc_shifted)).
 pub fn integer_arithmetic(
     op: IntegerOp,
     a: &Integer,
@@ -458,10 +475,7 @@ pub fn integer_arithmetic(
         IntegerOp::BitOr => a | b,
         IntegerOp::BitXor => a ^ b,
         IntegerOp::BitShift => {
-            let n = b.to_i64().ok_or(ArithmeticError::ShiftOutOfRange)?;
-            if n > (1 << 40) {
-                return Err(ArithmeticError::ShiftOutOfRange);
-            }
+            let n = shift_count(b).ok_or(ArithmeticError::ShiftOutOfRange)?;
             a.bit_shift(n)
         }
     })
@@ -647,6 +661,18 @@ mod tests {
             }
         }
         assert_ne!(numeric_hash(&int(1), 1), numeric_hash(&int(1), 2), "salted");
+        for bits in [1, 7, 8, 9, 62, 63, 64, 65, 200, 4096] {
+            for number in [
+                Integer::pow2(bits),
+                -&Integer::pow2(bits),
+                &Integer::pow2(bits) - &Integer::one(),
+                &Integer::from_i64(-1) - &Integer::pow2(bits),
+            ] {
+                let bytes = number.to_le_twos_complement();
+                let hash = numeric_hash(&Number::Integer(number), salt);
+                assert_eq!(integer_hash(&bytes, salt), hash, "{bits}");
+            }
+        }
     }
 
     #[test]
@@ -1020,6 +1046,10 @@ mod tests {
             integer_arithmetic(IntegerOp::BitShift, &a, &Integer::pow2(70)),
             Err(ArithmeticError::ShiftOutOfRange)
         );
+        let count = |bits: i64| shift_count(&Integer::from_i64(bits));
+        assert_eq!(count(1 << 40), Some(1 << 40));
+        assert_eq!(count((1 << 40) + 1), None);
+        assert_eq!(count(i64::MIN), Some(i64::MIN));
         assert_eq!(integer_compare(&a, &b), Ordering::Less);
         assert_eq!(
             integer_as_float(&Integer::pow2(64)),

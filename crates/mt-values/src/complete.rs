@@ -7,7 +7,7 @@ use crate::bigint::Integer;
 use crate::domain::{Constraint, DomainId, PrivilegedDomain};
 use crate::error::CompletionError;
 use crate::hash::Mixer;
-use crate::numeric::{Number, Rational, numeric_hash};
+use crate::numeric::{Number, Rational, integer_hash, numeric_hash};
 use crate::{Ctx, Values};
 
 impl Values {
@@ -210,12 +210,15 @@ impl Ctx {
                 if format != Format::Bytes {
                     return Err(CompletionError::InvalidLargeInteger);
                 }
+                // Read where they are: a number may fill most of the heap, and nothing says that the
+                // system has room for a second one.
                 let bytes = heap.bytes(oop);
-                let value = Integer::from_le_twos_complement(bytes);
-                if !Integer::is_minimal_twos_complement(bytes) || value.fits_small_integer() {
+                let small = bytes.len() <= 8
+                    && Integer::from_le_twos_complement(bytes).fits_small_integer();
+                if small || !Integer::is_minimal_twos_complement(bytes) {
                     return Err(CompletionError::InvalidLargeInteger);
                 }
-                numeric_hash(&Number::Integer(value), self.salt)
+                integer_hash(bytes, self.salt)
             }
             Some(PrivilegedDomain::Numeric) if class == self.known.float => {
                 if format != Format::Words || heap.len(oop) != 1 {
