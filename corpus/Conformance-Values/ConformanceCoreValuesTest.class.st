@@ -110,6 +110,11 @@ ConformanceCoreValuesTest >> testIntegerLiteralsWithAnExponent [
 	self assert: 25e-1 == 2.5.
 	self assert: 1e-10001 == 0.0.
 	self assert: 0e-5 == 0.0.
+	self assert: 0e-1 == 0.
+	self assert: 0e-5 class == Float.
+	self assert: 0e-1 isInteger.
+	self assert: (Compiler evaluate: '0e-5') == 0.0.
+	self assert: (Compiler evaluate: '0e-1') == 0.
 	self assert: 1e1000 equals: (10 raisedTo: 1000).
 	#('1e10001' '2r1e10001' '0e10001') do: [ :text |
 		self should: [ Compiler evaluate: text ] raise: CompilationError ]

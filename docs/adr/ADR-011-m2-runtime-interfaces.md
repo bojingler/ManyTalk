@@ -5074,9 +5074,9 @@ difference showed when the accepted child was started, as a fault of the runtime
 creator, the main process with the program, and since the amendment on a child that cannot start it was a
 `vmFault` of the child. It is an error in the program that calls `future`, so it is told there.
 
-**Rule.** An operation that takes a block for another process asks how many arguments the block takes before
-it accepts anything, and signals `InvalidArgument` for a number that it cannot give: a receiver or an argument
-that the protocol does not admit (§4.11.4), and a failure before acceptance, which creates no child (§6.1).
+**Rule.** An operation that takes a block for another process determines how many arguments the block may take,
+and rejects one that takes another number with `InvalidArgument` before effect, also where its input is empty
+(§6.8.2, §4.11.4, §11.2). There is no child then (§6.1), and the block is not activated.
 
 - **`childCreate`** takes a block of no argument. It asks after the transaction, whose
   `TransactionEffectError` comes first as with `scopeFork`, and before it reads the plan, the transfer receiver

@@ -51,12 +51,6 @@ Where this document cites the Companion for a rule, the cited section is part of
 
 The two documents are published and revised together. Neither is complete without the other, and a statement of conformance names the revision of both.
 
-**TESSERA:** The specification of TESSERA, version 1.6, is cited here as TESSERA. It defines persistent objects, their homes, and the requests made to them. In this document it concerns only instances of subclasses of `RemoteObject`. A home in its sense is not the home activation of a non-local return (§5.4).
-
-A home is served by actors (§13), at least one for each of its replicas, and it is none of them. What §§13 to 15 state of an actor, they state of each of these actors and not of the home.
-
-TESSERA uses several words of this document in senses of its own. Its image is the whole of a deployment's homes, and its restoration is the activation of a backup as a new recovery lineage; neither is an image or a restoration of §28.7. Its publication is the transition that makes an object persistent, its commit is the acceptance of a log entry, and its turn is the evaluation of one request at a home. Where this document means one of these, it names TESSERA.
-
 #### Division of rules
 
 > Each rule has one normative statement, in one of the two documents. Where the other document repeats it, the repetition is a summary and cites its source.
@@ -74,6 +68,14 @@ TESSERA uses several words of this document in senses of its own. Its image is t
 | Conformance tests | §34.3 for this document, and Companion §6 for the Companion | §34.3 classifies the tests of Companion §6 |
 
 If the two statements of a rule are found to differ, the normative statement governs, and the other is corrected. A revision that changes a rule changes its summary in the same revision.
+
+### TESSERA
+
+The specification of TESSERA, version 1.6, is cited here as TESSERA. It defines persistent objects, their homes, and the requests made to them. In this document it concerns only instances of subclasses of `RemoteObject`. A home in its sense is not the home activation of a non-local return (§5.4).
+
+A home is served by actors (§13), at least one for each of its replicas, and it is none of them. What §§13–15 state of an actor, they state of each of these actors and not of the home.
+
+TESSERA uses several words of this document in senses of its own. Its image is the whole of a deployment’s homes, and its restoration is the activation of a backup as a new recovery lineage; neither is an image or a restoration of §28.7. Its publication is the transition that makes an object persistent, its commit is the acceptance of a log entry, and its turn is the evaluation of one request at a home. Where this document means one of these, it names TESSERA.
 
 ### Numbering
 
@@ -879,9 +881,7 @@ Inside a transaction nothing is sent to a home. A message that the stand-in does
 
 Where `a` or `b` is a stand-in, `a = b` answers `a == b`, and the `hash` of a stand-in is its `identityHash`. No `=` or `hash` method of a class is activated, and nothing is sent. Those methods decide only between objects in their home, so two objects can be `=` there while their stand-ins are not. A class whose objects are to be compared by content from outside offers a selector of its own.
 
-A message that a stand-in passes on is not evaluated in the sender's process. Its arguments and its answer cross a boundary under §7. Each is a value or a stand-in, and anything else is refused before the message is sent, or in place of the answer. The method runs in a turn of the home, with the handlers, restarts, and dynamic bindings of that turn (§13.3) and with none of the sender's (§6.5). A failure in it is an outcome of that turn. The sender receives it as a signal at the send, which cannot be resumed.
-
-A value that crosses to or from a home, or that a home keeps, arrives `==` to the value that was sent (§1.2). A value that the encoding of a home cannot carry so is refused before effect. It is never replaced by an equal value of another class, scale, or sign.
+A message that a stand-in passes on is not evaluated in the sender’s process. Its arguments and its answer cross a boundary under §7. Each is a value or a stand-in, and anything else is refused before the message is sent, or in place of the answer. The method runs in a turn of the home, with the handlers, restarts, and dynamic bindings of that turn (§13.3) and with none of the sender’s (§6.5). A failure in it is an outcome of that turn. The sender receives it as a signal at the send, which cannot be resumed.
 
 A keyed request is no transaction of its sender. Its block is a clean block, which is evaluated in a turn of the home from copies of the values that it captured. §17.2 does not apply to it, and a failure in it crosses no abort boundary into the sender (§18.2): it is the recorded outcome of the request (TESSERA §1.4).
 
@@ -889,15 +889,17 @@ Cancellation of a sender that waits for the answer of a keyed request does not w
 
 A message that a stand-in passes to a home, and a keyed request, are external effects (§30.1). Level 0 settles the preceding execution before either (§22.6).
 
+A value that crosses to or from a home, or that a home keeps, arrives `==` to the value that was sent (§1.2). A value that the encoding of a home cannot carry so is refused before effect. It is never replaced by an equal value of another class, scale, or sign.
+
 A stand-in confers no authority. Any execution can make one from an OID, and §8.11 does not apply to it. Whether a query or a keyed request is admitted is decided at the home (TESSERA §6.3).
 
 ### 1.13 Deeply immutable remote objects
 
-**Deeply immutable remote object:** A remote object that was published with TESSERA's immutable flag, and whose references all lead to such objects (TESSERA §1.1.3). It is an identity object with immutable content, and no value (§1.11). It has an OID, it is `==` only to itself, and it crosses a boundary as a stand-in. It is not thereby a deeply shareable value, and a deeply shareable value is not thereby deeply immutable.
+**Deeply immutable remote object:** A remote object that was published with TESSERA’s immutable flag, and whose references all lead to such objects (TESSERA §1.1.3). It is an identity object with immutable content, and no value (§1.11). It has an OID, it is `==` only to itself, and it crosses a boundary as a stand-in. It is not thereby a deeply shareable value, and a deeply shareable value is not thereby deeply immutable.
 
 For the primitives of TESSERA §1.1.3, a value counts as deeply immutable only if every identity reference that it embeds, directly or through its components (§1.4), leads to a deeply immutable remote object. Any other value is treated as the mutable object that it reaches: `isDeeplyImmutable` answers `false` for it, and a graph that reaches it is not frozen.
 
-A store into a frozen temporary, into a deeply immutable object of the home, or into the staged copy of another home's object is not refused at the store. It is found when the evaluation ends, from what the turn would publish, and for a staged copy from a comparison with what was staged. The turn is then recorded as `Rejected(ImmutabilityViolation)`. TESSERA §1.1.3 refuses at the store. The two differ where the turn restores the content before it ends, which is not found, and where the turn ends in another way first, which then decides its outcome.
+A store into a frozen temporary, into a deeply immutable object of the home, or into the staged copy of another home’s object is not refused at the store. It is found when the evaluation ends, from what the turn would publish, and for a staged copy from a comparison with what was staged. The turn is then recorded as `Rejected(ImmutabilityViolation)`. TESSERA §1.1.3 refuses at the store. The two differ where the turn restores the content before it ends, which is not found, and where the turn ends in another way first, which then decides its outcome.
 
 ---
 
@@ -940,7 +942,7 @@ An implementation must not return a temporary hash and repair its consequences a
 
 For an identity receiver, `identityHash` answers this hash. It is a protected operation, and no class defines it (§1.7.4).
 
-A remote object that a turn creates and publishes is one object before and after the turn. The allocation of the evaluation is discarded with its transaction (§19.5). The object that its home then holds has the same OID, and with it the same identity and the same `identityHash` (§2.2).
+**Remote objects:** A remote object that a turn creates and publishes is one object before and after the turn. The allocation of the evaluation is discarded with its transaction (§19.5). The object that its home then holds has the same OID, and with it the same identity and the same `identityHash` (§2.2).
 
 This holds for remote objects alone. An identity object of another class that a remote object holds is private to its home, and it has identity within one evaluation only. Notwithstanding §2.1 and the rules above, its `identityHash` and its object ID may differ from one turn to the next and from one replica of the home to another, and a program does not keep either in the state of a home.
 
@@ -8437,7 +8439,7 @@ In the turn of a home, notwithstanding §18.1, a rejection that TESSERA records 
 
 The operations by which the code of a turn addresses its own turn are not signals for the handlers of that code: the outbox, the three primitives of TESSERA §1.1.3, and the read of a staged object. No handler in the code of the turn accepts or resumes one.
 
-The evaluation of a turn changes nothing but what its change records: the remote objects of its home, and what they hold. A store into any other storage, such as a global binding, shared storage, or state of the home's process, is discarded with the evaluation, whether the turn is recorded as committed or as rejected.
+The evaluation of a turn changes nothing but what its change records: the remote objects of its home, and what they hold. A store into any other storage, such as a global binding, shared storage, or state of the home’s process, is discarded with the evaluation, whether the turn is recorded as committed or as rejected.
 
 ---
 
@@ -13517,14 +13519,6 @@ An implementation needs no traversal of the storage of another domain to answer 
 
 The selectors are a corpus choice, as in §4.11.4. A corpus that provides `allInstances`, an iteration over all objects, or a search for referrers provides them with this meaning, and its documentation states that their answer is confined to the caller’s own storage.
 
-#### Values and stand-ins
-
-A weak reference that names a value or a stand-in is rejected before effect with `InvalidArgument`: neither has a lifetime of its own. So is a finalizer registration that names one, where finalizers are provided.
-
-A stand-in is a holder of nothing at the home of its object. Whether a remote object still exists is decided by its home (TESSERA §4), and logical reachability in this system (§4.12.4) does not bear on it.
-
-An enumeration yields no stand-in, as it yields no value.
-
 #### Finalizer execution
 
 Finalizers are an optional capability (Conformance). An implementation that does not provide them rejects every registration before effect with `CapabilityUnavailable` (§4.11.4), whatever its arguments are. Where they are provided, every rule of this document on finalizers and their registrations is normative. Weak references are required of every implementation.
@@ -13646,6 +13640,14 @@ A finalizer whose outcome matters reports it itself: its callable handles the fa
 - A corpus may issue a cancellation capability for the finalizer process to the registering execution, under §8.11.
 
 Nothing promises that a finalizer runs. Collection timing is unbounded (§29.2), and a registration that is not yet due, or whose process has not yet run, when the program ends is not run on that account.
+
+#### Values and stand-ins
+
+A weak reference that names a value or a stand-in is rejected before effect with `InvalidArgument`: neither has a lifetime of its own. So is a finalizer registration that names one, where finalizers are provided.
+
+An enumeration yields no stand-in, as it yields no value.
+
+A stand-in is a holder of nothing at the home of its object. Whether a remote object still exists is decided by its home (TESSERA §4), and logical reachability in this system (§4.12.4) does not bear on it.
 
 ### 28.5 Public `become:`
 
@@ -13891,21 +13893,21 @@ Each external interface declares in its contract what its handles are in a resto
 - A stale handle never operates on another resource. A saved descriptor number, address, or token must not come to designate whatever the restoring environment has given the same number.
 - The handles of the saving system are unaffected by the save.
 
-A stand-in is saved as its class, its OID, and its timeline. In a restoration it denotes the same object, and it is `==` to every other stand-in for that object.
-
-**Homes:** A home is not continued by a restoration. An actor that served a home at the cut serves nothing in a restoration: it allocates no OID and no effect ID, admits no request, answers no query, and proposes nothing, until the home has been recovered from its own log (TESSERA §5.1) or activated as a new recovery lineage (TESSERA §6.4.3). The same holds for an actor that serves the identity authority, the directory, or the journal: in a restoration it gives out nothing and records nothing until it has been recovered by its own protocol. The saving system is not affected. A stand-in in the saving system and one in a restoration denote one object, at its home, and what one of the systems does to it the other observes. A remote object is the one exception to the rule that an object of one system is not an object of another (§28.7.5).
-
-A session at a home (TESSERA §1.4) is external state, and its handle is stale in a restoration: no new key is issued under it there. A key that was issued before the cut keeps its meaning.
-
 **Operations in progress:** An execution that is inside an external operation at the cut is saved at the call. In the saving system the operation completes as if no save had occurred. In a restoration it ends at the call with the failure that its contract names for a restoration, or it is performed again where the contract declares repetition safe (§30.3). What it effected before the cut has happened once, outside both systems.
-
-A query that is in progress at the cut is performed again in a restoration, as a new invocation. A keyed request that is in progress at the cut is sent again under its key. That is safe, because a key runs at most once (TESSERA §0.2).
 
 **Finalizers:** A registration is saved with its state (§28.7.2). A finalizer that releases an external resource can therefore run in the saving system and in each restoration. In a restoration it finds a stale handle and releases nothing. A finalizer runs at most once in each system (§28.4).
 
 **One outside world:** The saving system and a restoration both continue from the cut, and an external party may hear from both. The baseline does not fence one against the other. A program that must not repeat an external action after a restoration decides so itself, from the answer of the save.
 
 **Time:** A reading of a clock is an external observation. A restoration observes the time of its own run, and the interval between the cut and the restoration is not hidden from it.
+
+**Stand-ins:** A stand-in is saved as its class, its OID, and its timeline. In a restoration it denotes the same object, and it is `==` to every other stand-in for that object.
+
+**Homes:** A home is not continued by a restoration. An actor that served a home at the cut serves nothing in a restoration: it allocates no OID and no effect ID, admits no request, answers no query, and proposes nothing, until the home has been recovered from its own log (TESSERA §5.1) or activated as a new recovery lineage (TESSERA §6.4.3). The same holds for an actor that serves the identity authority, the directory, or the journal: in a restoration it gives out nothing and records nothing until it has been recovered by its own protocol. The saving system is not affected. A stand-in in the saving system and one in a restoration denote one object, at its home, and what one of the systems does to it the other observes. A remote object is the one exception to the rule that an object of one system is not an object of another (§28.7.5).
+
+A session at a home (TESSERA §1.4) is external state, and its handle is stale in a restoration: no new key is issued under it there. A key that was issued before the cut keeps its meaning.
+
+A query that is in progress at the cut is performed again in a restoration, as a new invocation. A keyed request that is in progress at the cut is sent again under its key. That is safe, because a key runs at most once (TESSERA §0.2).
 
 #### 28.7.5 Restoring
 
@@ -14818,6 +14820,7 @@ Conformance testing must cover combinations, including:
 - **F** (finalizers) an allocation of the unit with an inadmissible outgoing reference that only a finalizer registration names: the transfer accepted, as without the registration;
 - **I** (collection timing; finalizers) a finalizer registered for an allocation that a transfer acceptance leaves out running after a collection forced after the acceptance: once, with no argument, and without the transfer having cancelled it; and a registration for a member of the same unit not becoming due while the new owner reaches that member;
 - **B** creation and reading of a weak reference inside a transaction being accepted without `TransactionEffectError`, a referent that a read yields being held after the transaction publishes;
+- **B** a weak reference to a value being rejected with `InvalidArgument`;
 - **B** instance enumeration inside a transaction signaling `TransactionEffectError` before effect, including for a class that has no instances;
 - **B** instance enumeration of an ordinary class by two processes that each allocated instances: each answering its own instances only, and neither answering an instance of the other, of an actor, of a terminated process, or of a unit in escrow (§28.4);
 - **B** instance enumeration by an actor turn answering the instances in the actor-owned region that earlier turns allocated, and none that a sender owns;
@@ -14955,10 +14958,10 @@ Conformance testing must cover combinations, including:
 - **B** scaled decimals in the total numeric order against integers, fractions, floating-point values, the infinities, and NaN, exactly one of `a < b`, `a = b`, and `b < a` holding across kinds;
 - **B** `nil`, `true`, `false`, a character, a symbol, an immutable string, and an immutable byte sequence each behaving as a value: `identityHash = hash`, and a reflective write rejected before effect;
 - **B** a string assembled at run time being `=` and `==` to a literal with the same characters, a symbol created at run time `==` to the literal symbol, and two byte sequences with the same bytes `==`, each pair with equal hashes;
-- **B** integer literals with an exponent: `1e3 == 1000`, `100e-2 == 1`, `25e-1 == 2.5`, and `1e-10001 == 0.0` true, `1e1000` accepted, and a literal that denotes an integer and whose exponent exceeds the stated bound rejected when it is compiled;
 - **B** two array literals with the same elements being `=` and `==` with equal hashes, wherever each is written and however often each is evaluated; `#(1) = #(1.0)` true and `#(1) == #(1.0)` false; `#(x y)` being `==` to `#(#x #y)`; and a store into an array literal rejected without effect;
 - **B** an array literal and a mutable array with the same elements being neither `=` nor `==`, in either direction, and the result collection of `parallelCollect:` not being `=` to an array literal of its elements while each element is `=` to the corresponding one;
 - **B** an array literal passing a process boundary and an actor boundary as data admissible for repeated sharing and arriving `==` to the literal, and an instance enumeration yielding no array literal;
+- **B** integer literals with an exponent: `1e3 == 1000`, `100e-2 == 1`, `25e-1 == 2.5`, `1e-10001 == 0.0`, `0e-5 == 0.0`, and `0e-1 == 0` true, `1e1000` accepted, and a literal that denotes an integer and whose exponent exceeds the stated bound rejected when it is compiled;
 - **B** a brace expression answering a new mutable array at each evaluation, in the selected allocation domain of the evaluating execution: two evaluations not `==`, and a store into one not showing in the other;
 - **B** the core equality domains remaining distinct: `#abc = 'abc'`, `$a = 'a'`, `$a = 97`, and `nil = false` false in both directions, and a hashed collection given `#abc` and `'abc'` holding two members;
 - **B** a mutable string builder as an identity object: two builders with the same content not `==`, one builder completed twice answering `==` strings, and a later change to the builder leaving both strings unchanged;
@@ -14983,8 +14986,6 @@ Conformance testing must cover combinations, including:
 - **B** a `Warning` or `Notification` that no handler within a transaction accepts running its default action within the transaction, which continues, without reaching a handler outside it;
 - **B** a `Warning` forwarded with `pass` or `outer` by a handler within a transaction aborting the transaction and reaching an outside handler as a non-resumable reconstruction;
 - **B** a `Warning` that a handler within a transaction signals again with `signal`, and that no other handler within the transaction accepts, having its default action at that `signal` expression: no handler outside receiving it, the handler continuing with the answered value, and the transaction committing; the same for a handler that was established beyond the boundary and entered the transaction;
-- **B** an exception whose default action signals an `Error`, passed by a handler within the body of a task scope that the handler has entered, with a handler for that `Error` within the body and another between the signal point and the passing handler: neither being asked, the body failing, and the scope failure that contains the `Error` signaled where the scope was run; and with a `Notification` in place of the `Error`, the handler between them being asked and the handler within the body not; with a handler for the `Error` that the default action has itself established, that handler being asked and the body not failing; and with the exception passed out of a transaction within that body, a handler for the `Error` established in the body around the transaction being asked;
-- **B** an exception that is not an `Error` and whose class has no established schema, signaled in the body of a task scope and passed by a handler outside the scope from inside a transaction, so that it crosses as a `TransactionFailure`: a handler for `Error` that encloses the passing handler receiving that failure; without such a handler the body failing with it; and an `Error` that the handler signals itself in its place making the body fail, the enclosing handler receiving the scope failure; and an `Error` signaled outside a scope and passed by a handler within the body of a scope that it has entered: a handler that encloses the passing handler receiving it, and without one the body failing, a handler for it within the body not asked, the scope failure containing that same exception, and of two such scopes the inner one failing; and, where the passing handler itself stands in the body of an outer scope that has no handler for the `Error`, the inner body failing first, and a handler for the scope failure in the outer body receiving it;
 - **B** `return:` performed inside a transaction that the handler has entered, for an exception signaled outside it: the transaction abandoned, its writes not published, its cleanup blocks run once, and the `on:do:` expression answering the value; and the same handler performing `return:` after the transaction has completed, with the writes published;
 - **B** `retry` performed inside such a transaction: the transaction abandoned and the protected block evaluated again; and `resume:` and invocation of `#resume` performed inside it, each abandoning the transaction and returning the value at the signal point;
 - **B** `return:` inside such a transaction with a value that cannot be exported: `TransactionBoundaryError` at the point of call, nothing unwound, and the transaction continuing;
@@ -15001,19 +15002,6 @@ Conformance testing must cover combinations, including:
 - **B** `outer` for a resumable exception performed inside a governed transaction whose plan has no entry that applies, with an offerable restart established in the transaction around the `outer` expression: the transaction discarded, `outer` not returning, and the reconstruction carrying that restart in a lapsed offer;
 - **B** a handler established in a transaction that enters a synchronous `atomicNested:` block and performs `return:` inside it: the child abandoned, and the enclosing transaction continuing and publishing its own writes;
 - **B** actor termination with pending transfers and children holding borrows of actor storage;
-- **F** (remote objects) two stand-ins for one object being `==` with the same `identityHash`, also while its home cannot be reached;
-- **F** (remote objects) inside a transaction, a message that a stand-in passes on and a keyed request each failing before anything is sent, and `==`, `class`, and a comparison with a value answering;
-- **F** (remote objects) a query that would change its receiver being refused, with the object unchanged;
-- **F** (remote objects; image save and restore) a stand-in saved and restored being `==` to a new one for the same object;
-- **F** (remote objects) an undeclared read, an outbox instruction, and a freezing primitive in a turn, each within a handler for `Exception` of the turn's own code: the turn recorded as rejected for the first, the instruction recorded and the graph frozen for the others;
-- **F** (remote objects) the `identityHash` of a remote object being the same in the turn that creates it, in its home afterwards and after a recovery from the log, and through a stand-in;
-- **F** (remote objects) two objects that their class makes `=` by content: `=` in their home, not `=` through their stand-ins, and a `Set` of the stand-ins holding both;
-- **F** (remote objects) a store into a frozen `Array` that is not undone in the same turn: the turn recorded as rejected;
-- **F** (remote objects; image save and restore) two systems started from an image that holds a home: neither serving the home or giving out an OID before it has been recovered;
-- **F** (remote objects) a local object whose class answers `true` to every `=`, compared with a stand-in in both directions: `false` both times, the method not activated, and nothing sent;
-- **F** (remote objects) a stand-in that a turn stores in a field being `==` to a new stand-in for the same object, in that turn and in a later one; and a reference that a turn makes to its own object being `==` to `self`;
-- **B** a weak reference to a value being rejected with `InvalidArgument`;
-- **F** (remote objects) a weak reference to a stand-in being rejected with `InvalidArgument`;
 - **F** (live shared lexical bindings) transactional captured cell written by another process between snapshot and abort (§17.2’s no-physical-snapshot rule);
 - **F** (replay) replay divergence handling and cancellation-observation-point fidelity;
 - **B** an allocation whose weak references a collection has cleared being yielded by no later weak-reference read or instance enumeration.
@@ -15038,6 +15026,8 @@ Full baseline conformance includes §6.8, §11.9, and the corpus helper of §33.
 - **B** a handler outside a scope offered a `Warning` of the body as signaled, and offered an `Error` of the body only as the scope failure;
 - **B** a handler outside a failing scope that accepts a `Warning` of a cleanup block of the body: its `return:`, its restart and its non-local return each performed after the settlement, in place of the scope failure; and a non-local return of a handler established inside the cleanup block not performed;
 - **B** a handler for `Exception` outside a scope that signals an `Error` while it handles a `Warning` of the body: its block running exactly twice, the second time with the scope failure that contains that error;
+- **B** an exception whose default action signals an `Error`, passed by a handler within the body of a task scope that the handler has entered, with a handler for that `Error` within the body and another between the signal point and the passing handler: neither being asked, the body failing, and the scope failure that contains the `Error` signaled where the scope was run; and with a `Notification` in place of the `Error`, the handler between them being asked and the handler within the body not; with a handler for the `Error` that the default action has itself established, that handler being asked and the body not failing; and with the exception passed out of a transaction within that body, a handler for the `Error` established in the body around the transaction being asked;
+- **B** an exception that is not an `Error` and whose class has no established schema, signaled in the body of a task scope and passed by a handler outside the scope from inside a transaction, so that it crosses as a `TransactionFailure`: a handler for `Error` that encloses the passing handler receiving that failure; without such a handler the body failing with it; and an `Error` that the handler signals itself in its place making the body fail, the enclosing handler receiving the scope failure; and an `Error` signaled outside a scope and passed by a handler within the body of a scope that it has entered: a handler that encloses the passing handler receiving it, and without one the body failing, a handler for it within the body not asked, the scope failure containing that same exception, and of two such scopes the inner one failing; and, where the passing handler itself stands in the body of an outer scope that has no handler for the `Error`, the inner body failing first, and a handler for the scope failure in the outer body receiving it;
 - **B** a failing scope body whose cleanup block joins, with an unfinished child, and with a child cancelled before the failure: the join returning, the scope recording Cancelled by its owner, and the scope failure signaled outside;
 - **B** the failure of a scope body replaced by a `return:`, a restart and a non-local return of a handler outside: where all children have succeeded, and where the failure has cancelled one, the owner continuing with the value after the settlement; and where a child fails during its cleanup, the scope failure in its place;
 - **B** a restart that leaves two failing scope bodies, the inner one within a cleanup block of the outer, and a handler established between them, within that cleanup block, that takes a signal of a cleanup block of the inner body, the signal not being an `Error`, and returns with `^`: where the return leaves the cleanup block of the outer body, the return not performed, the remaining cleanup blocks running once each, and the block of the restart evaluated; and where the home activation of the return was entered while that cleanup block ran, the return performed, the block of the restart not evaluated, and the scope failure of the outer body signaled with its original failure;
@@ -15049,6 +15039,7 @@ Full baseline conformance includes §6.8, §11.9, and the corpus helper of §33.
 - **B** `parallelCollect:`, `parallelDo:`, and `parallelReduceFixed:initial:` over an empty collection with a block whose capture is inadmissible for a callback: each rejected as for a collection with one element, no callback having run;
 - **B** the same operations over an empty collection with an answer plan whose argument is inadmissible for a child, and with an authority plan that names an invalid footprint or assigns a grant to a position that does not exist: each rejected before returning, with no grant established;
 - **B** `parallelReduceFixed:initial:` over an empty collection: an `initial` that is inadmissible as a leaf operand rejected, and an admissible `initial` answered itself, no combining invocation and no logical process having been created;
+- **B** `[ :x | x ] future`, and a `parallelCollect:` whose block takes no argument, over an empty and over a nonempty collection: each signaling `InvalidArgument` in the invoking execution, without the block being activated and without a logical process being created;
 - **B** a child’s result observed before `join` once that child has settled, while its siblings still run, with the scope remaining open to further forks;
 - **B** a fork after a sibling’s failure has been established in an open scope being accepted, its child settling as cancelled without running its body, and `join` signaling the scope failure (§10.5);
 - **B** an owner cancelling an open scope that has no children and then joining: the scope recording Cancelled by its owner, the join returning the scope, and the owner continuing;
@@ -15678,6 +15669,21 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **F** (image save and restore) an execution that is inside an external operation at the cut: the operation completing in the saving system, and ending in the restoration with the failure that its contract names;
 - **F** (image save and restore) a save that fails with a resource failure after its cut: the failure being signaled in the saving process, no restoration beginning from what was written, and the saving system continuing with its state unchanged;
 - **F** (image save and restore) an image that is incomplete, or whose descriptors the runtime cannot interpret, being refused before any process of it runs.
+
+#### Remote objects
+
+- **F** (remote objects) two stand-ins for one object being `==` with the same `identityHash`, also while its home cannot be reached;
+- **F** (remote objects) inside a transaction, a message that a stand-in passes on and a keyed request each failing before anything is sent, and `==`, `class`, and a comparison with a value answering;
+- **F** (remote objects) a query that would change its receiver being refused, with the object unchanged;
+- **F** (remote objects; image save and restore) a stand-in saved and restored being `==` to a new one for the same object;
+- **F** (remote objects) an undeclared read, an outbox instruction, and a freezing primitive in a turn, each within a handler for `Exception` of the turn’s own code: the turn recorded as rejected for the first, the instruction recorded and the graph frozen for the others;
+- **F** (remote objects) the `identityHash` of a remote object being the same in the turn that creates it, in its home afterwards and after a recovery from the log, and through a stand-in;
+- **F** (remote objects) two objects that their class makes `=` by content: `=` in their home, not `=` through their stand-ins, and a `Set` of the stand-ins holding both;
+- **F** (remote objects) a store into a frozen `Array` that is not undone in the same turn: the turn recorded as rejected;
+- **F** (remote objects; image save and restore) two systems started from an image that holds a home: neither serving the home or giving out an OID before it has been recovered;
+- **F** (remote objects) a local object whose class answers `true` to every `=`, compared with a stand-in in both directions: `false` both times, the method not activated, and nothing sent;
+- **F** (remote objects) a stand-in that a turn stores in a field being `==` to a new stand-in for the same object, in that turn and in a later one; and a reference that a turn makes to its own object being `==` to `self`;
+- **F** (remote objects) a weak reference to a stand-in being rejected with `InvalidArgument`.
 
 ### 34.4 Performance validation
 

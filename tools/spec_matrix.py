@@ -510,6 +510,13 @@ REWORDED = {
                   "delivering none",
     "F-34.3-821": "a weak reference that read as cleared before the save reading as cleared in the restoration, and a "
                   "weak reference whose referent a variable still designates yielding it there",
+    "F-34.3-888": "integer literals with an exponent: `1e3 == 1000`, `100e-2 == 1`, `25e-1 == 2.5`, "
+                  "`1e-10001 == 0.0`, `0e-5 == 0.0`, and `0e-1 == 0` true, `1e1000` accepted, and a literal "
+                  "that denotes an integer and whose exponent exceeds the stated bound rejected when it is "
+                  "compiled",
+    "F-34.3-893": "an undeclared read, an outbox instruction, and a freezing primitive in a turn, each within a "
+                  "handler for `Exception` of the turn’s own code: the turn recorded as rejected for the first, "
+                  "the instruction recorded and the graph frozen for the others",
     "X-27.6.10-02": "After child acceptance but before application execution → An individually accepted child records a "
                     "safe resource failure, settles, and returns its authority. An invocation of a collection or "
                     "reduction settles as cancelled, and its operation reports an operation-level failure (§27.6.7)",

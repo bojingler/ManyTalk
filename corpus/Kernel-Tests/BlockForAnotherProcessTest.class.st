@@ -1,6 +1,6 @@
 "Every operation that takes a block for another process asks how many arguments the block takes, and
-refuses one that it cannot run with InvalidArgument before anything is accepted (§4.11.4, §6.1;
-ADR-011's amendment on the arguments of a child's block). The operations are those that declare
+refuses one that it cannot run with InvalidArgument before effect (§6.8.2, §4.11.4; ADR-011's
+amendment on the arguments of a child's block). The operations are those that declare
 <boundaryBlock:kind:> in the image, so one that is added later is tried here as well: it fails this
 test when it does not ask, and when nobody has said here how many arguments its block may take. The
 operations that keep a block in the calling process are in a list of their own: each signals an Error

@@ -27,6 +27,9 @@ F.6): the structured-outcome rows of §34.3 that collections and reductions carr
   the same operation over one element rejects, a capture or an initial value. So it does a plan's
   footprint, position or destination: two tests without an ID, since F-34.3-409 asks for an answer
   plan as well (§19.12.6).
+- F-34.3-902 (§6.8.2, §11.2): a block that takes another number of arguments than the facility gives it
+  signals InvalidArgument in the invoking execution, over an empty and over a nonempty collection,
+  without being activated and without a process being created.
 
 F-34.3-067's cancelled future belongs to a task the test cancelled (cancelledFuture). The
 cancellation-only rows cancel the operation's invoker itself while a callback holds: since the
@@ -591,4 +594,53 @@ ConformanceCollectionTest >> testParentRecoveryFindsTheEstablishedSiblingOfAnIna
 		  cells at: 1. cells at: 2. cells at: 3 } ].
 	self assert: { 2. 1. #BoundaryViolation. 0. #written. #none. #none } equals: seen.
 	self assert: #(#written #none #none) asArray equals: ((1 to: 3) collect: [ :i | cells at: i ]) asArray
+]
+
+{ #category : #fixture }
+ConformanceCollectionTest >> numberOfANewProcess [
+	"The pid of a process that is created now. The runtime numbers every process that it creates, each
+	invocation of a parallel operation too, one after the other, and gives no number twice."
+	^ [ Processor activeProcess name: 'numberOfANewProcess'.
+		(RuntimeDiagnostics processes select: [ :each | (each at: 2) = 'numberOfANewProcess' ])
+			inject: 0
+			into: [ :last :each | last max: (each at: 1) ] ] future value
+]
+
+{ #category : #fixture }
+ConformanceCollectionTest >> processesCreatedBy: aBlock [
+	"The least of ten evaluations: an actor's turn that begins meanwhile has a number as well."
+	| var least |
+	least := 1000000.
+	10 timesRepeat: [
+		| first |
+		first := self numberOfANewProcess.
+		aBlock value.
+		least := least min: self numberOfANewProcess - first - 1 ].
+	^ least
+]
+
+{ #category : #tests }
+ConformanceCollectionTest >> testAWrongNumberOfArgumentsStartsNothing [
+	"The error is signalled in the process that sends the message, whether there are elements or not; no
+	process is created, and the block is not activated."
+	<conforms: 'F-34.3-902'>
+	| cell |
+	self assert: 0 equals: (self processesCreatedBy: [ ]).
+	self assert: 1 equals: (self processesCreatedBy: [ [ 1 ] future value ]).
+	self assert: 2 equals: (self processesCreatedBy: [ (Array with: 2 with: 1) parallelCollect: [ :x | x ] ]).
+	cell := SharedStorage size: 1 initial: #untouched.
+	{
+		[ [ :x | cell at: 1 put: #activated ] future ].
+		[ (Array new: 0) parallelCollect: [ cell at: 1 put: #activated ] ].
+		[ (Array with: 2 with: 1) parallelCollect: [ cell at: 1 put: #activated ] ].
+		[ (Array new: 0) parallelSort: [ :a | cell at: 1 put: #activated. true ] ].
+		[ (Array with: 2 with: 1) parallelSort: [ :a | cell at: 1 put: #activated. true ] ]
+	} doWithIndex: [ :each :index |
+		self
+			assert: index -> 0
+			equals: index -> (self processesCreatedBy: [
+				self
+					assert: index -> InvalidArgument
+					equals: index -> ([ each value. nil ] on: Error do: [ :error | error return: error class ]) ]) ].
+	self assert: #untouched equals: (cell at: 1)
 ]
