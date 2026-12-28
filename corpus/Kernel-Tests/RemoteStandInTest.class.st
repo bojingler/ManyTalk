@@ -128,6 +128,28 @@ RemoteStandInTest >> testPerformSendsTheSelectorAgain [
 ]
 
 { #category : #tests }
+RemoteStandInTest >> testAPerformedSelectorGoesByItsCharacters [
+	"§1.1: a completed Symbol that the program has built is == to the literal. So what the runtime or the
+	stand-ins' protocol answers is answered here for it too, = by identity (§1.12) among it, and nothing of
+	that is sent to the home. Any other selector is forwarded as the literal."
+	| s made answer |
+	made := [ :text | | bytes |
+		bytes := Symbol basicNew: text size.
+		text asByteArray doWithIndex: [ :byte :index | bytes basicAt: index put: byte ].
+		bytes complete ].
+	s := RemoteStandIn for: RemoteStandInUnroutedFixture oid: self oid timeline: 7.
+	self assert: (s perform: (made value: '==') with: s) == true.
+	self assert: (s perform: (made value: '=') with: self otherStandIn) == false.
+	self assert: (s perform: (made value: '~=') withArguments: { s }) == false.
+	self assert: (s perform: (made value: 'class')) == RemoteStandInUnroutedFixture.
+	self assert: (s perform: (made value: 'timeline')) equals: 7.
+	self assert: (Transaction atomic: [ s perform: (made value: 'isRemote') ]) == true.
+	answer := self standIn perform: (made value: 'deposit:') with: 5.
+	self assert: (answer at: 1) equals: #deposit:.
+	self assert: ((answer at: 2) at: 1) equals: 5
+]
+
+{ #category : #tests }
 RemoteStandInTest >> testReflectionAndCopyAreForwarded [
 	"instVarAt: (which never reads the body) and copy are no part of the protocol; perform: sends its
 	selector again, which is forwarded as itself."

@@ -371,6 +371,11 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    reads an arguments array outside the barrier (`RemoteStandInTest >>
    testPerformSendsTheSelectorAgain`, `mt-interp`'s
    `a_send_to_a_stand_in_hits_the_protocol_or_forwards_in_every_mode`).
+   *Amended 2026-12-28 (§1.1):* the selector may be a completed Symbol that the program has built,
+   which is `==` to the literal but not the object that the lookup knows. So the runtime asks for the
+   interned one before it forwards, and sends that if it is another object. A forward costs one look at
+   the symbol table for this; a send that the protocol answers costs nothing more
+   (`RemoteStandInTest >> testAPerformedSelectorGoesByItsCharacters`).
    *Amended 2026-12-25 (the merge of main's changes to the Foundation, §1.7.4):* `=` with a value on
    either side is the runtime's: `false`, and `~=` `true`, before any lookup, so nothing goes to the
    home. Between a stand-in and an identity object, another stand-in among them, `=` is forwarded as

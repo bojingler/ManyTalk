@@ -568,7 +568,8 @@ with one of these names is refused when its image is built: give it another name
   and removing go by the characters now.
 - **`perform:` and `ChildAuthority >> allocationNamed:` go by the characters of a Symbol** (§1.1). With a completed
   Symbol that the program has built, one signalled `MessageNotUnderstood` and the other `KeyNotFound`, although it
-  is `==` to the literal.
+  is `==` to the literal. And a `perform:` of `==`, `=` or `class` to a remote object was sent to its home with such a
+  Symbol; it is answered here now, as with the literal.
 
 ### Known limits
 

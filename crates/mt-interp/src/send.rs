@@ -2101,6 +2101,12 @@ impl Interpreter {
         if M::SPECULATIVE {
             return self.level0_drop(heap, process, mt_process::DropCause::Guard);
         }
+        // §1.1: as in `does_not_understand`, a selector that the program has built is the interned one, so
+        // what the runtime or the protocol answers for that is answered here and not at the home.
+        let interned = self.name_to_compare(heap, selector);
+        if interned != selector {
+            return self.send_at::<M>(heap, process, interned, arity, None, None);
+        }
         let mark = self.scratch.len();
         self.scratch.push(selector);
         // The Array is an object the runtime creates for the execution itself (ADR-018 C.2), as
