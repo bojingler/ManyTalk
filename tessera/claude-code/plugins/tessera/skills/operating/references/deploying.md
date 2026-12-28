@@ -301,7 +301,7 @@ manytalk run --project tessera --kernel corpus \
 | The process | It has the new floor |
 |---|---|
 | stays on its channel to the authority: a node, the journal | in less than a second |
-| the same, where the path forgot that channel (a firewall that started again) | after some 40 seconds at most; before ManyTalk 0.11 after ten minutes |
+| the same, where the path forgot that channel (a firewall that started again) | after some 40 seconds at most |
 | a caller's | with the next channel that it opens to the authority or to a node that has the floor; it holds no state that others rely on |
 | cannot reach the authority | not before it can again, or before a channel opens between it and a machine that has the floor: a floor passes when a channel opens, and not on one that is open |
 
