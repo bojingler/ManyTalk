@@ -48,7 +48,7 @@ const fn way(
     }
 }
 
-const WAYS: [Way; 22] = [
+const WAYS: [Way; 23] = [
     way("parentheses", ["(", "1", ")"], 1, 0),
     way("operand", ["1+(", "1", ")"], 1, 0),
     way("binary chain", ["", "1", "+1"], 1, 0),
@@ -70,6 +70,7 @@ const WAYS: [Way; 22] = [
     way("binding block", ["[:x|", "a", "]value:1"], 2, 1),
     way("initialiser", ["[|x:=(", "1", ")|x]"], 1, 1),
     way("initialiser block", ["[|x:=", "1", "|x]"], 1, 1),
+    way("statement to fold", ["[|x|x:=", "1", ".x]"], 2, 1),
     way("boundary block", ["[", "a", "]future"], 2, 1),
 ];
 
