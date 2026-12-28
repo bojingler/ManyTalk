@@ -74,3 +74,9 @@ WeakReferencesTest
 ContextReflectionTest
 DeepCopyContextTest
 BytecodeVerifierTest
+
+# What TESSERA asks of a transaction: limits, a value kept past the end, the objects read and written
+TransactionStepLimitTest
+TransactionStepChargeTest
+TransactionReadObjectsTest
+TransactionWrittenObjectsTest
