@@ -780,8 +780,9 @@ with one of these names is refused when its image is built: give it another name
   scheduler: a cancellation is taken when it is through, and a garbage collection, the processes in the queue and the end
   of a session wait for it. A loop of `Compiler evaluate:` with such a source holds them up again and again. No source
   that is written by hand comes near it:
-  - a number of very many digits, for the work grows with the square of their count: it is felt from some 200,000 digits
-    on, a few tenths of a second, and a million digits take 5.8 billion small steps, about seven seconds.
+  - an integer literal of very many digits in a program text, for the work grows with the square of their count: it is
+    felt from some 200,000 digits on, a few tenths of a second, and a million digits take 5.8 billion small steps, about
+    seven seconds.
     `disassembly` of such a number is a step of that kind too, two or three times as long;
   - a method of tens of thousands of variables: 65,535 temporaries take four seconds, 30,000 with 60,000 uses of a global
     six;
