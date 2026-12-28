@@ -583,6 +583,32 @@ McpEndpointTest >> testEachProgressOfACallIsAboveTheOneBefore [
 	self assert: '#(0 1 2 3 4 9 10)' equals: (#(0 0 2 2 3 9 9) collect: [ :seconds | call noteProgress: seconds ]) asArray printString
 ]
 
+{ #category : #'tests - cancellation' }
+McpEndpointTest >> testEveryProgressReportSaysMore [
+	"MCP wants the progress of a call to grow with every report (ADR-035 E.4). An evaluation's is its seconds, and after a late round of the endpoint two reports may fall into one second. Here the first report comes late, at least three seconds of one millisecond after the call reached its session; from then on a second is so long that no further one passes. The evaluation stands at its checkpoint before the reports begin, however late its evaluator comes to it. So nothing depends on how fast the machine is."
+	| handle workspace progress |
+	handle := self open: 'reports'.
+	workspace := endpoint workspaceAt: handle.
+	self runSchedule: (self holding: #mcpReportsHeld until: #mcpReportsReleased) during: [
+		self request: 'tools/call' params: (Dictionary new
+			at: 'name' put: 'evaluate';
+			at: 'arguments' put: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'Checkpoint reach: #mcpReportsHeld. 1'; yourself);
+			at: '_meta' put: (Dictionary new at: 'progressToken' put: 'more'; yourself);
+			yourself) id: 905.
+		self serveUntilHeldAt: #mcpReportsHeld.
+		self serveSleepingUntil: [ workspace current sentMillis >= 3 ].
+		endpoint progressIntervalMillis: 0; millisPerSecond: 1.
+		self serveUntil: [ (transport notifications: 'notifications/progress') notEmpty ].
+		endpoint millisPerSecond: 1000000000.
+		self serveUntil: [ (transport notifications: 'notifications/progress') size >= 5 ].
+		Checkpoint reach: #mcpReportsReleased ].
+	self serveUntil: [ (transport responseTo: 905) notNil ].
+	progress := (transport notifications: 'notifications/progress') collect: [ :each | (each at: 'params') at: 'progress' ].
+	self assert: progress first >= 3.
+	2 to: progress size do: [ :index | self assert: (progress at: index) > (progress at: index - 1) ].
+	self assert: false equals: (((transport responseTo: 905) at: 'result') at: 'isError')
+]
+
 { #category : #'tests - code' }
 McpEndpointTest >> testCodeToolsWriteOnTheirBaseAndReadsRegister [
 	"Toolset 2 (ADR-035 K.4 item 3; slice WS-MV3): a write names its workspace and its base — absent for a new method, the base method_source answered for one that exists —; the reply answers the new base; a missing base, a base of another kind and a stale one are refused before any effect; remove_method removes on its base. A read with a workspace registers what it read: workspace A's change of a method B read comes as a notice heading B's next reply — who, the source now, the base now —, delivered once, and A's own reply carries none."
