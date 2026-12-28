@@ -1083,6 +1083,37 @@ fn an_unwinding_looks_at_each_frame_a_few_times_and_not_once_for_each_cleanup() 
 
 #[cfg(debug_assertions)]
 #[test]
+fn an_exception_that_leaves_many_layers_looks_for_an_offers_wait_at_none_of_them() {
+    // Nothing is offered at the layers, so that look at the whole stack is spared, and those of the unwinding
+    // are a few for each frame. The search for a handler, which begins at each layer anew, is not counted.
+    in_every_way(|s, way| {
+        for (bottom, outcome) in [
+            ("Error signal", "#left"),
+            ("[ true ] whileTrue: [ 3 + 4 ]", ""),
+        ] {
+            let source = rec!(
+                "rec := [ :n | n = 0 ifTrue: [ BOTTOM ] \
+                     ifFalse: [ Transaction atomicNested: [ 1 + (rec value: n - 1) ] ] ]. \
+                 [ Transaction atomic: [ rec value: 400 ] ] on: Error do: [ :e | #left ]"
+            )
+            .replace("BOTTOM", bottom);
+            let (text, most, looked) = unwound(s, &source, outcome.is_empty());
+            if outcome.is_empty() {
+                assert_eq!(text, "Terminated(Cancelled)", "{way:?}");
+            } else {
+                assert_eq!(text, outcome, "{way:?}");
+            }
+            println!("{way:?}: {bottom}: {looked} looks at {most} frames");
+            assert!(
+                looked <= 5 * most,
+                "{way:?}: {bottom}: {looked} looks at {most} frames"
+            );
+        }
+    });
+}
+
+#[cfg(debug_assertions)]
+#[test]
 fn a_cancellation_delivered_in_a_cleanup_looks_for_the_bodies_it_ends_once() {
     // §8.4, §8.8: an operation in a cleanup of the cancellation delivers cancellation as its outcome, which
     // ends that cleanup and runs those within it. Here the test delivers it, at the bottom of a recursion.

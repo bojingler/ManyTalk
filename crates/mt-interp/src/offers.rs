@@ -96,15 +96,21 @@ impl Interpreter {
         process: &mut Process,
         exception: Oop,
     ) -> Result<Failed, Step> {
-        let posting = |f: &Frame| matches!(f.kind, FrameKind::Native(NativeKind::OfferWait { .. }));
-        if process.frames.iter().any(posting) {
-            return Ok(exception.into());
-        }
         let base = (process.frames.iter()).rposition(|f| f.marker == Marker::AbortBoundary);
         let governing = answer_plans::governing(process, base);
         let offered = (self.offered_restarts(heap, process, exception, base, governing.is_some()))
             .map_err(Step::Error)?;
         if offered.frames.is_empty() {
+            return Ok(exception.into());
+        }
+        // Asked where something is offered alone: an exception that leaves many layers comes here at each, and
+        // this looks at the whole stack.
+        let posting = |f: &Frame| matches!(f.kind, FrameKind::Native(NativeKind::OfferWait { .. }));
+        #[cfg(debug_assertions)]
+        {
+            process.frames_looked_at += process.frames.len() as u64;
+        }
+        if process.frames.iter().any(posting) {
             return Ok(exception.into());
         }
         // The first step: the answer plan that governs the block (§19.12.6).
