@@ -2316,6 +2316,20 @@ impl SharedHeap {
         space.store(i + 1, Header1::new(ident_hash, Tag::VALUE).raw());
     }
 
+    /// Gives the fresh object `oop` the identity hash `ident_hash` in place of the one its
+    /// allocation drew (ADR-T01 B.4; the `residentNew` primitive's last step: a remote object's hash
+    /// is its OID's), its ownership tag kept. The caller allocated `oop` and has answered it to
+    /// nobody yet, so nothing has read the drawn hash: an object's hash never changes once it was
+    /// seen (§2.2).
+    pub fn set_fresh_hash(&self, oop: Oop, ident_hash: u32) {
+        // ADR-033 stage C (test build `frozen-verify`, G.8): the region verifier's write guard.
+        #[cfg(all(feature = "frozen-verify", not(windows)))]
+        self.guard_region(oop);
+        let tag = self.tag(oop);
+        let (space, i, _) = self.object(oop);
+        space.store(i + 1, Header1::new(ident_hash, tag).raw());
+    }
+
     /// Whether `slot`, stored in a value, keeps the value reference-free (ADR-016 §2): an
     /// immediate (SmallInteger, Character, SmallFloat), `nil` (the heap's, whatever its own
     /// representation) or a value marked reference-free. `true` and `false` are completed

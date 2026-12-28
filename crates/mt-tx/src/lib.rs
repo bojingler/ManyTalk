@@ -208,6 +208,19 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         transactions::prim_transaction_read_objects,
     ),
+    // ADR-T01 B.4 and C.8, ADR-019 B.12 as amended: the value that outlives an attempt which a step
+    // limit ends, kept and answered under the limit's key; process state, so transactional and
+    // guards inside a speculative attempt.
+    PrimitiveEntry::new(
+        "transactionKeep",
+        E::ProcessState,
+        transactions::prim_transaction_keep,
+    ),
+    PrimitiveEntry::new(
+        "transactionKept",
+        E::ProcessState,
+        transactions::prim_transaction_kept,
+    ),
 ];
 
 #[cfg(test)]
@@ -271,6 +284,8 @@ mod tests {
                 "transactionStepPause",
                 "transactionStepResume",
                 "transactionStepCharge",
+                "transactionKeep",
+                "transactionKept",
             ]
             .contains(&e.name)
         }) {
@@ -463,11 +478,14 @@ mod tests {
         // ranges and its end (§4.14.1, three rows) are forbidden, as every change of an authority;
         // `sharedStorageRegisteredFootprints`, `footprintTarget` and `footprintMembers`, observations,
         // are transactional.
+        // For TESSERA (ADR-T01 B.4, C.8): `residentNew`, a remote object with its OID's identity hash,
+        // a managed write as `standInNew`, and `transactionKeep` and `transactionKept`, the value that
+        // outlives an attempt which a step limit ends, process state (all three transactional).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 383);
+        assert_eq!(entries.len(), 386);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -477,7 +495,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 50),
                 ("forbidden", 132),
-                ("transactional", 201),
+                ("transactional", 204),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -551,6 +569,8 @@ mod tests {
             "transactionStepCharge",
             "transactionRecordReads",
             "transactionReadObjects",
+            "transactionKeep",
+            "transactionKept",
         ] {
             assert_eq!(class(name), T, "{name}");
         }

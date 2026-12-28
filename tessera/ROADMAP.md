@@ -294,7 +294,7 @@ Left by the review of ManyTalk 0.10.0's new features (2026-12-26; ADR-T01's last
 
 ## Hood items still to build
 
-Built so far: H1 to H14 (see [CHANGELOG.md](CHANGELOG.md)).
+Built so far: H1 to H17 (see [CHANGELOG.md](CHANGELOG.md)).
 
 | Item | What | When |
 |---|---|---|

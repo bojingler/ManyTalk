@@ -77,6 +77,16 @@ RemoteObject class >> remoteCopyOf: aStandIn mode: aSymbol in: copies [
 			ifFalse: [ #deepCopy ])
 ]
 
+{ #category : #'instance creation' }
+RemoteObject class >> privateNewWithOid: aByteArray [
+	"A fresh instance of the receiver, as basicNew's, whose identity hash is that of the OID
+	aByteArray, 16 bytes, from the start (ADR-T01 B.4; TESSERA edition 18 R5.4), as its stand-ins'
+	is. For the code of a home, which gives the object that OID in its table: the object does not
+	hold it."
+	<primitive: #residentNew>
+	^ InvalidArgument signal: 'RemoteObject class privateNewWithOid: takes an OID of 16 bytes as a ByteArray, and a class of remote objects that has instances (ADR-T01 B.4)'
+]
+
 { #category : #comparing }
 RemoteObject >> = anObject [
 	"The default equality of two residents: identity, as IdentityObject's (§1.7.4; ADR-T01 B.4). A

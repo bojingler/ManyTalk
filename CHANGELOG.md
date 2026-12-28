@@ -112,7 +112,9 @@ with one of these names is refused when its image is built: give it another name
   that the running attempt has written (H2), and `recordReads` with `readObjects` those that it has read
   (H14). `stepLimit:during:` ends a transaction that takes more steps than it may, with a
   `TransactionFailure` whose reason is `#stepLimit` (H3); the holder of a key can pause such a limit and
-  charge it (`stepLimit:key:during:`, `uncounted:key:`, `chargeSteps:key:`).
+  charge it (`stepLimit:key:during:`, `uncounted:key:`, `chargeSteps:key:`). Private
+  messages for TESSERA's home let one number or byte string outlive the end at such a limit (H16), and give a
+  remote object the identity hash of its ID from its allocation on (H17).
 - **Blocks that can travel** (H10). `BlockClosure >> cleanParts` takes a block apart that depends on nothing
   but the values it has captured, and `CompiledMethod >> cleanBlockAt:copying:` makes an equal one,
   also in another actor.

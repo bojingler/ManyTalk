@@ -202,11 +202,13 @@ See: ADR-019 A and its "Implementation notes (M5.0)".
 - **For TESSERA** (ADR-019 B.3 and O as amended for ADR-T01 F rows H2, H3 and H14): the
   record also keeps its step meters (`StepMeter`: the limited block's activation, its limit, its
   key, its pauses and the least counting limit at or below it), their pauses (`StepPause`) and its
-  owned reads (`OwnedReads`), whose keys and objects are its only new oops, traced with it.
-  `mt_tx::PRIMITIVES` gains seven process-state rows, all transactional:
+  owned reads (`OwnedReads`), whose keys and objects are its only new oops, traced with it, and one
+  value copied out of the heap (`Kept`), which goes to `Process.kept` where a limit ends the attempt.
+  `mt_tx::PRIMITIVES` gains nine process-state rows, all transactional:
   `transactionWrittenObjects`, `transactionStepLimit`, `transactionStepPause`,
-  `transactionStepResume`, `transactionStepCharge`, `transactionRecordReads` and
-  `transactionReadObjects`. No heap or image layout changes.
+  `transactionStepResume`, `transactionStepCharge`, `transactionRecordReads`,
+  `transactionReadObjects`, `transactionKeep` and `transactionKept`. No heap or image layout
+  changes.
 
 ## Inside an attempt
 
@@ -369,7 +371,9 @@ the one thing that ends a cleanup that loops inside a transaction. A meter opene
 (`stepLimit:key:during:`) is reached by the key's holder alone: `uncounted:key:` pauses it, its
 limit moved by the steps the pause took, and `chargeSteps:key:` lowers it, ending the attempt at the
 charge when that reaches it. A key anyone can name is refused. A retry's record starts with no
-meter.
+meter. What `privateKeep:key:` has kept outlives the end at a limit, and nothing else of the attempt does:
+`privateKeptKey:` answers it once at the `atomic:` send, so that the key's holder ends a transaction with a
+result of its own and no code of the program runs on the way.
 
 ## Grants, suspension and waiting
 

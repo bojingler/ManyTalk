@@ -235,7 +235,7 @@ others, each in `corpus/PRIMITIVES.md` with its reason): 125 safe, 2 escapeArgs,
 safe since slice WS-RG's `allocationDomainAdmits`, which only reads; 124 without `identityEqual`
 and `identityHash`, operations of the runtime since §1.7.4 of the Foundation 0.10.0; 125 with
 `exceptionIsResumable`, which only reads; 126 with `numberAsFloat`, whose answer is a fresh box
-of words; 139 with thirteen rows of TESSERA's, ADR-T01's table F, read by the same rule: the bytes,
+of words; 140 with fourteen rows of TESSERA's, ADR-T01's table F and B.4, read by the same rule: the bytes,
 the digest, the stand-in's three, the clean block's three, a clock and the check of a signature); and
 **the native frames read per kind**: a handler's search and return, an unwind's continuation, a
 fault's completion, `allocateDuring:`'s return, a parked send reissued (whose primitive `send_at`

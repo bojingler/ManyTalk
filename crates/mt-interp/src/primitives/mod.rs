@@ -797,6 +797,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // stand-in of a remote object, made by its one maker and read by the stand-ins' protocol.
     // No third column: inside a speculative attempt each is a guard (ADR-022 C.4).
     entry("standInNew", E::ManagedReadWrite, remote::stand_in_new).safe(),
+    // ADR-T01 B.4: a resident with its OID's identity hash; without a third column, as `standInNew`.
+    entry("residentNew", E::ManagedReadWrite, remote::resident_new).safe(),
     entry("standInOid", E::ImmutableRead, remote::stand_in_oid).safe(),
     entry(
         "standInTimeline",
@@ -2755,7 +2757,8 @@ mod tests {
         // And TESSERA's: slice tessera-hood-tx-float's two of a Float's IEEE bytes
         // (ADR-T01 F row H9), `floatIeeeBytes` and `floatFromIeeeBytes`; slice
         // tessera-hood-standin's three of the stand-in (ADR-T01 D.1-D.3), `standInNew`,
-        // `standInOid` and `standInTimeline`; slice tessera-hood-blocks' three of a clean block
+        // `standInOid` and `standInTimeline`, and one of a resident with its OID's identity hash
+        // (ADR-T01 F row H17), `residentNew`; slice tessera-hood-blocks' three of a clean block
         // (ADR-T01 F row H10), `blockCleanRefusal`, `blockCleanParts` and
         // `methodCleanBlockAtCopying`; slice tessera-hood-sha384's one of the digest (ADR-T01 F
         // row H6), `sha384Digest`; slice tessera-hood-bytes' two of the bulk byte copies (ADR-T01
@@ -2810,6 +2813,7 @@ mod tests {
             + 1;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
+        const RESIDENT_ROWS: usize = 1;
         const CLEAN_BLOCK_ROWS: usize = 3;
         const SHA384_ROWS: usize = 1;
         const BYTES_ROWS: usize = 2;
@@ -2823,6 +2827,7 @@ mod tests {
             MAIN_ROWS
                 + FLOAT_BYTES_ROWS
                 + STAND_IN_ROWS
+                + RESIDENT_ROWS
                 + CLEAN_BLOCK_ROWS
                 + SHA384_ROWS
                 + BYTES_ROWS

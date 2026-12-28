@@ -476,6 +476,10 @@ decision T10: "Root + stand-in bit") takes the first of ADR-006 hook 2's two res
   TESSERA edition 16 R5.4 gives the OID — its last four bytes as a big-endian unsigned Integer,
   modulo 2^30 (`stand_in::oid_hash`), the resident's too (ADR-T01 B.4) — and tag 1, immutable
   contents, so that every process reads it and none writes it.
+- **The resident's hash** (*2026-12-28*): the `residentNew` primitive (`RemoteObject class >>
+  privateNewWithOid:`) allocates an instance as `basicNew` does and writes the OID's hash over the
+  drawn one (`mt_heap::Heap::set_fresh_hash`) before it answers the object, so that no hash changes
+  that anybody has seen (§2.2). No bit says so and no layout changes.
 - **Bit 7** was left reserved by the slice (ADR-T01 D.7) and is `RESIZED` since the merge of main's
   0.9.0 (D205; the amendment of slice WS-PF6 below), so **no bit of H0 is left reserved**:
   `RESERVED_MASK`, `reserved_bits()` and `with_reserved_bits` are gone. A stand-in never carries

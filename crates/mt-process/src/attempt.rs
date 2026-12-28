@@ -176,6 +176,49 @@ pub struct StepPause {
     pub meters: u32,
 }
 
+/// What a holder of a step limit's key has the attempt keep past its own end (ADR-019 B.12 as
+/// amended for ADR-T01 B.4 and C.8, TESSERA; `Transaction privateKeep: aValue key: aKey`): copied out of
+/// the heap, since the attempt's end at a limit rolls everything else back. No rollback of an
+/// `atomicNested:` layer touches it. Where a limit ends the attempt it goes to
+/// [`crate::Process::kept`], and `Transaction privateKeptKey: aKey` answers it there once; a commit, a
+/// retry and every other end drop it with the record. The key is traced with its holder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    /// The key of the live meter it was kept under: who may read it.
+    pub key: Oop,
+    /// The value.
+    pub value: KeptValue,
+}
+
+/// The value of a [`Kept`]: what needs no object of the attempt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeptValue {
+    /// A SmallInteger.
+    Integer(i64),
+    /// The bytes of a `ByteArray`.
+    Bytes(Box<[u8]>),
+}
+
+impl KeptValue {
+    /// `bytes`, copied. Their number is the program's, so the memory is asked for: an error where
+    /// there is none.
+    pub fn of_bytes(bytes: &[u8]) -> Result<Self, std::collections::TryReserveError> {
+        let mut copy = Vec::new();
+        copy.try_reserve_exact(bytes.len())?;
+        copy.extend_from_slice(bytes);
+        Ok(KeptValue::Bytes(copy.into_boxed_slice()))
+    }
+
+    /// A copy for a reader inside the attempt, which goes on keeping the value; an error as
+    /// [`KeptValue::of_bytes`]'s.
+    pub fn try_copy(&self) -> Result<Self, std::collections::TryReserveError> {
+        match self {
+            KeptValue::Integer(integer) => Ok(KeptValue::Integer(*integer)),
+            KeptValue::Bytes(bytes) => KeptValue::of_bytes(bytes),
+        }
+    }
+}
+
 /// The end of a chain in [`OwnedReads`]' index: no further object with the same identity hash.
 const NO_NEXT: u32 = u32::MAX;
 
@@ -1629,6 +1672,10 @@ pub struct Attempt {
     /// record, so a retry starts without recording, kept by an `atomicNested:` layer's merge and
     /// discard. The attempt's mode fills it ([`OwnedReads`]).
     pub owned_reads: OwnedReads,
+    /// What the holder of a meter's key has the attempt keep past its end at a limit (B.12 as
+    /// amended for ADR-T01 B.4 and C.8, TESSERA; `Transaction privateKeep:key:`); dropped with the
+    /// record, so a retry starts without one.
+    pub kept: Option<Kept>,
 }
 
 impl Attempt {
@@ -1675,6 +1722,7 @@ impl Attempt {
             meters: Vec::new(),
             pauses: Vec::new(),
             owned_reads: OwnedReads::default(),
+            kept: None,
         }
     }
 
@@ -2008,7 +2056,7 @@ impl Attempt {
     /// root's wait. A member's link to its family is not traced: the family is its parent's
     /// to trace, once. Stripe entries and the chunks' ranges hold none; the undo filter is
     /// cleared. For TESSERA (slice tessera-hood-stepcharge) the step meters' and
-    /// pauses' keys too, and (slice tessera-hood-readset) the owned reads.
+    /// pauses' keys too, (slice tessera-hood-readset) the owned reads, and the kept value's key.
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         self.undo.trace(visitor);
         self.reads.trace(visitor);
@@ -2043,6 +2091,9 @@ impl Attempt {
         // B.3 as amended for ADR-T01 H14 (TESSERA): the owned reads, none of them in the
         // attempt's chunks (the mode leaves its own allocations out), so a discard never meets one.
         self.owned_reads.trace(visitor);
+        if let Some(kept) = &mut self.kept {
+            visitor(&mut kept.key);
+        }
     }
 }
 

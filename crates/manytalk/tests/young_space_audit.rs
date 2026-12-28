@@ -109,9 +109,9 @@ fn the_contract_states_every_rows_escape_class() {
     // `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate`, `regionCreate`); slice
     // WS-RG's safe `allocationDomainAdmits`; without `identityEqual` and `identityHash`, which the
     // runtime answers itself (§1.7.4); the safe `exceptionIsResumable` (§18.3) and `numberAsFloat`;
-    // and thirteen safe rows of TESSERA's (ADR-T01, table F), 139 in all.
+    // and fourteen safe rows of TESSERA's (ADR-T01, table F and B.4), 140 in all.
     // A change of the audit changes the counts here, in ADR-037 B.2 and in the table together.
-    assert_eq!((safe.len(), escape_args.len(), handover.len()), (139, 2, 6));
+    assert_eq!((safe.len(), escape_args.len(), handover.len()), (140, 2, 6));
     let names: BTreeSet<&str> = rows().into_iter().map(|row| row.name).collect();
     for name in safe.iter().chain(&escape_args).chain(&handover) {
         assert!(names.contains(name.as_str()), "{name} is a row");
@@ -399,6 +399,10 @@ const SAFE_PROBES: &[(&str, &str)] = &[
     (
         "standInNew",
         "RemoteStandIn for: RemoteStandInFixture oid: (bytes copyFrom: 1 to: 16) timeline: i",
+    ),
+    (
+        "residentNew",
+        "(RemoteStandInFixture privateNewWithOid: (bytes copyFrom: 1 to: 16)) identityHash",
     ),
     (
         "standInOid",

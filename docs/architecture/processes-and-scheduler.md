@@ -133,6 +133,8 @@ one load and one compare without a meter —, dropping those whose activations a
 a pause ends it there (`Process::end_pauses_above`), as an unwinding through it would, so that
 nothing outside the pause runs uncounted. The meters and pauses are the record's
 ([part 6](transactions.md#conflicts-and-retry)).
+`Process.kept` holds what the attempt that a limit ended last had kept (`Attempt.kept`, `mt_process::Kept`: a
+key, traced, and a number or bytes outside the heap), until the key's holder asks for it.
 
 ## The scheduler
 

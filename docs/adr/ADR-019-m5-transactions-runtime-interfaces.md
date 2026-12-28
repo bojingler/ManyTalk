@@ -770,6 +770,41 @@ paused and charges a count, so that the meter's owner counts its own work by suc
   (H3's path). J3's compiled attempt mode thus inherits one rule: the budget it takes is clamped at
   each dispatch, and a `ModeSwitch` ends the dispatch (ADR-036 D.3). The compiled attempt mode, as
   built, keeps it, and nothing on main changes.
+- **What outlives the limit** (*amended 2026-12-28 for ADR-T01 B.4 and C.8, TESSERA*). A discarded
+  attempt contributes nothing but "the explicitly specified reporting and irreversible
+  identity-reservation effects" (§16.1). TESSERA's home needs one of each: the number up to which a turn
+  took OIDs, which are never given out again, and the record of the rejection with which the home ends
+  the turn. An exception's escape schema could carry both, as it does where a turn ends by itself, but
+  an exception passes the handlers and cleanup blocks of the turn's code, and at a limit there is none.
+  So the reporting of the abort at a limit may carry one value.
+  - *Who.* `Transaction class >> privateKeep: aValue key: aKey` (row `transactionKeep`) and
+    `privateKeptKey: aKey` (row `transactionKept`), private messages for TESSERA's home, no part of a
+    transaction's protocol. Whoever sends them all the same needs the key of a live step limit
+    (`stepLimit:key:during:`), so it learns nothing about an attempt that it did not limit itself.
+  - *What.* A SmallInteger, or the bytes of a completed `ByteArray`, at most 2 MiB, copied out of the
+    heap when they are kept: never an object, so nothing that the attempt allocated is in anybody's
+    hands afterwards, and reading makes a new `ByteArray`. No memory for the copy ends the attempt as
+    its logs' exhaustion does.
+  - *What it tells.* What the code inside chose to write, no more than an escape schema's field of kind
+    `#immutableBytes` tells of an attempt that an exception ends. Like that field it is computed from a
+    view that no serialization has validated: at a limit nothing validates the reads. The home's are of
+    storage that its actor owns, so they need none; that is its obligation, as with `uncounted:key:`.
+  - *How many.* One a record (`Attempt.kept`), replaced by the next, but not by one under the key of a
+    limit further inside: code inside a turn that opens a limit of its own takes nothing from the home.
+    The key, an oop, is traced with it.
+    `abort_step_limit` moves it to `Process.kept`, one a process, which holds it until the key's holder
+    reads it, once, or a later limit replaces it, or the process ends. Inside the attempt it is read as
+    often as it is asked. A key that the attempt itself allocated goes with it, and the value too; so
+    does one that a child layer allocated, where that layer is discarded (`discard_layer`).
+  - *A retry* starts with an empty record: a retried attempt has kept nothing, and it hands nothing to
+    the next one. *A commit, an exception's crossing and a cancellation* drop it with the record.
+  - *A child layer* (`atomicNested:`) is of the same attempt. The undo log knows nothing of the value,
+    so the discard of a layer leaves it. That is its purpose: an OID that a discarded child took stays
+    taken.
+  - *A family's member* never has a meter, and a family does not start under a live one: nothing is kept
+    there, nor in a rule, in Level 0 (a guard) or outside a transaction.
+  - `TransactionFailure` keeps its fields, and the layout its version. Misuse is `InvalidArgument`: in
+    the body another value, one not completed or too large a one, at the send a refused key.
 - **What bounds an uncounted region.** No separate cap: a meter that does not carry the key keeps
   counting, so an owner that wants its own work bounded opens one around it — keyless, or under a
   second key it never pauses — whose limit ends the attempt as any limit does. Without one a pause
@@ -2144,6 +2179,13 @@ activations it moves below (B.12).
 |---|---|---|---|---|---|
 | `transactionRecordReads` | `Transaction class >> recordReads` | C.12 | `TransactionEffectError` (at the send inside a family member); nothing else — `nil` outside a transaction's attempt | processState | Transactional |
 | `transactionReadObjects` | `Transaction class >> readObjects` | C.12 | never (an empty Array outside a transaction's attempt) | processState | Transactional |
+
+*Amended 2026-12-28 (ADR-T01 B.4 and C.8, TESSERA):* two more rows after them:
+
+| Name | Corpus | Semantics | Signals | Effect | `TxClass` |
+|---|---|---|---|---|---|
+| `transactionKeep` | `Transaction class >> privateKeep: aValue key: aKey` | B.12 | `InvalidArgument` (in the body: neither a SmallInteger nor a `ByteArray`; at the send: a refused key) | processState | Transactional |
+| `transactionKept` | `Transaction class >> privateKeptKey: aKey` | B.12 | `InvalidArgument` (at the send: a refused key) | processState | Transactional |
 
 And to "Changed:": `collectionRun` and `reductionRun` refuse with `TransactionEffectError` before
 effect inside an attempt that records its owned reads (C.12); `byteBufferReplaceFrom` tells the

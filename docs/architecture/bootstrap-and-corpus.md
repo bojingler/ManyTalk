@@ -153,7 +153,10 @@ both and `isAbstract` answers true for both. `Object` itself stays refused as a 
 the planner, `classDefine` and the classifier alike, which name the three roots. A resident of a
 `RemoteObject` subclass is an identity object of its home's region; outside its home it is a
 stand-in ([part 2](object-header.md#formats)), made by `standInNew` alone
-(`RemoteStandIn class >> for:oid:timeline:`) and read by `standInOid` and `standInTimeline`. A
+(`RemoteStandIn class >> for:oid:timeline:`, which hands it to its class's `objectOfStandIn:`: in a
+turn at the object's home TESSERA answers the object) and read by `standInOid` and `standInTimeline`.
+A home makes a resident with `privateNewWithOid:` (`residentNew`), so that its identity hash is its
+OID's from the start, as its stand-ins' is. A
 message the protocol does not define goes to the class side's `remoteForward:arguments:to:`, and a
 copy to its `remoteCopyOf:mode:in:`; by default both signal `RemoteRouteMissing`, and TESSERA's
 packages route them to the home. A deep copy that meets a stand-in (each begins with `LocalDeepCopies`, which
@@ -205,7 +208,7 @@ to 64 slots ascending and a larger table in seven lanes, slots 1, 8, 15 and so o
   runs, no freeze. The audit read the rows in the census's ranking (WS-GC3: the administrator's
   recorded MCP sequence and the image suite) and gave 77 rows `Safe` (78 with WS-Y3's
   `collectLocalGarbage`, 125 with WS-Y3b's reads of the suite's hottest freezes, 126 with WS-RG's
-  `allocationDomainAdmits`, 139 with thirteen of TESSERA's (ADR-T01, table F); `Handover` for
+  `allocationDomainAdmits`, 140 with fourteen of TESSERA's (ADR-T01, table F and B.4); `Handover` for
   `childCreate`, `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate` and
   `regionCreate`)
   and 2 `EscapeArgs` (`actorSend`, `sharedAtPut`), each with the reason its code gives in

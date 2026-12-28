@@ -4,7 +4,8 @@ key: aKey during: aBlock opens a limit only the holder of aKey can pause or char
 aBlock key: aKey runs aBlock without the limits carrying aKey counting its steps, and they count
 again from where they stood when it ends, by a return, a non-local return, an unwinding or a
 handler search that leaves it; chargeSteps: aCount key: aKey counts aCount further steps against
-them and ends the transaction as at the limit when that reaches one. A limit without the key —
+them and ends the transaction as at the limit when that reaches one; privateKeep:key: has it
+keep a value past that end, for privateKeptKey: aKey. A limit without the key —
 an inner one the code opened itself, one of another key — counts throughout; the refusal of
 transaction-compatible collections stays while a paused limit is live; a key anyone can name is
 refused with InvalidArgument. The sibling of TransactionStepLimitTest, which tests the limit
@@ -290,6 +291,138 @@ TransactionStepChargeTest >> testAChargeOfAnotherKeyOrOutsideDoesNothing [
 					(Transaction chargeSteps: 5000 key: other) isNil
 						ifTrue: [ #uncharged ]
 						ifFalse: [ #wrong ] ] ] ])
+]
+
+{ #category : #tests }
+TransactionStepChargeTest >> testAKeptValueOutlivesTheEndAtALimit [
+	"ADR-019 B.12 (privateKeep:key:): the last value kept, also in a child that was discarded, is answered
+	once where the limit ended the transaction, and no handler or cleanup inside ran."
+	| key owned ran failure |
+	key := IdentityObject new.
+	owned := Array with: #entry.
+	ran := self markTraceStart.
+	failure := self failureOf: [
+		Transaction atomic: [
+			owned at: 1 put: #tentative.
+			Transaction stepLimit: 1000000 key: key during: [
+				[ [ Transaction privateKeep: 7 key: key.
+					self assert: (Transaction privateKeptKey: key) = 7.
+					[ Transaction atomicNested: [
+						Transaction privateKeep: #[1 2 3] key: key.
+						Error signal: 'discarded' ] ] on: Error do: [ :e | e return: nil ].
+					self assert: (Transaction privateKeptKey: key) = #[1 2 3].
+					Transaction chargeSteps: SmallInteger maxVal key: key.
+					#charged ]
+					on: Exception do: [ :e | Checkpoint reach: #stepKeptHandler. e return: nil ] ]
+					ensure: [ Checkpoint reach: #stepKeptCleanup ] ] ] ].
+	self assert: failure isStepLimit.
+	self assert: (owned at: 1) = #entry.
+	self assert: (self arrivalsAt: #stepKeptHandler since: ran) = 0.
+	self assert: (self arrivalsAt: #stepKeptCleanup since: ran) = 0.
+	self assert: (Transaction privateKeptKey: IdentityObject new) isNil description: 'another key reads nothing'.
+	self assert: (Transaction privateKeptKey: key) = #[1 2 3].
+	self assert: (Transaction privateKeptKey: key) isNil description: 'answered once'
+]
+
+{ #category : #tests }
+TransactionStepChargeTest >> testAKeyOfTheTransactionsOwnKeepsNothingPastIt [
+	"A key made inside the transaction goes with it: nobody outside can name it, so what was kept under
+	it goes too, and a collection finds nothing of it. An earlier value is replaced."
+	| key failure |
+	key := IdentityObject new.
+	self failureOf: [ Transaction atomic: [ Transaction stepLimit: 100000 key: key during: [
+		Transaction privateKeep: 1 key: key.
+		Transaction chargeSteps: SmallInteger maxVal key: key ] ] ].
+	failure := self failureOf: [ Transaction atomic: [ | inner |
+		inner := IdentityObject new.
+		Transaction stepLimit: 100000 key: inner during: [
+			Transaction privateKeep: 2 key: inner.
+			Transaction chargeSteps: SmallInteger maxVal key: inner ] ] ].
+	self assert: failure isStepLimit.
+	1 to: 200 do: [ :i | Array new: 1000 ].
+	self assert: (Transaction privateKeptKey: key) isNil
+]
+
+{ #category : #tests }
+TransactionStepChargeTest >> testAKeyOfADiscardedChildKeepsNothingPastIt [
+	"A child transaction that made the key itself takes it and the value with it when it is discarded:
+	a collection afterwards, inside the transaction or past a limit that ends it, finds nothing of the
+	key. One that is merged leaves the value to the transaction."
+	| outer failure |
+	outer := IdentityObject new.
+	failure := self failureOf: [ Transaction atomic: [
+		self keepUnderAKeyOfADiscardedChild.
+		RuntimeDiagnostics collectGarbage.
+		self keepUnderAKeyOfADiscardedChild.
+		Transaction stepLimit: 10000000 key: outer during: [ Transaction chargeSteps: SmallInteger maxVal key: outer ] ] ].
+	self assert: failure isStepLimit.
+	RuntimeDiagnostics collectGarbage.
+	self assert: (Transaction privateKeptKey: outer) isNil.
+	self failureOf: [ Transaction atomic: [ Transaction stepLimit: 10000000 key: outer during: [
+		Transaction atomicNested: [ Transaction privateKeep: 4 key: outer ].
+		Transaction chargeSteps: SmallInteger maxVal key: outer ] ] ].
+	self assert: (Transaction privateKeptKey: outer) = 4
+]
+
+{ #category : #fixture }
+TransactionStepChargeTest >> keepUnderAKeyOfADiscardedChild [
+	[ Transaction atomicNested: [ | inner |
+		inner := IdentityObject new.
+		Transaction stepLimit: 100000 key: inner during: [
+			Transaction privateKeep: 3 key: inner.
+			self assert: (Transaction privateKeptKey: inner) = 3 ].
+		Error signal: 'discarded' ] ]
+		on: Error
+		do: [ :e | self assert: e messageText = 'discarded'. e return: nil ]
+]
+
+{ #category : #tests }
+TransactionStepChargeTest >> testTheOuterLimitsKeyWinsOverAnInnerOnes [
+	"Code inside a limit that opens one of its own, with a key of its own, takes nothing from the holder
+	of the outer key; the outer key takes the place of an inner one's value, and once the inner limit
+	has ended, or was the first, its value stands until then."
+	| outer inner |
+	outer := IdentityObject new.
+	inner := IdentityObject new.
+	Transaction atomic: [ Transaction stepLimit: 10000000 key: outer during: [
+		Transaction stepLimit: 100000 key: inner during: [
+			Transaction privateKeep: 1 key: inner.
+			self assert: (Transaction privateKeptKey: inner) = 1.
+			Transaction privateKeep: 2 key: outer.
+			Transaction privateKeep: 3 key: inner.
+			self assert: (Transaction privateKeptKey: inner) isNil.
+			self assert: (Transaction privateKeptKey: outer) = 2 ].
+		Transaction privateKeep: 4 key: outer.
+		self assert: (Transaction privateKeptKey: outer) = 4 ] ]
+]
+
+{ #category : #tests }
+TransactionStepChargeTest >> testNothingIsKeptWithoutTheKeysLimit [
+	"Outside a transaction, without a live limit of the key, past a commit, and past an exception that
+	leaves the transaction, nothing is kept; another value and a key anyone can name are refused."
+	| key other |
+	key := IdentityObject new.
+	other := IdentityObject new.
+	self assert: (Transaction privateKeep: 1 key: key) isNil.
+	self assert: (Transaction privateKeptKey: key) isNil.
+	Transaction atomic: [
+		Transaction privateKeep: 1 key: key.
+		self assert: (Transaction privateKeptKey: key) isNil.
+		Transaction stepLimit: 100000 key: key during: [
+			Transaction privateKeep: 1 key: other.
+			self assert: (Transaction privateKeptKey: other) isNil.
+			Transaction privateKeep: 2 key: key ] ].
+	self assert: (Transaction privateKeptKey: key) isNil description: 'a commit'.
+	[ Transaction atomic: [
+		Transaction stepLimit: 100000 key: key during: [
+			Transaction privateKeep: 3 key: key.
+			Error signal: 'left' ] ] ] on: Error do: [ :e | e return: nil ].
+	self assert: (Transaction privateKeptKey: key) isNil description: 'an exception'.
+	self should: [ Transaction privateKeep: 'text' key: key ] raise: InvalidArgument.
+	self should: [ Transaction privateKeep: (ByteArray new: 2097153) key: key ] raise: InvalidArgument.
+	self should: [ Transaction privateKeep: (ByteArray basicNew: 3) key: key ] raise: InvalidArgument.
+	self should: [ Transaction privateKeep: 1 key: #anyone ] raise: InvalidArgument.
+	self should: [ Transaction privateKeptKey: nil ] raise: InvalidArgument
 ]
 
 { #category : #tests }

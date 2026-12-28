@@ -174,7 +174,8 @@ only the holder of aKey — a fresh object nobody else can name — can pause or
 uncounted: aBlock key: aKey runs aBlock without those limits counting its steps, and
 chargeSteps: aCount key: aKey counts aCount further steps against them, ending the transaction
 when that reaches a limit; so the owner of a turn's limit counts its own work by a table of its
-own, as TESSERA's home counts edition 18's primitives (R5.5; T47). Code inside the limit cannot
+own, as TESSERA's home counts edition 18's primitives (R5.5; T47). TESSERA's home ends a
+turn so with a result of its own (privateKeep:key:). Code inside the limit cannot
 lift it without a reference to the key — reflection on the owner's activations and objects can
 find one, a recorded limit (ADR-019 B.12) —, and inside uncounted:key: the owner runs nothing an
 application's class can override.
@@ -502,6 +503,39 @@ Transaction class >> chargeSteps: aCount key: aKey [
 	<primitive: #transactionStepCharge>
 	((aCount isKindOf: SmallInteger) and: [ aCount >= 0 ])
 		ifFalse: [ ^ InvalidArgument signal: 'Transaction chargeSteps:key: takes a non-negative SmallInteger count of steps' ].
+	^ nil
+]
+
+{ #category : #private }
+Transaction class >> privateKeep: aValue key: aKey [
+	"For TESSERA's home alone (ADR-T01 B.4, C.8; ADR-019 B.12, 'What outlives the limit'). Have the
+	running transaction keep aValue, a SmallInteger or a ByteArray of at most 2 MiB, past its own end
+	at a step limit, in place of what it kept before, and answer nil. The bytes are copied out of the
+	heap. A limit that carries aKey has to be live when the value is kept; whichever limit then ends
+	the transaction hands the value out, one without a key and one further inside too. A limit rolls
+	everything back and delivers a TransactionFailure that says no more than that; privateKeptKey:
+	answers the value there. A child transaction that is discarded takes nothing of it back; a commit,
+	a retry and an exception that leaves the transaction drop it. Outside a transaction, or with no
+	live limit carrying aKey, nothing is kept, and a value under the key of an outer limit stays. With
+	chargeSteps:key: the home ends a turn where a rejection arises: no handler, ensure: or
+	ifCurtailed: block of the turn's code runs.
+
+		Transaction privateKeep: entry key: key.
+		Transaction chargeSteps: SmallInteger maxVal key: key.
+
+	The primitive fails into this body for another value, an unfinished ByteArray among them, and
+	signals InvalidArgument itself for a refused key."
+	<primitive: #transactionKeep>
+	^ InvalidArgument signal: 'Transaction privateKeep:key: takes a SmallInteger or a completed ByteArray of at most 2 MiB'
+]
+
+{ #category : #private }
+Transaction class >> privateKeptKey: aKey [
+	"What privateKeep:key: kept (ADR-019 B.12 as amended for ADR-T01 B.4 and C.8): inside the
+	transaction, as often as it is asked; after a step limit has ended the process's last
+	transaction that one ended, once, outside any. nil where nothing was kept under aKey, whatever
+	was under another."
+	<primitive: #transactionKept>
 	^ nil
 ]
 

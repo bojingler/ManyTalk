@@ -229,7 +229,9 @@ before any other worker reaches it; `SharedHeap::is_remote` reads the bit. Nothi
 copy keeps H0 but for the GC bits, a sliding compaction moves the words as they are, and the image
 saves and restores them. The heap verifier checks after every collection that the bit marks a
 stand-in's shape alone, as the loader does
-([part 7](syntax-sources-image.md#packages-declarations-and-the-image-format)).
+([part 7](syntax-sources-image.md#packages-declarations-and-the-image-format)). `Heap::set_fresh_hash`,
+`residentNew`'s last step, writes the OID's hash over the one that the allocation of a resident drew,
+before anybody has the object (ADR-T01 B.4).
 
 ## Collection rounds
 

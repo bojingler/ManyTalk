@@ -2391,6 +2391,117 @@ pub fn prim_transaction_step_charge(
     Ok(answer_switched(process, call, nil))
 }
 
+/// The most bytes that an attempt keeps past its end ([`prim_transaction_keep`]): twice a TESSERA
+/// entry's bound. They lie outside the heap, whose limit does not count them.
+const KEPT_BYTES: usize = 2 << 20;
+
+/// `Transaction class >> privateKeep: aValue key: aKey` (`transactionKeep`; ADR-019 B.12 as amended for
+/// ADR-T01 B.4 and C.8, TESSERA): has the running attempt keep `aValue`, a SmallInteger or a
+/// `ByteArray`, in place of what it kept before, past its own end at a step limit
+/// (`mt_process::Kept`), and answers `nil`. The value is copied out of the heap: neither the
+/// rollback of an `atomicNested:` layer nor the attempt's touches it. Outside a transaction's
+/// attempt, with no live meter carrying the key, or while a value is kept under the key of a meter
+/// outside that one, nothing is kept. Fails into the method body for
+/// another value, or more than `KEPT_BYTES` (`InvalidArgument` there); no memory for the copy ends
+/// the attempt as its logs' exhaustion does; signals `InvalidArgument` before effect for a refused
+/// key ([`step_key_refused`]). Process state, transactional.
+pub fn prim_transaction_keep(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    if call.arity != 2 {
+        return Ok(PrimResult::Fail);
+    }
+    let (value, key) = (call.arg(process, 0), call.arg(process, 1));
+    let value = if let Some(integer) = value.small_integer_value() {
+        mt_process::KeptValue::Integer(integer)
+    } else if interp.is_instance_of_well_known(heap, value, well_known_classes::BYTE_ARRAY)
+        && heap.is_completed(value)
+        && heap.format(value) == mt_core::Format::Bytes
+    {
+        let bytes = heap.bytes(value);
+        if bytes.len() > KEPT_BYTES {
+            return Ok(PrimResult::Fail);
+        }
+        let Ok(copy) = mt_process::KeptValue::of_bytes(bytes) else {
+            return Ok(if in_transaction_attempt(process) {
+                PrimResult::Control(interp.abort_exhausted(heap, process))
+            } else {
+                PrimResult::Return(interp.nil)
+            });
+        };
+        copy
+    } else {
+        return Ok(PrimResult::Fail);
+    };
+    if step_key_refused(interp, heap, key) {
+        return refuse_step_key(interp, heap, process, call, "privateKeep:key:");
+    }
+    let nil = interp.nil;
+    if in_transaction_attempt(process) {
+        process.prune_step_records();
+        if let Some(attempt) = process.attempt.as_deref_mut() {
+            // The key of the outermost live meter wins: code inside a limit that opens one of its
+            // own takes nothing from the holder of the outer key.
+            let place = |key: Oop| attempt.meters.iter().position(|meter| meter.key == key);
+            let held = attempt.kept.as_ref().and_then(|kept| place(kept.key));
+            if place(key).is_some_and(|new| held.is_none_or(|old| new <= old)) {
+                attempt.kept = Some(mt_process::Kept { key, value });
+            }
+        }
+    }
+    Ok(PrimResult::Return(nil))
+}
+
+/// `Transaction class >> privateKeptKey: aKey` (`transactionKept`; ADR-019 B.12 as amended for
+/// ADR-T01 B.4 and C.8, TESSERA): what `privateKeep:key:` kept under this key — in the running
+/// attempt, as often as it is asked; outside one, by the last attempt of the process that a step
+/// limit ended, once, and for a key made outside it —, a SmallInteger or a new `ByteArray`, or
+/// `nil`. A read with another key answers `nil` and leaves the value. No memory for the copy that
+/// a read inside the attempt takes ends the attempt, as in [`prim_transaction_keep`]. Signals
+/// `InvalidArgument` for a refused key. Process state, transactional.
+pub fn prim_transaction_kept(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<PrimResult, VmError> {
+    if call.arity != 1 {
+        return Ok(PrimResult::Fail);
+    }
+    let key = call.arg(process, 0);
+    if step_key_refused(interp, heap, key) {
+        return refuse_step_key(interp, heap, process, call, "privateKeptKey:");
+    }
+    let value = if in_transaction_attempt(process) {
+        let kept = process
+            .attempt
+            .as_deref()
+            .and_then(|attempt| attempt.kept.as_ref())
+            .filter(|kept| kept.key == key);
+        match kept.map(|kept| kept.value.try_copy()).transpose() {
+            Ok(value) => value,
+            Err(_) => return Ok(PrimResult::Control(interp.abort_exhausted(heap, process))),
+        }
+    } else if process.kept.as_deref().is_some_and(|kept| kept.key == key) {
+        process.kept.take().map(|kept| kept.value)
+    } else {
+        None
+    };
+    let answer = match value {
+        None => interp.nil,
+        Some(mt_process::KeptValue::Integer(integer)) => {
+            Oop::small_integer(integer).unwrap_or(interp.nil)
+        }
+        Some(mt_process::KeptValue::Bytes(bytes)) => {
+            interp.new_byte_value(heap, process, well_known_classes::BYTE_ARRAY, &bytes)?
+        }
+    };
+    Ok(PrimResult::Return(answer))
+}
+
 /// `Transaction class >> afterCommit: aBlock` outside an attempt (ADR-019 H.4; §30.3; WS-T1.3):
 /// fails into the method body, which checks that `aBlock` is a block of no argument
 /// (`InvalidArgument` otherwise) and evaluates it at once, so that library code needs no test.
@@ -3939,7 +4050,14 @@ impl Interpreter {
             self.begin_atomic_exit(process, index, cancelled);
             return self.abort_cancelled(heap, process, index);
         }
+        // B.12 as amended for ADR-T01 B.4 and C.8: what the key's holder had it keep outlives it.
+        // A key made inside the attempt goes with it, and nobody outside could name it.
+        let kept = process.attempt.as_mut().and_then(|attempt| {
+            let kept = attempt.kept.take()?;
+            (!attempt.owns(heap, kept.key)).then_some(kept)
+        });
         self.rollback_attempt(heap, process);
+        process.kept = kept.map(Box::new);
         self.end_precedence(age);
         pop_frame(process);
         let minimal = MinimalFailure::new(mt_ledger::Reason::StepLimit, process.pid);
@@ -5214,6 +5332,15 @@ impl Interpreter {
     /// reference into a discarded chunk.
     fn discard_layer(&mut self, heap: &mut Heap, process: &mut Process, index: usize) {
         self.check_discards(heap);
+        // ADR-019 B.12, "What outlives the limit": what the attempt keeps stays, unless this layer
+        // made its key, which goes with the layer's chunks. Asked before the zone: the layer's ranges
+        // may be read again.
+        if let Some(attempt) = process.attempt.as_deref_mut()
+            && let Some(key) = attempt.kept.as_ref().map(|kept| kept.key)
+            && attempt.owns_innermost(heap, key)
+        {
+            attempt.kept = None;
+        }
         let _zone = NoAllocZone::enter();
         let Some(attempt) = process.attempt.as_deref_mut() else {
             return;

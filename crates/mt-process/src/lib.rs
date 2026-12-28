@@ -134,8 +134,8 @@ use mt_core::{
 use mt_heap::{Roots, Visit};
 
 pub use attempt::{
-    Attempt, AttemptKind, ChainMarks, Labels, Layer, MemberLink, MemberMode, OwnedReads,
-    ReadsExhausted, RetryWait, StepMeter, StepPause,
+    Attempt, AttemptKind, ChainMarks, Kept, KeptValue, Labels, Layer, MemberLink, MemberMode,
+    OwnedReads, ReadsExhausted, RetryWait, StepMeter, StepPause,
 };
 pub use frame::{
     AtomicPhase, ChildPhase, ExitTransfer, Failed, FaultCompletion, Frame, FrameKind, FrameRef,
@@ -621,6 +621,10 @@ pub struct Process {
     /// entry in the same receiving domain while unused; `Oop::NULL` when none is held. A root
     /// while held.
     pub reserved_failure: Oop,
+    /// What the attempt that a step limit ended last had kept (ADR-019 B.12 as amended for ADR-T01
+    /// B.4 and C.8, TESSERA; [`attempt::Kept`]), until `Transaction privateKeptKey:` answers it, the next
+    /// attempt that a limit ends replaces it, or the process ends. Its key is a root while held.
+    pub kept: Option<Box<attempt::Kept>>,
     /// The attempt epoch stamped on new frames (ADR-006 hook 3).
     pub epoch: u64,
     /// Interpreter steps executed (diagnostics).
@@ -731,6 +735,7 @@ impl Process {
             txn: None,
             attempt: None,
             reserved_failure: Oop::NULL,
+            kept: None,
             epoch: 0,
             steps: 0,
             priority: 1,
@@ -780,6 +785,7 @@ impl Process {
             txn,
             attempt,
             reserved_failure,
+            kept,
             epoch,
             steps,
             priority,
@@ -809,6 +815,7 @@ impl Process {
         *txn = None;
         *attempt = None;
         *reserved_failure = Oop::NULL;
+        *kept = None;
         *epoch = 0;
         *steps = 0;
         *priority = 1;
@@ -846,6 +853,7 @@ impl Process {
         // No attempt outlives its process (ADR-019 B.7); the reservation goes with it.
         self.attempt = None;
         self.reserved_failure = Oop::NULL;
+        self.kept = None;
         // Nor a speculative one (ADR-022 C.8): the table goes with its owner, a helper's hand-back
         // the last to let it go.
         self.level0 = None;
@@ -2167,6 +2175,9 @@ impl Process {
         }
         if !self.reserved_failure.is_null() {
             visitor(&mut self.reserved_failure);
+        }
+        if let Some(kept) = &mut self.kept {
+            visitor(&mut kept.key);
         }
         // ADR-020 I.5: a storage's pending count registration names its storage.
         if let Some(pending) = &mut self.pending {
@@ -3609,15 +3620,22 @@ mod tests {
             checkpoint,
         );
         record.after_commit.push(int(31));
+        // ADR-019 B.12 as amended for ADR-T01 B.4 and C.8: the keys of the kept values too.
+        let kept = |key| Kept {
+            key,
+            value: KeptValue::Integer(7),
+        };
+        record.kept = Some(kept(int(33)));
+        p.kept = Some(Box::new(kept(int(34))));
         p.attempt = Some(Box::new(record));
         p.txn = Some(AttemptId(1));
         p.reserved_failure = int(32);
         let mut seen = Vec::new();
         p.trace(Visit::Read, &mut |o| seen.push(*o));
-        assert_eq!(seen.len(), before + 3);
-        assert!([int(30), int(31), int(32)].iter().all(|o| seen.contains(o)));
+        assert_eq!(seen.len(), before + 5);
+        assert!((30..=34).all(|n| seen.contains(&int(n))));
         p.empty();
-        assert!(p.attempt.is_none() && p.reserved_failure.is_null());
+        assert!(p.attempt.is_none() && p.reserved_failure.is_null() && p.kept.is_none());
         p.attempt = Some(Box::new(Attempt::new(
             AttemptId(2),
             FrameRef {
