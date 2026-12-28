@@ -941,7 +941,7 @@ TesseraNodeCaller >> nodesHolding: anIndex [
 
 { #category : #'the relay' }
 TesseraNodeCaller class >> slowPathCaseWithPorts: someClientPorts authorityPort: aPort signalPort: anotherPort root: aRootName classes: someNames scaled: someIntervals [
-	"TM7's slice 7l, the caller's side of a path so slow that a checkpoint passes it in more time than an election waits (TESSERA §2.1, §5.1): alice commits as in relayCaseWithPorts:…, under a gate run's scaled intervals (TesseraNodeMain scale:by:), so that the group cuts a checkpoint and drops the log that a node which is away still lacks. Twelve sales with long names of orders go first: nothing dispatches them, so that each checkpoint holds some 45 KB. The entries of every commit are kept at once, before a compaction can take them. After every fifth commit a line says which nodes hold the log as of the fifth before it: 'commits <n>, held by 1 2 3'. It goes on until the harness listens on anotherPort; then the nodes' last entries are compared (differencesIn:after:within:) and the history is written, in the format's version 10. Answers as relayCaseWithPorts:… does."
+	"TM7's slice 7l, the caller's side of a path so slow that a checkpoint passes it in more time than an election waits (TESSERA §2.1, §5.1): alice commits as in relayCaseWithPorts:…, under a gate run's scaled intervals (TesseraNodeMain scale:by:), so that the group cuts a checkpoint and drops the log that a node which is away still lacks. Twelve sales with long names of orders go first: nothing dispatches them, so that each checkpoint holds some 45 KB, and it pauses 200 ms after each commit, since every commit makes the next checkpoint larger and a fast machine's would not pass the path in time. The entries of every commit are kept at once, before a compaction can take them. After every fifth commit a line says which nodes hold the log as of the fifth before it: 'commits <n>, held by 1 2 3'. It goes on until the harness listens on anotherPort; then the nodes' last entries are compared (differencesIn:after:within:) and the history is written, in the format's version 10. Answers as relayCaseWithPorts:… does."
 	| caller var made var read var mark agreed entries |
 	caller := self ports: someClientPorts authorityPort: aPort.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
@@ -967,7 +967,7 @@ TesseraNodeCaller class >> slowPathCaseWithPorts: someClientPorts authorityPort:
 			holding := caller nodesHolding: mark.
 			mark := caller collectEntriesFrom: read first.
 			Transcript show: (holding inject: 'commits ' , made printString , ', held by' into: [ :line :each | line , ' ' , each printString ]); cr ].
-		SystemClock sleepMillis: 40 ].
+		SystemClock sleepMillis: 200 ].
 	agreed := caller differencesIn: someClientPorts size after: mark - 1 within: 30000.
 	agreed isString ifTrue: [ ^ agreed ].
 	entries := caller collectedEntries.
