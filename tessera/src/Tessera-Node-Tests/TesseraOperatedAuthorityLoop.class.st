@@ -13,7 +13,7 @@ TesseraOperatedAuthorityLoop class >> run: anAuthority inbox: anInbox port: aCel
 	anAuthority obeying: #('ops').
 	loop := self authority: anAuthority home: 1 inbox: anInbox connections: (TesseraConnections trust: anAuthority trust).
 	loop enrollingWith: TesseraTrustSuite masterSecretName announcing: [ :line | Transcript show: line; cr ].
-	^ TesseraTestDeployment run: { loop } after: [ aCell at: 1 put: (loop listenOn: 0) ]
+	^ TesseraTestDeployment runToComeBack: loop port: aCell
 ]
 
 { #category : #inbox }

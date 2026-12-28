@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraLoopRestTest,
 	#superclass : #TestCase,
-	#instVars : [ 'loop', 'inbox', 'connections', 'timer' ],
+	#instVars : [ 'loop', 'inbox', 'connections', 'timer', 'began' ],
 	#category : 'Tessera-Node-Tests'
 }
 
@@ -26,6 +26,7 @@ TesseraLoopRestTest >> setUp [
 	loop raft timeout: 200000 random: (TesseraSeededRandom seed: 7) into: actions.
 	loop perform: actions.
 	self assert: loop raft isLeader.
+	began := loop now.
 	self quieten
 ]
 
@@ -40,10 +41,11 @@ TesseraLoopRestTest >> quieten [
 
 { #category : #helpers }
 TesseraLoopRestTest >> assertRest: aDeadline [
-	"The loop rests until aDeadline, in milliseconds from now, but for what passed meanwhile."
-	| rest |
+	"The loop rests until aDeadline, in milliseconds from when it was set, and that is the shortest which the test set: no longer, and no shorter than by what passed since the test began, however slow the machine is (2 ms for the rounding)."
+	| rest passed |
 	rest := loop restMillis.
-	self assert: (rest <= aDeadline and: [ rest > (aDeadline - 500) ]) description: 'a rest of ' , rest printString , ' for a deadline in ' , aDeadline printString
+	passed := loop now - began.
+	self assert: (rest <= aDeadline and: [ rest >= (aDeadline - passed - 2) ]) description: 'a rest of ' , rest printString , ' for a deadline in ' , aDeadline printString , ', ' , passed printString , ' ms after the beginning'
 ]
 
 { #category : #helpers }

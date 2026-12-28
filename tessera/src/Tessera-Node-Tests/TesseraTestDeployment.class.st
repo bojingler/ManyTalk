@@ -90,6 +90,46 @@ TesseraTestDeployment class >> listen: someLoops [
 ]
 
 { #category : #loops }
+TesseraTestDeployment class >> answerTo: aSelector with: someArguments at: anInbox of: aTask within: milliseconds [
+	"What the loop that aTask runs answers to a question on anInbox, or nil when nothing comes in time. Where aTask ended on an error instead, as that of an authority which finds its port taken when it comes back, the error is signalled here at once, and no test waits for what nobody answers."
+	| cell deadline |
+	cell := SharedQueue new: 1.
+	(SharedQueue on: anInbox) nextPut: { aSelector. someArguments asReadOnlyCopy. cell reference } asReadOnlyCopy.
+	deadline := SystemClock monotonicMillis + milliseconds.
+	[ cell isEmpty ] whileTrue: [
+		(aTask observation isPending not and: [ cell isEmpty ]) ifTrue: [
+			aTask value.
+			^ nil ].
+		SystemClock monotonicMillis > deadline ifTrue: [ ^ nil ].
+		SystemClock sleepMillis: 20 ].
+	^ cell next
+]
+
+{ #category : #loops }
+TesseraTestDeployment class >> runToComeBack: aLoop port: aCell [
+	"Run aLoop until it is stopped, its port on aCell once it listens. A test may have it down for a while and back on that port (TesseraAuthorityLoop crash, restart), which nobody else may take meanwhile: see signBeside:. The sign stands for as long as I run aLoop, whether aLoop listens or not."
+	| var sign |
+	^ [ self run: { aLoop } after: [
+		sign := self signBeside: aLoop.
+		aCell at: 1 put: sign port - 1 ] ]
+			ensure: [ sign isNil ifFalse: [ sign close ] ]
+]
+
+{ #category : #loops }
+TesseraTestDeployment class >> signBeside: aLoop [
+	"Have aLoop listen on loopback at an even port from 10,002 to 19,998, and answer a listener at the odd one above it, which nobody connects to: whoever runs a loop so, in this process or another, takes both or neither, and so passes over the pair of a loop that is down. The ports lie below those that Linux, macOS and Windows give out by themselves unless they are told otherwise, where a port that is free for a moment goes to any connection of any process, and below 20,000, where the cases across processes begin to draw theirs (free_ports in crates/manytalk/tests/tessera_harness)."
+	| random var why |
+	random := Random new.
+	200 timesRepeat: [ | sign |
+		sign := [ TesseraConnections listenerAt: 10001 + (2 * (random nextInt: 4999)) ] on: NetError do: [ :e | why := e messageText. e return: nil ].
+		sign isNil ifFalse: [ | taken |
+			taken := [ aLoop listenOn: sign port - 1 ] on: NetError do: [ :e | why := e messageText. e return: nil ].
+			taken isNil ifFalse: [ ^ sign ].
+			sign close ] ].
+	^ self error: 'no two free ports for a loop that is to come back: ' , why printString
+]
+
+{ #category : #loops }
 TesseraTestDeployment class >> run: someLoops after: aBlock [
 	"Run someLoops until each is stopped (TesseraNodeLoop class >> run:), after aBlock, what is left to do for them once they listen, or before. A process that is ended in aBlock, as that of a test that is cut off at its limit, stops them too: a listener that stays open holds the tests that come after it in the same process to its rule on pending connections."
 	^ [ aBlock value.
@@ -105,11 +145,11 @@ TesseraTestDeployment class >> stop: someLoops [
 
 { #category : #loops }
 TesseraTestDeployment class >> runAuthorityOf: aDeploymentName leaseMillis: aMillis homes: aHomeCount inbox: anInbox port: aCell [
-	"Run the authority's loop in this process, listening on a port the system chooses, which goes on aCell, until it is stopped."
+	"Run the authority's loop in this process, listening on a port that is its own while it is down too (runToComeBack:port:), which goes on aCell, until it is stopped."
 	| authority loop |
 	authority := self authorityOf: aDeploymentName leaseMillis: aMillis homes: aHomeCount.
 	loop := TesseraAuthorityLoop authority: authority home: 1 inbox: anInbox connections: (TesseraConnections trust: authority trust).
-	^ self run: { loop } after: [ aCell at: 1 put: (loop listenOn: 0) ]
+	^ self runToComeBack: loop port: aCell
 ]
 
 { #category : #machines }
@@ -174,7 +214,7 @@ TesseraTestDeployment class >> runAuthorityOf: aDeploymentName leaseMillis: aMil
 	authority issuer period: aPeriod * 1000 bound: TesseraProfile revocationsBound.
 	loop := TesseraAuthorityLoop authority: authority home: 1 inbox: anInbox connections: (TesseraConnections trust: authority trust).
 	loop enrollingWith: TesseraTrustSuite masterSecretName announcing: [ :line | Transcript show: line; cr ].
-	^ self run: { loop } after: [ aCell at: 1 put: (loop listenOn: 0) ]
+	^ self runToComeBack: loop port: aCell
 ]
 
 { #category : #machines }

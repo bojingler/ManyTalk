@@ -4,7 +4,7 @@ The image that runs these needs the kernel's carrier (NetSocket secureAs:); they
 Class {
 	#name : #TesseraConnectionsTest,
 	#superclass : #TesseraTrustTestCase,
-	#instVars : [ 'all', 'strangers', 'reports' ],
+	#instVars : [ 'all', 'strangers', 'reports', 'machines' ],
 	#category : 'Tessera-Node-Tests'
 }
 
@@ -15,6 +15,7 @@ TesseraConnectionsTest >> connectionsUnder: aTrust [
 	made := TesseraConnections trust: aTrust.
 	made reporter: [ :link :text | reports addLast: text ].
 	all addLast: made.
+	machines addLast: made.
 	^ made
 ]
 
@@ -42,6 +43,7 @@ TesseraConnectionsTest >> listen: someConnections [
 TesseraConnectionsTest >> setUp [
 	super setUp.
 	all := OrderedCollection new.
+	machines := OrderedCollection new.
 	strangers := OrderedCollection new.
 	reports := OrderedCollection new
 ]
@@ -66,8 +68,9 @@ TesseraConnectionsTest >> stranger: aPort [
 
 { #category : #running }
 TesseraConnectionsTest >> tearDown [
+	"Every machine that the test made is closed, also one that all lacks just then because it is not to be stepped: a listener left open holds the later tests of this process to its rule on pending connections."
 	strangers do: [ :each | each close ].
-	all do: [ :each | each close ].
+	machines do: [ :each | each close ].
 	super tearDown
 ]
 

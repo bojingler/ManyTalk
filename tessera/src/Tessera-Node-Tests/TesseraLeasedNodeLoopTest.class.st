@@ -26,12 +26,8 @@ TesseraLeasedNodeLoopTest >> askAuthority: aSelector [
 
 { #category : #helpers }
 TesseraLeasedNodeLoopTest >> askAuthority: aSelector within: milliseconds [
-	"The authority loop's answer to a question, or nil when none comes in time."
-	| cell |
-	cell := SharedQueue new: 1.
-	(SharedQueue on: authorityInbox) nextPut: { aSelector. #(). cell reference } asReadOnlyCopy.
-	(self waitUntil: [ cell isEmpty not ] millis: milliseconds) ifFalse: [ ^ nil ].
-	^ cell next
+	"The authority loop's answer to a question, or nil when none comes in time; an error where its Task ended on one."
+	^ TesseraTestDeployment answerTo: aSelector with: #() at: authorityInbox of: authorityTask within: milliseconds
 ]
 
 { #category : #running }
@@ -103,7 +99,7 @@ TesseraLeasedNodeLoopTest >> tearDown [
 	"The node loops stopped (TesseraNodeLoopTest tearDown), then the authority's, once."
 	super tearDown.
 	authorityInbox isNil ifTrue: [ ^ self ].
-	self askAuthority: #stop within: TesseraTestDeployment stoppingMillis.
+	authorityTask observation isPending ifTrue: [ self askAuthority: #stop within: TesseraTestDeployment stoppingMillis ].
 	authorityInbox := nil
 ]
 

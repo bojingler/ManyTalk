@@ -14,12 +14,8 @@ TesseraAuthorityLoopTest >> ask: aSelector [
 
 { #category : #helpers }
 TesseraAuthorityLoopTest >> ask: aSelector within: milliseconds [
-	"The loop's answer to a question, or nil when none comes in time."
-	| cell |
-	cell := SharedQueue new: 1.
-	(SharedQueue on: inbox) nextPut: { aSelector. #(). cell reference } asReadOnlyCopy.
-	(self waitUntil: [ cell isEmpty not ] millis: milliseconds) ifFalse: [ ^ nil ].
-	^ cell next
+	"The loop's answer to a question, or nil when none comes in time; an error where its Task ended on one."
+	^ TesseraTestDeployment answerTo: aSelector with: #() at: inbox of: task within: milliseconds
 ]
 
 { #category : #helpers }
@@ -70,7 +66,7 @@ TesseraAuthorityLoopTest >> tearDown [
 	"Close every client, stop the loop and wait until it has answered."
 	inbox isNil ifTrue: [ ^ self ].
 	clients do: [ :each | [ each close ] on: Error do: [ :e | e return: nil ] ].
-	self ask: #stop within: TesseraTestDeployment stoppingMillis
+	task observation isPending ifTrue: [ self ask: #stop within: TesseraTestDeployment stoppingMillis ]
 ]
 
 { #category : #tests }
@@ -87,6 +83,19 @@ TesseraAuthorityLoopTest >> testACrashKeepsWhatWasRecorded [
 	self assert: (TesseraStatement fromSigned: ((self clientAs: 'alice') sessionFor: 'alice')) body first > first description: 'the sessions issued before the crash are replayed (ASES)'.
 	self assert: ((self clientAs: 'node-1') lease: request within: 3000) = granted description: 'a grant recorded before the crash is answered again (L1717)'.
 	self assert: (self clientAs: 'node-1') facts = facts
+]
+
+{ #category : #tests }
+TesseraAuthorityLoopTest >> testAPortThatIsTakenIsAnErrorAtOnce [
+	"While the tests' authority is down, the port beside its own is still taken, the sign by which another run of tests passes both over (TesseraTestDeployment signBeside:). Where somebody has its own port all the same, whoever asks it to come back is told so at once, and not when the test's time is over."
+	| began taken told |
+	self assert: (self ask: #crash) equals: true.
+	self should: [ TesseraConnections listenerAt: self port + 1 ] raise: NetError.
+	taken := TesseraConnections listenerAt: self port.
+	began := SystemClock monotonicMillis.
+	told := [ [ self ask: #restart ] on: IndependentFailure do: [ :e | e return: e messageText ] ] ensure: [ taken close ].
+	self assert: (told includesSubstring: 'NetError').
+	self assert: SystemClock monotonicMillis - began < 10000
 ]
 
 { #category : #tests }

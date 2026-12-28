@@ -82,11 +82,10 @@ TesseraRotatingFleetTest >> startAuthority: anInbox cell: aCell [
 
 { #category : #helpers }
 TesseraRotatingFleetTest >> askAuthority: aSelector with: someArguments [
-	| cell |
-	cell := SharedQueue new: 1.
-	(SharedQueue on: authorityInbox) nextPut: { aSelector. someArguments asReadOnlyCopy. cell reference } asReadOnlyCopy.
-	self assert: (self waitUntil: [ cell isEmpty not ] millis: self patience) description: 'the authority answers'.
-	^ cell next
+	| answer |
+	answer := TesseraTestDeployment answerTo: aSelector with: someArguments at: authorityInbox of: authorityTask within: self patience.
+	self assert: answer notNil description: 'the authority answers'.
+	^ answer
 ]
 
 { #category : #helpers }
