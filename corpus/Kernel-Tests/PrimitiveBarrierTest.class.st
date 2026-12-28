@@ -156,8 +156,8 @@ PrimitiveBarrierTest >> testBuilderCountBeyondTheBufferFails [
 	self assert: 100 equals: (builder instVarAt: 2)
 ]
 
-{ #category : #tests }
-PrimitiveBarrierTest >> testASpoiledStringBuilderAnswersOrSignals [
+{ #category : #fixture }
+PrimitiveBarrierTest >> spoilSlot: slot [
 	"§4.4: a program can put anything into the slots of a builder. Every message of the class then answers,
 	or signals an Error (a count of characters that one more did not fit into stopped the whole runtime
 	before), and an append that is refused writes nothing."
@@ -167,19 +167,33 @@ PrimitiveBarrierTest >> testASpoiledStringBuilderAnswersOrSignals [
 		String new: 40 withAll: $x. ByteArray new: 40. StringBuilder new. StringBuilder. -1. 0. 1. 3. 4. 31. 32. 33. 40.
 		SmallInteger maxVal. SmallInteger minVal. SmallInteger maxVal + 1 }.
 	#(#own #shared) do: [ :where |
-		1 to: 3 do: [ :slot |
-			kinds do: [ :kind |
-				self spoiledMessages do: [ :message | | builder before |
-					builder := where == #own
-						ifTrue: [ StringBuilder new ]
-						ifFalse: [ shared allocateDuring: [ StringBuilder new ] ].
-					builder nextPutAll: 'abcd'.
-					"Another domain's object is refused where it is stored."
-					[ builder instVarAt: slot put: kind ] on: BoundaryViolation do: [ :e | e return: nil ].
-					before := (1 to: 3) collect: [ :i | builder instVarAt: i ].
-					[ shared allocateDuring: [ message value: builder ] ] on: Error do: [ :e |
-						1 to: 3 do: [ :i | self assert: (before at: i) == (builder instVarAt: i) ].
-						e return: nil ] ] ] ] ]
+		kinds do: [ :kind |
+			self spoiledMessages do: [ :message | | builder before |
+				builder := where == #own
+					ifTrue: [ StringBuilder new ]
+					ifFalse: [ shared allocateDuring: [ StringBuilder new ] ].
+				builder nextPutAll: 'abcd'.
+				"Another domain's object is refused where it is stored."
+				[ builder instVarAt: slot put: kind ] on: BoundaryViolation do: [ :e | e return: nil ].
+				before := (1 to: 3) collect: [ :i | builder instVarAt: i ].
+				[ shared allocateDuring: [ message value: builder ] ] on: Error do: [ :e |
+					1 to: 3 do: [ :i | self assert: (before at: i) == (builder instVarAt: i) ].
+					e return: nil ] ] ] ]
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testAStringBuilderWithASpoiledBufferAnswersOrSignals [
+	self spoilSlot: 1
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testAStringBuilderWithASpoiledByteCountAnswersOrSignals [
+	self spoilSlot: 2
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testAStringBuilderWithASpoiledCharacterCountAnswersOrSignals [
+	self spoilSlot: 3
 ]
 
 { #category : #tests }
