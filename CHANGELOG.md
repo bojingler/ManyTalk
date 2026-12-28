@@ -375,16 +375,18 @@ with one of these names is refused when its image is built: give it another name
 
 - **Source text that nests deeply no longer ends the whole system** (§28.3; ADR-004's amendment). Some thousand
   strings joined with `,` in one expression, or as many parentheses, blocks or literal arrays one in another,
-  overflowed the stack of the thread that compiled them, and with it every process and every open workspace was
-  gone: from about 550 levels on a worker, and from about 2,200 on the main thread, a chain of messages from 2,400
-  and 10,000. It took one `Compiler evaluate:`, from a page or over MCP too. Now such a source compiles and runs. More
+  overflowed the stack of the thread that compiled them, and with it every process and every open workspace was gone:
+  from about 550 levels on a worker, and from about 2,200 on the main thread, a chain of messages from 2,400 and
+  10,000. It took one `Compiler evaluate:`, from a page or over MCP too. Now such a source compiles and runs. More
   than 32,768 levels, or 4,096 blocks one in another, is a `CompilationError` with its position, "nested too deep",
   and a compile error of `manytalk build`; both are more than any stack held before. "Too many captured variables" is
-  one too: the blocks of a method capture at most 1,048,576 together, each variable counted in every block that captures
-  it, for half a megabyte of source could take 12 GB. A `MethodModel` whose literals nest compiles as well, and
-  `disassembly` shows it; one that shares its parts so often that they would fill the memory written out is refused. A
-  header in a source file nests at most 256 arrays and dictionaries.
-  A save in the running image is held to the same bounds, with the same error, so that the project still builds.
+  one too: the blocks of a method capture at most 1,048,576 together, each variable counted in every block that
+  captures it, for half a megabyte of source could take 12 GB. That refuses methods that 0.10.0 compiled: more than
+  1,448 blocks one in another whose innermost uses an argument of each, or fewer blocks with many arguments each. A
+  `MethodModel` whose literals nest compiles as well, and `disassembly` shows it; one that shares its parts so often
+  that they would fill the memory written out is refused. A header in a source file nests at most 256 arrays and
+  dictionaries. A save in the running image is held to the same bounds, with the same error, so that the project still
+  builds.
 - **Find references sees blocks of any depth.** A class or a global that is read more than 64 blocks deep in a method
   was not found there, and nothing said so.
 - **Loops one in another compile in time.** The compiler, and the one in the image, looked through the body of an
@@ -598,7 +600,8 @@ with one of these names is refused when its image is built: give it another name
 - **Short pieces of work inside one transaction scale less than we want** (D242): the 0.10 series is held to
   2.5 times one worker's speed on 15 workers, as 0.9 was; 5 times stays an open target.
 - **A worker can still hold up the processes in its queue while every other worker is busy** (§27.2):
-  during one long computation in the runtime, such as the product of two very large integers; during
+  during one long computation in the runtime, such as the product of two very large integers, or the
+  compilation of some thousand loops one in another, which takes a second or two and lets collections wait too; during
   a call when no other worker is free of such calls, with `--workers 1` for example; and while `serve`
   and `mcp` do their own work between two turns of the program. And a garbage collection waits for a call
   that reads the clock, asks for random bytes, opens a listener, closes a connection, or writes to the

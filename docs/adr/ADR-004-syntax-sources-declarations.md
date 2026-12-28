@@ -783,9 +783,11 @@ innermost uses all of them, are half a megabyte of source and took 12.7 GB. So t
 have 1,048,576 entries for variables together at most (`MAX_CAPTURES`, `CodeGenerator class >>
 maxCaptures`). One more is the error "too many captured variables" at the variable, of the kind of "too
 many literals", from both compilers. An entry is one variable in one block that captures it. The method of
-the corpus with the most has 65. 1,448 blocks one in another whose innermost uses one argument of each
-are within the bound, and 512 with eight. That is the one thing refused that some thread of 0.10.0
-compiled: its main thread held 2,700 such blocks, a worker 640.
+the corpus with the most has 65.
+
+This bound refuses methods that 0.10.0 compiled. More than 1,448 blocks one in another whose innermost uses
+an argument of each: its main thread held 2,700 blocks. And fewer blocks with many arguments each, all used
+by the innermost: 640 blocks, which a worker held too, may have five each now, not six.
 
 **The stack.** The parser counts the height of what it builds. Up to 64 levels are read, compiled and
 dropped on the stack the caller has, which is every method that a person writes. A higher source is read
