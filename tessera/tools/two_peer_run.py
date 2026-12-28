@@ -544,8 +544,10 @@ def statements(gate: Gate) -> list[Case]:
             shutil.copytree(gate.work / "guest-1", place / "guest-1")
             statement, *chain = by_peer(kind)
             given = {"as signed": statement, **altered(statement)}
-            asked = " ".join(
-                f"TesseraGatePeer verify: '{each}' credential: '{chain[0]}' issuer: '{chain[1]}'."
+            # The credentials once: Linux takes no single argument of more than 128 KB.
+            asked = f"| credential issuer | credential := '{chain[0]}'. issuer := '{chain[1]}'. "
+            asked += " ".join(
+                f"TesseraGatePeer verify: '{each}' credential: credential issuer: issuer."
                 for each in given.values()
             )
             said = gate.port(place / "guest-1", asked)
