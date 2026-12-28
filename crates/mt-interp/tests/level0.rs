@@ -662,15 +662,15 @@ fn every_resolution_point_resolves_before_its_effect() {
 #[test]
 fn a_full_table_runs_the_next_send_inline() {
     // ADR-022 C.2: eight slots; the ninth independent candidate send of one frame finds none and
-    // runs inline — never a failure, never a wait.
+    // runs inline — never a failure, never a wait. The answer is a short number, so that printing it
+    // issues no attempts that count.
     let source = "| a b c d e f g h i | a := 20 factorial. b := 21 factorial. \
                   c := 22 factorial. d := 23 factorial. e := 24 factorial. f := 25 factorial. \
                   g := 26 factorial. h := 27 factorial. i := 28 factorial. \
-                  a + b + c + d + e + f + g + h + i";
+                  (a + b + c + d + e + f + g + h + i) \\\\ 1000003";
     let (_, counts) = both(1, source);
-    // At most eight of the nine sends ran as attempts, all accepted at the sum. Since slice
-    // WS-L1.5 (lever 2) their slots are freed at their acceptance, so the answer's `printString`
-    // issues attempts of its own after them, which its writes drop: the accepted ones count.
+    // At most eight of the nine sends ran as attempts, all accepted at the sum. Their slots are
+    // freed at their acceptance (slice WS-L1.5, lever 2).
     assert!(counts.accepted <= 8, "{counts:?}");
     assert!(counts.candidates > counts.attempts, "{counts:?}");
 }

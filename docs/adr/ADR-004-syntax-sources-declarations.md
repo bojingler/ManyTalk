@@ -840,8 +840,11 @@ limb each (counted: n² / 173), seconds and not minutes. Digits in a radix that 
 and take no arithmetic. That is how a `LargeInteger` of a `MethodModel` is handed to the lowering, whose text
 nobody else reads (`mt_interp::compiled_code`); it went through decimal digits twice. The literal has no
 bound on its digits (§1.11 knows none). The work can neither be cancelled nor be cut into steps: it lies in
-the midst of a compilation or a lowering that is one primitive. `asNumber`, `readFrom:` and `printString` of
-a large integer go digit by digit too, but in the image, where a process can be interrupted and nobody waits.
+the midst of a compilation or a lowering that is one primitive. `asNumber`, `readFrom:`, `Json parse:` and
+`printString` work in the image. They put a long number together from halves and divide it into halves, and
+what they need of multiplication and division they ask for in pieces: one of them takes four million steps of
+one limb at most, some milliseconds (`LongArithmetic >> mostWork`). Between two pieces the process can be
+interrupted, and a collection waits no longer than for one. The work still grows with the square of the length.
 
 **What was decided for a send is kept**, in both compilers (`Compiler::inline_form`, `CodeGenerator >>
 inlineFormOf:`). Whether a send is compiled inline depends on what the blocks in it capture, and that on

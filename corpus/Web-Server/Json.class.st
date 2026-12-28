@@ -312,15 +312,14 @@ Json >> hexValueOfCode: code [
 { #category : #reading }
 Json >> parseNumber [
 	"RFC 8259 section 6. Without a fraction or exponent the result is an Integer, otherwise a Float."
-	| var negative integerStart integerPart integerDigits var fractionPart var fractionDigits var exponent var isFloat var value |
+	| var negative integerStart integerDigits var fractionDigits var exponent var isFloat mantissa value |
 	negative := false.
 	self peekCode = 45 ifTrue: [ negative := true. self nextCode ].
 	(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected in JSON number' ].
 	integerStart := position.
-	integerPart := self parseDigits.
+	self skipDigits.
 	integerDigits := position - integerStart.
 	(integerDigits > 1 and: [ (text at: integerStart) asInteger = 48 ]) ifTrue: [ ^ self error: 'leading zero in JSON number' ].
-	fractionPart := 0.
 	fractionDigits := 0.
 	exponent := 0.
 	isFloat := false.
@@ -329,7 +328,7 @@ Json >> parseNumber [
 		isFloat := true.
 		start := position.
 		(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected after the decimal point' ].
-		fractionPart := self parseDigits.
+		self skipDigits.
 		fractionDigits := position - start ].
 	(self peekCode = 101 or: [ self peekCode = 69 ]) ifTrue: [ | var exponentNegative |
 		self nextCode.
@@ -340,18 +339,26 @@ Json >> parseNumber [
 		(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected in JSON exponent' ].
 		exponent := self parseDigits.
 		exponentNegative ifTrue: [ exponent := exponent negated ] ].
-	isFloat ifFalse: [ ^ negative ifTrue: [ integerPart negated ] ifFalse: [ integerPart ] ].
+	"The digits before the point and those after it write one number."
+	mantissa := Integer base: 10 digits: integerDigits + fractionDigits at: [ :index |
+		(text at: integerStart - 1 + index + (index > integerDigits ifTrue: [ 1 ] ifFalse: [ 0 ])) asInteger - 48 ].
+	isFloat ifFalse: [ ^ negative ifTrue: [ mantissa negated ] ifFalse: [ mantissa ] ].
 	value := NumberParts
-		floatOf: integerPart * (10 raisedTo: fractionDigits) + fractionPart
+		floatOf: mantissa
 		digits: integerDigits + fractionDigits
 		scale: exponent - fractionDigits.
 	^ negative ifTrue: [ value negated ] ifFalse: [ value ]
 ]
 
 { #category : #private }
+Json >> skipDigits [
+	[ self isDigitCode: self peekCode ] whileTrue: [ position := position + 1 ]
+]
+
+{ #category : #private }
 Json >> parseDigits [
 	| before |
 	before := position - 1.
-	[ self isDigitCode: self peekCode ] whileTrue: [ position := position + 1 ].
+	self skipDigits.
 	^ Integer base: 10 digits: position - 1 - before at: [ :index | (text at: before + index) asInteger - 48 ]
 ]

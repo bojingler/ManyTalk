@@ -179,19 +179,32 @@ NumberParts class >> floatOf: mantissa digits: digits scale: scale [
 	range of Float doesn't need: from 10 raisedTo: 309 on the value is infinite, and below
 	10 raisedTo: -324, less than half of the smallest Float, it is 0. In between the calculation is
 	exact and rounded once; where the mantissa and the power are exact Floats themselves, their
-	product or quotient is that already."
+	product or quotient is that already. The digits may be a client's text, so no single step takes
+	long however many they are (LongArithmetic)."
 	| power |
 	mantissa = 0 ifTrue: [ ^ 0.0 ].
 	scale > 308 ifTrue: [ ^ Float infinity ].
 	digits + scale < -324 ifTrue: [ ^ 0.0 ].
-	power := 10 raisedTo: scale abs.
+	(self isInfinite: mantissa scale: scale) ifTrue: [ ^ Float infinity ].
+	power := scale abs > 1000
+		ifTrue: [ LongArithmetic new raise: 10 to: scale abs ]
+		ifFalse: [ 10 raisedTo: scale abs ].
 	(mantissa <= 9007199254740992 and: [ scale abs <= 22 ]) ifTrue: [
 		^ scale >= 0
 			ifTrue: [ mantissa asFloat * power asFloat ]
 			ifFalse: [ mantissa asFloat / power asFloat ] ].
 	^ scale >= 0
-		ifTrue: [ (mantissa * power) asFloat ]
+		ifTrue: [ (LongArithmetic new times: mantissa by: power) asFloat ]
 		ifFalse: [ self quotientFloatOf: mantissa over: power ]
+]
+
+{ #category : #'float conversion' }
+NumberParts class >> isInfinite: mantissa scale: scale [
+	"Whether the length of mantissa says by itself that mantissa * (10 raisedTo: scale) is
+	2 raisedTo: 1024 at least, scale being below 0. Then no quotient of a million digits needs to be
+	computed. A LargeInteger of n bytes is 2 raisedTo: 8 * n - 9 at least, and 10 is less than
+	2 raisedTo: 3.322."
+	^ scale < 0 and: [ mantissa isSmallInteger not and: [ (mantissa basicSize * 8 - 9) * 1000 + (scale * 3322) >= 1024000 ] ]
 ]
 
 { #category : #'float conversion' }
@@ -201,13 +214,12 @@ NumberParts class >> quotientFloatOf: aNumerator over: aDenominator [
 	lowest bit can stand for a remainder; Integer >> asFloat rounds it once, and the power of two
 	scales the result exactly. Below the normal numbers the quotient is taken to 1076 binary places,
 	two more than the smallest Float has, and the scaling is what rounds."
-	| shift var quotient numerator remainder |
+	| shift both var quotient |
 	aNumerator = 0 ifTrue: [ ^ 0.0 ].
 	shift := ((55 + (self bitLengthOf: aDenominator) - (self bitLengthOf: aNumerator)) max: 0) min: 1076.
-	numerator := aNumerator bitShift: shift.
-	quotient := numerator // aDenominator.
-	remainder := numerator \\ aDenominator.
-	remainder = 0 ifFalse: [ quotient := quotient bitOr: 1 ].
+	both := LongArithmetic new divide: (aNumerator bitShift: shift) by: aDenominator.
+	quotient := both at: 1.
+	(both at: 2) = 0 ifFalse: [ quotient := quotient bitOr: 1 ].
 	^ self scaleFloat: quotient asFloat downBy: shift
 ]
 
@@ -335,8 +347,8 @@ NumberParts >> integerValue [
 		ifTrue: [ digits ]
 		ifFalse: [
 			exponent > 0
-				ifTrue: [ digits * (radix raisedTo: exponent) ]
-				ifFalse: [ digits // (radix raisedTo: exponent negated) ] ].
+				ifTrue: [ LongArithmetic new times: digits by: (radix raisedTo: exponent) ]
+				ifFalse: [ (LongArithmetic new divide: digits by: (radix raisedTo: exponent negated)) at: 1 ] ].
 	^ negative ifTrue: [ scaled negated ] ifFalse: [ scaled ]
 ]
 

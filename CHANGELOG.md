@@ -688,7 +688,8 @@ with one of these names is refused when its image is built: give it another name
   heap's limit allows. In 0.10.1 and before.
 - **An Integer of very many digits is read and printed without a long multiplication or division for each digit**, by
   `asInteger`, `asNumber`, `readFrom:`, `Json parse:`, the in-image compiler and `printString`. With 100,000 digits each of
-  them took about 17 seconds, and four times as long for twice as many. In 0.10.1 and before.
+  them took about 17 seconds, and four times as long for twice as many. In 0.10.1 and before. No step of it takes
+  longer than some milliseconds however long the number is, so other processes and a cancellation don't wait for it.
 
 ### Known limits
 
