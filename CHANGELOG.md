@@ -707,6 +707,10 @@ with one of these names is refused when its image is built: give it another name
   longer one far more. Now a Float is computed from the first 800 digits and from whether anything but zeros
   follows them. That is as exact: every text denotes the same Float as before. Integers and scaled decimals keep all
   their digits, and a very long Integer still takes its time, in short steps.
+- **A message with more than 4,096 arguments no longer ends the whole program** on a Mac with Apple silicon when it runs
+  as compiled code. An instruction there holds 12 bits of that number, so the program ended with "immediate 5000 not
+  encodable" unless it was a multiple of 4,096; now it takes two instructions. Under `--jit off`, on the reference
+  executor and on other machines such a message always ran. In 0.8.0 to 0.10.2.
 - **Compiled code's table of methods is as long as it needs to be when many workers run new methods at once.** A
   worker that had waited while another one doubled the table doubled it again, and that made others wait and do the
   same. 16 tasks that ran 250 new blocks each on 16 workers left a table of 4 MiB where 64 KiB do, larger programs one

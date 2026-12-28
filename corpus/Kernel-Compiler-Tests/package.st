@@ -35,6 +35,6 @@ leg's full equality in CorpusParseTest; the whole corpus's fixpoint is
 crates/manytalk/tests/fixpoint.rs's ignored test and the release gate's step 2 (ADR-021 J.1).
 DeepSourceTest compiles what nests thousands of levels deep, on every worker, and asks for the error
 beyond the bound (ADR-004's amendment on nesting). EndlessLoopTest runs loops without an end that are
-returned or assigned within a block.
+returned or assigned within a block. ManyArgumentsTest sends messages of thousands of arguments.
 Kernel packages never require SUnit; this package does."
 Package { #name : #'Kernel-Compiler-Tests', #requires : [ #SUnit, #'Kernel-Compiler' ] }

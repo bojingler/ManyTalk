@@ -559,6 +559,86 @@ fn both_architectures_give_every_method_the_same_entry_points() {
     );
 }
 
+/// The number of a send's arguments and the numbers of a method's temporaries are the source's choice,
+/// up to 65,535. A linked send takes the first off the callee's base and off the temporaries it fills:
+/// on arm64 in two instructions where one holds only 12 bits, on x86-64 as an immediate of 32 bits.
+/// The arm64 encoder gave up at 4,097 and with it the program.
+#[test]
+fn both_architectures_compile_thousands_of_arguments_and_temporaries() {
+    let (exit, helper) = (0x7F00_1000_0040, 0x7F00_1000_0100);
+    let both = |info: &MethodInfo<'_>, mode| {
+        let arm = compile::compile(info, false, exit, helper, helpers(), 0, mode).unwrap();
+        let x64 = compile_x64::compile(info, false, exit, helper, helpers(), 0, mode).unwrap();
+        same_answer(&arm, &x64, false, &[], mode);
+        (arm, x64)
+    };
+    for n in [1000u16, 4095, 4096, 4097, 5000, 65_535] {
+        let mut code = Vec::new();
+        Instruction::PushSelf.encode(&mut code);
+        for _ in 0..n {
+            Instruction::PushNil.encode(&mut code);
+        }
+        let send = Instruction::Send {
+            selector: 0,
+            arity: n,
+        };
+        send.encode(&mut code);
+        Instruction::PushThisContext.encode(&mut code);
+        let last = n - 1;
+        let mut temporaries = Vec::new();
+        for i in [
+            Instruction::PushTemporary(last),
+            Instruction::PopStoreTemporary(last),
+            Instruction::PushTemporary(0),
+            Instruction::ReturnMethod,
+        ] {
+            i.encode(&mut temporaries);
+        }
+        for mode in [CodeMode::Plain, CodeMode::InAttempt] {
+            let (arm, x64) = both(
+                &MethodInfo {
+                    bytecodes: &code,
+                    num_temps: 0,
+                    num_args: 0,
+                    literals: 1,
+                },
+                mode,
+            );
+            // What `sub xr, xr, #imm` takes off in all: the arguments, and one for each round of the
+            // loop that fills the temporaries.
+            let taken = |r: u32| -> u32 {
+                arm.bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|w| u32::from_le_bytes(*w))
+                    .filter(|w| w & 0xFF80_03FF == 0xD100_0000 | (r << 5) | r)
+                    .map(|w| ((w >> 10) & 0xFFF) << (12 * ((w >> 22) & 1)))
+                    .sum()
+            };
+            let n32 = u32::from(n);
+            assert_eq!((taken(12), taken(9)), (n32, n32 + 1), "{n} arguments");
+            // `sub rbp, imm32` and `sub rax, imm32`.
+            for opcode in [&[0x48, 0x81, 0xED][..], &[0x48, 0x2D]] {
+                let bytes = [opcode, &n32.to_le_bytes()].concat();
+                let found = x64.bytes.windows(bytes.len()).filter(|w| *w == bytes);
+                assert_eq!(found.count(), 1, "{n} arguments, {opcode:x?}");
+            }
+            for num_args in [0, n] {
+                both(
+                    &MethodInfo {
+                        bytecodes: &temporaries,
+                        num_temps: n,
+                        num_args,
+                        literals: 0,
+                    },
+                    mode,
+                );
+            }
+        }
+    }
+}
+
 /// [`both_architectures_give_every_method_the_same_entry_points`]'s comparison of one method's
 /// two compilations in `mode`.
 fn same_answer(arm: &Output, x64: &Output, stress: bool, code: &[u8], mode: CodeMode) {

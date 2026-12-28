@@ -314,6 +314,7 @@ impl Asm {
 
     // ---- arithmetic ----
 
+    /// One instruction: imm below 4096, or a multiple of 4096 below 2^24.
     fn addsub_imm(&mut self, base: u32, d: R, n: R, imm: u32) {
         if imm < 4096 {
             self.emit(base | (imm << 10) | (reg(n) << 5) | reg(d));
@@ -326,9 +327,22 @@ impl Asm {
         }
     }
 
-    /// `add xd, xn, #imm` (imm < 4096, or a multiple of 4096 below 2^24).
+    /// [`addsub_imm`](Self::addsub_imm) for any imm below 2^24, in two instructions where one does not
+    /// hold it. Not for the forms that set the flags, which the second one would set again.
+    fn addsub_wide(&mut self, base: u32, d: R, n: R, imm: u32) {
+        let (high, low) = (imm & !0xFFF, imm & 0xFFF);
+        if high == 0 || low == 0 {
+            self.addsub_imm(base, d, n, imm);
+        } else {
+            self.addsub_imm(base, d, n, high);
+            self.addsub_imm(base, d, d, low);
+        }
+    }
+
+    /// `add xd, xn, #imm` (imm below 2^24; two instructions unless it is below 4096 or a multiple of
+    /// it).
     pub fn add_imm(&mut self, d: R, n: R, imm: u32) {
-        self.addsub_imm(0x9100_0000, d, n, imm);
+        self.addsub_wide(0x9100_0000, d, n, imm);
     }
 
     /// `adds xd, xn, #imm`.
@@ -336,9 +350,9 @@ impl Asm {
         self.addsub_imm(0xB100_0000, d, n, imm);
     }
 
-    /// `sub xd, xn, #imm`.
+    /// `sub xd, xn, #imm` (imm as [`add_imm`](Self::add_imm)'s).
     pub fn sub_imm(&mut self, d: R, n: R, imm: u32) {
-        self.addsub_imm(0xD100_0000, d, n, imm);
+        self.addsub_wide(0xD100_0000, d, n, imm);
     }
 
     /// `subs xd, xn, #imm`.
@@ -890,6 +904,36 @@ mod tests {
         g("str x0, [x20, x9, lsl #3]", 0xF829_7A80, |a| {
             a.str_idx(x(0), x(20), x(9))
         });
+    }
+
+    /// A number that one instruction does not hold is added or subtracted in two (`sub x12, x12, #1,
+    /// lsl #12`, `sub x12, x12, #904` for 5000), the first of which reads the source register.
+    #[test]
+    fn an_immediate_of_24_bits_takes_two_instructions_where_one_does_not_hold_it() {
+        type Emit = fn(&mut Asm, u32);
+        let forms: [(u32, Emit); 2] = [
+            (0x9100_0000, |a, imm| a.add_imm(R(12), R(3), imm)),
+            (0xD100_0000, |a, imm| a.sub_imm(R(12), R(3), imm)),
+        ];
+        let one = [0, 1, 4095, 4096, 8192, 61_440, 0xFF_F000];
+        let two = [4097, 5000, 8191, 65_535, 0xFF_FFFF];
+        for (base, emit) in forms {
+            for (imm, words) in one.map(|i| (i, 1)).into_iter().chain(two.map(|i| (i, 2))) {
+                let mut a = Asm::new();
+                emit(&mut a, imm);
+                assert_eq!(a.code.len(), words, "{imm}");
+                let mut sum = 0;
+                for (k, &word) in a.code.iter().enumerate() {
+                    let source = if k == 0 { 3 } else { 12 };
+                    assert_eq!(word & 0xFF80_03FF, base | (source << 5) | 12, "{imm}");
+                    sum += ((word >> 10) & 0xFFF) << (12 * ((word >> 22) & 1));
+                }
+                assert_eq!(sum, imm);
+            }
+        }
+        let mut a = Asm::new();
+        a.sub_imm(R(12), R(12), 5000);
+        assert_eq!(a.code, [0xD140_058C, 0xD10E_218C]);
     }
 
     #[test]
