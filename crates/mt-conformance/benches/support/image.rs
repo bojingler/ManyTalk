@@ -28,8 +28,9 @@
 #![allow(dead_code)]
 
 use std::cell::Cell;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -133,6 +134,21 @@ impl Cli {
         self.try_run_padded(flags, doit, inherited_pad())
     }
 
+    /// [`try_run`](Self::try_run) of a doit that may never end: after `limit` its process is
+    /// stopped, and the report says so.
+    pub fn try_run_within(
+        &self,
+        flags: &[String],
+        doit: &str,
+        limit: Duration,
+    ) -> Result<Vec<f64>, String> {
+        let options = RunOptions {
+            limit: Some(limit),
+            ..RunOptions::default()
+        };
+        Ok(self.run_with(flags, doit, &options)?.values)
+    }
+
     fn try_run_padded(&self, flags: &[String], doit: &str, pad: usize) -> Result<Vec<f64>, String> {
         let options = RunOptions {
             pad,
@@ -156,6 +172,7 @@ impl Cli {
             None => doit.to_string(),
         };
         let mut run = Doit::bare(&self.manytalk, doit);
+        run.limit = options.limit;
         run.command()
             .arg("run")
             .arg("--image")
@@ -189,7 +206,13 @@ impl Cli {
                 clock,
             })
         } else {
-            Err(format!("answered: {text}{stderr}"))
+            let stopped = match options.limit {
+                Some(limit) if out.status.code().is_none() => {
+                    format!("stopped, its limit is {} s; ", limit.as_secs())
+                }
+                _ => String::new(),
+            };
+            Err(format!("{stopped}answered: {text}{stderr}"))
         }
     }
 
@@ -216,6 +239,7 @@ pub struct Doit {
     command: Command,
     perf: Option<PathBuf>,
     label: String,
+    limit: Option<Duration>,
 }
 
 impl Doit {
@@ -247,6 +271,7 @@ impl Doit {
             command,
             perf,
             label: label_of(doit),
+            limit: None,
         }
     }
 
@@ -284,7 +309,7 @@ impl Doit {
 
     /// Runs the command: `Command::output` alone unless `--perf` or the runs' clock asks for more.
     fn spawn(mut self) -> std::io::Result<DoitRun> {
-        if self.perf.is_none() && !super::run_clock() {
+        if self.perf.is_none() && !super::run_clock() && self.limit.is_none() {
             return Ok((self.command.output()?, Vec::new(), None));
         }
         let child = self
@@ -298,7 +323,7 @@ impl Doit {
         } else {
             None
         };
-        let out = child.wait_with_output()?;
+        let out = wait_within(child, self.limit)?;
         let clock = sampler.and_then(ClockSampler::stop);
         if let Some(clock) = &clock {
             LAST_CLOCK.with(|c| c.set(clock.median_mhz));
@@ -306,6 +331,40 @@ impl Doit {
         let perf = self.perf.map(|f| read_perf(&f)).unwrap_or_default();
         Ok((out, perf, clock))
     }
+}
+
+/// `Child::wait_with_output`, the child killed after `limit` where there is one: its status has no
+/// exit code then.
+fn wait_within(mut child: Child, limit: Option<Duration>) -> std::io::Result<std::process::Output> {
+    let Some(limit) = limit else {
+        return child.wait_with_output();
+    };
+    fn read_all(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    }
+    let (stdout, stderr) = (read_all(child.stdout.take()), read_all(child.stderr.take()));
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if started.elapsed() >= limit {
+            child.kill()?;
+            break child.wait()?;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
 }
 
 /// What a doit's run answers: its output, its counts by event and its clock.
@@ -370,6 +429,8 @@ pub struct RunOptions {
     /// The warm-up before the doit's clock, ms ([`warm_doit`]); by default the process's warm rule
     /// (`--warm-ms`), none without it, so that the study's doits run verbatim.
     pub warm_ms: Option<u64>,
+    /// How long the run may take ([`Cli::try_run_within`]); by default as long as it likes.
+    pub limit: Option<Duration>,
 }
 
 impl Default for RunOptions {
@@ -379,6 +440,7 @@ impl Default for RunOptions {
             placement: None,
             report: false,
             warm_ms: (warm_ms() > 0).then(warm_ms),
+            limit: None,
         }
     }
 }
@@ -747,6 +809,15 @@ pub fn soak_pass(
     }
     pass
 }
+
+/// The time a run of one class of the soak's selection may take: a class takes a second or two.
+pub const SOAK_CLASS_LIMIT: Duration = Duration::from_secs(60);
+
+/// The statement before each test of the soak's selection: a script put in and taken out clears the
+/// checkpoints' trace and has it recorded from there on (ADR-021 E.4 d), as `manytalk test` does before
+/// every test. Without it a test that waits for a pass in `RuntimeDiagnostics checkpointTrace` waits for
+/// ever, and one whose child waits at a checkpoint finds it passed when it runs a second time.
+pub const FRESH_TRACE: &str = "(ScheduleScript named: #soak) install; uninstall. ";
 
 /// The statements that bind `selection`: the selection's test classes, sorted by name, each with
 /// its selected selectors, `{ class. selectors }` — computed in the image as `manytalk test` names

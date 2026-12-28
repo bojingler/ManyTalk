@@ -496,7 +496,12 @@ fn retry(args: &Args) {
         "| attempt's logs | rollback (`retry_attempt`: frames, undo replay, logs, chunks), µs | re-entry (retry point, backoff, entry), µs | backoff yields |"
     );
     println!("|---|---:|---:|---:|");
-    let samples = if args.quick { 4 } else { 15 };
+    // A transaction asks for the token of §16.8.2 at its `HOLD_AFTER`-th discard, and a wait for the token
+    // is the scheduler's to end, not this loop's: a process retries fewer times than that. The samples
+    // are the retries that back off 64 yields, the most there are (B.9), as nearly all were before.
+    const RETRIES: u32 = mt_authority::precedence::HOLD_AFTER - 2;
+    const LONGEST_FROM: u32 = 6;
+    let processes = if args.quick { 1 } else { 2 };
     let configs: [(&str, usize, usize, usize); 8] = [
         ("1 undo entry", 0, 0, 0),
         ("101 undo entries", 100, 0, 0),
@@ -519,57 +524,59 @@ fn retry(args: &Args) {
             k.max(1),
             cells.max(1)
         );
-        let mut process = session.spawn(&source);
         let full = |p: &mt_process::Process| {
             p.attempt
                 .as_ref()
                 .is_some_and(|a| a.undo.len() == k + 1 && a.census().redo.cells == cells)
         };
         let (mut rollbacks, mut entries, mut yields_seen) = (Vec::new(), Vec::new(), 0u32);
-        for sample in 0..=samples {
-            for _ in 0..50_000_000u64 {
-                if full(&process) {
-                    break;
+        for _ in 0..processes {
+            let mut process = session.spawn(&source);
+            for retry in 1..=RETRIES {
+                for _ in 0..50_000_000u64 {
+                    if full(&process) {
+                        break;
+                    }
+                    match session.interp.step(&mut session.heap, &mut process) {
+                        Step::Continue | Step::Yield => {}
+                        other => panic!("{name}: the stepped process ended: {other:?}"),
+                    }
                 }
-                match session.interp.step(&mut session.heap, &mut process) {
-                    Step::Continue | Step::Yield => {}
-                    other => panic!("{name}: the stepped process ended: {other:?}"),
+                assert!(full(&process), "{name}: the attempt never filled its logs");
+                let started = Instant::now();
+                let step =
+                    session
+                        .interp
+                        .retry_attempt(&mut session.heap, &mut process, RetryWait::None);
+                let rollback = started.elapsed();
+                assert_eq!(step, Step::ModeSwitch, "{name}");
+                let started = Instant::now();
+                let mut yields = 0u32;
+                while process.txn.is_none() {
+                    match session.interp.step(&mut session.heap, &mut process) {
+                        Step::Yield => yields += 1,
+                        Step::Continue => {}
+                        other => panic!("{name}: the retry point ended: {other:?}"),
+                    }
+                }
+                let entry = started.elapsed();
+                if retry >= LONGEST_FROM {
+                    rollbacks.push(rollback.as_secs_f64() * 1e6);
+                    entries.push(entry.as_secs_f64() * 1e6);
+                    yields_seen = yields;
                 }
             }
-            assert!(full(&process), "{name}: the attempt never filled its logs");
-            let started = Instant::now();
-            let step =
-                session
-                    .interp
-                    .retry_attempt(&mut session.heap, &mut process, RetryWait::None);
-            let rollback = started.elapsed();
-            assert_eq!(step, Step::ModeSwitch, "{name}");
-            let started = Instant::now();
-            let mut yields = 0u32;
-            while process.txn.is_none() {
-                match session.interp.step(&mut session.heap, &mut process) {
-                    Step::Yield => yields += 1,
-                    Step::Continue => {}
-                    other => panic!("{name}: the retry point ended: {other:?}"),
-                }
-            }
-            let entry = started.elapsed();
-            if sample > 0 {
-                rollbacks.push(rollback.as_secs_f64() * 1e6);
-                entries.push(entry.as_secs_f64() * 1e6);
-                yields_seen = yields;
-            }
+            // The last attempt runs to its commit.
+            let pid = Executor::new(&mut session.interp, &mut session.heap)
+                .admit(process)
+                .expect("admitted");
+            let done = Executor::new(&mut session.interp, &mut session.heap).run_until(
+                pid,
+                Some(2_000_000_000),
+                None,
+            );
+            assert!(matches!(done, Run::Done(_)), "{name}: {done:?}");
         }
-        // The last attempt runs to its commit.
-        let pid = Executor::new(&mut session.interp, &mut session.heap)
-            .admit(process)
-            .expect("admitted");
-        let done = Executor::new(&mut session.interp, &mut session.heap).run_until(
-            pid,
-            Some(2_000_000_000),
-            None,
-        );
-        assert!(matches!(done, Run::Done(_)), "{name}: {done:?}");
         println!(
             "| {name} | {} | {} | {yields_seen} |",
             f2(median(&mut rollbacks)),
@@ -577,7 +584,7 @@ fn retry(args: &Args) {
         );
     }
     println!(
-        "\nEvery attempt also writes one marker slot, its last undo entry. The k-th consecutive retry backs off min(2^k, 64) yields (B.9), so the later samples' re-entry includes 64."
+        "\nEvery attempt also writes one marker slot, its last undo entry. The k-th consecutive retry backs off min(2^k, 64) yields (B.9); the samples are a process's 6th to 14th retry, whose re-entry includes 64. At its 16th a transaction asks for the token (§16.8.2), which only a scheduler hands on."
     );
     s.end();
 }

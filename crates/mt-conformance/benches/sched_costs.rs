@@ -92,7 +92,8 @@ mod support;
 use std::path::PathBuf;
 
 use support::image::{
-    Cli, executor, flags, medians, rounds, selection_statements, soak_filters, worker_counts, zeros,
+    Cli, FRESH_TRACE, SOAK_CLASS_LIMIT, executor, flags, medians, rounds, selection_statements,
+    soak_filters, worker_counts, zeros,
 };
 use support::{Args, Section, f1, f2};
 
@@ -617,6 +618,7 @@ fn soak_class_doit(filters: &[String], index: usize, repeats: u64) -> String {
          pair := selection at: {index}. cls := pair at: 1. runs := 0. bad := 0. \
          b0 := RuntimeDiagnostics tagBudget. t0 := SystemClock monotonicMillis. \
          1 to: {repeats} do: [ :r | (pair at: 2) do: [ :s | \
+             {FRESH_TRACE}\
              ((Task execute: [ (cls selector: s) runCase. true ]) awaitOutcome) isSucceeded \
                  ifFalse: [ bad := bad + 1 ]. \
              runs := runs + 1 ] ]. \
@@ -693,7 +695,8 @@ fn horizon(cli: &Cli, args: &Args) {
         let (mut issued, mut retired, mut tests, mut bad, mut ms) = (0.0, 0.0, 0.0, 0.0, 0.0);
         let mut failed = Vec::new();
         for index in 1..=classes {
-            match cli.try_run(&fl, &soak_class_doit(&filters, index, repeats)) {
+            let doit = soak_class_doit(&filters, index, repeats);
+            match cli.try_run_within(&fl, &doit, SOAK_CLASS_LIMIT) {
                 Ok(v) => {
                     issued += v[0];
                     retired += v[1];

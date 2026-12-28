@@ -244,8 +244,8 @@ use std::time::Instant;
 use mt_core::Oop;
 use mt_heap::Visit;
 use support::image::{
-    Cli, Doit, SoakRun, executor, flags, integers, rounds, selection_statements, soak_filters,
-    soak_pass, worker_counts,
+    Cli, Doit, FRESH_TRACE, SOAK_CLASS_LIMIT, SoakRun, executor, flags, integers, rounds,
+    selection_statements, soak_filters, soak_pass, worker_counts,
 };
 use support::{Args, Bracket, Bracketer, Section, f1, f2, f3, median, print_brackets};
 use tm_support::{ExecSession, Executors};
@@ -906,6 +906,7 @@ fn soak_doit(filters: &[String], index: usize, selectors: &str) -> String {
          pair := selection at: {index}. cls := pair at: 1. runs := 0. bad := 0. \
          c0 := RuntimeDiagnostics collections. t0 := SystemClock monotonicMillis. \
          {selectors} do: [ :s | \
+             {FRESH_TRACE}\
              ((Task execute: [ (cls selector: s) runCase. true ]) awaitOutcome) isSucceeded \
                  ifFalse: [ bad := bad + 1 ]. \
              runs := runs + 1 ]. \
@@ -947,7 +948,7 @@ fn soak(cli: &Cli, args: &Args, has: bool) {
                 SoakRun::Count(index) => soak_count_doit(&filters, index),
                 SoakRun::Test(index, test) => soak_test_doit(&filters, index, test),
             };
-            cli.try_run(&fl, &doit)
+            cli.try_run_within(&fl, &doit, SOAK_CLASS_LIMIT)
         }));
     }
     println!(
