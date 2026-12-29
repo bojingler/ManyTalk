@@ -623,6 +623,9 @@ keys where nobody else can read them, and exclude a machine as soon as you doubt
 ## Limits
 
 - **TESSERA is new and has run in tests only.** Do not keep anything in it that you have nowhere else.
+- **There is no way back from a backup yet.** A copy of a node's data directory is none that a group can be restored
+  from. Do not put one back: the node would return to a state that it has left, and what the group answered since
+  could be lost. Where two of three nodes have lost their data, the group's data are lost.
 - **A node stores 64 MiB** (`TesseraNodeMain quota`), its log and its checkpoints together. A home may take an
   eighth of it, **8 MiB** with its log and its pending effects, and all homes together 70 percent. A home
   that is full refuses what would make it larger, and goes on answering ([guide.md](guide.md), "Limits").

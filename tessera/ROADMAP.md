@@ -274,6 +274,11 @@ does not hold the project (T82).
 
 ## After the merge
 
+**Restoration from backups comes next**, then code that changes through a home's log (decided 2026-12-29). A backup is
+registered with the identity authority when it is made; the old group is fenced before a new one serves; and what the
+old one did after the backup is found out from its machines' storage, so that nothing runs twice (§6.4.3, §6.4.4). It has
+a gate of its own (§7.6).
+
 Left by the review of ManyTalk 0.10.0's new features (2026-12-26; ADR-T01's last notes):
 
 - **A bound on the memory of a turn.** ManyTalk ends the process of a turn that runs out of memory. Its caller hears
@@ -282,7 +287,6 @@ Left by the review of ManyTalk 0.10.0's new features (2026-12-26; ADR-T01's last
   `NotAdmitted(LimitExceeded(privateAllocation))`, and give Appendix A's 4 MiB a meaning in the port.
 - **A `hash` of an application's class that never ends** holds up the application of an entry, where no work
   bound counts. One that fails is caught.
-
 - **An application in a project of its own.** ManyTalk's `--project` builds one project over the kernel, so an
   application's packages lie beside TESSERA's for now ([README.md](README.md), "First steps"). ManyTalk plans for 0.11
   that a project names the projects it builds on.

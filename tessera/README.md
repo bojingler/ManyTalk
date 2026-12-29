@@ -28,6 +28,7 @@ it that you have nowhere else.
   classes whose objects are stored have to stay as they are.
 - Effects on the outside world (a shipment, a payment) are recorded, but the part that carries them out is a
   stand-in for tests.
+- There is no way back from a backup. Where a majority of the machines has lost its data, the group's data are lost.
 - How much memory one request takes is not bounded. One that takes all of it ends, its caller hears that the
   outcome is unknown, and the other homes of that machine were short of memory meanwhile.
 
