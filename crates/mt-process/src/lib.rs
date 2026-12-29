@@ -722,8 +722,8 @@ pub struct Process {
     /// has been signalled in it and until they are within the bound again; 0 otherwise (ADR-003's
     /// amendment "the bound of a process's stacks").
     pub stack_end: usize,
-    /// Whether the stacks give storage back once the unwinding has left little of it in use: from the signal
-    /// for their bound until then. A stack that was never signalled keeps its storage, however deep the
+    /// Whether the stacks give storage back whenever the unwinding has left little of it in use: from the signal
+    /// for their bound until they are small. A stack that was never signalled keeps its storage, however deep the
     /// process was, since it will be as deep again ([`trim_stacks`](Self::trim_stacks)).
     pub gives_storage_back: bool,
     /// What an unwinding has found clear of marks below the frames whose cleanups or exits run, the lowest
@@ -950,10 +950,12 @@ impl Process {
         self.frames.bytes() + self.stack.bytes()
     }
 
-    /// Room for a quantum of `steps` steps in each stack that is large, up to `end` bytes for both as far as
-    /// it may be chosen: a stack that has too little doubles, or takes what is left up to `end`. A stack that
-    /// is not large grows in its pushes. Answers the steps that have room: fewer than `steps` where the
-    /// system refuses the storage, and 0 where hardly any is left.
+    /// Room for a quantum of `steps` steps in each stack that is large, up to `end` bytes for both as far
+    /// as it may be chosen: a stack that has too little doubles, or takes what is left up to `end`. One
+    /// whose storage is mapped takes four times what it uses: the pages above that cost nothing, and its
+    /// last copy, which holds both storages for a moment, lies mostly well below its largest size. A stack
+    /// that is not large grows in its pushes. Answers the steps that have room: fewer than `steps` where
+    /// the system refuses the storage, and 0 where hardly any is left.
     ///
     /// A step pushes one frame, a signal some more, and few values; an activation with many temporaries
     /// may need more than this, which [`mt_core::Stack`] then finds for itself.
@@ -972,24 +974,35 @@ impl Process {
             wanted: usize,
             (each, beside): (usize, usize),
             left: usize,
+            ahead: bool,
         ) -> usize {
             let len = stack.len();
             let needed = len.saturating_add(wanted * each + beside);
             if !stack.is_large() || stack.capacity() >= needed {
                 return wanted;
             }
-            let chosen = len
-                .saturating_add(left / std::mem::size_of::<T>())
-                .min(len.saturating_mul(2))
-                .max(needed);
-            if stack.try_reserve_total(chosen) || stack.try_reserve_total(needed) {
+            let most = len.saturating_add(left / std::mem::size_of::<T>());
+            let times = |n: usize| most.min(len.saturating_mul(n)).max(needed);
+            // From a quarter of all that it may use, all of it, so that no copy comes near the end.
+            let mapped = if times(4) >= most / 4 {
+                most.max(needed)
+            } else {
+                times(4)
+            };
+            if ahead && stack.try_map_total(mapped)
+                || stack.try_reserve_total(times(2))
+                || stack.try_reserve_total(needed)
+            {
                 return wanted;
             }
             ((stack.capacity() - len).saturating_sub(beside) / each).min(wanted)
         }
         let left = end.saturating_sub(self.stack_bytes());
-        let frames = secure(&mut self.frames, steps, (1, 256), left);
-        let values = secure(&mut self.stack, steps, (4, 1024), left);
+        // While storage is given back none is taken ahead: the end of the quantum would give it back again,
+        // with a copy each time.
+        let ahead = !self.gives_storage_back;
+        let frames = secure(&mut self.frames, steps, (1, 256), left, ahead);
+        let values = secure(&mut self.stack, steps, (4, 1024), left, ahead);
         match frames.min(values) {
             all if all == steps => steps,
             0..FEWEST => 0,
@@ -998,14 +1011,14 @@ impl Process {
     }
 
     /// Gives the storage back that the stacks no longer need after the signal for their bound
-    /// ([`mt_core::Stack::trim`]), once: when less than a quarter of it is in use.
+    /// ([`mt_core::Stack::trim`]): each time when less than a quarter of it is in use, until they are small.
     pub fn trim_stacks(&mut self) {
         let held = self.frames.capacity() * std::mem::size_of::<Frame>()
             + self.stack.capacity() * std::mem::size_of::<Oop>();
         if self.stack_bytes() < held / 4 {
             self.frames.trim();
             self.stack.trim();
-            self.gives_storage_back = false;
+            self.gives_storage_back = self.has_large_stacks();
         }
     }
 
@@ -3889,29 +3902,48 @@ mod tests {
     #[test]
     fn the_stacks_get_their_room_up_to_the_end_that_is_named() {
         let size = std::mem::size_of::<Frame>();
-        let deep = || {
+        let of = |levels: usize| {
             let mut p = process();
             // A small stack grows in its pushes and is given nothing ahead.
             let before = p.frames.capacity();
             assert_eq!(p.secure_stacks(1024, 0), 1024);
             assert_eq!(p.frames.capacity(), before);
-            for _ in 0..20_000 {
+            for _ in 0..levels {
                 p.push_frame(Frame::new(FrameKind::Method, Oop::NULL, 0, 0, Oop::NULL));
             }
             assert!(p.has_large_stacks());
             assert_eq!(p.stack_bytes(), p.frames.len() * size + p.stack.len() * 8);
             p
         };
-        // Doubled where the end is far, the rest up to the end where it is near, and the quantum's room
-        // in any case.
+        let deep = || of(20_000);
+        // Doubled where the end is far, and four times what is in use where that is a mapping; the rest up to
+        // the end where it is near, and the quantum's room in any case.
         let mut far = deep();
-        let frames = far.frames.len();
-        assert_eq!(far.secure_stacks(8192, 100 << 20), 8192);
-        assert_eq!(far.frames.capacity(), 2 * frames);
+        let (frames, room) = (far.frames.len(), far.frames.capacity());
+        let quantum = room - far.frames.len();
+        assert_eq!(
+            far.secure_stacks(quantum as u32, 100 << 20) as usize,
+            quantum
+        );
+        let mapped = mt_core::Stack::<Frame>::maps(2 * frames);
+        let times = if mapped { 4 } else { 2 };
+        assert_eq!(far.frames.capacity(), times * frames);
+        // Twice again where the system refuses that much.
+        #[cfg(debug_assertions)]
+        if mapped {
+            let mut scarce = deep();
+            let zone = mt_core::no_alloc::BoundedZone::refusing(3 * frames * size);
+            assert_eq!(
+                scarce.secure_stacks(quantum as u32, 100 << 20) as usize,
+                quantum
+            );
+            drop(zone);
+            assert_eq!(scarce.frames.capacity(), 2 * frames);
+        }
         let mut near = deep();
-        let end = near.stack_bytes() + 4_000 * size;
-        assert_eq!(near.secure_stacks(3_700, end), 3_700);
-        assert_eq!(near.frames.capacity(), frames + 4_000);
+        let end = near.stack_bytes() + (quantum + 1_000) * size;
+        assert_eq!(near.secure_stacks(quantum as u32, end) as usize, quantum);
+        assert_eq!(near.frames.capacity(), room + 1_000);
         let mut over = deep();
         let quantum = 2 * over.frames.capacity();
         assert_eq!(over.secure_stacks(quantum as u32, 0) as usize, quantum);
@@ -3931,7 +3963,7 @@ mod tests {
             assert_eq!(refused.frames.capacity(), frames - 1_000 + free);
         }
         // A process kept for another life keeps its storage, but after a signal for the bound: then it goes
-        // back as soon as less than a quarter of it is in use, and once.
+        // back whenever less than a quarter of it is in use, until the stacks are small.
         let held = far.frames.capacity();
         far.empty();
         assert_eq!(far.frames.capacity(), held);
@@ -3944,7 +3976,18 @@ mod tests {
         signalled.frames.truncate(held / 5);
         signalled.trim_stacks();
         assert_eq!(signalled.frames.capacity(), 2 * (held / 5));
-        assert!(!signalled.gives_storage_back);
+        assert!(signalled.gives_storage_back);
+        // A quantum that needs more room meanwhile gets that much, and does not lose it at its end.
+        let needed = signalled.frames.len() + 8192 + 256;
+        for _ in 0..3 {
+            assert_eq!(signalled.secure_stacks(8192, 1 << 30), 8192);
+            let given = signalled.frames.capacity();
+            signalled.trim_stacks();
+            assert_eq!((signalled.frames.capacity(), given), (needed, needed));
+        }
+        signalled.frames.truncate(100);
+        signalled.trim_stacks();
+        assert!(!signalled.gives_storage_back && !signalled.has_large_stacks());
         let mut signalled = deep();
         signalled.gives_storage_back = true;
         signalled.empty();

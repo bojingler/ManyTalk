@@ -10,30 +10,44 @@
 //! `Vec::set_len` after every exit, the `unsafe` in the JIT's crate; B.10 gives the stacks a type
 //! with a defined header instead, in this crate, which ADR-007 lets opt into `unsafe`.
 //!
-//! **How.** The storage is always a `Vec<T>`'s, taken apart into its parts and put together again
-//! whenever it grows or is dropped (`Vec::from_raw_parts` of parts a `Vec` gave), so that the
-//! allocation, the growth policy and the release are the standard library's. Elements are `Copy`
-//! (an `Oop`, a `Frame`): shortening drops nothing and any element below the length was written
-//! as a valid value.
+//! **How.** Below [`MAPPED_BYTES`] the storage is a `Vec<T>`'s, taken apart into its parts and put together
+//! again whenever it grows or is dropped (`Vec::from_raw_parts` of parts a `Vec` gave), so that the
+//! allocation, the growth policy and the release are the standard library's. From there on it is a mapping
+//! of the system's own (`mt_platform::Mapping`), on macOS and Linux: macOS's allocator keeps a freed large
+//! block for the next one that fits it, and a deep recursion, whose stack passes through many sizes, left
+//! all of them behind. Where the system refuses a mapping, and on other systems, the allocator has it all.
+//! A stack notes which of the two its storage is, one function makes a mapping (`mapping`), and the drop
+//! gives it back. Elements are `Copy` (an `Oop`, a `Frame`): shortening drops nothing and any element below
+//! the length was written as a valid value.
 //!
 //! The safe operations are those the interpreter used on `Vec` — `push`, `pop`, `truncate`,
 //! `clear`, `reserve`, `extend_from_slice`, `insert`, `remove` — and the slice's through
 //! [`Deref`](std::ops::Deref), so that indexing, iteration, `last` and `len` read as before.
 //!
 //! **A large stack** (ADR-003's amendment "the bound of a process's stacks"). A push cannot refuse, and
-//! nothing is asked at one. A stack whose storage has passed [`LARGE_BYTES`] therefore gets its room
-//! ahead, where a refusal can still become an error of the process: [`Stack::try_reserve_total`], once
-//! for each quantum. A quantum that needs more all the same grows the stack by a part of its length, not
-//! to the double, and raises the [growth alarm](growth_alarmed), which ends it.
+//! nothing is asked at one. A stack whose storage has passed [`LARGE_BYTES`] therefore gets its room ahead,
+//! where a refusal can still become an error of the process: [`Stack::try_reserve_total`], once for each
+//! quantum. A quantum that needs more all the same grows the stack by a part of its length, not to the
+//! double (a mapping to four times its length, since pages that are not used cost nothing), and raises the
+//! [growth alarm](growth_alarmed), which ends it.
 #![allow(unsafe_code)]
 
 use std::cell::Cell;
 use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+use mt_platform::Mapping;
+
+use crate::no_alloc;
 
 /// The bytes of storage past which a stack is large ([`Stack::is_large`]).
 pub const LARGE_BYTES: usize = 1 << 20;
+
+/// The bytes of storage from which on a stack takes it from the system itself. Below that a stack doubles,
+/// so that the allocator keeps less than this of the way of one stack. This crate's own tests take a page,
+/// so that all of them go both ways.
+pub const MAPPED_BYTES: usize = if cfg!(test) { 4 << 10 } else { LARGE_BYTES };
 
 thread_local! {
     /// The word and the bits that a large stack's growth on this thread sets, null outside
@@ -67,7 +81,8 @@ fn raise_growth_alarm() {
 
 /// A growable stack of `Copy` elements with a `#[repr(C)]` header: the first element's address,
 /// the length and the capacity, in that order ([`Stack::BASE_OFFSET`], [`Stack::LEN_OFFSET`],
-/// [`Stack::CAP_OFFSET`]). The storage is the stack's own, a `Vec<T>`'s allocation.
+/// [`Stack::CAP_OFFSET`]), and then what compiled code has no use for. The storage is the stack's own (the
+/// module's documentation).
 ///
 /// # The contract of the lent parts (ADR-036 B.10)
 ///
@@ -84,10 +99,15 @@ pub struct Stack<T: Copy> {
     len: usize,
     /// The elements the storage holds.
     cap: usize,
+    /// A word of the owner's, which stays when the storage changes: the frames' generation counter, which
+    /// compiled code counts up.
+    word: u64,
+    /// Whether the storage is a mapping of the system's, and not a `Vec<T>`'s allocation.
+    mapped: bool,
 }
 
-// SAFETY: the stack owns its storage as a `Vec<T>` does; it may move to another thread whenever
-// its elements may.
+// SAFETY: the stack owns its storage as a `Vec<T>` does, of either kind; it may move to another thread
+// whenever its elements may.
 unsafe impl<T: Copy + Send> Send for Stack<T> {}
 // SAFETY: shared borrows lend `&[T]` alone, as a `Vec<T>`'s do.
 unsafe impl<T: Copy + Sync> Sync for Stack<T> {}
@@ -99,6 +119,8 @@ impl<T: Copy> Stack<T> {
     pub const LEN_OFFSET: usize = std::mem::offset_of!(Stack<T>, len);
     /// The header's offset of the capacity.
     pub const CAP_OFFSET: usize = std::mem::offset_of!(Stack<T>, cap);
+    /// The offset of the owner's word, behind the header (compiled code reads and writes the frames').
+    pub const WORD_OFFSET: usize = std::mem::offset_of!(Stack<T>, word);
     /// The elements that [`LARGE_BYTES`] hold.
     const LARGE: usize = LARGE_BYTES / std::mem::size_of::<T>();
 
@@ -114,16 +136,67 @@ impl<T: Copy> Stack<T> {
             base: NonNull::dangling(),
             len: 0,
             cap: 0,
+            word: 0,
+            mapped: false,
         }
     }
 
     /// An empty stack with room for `capacity` elements.
     pub fn with_capacity(capacity: usize) -> Stack<T> {
-        Stack::from(Vec::with_capacity(capacity))
+        Stack::storage(capacity).unwrap_or_else(|| Stack::<T>::refused(capacity))
     }
 
-    /// Takes the storage back as the `Vec` it is, leaving the stack empty with no storage.
+    /// Whether storage for `cap` elements is to be a mapping of the system's. The pages of one take memory
+    /// only once they are written.
+    #[inline]
+    pub const fn maps(cap: usize) -> bool {
+        Mapping::FROM_SYSTEM && cap.saturating_mul(std::mem::size_of::<T>()) >= MAPPED_BYTES
+    }
+
+    /// The words of a mapping for `cap` elements.
+    const fn words(cap: usize) -> usize {
+        cap.saturating_mul(std::mem::size_of::<T>())
+            .div_ceil(std::mem::size_of::<AtomicU64>())
+    }
+
+    /// An empty stack with a mapping for `cap` elements, `None` where there is to be none
+    /// ([`maps`](Self::maps)) or the system refuses it.
+    fn mapping(cap: usize) -> Option<Stack<T>> {
+        const {
+            assert!(
+                std::mem::align_of::<T>() <= std::mem::align_of::<AtomicU64>(),
+                "a mapping lends words"
+            )
+        };
+        if !Self::maps(cap) || no_alloc::refuses_mapping(Self::words(cap).saturating_mul(8)) {
+            return None;
+        }
+        let words = Mapping::new(Self::words(cap)).ok()?.into_raw();
+        Some(Stack {
+            base: words.cast::<T>(),
+            len: 0,
+            cap,
+            word: 0,
+            mapped: true,
+        })
+    }
+
+    /// An empty stack with an allocation for `cap` elements, `None` where the allocator refuses it.
+    fn allocation(cap: usize) -> Option<Stack<T>> {
+        let mut v = Vec::new();
+        v.try_reserve_exact(cap).ok()?;
+        Some(Stack::from(v))
+    }
+
+    /// An empty stack whose storage holds `cap` elements: a mapping or, where there is none, an allocation.
+    fn storage(cap: usize) -> Option<Stack<T>> {
+        Self::mapping(cap).or_else(|| Self::allocation(cap))
+    }
+
+    /// Takes the storage back as the `Vec` it is, leaving the stack empty with no storage. For storage that
+    /// is not mapped.
     fn take_vec(&mut self) -> Vec<T> {
+        assert!(!self.mapped, "a mapping is no Vec's");
         let (base, len, cap) = (self.base, self.len, self.cap);
         self.base = NonNull::dangling();
         self.len = 0;
@@ -131,33 +204,72 @@ impl<T: Copy> Stack<T> {
         if cap == 0 {
             return Vec::new();
         }
-        // SAFETY: a capacity above 0 means `base` and `cap` are the parts of a `Vec<T>` this
-        // stack took apart (`From<Vec<T>>`), with `len <= cap` initialised elements (the type's
+        // SAFETY: a capacity above 0 that is not mapped means `base` and `cap` are the parts of a `Vec<T>`
+        // this stack took apart (`From<Vec<T>>`), with `len <= cap` initialised elements (the type's
         // invariant); the stack let go of them above, so the storage has one owner again.
         unsafe { Vec::from_raw_parts(base.as_ptr(), len, cap) }
+    }
+
+    /// Ends the program as a refused allocation of Rust's own memory does.
+    #[cold]
+    fn refused(cap: usize) -> ! {
+        match std::alloc::Layout::array::<T>(cap) {
+            Ok(layout) => std::alloc::handle_alloc_error(layout),
+            Err(_) => panic!("capacity overflow"),
+        }
+    }
+
+    /// Moves the elements to the storage of `new`, an empty stack, and gives the old one back at once.
+    /// `false`, and nothing has changed, where there is no new one.
+    fn move_to(&mut self, new: Option<Stack<T>>) -> bool {
+        let Some(mut new) = new else {
+            return false;
+        };
+        assert!(new.cap >= self.len, "no room for the elements");
+        // SAFETY: the new storage holds `cap >= len` elements and is no other's; the first `len` elements of
+        // the old one are initialised.
+        unsafe { new.base.copy_from_nonoverlapping(self.base, self.len) };
+        new.len = self.len;
+        self.become_stack(new);
+        true
+    }
+
+    /// Takes the storage and the elements of `new`, and gives its own storage back. The owner's word stays.
+    fn become_stack(&mut self, mut new: Stack<T>) {
+        new.word = self.word;
+        *self = new;
     }
 
     /// Grows the storage to hold `additional` more elements than the length (`Vec::reserve`'s
     /// policy: at least double the capacity).
     ///
-    /// A large stack grows here only where a quantum has needed more than the room it was given: by an
-    /// eighth of its length, or by exactly `additional` where the system refuses that, and with the growth
-    /// alarm. Nobody can be told of a refusal here, so one of the exact size ends the program, as every
-    /// refused allocation of Rust's own memory does.
+    /// A large stack grows here only where a quantum has needed more than the room it was given, and with
+    /// the growth alarm: to a mapping of four times its length, whose pages cost nothing until they are
+    /// used, or by an eighth of its length, or by exactly `additional` where the system refuses that.
+    /// Nobody can be told of a refusal here, so one of the exact size ends the program, as every refused
+    /// allocation of Rust's own memory does.
     #[cold]
     #[inline(never)]
     fn grow(&mut self, additional: usize) {
-        let mut v = self.take_vec();
-        if v.len().saturating_add(additional) <= Self::LARGE {
-            v.reserve(additional);
+        let needed = self.len.saturating_add(additional);
+        let grown = if needed <= Self::LARGE {
+            let doubled = needed.max(self.cap.saturating_mul(2));
+            if !self.mapped && !Self::maps(doubled) {
+                let mut v = self.take_vec();
+                v.reserve(additional);
+                self.become_stack(Stack::from(v));
+                return;
+            }
+            self.try_reserve_total(doubled)
         } else {
             raise_growth_alarm();
-            let part = additional.max(v.len() / 8).max(Self::LARGE / 8);
-            if v.try_reserve_exact(part).is_err() {
-                v.reserve_exact(additional);
-            }
+            let part = additional.max(self.len / 8).max(Self::LARGE / 8);
+            self.try_map_total(needed.max(self.len.saturating_mul(4)))
+                || self.try_reserve_total(self.len.saturating_add(part))
+        };
+        if !grown && !self.try_reserve_total(needed) {
+            Self::refused(needed);
         }
-        *self = Stack::from(v);
     }
 
     /// Whether the storage has passed [`LARGE_BYTES`].
@@ -178,10 +290,23 @@ impl<T: Copy> Stack<T> {
         if total <= self.cap {
             return true;
         }
+        if self.try_map_total(total) {
+            return true;
+        }
+        if self.mapped {
+            return self.move_to(Self::allocation(total));
+        }
         let mut v = self.take_vec();
         let reserved = v.try_reserve_exact(total - v.len()).is_ok();
-        *self = Stack::from(v);
+        self.become_stack(Stack::from(v));
         reserved
+    }
+
+    /// Makes the storage a mapping that holds `total` elements. `false`, and nothing has changed, where
+    /// there is to be none ([`maps`](Self::maps)) or the system refuses it.
+    #[must_use]
+    pub fn try_map_total(&mut self, total: usize) -> bool {
+        total >= self.len && self.move_to(Self::mapping(total))
     }
 
     /// Gives storage of a large stack back: twice the elements in use stay, or what [`LARGE_BYTES`] hold.
@@ -189,11 +314,7 @@ impl<T: Copy> Stack<T> {
     pub fn trim(&mut self) {
         let keep = (self.len * 2).max(Self::LARGE);
         if self.is_large() && keep < self.cap {
-            let mut smaller = Vec::new();
-            if smaller.try_reserve_exact(keep).is_ok() {
-                smaller.extend_from_slice(self);
-                *self = Stack::from(smaller);
-            }
+            self.move_to(Self::storage(keep));
         }
     }
 
@@ -213,6 +334,23 @@ impl<T: Copy> Stack<T> {
     #[inline(always)]
     pub fn capacity(&self) -> usize {
         self.cap
+    }
+
+    /// Whether the storage is a mapping, whose capacity says nothing about the memory it takes.
+    pub fn is_mapped(&self) -> bool {
+        self.mapped
+    }
+
+    /// The owner's word: 0 at first, and copied with the stack.
+    #[inline(always)]
+    pub fn word(&self) -> u64 {
+        self.word
+    }
+
+    /// Sets the owner's word.
+    #[inline(always)]
+    pub fn set_word(&mut self, word: u64) {
+        self.word = word;
     }
 
     /// Makes room for `additional` more elements than the length.
@@ -282,9 +420,9 @@ impl<T: Copy> Stack<T> {
     ///
     /// Panics when `index > len`, as `Vec::insert` does.
     pub fn insert(&mut self, index: usize, value: T) {
-        let mut v = self.take_vec();
-        v.insert(index, value);
-        *self = Stack::from(v);
+        assert!(index <= self.len, "an insertion above the length");
+        self.push(value);
+        self[index..].rotate_right(1);
     }
 
     /// Removes and answers the element at `index`, moving the elements above it down.
@@ -330,11 +468,20 @@ impl<T: Copy> Stack<T> {
 
 impl<T: Copy> Drop for Stack<T> {
     fn drop(&mut self) {
-        drop(self.take_vec());
+        if !self.mapped {
+            drop(self.take_vec());
+            return;
+        }
+        let words =
+            NonNull::slice_from_raw_parts(self.base.cast::<AtomicU64>(), Self::words(self.cap));
+        // SAFETY: storage that is mapped was made in `mapping` alone, by a mapping of just as many words, and
+        // its base and capacity never change; the stack ends here, and lent borrows of it cannot outlive it.
+        drop(unsafe { Mapping::from_raw(words) });
     }
 }
 
 impl<T: Copy> From<Vec<T>> for Stack<T> {
+    /// The `Vec`'s own storage, however large. It is a mapping once it has grown.
     fn from(v: Vec<T>) -> Stack<T> {
         let mut v = ManuallyDrop::new(v);
         let cap = v.capacity();
@@ -345,6 +492,8 @@ impl<T: Copy> From<Vec<T>> for Stack<T> {
             base: NonNull::new(v.as_mut_ptr()).expect("a Vec's pointer is never null"),
             len: v.len(),
             cap,
+            word: 0,
+            mapped: false,
         }
     }
 }
@@ -357,7 +506,10 @@ impl<T: Copy> Default for Stack<T> {
 
 impl<T: Copy> Clone for Stack<T> {
     fn clone(&self) -> Stack<T> {
-        Stack::from(self.to_vec())
+        let mut copy = Stack::with_capacity(self.len);
+        copy.extend_from_slice(self);
+        copy.word = self.word;
+        copy
     }
 }
 
@@ -441,8 +593,8 @@ impl<T: Copy> IntoIterator for Stack<T> {
     type Item = T;
     type IntoIter = std::vec::IntoIter<T>;
 
-    fn into_iter(mut self) -> Self::IntoIter {
-        self.take_vec().into_iter()
+    fn into_iter(self) -> Self::IntoIter {
+        self.to_vec().into_iter()
     }
 }
 
@@ -469,11 +621,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_header_is_three_words_in_order() {
+    fn the_header_begins_with_three_words_in_order() {
         assert_eq!(Stack::<u64>::BASE_OFFSET, 0);
         assert_eq!(Stack::<u64>::LEN_OFFSET, 8);
         assert_eq!(Stack::<u64>::CAP_OFFSET, 16);
-        assert_eq!(std::mem::size_of::<Stack<u64>>(), 24);
+        assert_eq!(Stack::<u64>::WORD_OFFSET, 24);
+        assert_eq!(std::mem::size_of::<Stack<u64>>(), 40);
     }
 
     #[test]
@@ -555,8 +708,11 @@ mod tests {
         assert_eq!((b, l, c), (base as usize, 1, s.capacity()));
     }
 
+    #[cfg(debug_assertions)]
     #[test]
     fn a_large_stack_grows_by_a_part_and_raises_the_alarm() {
+        // Without mappings, as on Windows. The last lines are for them.
+        let zone = no_alloc::UnmappedZone::enter();
         let word = AtomicU32::new(1);
         let large = Stack::<u64>::LARGE;
         let mut s = Stack::<u64>::new();
@@ -604,6 +760,14 @@ mod tests {
             (word.load(Ordering::Relaxed), inner.load(Ordering::Relaxed)),
             (5, 0)
         );
+        drop(zone);
+        word.store(1, Ordering::Relaxed);
+        let mut s: Stack<u64> = (0..large as u64).collect();
+        growth_alarmed(&word, 4, || s.push(7));
+        assert_eq!((word.load(Ordering::Relaxed), s.len()), (5, large + 1));
+        if Mapping::FROM_SYSTEM {
+            assert_eq!((s.capacity(), s.mapped), (4 * large, true));
+        }
     }
 
     #[test]
@@ -613,6 +777,90 @@ mod tests {
         assert!(!s.try_reserve_total(usize::MAX / 16));
         assert_eq!((s.len(), s.capacity(), s[999]), (1000, cap, 999));
         assert!(s.try_reserve_total(cap));
+    }
+
+    #[test]
+    fn the_storage_goes_from_the_allocator_to_the_system_and_back() {
+        // An element of five words, which fills no page evenly, as a frame's do.
+        type Wide = [u64; 5];
+        let page = MAPPED_BYTES / std::mem::size_of::<Wide>();
+        assert!(!Stack::<Wide>::maps(page));
+        let mapped = Mapping::FROM_SYSTEM;
+        assert_eq!(Stack::<Wide>::maps(page + 1), mapped);
+        let whole = |s: &Stack<Wide>| s.iter().enumerate().all(|(i, w)| *w == [i as u64; 5]);
+        let mut s = Stack::new();
+        s.set_word(17);
+        for i in 0..40 * page as u64 {
+            s.push([i; 5]);
+        }
+        assert!(whole(&s) && s.len() == 40 * page && s.mapped == mapped);
+        // Exactly the size at which it changes over, and one element on either side of it.
+        for cap in [page - 1, page, page + 1, 3 * page] {
+            s.truncate(page - 1);
+            assert!(s.move_to(Stack::storage(cap)) && s.capacity() == cap && whole(&s));
+            assert_eq!(s.mapped, mapped && cap > page);
+        }
+        assert!(s.move_to(Stack::storage(page)) && !s.mapped);
+        assert!(s.try_reserve_total(page + 1) && s.mapped == mapped && whole(&s));
+        // The owner's word has stayed all the while.
+        assert_eq!((s.word(), s.clone().word()), (17, 17));
+        let mut small = Stack::from(vec![1u8, 2]);
+        small.set_word(18);
+        assert!(small.try_reserve_total(100) && small.word() == 18);
+        small.trim();
+        small.clear();
+        assert_eq!((small.word(), std::mem::take(&mut small).word()), (18, 18));
+        assert_eq!(small.word(), 0);
+        // Every other way in and out.
+        let mut other = Stack::from(s.to_vec());
+        std::mem::swap(&mut s, &mut other);
+        let taken = std::mem::take(&mut s);
+        assert_eq!((s.capacity(), &taken), (0, &other));
+        let mut long = Stack::from((0..9 * page as u64).map(|i| [i; 5]).collect::<Vec<_>>());
+        assert!(whole(&long) && !long.mapped && whole(&long.clone()));
+        assert_eq!(long.clone().mapped, mapped);
+        long.reserve(page);
+        assert!(whole(&long) && long.mapped == mapped);
+        assert_eq!(long.into_iter().count(), 9 * page);
+        let mut kept: Stack<Wide> = Stack::with_capacity(5 * page);
+        kept.extend_from_slice(&other);
+        let last = kept.len();
+        kept.insert(0, [9; 5]);
+        assert_eq!((kept.remove(0), kept.len()), ([9; 5], last));
+        assert!(kept == other);
+        kept.clear();
+        assert_eq!(kept.capacity(), 5 * page);
+        // A refusal changes nothing, in a mapping, in an allocation and on the way from one to the other.
+        kept.push([1; 5]);
+        assert!(!kept.try_reserve_total(usize::MAX / 64));
+        assert_eq!((kept.capacity(), kept.last()), (5 * page, Some(&[1; 5])));
+        assert!(kept.move_to(Stack::storage(page)));
+        assert!(!kept.try_reserve_total(usize::MAX / 64));
+        assert_eq!((kept.capacity(), kept.last()), (page, Some(&[1; 5])));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn where_the_system_refuses_a_mapping_the_allocator_has_the_storage() {
+        let mut s: Stack<u64> = (0..10_000).collect();
+        s.reserve(20_000);
+        assert_eq!(s.mapped, Mapping::FROM_SYSTEM);
+        let zone = no_alloc::UnmappedZone::enter();
+        // A mapping is left where it is until the stack must grow, and then the allocator is asked.
+        assert!(!s.try_map_total(40_000) && s.mapped == Mapping::FROM_SYSTEM);
+        for i in 10_000..300_000 {
+            s.push(i);
+        }
+        assert!(!s.mapped && s.iter().copied().eq(0..300_000));
+        s.truncate(100);
+        s.trim();
+        assert!(!s.mapped && s.iter().copied().eq(0..100) && !s.clone().mapped);
+        drop(zone);
+        for i in 100..300_000 {
+            s.push(i);
+        }
+        assert_eq!(s.mapped, Mapping::FROM_SYSTEM);
+        assert!(s.iter().copied().eq(0..300_000));
     }
 
     #[test]

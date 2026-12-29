@@ -981,11 +981,11 @@ This is more than a full heap does. Outside an allocation lease that ends the pr
 Under Level 0 a live attempt takes the process back to its send first, and an open chain is resolved, as for
 an accepted cancellation (ADR-022 C.8; ADR-028 B.7).
 
-**The storage goes back** once after the signal, when the unwinding has left less than a quarter of it in use,
-or with the end of the process. A process that was not signalled keeps its storage, as before: a deep recursion
-is often repeated, and storage that goes back and is taken anew each time costs more memory than it saves, since
-the system's allocator keeps the freed blocks. The same holds for a process that is kept for another life
-(ADR-018 G.4).
+**The storage goes back** after the signal, whenever the unwinding has left less than a quarter of it in use,
+until the stacks are small, or with the end of the process. As long as that lasts, a stack gets no room ahead
+of its need. A process that was not signalled keeps its storage, as before: a deep recursion is often
+repeated, and storage that goes back would be taken anew each time. The same holds for a process that is kept
+for another life (ADR-018 G.4). Where the storage comes from, and goes back to, is in the next amendment.
 
 **What it takes.** At 1 GiB the error comes about a second after the recursion has begun, the search of all
 frames for a handler takes about 30 ms, the unwinding about 80 ms (a run on each executor, no measurement). A
@@ -996,6 +996,58 @@ innermost hundred, the outermost twenty, and how many lie between.
 
 **The record.** `Process::stack_end` is new: the bytes at which the process ends, once it has been signalled.
 So is `Process::gives_storage_back`, from the signal until the storage has gone back.
+
+## Amendment (the storage of large stacks comes from the system, 2026-12-28)
+
+**Context.** The storage of both stacks was the global allocator's. macOS's allocator keeps a freed large
+block for the next request that fits it, and a deep recursion leaves one of every size that its stack has
+passed through. Each handled recursion without an end at the bound of 1 GiB left about 0.95 GB behind, in one
+process or in processes of their own, 22 GB after 24. A server that meets such a fault with every request
+would have run out of memory all the same. A finite deep recursion in a new process left its storage in the
+same way, in 0.10.1 too.
+
+**The storage.** A stack whose storage has 1 MiB or more takes it from the system itself, as an anonymous
+private mapping, on macOS and Linux (`mt_core::stack::MAPPED_BYTES`; `mt_platform::Mapping`, the type of the
+heap's semispaces). When it grows, the elements are copied to a new mapping, and the old one goes back at
+once. Below that size the storage stays the allocator's. Windows' allocator gives large blocks back, by a run
+in a job with a limit of 16 GB, so there and elsewhere everything stays as it was.
+
+**Why 1 MiB.** It is the size from which on a stack is large and its room is secured before a quantum. macOS's
+allocator keeps the storage of the sizes below for every process that goes through them. With 16 MiB it held
+some 600 MB after 40 or 160 deep recursions in processes of their own, with 4 MiB 16 MB, and with 1 MiB 7.
+1,500 processes of 20,000 levels at the same time, whose stacks have 5.3 GB, took 8.2 GB with 4 MiB and 5.7
+with 1 MiB. All of this is from runs on a machine with 512 GB. How the allocator of a Mac with little memory
+treats blocks below 1 MiB is not known.
+
+**A copy holds both storages at once.** With storage twice as large each time, a recursion without an end took
+1.9 GB at its peak, where its stacks have 1.1. The pages of a mapping take memory only once they are written.
+So a mapped stack gets four times what it uses, and as soon as that is a quarter of all that the process may
+still use, it gets all of that. Its last copy lies below a quarter of the bound then, and the peak at the
+bound is 1.1 GB for any shape of activation. A recursion that ends soon after a copy takes more at its peak
+than before, 624 MB for 514 in the worst of eight runs. Pages that are not written still count against a limit
+on the address space, and on Linux against what the system allows one program to ask for. Where it refuses
+that much, the stack gets twice what it uses, and then what the quantum needs.
+
+**What macOS showed before was too little.** The pages of a stack that the allocator had moved weren't counted
+until something read them. 1,500 processes that were 40,000 levels deep at the same time had 10.3 GB in their
+stacks, and the system showed 4 to 6. After a collection, which only reads the stacks, it showed 11 to 12.
+With mappings it shows 11 before and after.
+
+**A mapping that the system refuses,** as Linux does at its limit on their number (65,530 for a process as it
+is shipped), leaves the storage to the allocator, as before. At that limit Linux may also refuse to take one
+back, by reading, since it joins neighbouring mappings and would have to split them again: its pages stay with
+the program then. Only where that refuses it too, the quantum gets fewer steps, or the process its
+`ResourceExhausted`. A push that needs more than the secured room and gets it from neither ends the program,
+as before.
+
+**Which of the two it is** a stack notes behind its header of three words, and behind a word that it keeps for
+its owner: the frames' generation counter, which lay beside the header before and is at the same place
+(ADR-036 B.10). Compiled code is the same, byte for byte. One function makes a mapping, and the drop of the
+stack gives it back.
+
+**How it is shown.** The unit tests of the type take a page as the size, so that all of them go both ways. One
+test asks the system for the memory of its process before and after 40 recursions at a bound of 64 MB. Others
+refuse the stacks every mapping, or all storage above a size, and the program goes on.
 
 ## Amendment (an unwinding walks the stack once, 2026-12-28)
 

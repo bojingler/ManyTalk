@@ -130,7 +130,7 @@ pub(crate) const FRAME_SIZE: u64 = std::mem::size_of::<Frame>() as u64;
 // templates or fails the build.
 const _: () = {
     assert!(
-        FrameStack::GENERATION_OFFSET == std::mem::size_of::<Stack<Frame>>(),
+        FrameStack::GENERATION_OFFSET == Stack::<Frame>::CAP_OFFSET + 8,
         "the records' header first"
     );
     assert!(offset_of!(Frame, outer) == offset_of!(Frame, closure) + 8);

@@ -12,6 +12,7 @@ thread_local! {
     static SETTLING: Cell<u32> = const { Cell::new(0) };
     static BOUND: Cell<usize> = const { Cell::new(usize::MAX) };
     static REFUSES: Cell<bool> = const { Cell::new(false) };
+    static UNMAPPED: Cell<bool> = const { Cell::new(false) };
     static LIVE: Cell<isize> = const { Cell::new(0) };
     static PEAK: Cell<isize> = const { Cell::new(0) };
     static LONGEST: Cell<usize> = const { Cell::new(0) };
@@ -34,6 +35,12 @@ pub fn refuses() -> bool {
     REFUSES.with(Cell::get)
 }
 
+/// Whether a test on the current thread has the system refuse a stack's mapping of `bytes` bytes
+/// ([`BoundedZone::refusing`], [`UnmappedZone`]). Never in a build without assertions.
+pub fn refuses_mapping(bytes: usize) -> bool {
+    cfg!(debug_assertions) && (UNMAPPED.with(Cell::get) || refuses() && bytes > bound())
+}
+
 /// Counts an allocation of `taken` bytes of the current thread, and then the release of `freed`, for [`Tally`]. A
 /// block that grows counts as both, as if it moved.
 pub fn count(taken: usize, freed: usize) {
@@ -43,8 +50,9 @@ pub fn count(taken: usize, freed: usize) {
     LIVE.with(|l| l.set(live - freed as isize));
 }
 
-/// What the current thread takes from a debug build's allocator from [`Tally::start`] on. For tests, one at a
-/// time on each thread.
+/// What the current thread takes from a debug build's allocator from [`Tally::start`] on. For tests, one at
+/// a time on each thread. A mapping of the system's, such as a large [`Stack`](crate::Stack)'s storage, is
+/// none of that, and storage that moves from the allocator to a mapping counts as freed.
 #[derive(Debug)]
 pub struct Tally(isize);
 
@@ -77,7 +85,8 @@ pub fn disarm() {
 
 /// An RAII guard for tests: a single allocation of more bytes than its bound is a debug panic on this
 /// thread until it is dropped. So a test shows that nothing long is asked for, and takes no memory where
-/// that is not so.
+/// that is not so. A mapping of the system's is no allocation ([`Tally`]), but a [`Stack`](crate::Stack)
+/// that would take one is refused it as well ([`BoundedZone::refusing`]).
 #[derive(Debug)]
 pub struct BoundedZone(usize, bool);
 
@@ -109,6 +118,24 @@ impl Drop for BoundedZone {
             }
         });
         REFUSES.with(|r| r.set(self.1));
+    }
+}
+
+/// An RAII guard for tests: the system gives a [`Stack`](crate::Stack) of this thread no mapping until it is
+/// dropped, as Linux does at its limit on their number. The allocator gives what it has.
+#[derive(Debug)]
+pub struct UnmappedZone(bool);
+
+impl UnmappedZone {
+    /// Enters a zone.
+    pub fn enter() -> UnmappedZone {
+        UnmappedZone(UNMAPPED.with(|u| u.replace(true)))
+    }
+}
+
+impl Drop for UnmappedZone {
+    fn drop(&mut self) {
+        UNMAPPED.with(|u| u.set(self.0));
     }
 }
 

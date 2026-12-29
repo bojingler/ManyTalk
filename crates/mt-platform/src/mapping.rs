@@ -26,8 +26,10 @@
 //! own mapping before) is an error, never a fallback, so that a refused mapping is a refused
 //! reservation (ADR-032 E.9).
 //!
-//! For the semispaces alone (D130): the heap's other blocks — the class table, the compaction's
-//! side tables, the collector's scratch — stay the allocator's.
+//! For the semispaces (D130), and for the storage of a process's large stacks (D261;
+//! `mt_core::Stack`; ADR-003's amendment "the storage of large stacks comes from the system"), which the
+//! allocator would keep after each deep recursion. The heap's other blocks — the class table, the
+//! compaction's side tables, the collector's scratch — stay the allocator's.
 
 use std::io;
 use std::ptr::NonNull;
@@ -54,6 +56,10 @@ unsafe impl Send for Mapping {}
 unsafe impl Sync for Mapping {}
 
 impl Mapping {
+    /// Whether a mapping comes from the system itself on this platform, and goes back to it. Elsewhere it is
+    /// an allocation of the global allocator (the module's documentation).
+    pub const FROM_SYSTEM: bool = imp::FROM_SYSTEM;
+
     /// `n` fresh words, zero; `n == 0` makes an empty value with no call. An error when the
     /// system refuses the memory or `n` words overflow the address space — never a fallback.
     pub fn new(n: usize) -> io::Result<Mapping> {
@@ -70,6 +76,22 @@ impl Mapping {
         Ok(Mapping {
             words: NonNull::slice_from_raw_parts(start, n),
         })
+    }
+
+    /// Lets the words go without giving them back: whoever takes them owns them, until
+    /// [`from_raw`](Self::from_raw) makes a value of them again.
+    pub fn into_raw(self) -> NonNull<[AtomicU64]> {
+        std::mem::ManuallyDrop::new(self).words
+    }
+
+    /// The value of `words` again.
+    ///
+    /// # Safety
+    ///
+    /// `words` is what [`into_raw`](Self::into_raw) answered, the same address and the same count, and it is
+    /// given here once; nothing reaches the words but through the value from now on.
+    pub unsafe fn from_raw(words: NonNull<[AtomicU64]>) -> Mapping {
+        Mapping { words }
     }
 
     /// The words as plain integers, for the one who holds the value alone: the image loader decodes
@@ -125,6 +147,8 @@ impl std::fmt::Debug for Mapping {
     )
 ))]
 mod imp {
+    pub(super) const FROM_SYSTEM: bool = true;
+
     use std::ffi::{c_int, c_void};
     use std::io;
     use std::ptr::NonNull;
@@ -193,8 +217,9 @@ mod imp {
         let result = unsafe { munmap(start.as_ptr().cast::<c_void>(), bytes) };
         // A failure is ignored, never a panic, since this runs in a drop (the review's n2):
         // `EINVAL` is a range that is no mapping, which the contract rules out, and Linux answers
-        // `ENOMEM` where unmapping would split a mapping past `vm.max_map_count` (the range here
-        // is the whole mapping `map` made, so it splits none, but a system may still refuse).
+        // `ENOMEM` where unmapping would split a mapping past `vm.max_map_count`: the range here
+        // is the whole mapping `map` made, but Linux joins neighbouring mappings of one kind, and
+        // returning one of them splits what it has joined.
         // Either way the pages stay mapped and nothing reaches them: address space and their
         // touched pages are lost to the process, nothing is unsound, and no caller is there to
         // tell.
@@ -210,6 +235,8 @@ mod imp {
     )
 )))]
 mod imp {
+    pub(super) const FROM_SYSTEM: bool = false;
+
     use std::alloc::Layout;
     use std::io;
     use std::ptr::NonNull;

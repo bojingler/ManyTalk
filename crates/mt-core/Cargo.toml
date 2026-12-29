@@ -11,3 +11,5 @@ description = "Oop tagging, object header layout, object IDs and error categorie
 workspace = true
 
 [dependencies]
+# The storage of large stacks (`stack.rs`): the system's own mappings, behind a safe type.
+mt-platform = { path = "../mt-platform" }

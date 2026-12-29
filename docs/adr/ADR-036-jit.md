@@ -720,7 +720,10 @@ ADR-003's and ADR-007's amendments).
   pointer, length, capacity — is `#[repr(C)]`, over storage it owns, with the safe push, pop,
   truncate and index the interpreter uses today and its raw parts lent to compiled code. Compiled
   code writes within the capacity and calls a helper to grow (an exit when it may move the storage),
-  and reloads the base after every helper call and every entry.
+  and reloads the base after every helper call and every entry. *Amended 2026-12-28* (ADR-003's
+  amendment "the storage of large stacks comes from the system"): behind the three words the stack
+  keeps a word for its owner, which for the frames is the generation counter below, at the place where
+  it was, and then which kind of storage it has. Compiled code is the same, byte for byte.
 - *The frame record.* `Frame` becomes `#[repr(C)]`, its enums `FrameKind` and `Marker` `#[repr(C,
   u8)]` (a defined tag-and-payload layout), so that compiled code writes a method's or a block's
   activation from a template prepared when the method is compiled and tests a frame's kind and

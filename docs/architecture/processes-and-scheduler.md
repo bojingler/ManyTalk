@@ -48,7 +48,9 @@ a quantum, `Interpreter::run_for` asks a process whose stacks are large and secu
 it signals `ResourceExhausted` in the process, where a cancellation could be accepted: at a send or a backward
 jump, and not in a cleanup. Handlers and `ensure:` blocks have room above it, and a process
 that uses this up as well ends as one that has found the heap full. A push that needs more than the quantum's
-room ends the quantum through the attention word. No send asks anything.
+room ends the quantum through the attention word. No send asks anything. A stack with 1 MiB or more of storage
+has it from the system itself on macOS and Linux, so that it goes back there and not to the allocator
+(`mt_core::Stack`).
 
 **Migration** hands the `Process` to another worker; **helping** runs another process's
 continuation with that process's authority.

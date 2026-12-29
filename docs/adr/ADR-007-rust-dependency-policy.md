@@ -31,7 +31,7 @@ would write ourselves.
   `mt-process`, `mt-sched`, `mt-bytecode`, `mt-interp`, `mt-facilities`, `mt-tx`, since ADR-036
   (slice WS-J1a) `mt-jit`, and since ADR-024 `mt-platform`, a dependency of `mt-net` and
   `mt-sched` on Windows alone and, since ADR-032 D.8 (D94), of `mt-heap` and `manytalk` on every
-  platform):
+  platform, and since the note of 2026-12-28 of `mt-core`):
   **std only** as normal dependencies. Work-stealing deques, atomics, hashing and the like are
   written in the repository with tests.
 - **Tooling crates** (`mt-syntax`, `mt-compiler`, `mt-net`, `mt-boot`, `manytalk`): std by
@@ -482,6 +482,14 @@ would write ourselves.
   test, which walks the stack as Windows' unwinder does — `RtlCaptureContext`,
   `RtlLookupFunctionEntry`, `RtlVirtualUnwind`, declared in the test alone. The ACG test's second
   path (error 1655) adds none. No dependency.*
+  *Note 2026-12-29 (ADR-003's amendment "the storage of large stacks comes from the system"; the
+  administrator's decision D261):*
+  `Mapping`, which D130 allowed for the semispaces, serves the storage of a process's large stacks as well, on
+  macOS and Linux, and `mt-core` depends on `mt-platform` for it, its first dependency on another crate.
+  `mt-platform` depends on none, so no cycle arises. No foreign function is added. The `unsafe` items, each
+  with its `// SAFETY:` comment: in `mt-platform`, `Mapping::from_raw`, an `unsafe fn` without a block (its
+  contract: the words that `into_raw` answered, given once); in `mt-core`'s `stack.rs`, the mapping made whole
+  again in the drop, and the copy of the elements into new storage.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands. *It landed on 2026-12-24 (the last
   section): `deny.toml`.*

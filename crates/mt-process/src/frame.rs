@@ -958,39 +958,39 @@ impl Marker {
 }
 
 /// A process's frame records with the generation counter beside their header (ADR-036 B.10;
-/// ADR-003's amendment of slice WS-J1a): `Process.frames`. `#[repr(C)]`, the records'
-/// [`Stack`] first and the counter [`Process::push_frame`](crate::Process::push_frame) stamps
-/// after it, so that compiled code reaches both from one address. It reads as the records'
+/// ADR-003's amendment of slice WS-J1a): `Process.frames`. The counter that
+/// [`Process::push_frame`](crate::Process::push_frame) stamps is the word that the records'
+/// [`Stack`] keeps for its owner, so that compiled code reaches both from one address. It reads as the records'
 /// stack (`Deref`), so `frames.len()`, `frames.push(..)`, `frames[i]` and the slice's methods
 /// read as they did on a `Vec<Frame>`.
 #[derive(Clone, Debug, Default)]
 #[repr(C)]
 pub struct FrameStack {
     records: Stack<Frame>,
-    generation: u64,
 }
 
 impl FrameStack {
     /// The offset of the generation counter from the frame stack's address.
-    pub const GENERATION_OFFSET: usize = std::mem::offset_of!(FrameStack, generation);
+    pub const GENERATION_OFFSET: usize =
+        std::mem::offset_of!(FrameStack, records) + Stack::<Frame>::WORD_OFFSET;
 
     /// No frames, the counter at 0.
     pub const fn new() -> FrameStack {
         FrameStack {
             records: Stack::new(),
-            generation: 0,
         }
     }
 
     /// The generation counter: the stamp of the last frame pushed.
     pub fn generation(&self) -> u64 {
-        self.generation
+        self.records.word()
     }
 
     /// Advances the generation counter and answers the new stamp (`push_frame`'s).
     pub(crate) fn next_generation(&mut self) -> u64 {
-        self.generation += 1;
-        self.generation
+        let next = self.records.word() + 1;
+        self.records.set_word(next);
+        next
     }
 }
 
@@ -1271,7 +1271,7 @@ mod layout_tests {
 
     #[test]
     fn the_generation_counter_lies_beside_the_frames_header() {
-        assert_eq!(FrameStack::GENERATION_OFFSET, size_of::<Stack<Frame>>());
+        assert_eq!(FrameStack::GENERATION_OFFSET, 24);
         let mut frames = FrameStack::new();
         assert_eq!(frames.next_generation(), 1);
         frames.push(Frame::new(FrameKind::Block, Oop::NULL, 0, 0, Oop::NULL));

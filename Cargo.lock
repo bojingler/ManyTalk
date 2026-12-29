@@ -551,6 +551,9 @@ dependencies = [
 [[package]]
 name = "mt-core"
 version = "0.10.1"
+dependencies = [
+ "mt-platform",
+]
 
 [[package]]
 name = "mt-facilities"

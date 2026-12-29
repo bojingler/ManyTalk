@@ -242,20 +242,27 @@ impl Session {
     }
 
     /// The outcome of `source` in quanta of `quantum` steps, the most bytes that its stacks used and that
-    /// their storage had at the end of one, and the storage when it had ended.
+    /// their storage took at the end of one, and the capacity of the storage when it had ended.
     fn measured(&mut self, source: &str, quantum: u32) -> (String, usize, usize, usize) {
         let mut process = self.process(source);
-        let storage = |process: &Process| {
-            process.frames.capacity() * std::mem::size_of::<mt_process::Frame>()
-                + process.stack.capacity() * 8
-        };
+        // On the way, of a mapping what is in use: its pages above that have not been written then.
+        fn bytes<T: Copy>(stack: &mt_core::Stack<T>, ended: bool) -> usize {
+            let elements = if stack.is_mapped() && !ended {
+                stack.len()
+            } else {
+                stack.capacity()
+            };
+            elements * std::mem::size_of::<T>()
+        }
+        let storage =
+            |process: &Process, ended| bytes(&process.frames, ended) + bytes(&process.stack, ended);
         let (mut used, mut held) = (0, 0);
         loop {
             let step = self.interp.run_for(&mut self.heap, &mut process, quantum);
             // The word is the worker's, whose next process would find it.
             assert_eq!(self.heap.attention(), 0, "{source}");
             used = used.max(process.stack_bytes());
-            held = held.max(storage(&process));
+            held = held.max(storage(&process, false));
             let run = match step {
                 Step::Continue | Step::Yield => continue,
                 Step::Done(value) => Run::Done(value),
@@ -263,7 +270,7 @@ impl Session {
                 Step::Error(error) => Run::Error(error),
                 other => panic!("{source}: {other:?}"),
             };
-            return (self.text(&run), used, held, storage(&process));
+            return (self.text(&run), used, held, storage(&process, true));
         }
     }
 }
@@ -943,9 +950,10 @@ fn the_storage_stays_near_the_bound_and_is_given_back() {
         ] {
             let (outcome, used, held, left) = s.measured(source, quantum);
             assert_eq!(outcome, "1", "{way:?}, {name}, {quantum}");
-            // One quantum past the bound at the most, and one level of the wide one.
+            // A push that finds no room gives a stack that has become large four times the mebibyte that it
+            // has then, and ends the quantum. So a quantum goes no further than that, and one level.
             assert!(
-                used < BOUND + (2 << 20),
+                used < (4 << 20) + (64 << 10),
                 "{way:?}, {name}, {quantum}: {used} bytes"
             );
             assert!(held < MOST, "{way:?}, {name}, {quantum}: {held} bytes held");
@@ -988,6 +996,107 @@ fn a_deep_recursion_that_is_repeated_gets_its_storage_once() {
         assert!(deep >= 4, "{way:?}: seen {deep} times at depth");
         assert_eq!(changes, 0, "{way:?}: the storage changed after the first");
         assert!(process.has_large_stacks(), "{way:?}");
+    });
+}
+
+/// The variable that names the test which this process runs alone.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const ALONE: &str = "MT_STACK_BOUND_ALONE";
+
+/// What this process has in memory, in megabytes, as the system counts it.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn resident() -> usize {
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+        .output()
+        .expect("ps runs");
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    text.parse::<usize>()
+        .unwrap_or_else(|e| panic!("{text}: {e}"))
+        >> 10
+}
+
+/// In a process of its own, so that no other test takes memory beside it.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn recursions_past_the_bound_leave_no_memory_behind() {
+    let name = "recursions_past_the_bound_leave_no_memory_behind";
+    if std::env::var_os(ALONE).is_none_or(|test| test != name) {
+        let out = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args([name, "--exact", "--nocapture", "--test-threads", "1"])
+            .env(ALONE, name)
+            .output()
+            .expect("the test's process starts");
+        let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && text.contains("1 passed"),
+            "{}\n{text}",
+            out.status
+        );
+        return;
+    }
+    // The allocator kept each stack's storage on macOS, and that of every size on its way up. What it may
+    // keep of the sizes below a mapping shows only after many recursions.
+    let s = &mut open(PLAIN);
+    s.interp.world.set_stack_bound(64 << 20);
+    let source = rec!(
+        "1 to: TIMES do: [ :i | \
+             [ rec value: 2000000 ] on: ResourceExhausted do: [ :e | a := a + 1 ] ]. a"
+    );
+    assert_eq!(s.eval(&source.replace("TIMES", "1")), "1");
+    let before = resident();
+    // Half of them in one process, the others each in one of its own.
+    assert_eq!(s.eval(&source.replace("TIMES", "20")), "20");
+    for _ in 0..20 {
+        assert_eq!(s.eval(&source.replace("TIMES", "1")), "1");
+    }
+    let after = resident();
+    let left = after.saturating_sub(before);
+    println!("{left} MB more, {after} MB in all");
+    assert!(left < 150, "{left} MB more, {after} MB in all");
+}
+
+/// The first mapping refused, and one that a deeper stack would grow into: an error of the process alone.
+#[cfg(debug_assertions)]
+#[test]
+fn a_stack_that_the_system_refuses_storage_is_an_error_of_its_process() {
+    for way in [PLAIN, COMPILED] {
+        for most in [3 << 20, 20 << 20] {
+            let s = &mut open(way);
+            s.interp.world.set_stack_bound(256 << 20);
+            let source = rec!(
+                "a := [ rec value: 1000000 ] on: ResourceExhausted do: [ :e | e messageText ]. \
+                 { a. rec value: 100 } printString"
+            );
+            let zone = mt_core::no_alloc::BoundedZone::refusing(most);
+            let answer = s.eval(&source);
+            drop(zone);
+            println!("{most}: {answer}");
+            assert!(
+                answer.contains("and the system gives it no more memory") && answer.contains("100"),
+                "{way:?}, {most}: {answer}"
+            );
+            // With the memory there again, the same session goes as deep as before.
+            assert_eq!(s.eval(&rec!("rec value: 1000000")), "1000000");
+        }
+    }
+}
+
+/// At Linux's limit on the number of mappings a program goes on as it did when its stacks had none.
+#[cfg(debug_assertions)]
+#[test]
+fn a_stack_that_the_system_refuses_mappings_has_its_storage_from_the_allocator() {
+    in_every_way(|s, way| {
+        s.interp.world.set_stack_bound(256 << 20);
+        let zone = mt_core::no_alloc::UnmappedZone::enter();
+        let answer = s.eval(&rec!("a := rec value: DEEP. b := rec value: 300. { a. b }"));
+        drop(zone);
+        assert_eq!(answer, format!("#({DEEP} 300)"), "{way:?}");
+        assert_eq!(
+            s.eval(&rec!("rec value: DEEP")),
+            DEEP.to_string(),
+            "{way:?}"
+        );
     });
 }
 

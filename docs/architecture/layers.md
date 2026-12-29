@@ -483,7 +483,8 @@ atomics the macOS suites run (ADR-024 A.4, D.4).
 
 `mt-platform` serves macOS and Linux too (D94; ADR-032 D.8; WS-R1P.4): the
 machine's memory for the heap's ceiling, its cores by L3 slice for the copy threads' count-up,
-the copy threads' placement and the pages a heap gives back, and the
-continuous clock and the files of an open directory ([above](#foreign-calls)). Each foreign function
-sits behind a safe wrapper with its `std`-only fallback (ADR-007's note of 2026-11-12), but for the
+the copy threads' placement and the pages a heap gives back, the mappings of the semispaces and of
+a process's large stacks (ADR-003), and the continuous clock and the files of an open directory
+([above](#foreign-calls)). Each foreign function sits behind a safe wrapper with its `std`-only
+fallback (ADR-007's note of 2026-11-12), but for the
 open directory's, whose failure is the operation's.
