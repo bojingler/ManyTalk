@@ -169,7 +169,7 @@ TesseraNodeLoopTest >> sleepsInRealTime [
 { #category : #running }
 TesseraNodeLoopTest >> realTimeTests [
 	"The tests that need the loops' elections and heartbeats in real time."
-	^ #(#testThreeLoopsElectCommitAndApply #testTheHomeOpensOnceOnWhicheverNodeLeads #testTheLeadersVoterTicksWhileItsHomeWaits)
+	^ #(#testRequestsOutOfMemoryHoldNobodyUp #testThreeLoopsElectCommitAndApply #testTheHomeOpensOnceOnWhicheverNodeLeads #testTheLeadersVoterTicksWhileItsHomeWaits)
 ]
 
 { #category : #tests }
@@ -292,4 +292,24 @@ TesseraNodeLoopTest >> testAVoterThatStopsSaysWhy [
 	loop stop.
 	self assert: told size equals: 1.
 	self assert: ((told first at: 3) includesSubstring: 'fails its checksum') description: (told first at: 3)
+]
+
+{ #category : #tests }
+TesseraNodeLoopTest >> testRequestsOutOfMemoryHoldNobodyUp [
+	"Six requests come to the leader's home at once, as a node's server hands them over: five whose blocks ask for a tebibyte, each of which ends the turn that serves it, and bob's behind them. Nothing else asks the home for anything, and bob has his answer all the same; the five hear that the outcome is unknown (TesseraHomeWarden)."
+	| var leader root target alice bob greedy cells deliveries answers |
+	leader := nil.
+	self assert: (self waitUntil: [ (leader := self leader) notNil ] millis: self patience) description: 'one leader'.
+	root := ((homes at: leader) request: #open) observation value.
+	target := RemoteStandIn for: TesseraStock oid: root oid timeline: 1.
+	alice := self sessionFor: 'alice'.
+	bob := self sessionFor: 'bob'.
+	greedy := (1 to: 5) collect: [ :i | Tessera attemptOn: target requestId: (alice requestId: 'greedy ' , i printString) provided: #() do: [ (ByteArray new: 1099511627776) size ] attempt: 1 ].
+	cells := ((1 to: 6) collect: [ :i | SharedQueue new: 1 ]) asArray.
+	deliveries := (greedy asArray , { Tessera attemptOn: target requestId: (bob requestId: 'b1') send: #replenish: withArguments: #(2) attempt: 1 }) with: cells collect: [ :attempt :cell | { attempt. #submit:. cell reference } asReadOnlyCopy ].
+	(homes at: leader) send: #worldServe: withArguments: { deliveries asArray asReadOnlyCopy } asReadOnlyCopy.
+	self assert: (self waitUntil: [ cells noneSatisfy: [ :each | each isEmpty ] ] millis: 20000) description: 'everybody is answered'.
+	answers := (cells collect: [ :each | each next ]) asArray.
+	self assert: answers last result equals: 2.
+	self assert: ((answers copyFrom: 1 to: 5) allSatisfy: [ :each | each kind == #outcomeUnknown ])
 ]

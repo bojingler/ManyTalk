@@ -3517,8 +3517,6 @@ now only `deploying.md` said not to.
   named the directory canonical, in its verbatim form (`\\?\C:\…`); it now names the directory
   as it was given, as `data_directory`'s errors do.
 
-
-
 ## Implementation notes of slice tessera-hood-readset (H14, the read set of an attempt; 2026-12-06 04:00 to 05:30)
 
 TESSERA v1.6 §1.3 (L582) makes a turn's dependency set each published object of the turn's own
@@ -7486,3 +7484,22 @@ since it is taken from the versions, and a version does not say where a key stan
   where it stood at the replicas that go on, and is placed anew by one that is rebuilt. `modelling.md` says so, and that
   `rehash` ends it. The same holds for a key that names an OID of its own home under which nothing is published yet, once
   an object with a hash of its own is published there; a caller has to have guessed the OID.
+
+## Implementation notes of a turn that ends in the middle (2026-12-29)
+
+The kernel ends a process that runs out of memory (the Foundation's §27.6), and an actor's turn with it; what the turn had
+set in the actor stays. Three things of a home were not done then: nobody answered the group that was served (all
+deliveries of the key that had joined it, §6.2), nobody asked for the turn that serves the next group (`yieldServing:`),
+and the block's IDs were burned only at the next evaluation (`burnWhatIsUntold`, which is enough for them).
+
+- **Who notices.** Not the server, though it waits for the answer: a turn also serves what others handed over, and the
+  loops hand over, too. An actor's reporter hears of every one-way message whose turn failed (§15.4). So each home has a
+  `TesseraHomeWarden` for one, which sends it `goOnAfterALostTurn` and passes the report on to the reporter that the home
+  would have had. It costs an actor for each home, and nothing while turns end as they should.
+- **What is answered.** `serveNext` notes the group that it takes from the queue (`underWay`) until it has the answers. The
+  next serving turn, the warden's or an earlier one, finds the note and answers as for a lost leadership: `OutcomeUnknown`
+  for an attempt or a lookup, `Unavailable` for a query. That the evaluation proposed nothing is known in most cases, but
+  not that the turn passed a bound of the profile, so no `LimitExceeded` is claimed (§2.5).
+- **No circle.** The warden's own turn may end so as well, where the next group asks for as much; each takes one group
+  from the queue. A heap that stays full would end every one, so from the fourth in a row on it waits before each,
+  5 seconds at most. A message that was discarded, since the home is gone, is followed by none.

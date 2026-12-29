@@ -278,9 +278,9 @@ Left by the review of ManyTalk 0.10.0's new features (2026-12-26; ADR-T01's last
 
 - **A restart `#sendAgain`** where a request got no answer: a handler anywhere above sends the same request again
   under its key, which it never sees and cannot change by mistake.
-- **A turn that runs out of memory gets no answer from its home.** ManyTalk ends the process in which it runs, so
-  the home cannot say anything; the node tells the caller after 50 seconds that none came. Nothing is recorded, and
-  the home goes on. A bound on what a transaction allocates, beside the one on its steps, would end such a turn as
+- **A bound on the memory of a turn.** ManyTalk ends the process of a turn that runs out of memory. Its caller hears
+  that the outcome is unknown, and nothing is recorded; but the heap was full for every home of the node meanwhile. A
+  bound on what a transaction allocates, beside the one on its steps, would end such a turn as
   `NotAdmitted(LimitExceeded(privateAllocation))`, and give Appendix A's 4 MiB a meaning in the port.
 - **A `hash` of an application's class that never ends** holds up the application of an entry, where no work
   bound counts. One that fails is caught.

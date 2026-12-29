@@ -33,6 +33,15 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   request after more than a second of quiet takes some 10 ms longer (a median of 48 to 50 ms, where it was 38 to 39), and
   some 25 where the node that the caller asks first does not lead.
 
+### A turn that ends in the middle (2026-12-29)
+
+- **A request that runs out of memory holds nobody else up.** ManyTalk ends the process of such a turn, and no code of the
+  home's runs at its end. So the home did not say that others waited in its queue: their requests lay there until somebody
+  asked the home for something else, 50 seconds at most. Whoever had sent the request itself heard nothing either, nor did
+  another delivery of it. Now the home reports to a warden (`TesseraHomeWarden`), which gives it a further turn: those
+  who waited for the lost evaluation hear that its outcome is unknown, and the queue goes on. The same holds for any
+  other error that ends a turn of a home.
+
 ### Keys at a recovered replica (2026-12-29)
 
 - **A replica recovered from a checkpoint finds every key that the others find.** Where the keys of a home's Sets and

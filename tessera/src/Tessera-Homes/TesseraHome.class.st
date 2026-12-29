@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraHome,
 	#superclass : #IdentityObject,
-	#instVars : [ 'configuration', 'log', 'table', 'codec', 'revision', 'completions', 'sessions', 'versionBytes', 'root', 'suite', 'signers', 'floor', 'nextEffect', 'effectLimit', 'outbox', 'blocks', 'appliedTerm', 'leaderTerm', 'appliedIndex', 'queue', 'answered', 'quarantined', 'creditedTime', 'lastTick', 'delays', 'waiting', 'tickEpoch', 'tickOffset', 'waitProbe', 'pendingCopy', 'storedCut', 'qualified', 'restoreChecked', 'captured', 'retired', 'includedRevision', 'checkpointWaiting', 'closed', 'sessionKeys', 'markers', 'records', 'recordStats', 'furtherRanges', 'slotEntries', 'lastWasPublication', 'rangeClosures', 'coverage', 'certifier', 'retiredRanges', 'dispatcher', 'verified', 'turnKey', 'evaluating' ],
+	#instVars : [ 'configuration', 'log', 'table', 'codec', 'revision', 'completions', 'sessions', 'versionBytes', 'root', 'suite', 'signers', 'floor', 'nextEffect', 'effectLimit', 'outbox', 'blocks', 'appliedTerm', 'leaderTerm', 'appliedIndex', 'queue', 'answered', 'quarantined', 'creditedTime', 'lastTick', 'delays', 'waiting', 'tickEpoch', 'tickOffset', 'waitProbe', 'pendingCopy', 'storedCut', 'qualified', 'restoreChecked', 'captured', 'retired', 'includedRevision', 'checkpointWaiting', 'closed', 'sessionKeys', 'markers', 'records', 'recordStats', 'furtherRanges', 'slotEntries', 'lastWasPublication', 'rangeClosures', 'coverage', 'certifier', 'retiredRanges', 'dispatcher', 'verified', 'turnKey', 'evaluating', 'underWay' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -14,11 +14,16 @@ TesseraHome class >> newActorBehaviour: anArray [
 
 { #category : #'instance creation' }
 TesseraHome class >> spawnWith: aConfiguration log: aLogReference [
-	"A replica of the home, not yet open (open) or recovered (recover)."
-	^ (Actor spawn: self with: (ActorSpec build: [ :spec |
+	"A replica of the home, not yet open (open) or recovered (recover). Its reporter gives it another turn where one of its turns ends in the middle (TesseraHomeWarden)."
+	| warden home |
+	warden := (Actor spawn: TesseraHomeWarden) reference.
+	home := (Actor spawn: self with: (ActorSpec build: [ :spec |
 		spec
 			name: 'tessera home ' , aConfiguration home printString;
-			arguments: { aConfiguration. aLogReference } asReadOnlyCopy ])) reference
+			reporter: warden;
+			arguments: { aConfiguration. aLogReference } asReadOnlyCopy ])) reference.
+	warden send: #watch: with: home.
+	^ home
 ]
 
 { #category : #applying }
@@ -266,6 +271,7 @@ TesseraHome >> setConfiguration: aConfiguration log: aLogReference [
 	certifier := TesseraCertificationAsker new.
 	dispatcher := TesseraDispatcher new.
 	answered := nil.
+	underWay := nil.
 	tickEpoch := 0.
 	waitProbe := false.
 	restoreChecked := false.
@@ -972,6 +978,7 @@ TesseraHome >> serveNext [
 	group := queue next.
 	group ifNil: [ ^ self ].
 	queue remove: group.
+	underWay := group.
 	answers := [ [ self responsesFor: group ]
 			on: TesseraLeadershipLost
 			do: [ :e |
@@ -981,6 +988,7 @@ TesseraHome >> serveNext [
 		do: [ :e |
 			self askForRoom.
 			e return: (self every: group gets: (self exhaustedResponseFor: group)) ].
+	underWay := nil.
 	(group staging notNil and: [ group staging hasPlace ]) ifTrue: [ queue noteHold: (group staging holdReleasedAt: log reading) of: group ].
 	self crashPoint: #beforeReply.
 	answers do: [ :each | self answer: each first with: each last ].
@@ -1072,6 +1080,7 @@ TesseraHome >> evaluateAttempt: anAttempt [
 TesseraHome >> worldServe: someDeliveries [
 	"Deliveries a simulated world hands this replica between its turns, each { request. operation. delivery } (the TESSERA session's TM2 world design). A stale read is answered at once, by a leader or a follower, outside the queue (readStale:minimum:, its request { query. minimum }), and so is a stager's fetch (answerFetch:, its request { rootOid. limit. leastRevision }; TM5's slice 5b2). The others are received in their order, then the slot given to the next entry (serveNext), the baton given back saying whether work is left: a group that waits ready, or a request for an observation of publication held (hasWork; TM5's slice 5e1). A replica that leads no term redirects them and every group and request it holds; a crash point ends the turn without a reply, the replica's process gone."
 	[ | strict |
+		self answerWhatWasLost.
 		(someDeliveries select: [ :each | (each at: 2) = #readStale: ]) do: [ :each |
 			self answer: (each at: 3) with: (self readStale: each first first minimum: each first last) ].
 		(someDeliveries select: [ :each | (each at: 2) = #fetch: ]) do: [ :each |
@@ -1087,7 +1096,27 @@ TesseraHome >> worldServe: someDeliveries [
 					self redirectQueue ] ].
 		log yieldServing: self hasWork ]
 		on: TesseraCrash
-		do: [ :e | e return: log crashed ]
+		do: [ :e |
+			underWay := nil.
+			e return: log crashed ]
+]
+
+{ #category : #queue }
+TesseraHome >> answerWhatWasLost [
+	"Where a turn of mine ended before it had an answer for the group that it served: the kernel ends a process that runs out of memory, and no code of mine runs in it any more; or an error passed that no answer is made of. Whoever waited for that group hears now what is known, as when a leadership is lost: the outcome of an attempt is unknown until the same key is asked again, and a query is Unavailable (lostLeadershipResponseFor:). The turn was a direct request's where its member is #alone, and its caller heard of the failure itself (alone:operation:)."
+	| group |
+	answered := nil.
+	underWay ifNil: [ ^ self ].
+	group := underWay.
+	underWay := nil.
+	(self every: group gets: (self lostLeadershipResponseFor: group)) do: [ :each |
+		each first == #alone ifFalse: [ self answer: each first with: each last ] ]
+]
+
+{ #category : #queue }
+TesseraHome >> goOnAfterALostTurn [
+	"A turn of mine ended in the middle (TesseraHomeWarden): whoever waited for it is told, and the next in the queue is served, for which that turn would have asked at its end."
+	^ self worldServe: #()
 ]
 
 { #category : #world }
