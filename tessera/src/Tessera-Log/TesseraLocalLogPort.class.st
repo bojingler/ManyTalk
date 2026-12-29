@@ -198,3 +198,8 @@ TesseraLocalLogPort >> noteWaitingEndedFor: aHome [
 	"That aHome's leader stopped ticking is a simulated world's note for its run's log (TesseraWorldLogPort; TM6's slice 6n): nothing on the local log."
 	^ nil
 ]
+
+{ #category : #turns }
+TesseraLocalLogPort >> yieldServing: aBoolean [
+	"The home's turn that served its queue is over. Nobody here hands out turns, and none is wanted: a request to a home of one replica is served in the turn that brings it (TesseraHome alone:operation:), and the turn that its warden gives it (goOnAfterALostTurn) finds no queue."
+]

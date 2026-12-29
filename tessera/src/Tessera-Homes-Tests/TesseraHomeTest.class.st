@@ -1810,3 +1810,11 @@ TesseraHomeTest >> testAKeyWhoseLookUpFindsSomethingElseIsPlacedByIt [
 		self assert: (self submit: #moveRank with: #() token: 'b' , i printString) result equals: #price ].
 	self assertReplicasAnswer: #price to: #priceOfMovedRank with: #()
 ]
+
+{ #category : #tests }
+TesseraHomeTest >> testAHomeOnALogOfItsOwnGoesOnAfterALostTurn [
+	"A home over the one replica's log takes the turn that its warden gives it (TesseraHomeWarden) and ends it: were that a failure of its own, the warden would give it another one, and so on for ever."
+	self ask: home to: #goOnAfterALostTurn.
+	home send: #noSuchMessage.
+	self assert: (self submit: #keepTariffs with: #() token: 't0') isCommitted
+]

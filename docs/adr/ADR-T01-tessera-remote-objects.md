@@ -7511,6 +7511,9 @@ and the block's IDs were burned only at the next evaluation (`burnWhatIsUntold`,
 - **No circle.** The warden's own turn may end so as well, where the next group asks for as much; each takes one group
   from the queue. A heap that stays full would end every one, so from the fourth in a row on it waits before each,
   5 seconds at most. A message that was discarded, since the home is gone, is followed by none.
+- **What is lost with the turn.** Deliveries that the turn was handed and had not received yet. A turn receives all that it
+  is handed before it serves any, but for stale reads, which it answers first: one of these that runs out of memory takes
+  those handed with it along. Only the simulated world hands over stale reads.
 
 ## Implementation notes of what a new leader cannot know (2026-12-29)
 
