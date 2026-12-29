@@ -2520,7 +2520,8 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     is held by the voter that leads, as leader memory beside its store's shares
     (`TesseraOutboxAccount`). Each replica reports its home's applied backlog to its voter after
     a pass of applying that changed its outbox, followers too, so that a voter that comes to lead
-    holds the same account. A home's effectful transition reserves its charge, which leaves the
+    holds the same account; since 2026-12-29 also once it has begun with its voter's copy (this
+    file's last section). A home's effectful transition reserves its charge, which leaves the
     evaluation's transaction with the entry (`TesseraTurnLeft`), before it is proposed, and
     releases it once the transition is resolved; a home has one unresolved entry at a time, so one
     reservation. A transition the group's quota cannot hold is refused as the home's own quota
@@ -7503,3 +7504,14 @@ and the block's IDs were burned only at the next evaluation (`burnWhatIsUntold`,
 - **No circle.** The warden's own turn may end so as well, where the next group asks for as much; each takes one group
   from the queue. A heap that stays full would end every one, so from the fourth in a row on it waits before each,
   5 seconds at most. A message that was discarded, since the home is gone, is followed by none.
+
+## Implementation notes of what a new leader cannot know (2026-12-29)
+
+Found by asking where a replica that is rebuilt behaves otherwise than one that went on running.
+
+- **The group's outbox account counts what a replica began with.** A replica reports its backlog to its voter after a
+  pass that changed the number of its items (§2.4 L1031). One that began with its voter's copy put the copy's items into
+  the outbox before that count began, and reported nothing until the next item came or went. So a voter that came to
+  lead took the outbox for empty, and could admit effects past the group's quota, up to what each home's own allows.
+  `restoreIfFresh` answers whether it restored a copy, as `resetFromCopy` does, and `applyThrough:` reports then too
+  (`TesseraGroupOutboxQuotaTest >> testARestartedVoterKeepsTheGroupsAccount`).

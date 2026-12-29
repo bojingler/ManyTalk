@@ -1,4 +1,4 @@
-"The outbox quota across the homes of a group (TESSERA §2.4 L1031 to L1033, 'When a home or group reaches its outbox quota'; L1107; Appendix A, Outbox quota; TM6's slice 6i; the ground is TesseraDispatchCase's): two homes in one simulated group, each under a home quota of 1,000 bytes and both under a group quota of 1,500 — Appendix A's 32 MiB and 256 MiB scaled, a ratio of 2/3 where the profile's is 1/8, so that the group fills before either home does —, which the run reports. The group's leader keeps the account across the homes (TesseraOutboxAccount) and reserves each effectful transition's charge before proposing it. The cases: while the journal is unavailable, one home's sales fill the group's quota below its own, and the next effectful mutation at either home is NotAdmitted(OutboxBacklogExceeded) and recorded nowhere, while a mutation without effects, a strict read and a lookup at either go on (L1033); one home's stalled outbox holds back its neighbour's effects until the journal recovers and its items are compacted, after which the neighbour's are admitted again (L1107); and the account a new leader keeps is the same, from its replicas' reports."
+"The outbox quota across the homes of a group (TESSERA §2.4 L1031 to L1033, 'When a home or group reaches its outbox quota'; L1107; Appendix A, Outbox quota; TM6's slice 6i; the ground is TesseraDispatchCase's): two homes in one simulated group, each under a home quota of 1,000 bytes and both under a group quota of 1,500 — Appendix A's 32 MiB and 256 MiB scaled, a ratio of 2/3 where the profile's is 1/8, so that the group fills before either home does —, which the run reports. The group's leader keeps the account across the homes (TesseraOutboxAccount) and reserves each effectful transition's charge before proposing it. The cases: while the journal is unavailable, one home's sales fill the group's quota below its own, and the next effectful mutation at either home is NotAdmitted(OutboxBacklogExceeded) and recorded nowhere, while a mutation without effects, a strict read and a lookup at either go on (L1033); one home's stalled outbox holds back its neighbour's effects until the journal recovers and its items are compacted, after which the neighbour's are admitted again (L1107); and the account a new leader keeps is the same, from its replicas' reports, also where a voter started again and its replicas began with a checkpoint."
 Class {
 	#name : #TesseraGroupOutboxQuotaTest,
 	#superclass : #TesseraDispatchCase,
@@ -165,4 +165,29 @@ TesseraGroupOutboxQuotaTest >> testTheQuotasAndTheirRatioAreReported [
 	self assert: TesseraProfile outboxQuotaRatio equals: 1 / 8.
 	self assert: configuration outboxQuota / configuration groupOutboxQuota equals: 2 / 3.
 	self assert: second groupOutboxQuota equals: configuration groupOutboxQuota
+]
+
+{ #category : #helpers }
+TesseraGroupOutboxQuotaTest >> checkpointBoth [
+	"The leader's replicas of both homes commit a checkpoint each, and every voter's store keeps its copy."
+	self homes do: [ :each |
+		(world request: #checkpoint:home:at: withArguments: { self leader. each. self now } asReadOnlyCopy) observation value.
+		self runFor: 3000 ]
+]
+
+{ #category : #tests }
+TesseraGroupOutboxQuotaTest >> testARestartedVoterKeepsTheGroupsAccount [
+	"A replica that starts again from its voter's copy holds the outbox items that the copy has, and its voter's account has to know them: a follower restarted while nothing else happens keeps the account that the voters have which went on running."
+	| before follower backlogs |
+	self fillGroup.
+	self checkpointBoth.
+	before := (self accountAt: self leader) first.
+	follower := #(1 2 3) detect: [ :each | each ~= self leader ].
+	self fault: { #crash. follower } asReadOnlyCopy.
+	self runFor: 500.
+	self fault: { #restart. follower } asReadOnlyCopy.
+	self runFor: 3000.
+	backlogs := self homes inject: 0 into: [ :sum :each | sum + (self backlogOf: each at: follower) ].
+	self assert: backlogs = before description: 'the restarted replicas hold ' , backlogs printString , ' of ' , before printString , ' bytes'.
+	self assert: (self accountAt: follower) first = before description: 'the account of the restarted voter: ' , (self accountAt: follower) printString , ', of the leader: ' , (self accountAt: self leader) printString
 ]

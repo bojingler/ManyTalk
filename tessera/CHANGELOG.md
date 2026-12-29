@@ -56,6 +56,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   is charged as any other that is stored into. Another value under a key that is there is logged as before, and the same
   value not at all. `rehash` helps where a key was changed in its place, too ([docs/modelling.md](docs/modelling.md)).
 
+### What a new leader finds (2026-12-29)
+
+- **The outbox quota of a group holds after a restart.** A node that began with its checkpoint did not count the items
+  in it toward the group's quota (§2.4, 256 MiB) until the home's outbox next changed. A group restarted while its
+  journal was away could take in more effects than the quota allows.
+
 ### The cases with processes on Windows (2026-12-28)
 
 - `tessera_gate`, `tessera_nodes` and `tessera_relay` run on Windows as on macOS and Linux, 54 cases. A directory of keys

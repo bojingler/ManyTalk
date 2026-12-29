@@ -866,13 +866,13 @@ TesseraHome >> isSpent: aSerial [
 
 { #category : #applying }
 TesseraHome >> applyThrough: anIndex [
-	"Apply every committed entry through anIndex that this replica has not applied, in index order, each with the index it advances to in one transaction, so that the index is never marked applied before its entry is installed (§2.2); an entry of another home of the group advances the index alone. A replica that has applied nothing starts from its voter's verified checkpoint, if any (restoreIfFresh, §5.1); one whose log dropped entries it has not applied — a compacted prefix, or a leader's checkpoint installed in their place (#compacted) — starts again from that checkpoint (resetFromCopy; TM4's slice 4b2). A checkpoint a CPT captured goes to the voter's store once its entry's transaction is over (keepCopy); after an inclusion record (INC) that names a later cut, the voter's store drops its log's prefix through that cut, as far as its own copy covers it (compactThrough:, §2.4), and a leader where something came to wait — a retirement delay the INC started — begins waiting (§1.5). Where the pass changed the outbox — an entry that enqueued items or compacted some, each of which changes their count, or a state set aside for a checkpoint's —, the replica reports its backlog to its voter, which keeps the group's outbox account from its replicas' reports (the log's reportOutbox:; TesseraOutboxAccount; §2.4 L1031; TM6's slice 6i). A consistency fault (§2.1) aborts its entry and quarantines this replica, which applies nothing more."
-	| before |
+	"Apply every committed entry through anIndex that this replica has not applied, in index order, each with the index it advances to in one transaction, so that the index is never marked applied before its entry is installed (§2.2); an entry of another home of the group advances the index alone. A replica that has applied nothing starts from its voter's verified checkpoint, if any (restoreIfFresh, §5.1); one whose log dropped entries it has not applied — a compacted prefix, or a leader's checkpoint installed in their place (#compacted) — starts again from that checkpoint (resetFromCopy; TM4's slice 4b2). A checkpoint a CPT captured goes to the voter's store once its entry's transaction is over (keepCopy); after an inclusion record (INC) that names a later cut, the voter's store drops its log's prefix through that cut, as far as its own copy covers it (compactThrough:, §2.4), and a leader where something came to wait — a retirement delay the INC started — begins waiting (§1.5). Where the pass changed the outbox — an entry that enqueued items or compacted some, each of which changes their count, a checkpoint that a replica begins with, or a state set aside for a checkpoint's —, the replica reports its backlog to its voter, which keeps the group's outbox account from its replicas' reports (the log's reportOutbox:; TesseraOutboxAccount; §2.4 L1031; TM6's slice 6i). A consistency fault (§2.1) aborts its entry and quarantines this replica, which applies nothing more."
+	| before restored |
 	quarantined ifNotNil: [ ^ appliedIndex ].
 	before := outbox.
-	self restoreIfFresh.
+	restored := self restoreIfFresh.
 	^ [ | var entries var moved |
-		moved := false.
+		moved := restored.
 		entries := log entriesFrom: appliedIndex + 1.
 		(entries = #compacted and: [ self resetFromCopy ]) ifTrue: [ entries := log entriesFrom: appliedIndex + 1 ].
 		entries = #compacted ifTrue: [ entries := #() ].
@@ -1588,16 +1588,17 @@ TesseraHome >> qualifyMicros [
 
 { #category : #checkpoints }
 TesseraHome >> restoreIfFresh [
-	"A replica that has applied nothing starts from the checkpoint of its home that its voter's store holds, verified, if any (§5.1: 'Recovery loads a verified checkpoint and replays only committed suffixes'); asked once."
+	"A replica that has applied nothing starts from the checkpoint of its home that its voter's store holds, verified, if any (§5.1: 'Recovery loads a verified checkpoint and replays only committed suffixes'); asked once. Answers whether it did."
 	| bytes content |
-	(restoreChecked or: [ revision > 0 or: [ appliedIndex > 0 ] ]) ifTrue: [ ^ self ].
+	(restoreChecked or: [ revision > 0 or: [ appliedIndex > 0 ] ]) ifTrue: [ ^ false ].
 	restoreChecked := true.
 	bytes := log storedCheckpointOf: configuration home.
-	bytes ifNil: [ ^ self ].
+	bytes ifNil: [ ^ false ].
 	content := [ TesseraTce decode: bytes ] on: Error do: [ :e | e return: nil ].
-	(content notNil and: [ content first = 71 and: [ (content at: 2) = configuration home ] ]) ifFalse: [ ^ self ].
+	(content notNil and: [ content first = 71 and: [ (content at: 2) = configuration home ] ]) ifFalse: [ ^ false ].
 	self restoreFrom: content.
-	storedCut := content at: 3
+	storedCut := content at: 3.
+	^ true
 ]
 
 { #category : #world }
