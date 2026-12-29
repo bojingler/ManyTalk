@@ -1330,3 +1330,24 @@ TesseraShopFixture >> moveRank [
 TesseraShopFixture >> priceOfMovedRank [
 	^ (large at: 1) at: (TesseraRankedFixture crate: (TesseraCrateFixture label: 'asked' contents: 2) ranks: (large at: 2)) ifAbsent: [ #none ]
 ]
+
+{ #category : #requests }
+TesseraShopFixture >> openStirred [
+	items at: #pool put: TesseraKeyStirrer newPool.
+	large := TesseraKeyStirrer newRegisters.
+	^ 0
+]
+
+{ #category : #requests }
+TesseraShopFixture >> stir: aCount seed: anInteger [
+	"Answers what is found then."
+	| stirrer |
+	stirrer := TesseraKeyStirrer pool: (items at: #pool) registers: large seed: anInteger.
+	stirrer stir: aCount.
+	^ stirrer answers
+]
+
+{ #category : #accessing }
+TesseraShopFixture >> stirredAnswers [
+	^ (TesseraKeyStirrer pool: (items at: #pool) registers: large seed: 0) answers
+]

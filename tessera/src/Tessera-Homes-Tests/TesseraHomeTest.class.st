@@ -1818,3 +1818,20 @@ TesseraHomeTest >> testAHomeOnALogOfItsOwnGoesOnAfterALostTurn [
 	home send: #noSuchMessage.
 	self assert: (self submit: #keepTariffs with: #() token: 't0') isCommitted
 ]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> testStirredKeysAreFoundAlikeAtEveryReplica [
+	"Sixteen homes with two Dictionaries and two Sets, whose keys share what their hashes read. Two to seven turns change keys at random, as tessera/docs/modelling.md asks for it (TesseraKeyStirrer): then the home, one rebuilt from its log and one recovered from its checkpoint find what the last turn found. Of 300 such homes 191 did not before placedAnew."
+	| var differ |
+	differ := OrderedCollection new.
+	1 to: 16 do: [ :seed | | var turn answers |
+		self reopenWithClasses: #(#TesseraCrateFixture #TesseraShelfFixture).
+		self assert: (self submit: #openStirred with: #() token: 'open') isCommitted.
+		turn := nil.
+		1 to: seed \\ 6 + 2 do: [ :i |
+			turn := self submit: #stir:seed: with: { 5. seed * 100 + i } token: 'turn ' , i printString.
+			self assert: turn isCommitted ].
+		answers := self replicas collect: [ :pair | (self ask: pair last query: #stirredAnswers with: #()) result ].
+		(answers allSatisfy: [ :each | each = turn result ]) ifFalse: [ differ add: seed ] ].
+	self assert: differ isEmpty description: 'a replica finds something else than the turn after the seeds ' , differ asArray printString
+]
