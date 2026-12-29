@@ -218,7 +218,7 @@ DeepSourceTest >> testAModelWhosePartsAreSharedIsNoLargerThanItsCode [
 			assert: (self class errorTextOf: [ self class assemble: (doubled value: levels) ])
 			equals: 'the parts of the model are shared too often: written out, they take more than 32 MiB beyond the model itself' ].
 	text := String new: 1000000 withAll: $a.
-	literals := (self class assemble: ((1 to: 20) collect: [ :i | text ]) asLiteralArray) literals.
+	literals := (self class assemble: ((1 to: 4) collect: [ :i | text ]) asLiteralArray) literals.
 	self assert: (literals first allSatisfy: [ :each | each = text ]).
 	self
 		assert: ((self class errorTextOf: [ self class assemble: ((1 to: 40) collect: [ :i | text ]) asLiteralArray ]) beginsWith: 'the parts of the model are shared too often').

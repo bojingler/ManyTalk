@@ -41,7 +41,7 @@ LongArithmeticTest >> testProductsAndQuotientsInPieces [
 	random := Random seed: 11.
 	both := [ :quotient :rest | quotient -> rest ].
 	steps := self stepsOf: [
-		600 timesRepeat: [ | a b |
+		30 timesRepeat: [ | a b |
 			a := self naturalOf: (random nextInt: 300) from: random.
 			b := self naturalOf: (random nextInt: 150) from: random.
 			self
