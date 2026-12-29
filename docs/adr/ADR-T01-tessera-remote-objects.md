@@ -7465,3 +7465,24 @@ connection does (F row H7). So a node that nobody asked for anything made 200 pa
   behind a redirect, where two nodes at rest are asked, 175 to 178, 205, against 148 to 154, 192.
 - **Why 25.** With rests of 50 ms the same medians were 71 to 81 and 223 to 233 ms, for a node at 4 to 7 % of a core: the
   price grows with the rest and the gain hardly.
+
+## Implementation notes of keys that change (2026-12-29)
+
+A replica that is recovered from a checkpoint fills every Set and Dictionary anew; one that goes on fills those that an
+entry brings. The two are to answer alike, and a search for where they did not found a key that a turn takes out,
+changes and puts back (`TesseraHomeTest`, `assertReplicasAnswer:to:with:`). `stateDigest` was the same at all replicas,
+since it is taken from the versions, and a version does not say where a key stands.
+
+- **What is recorded.** §1.3 charges a turn for each published object that it stored into. The port left out what has the
+  same version afterwards, which is right for all but these collections. Placing a key, taking one out and `rehash` write
+  the count or the table in the collection itself, a store of another value under a key does not; so the write set (H2)
+  tells the two apart (`placedAnew`). Such a collection is in the entry if one of its keys is an object, and every
+  replica fills it. A query is judged as before, by whether a version is another.
+- **Tried first and dropped:** a codec that keeps which objects the keys' hashes have read, and fills a collection again
+  when an entry brings another version of one. It covered a key that is changed where it is, too. But whatever a class's
+  own `hash` may read had to be watched, one change could move the answer of the next hash, and turns that touched no
+  key cost up to forty times more: a shop's own counter, where 800 articles as keys know their shop.
+- **What is left.** A key that is changed where it is and not placed again, by itself or in what its hash reads, stands
+  where it stood at the replicas that go on, and is placed anew by one that is rebuilt. `modelling.md` says so, and that
+  `rehash` ends it. The same holds for a key that names an OID of its own home under which nothing is published yet, once
+  an object with a hash of its own is published there; a caller has to have guessed the OID.

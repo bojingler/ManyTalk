@@ -596,3 +596,14 @@ TesseraRequestsTest >> testTheOidsOfTheLargestBindingFitInOneRequestForObservati
 	self assert: low > (TesseraProfile bindingBound - 64 // 32) description: 'the largest binding declares ' , low printString , ' OIDs, no more than k at 32 bytes a reference'.
 	Transcript show: 'the largest binding declares ' , low printString , ' objects of another home; one request for observations names ' , TesseraProfile observationOids printString; cr
 ]
+
+{ #category : #tests }
+TesseraRequestsTest >> testADeepCopyFindsItsKeysThatAreObjects [
+	"A copy of an object that holds a Set and a Dictionary, whose members and keys are objects: the copies are placed by what they hold (TesseraHashedFill)."
+	| bags |
+	self on: root request: 'r1' send: #keepBags with: #().
+	bags := root deepCopy bags.
+	self assert: bags first size equals: 1.
+	self assert: (bags first includes: bags first asArray first).
+	self assert: (bags last at: { 1. 2 } ifAbsent: [ #none ]) equals: 7
+]

@@ -40,6 +40,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   at once. That is one turn's change for an entry, and the whole home for a checkpoint: past a million objects and values
   the rest of the keys stayed in their collections and were not found there, though what lay under them was committed.
   Each part of a key is hashed once now, and there is no budget to share. A key has a place or not by what it holds alone.
+- **A key that a turn took out, changed and put back is found after the turn.** The Dictionary held the same objects as
+  before, so that it had no new version and no replica placed the key anew: the turn found it, no later one did, and the
+  next store under it made a second entry. Only a replica recovered from a checkpoint had it in its place. A Set or a
+  Dictionary with objects as keys is in the entry now whenever the turn put one in or took one out, or sent `rehash`, and
+  is charged as any other that is stored into. Another value under a key that is there is logged as before, and the same
+  value not at all. `rehash` helps where a key was changed in its place, too ([docs/modelling.md](docs/modelling.md)).
 
 ### The cases with processes on Windows (2026-12-28)
 

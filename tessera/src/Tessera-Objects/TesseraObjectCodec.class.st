@@ -95,6 +95,12 @@ TesseraObjectCodec >> holdersAwaiting: someOids [
 ]
 
 { #category : #applying }
+TesseraObjectCodec >> placesObjects: aCollection in: aVersion [
+	"Whether aCollection, a Set or a Dictionary of which aVersion is the version, has a key that is an object."
+	^ self placesObjects: aCollection from: (TesseraObjectVersions indexedOf: aVersion)
+]
+
+{ #category : #applying }
 TesseraObjectCodec >> placesObjects: aCollection from: someStructures [
 	"Whether a key that aCollection, a Set or a Dictionary, places is an object: a stored reference, [6, oid]. A value has a hash of its own."
 	1 to: someStructures size by: ((self is: aCollection kindOf: Dictionary) ifTrue: [ 2 ] ifFalse: [ 1 ]) do: [ :i | | each |

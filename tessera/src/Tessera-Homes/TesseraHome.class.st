@@ -744,7 +744,7 @@ TesseraHome >> leaveCommitting: anObject turn: aTurn key: aKey binding: aBinding
 	(structures inject: 0 into: [ :sum :each | sum + (self bounding: 'effectBytes' during: [ TesseraTce encode: each under: TesseraRecords levelsAroundInstruction ]) size ]) > TesseraProfile effectBytes
 		ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(effectBytes)' ].
 	effects := (1 to: structures size) collect: [ :i | { i. self allocateEffectId. structures at: i } ].
-	changed := [ self bounding: 'transitionBytes' during: [ self changedVersionsOf: written , fresh ] ] on: TesseraEncodingError do: [ :e | e return: e messageText ].
+	changed := [ self bounding: 'transitionBytes' during: [ self changedVersionsOf: written , fresh placed: self placedAnew ] ] on: TesseraEncodingError do: [ :e | e return: e messageText ].
 	changed isString ifTrue: [ ^ self leaveRejecting: (TesseraRecords applicationFailure: { #notPersistable. changed }) key: aKey binding: aBinding turn: aTurn ].
 	violation := self violationAtCommit: aTurn changed: changed.
 	violation ifNotNil: [ ^ self leaveRejecting: violation key: aKey binding: aBinding turn: aTurn ].
@@ -1182,7 +1182,13 @@ TesseraHome >> writtenPublished [
 
 { #category : #evaluating }
 TesseraHome >> changedVersionsOf: someObjects [
-	"{ version. its canonical bytes } of each of someObjects, objects of the home, whose encoding differs from the version applied — every one the turn publishes —, in the order of their OIDs, each encoded once; a field that cannot be persisted signals TesseraEncodingError. Together they take no more than a transition may, or TesseraLengthError ends the encoding (TesseraByteBudget); a version that has not changed is not charged, and not counted."
+	"As changedVersionsOf:placed:, no collection placed anew: what a query stored."
+	^ self changedVersionsOf: someObjects placed: #()
+]
+
+{ #category : #evaluating }
+TesseraHome >> changedVersionsOf: someObjects placed: someCollections [
+	"{ version. its canonical bytes } of each of someObjects, objects of the home, whose encoding differs from the version applied — every one the turn publishes —, in the order of their OIDs, each encoded once; a field that cannot be persisted signals TesseraEncodingError. And of each of someCollections (placedAnew) that places objects, its encoding the same or not: a key may have changed while it was out, and stands elsewhere now, which no encoding tells. With its version in the entry every replica places its keys anew. Together they take no more than a transition may, or TesseraLengthError ends the encoding (TesseraByteBudget); a version that is left out is not charged, and not counted."
 	| changed budget |
 	changed := OrderedCollection new.
 	budget := TesseraByteBudget of: TesseraProfile transitionBound.
@@ -1191,10 +1197,17 @@ TesseraHome >> changedVersionsOf: someObjects [
 			before := budget taken.
 			version := codec versionOf: each.
 			bytes := TesseraTce encode: version.
-			(versionBytes at: (TesseraObjectVersions oidOf: version) ifAbsent: [ nil ]) = bytes
+			((versionBytes at: (TesseraObjectVersions oidOf: version) ifAbsent: [ nil ]) = bytes
+				and: [ ((someCollections includes: each) and: [ codec placesObjects: each in: version ]) not ])
 				ifTrue: [ budget taken: before ]
 				ifFalse: [ changed add: { version. bytes } ] ] ].
 	^ changed asArray
+]
+
+{ #category : #evaluating }
+TesseraHome >> placedAnew [
+	"The Sets and the Dictionaries of the home of which the running evaluation placed a member or a key, or took one out, or which it sent rehash. Each of these writes the collection's own count or table (HashedCollection), so that the collection itself is among what was written; a store of another value under a key that is there writes behind it alone. A deeply immutable one is none of them: nothing that its keys hold can have changed."
+	^ IdentitySet withAll: (Transaction writtenObjects select: [ :each | (table includes: each) and: [ (codec isHashed: each) and: [ (table isImmutable: each) not ] ] ])
 ]
 
 { #category : #queue }

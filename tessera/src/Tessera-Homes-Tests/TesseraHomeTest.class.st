@@ -1587,3 +1587,162 @@ TesseraHomeTest >> assert: aResponse isRefused: aName as: aKind [
 	self assert: aResponse kind equals: aKind.
 	self assert: aResponse text equals: ('LimitExceeded(' , aName , ')') asSymbol
 ]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> replicas [
+	"{ name. replica } of the home, which went on running, of a replica rebuilt from its log, and of one recovered from its checkpoint: all applied the same committed entries."
+	| rebuilt recovered |
+	rebuilt := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: rebuilt to: #recover) equals: (self ask: home to: #revision).
+	recovered := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: recovered to: #recoverFrom: with: (self ask: home to: #checkpointBytes)) equals: (self ask: home to: #revision).
+	{ rebuilt. recovered } do: [ :each | self assert: (self ask: each to: #stateDigest) equals: (self ask: home to: #stateDigest) ].
+	^ { { 'the home'. home }. { 'rebuilt from the log'. rebuilt }. { 'recovered from a checkpoint'. recovered } }
+]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> assertReplicasAnswer: aValue to: aSelector with: someArguments [
+	"Each of the replicas answers a strict query with aValue; what each answered otherwise is told."
+	| answers |
+	answers := self replicas collect: [ :pair | | response |
+		response := self ask: pair last query: aSelector with: someArguments.
+		{ pair first. response kind = #read ifTrue: [ response result ] ifFalse: [ { response kind. response text } ] } ].
+	self assert: (answers allSatisfy: [ :each | each last = aValue ]) description: answers printString
+]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> reopenWithClasses: someNames [
+	"Replace the test's home by one over a fresh log whose configuration names someNames beside the shop's classes."
+	configuration := self configurationOfHome: (self ask: authority to: #createHome) classes: #(#TesseraShopFixture #TesseraItemFixture) , someNames.
+	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
+	home := TesseraHome spawnWith: configuration log: log.
+	rootRef := self ask: home to: #open
+]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> testAKeyTakenOutChangedAndPutBackIsFoundAtEveryReplica [
+	"A turn takes a key out of a Dictionary, changes it and puts it back, as one must who wants to change a key. The turn finds it. The Dictionary holds the same objects as before, so that its version is the same; the entry has it all the same (TesseraHome placedAnew)."
+	self assert: (self submit: #keepTariffs with: #() token: 't1') result equals: 6.
+	self assert: (self submit: #renameTariff:for:to: with: { 'gizmo'. 2. 3 } token: 't2') result equals: 10.
+	self assertReplicasAnswer: 10 to: #tariff:for: with: { 'gizmo'. 3 }
+]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> testAKeyThatWasLeftChangedIsFoundAfterRehash [
+	"A turn changes a key and leaves it where it is, as one should not. A later turn sends rehash to the Dictionary, and does nothing else: every replica finds the key."
+	self assert: (self submit: #openTariffs with: #() token: 't0') isCommitted.
+	self assert: (self submit: #tariff:for:is: with: { 'gizmo'. 2. 10 } token: 't1') isCommitted.
+	self assert: (self submit: #bendTariff:for:to: with: { 'gizmo'. 2. 3 } token: 't2') isCommitted.
+	self assert: (self submit: #rehashTariffs with: #() token: 't3') result equals: 1.
+	self assertReplicasAnswer: 10 to: #tariff:for: with: { 'gizmo'. 3 }
+]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> testAKeyWhoseArrayIsChangedIsFoundAtEveryReplica [
+	"A key has the hash of its class's own, which reads an Array that it holds. The key is taken out, the Array changes, and the key is put back: neither the key nor the Dictionary has another version."
+	self reopenWithClasses: #(#TesseraCrateFixture).
+	self assert: (self submit: #keepTariffOfCrateWith:is: with: { { 1. 2 }. 7 } token: 't1') result equals: 7.
+	self assert: (self submit: #changeCrateWith:first: with: { { 1. 2 }. 9 } token: 't2') result equals: 7.
+	self assertReplicasAnswer: 7 to: #tariffOfCrateWith: with: { { 9. 2 } }
+]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> testAKeyChangedAndRehashedIsFoundAtEveryReplica [
+	"The same by rehash, the kernel's own way to place changed keys anew."
+	self assert: (self submit: #keepTariffs with: #() token: 't1') result equals: 6.
+	self assert: (self submit: #renameTariffAndRehash:for:to: with: { 'gizmo'. 2. 3 } token: 't2') result equals: 10.
+	self assertReplicasAnswer: 10 to: #tariff:for: with: { 'gizmo'. 3 }
+]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> testAKeyPutBackIsReplacedAndNotDoubled [
+	"What follows from it for the state that is committed: the next turn stores under the changed key, and replaces its price."
+	self assert: (self submit: #keepTariffs with: #() token: 't1') result equals: 6.
+	self assert: (self submit: #renameTariff:for:to: with: { 'gizmo'. 2. 3 } token: 't2') result equals: 10.
+	self assert: (self submit: #tariff:for:is: with: { 'gizmo'. 3. 11 } token: 't3') result = 6 description: 'the home holds the key twice'.
+	self assertReplicasAnswer: 6 to: #countOfTariffs with: #()
+]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> answersWithoutATermOf: aReplica serials: aCount [
+	"What callers can observe of aReplica while it leads nothing, as { what. the answer }: its reports, stale reads, and for each OID up to aCount a stale read of three selectors and a supplier's answers to fetches of three limits."
+	| answers read |
+	answers := OrderedCollection new.
+	#(#outboxItems #outboxStates #outboxBacklog #ledger #inclusion #retirementReport #coverageReport #rootReference) do: [ :each |
+		answers add: { each. (self ask: aReplica to: each) printString } ].
+	read := [ :oid :selector :arguments | | response |
+		response := (aReplica
+			request: #readStale:minimum:
+			with: (TesseraTce encode: (TesseraRecords queryReceiver: (TesseraQualifiedReference timeline: 1 oid: oid) operation: (TesseraRecords sendOperation: selector) arguments: arguments declared: #()))
+			with: nil) observation value.
+		{ response kind. response outcome. response revision. response references } printString ].
+	#(#labels #sold #isPriceListImmutable #priceListEntries) do: [ :each | answers add: { each. read value: rootRef oid value: each value: #() } ].
+	1 to: aCount do: [ :serial | | oid |
+		oid := TesseraOids oidOfHome: configuration home serial: serial.
+		answers add: { { #isKept. serial }. read value: rootRef oid value: #isKept: value: { TesseraQualifiedReference timeline: 1 oid: oid } }.
+		#(#size #label #tesseraSnapshot) do: [ :each | answers add: { { each. serial }. read value: oid value: each value: #() } ].
+		#(0 200 100000) do: [ :limit | | bundle |
+			bundle := self ask: aReplica to: #answerFetch: with: { oid. limit. 0 } asReadOnlyCopy.
+			answers add: { { #fetch. serial. limit }. { bundle kind. bundle items. bundle members. bundle omitted. bundle revision } printString } ] ].
+	^ answers asArray
+]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> answersAsLeaderOf: aReplica tokens: someTokens [
+	"What callers are answered by aReplica as the leader, to a lookup and to a retry of each of someTokens, { a token. its selector. its arguments }."
+	| answers |
+	answers := OrderedCollection new.
+	#(#lookUp: #submit:) do: [ :operation |
+		someTokens do: [ :each | | response |
+			response := self ask: aReplica to: operation with: (self attempt: (each at: 2) with: (each at: 3) token: each first).
+			answers add: { { operation. each first }. { response kind. response text. response outcome. response receipt. response references. response receipt ifNotNil: [ response revision ] } printString } ] ].
+	^ answers asArray
+]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> testEveryReplicaAnswersAlike [
+	"The home, a replica rebuilt from its log, and one recovered from a checkpoint in the middle of it answer alike whatever a caller can ask: reports, stale reads, fetches, lookups, retries, conflicts. Among the entries are a rejection, an effect, a frozen graph, a closed session, and a reference to an OID under which an object is published after the checkpoint was cut."
+	| before after bytes tokens last ghost replicas var answers |
+	before := {
+		{ 'a1'. #stock:count:. { 'widget'. 5 } }. { 'a2'. #reserve:of:. { 2. 'widget' } }. { 'a3'. #reserve:of:. { 9. 'widget' } }.
+		{ 'a4'. #ship:of:. { 1. 'widget' } }. { 'a5'. #publishCatalogue:of:. { 3. 8 } }. { 'a6'. #publishPriceListPart:of:. { 3. 40 } }. { 'a7'. #item:. { 'widget' } } }.
+	before do: [ :each | self submit: (each at: 2) with: (each at: 3) token: each first ].
+	last := (self submit: #keepNew: with: { 'last' } token: 'b1') result.
+	ghost := TesseraQualifiedReference timeline: 1 oid: (TesseraOids oidOfHome: configuration home serial: last + 2).
+	self assert: (self submit: #keep:in: with: { ghost. #set } token: 'b2') isCommitted.
+	bytes := self ask: home to: #checkpointBytes.
+	after := { { 'c1'. #keepNew:. { 'ghost' } }. { 'c2'. #ship:of:. { 1. 'widget' } }. { 'c3'. #publishPriceListPart:of:. { 2. 10 } }. { 'c4'. #item:. { 'ghost' } } }.
+	after do: [ :each | self assert: (self submit: (each at: 2) with: (each at: 3) token: each first) isCommitted description: each printString ].
+	self assert: (self submit: #item: with: { 'ghost' } token: 'c4') result oid equals: ghost oid.
+	self assert: (self ask: home to: #closeSession: with: (TesseraSessionClose session: session requester: caller statement: nil)) kind equals: #closed.
+	tokens := before , after , { { 'a1'. #stock:count:. { 'widget'. 6 } }. { 'never'. #sold. #() } }.
+	replicas := { home. TesseraHome spawnWith: configuration log: log. TesseraHome spawnWith: configuration log: log }.
+	self ask: (replicas at: 2) to: #recover.
+	self ask: (replicas at: 3) to: #recoverFrom: with: bytes.
+	answers := replicas collect: [ :each | self answersWithoutATermOf: each serials: last + 8 ].
+	answers := answers , (replicas collect: [ :each | self answersAsLeaderOf: each tokens: tokens ]).
+	#(#(1 2) #(1 3) #(4 5) #(4 6)) do: [ :pair |
+		(answers at: pair first) with: (answers at: pair last) do: [ :one :another | self assert: one = another description: pair printString , ': ' , one printString , ' and ' , another printString ] ].
+	self assert: ((answers at: 1) detect: [ :each | each first = { #isKept. last + 2 } ]) last = ((answers at: 3) detect: [ :each | each first = { #isKept. last + 2 } ]) last
+]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> testAFrozenDictionaryMayBeRehashed [
+	"A deeply immutable Dictionary, which a turn sends rehash, and from which one takes a key out and puts it back: it is what it was, so that this is no store into an immutable object (difference 10 of the profile). Nor is it in the entry, since none of its keys can have changed."
+	self assert: (self submit: #keepFrozenTariffs with: #() token: 't0') isCommitted.
+	#(#rehashTariffs #reenterATariff) do: [ :each | | response |
+		response := self submit: each with: #() token: each asString.
+		self assert: response isCommitted description: response printString.
+		self assert: (TesseraHomeEntries versionsOf: (TesseraTce decode: (self ask: log to: #entriesFrom: with: 1) last payload)) isEmpty ].
+	self assertReplicasAnswer: 1 to: #tariff:for: with: { 1. 0 }
+]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> testADictionaryIsLoggedWhereAKeyWasPlacedAndNotForTheSameValue [
+	"How many versions of objects the entries of three turns hold: one that stores under each key the price that it has already has none; rehash moves nothing here and has the Dictionary, which every replica fills again; one that raises the prices has it as well."
+	self assert: (self submit: #keepTariffs with: #() token: 't0') isCommitted.
+	self assert: (self query: #tariff:for: with: { 'gizmo'. 2 }) result equals: 10.
+	self assert: ({ { #raiseTariffsBy:. #(0) }. { #rehashTariffs. #() }. { #raiseTariffsBy:. #(1) } } collect: [ :each |
+		self assert: (self submit: each first with: each last token: each printString) isCommitted.
+		(TesseraHomeEntries versionsOf: (TesseraTce decode: (self ask: log to: #entriesFrom: with: 1) last payload)) size ]) asArray equals: #(0 1 1) asArray
+]

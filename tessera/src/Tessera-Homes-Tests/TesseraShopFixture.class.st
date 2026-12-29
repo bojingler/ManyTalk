@@ -1084,3 +1084,107 @@ TesseraShopFixture >> bytes: aSize times: anInteger [
 	bytes := ByteArray new: aSize.
 	^ (1 to: anInteger) collect: [ :i | bytes ]
 ]
+
+{ #category : #requests }
+TesseraShopFixture >> keepFrozenTariffs [
+	"Two tariffs in a Dictionary that is deeply immutable from now on."
+	large := (Dictionary new at: { 1. 0 } put: 1; at: { 2. 0 } put: 2; yourself) publishDeeplyImmutable.
+	^ large size
+]
+
+{ #category : #requests }
+TesseraShopFixture >> reenterATariff [
+	"Take one key out and put it back, unchanged."
+	| key price |
+	key := large keys asArray first.
+	price := large removeKey: key.
+	large at: key put: price.
+	^ large size
+]
+
+{ #category : #'rebuilt replicas' }
+TesseraShopFixture >> renameTariff: aLabel for: aCount to: anotherCount [
+	"Change the key of a tariff as a key may be changed: take it out, change it, put it back. Answers what is found under its new contents."
+	| key price |
+	key := large keys detect: [ :each | each = { aLabel. aCount } ].
+	price := large removeKey: key.
+	key at: 2 put: anotherCount.
+	large at: key put: price.
+	^ self tariff: aLabel for: anotherCount
+]
+
+{ #category : #'rebuilt replicas' }
+TesseraShopFixture >> bendTariff: aLabel for: aCount to: anotherCount [
+	"Change a key where it is, and nothing else, as one should not. Answers whether it is still found in this turn, by its old contents or its new ones."
+	(large keys detect: [ :each | each = { aLabel. aCount } ]) at: 2 put: anotherCount.
+	^ (large includesKey: { aLabel. aCount }) or: [ large includesKey: { aLabel. anotherCount } ]
+]
+
+{ #category : #requests }
+TesseraShopFixture >> renameTariffAndRehash: aLabel for: aCount to: anotherCount [
+	"Change a key where it is, and place all keys anew (HashedCollection >> rehash). Answers what is found under its new contents."
+	(large keys detect: [ :each | each = { aLabel. aCount } ]) at: 2 put: anotherCount.
+	large rehash.
+	^ self tariff: aLabel for: anotherCount
+]
+
+{ #category : #'rebuilt replicas' }
+TesseraShopFixture >> countOfTariffs [
+	^ large size
+]
+
+{ #category : #requests }
+TesseraShopFixture >> keepTariffOfCrateWith: anArray is: aPrice [
+	"A crate with an Array of its own as a key, whose class has the hash of what it contains."
+	large ifNil: [ large := Dictionary new ].
+	large at: (TesseraCrateFixture label: 'kept' contents: anArray copy) put: aPrice.
+	^ aPrice
+]
+
+{ #category : #requests }
+TesseraShopFixture >> tariffOfCrateWith: anArray [
+	^ large at: (TesseraCrateFixture label: 'asked' contents: anArray copy) ifAbsent: [ #none ]
+]
+
+{ #category : #requests }
+TesseraShopFixture >> changeCrateWith: anArray first: anObject [
+	"Take the crate out, change its Array and not itself, and put it back. Answers what is found under its new contents."
+	| key price contents |
+	key := large keys detect: [ :each | each contents = anArray ].
+	price := large removeKey: key.
+	contents := key contents.
+	contents at: 1 put: anObject.
+	large at: key put: price.
+	^ self tariffOfCrateWith: contents
+]
+
+{ #category : #requests }
+TesseraShopFixture >> openTariffs [
+	large := Dictionary new.
+	^ 0
+]
+
+{ #category : #requests }
+TesseraShopFixture >> rehashTariffs [
+	large rehash.
+	^ large size
+]
+
+{ #category : #requests }
+TesseraShopFixture >> keepBags [
+	"A Set of an item and a Dictionary keyed by an Array."
+	large := { Set with: (TesseraItemFixture label: 'x' count: 1). Dictionary new at: { 1. 2 } put: 7; yourself }.
+	^ 0
+]
+
+{ #category : #accessing }
+TesseraShopFixture >> bags [
+	^ large
+]
+
+{ #category : #requests }
+TesseraShopFixture >> raiseTariffsBy: anInteger [
+	"Another price under each key, or the same where anInteger is 0; the keys stay where they are."
+	large keys do: [ :each | large at: each put: (large at: each) + anInteger ].
+	^ large size
+]

@@ -161,13 +161,18 @@ terms of sale. From Phase 0b these are what another home's turn may read, staged
 - **A key is found by what it holds**, in the turn and after it, where its equality is that of its
   contents: an `Array`, an `OrderedCollection`, a `Dictionary`, and an object whose class defines `=` and
   `hash`. A `Set` and a `ByteBuffer` are equal to nothing but themselves.
-- **Do not change an object while it is a key.** The leader leaves it where it was placed, and a
-  replica that is rebuilt places it anew: the two answer differently. Nothing is lost by it. A key
-  that can no longer be placed, because it holds itself, because its class's `hash` fails, or
+- **To change a key, take it out, change it and put it back**, or change it and send `rehash` to the
+  collection, in the same request or in a later one. `at:put:` alone, without `removeKey:` before the
+  change, does not put it back. A key that is only changed stays where it was
+  placed at the replicas that go on, and one that is rebuilt places it anew: the two answer
+  differently until then. Nothing is lost by it. Where a class's own `hash` reads other objects, a
+  change of one of these is a change of the key.
+- **What has no place.** A key that can no longer be placed, because it holds itself, because its class's `hash` fails, or
   because its hash reads more than a million objects and values, which no turn could do either,
   stays in its collection with its value, and is not found; a turn that makes the collection grow
-  is rejected. Every other key is found, at each replica alike, whatever else the home holds. The way out is a new collection, filled
-  from the old one by `keysAndValuesDo:` or `do:` without the keys that are broken.
+  is rejected. The way out is a new collection, filled from the old one by `keysAndValuesDo:` or
+  `do:` without the keys that are broken. Every other key is found, at each replica alike, whatever
+  else the home holds.
 
 ## What a turn costs
 
