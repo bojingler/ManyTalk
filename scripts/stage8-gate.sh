@@ -161,7 +161,9 @@ soak_jobs=()
 jobs=$(python3 -B tools/machine.py soak-jobs 2> /dev/null) || jobs=
 jobs=${jobs//$'\r'/}
 if [[ $jobs =~ ^[1-9][0-9]*$ ]] && (( jobs > 1 )); then
-    soak_jobs=(--jobs "$jobs")
+    # A test that waits, or that starts many processes, takes two to three times as long beside the others: the budget of
+    # its seeds, which is there for a test that hangs, is three times the fuller one (the last --test-budget counts).
+    soak_jobs=(--jobs "$jobs" --test-budget 300)
 fi
 rust_threads=()
 stage7_threads=()
