@@ -948,6 +948,32 @@ TesseraNodeCaller >> differencesIn: aCount after: anIndex within: someMillis [
 ]
 
 { #category : #'the relay' }
+TesseraNodeCaller >> takeEntriesFrom: aQueue [
+	"Keep the entries that a Task of its own has fetched meanwhile (keepLogWithPorts:authorityPort:into:until:); answers how many are kept, which is the index of the last."
+	[ aQueue isEmpty ] whileFalse: [ | each |
+		each := aQueue next.
+		collected at: each index put: each ].
+	^ collected size
+]
+
+{ #category : #'the relay' }
+TesseraNodeCaller >> agreedIn: aCount from: aQueue within: someMillis [
+	"The logs of nodes 1 to aCount compared from the last entry kept (differencesIn:after:within:). A compaction may drop that entry just then, and no node gives it any more: so it is tried for a sixth of the time, and again from the entry that is the last then."
+	| var agreed var tries |
+	tries := 0.
+	agreed := nil.
+	[ tries := tries + 1.
+	agreed := self differencesIn: aCount after: (self takeEntriesFrom: aQueue) - 1 within: someMillis // 6.
+	tries < 6 and: [ agreed isString and: [ agreed endsWith: 'did not give its log' ] ] ] whileTrue.
+	^ agreed
+]
+
+{ #category : #accessing }
+TesseraNodeCaller >> countOfNodes [
+	^ ports size
+]
+
+{ #category : #'the relay' }
 TesseraNodeCaller >> nodesHolding: anIndex [
 	"The nodes, by id, that give the committed entry at anIndex now."
 	^ ((1 to: ports size) select: [ :node | | entries |
@@ -956,10 +982,32 @@ TesseraNodeCaller >> nodesHolding: anIndex [
 ]
 
 { #category : #'the relay' }
-TesseraNodeCaller class >> slowPathCaseWithPorts: someClientPorts authorityPort: aPort signalPort: anotherPort root: aRootName classes: someNames scaled: someIntervals [
-	"TM7's slice 7l, the caller's side of a path so slow that a checkpoint passes it in more time than an election waits (TESSERA §2.1, §5.1): alice commits as in relayCaseWithPorts:…, under a gate run's scaled intervals (TesseraNodeMain scale:by:), so that the group cuts a checkpoint and drops the log that a node which is away still lacks. Twelve sales with long names of orders go first: nothing dispatches them, so that each checkpoint holds some 45 KB, and it pauses 200 ms after each commit, since every commit makes the next checkpoint larger and a fast machine's would not pass the path in time. The entries of every commit are kept at once, before a compaction can take them. After every fifth commit a line says which nodes hold the log as of the fifth before it: 'commits <n>, held by 1 2 3'. It goes on until the harness listens on anotherPort; then the nodes' last entries are compared (differencesIn:after:within:) and the history is written, in the format's version 10. Answers as relayCaseWithPorts:… does."
-	| caller var made var read var mark agreed entries |
+TesseraNodeCaller class >> keepLogWithPorts: someClientPorts authorityPort: aPort into: aQueue until: aCell [
+	"Fetch the group's committed entries as they come and put each into aQueue, in the order of their indexes from the first and none left out, until something is in aCell (slowPathCaseWithPorts:…). Asked every 50 ms: from the cut of a checkpoint to the compaction that drops what lies before it, its copies are stored, told with a heartbeat and included by an entry, which takes some of these rounds. The node that answered last is asked, the next one where it gives nothing."
+	| caller log over var next var node |
 	caller := self ports: someClientPorts authorityPort: aPort.
+	log := SharedQueue on: aQueue.
+	over := SharedQueue on: aCell.
+	next := 1.
+	node := 1.
+	[ over isEmpty ] whileTrue: [ | entries |
+		entries := caller entriesFrom: node after: next - 1.
+		entries
+			ifNil: [ node := node \\ someClientPorts size + 1 ]
+			ifNotNil: [ entries do: [ :each |
+				each index = next ifTrue: [
+					log nextPut: each.
+					next := next + 1 ] ] ].
+		SystemClock sleepMillis: 50 ]
+]
+
+{ #category : #'the relay' }
+TesseraNodeCaller class >> slowPathCaseWithPorts: someClientPorts authorityPort: aPort signalPort: anotherPort root: aRootName classes: someNames scaled: someIntervals [
+	"TM7's slice 7l, the caller's side of a path so slow that a checkpoint passes it in more time than an election waits (TESSERA §2.1, §5.1): alice commits as in relayCaseWithPorts:…, under a gate run's scaled intervals (TesseraNodeMain scale:by:), so that the group cuts a checkpoint and drops the log that a node which is away still lacks. Twelve sales with long names of orders go first: nothing dispatches them, so that each checkpoint holds some 45 KB, and it pauses 200 ms after each commit, since every commit makes the next checkpoint larger and a fast machine's would not pass the path in time. The history needs the log whole from its first entry, and a compaction drops what the caller has not fetched: a Task of its own does nothing but fetch it, whatever a commit waits for (keepLogWithPorts:authorityPort:into:until:). After every fifth commit a line says which nodes hold the log as of the fifth before it: 'commits <n>, held by 1 2 3'. It goes on until the harness listens on anotherPort; then the nodes' last entries are compared (agreedIn:from:within:) and the history is written, in the format's version 10. Answers as relayCaseWithPorts:… does, or that the log kept has a gap, once nothing more of it came for fifteen commits."
+	| caller main places log over |
+	main := self.
+	places := someClientPorts asArray asReadOnlyCopy.
+	caller := self ports: places authorityPort: aPort.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
 	(caller sessionFor: 'alice') ifFalse: [ ^ 'the authority issued no session' ].
 	(caller submit: #replenish: with: #(12) token: 'tm7-slow-stock' as: 'alice' within: 60000) isNil ifTrue: [ ^ 'no node committed the stock' ].
@@ -967,24 +1015,37 @@ TesseraNodeCaller class >> slowPathCaseWithPorts: someClientPorts authorityPort:
 		order := (String new: 1200 withAll: $a) , each printString.
 		sale := caller submit: #sellOneFor: with: { order } asReadOnlyCopy token: 'tm7-slow-sale-' , each printString as: 'alice' within: 60000.
 		(sale notNil and: [ sale last isCommitted ]) ifFalse: [ ^ 'the sale ' , each printString , ' did not commit: ' , (self outcomeOfPair: sale) ] ].
+	log := SharedQueue new: 100000.
+	over := SharedQueue new: 1.
+	[ :itsLog :itsEnd | Task execute: [ main keepLogWithPorts: places authorityPort: aPort into: itsLog until: itsEnd ] ] value: log reference value: over reference.
+	^ [ self commitsOf: caller log: log until: anotherPort root: aRootName classes: someNames scaled: someIntervals ] ensure: [ over nextPut: true ]
+]
+
+{ #category : #'the relay' }
+TesseraNodeCaller class >> commitsOf: caller log: aQueue until: aPort root: aRootName classes: someNames scaled: someIntervals [
+	"The commits of slowPathCaseWithPorts:…, whose caller has sold already and whose log comes into aQueue, until the harness listens on aPort, and what is judged after them: the String that this case answers."
+	| var made var read var mark var still agreed entries |
 	made := 0.
 	read := nil.
 	mark := 1.
-	[ made > 0 and: [ made \\ 5 = 0 and: [ caller waitUntilJournal: anotherPort is: true within: 0 ] ] ] whileFalse: [ | answer |
+	still := 0.
+	[ made > 0 and: [ made \\ 5 = 0 and: [ caller waitUntilJournal: aPort is: true within: 0 ] ] ] whileFalse: [ | answer |
 		answer := caller submit: #replenish: with: #(1) token: 'tm7-slow-' , made printString as: 'alice' within: 120000.
 		(answer notNil and: [ answer last isCommitted ]) ifFalse: [ ^ 'the ' , (made + 1) printString , 'th commit was not made: ' , (self outcomeOfPair: answer) ].
 		made := made + 1.
 		Transcript show: 'commit ' , made printString , ' at node ' , answer first printString; cr.
-		caller collectEntriesFrom: answer first.
+		caller takeEntriesFrom: aQueue.
 		made \\ 5 = 0 ifTrue: [ | holding |
 			read := caller query: #count within: 120000.
 			read isNil ifTrue: [ ^ 'no node answered the read' ].
 			read last result = made ifFalse: [ ^ 'the read after ' , made printString , ' commits: ' , read last result printString ].
 			holding := caller nodesHolding: mark.
-			mark := caller collectEntriesFrom: read first.
+			(caller takeEntriesFrom: aQueue) = mark ifTrue: [ still := still + 1 ] ifFalse: [ still := 0 ].
+			still = 3 ifTrue: [ ^ 'the log kept has a gap: ' , caller collectedSummary ].
+			mark := caller takeEntriesFrom: aQueue.
 			Transcript show: (holding inject: 'commits ' , made printString , ', held by' into: [ :line :each | line , ' ' , each printString ]); cr ].
 		SystemClock sleepMillis: 200 ].
-	agreed := caller differencesIn: someClientPorts size after: mark - 1 within: 30000.
+	agreed := caller agreedIn: caller countOfNodes from: aQueue within: 30000.
 	agreed isString ifTrue: [ ^ agreed ].
 	entries := caller collectedEntries.
 	entries isNil ifTrue: [ ^ 'the log kept has a gap: ' , caller collectedSummary ].

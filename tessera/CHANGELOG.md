@@ -77,6 +77,13 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   home that completed something, before anybody asks: after a start of all its machines, or where a leader stopped
   right after an answer.
 
+### A case that lost its own evidence (2026-12-29)
+
+- The relay's case of a path slower than a checkpoint failed on a loaded machine, "node 1 did not give its log", where
+  every node was well. Its caller fetched the log for the checker after each commit, and where the group dropped a stretch
+  between a commit and that, the caller asked for what no node had any more, until the end. A Task of its own fetches the
+  log now, twenty times a second. A gap that comes all the same is named as one, after fifteen commits.
+
 ### The cases with processes on Windows (2026-12-28)
 
 - `tessera_gate`, `tessera_nodes` and `tessera_relay` run on Windows as on macOS and Linux, 54 cases. A directory of keys
