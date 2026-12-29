@@ -797,12 +797,15 @@ tail_compact_noregion() {
 # paired and counted as the others; the interpreter's copying leg stays (the review RV-Y4's S1).
 # The tail's wall time is its longest leg's, the stress leg's (160 s on the Mac); this one takes
 # about the copying leg's (90 s alone, untimed).
+# MANYTALK_LOCAL_VERIFY looks through the whole heap at each local collection, so that a test which has many of them takes
+# thirty times as long as without, and a minute where the machine has more to do: the limit, which is there for a test that
+# hangs, is 240 s in these legs.
 tail_low_latency_reference() {
     step "the image suite with --low-latency, the reference executor (ADR-037 F.3; D195 (2))"
     rm -f "$check_dir/low-latency-reference.stats" "$check_dir/low-latency-reference.local"
     MANYTALK_JIT_STATS="$check_dir/low-latency-reference.stats" MANYTALK_LOCAL_VERIFY=1 \
         MANYTALK_LOCAL_REPORT="$check_dir/low-latency-reference.local" \
-        ./target/release/manytalk test --image "$image" --low-latency --timeout 60 \
+        ./target/release/manytalk test --image "$image" --low-latency --timeout 240 \
         --coverage -o "$check_dir/low-latency-reference.json"
     step "done"
 }
@@ -814,7 +817,7 @@ tail_low_latency_interp() {
     MANYTALK_JIT_STATS="$check_dir/low-latency-interp.stats" MANYTALK_LOCAL_VERIFY=1 \
         MANYTALK_LOCAL_REPORT="$check_dir/low-latency-interp.local" \
         ./target/barrier-verify/release/manytalk test \
-        --image "$image" --parallel --jit off --low-latency --timeout 60 \
+        --image "$image" --parallel --jit off --low-latency --timeout 240 \
         --coverage -o "$check_dir/low-latency-interp.json"
     step "done"
 }
@@ -826,7 +829,7 @@ tail_low_latency_compact() {
     MANYTALK_JIT_STATS="$check_dir/low-latency-compact.stats" MANYTALK_LOCAL_VERIFY=1 \
         MANYTALK_LOCAL_REPORT="$check_dir/low-latency-compact.local" \
         ./target/barrier-verify/release/manytalk test \
-        --image "$image" --parallel --jit off --low-latency --gc-compact always --timeout 60 \
+        --image "$image" --parallel --jit off --low-latency --gc-compact always --timeout 240 \
         --coverage -o "$check_dir/low-latency-compact.json"
     step "done"
 }
@@ -980,7 +983,7 @@ tail_jit_low_latency() {
         "(ADR-037 F.3; D195 (2))"
     rm -f "$jit_dir/low-latency.local"
     jit_suite low-latency "$jit_release" MANYTALK_LOCAL_VERIFY=1 \
-        MANYTALK_LOCAL_REPORT="$jit_dir/low-latency.local" -- --parallel --low-latency --timeout 60
+        MANYTALK_LOCAL_REPORT="$jit_dir/low-latency.local" -- --parallel --low-latency --timeout 240
     step "done"
 }
 # Each of the lane's runs whatever another answered; the lane fails when one did. The workloads'
