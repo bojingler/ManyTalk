@@ -136,7 +136,23 @@ const WAYS: [Way; 7] = [
     },
 ];
 
-/// A session with the bound [`BOUND`].
+/// Whether the system gives the JIT an executable region: not on Linux. Where the JIT compiles, it must
+/// (ADR-036 C.2, C.3).
+fn region_available() -> bool {
+    let given = mt_jit::Region::new(mt_jit::REGION_BYTES, false).is_ok();
+    assert!(
+        given
+            || !cfg!(any(
+                all(target_os = "macos", target_arch = "aarch64"),
+                all(windows, target_arch = "x86_64")
+            )),
+        "macOS on arm64 and Windows on x86-64 give the JIT its region (ADR-036 C.2, C.3)"
+    );
+    given
+}
+
+/// A session with the bound [`BOUND`]. A way with compiled code has none where the system gives no region
+/// for it, and runs its processes interpreted on the parallel executor.
 fn open(way: Way) -> Session {
     let config = HeapConfig {
         low_latency: way.low_latency,
@@ -164,7 +180,7 @@ fn open(way: Way) -> Session {
         .expect("the image's actors restore");
     interp.world.set_level0_form(way.level0);
     interp.world.set_stack_bound(BOUND);
-    if way.jit != JIT_OFF {
+    if way.jit != JIT_OFF && region_available() {
         interp
             .world
             .enable_jit(false, mt_jit::REGION_BYTES, mt_jit::REGION_BYTES)
