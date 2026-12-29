@@ -7649,3 +7649,20 @@ nothing but the last checkpoint would then have shown a commit, and everything a
   eligible index in memory, while its store lowered the record. With a validation that failed then and at the next
   entries it reported those as eligible, and the leader committed on it. `install:from:at:random:into:` lowers it now, as a
   truncation does (`testAnEntryAfterASnapshotCountsOnlyOnceValidated`).
+
+## Implementation notes of sending a request again (2026-12-29)
+
+The first of the two uses that the review of 2026-12-26 found worth their cost.
+
+- **One place** makes a delivery and signals that it brought no answer, for requests and strict queries
+  (`TesseraRouter answer:by:`). Only the signal stands under the restart `#sendAgain`, not the delivery: a handler inside the
+  home's turn never sees it. Chosen, it falls back into the loop, which waits and delivers the same key and binding as
+  the next attempt (§1.4), so what is uncertain stays so until the home answers.
+- **Offered where the same delivery may be answered later** (`TesseraResponse mayComeLater`): an unknown outcome, no leader,
+  a full queue or a spent reservation, an object not staged in time. Not for what a retry cannot change: a malformed
+  request, another caller's, one past a bound, a session that the home cannot verify, a home without a route.
+- **The wait is TESSERA's,** 100 ms and twice as long each time, 5 s at most, half of it by chance: an answer plan chooses
+  at once, and eight of them would otherwise ask a home that has no leader without a pause.
+- **It may be chosen from outside** (`withRestart:offering:do:` with no arguments), so that a plan reaches it across a task's
+  boundary. In a `parallelCollect:` without one, the first lost answer ends the other callbacks, whose requests are then
+  uncertain to the caller.

@@ -30,11 +30,30 @@ TesseraRouter class >> collectReferencesOf: anObject into: aCollection [
 { #category : #routing }
 TesseraRouter class >> forward: aSelector arguments: anArray to: aStandIn [
 	"A stand-in's forwarded message (ADR-T01 D.5): inside a transaction — a turn's evaluation, or a strict query's — the turn that runs it decides the send from what was staged for its attempt (TesseraStagedRead; TESSERA §1.1.4, §1.2 rule 7, TM5's slice 5b4): the staged copy of a declared object receives it here, outside the home's handler, a flag test is answered, or the turn is rejected; outside, a strict query of the stand-in's home."
-	| response |
 	Transaction isActive ifTrue: [ ^ TesseraStagedRead send: aSelector arguments: anArray to: aStandIn timeline: aStandIn timeline oid: aStandIn oid ].
-	response := self query: (self queryOf: aSelector arguments: anArray to: aStandIn) references: (self referencesOf: anArray) timeline: aStandIn timeline home: (TesseraOids homeOf: aStandIn oid).
-	response ifNil: [ ^ TesseraUnavailable new signal: 'no route to the home of ' , aStandIn printString ].
-	^ self answerOf: response
+	^ self
+		answer: [
+			(self query: (self queryOf: aSelector arguments: anArray to: aStandIn) references: (self referencesOf: anArray) timeline: aStandIn timeline home: (TesseraOids homeOf: aStandIn oid))
+				ifNil: [ ^ TesseraUnavailable new signal: 'no route to the home of ' , aStandIn printString ] ]
+		by: [ :response | self answerOf: response ]
+]
+
+{ #category : #routing }
+TesseraRouter class >> answer: aDelivery by: anAnswer [
+	"What anAnswer makes of the response that aDelivery brings. Where that is no answer and may come later (TesseraResponse mayComeLater), anAnswer signals TesseraUnavailable under the restart #sendAgain: whoever handles the signal, anywhere above, or an AnswerPlan around the work, chooses it by its name, and aDelivery is made anew, after a wait: 100 ms at first, then twice as long each time, 5 s at most, the half of it by chance. Whoever chooses says nothing of the request, and so cannot send another one in its place."
+	| var wait random |
+	wait := 100.
+	random := Random new.
+	[ true ] whileTrue: [ | response |
+		response := aDelivery value.
+		response mayComeLater ifFalse: [ ^ anAnswer value: response ].
+		[ ^ anAnswer value: response ]
+			withRestart: #sendAgain
+			offering: #()
+			report: 'send the same again, after a wait'
+			do: [ ].
+		SystemClock sleepMillis: wait // 2 + (random nextInt: wait // 2).
+		wait := wait * 2 min: 5000 ]
 ]
 
 { #category : #private }

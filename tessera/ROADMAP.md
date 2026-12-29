@@ -276,8 +276,6 @@ does not hold the project (T82).
 
 Left by the review of ManyTalk 0.10.0's new features (2026-12-26; ADR-T01's last notes):
 
-- **A restart `#sendAgain`** where a request got no answer: a handler anywhere above sends the same request again
-  under its key, which it never sees and cannot change by mistake.
 - **A bound on the memory of a turn.** ManyTalk ends the process of a turn that runs out of memory. Its caller hears
   that the outcome is unknown, and nothing is recorded; but the heap was full for every home of the node meanwhile. A
   bound on what a transaction allocates, beside the one on its steps, would end such a turn as

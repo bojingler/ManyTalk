@@ -32,21 +32,38 @@ A message sent to a stand-in from outside a turn is a strict query (§2.3):
 | `TesseraRejected` | the query failed; the failure is ordered as a result is (a `NoOp` committed in its place) | done for this read |
 | `TesseraUnavailable` | no answer now (no leader, a full queue, the leader lost while the observation waited) | read again later; nothing failed |
 
-A request that keeps answering `TesseraUnavailable` while its outcome may be unknown is retried
-with backoff, under the same request ID:
+A request that keeps answering `TesseraUnavailable` while its outcome may be unknown is sent again under
+the same request ID. The signal offers that as the restart `#sendAgain`: whoever handles it chooses the
+restart, and TESSERA delivers the same request once more, after a wait of 100 ms that doubles each time, up
+to five seconds. The handler may stand anywhere above. It never sees the request ID, so it cannot take
+another one by mistake.
 
 ```smalltalk
 sell: anOrderId for: aSession
-    | id |
-    id := aSession requestId: anOrderId.
-    1 to: 5 do: [ :attempt |
-        [ ^ Tessera atomicOn: stock requestId: id send: #sellOneFor: withArguments: { anOrderId } ]
-            on: TesseraUnavailable
-            do: [ :e |
-                SystemClock sleepMillis: 100 * attempt.
-                e return: nil ] ].
-    ^ TesseraUnavailable new signal: 'no answer yet: retry later under the same request ID'
+    | var left |
+    left := 5.
+    ^ [ Tessera atomicOn: stock requestId: (aSession requestId: anOrderId) send: #sellOneFor: withArguments: { anOrderId } ]
+        on: TesseraUnavailable
+        do: [ :e |
+            left := left - 1.
+            (left > 0 and: [ e canSendAgain ]) ifTrue: [ e invokeRestart: #sendAgain ].
+            e pass ]
 ```
+
+`canSendAgain` is false where the same request would never be answered otherwise: malformed, past a
+bound, or without a route to the home. How often to try is the caller's to say; without a handler the
+signal goes on as any other. A strict query that got no answer offers the restart too.
+
+Many requests at once take an answer plan of ManyTalk, since a handler outside `parallelCollect:` hears
+of a lost answer only when the others have been ended:
+
+```smalltalk
+ids
+    parallelCollect: [ :id | Tessera atomicOn: stock requestId: id send: #sellOneFor: withArguments: { 1 } ]
+    answering: (AnswerPlan on: TesseraUnavailable choose: #sendAgain with: #() times: 9)
+```
+
+The block captures the request IDs, which are values, and not the session, which is its process's own.
 
 ## A home's responses (`TesseraResponse`)
 

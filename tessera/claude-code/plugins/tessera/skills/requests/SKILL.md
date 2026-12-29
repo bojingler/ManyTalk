@@ -89,20 +89,23 @@ Tessera atomicOn: stock requestId: id do: [
 | `TesseraSessionRetired` | the session was compacted at the home: `NoAdmissions` proves the request never ran there (issue it again under a new session); `HadAdmissions` or `NoDisposition` proves nothing about this request |
 | `TesseraUnavailable` | not known now (the outcome may be unknown, or the home did not admit it): **retry under the same ID**, later; a text naming `malformed` or `LimitExceeded` will not change by retrying, so fix the request |
 
-Retry with backoff under the same request ID:
+Send it again under the same request ID by the restart that the signal offers, which waits longer each time
+and never shows the ID, so that no handler can take another one:
 
 ```smalltalk
 sell: anOrderId for: aSession
-    | id |
-    id := aSession requestId: anOrderId.
-    1 to: 5 do: [ :attempt |
-        [ ^ Tessera atomicOn: stock requestId: id send: #sellOneFor: withArguments: { anOrderId } ]
-            on: TesseraUnavailable
-            do: [ :e |
-                SystemClock sleepMillis: 100 * attempt.
-                e return: nil ] ].
-    ^ TesseraUnavailable new signal: 'no answer yet: retry later under the same request ID'
+    | var left |
+    left := 5.
+    ^ [ Tessera atomicOn: stock requestId: (aSession requestId: anOrderId) send: #sellOneFor: withArguments: { anOrderId } ]
+        on: TesseraUnavailable
+        do: [ :e |
+            left := left - 1.
+            (left > 0 and: [ e canSendAgain ]) ifTrue: [ e invokeRestart: #sendAgain ].
+            e pass ]
 ```
+
+Many requests at once: `parallelCollect:answering:` with `(AnswerPlan on: TesseraUnavailable choose: #sendAgain
+with: #() times: 9)`, the block capturing the request IDs and not the session.
 
 ## Closing a session
 

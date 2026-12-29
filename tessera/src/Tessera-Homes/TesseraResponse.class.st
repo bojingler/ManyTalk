@@ -261,3 +261,11 @@ TesseraResponse class >> sessionRetired: aDispositionOrNil revision: aRevision [
 	"Authoritative (§1.4 rule 1, ahead of every other rule): SessionRetired(sessionId, disposition) — the key's session was compacted at the home (§1.5), whether or not the key ever ran; aDispositionOrNil #NoAdmissions (no key of the session ran there: the proof that this one never did), #HadAdmissions (some key of it ran there), or nil once the record of the session's disposition is dropped, when the status proves nothing about the key. In text; revision is that of the observation that found it."
 	^ self kind: #sessionRetired outcome: nil receipt: nil revision: aRevision text: aDispositionOrNil
 ]
+
+{ #category : #testing }
+TesseraResponse >> mayComeLater [
+	"Whether the same delivery may be answered at a later time, where I answer nothing: no leader, a full queue, a lost reply. Not where the request itself stands in the way: malformed, or of another caller, past a bound of the profile, or in a session that the home cannot verify."
+	(#(#outcomeUnknown #unavailable #redirect #notAdmitted #noCachedValue) includes: kind) ifFalse: [ ^ false ].
+	text isNil ifTrue: [ ^ true ].
+	^ ((text asString startsWith: 'LimitExceeded') or: [ text asString = 'SessionUnverified' ]) not
+]

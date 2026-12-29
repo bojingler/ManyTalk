@@ -73,6 +73,14 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   who waited for the lost evaluation hear that its outcome is unknown, and the queue goes on. The same holds for any
   other error that ends a turn of a home.
 
+### Sending a request again (2026-12-29)
+
+- **The restart `#sendAgain`.** Where a request or a strict query got no answer that may come later, `TesseraUnavailable`
+  is signalled under it. A handler anywhere above chooses it, or an `AnswerPlan` around `parallelCollect:`, and the same
+  request is delivered once more under its key, after a wait that grows. The handler never sees the key, so it cannot take
+  another one and have the work done twice. `canSendAgain` says whether it is offered. Nothing changes for whoever does not
+  choose it ([docs/answers.md](docs/answers.md)).
+
 ### Keys at a recovered replica (2026-12-29)
 
 - **A replica recovered from a checkpoint finds every key that the others find.** Where the keys of a home's Sets and

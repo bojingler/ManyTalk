@@ -13,6 +13,7 @@ Tessera class >> answerOf: aResponse [
 	aResponse kind == #retiredRequest ifTrue: [ ^ TesseraRequestRetired new signal: aResponse disposition asString ].
 	aResponse kind == #closedSession ifTrue: [ ^ TesseraSessionClosed new signal: 'session ' , aResponse session printString , ' is closed at the home; the request never ran there' ].
 	aResponse kind == #sessionRetired ifTrue: [ ^ TesseraSessionRetired new signal: (aResponse disposition ifNil: [ 'NoDisposition' ] ifNotNil: [ :found | found asString ]) ].
+	aResponse kind == #notAdmitted ifTrue: [ ^ TesseraUnavailable new signal: 'not admitted: ' , aResponse text ].
 	^ TesseraUnavailable new signal: 'the home answered ' , aResponse printString
 ]
 
@@ -71,13 +72,20 @@ Tessera class >> attemptOn: aStandIn requestId: aRequestId request: someParts at
 
 { #category : #requests }
 Tessera class >> deliver: someParts on: aStandIn requestId: aRequestId attempt: anInteger [
-	"Deliver the request to the home of aStandIn's object, and again under the same key, a new attempt with the same binding, while the home does not admit it, up to attemptBound deliveries; answer what answerOf: makes of the home's response."
-	| response |
-	response := TesseraRouter submit: (self attemptOn: aStandIn requestId: aRequestId request: someParts attempt: anInteger) toHomeOf: aStandIn.
-	response ifNil: [ ^ TesseraUnavailable new signal: 'no route to the home of ' , aStandIn printString ].
-	response kind == #notAdmitted ifFalse: [ ^ self answerOf: response ].
-	anInteger < self attemptBound ifTrue: [ ^ self deliver: someParts on: aStandIn requestId: aRequestId attempt: anInteger + 1 ].
-	^ TesseraUnavailable new signal: 'not admitted: ' , response text
+	"Deliver the request to the home of aStandIn's object, and again under the same key, a new attempt with the same binding, while the home does not admit it, up to attemptBound deliveries; answer what answerOf: makes of the home's response. Where none came that a later delivery may bring, TesseraUnavailable is signalled under the restart #sendAgain, which delivers the same key and binding once more, up to attemptBound times again (TesseraRouter answer:by:)."
+	| var attempt |
+	attempt := anInteger - 1.
+	^ TesseraRouter
+		answer: [ | var response var left |
+			left := self attemptBound.
+			response := nil.
+			[ attempt := attempt + 1.
+			left := left - 1.
+			response := TesseraRouter submit: (self attemptOn: aStandIn requestId: aRequestId request: someParts attempt: attempt) toHomeOf: aStandIn.
+			response ifNil: [ ^ TesseraUnavailable new signal: 'no route to the home of ' , aStandIn printString ].
+			response kind == #notAdmitted and: [ left > 0 ] ] whileTrue.
+			response ]
+		by: [ :response | self answerOf: response ]
 ]
 
 { #category : #requests }
