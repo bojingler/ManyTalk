@@ -690,7 +690,7 @@ tail_parallel() {
     # low-space guard (ADR-032 E.11.8: no episode; E.11.6 counted the suite passing there).
     step "the whole image suite, the parallel executor, the interpreter (--jit off), --heap-limit 48M, on the release binary (WS-K14; slices WS-J5a, WS-LS1)"
     without_low_space "$check_dir/parallel.stderr" \
-        ./target/release/manytalk test --image "$image" --parallel --jit off --heap-limit 48M
+        ./target/release/manytalk test --image "$image" --parallel --jit off --heap-limit 48M --timeout 60
     step "done"
 }
 
@@ -992,7 +992,7 @@ tail_jit_low_latency() {
 tail_jit_differential() {
     local failed=0
     step "the JIT's differential (ADR-036 B.8)"
-    jit_suite parallel "$jit_release" -- --parallel || failed=1
+    jit_suite parallel "$jit_release" -- --parallel --timeout 60 || failed=1
     jit_suite soak "$jit_release" -- --parallel --seeds 1..20 --test-budget 100 "${jit_soak_filters[@]}" \
         || failed=1
     python3 -B tools/level0_diff.py workloads --manytalk "$jit_release" --image "$image" \
