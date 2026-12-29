@@ -4379,7 +4379,9 @@ earlier terms, and its replicas apply nothing, until it commits an entry of its 
 home's leader does at the first delivery that needs its readiness. Until then its replicas
 answer a fetch that nothing is published, so a staging from an idle restarted group ends
 `UnstagedDependency` again; the case asserts it, and the retry after a request at the restarted
-group's home commits.
+group's home commits. *Amended 2026-12-29:* where the log holds a completion, as here, the leader
+commits that entry at its election and waits for no delivery (this file's last section); the case
+fetches before it.
 
 **Slice 5d1, time in staging (2026-12-04).** §7.2's cases of time and silence run on the simulated
 world with two further suppliers: a slow one (`{ #slowSupplier. node. home. ticks. bytes }`), whose
@@ -7507,11 +7509,44 @@ and the block's IDs were burned only at the next evaluation (`burnWhatIsUntold`,
 
 ## Implementation notes of what a new leader cannot know (2026-12-29)
 
-Found by asking where a replica that is rebuilt behaves otherwise than one that went on running.
+Found by asking where a replica that is rebuilt behaves otherwise than one that went on running. Two repairs; neither
+changes a record or an encoding.
 
+- **What waits may lie behind what a replica has applied.** A voter that comes to lead holds every committed entry in
+  its log and does not know the last ones to be committed: Raft counts an entry of an earlier term only with one of the
+  leader's own (§2.1). Its commit index is what the last leader told it, with the heartbeat after the commit, and after
+  a restart its log's base. `TesseraHome led` asked what waits by the state that the replica had applied, and found
+  nothing. Two cases, both forced:
+  - a leader answers a sale and stops before its next heartbeat (100 ms on a node). Its successor went on running, had
+    the sale in its log and did not apply it. The caller had its answer and asked nothing more, so the shipment stayed
+    in the outbox until somebody sent the home another request (`TesseraDispatchTest >>
+    testALeaderDispatchesWhatItsPredecessorAnsweredLast`; over real loops `TesseraNodeLoopTest >>
+    testWhatALeaderAnsweredLastIsAppliedOnceItIsGone`);
+  - all machines of a group start again. In the simulated world every replica stayed at revision 0. A node's process had
+    a way out: it asks each home every 200 ms whether it is open (`TesseraNodeMain class >> open:`), which makes the
+    leader ready where the home has no checkpoint; and a home that begins with one always has a cut that it does not
+    know to qualify, for which `led` makes it ready.
+- **So the leader asks its voter's log as well** (`holdsUndecidedWork`): whether it holds an entry of the home after the
+  one applied last, committed or not, after which something may wait. Then it becomes ready at its election, as for what
+  waits in its state: its block commits what stands before it, and dispatch, ticks and checkpoints follow. That is a new
+  question of every log port, `holdsEntryOf:after:except:`, answered by `TesseraRaftNode` up to the first such entry, by
+  TM1's one-replica log with no, and with yes where the entries were dropped with a compacted prefix.
+- **What it does not write.** Blocks, further ranges, ticks, observations, NoOps and the home's creation leave nothing
+  waiting where nothing waited before (`typesAfterWhichNothingWaits`), so the entry that makes a leader ready never
+  gives the next one a reason, and a home that nobody asked anything writes nothing at an election, nor when all
+  machines start again. A home that completed something writes one block after each start of all its machines, and none
+  at a change of leader whose successor had applied everything (`TesseraGroupRecoveryTest >>
+  testAnElectionWritesNothingWhereNothingWaits` counts them). A block takes 2^14 OIDs of a reservation of 2^20; the
+  first request of the term would have taken the same.
+- **Not taken:** to become ready at every election. It is simpler, and Raft's authors advise an entry at the start of a
+  term; but an idle group whose leaders do not stay would write a block in every term (§7.3, L2525's ground).
+- **`TesseraSeveralGroupsTest` had this state for its ground:** a group restarted whole, with a leader, whose replicas
+  answer a fetch that nothing is published. That state lasts until the election now, so the case sends its request
+  before it, having seen that the replicas have applied nothing, and asks for the same answers.
 - **The group's outbox account counts what a replica began with.** A replica reports its backlog to its voter after a
   pass that changed the number of its items (§2.4 L1031). One that began with its voter's copy put the copy's items into
-  the outbox before that count began, and reported nothing until the next item came or went. So a voter that came to
-  lead took the outbox for empty, and could admit effects past the group's quota, up to what each home's own allows.
-  `restoreIfFresh` answers whether it restored a copy, as `resetFromCopy` does, and `applyThrough:` reports then too
-  (`TesseraGroupOutboxQuotaTest >> testARestartedVoterKeepsTheGroupsAccount`).
+  the outbox before that count began, and reported nothing until the next item came or went. After a restart of all
+  machines the leader took both outboxes for empty, and admitted effects past the group's quota: 1,512 bytes of 1,500 in
+  the case, in general up to what each home's own quota allows. `restoreIfFresh` answers whether it restored a copy, as
+  `resetFromCopy` does, and `applyThrough:` reports then too (`TesseraGroupOutboxQuotaTest`,
+  `testARestartedVoterKeepsTheGroupsAccount` and `testAGroupThatWasRestartedKeepsItsQuota`).

@@ -78,7 +78,7 @@ TesseraNodeLoop class >> run: someLoops [
 
 { #category : #inbox }
 TesseraNodeLoop >> answer: aQuestion into: someActions [
-	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it, a tick and an inclusion record with the position the voter appended them at, or nil (TM5's slice 5e5a: the home counts its entries appended ahead of the slot); a wake, a compaction, a request for a further range and one for certification (TM6's slice 6c) have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2), and so are a home's blocks after an index (TesseraRaftNode blocksOf:after:). A stored checkpoint is asked for by home (TM5's slice 5a1); a wake names its home where the node runs several (TM5's slice 5i1). A home's request for its next turn (#serve), a stager's fetch, request for observations and lookup (#fetch, #observe, #lookUp) have no cell either, and #groupOf is answered at once (TM5's slice 5i2), as #rangeOf is (TESSERA v1.6, slice 5m). A home's reservation within its group's outbox quota, its report of its applied backlog and the release of its reservation (#reserveOutbox, #reportOutbox, #releaseOutbox; TM6's slice 6i) are answered at once by the voter's account. A home's call to the non-production journal's process (#wantDispatch; TM6's slice 6k2) has no cell: its answer comes to the home as worldDispatched: (wantDispatch:)."
+	"One question { selector. arguments. reply cell }: answered on its cell at once, a proposal once the voter resolves it, a tick and an inclusion record with the position the voter appended them at, or nil (TM5's slice 5e5a: the home counts its entries appended ahead of the slot); a wake, a compaction, a request for a further range and one for certification (TM6's slice 6c) have no cell. Committed entries some of which a compacted prefix took are answered #compacted, so that the home goes on from its voter's checkpoint (TM4's slice 4b2), and so are a home's blocks after an index (TesseraRaftNode blocksOf:after:); whether the log holds an entry of a home after an index is answered yes then (holdsEntryOf:after:except:). A stored checkpoint is asked for by home (TM5's slice 5a1); a wake names its home where the node runs several (TM5's slice 5i1). A home's request for its next turn (#serve), a stager's fetch, request for observations and lookup (#fetch, #observe, #lookUp) have no cell either, and #groupOf is answered at once (TM5's slice 5i2), as #rangeOf is (TESSERA v1.6, slice 5m). A home's reservation within its group's outbox quota, its report of its applied backlog and the release of its reservation (#reserveOutbox, #reportOutbox, #releaseOutbox; TM6's slice 6i) are answered at once by the voter's account. A home's call to the non-production journal's process (#wantDispatch; TM6's slice 6k2) has no cell: its answer comes to the home as worldDispatched: (wantDispatch:)."
 	| selector arguments cell |
 	selector := aQuestion first.
 	arguments := aQuestion at: 2.
@@ -120,6 +120,10 @@ TesseraNodeLoop >> answer: aQuestion into: someActions [
 		^ self reply: ([ (raft blocksOf: arguments first after: (arguments at: 2)) asReadOnlyCopy ]
 			on: TesseraLogFault
 			do: [ :e | e return: ((e isKindOf: TesseraLogCompacted) ifTrue: [ #compacted ] ifFalse: [ #() ]) ]) to: cell ].
+	selector = #holdsEntry ifTrue: [
+		^ self reply: ([ raft holdsEntryOf: arguments first after: (arguments at: 2) except: (arguments at: 3) ]
+			on: TesseraLogFault
+			do: [ :e | e return: (e isKindOf: TesseraLogCompacted) ]) to: cell ].
 	selector = #storeCheckpoint ifTrue: [
 		^ self reply: ([ raft store putCheckpoint: (arguments at: 1) home: (arguments at: 2) cut: (arguments at: 3) by: 1 ]
 			on: TesseraStoreRefused, TesseraLogFault
@@ -139,6 +143,7 @@ TesseraNodeLoop >> answerGone: aQuestion [
 	selector = #committedIndex ifTrue: [ ^ self reply: 0 to: (aQuestion at: 3) ].
 	selector = #entriesFrom ifTrue: [ ^ self reply: #() to: (aQuestion at: 3) ].
 	selector = #blocksAfter ifTrue: [ ^ self reply: #() to: (aQuestion at: 3) ].
+	selector = #holdsEntry ifTrue: [ ^ self reply: false to: (aQuestion at: 3) ].
 	selector = #status ifTrue: [ ^ self reply: self status to: (aQuestion at: 3) ].
 	self reply: nil to: (aQuestion at: 3)
 ]

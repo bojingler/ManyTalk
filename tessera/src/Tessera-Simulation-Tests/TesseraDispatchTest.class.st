@@ -141,3 +141,69 @@ TesseraDispatchTest >> testANewLeaderTakesUpAnAttemptAuthorizedAndNeverMade [
 	self assert: self codesOfControls equals: #(1 2 2 3 5) asArray.
 	self assert: self digests asSet size equals: 1
 ]
+
+{ #category : #helpers }
+TesseraDispatchTest >> ordersAfterCrashing: someNodes checkpoint: aBoolean [
+	"Two sales are committed while the journal is unavailable, after a checkpoint that every voter keeps where aBoolean is true; then someNodes stop, the journal is available again, they start again, and thirty seconds pass in which no caller says anything: { how many orders the recipient has of each of the two. the revision and the size of the outbox of each replica of the home }."
+	| sales ids |
+	self fault: #(#journal #unavailable).
+	self assert: (self replenish: 5 token: 'r0') isCommitted.
+	aBoolean ifTrue: [
+		self checkpointAt: self leader.
+		self runFor: 3000 ].
+	sales := (1 to: 2) collect: [ :i | self sell: 's' , i printString ].
+	ids := (sales collect: [ :each | (self effectIdsOf: each) first ]) asArray.
+	someNodes do: [ :each | self fault: { #crash. each } asReadOnlyCopy ].
+	self runFor: 500.
+	self fault: #(#journal #available).
+	someNodes do: [ :each | self fault: { #restart. each } asReadOnlyCopy ].
+	self runFor: 30000.
+	^ {
+		(ids collect: [ :each | (self ordersOf: each) size ]) asArray.
+		(#(1 2 3) collect: [ :each | { ((self homeOf: each) request: #revision) observation value. (self statesAt: each) size } ]) asArray }
+]
+
+{ #category : #tests }
+TesseraDispatchTest >> testALeaderThatWentOnRunningDispatchesWhatItsPredecessorLeft [
+	"The leader alone stops and starts again: the next one, which went on running, takes up the outbox at its election (TesseraHome led)."
+	| found |
+	found := self ordersAfterCrashing: { self leader } checkpoint: false.
+	self assert: found first = #(1 1) asArray description: 'orders made, and { revision. outbox items } at each replica: ' , found printString
+]
+
+{ #category : #tests }
+TesseraDispatchTest >> testAGroupThatStartedAgainDispatchesWhatItHolds [
+	"All three stop and start again. The voters hold the sales in their logs and do not know them to be committed until one of them leads and commits an entry of its own term (§2.1), and no replica has applied them: the next leader makes itself ready for them at its election (TesseraHome holdsUndecidedWork)."
+	| found |
+	found := self ordersAfterCrashing: #(1 2 3) checkpoint: false.
+	self assert: found first = #(1 1) asArray description: 'orders made, and { revision. outbox items } at each replica: ' , found printString
+]
+
+{ #category : #tests }
+TesseraDispatchTest >> testAGroupThatStartedFromACheckpointDispatchesWhatCameAfterIt [
+	"As testAGroupThatStartedAgainDispatchesWhatItHolds, each replica beginning with its voter's copy, in which nothing waits, and the sales committed after it."
+	| found |
+	found := self ordersAfterCrashing: #(1 2 3) checkpoint: true.
+	self assert: ((self ask: #log) count: [ :each | each includes: #restored ]) = 3 description: 'each replica began with its copy'.
+	self assert: found first = #(1 1) asArray description: 'orders made, and { revision. outbox items } at each replica: ' , found printString
+]
+
+{ #category : #tests }
+TesseraDispatchTest >> testALeaderDispatchesWhatItsPredecessorAnsweredLast [
+	"The leader answers a sale and stops before its next heartbeat, with which the others would hear that the sale is committed. Its successor went on running, has the sale in its log and has not applied it: it makes itself ready for it at its election (TesseraHome holdsUndecidedWork). The caller has its answer and asks nothing more."
+	| replies var ticks sale |
+	self fault: #(#journal #unavailable).
+	self assert: (self replenish: 5 token: 'r0') isCommitted.
+	replies := self deliver: (self attempt: #sellOneFor: with: #('s1') token: 's1' session: alice attempt: 1) operation: #submit: at: self leader after: 0.
+	ticks := 0.
+	[ replies isEmpty and: [ ticks < 1000 ] ] whileTrue: [
+		self runFor: 1.
+		ticks := ticks + 1 ].
+	self fault: { #crash. self leader } asReadOnlyCopy.
+	sale := self responseOn: replies.
+	self assert: sale isCommitted.
+	self fault: #(#journal #available).
+	self runFor: 30000.
+	self assert: (self ordersOf: (self effectIdsOf: sale) first) size equals: 1.
+	self assert: self digests asSet size equals: 1
+]

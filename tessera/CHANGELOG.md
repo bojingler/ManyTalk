@@ -58,9 +58,19 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### What a new leader finds (2026-12-29)
 
+- **What a leader answered just before it stopped is taken up by the next one.** A sale was committed and answered, the
+  leader's machine went down within the next heartbeat (100 ms), and the shipment stayed in the home's outbox until
+  somebody sent the home another request: the next leader had the sale in its log, could not know that it was committed,
+  and did not look. In the simulated world a group whose machines had all started again stood still in the same way. A
+  new leader now looks into its log for completions, closures and checkpoints of the home that it has not applied, and
+  commits an entry of its own at once where it finds one, which settles them. A home where nothing happened still writes
+  nothing at an election.
 - **The outbox quota of a group holds after a restart.** A node that began with its checkpoint did not count the items
   in it toward the group's quota (§2.4, 256 MiB) until the home's outbox next changed. A group restarted while its
   journal was away could take in more effects than the quota allows.
+- Neither changes a record, an encoding or the profile. What an operator may see: one block (`BLK`) more in the log of a
+  home that completed something, before anybody asks: after a start of all its machines, or where a leader stopped
+  right after an answer.
 
 ### The cases with processes on Windows (2026-12-28)
 

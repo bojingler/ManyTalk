@@ -1,4 +1,4 @@
-"The outbox quota across the homes of a group (TESSERA §2.4 L1031 to L1033, 'When a home or group reaches its outbox quota'; L1107; Appendix A, Outbox quota; TM6's slice 6i; the ground is TesseraDispatchCase's): two homes in one simulated group, each under a home quota of 1,000 bytes and both under a group quota of 1,500 — Appendix A's 32 MiB and 256 MiB scaled, a ratio of 2/3 where the profile's is 1/8, so that the group fills before either home does —, which the run reports. The group's leader keeps the account across the homes (TesseraOutboxAccount) and reserves each effectful transition's charge before proposing it. The cases: while the journal is unavailable, one home's sales fill the group's quota below its own, and the next effectful mutation at either home is NotAdmitted(OutboxBacklogExceeded) and recorded nowhere, while a mutation without effects, a strict read and a lookup at either go on (L1033); one home's stalled outbox holds back its neighbour's effects until the journal recovers and its items are compacted, after which the neighbour's are admitted again (L1107); and the account a new leader keeps is the same, from its replicas' reports, also where a voter started again and its replicas began with a checkpoint."
+"The outbox quota across the homes of a group (TESSERA §2.4 L1031 to L1033, 'When a home or group reaches its outbox quota'; L1107; Appendix A, Outbox quota; TM6's slice 6i; the ground is TesseraDispatchCase's): two homes in one simulated group, each under a home quota of 1,000 bytes and both under a group quota of 1,500 — Appendix A's 32 MiB and 256 MiB scaled, a ratio of 2/3 where the profile's is 1/8, so that the group fills before either home does —, which the run reports. The group's leader keeps the account across the homes (TesseraOutboxAccount) and reserves each effectful transition's charge before proposing it. The cases: while the journal is unavailable, one home's sales fill the group's quota below its own, and the next effectful mutation at either home is NotAdmitted(OutboxBacklogExceeded) and recorded nowhere, while a mutation without effects, a strict read and a lookup at either go on (L1033); one home's stalled outbox holds back its neighbour's effects until the journal recovers and its items are compacted, after which the neighbour's are admitted again (L1107); and the account a new leader keeps is the same, from its replicas' reports, also where a voter, or all of them, started again and their replicas began with a checkpoint."
 Class {
 	#name : #TesseraGroupOutboxQuotaTest,
 	#superclass : #TesseraDispatchCase,
@@ -190,4 +190,19 @@ TesseraGroupOutboxQuotaTest >> testARestartedVoterKeepsTheGroupsAccount [
 	backlogs := self homes inject: 0 into: [ :sum :each | sum + (self backlogOf: each at: follower) ].
 	self assert: backlogs = before description: 'the restarted replicas hold ' , backlogs printString , ' of ' , before printString , ' bytes'.
 	self assert: (self accountAt: follower) first = before description: 'the account of the restarted voter: ' , (self accountAt: follower) printString , ', of the leader: ' , (self accountAt: self leader) printString
+]
+
+{ #category : #tests }
+TesseraGroupOutboxQuotaTest >> testAGroupThatWasRestartedKeepsItsQuota [
+	"The three machines stop and start again while the journal is unavailable. The leader that is elected then refuses the next effect for the group's sake, as the one before did."
+	| filled before response |
+	filled := self fillGroup.
+	self checkpointBoth.
+	before := (self accountAt: self leader) first.
+	#(1 2 3) do: [ :each | self fault: { #crash. each } asReadOnlyCopy ].
+	self runFor: 500.
+	#(1 2 3) do: [ :each | self fault: { #restart. each } asReadOnlyCopy ].
+	self runFor: 5000.
+	response := self atSecond: #sellOneFor: with: #('t9') token: 't9'.
+	self assert: response text = #OutboxBacklogExceeded description: 'the quota is 1500 bytes, and the outboxes held ' , before printString , '; the next sale: ' , response kind , ', and then they hold ' , (self homes inject: 0 into: [ :sum :each | sum + (self backlogOf: each at: self leader) ]) printString
 ]

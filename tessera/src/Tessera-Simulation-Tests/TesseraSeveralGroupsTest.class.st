@@ -9,7 +9,7 @@ Class {
 
 { #category : #tests }
 TesseraSeveralGroupsTest >> testAGroupThatDoesNotAnswerLeavesTheStagingUnstaged [
-	"§1.2 rules 4 and 6 across groups (T50; TM5's slice 5c; the ground of §7.2's cases of a group that does not answer, L2263): with every voter of the first group down, a request at the second group's home that declares the first home's catalogue ends at its staging deadline as NotAdmitted(UnstagedDependency), with no evaluation, while the second group goes on committing what declares nothing. Restarted, the first group elects a leader, but its replicas apply nothing until that leader commits an entry of its term (§2.1), so they answer the fetch that nothing is published. Since slice 5e2 that decides nothing (§1.2 rule 5; §7.2 L2284: no attempt ends with UnstagedDependency while the home's leader answers): the retry awaits an observation of publication at the first home, whose leader makes itself ready to make it; the answer shows the catalogue published, the fetch made again names its revision, a replica that lags it declines and the next supplier is asked (slice 5e2b), and the retry stages the catalogue and commits. A later request at the first home commits, and a further retry under the same key is answered by the completion."
+	"§1.2 rules 4 and 6 across groups (T50; TM5's slice 5c; the ground of §7.2's cases of a group that does not answer, L2263): with every voter of the first group down, a request at the second group's home that declares the first home's catalogue ends at its staging deadline as NotAdmitted(UnstagedDependency), with no evaluation, while the second group goes on committing what declares nothing. Restarted, the first group's replicas have applied nothing until its next leader commits an entry of its term (§2.1), which it does soon after its election, since its log holds completions that it cannot know to be committed (TesseraHome holdsUndecidedWork). The retry comes before that election, so they answer the fetch that nothing is published. Since slice 5e2 that decides nothing (§1.2 rule 5; §7.2 L2284: no attempt ends with UnstagedDependency while the home's leader answers): the retry awaits an observation of publication at the first home, whose leader makes itself ready to make it; the answer shows the catalogue published, the fetch made again names its revision, a replica that lags it declines and the next supplier is asked (slice 5e2b), and the retry stages the catalogue and commits. A later request at the first home commits, and a further retry under the same key is answered by the completion."
 	| catalogue refused other early report served retry |
 	catalogue := self publishCatalogue.
 	#(1 2 3) do: [ :each | self fault: { #crash. each } asReadOnlyCopy ].
@@ -19,7 +19,8 @@ TesseraSeveralGroupsTest >> testAGroupThatDoesNotAnswerLeavesTheStagingUnstaged 
 	other := self submitToSecond: (self atSecond: #stock:count: with: { 'widget'. 2 } reading: #() token: 'g4' attempt: 1).
 	self assert: (other notNil and: [ other isCommitted ]) description: 'the second group stopped: ' , other printString.
 	#(1 2 3) do: [ :each | self fault: { #restart. each } asReadOnlyCopy ].
-	self runFor: 3000.
+	self runFor: 1.
+	self assert: (((1 to: 3) collect: [ :node | ((self replicaOf: configuration home on: node) request: #revision) observation value ]) allSatisfy: [ :each | each = 0 ]) description: 'the first home''s replicas have applied nothing'.
 	early := self submitToSecond: (self atSecond: #sumOfLabelsIn: with: { catalogue } reading: { catalogue } token: 'g3' attempt: 2).
 	self assert: (early notNil and: [ early isCommitted ]) description: 'the retry did not await the first home: ' , early printString.
 	self assert: early result equals: 6.

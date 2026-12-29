@@ -851,6 +851,14 @@ TesseraWorld >> historyLinesOfVersion: anInteger [
 ]
 
 { #category : #ports }
+TesseraWorld >> holdsEntryOf: aHome after: anIndex except: someTypes replica: aReplica incarnation: anIncarnation replyTo: aQueue [
+	"Whether the replica's voter's log holds an entry of aHome after anIndex, committed or not, of a type that is not one of someTypes (TesseraRaftNode holdsEntryOf:after:except:); answered at once. Yes where a compacted prefix took some of those entries, which the voter's copy has; a voter whose store fails a checksum holds none, and is silent from then on (§2.1)."
+	(SharedQueue on: aQueue) nextPut: ((nodes at: aReplica first ifAbsent: [ nil ])
+		ifNil: [ false ]
+		ifNotNil: [ :node | [ node holdsEntryOf: aHome after: anIndex except: someTypes ] on: TesseraLogFault do: [ :e | e return: (e isKindOf: TesseraLogCompacted) ] ])
+]
+
+{ #category : #ports }
 TesseraWorld >> blocksOf: aHome after: anIndex replica: aReplica incarnation: anIncarnation replyTo: aQueue [
 	"The payloads of aHome's allocation blocks in the replica's voter's log after anIndex, committed or not (TesseraRaftNode blocksOf:after:), read-only; answered at once. #compacted when some of them were dropped with a compacted prefix; a voter whose store fails a checksum answers none, and is silent from then on (§2.1)."
 	(SharedQueue on: aQueue) nextPut: ((nodes at: aReplica first ifAbsent: [ nil ])

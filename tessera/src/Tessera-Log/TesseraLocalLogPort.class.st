@@ -97,6 +97,12 @@ TesseraLocalLogPort >> blocksOf: aHome after: anIndex [
 	^ #()
 ]
 
+{ #category : #reading }
+TesseraLocalLogPort >> holdsEntryOf: aHome after: anIndex except: someTypes [
+	"No: the one replica's log commits each entry as it appends it, so none is undecided (TesseraHome holdsUndecidedWork)."
+	^ false
+]
+
 { #category : #reservations }
 TesseraLocalLogPort >> wantRange: aRequest [
 	"Nothing: TM1's one-replica log asks no identity authority for a further range (TM4's slice 4f5), so its home holds its configuration's reservations alone."

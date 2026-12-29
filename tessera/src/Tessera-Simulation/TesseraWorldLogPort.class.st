@@ -116,6 +116,12 @@ TesseraWorldLogPort >> blocksOf: aHome after: anIndex [
 	^ self ask: #blocksOf:after:replica:incarnation:replyTo: with: { aHome. anIndex. replica. incarnation }
 ]
 
+{ #category : #reading }
+TesseraWorldLogPort >> holdsEntryOf: aHome after: anIndex except: someTypes [
+	"Whether the voter's log holds an entry of aHome after anIndex, committed or not, of a type that is not one of someTypes (TesseraHome holdsUndecidedWork)."
+	^ self ask: #holdsEntryOf:after:except:replica:incarnation:replyTo: with: { aHome. anIndex. someTypes. replica. incarnation }
+]
+
 { #category : #reservations }
 TesseraWorldLogPort >> wantRange: aRequest [
 	"Have the world ask the identity authority for a further range of the home's reservations, aRequest { home. kind. number } (TesseraHome askForFurtherRanges; TM4's slice 4f5), its answer delivered to this replica as worldRangeGranted:; nobody waits for it."

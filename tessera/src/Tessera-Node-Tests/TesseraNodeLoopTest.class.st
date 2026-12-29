@@ -169,7 +169,7 @@ TesseraNodeLoopTest >> sleepsInRealTime [
 { #category : #running }
 TesseraNodeLoopTest >> realTimeTests [
 	"The tests that need the loops' elections and heartbeats in real time."
-	^ #(#testRequestsOutOfMemoryHoldNobodyUp #testThreeLoopsElectCommitAndApply #testTheHomeOpensOnceOnWhicheverNodeLeads #testTheLeadersVoterTicksWhileItsHomeWaits)
+	^ #(#testRequestsOutOfMemoryHoldNobodyUp #testThreeLoopsElectCommitAndApply #testTheHomeOpensOnceOnWhicheverNodeLeads #testTheLeadersVoterTicksWhileItsHomeWaits #testWhatALeaderAnsweredLastIsAppliedOnceItIsGone)
 ]
 
 { #category : #tests }
@@ -312,4 +312,24 @@ TesseraNodeLoopTest >> testRequestsOutOfMemoryHoldNobodyUp [
 	answers := (cells collect: [ :each | each next ]) asArray.
 	self assert: answers last result equals: 2.
 	self assert: ((answers copyFrom: 1 to: 5) allSatisfy: [ :each | each kind == #outcomeUnknown ])
+]
+
+{ #category : #tests }
+TesseraNodeLoopTest >> testWhatALeaderAnsweredLastIsAppliedOnceItIsGone [
+	"The leader's loop stops as soon as its home has answered a sale, mostly before the heartbeat that tells the others that the sale is committed. Nobody asks the home anything more. The next leader finds the sale in its log and makes itself ready for it (TesseraHome holdsUndecidedWork), so that both nodes that are left hold the sale's shipment soon, and not at the next request."
+	| var leader home root target alice sale others |
+	leader := nil.
+	self assert: (self waitUntil: [ (leader := self leader) notNil ] millis: self patience) description: 'one leader'.
+	home := homes at: leader.
+	root := (home request: #open) observation value.
+	target := RemoteStandIn for: TesseraStock oid: root oid timeline: 1.
+	alice := self sessionFor: 'alice'.
+	self assert: (home request: #submit: with: (Tessera attemptOn: target requestId: (alice requestId: 'deploy') send: #replenish: withArguments: #(2) attempt: 1)) observation value isCommitted.
+	self assert: (self waitUntil: [ self digests asSet size = 1 ] millis: self patience) description: 'every replica holds the stock'.
+	sale := (home request: #submit: with: (Tessera attemptOn: target requestId: (alice requestId: 'order-a') send: #sellOneFor: withArguments: #('order-a') attempt: 1)) observation value.
+	(SharedQueue on: (addresses at: leader) inbox) nextPut: { #stop. #(). nil } asReadOnlyCopy.
+	self assert: sale isCommitted.
+	others := (homes reject: [ :each | each == home ]) asArray.
+	self assert: others size equals: 2.
+	self assert: (self waitUntil: [ others allSatisfy: [ :each | (each request: #outboxStates) observation value size = 1 ] ] millis: self patience // 2) description: 'the shipment at the nodes that are left, whose homes are at the revisions ' , (others collect: [ :each | (each request: #revision) observation value ]) asArray printString , '; the sale''s is ' , sale revision printString
 ]

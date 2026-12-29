@@ -118,6 +118,12 @@ TesseraNodeLogPort >> blocksOf: aHome after: anIndex [
 	^ self ask: #blocksAfter with: { aHome. anIndex } otherwise: #()
 ]
 
+{ #category : #reading }
+TesseraNodeLogPort >> holdsEntryOf: aHome after: anIndex except: someTypes [
+	"Whether the voter's log holds an entry of aHome after anIndex, committed or not, of a type that is not one of someTypes (TesseraHome holdsUndecidedWork); false when the loop is gone."
+	^ self ask: #holdsEntry with: { aHome. anIndex. someTypes } otherwise: false
+]
+
 { #category : #reservations }
 TesseraNodeLogPort >> wantRange: aRequest [
 	"Have the loop ask the identity authority's process for a further range of the home's reservations, aRequest { home. kind. number } (TesseraHome askForFurtherRanges; TM4's slice 4f5), its answer sent to the home as rangeGranted:; nobody waits for it. Nothing when the loop is gone."

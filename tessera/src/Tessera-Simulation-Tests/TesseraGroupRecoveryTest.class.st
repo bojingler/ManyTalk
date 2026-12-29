@@ -130,3 +130,42 @@ TesseraGroupRecoveryTest >> testAnAcknowledgedSaleOutlivesARebuiltVoterAndALostL
 	self assert: look isCommitted description: 'the acknowledged sale is now ' , look printString.
 	self assert: ((self ask: #log) anySatisfy: [ :each | (each includes: #restored) and: [ (each at: 2) = follower ] ]) description: 'the rebuilt voter votes again'
 ]
+
+{ #category : #helpers }
+TesseraGroupRecoveryTest >> restartAll [
+	"Every machine of the group stops and starts again, and the group has a leader."
+	#(1 2 3) do: [ :each | self fault: { #crash. each } asReadOnlyCopy ].
+	self runFor: 500.
+	#(1 2 3) do: [ :each | self fault: { #restart. each } asReadOnlyCopy ].
+	self runFor: 3000
+]
+
+{ #category : #helpers }
+TesseraGroupRecoveryTest >> changeLeader [
+	"The leader stops, another is elected, and the first starts again."
+	| old |
+	old := self leader.
+	self fault: { #crash. old } asReadOnlyCopy.
+	self runFor: 3000.
+	self fault: { #restart. old } asReadOnlyCopy.
+	self runFor: 3000.
+	self deny: self leader = old
+]
+
+{ #category : #tests }
+TesseraGroupRecoveryTest >> testAnElectionWritesNothingWhereNothingWaits [
+	"A new leader makes itself ready by itself only for what may wait (TesseraHome led). A home that nobody asked anything since it was opened writes nothing, whether its leader changes or all machines start again. One that completed a request writes one entry, the new leader's block, after each start of all its machines, whose voters do not know the completion to be committed any more (§2.1), and nothing at a change of leader, whose successor has applied it."
+	| var before blocks |
+	before := ((self ask: #roles) collect: [ :each | each at: 5 ]) asArray.
+	self restartAll; changeLeader; restartAll; changeLeader.
+	self assert: ((self ask: #roles) collect: [ :each | each at: 5 ]) asArray equals: before.
+	self assert: (self submit: (self attempt: #replenish: with: #(2) token: 'deploy' session: alice attempt: 1) at: self leader) isCommitted.
+	blocks := OrderedCollection with: (self countOf: #allocationBlock).
+	#(#changeLeader #changeLeader #restartAll #restartAll #changeLeader #changeLeader #restartAll) do: [ :each |
+		before := ((self ask: #roles) inject: 0 into: [ :most :role | most max: (role at: 5) ]).
+		self perform: each.
+		blocks add: (self countOf: #allocationBlock).
+		self assert: ((self ask: #roles) inject: 0 into: [ :most :role | most max: (role at: 5) ]) - before = (blocks last - (blocks at: blocks size - 1)) description: 'nothing but blocks: ' , each ].
+	self assert: ((2 to: blocks size) collect: [ :i | (blocks at: i) - (blocks at: i - 1) ]) asArray equals: #(0 0 1 1 0 0 1) asArray.
+	self assert: self digests asSet size equals: 1
+]

@@ -1373,13 +1373,25 @@ TesseraHome >> wake: aToken [
 
 { #category : #'elapsed time' }
 TesseraHome >> led [
-	"This replica's voter was elected. Where something waits, or the home dispatches its outbox and holds items (TM6's slice 6h), the new leader becomes ready at once — its readiness entry, then waiting begins (§1.5: at the start of a term where something waits then) and the dispatch is taken up —; where it holds a copy of a cut not yet known to qualify it asks after the copies (qualify:); where completions or closures wait for inclusion it cuts a checkpoint within half the inclusion lag bound (scheduleCheckpoint); and it asks the identity authority for the runs closed there, ready or not (askForCertificationAtElection; §1.5 L882; TM6's slice 6n); otherwise nothing changes until a delivery needs readiness. The broken variant #doublesFromTheTermsStart becomes ready, and ticks, at once whatever waits (keepsTicking)."
+	"This replica's voter was elected. Where something waits, or the home dispatches its outbox and holds items (TM6's slice 6h), or its voter's log holds entries of the home that it cannot know to be committed and after which something may wait (holdsUndecidedWork), the new leader becomes ready at once — its readiness entry, with which the entries before it are committed and applied (§2.1), then waiting begins (§1.5: at the start of a term where something waits then) and the dispatch is taken up —; where it holds a copy of a cut not yet known to qualify it asks after the copies (qualify:); where completions or closures wait for inclusion it cuts a checkpoint within half the inclusion lag bound (scheduleCheckpoint); and it asks the identity authority for the runs closed there, ready or not (askForCertificationAtElection; §1.5 L882; TM6's slice 6n); otherwise nothing changes until a delivery needs readiness. The broken variant #doublesFromTheTermsStart becomes ready, and ticks, at once whatever waits (keepsTicking)."
 	quarantined ifNotNil: [ ^ self ].
-	(self keepsTicking or: [ configuration dispatchesItems and: [ outbox notEmpty ] ]) ifTrue: [ self worldReady ].
+	(self keepsTicking or: [ (configuration dispatchesItems and: [ outbox notEmpty ]) or: [ self holdsUndecidedWork ] ]) ifTrue: [ self worldReady ].
 	storedCut > (qualified ifNil: [ 0 ] ifNotNil: [ :known | known first ]) ifTrue: [
 		self worldReady ifTrue: [ self qualify: storedCut ] ].
 	self awaitsInclusion ifTrue: [ self scheduleCheckpoint ].
 	self askForCertificationAtElection
+]
+
+{ #category : #'elapsed time' }
+TesseraHome >> holdsUndecidedWork [
+	"Whether my voter's log holds an entry of this home which I have not applied and after which something may wait: a completion, whose items wait to be dispatched and whose inclusion is awaited, a closure, a checkpoint or its inclusion. A new leader does not know that an entry of an earlier term is committed until one of its own term is (§2.1), and after a restart its voter knows none to be, whatever was answered on the strength of them. So what I applied does not tell what waits, and without an entry of my own nobody would find out: a sale that a leader answered just before it stopped, or that a group had completed before all its machines started again, was not shipped until a caller came. After any other entry nothing waits that did not wait before it (typesAfterWhichNothingWaits); so a home where nothing happened writes nothing at an election."
+	^ log holdsEntryOf: configuration home after: appliedIndex except: self class typesAfterWhichNothingWaits
+]
+
+{ #category : #'elapsed time' }
+TesseraHome class >> typesAfterWhichNothingWaits [
+	"The log types of the entries that leave nothing waiting at a home where nothing waited before them: a term's block and a further range, a tick, an observation of any kind, a failed query's NoOp, and the home's creation."
+	^ #(#allocationBlock #rangeReservation #tick #strictObservation #publicationObservation #noOp #placementControl)
 ]
 
 { #category : #'elapsed time' }
