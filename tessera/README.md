@@ -28,6 +28,8 @@ it that you have nowhere else.
   classes whose objects are stored have to stay as they are.
 - Effects on the outside world (a shipment, a payment) are recorded, but the part that carries them out is a
   stand-in for tests.
+- How much memory one request takes is not bounded. One that takes all of it ends, its caller hears that the
+  outcome is unknown, and the other homes of that machine were short of memory meanwhile.
 
 More on this is in [docs/deploying.md](docs/deploying.md#limits); what comes next is in
 [ROADMAP.md](ROADMAP.md).

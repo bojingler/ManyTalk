@@ -752,6 +752,13 @@ with one of these names is refused when its image is built: give it another name
   from a transaction of its own or at an object of a region. The parts of the one are compared with those of the other, each
   with each, also where they belong to different storages: 18 million comparisons for two unions of 3,000, and two million for
   1,000. Lend fewer and larger parts within a transaction (ADR-019's amendment on a turn for each slot). In 0.10.0 too.
+- **TESSERA is an experiment**; its page (`tessera/README.md`, "State and limits") says what it does not do yet. Three things
+  a program may meet. A request that runs out of memory ends, and its caller hears that the outcome is unknown; nothing of
+  it is recorded, but the whole node was short of memory meanwhile, so keep what one request builds small. A request that
+  its home does not admit, since its queue is full, is sent three times in quick succession before `TesseraUnavailable` is
+  signalled: wait a little before you send it again under the same request ID. And an object that is a key
+  in a Dictionary or a member of a Set is found once it has changed only if the collection placed it again: take it out,
+  change it and put it back, or send the collection `rehash` (`tessera/docs/modelling.md`).
 - **The new specification is not met as a whole**: the 95 known deviations and the facilities left out are in
   [the staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-010).
 - **While a shared region is selected, `parallelCollect:` answers a collection in that region, but the objects that

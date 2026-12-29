@@ -712,8 +712,9 @@ The port publishes a profile of its own, working name `MT-P0-1` (§1.3): the siz
 10. A store into a frozen temporary or a published deeply immutable object is found at the commit
    from what the turn publishes, not refused at the store (C.9): a store of an equal value goes
    unseen, and the turn runs on to its end before it is recorded as rejected.
-11. The private-allocation bound (4 MiB and 10,000 objects per turn) is not enforced: what a turn
-   allocates and drops is never charged (R5.5), and the heap's own limits stand in for the bound.
+11. Of the private-allocation bound (4 MiB and 10,000 objects per turn) the 10,000 are counted for
+   remote objects alone, since 2026-12-28 (item 11 of the profile). The 4 MiB are not enforced: what
+   a turn allocates and drops is never charged (R5.5), and the heap's own limits stand in for them.
 12. "Effects: 64 KiB in total" is read as the sum of a request's encoded instructions (R8), and
    passing it is `NotAdmitted(…, LimitExceeded(effectBytes))`, the port's name, as
    `effectsPerRequest`, `resultBytes` and `entryBytes` are (edition 16 names `transitionBytes`).
