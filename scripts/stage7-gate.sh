@@ -133,6 +133,14 @@ esac
 if [[ -z $test_threads ]]; then
     test_threads=$(python3 -B tools/machine.py test-threads 2> /dev/null) || test_threads=
 fi
+# The sessions side by side of the parallel soaks' tests (manytalk test --jobs; tools/machine.py soak-jobs):
+# every test over every seed, several tests at a time where the machine has the processors.
+soak_jobs=()
+jobs=$(python3 -B tools/machine.py soak-jobs 2> /dev/null) || jobs=
+jobs=${jobs//$'\r'/}
+if [[ $jobs =~ ^[1-9][0-9]*$ ]] && (( jobs > 1 )); then
+    soak_jobs=(--jobs "$jobs")
+fi
 rust_threads=()
 stage6_threads=()
 threads_shown="cargo's default"
@@ -381,9 +389,11 @@ run_step gc-stress-level0 1800 env MANYTALK_GC_STRESS=97 "$release" test --image
 #    limit, as the stage-6 soak's: PackageManagerTest's two walks over every linked class), the
 #    fault-injection build's soak, the package on one worker and under GC stress.
 run_step soak-level0 $((1800 + 28 * seeds)) "$release" test --image "$image" --parallel --level0 \
-    --seeds "1..$seeds" --test-budget 100 "${soak_filters[@]}" --coverage -o "$out/results-level0-soak.json"
+    --seeds "1..$seeds" --test-budget 100 ${soak_jobs[@]+"${soak_jobs[@]}"} \
+    "${soak_filters[@]}" --coverage -o "$out/results-level0-soak.json"
 run_step soak-fi-level0 $((1800 + 4 * seeds)) "$fi_release" test --image "$image" --parallel --level0 \
-    --seeds "1..$seeds" "${fi_soak_filters[@]}" --coverage -o "$out/results-level0-fi-soak.json"
+    --seeds "1..$seeds" ${soak_jobs[@]+"${soak_jobs[@]}"} \
+    "${fi_soak_filters[@]}" --coverage -o "$out/results-level0-fi-soak.json"
 run_step one-worker-level0 1800 "$release" test --image "$image" --workers 1 --level0 --seeds "1..$few" \
     "${level0_filters[@]}" --coverage -o "$out/results-level0-one-worker.json"
 run_step gc-stress-parallel-level0 1800 env MANYTALK_GC_STRESS=97 "$release" test --image "$image" --parallel \

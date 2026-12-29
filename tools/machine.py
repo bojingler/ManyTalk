@@ -54,6 +54,10 @@ F.3; the owner's decision D52; slice WS-N1.2). Standard library only; macOS, Win
   The owner's machine: a parallelism of 64 asks about 256 GiB of its 255 GiB, so 47. The release
   machine (128 GiB, 16 threads): 24 fit, cargo's default stays. ``RUST_TEST_THREADS`` is cargo's
   default where set.
+- **The sessions side by side** in which the stage gates run the tests of their parallel soaks (``manytalk
+  test --jobs N``): one for every 16 logical processors, 16 at most. Every test still runs over every
+  seed; one session runs them one after the other, which leaves most of a large machine idle. The release
+  machine keeps one session, the owner's gets 8 for each of the three soaks that run at a time.
 
 Usage:
     tools/machine.py [describe] [--json]     the machine in one line (or its facts as JSON)
@@ -65,6 +69,7 @@ Usage:
     tools/machine.py test-threads [--per-thread-gib G] [--memory-share F] [--explain]
                                                the gates' test threads, or nothing where cargo's
                                                default fits (--explain: why, on standard error)
+    tools/machine.py soak-jobs                 the sessions side by side of a stage gate's soak
 
 Exit codes: 0; 1 when a fact cannot be read (``cpu`` where no reading is possible, ``topology
 --placement`` a placement the machine has not, or with ``--mask`` one that spans the groups); 2 a
@@ -92,6 +97,9 @@ SAMPLE_SECONDS = 2.0  # top -l 2 -s 2: the second sample covers two seconds
 # memory for them — the rest the system's and the desktop's, the owner's machine being a workstation.
 PER_TEST_THREAD_GIB = 4.0
 MEMORY_SHARE = 0.75
+# A soak's sessions side by side: the stage gates run three soaks at a time, each session with workers of its own.
+PROCESSORS_PER_SOAK_JOB = 16
+MOST_SOAK_JOBS = 16
 
 
 @dataclass(frozen=True)
@@ -945,6 +953,11 @@ def test_threads(machine: Facts, *, per_thread_gib: float = PER_TEST_THREAD_GIB,
                   f"({budget / GIB:.0f} GiB)")
 
 
+def soak_jobs(machine: Facts) -> int:
+    """The sessions side by side in which a stage gate runs the tests of a soak (module documentation)."""
+    return max(1, min(machine.logical // PROCESSORS_PER_SOAK_JOB, MOST_SOAK_JOBS))
+
+
 def topology_command(args) -> int:
     """``topology``: the description, its JSON, or one placement (exit 1 when the machine has no
     such placement, or with ``--mask`` when it spans processor groups)."""
@@ -995,6 +1008,7 @@ def main(argv: list[str] | None = None) -> int:
     threads.add_argument("--per-thread-gib", type=float, default=PER_TEST_THREAD_GIB, metavar="G")
     threads.add_argument("--memory-share", type=float, default=MEMORY_SHARE, metavar="F")
     threads.add_argument("--explain", action="store_true", help="say why on standard error")
+    sub.add_parser("soak-jobs", help="the sessions side by side of a stage gate's soak (manytalk test --jobs)")
     args = parser.parse_args(argv)
     if args.what == "topology":
         return topology_command(args)
@@ -1008,6 +1022,8 @@ def main(argv: list[str] | None = None) -> int:
     machine = facts()
     if args.what == "name":
         print(machine.processor)
+    elif args.what == "soak-jobs":
+        print(soak_jobs(machine))
     elif args.what == "test-threads":
         if not (0 < args.memory_share <= 1 and args.per_thread_gib > 0):
             parser.error("--memory-share takes (0, 1] and --per-thread-gib a positive size")

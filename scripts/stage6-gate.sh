@@ -116,6 +116,14 @@ esac
 if [[ -z $test_threads ]]; then
     test_threads=$(python3 -B tools/machine.py test-threads 2> /dev/null) || test_threads=
 fi
+# The sessions side by side of the parallel soaks' tests (manytalk test --jobs; tools/machine.py soak-jobs):
+# every test over every seed, several tests at a time where the machine has the processors.
+soak_jobs=()
+jobs=$(python3 -B tools/machine.py soak-jobs 2> /dev/null) || jobs=
+jobs=${jobs//$'\r'/}
+if [[ $jobs =~ ^[1-9][0-9]*$ ]] && (( jobs > 1 )); then
+    soak_jobs=(--jobs "$jobs")
+fi
 rust_threads=()
 threads_shown="cargo's default"
 if [[ -n $test_threads ]]; then
@@ -355,9 +363,9 @@ run_step rust-rows 3600 env MT_RESULTS="$out/rust.json" cargo test -p mt-conform
 # 200 s, at seeds 617 and 731 (WS-D8.1's run of the class-defining tests and PackageManagerTest over
 # seeds 1..1000). A runaway test still stops within 1000 s instead of running into the step's limit.
 run_step soak $((1800 + 24 * seeds)) "$release" test --image "$image" --parallel --seeds "1..$seeds" \
-    --test-budget 100 "${soak_filters[@]}" --coverage -o "$out/results-soak.json"
+    --test-budget 100 ${soak_jobs[@]+"${soak_jobs[@]}"} "${soak_filters[@]}" --coverage -o "$out/results-soak.json"
 run_step soak-fi $((1800 + 3 * seeds)) "$fi_release" test --image "$image" --parallel --seeds "1..$seeds" \
-    "${fi_soak_filters[@]}" --coverage -o "$out/results-fi-soak.json"
+    ${soak_jobs[@]+"${soak_jobs[@]}"} "${fi_soak_filters[@]}" --coverage -o "$out/results-fi-soak.json"
 run_step soak-rust $((1800 + 6 * seeds)) env MT_RESULTS="$out/results-soak.json" MT_SOAK_SEEDS="$seeds" \
     cargo test -p mt-conformance "${rust_rows[@]}" ${rust_threads[@]+"${rust_threads[@]}"}
 

@@ -115,6 +115,14 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(out.strip(), "" if expected is None else str(expected))
         self.assertIn("machine: ", err)
 
+    def test_the_soaks_sessions(self):
+        # One session for every 16 logical processors: the release machine's soaks run as before.
+        self.assertEqual(machine.soak_jobs(RELEASE), 1)
+        self.assertEqual(machine.soak_jobs(OWNERS), 8)
+        self.assertEqual(machine.soak_jobs(machine.Facts("Linux", "x", 4, 4, 1, 4, 8 * GIB)), 1)
+        self.assertEqual(machine.soak_jobs(machine.Facts("Linux", "x", 512, 512, 1, 256, 999 * GIB)), 16)
+        self.assertEqual(self.run_main("soak-jobs")[1].strip(), str(machine.soak_jobs(machine.facts())))
+
     def test_the_cpu_usage(self):
         code, out, err = self.run_main("cpu", "--interval", "0.3")
         if code == 1:

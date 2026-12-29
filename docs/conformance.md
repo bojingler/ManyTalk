@@ -3930,6 +3930,13 @@ cargo's default fits in three quarters of the memory — the release machine, 16
 GiB. Step 5 names a machine that is no Mac as `tools/machine.py` describes it, "not the release
 machine (D39)". Every gate's summary names `rustc --version`.
 
+*The soaks' tests side by side* (2026-12-29). The stage gates run the tests of their soaks (`soak` and
+`soak-fi`, and those of stages 7 and 8) in several sessions, `manytalk test --jobs N`, with N from
+`tools/machine.py soak-jobs`: one for every 16 logical processors, so 8 on the administrator's machine, and one,
+as before, on the release machine. Every test runs over every seed as in one session, in which they came one after
+the other and most of a large machine stood idle: 1000 seeds took more than four hours there, in 0.10.1's gate.
+The selection of stage 8's soak answers the same for each of its 2076 tests with 1, 8 and 16 sessions.
+
 On the administrator's x86_64 Windows machine (ADR-024; slice WS-N2.1) the release gate's rehearsal
 over 100 seeds with `--with-benches` ran in 4414.6 s (1 h 14 min), detached through WMI, with 47
 test threads for the Rust rows and the exit tests (`tools/machine.py`'s choice there) and 63
