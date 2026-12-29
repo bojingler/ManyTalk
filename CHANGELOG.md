@@ -374,6 +374,8 @@ with one of these names is refused when its image is built: give it another name
 - **`evaluate`, `inspect` and the browser's workspace tell an Integer of more than 100,000 digits by their number**, "an
   Integer of about 1,204,120 digits", instead of printing it, which can take hours. `printString` is unchanged, and so
   is the text of a collection that holds such an Integer.
+- **The release gate runs the tests of its soaks side by side** where a machine has the processors, one session for every 16
+  (`tools/machine.py soak-jobs`; `manytalk test --jobs`), every test over every seed as before.
 
 ### Fixed
 

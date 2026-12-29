@@ -51,8 +51,19 @@ around an error offers ways to go on, and stricter rules hold for transactions, 
     in a failing scope (§10.8, D251);
   - collected actors as the specification has them, and finalizers as an optional facility (D252);
   - a runtime layout that every command compares before it opens an image or a kernel;
+- **the second part of it:**
+  - loans of many parts, whose cost grows with what they name, and numbers of 64 bits for regions and footprints
+    (ADR-018);
+  - a recursion without an end that ends its own process and not the program (§27.6.1; ADR-003);
+  - source text of any depth, compiled or refused, on a stack of its own (§28.3; ADR-004);
+  - long numbers read and written in short steps under any selected region, and arithmetic that asks for its memory
+    first (§1.11, §27.6.1);
+  - what a verdict on an access rests on once the lock is released, asked again after each allocation (ADR-018);
+  - an MCP endpoint that looks at the length of what a request names before it uses it (ADR-035 E.6);
 - **TESSERA's repairs before 0.11:** a home that no request can stop for good, a turn that ends where its rejection
-  arises, object IDs that are given out once, and a node at rest that does less;
+  arises, object IDs that are given out once, a node at rest that does less, keys that every replica finds alike, and a
+  new leader that looks for what waits;
+- **the stage gates' soaks side by side** where a machine has the processors (`tools/machine.py soak-jobs`);
 - **checks that see a stale reference:** the verifying binary has the debug assertions, and the classes whose objects
   cross a boundary run with a collection at every 100th allocation.
 
@@ -118,10 +129,8 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 What is released from `main` from now on is **0.11**: `main` holds TESSERA and writes image format 4 (D256).
 The 0.10 series is repaired from a branch at its last tag, now `v0.10.1` (D258, D259).
 
-**0.11** goes on in this order (D258): what is on `main` already; the second part, next below; the rest of
-what 0.10.0 leaves; and the extensions last.
-- **The second part of what 0.10.0 left:** loans of many parts whose cost grows with what they name, numbers of 64 bits
-  for regions and footprints, and source text of any depth that is compiled or refused and ends no program;
+**0.11** is what `main` holds now; its baseline and its release gates are next. What follows it, in this order (D258):
+the rest of what 0.10.0 leaves, and the extensions last.
 - what is left of the ten cases that D221 puts off, the known deviations of stage 10 among them;
 - an evaluation, in the workspace or over MCP, that waits at its error on request until somebody chooses how it goes
   on: a restart, a value, the message sent again after its method is defined, or giving up (D243);
@@ -141,11 +150,10 @@ what 0.10.0 leaves; and the extensions last.
   nobody meanwhile, and which the supervisor still ends after 120 s;
 - **a stop of the world with many processes:** `flush_parked_caches` costs about 400 instructions for every live
   process, 4 million at 10,000;
-- **TESSERA after its merge:** a loop that turns without a rest while something stands unread on a connection, and
-  cases across processes that run on Windows too;
-- a faster multiplication of large Integers, quadratic today, which also shortens the time in which one
-  product holds its worker; and with it the reading and printing of numbers by halves: 100,000 digits take some
-  17 s today, and twice as many four times as long;
+- **TESSERA after its merge:** a loop that turns without a rest while something stands unread on a connection, a
+  restart that sends a request again under its key, and a bound on what one request allocates;
+- a faster multiplication of large Integers, quadratic today, and one long product or quotient in short steps, as their
+  reading and printing have them: until then it holds its worker;
 - **text is written byte by byte,** each through the barrier: some 6 ns a byte, so that an append of 200 bytes takes
   about 1.3 µs and `,` of two Strings of 100 about 3 µs. By words it would take a fraction of that, for every program
   that makes text;
@@ -161,10 +169,7 @@ what 0.10.0 leaves; and the extensions last.
   - `awaitOutcome` of a failure and an allocation in a region's `allocateDuring:` with the JIT, a quarter more;
 - what the baseline found beside those: an interpreted loop on two workers or more takes up to 1.6 times 0.9.3's
   cycles for the same instructions, where its data lie badly in memory, which data is open; a capture plan made
-  without a child, 1.47 times; commits of many threads on disjoint cells, 14 % fewer a second;
-- two rows of the benches that cannot run whole on 0.10.0: `tx_costs --only retry` steps a process by hand and
-  meets the wait for the token (§16.8.2), and `sched_costs --only horizon` runs each test three times in a session,
-  which two tests of `ConformanceWaitingAttemptTest` cannot do, their checkpoints staying passed.
+  without a child, 1.47 times; commits of many threads on disjoint cells, 14 % fewer a second.
 
 **After 0.10.0** (D211), the readings and the optimizations that wait:
 - **A timed night on the administrator's Windows machine**: ADR-039 H's rows, a park and a wake, a
