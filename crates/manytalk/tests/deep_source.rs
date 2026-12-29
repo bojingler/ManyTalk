@@ -119,11 +119,13 @@ fn a_project_with_deep_methods_goes_through_every_command() {
     let verified = ends_with(0, &[&["verify"], &on[..]].concat());
     assert!(verified.contains("ok: "), "{verified}");
     ends_with(0, &[&["lint"], &on[..]].concat());
-    let image = format!("{dir}/build/Deep.mtimage");
-    ends_with(0, &["inspect", &image]);
+    // Joined part by part: Windows takes no `/` in the form of a path that canonicalize() answers.
+    let image = Path::new(dir).join("build").join("Deep.mtimage");
+    let image = image.to_str().unwrap();
+    ends_with(0, &["inspect", image]);
     let answers = "{ Deep rule. Deep sends. Deep operands. Deep literals. Deep braces. Deep blocks. \
         Deep noted } printString";
-    let answered = ends_with(0, &["run", "--image", &image, "--eval", answers]);
+    let answered = ends_with(0, &["run", "--image", image, "--eval", answers]);
     assert!(
         answered.contains("5000 20000 20000 20000 20000 7 1"),
         "{answered}"
@@ -134,13 +136,14 @@ fn a_project_with_deep_methods_goes_through_every_command() {
          #classVars -> {{ 'dynamic Nested := {}' }} }}. Deep levelsOf: (class classVarNamed: 'Nested')",
         nested("#(", "7", ")", 5000)
     );
-    let answered = ends_with(0, &["run", "--image", &image, "--eval", &defined]);
+    let answered = ends_with(0, &["run", "--image", image, "--eval", &defined]);
     assert!(answered.contains("5000"), "{answered}");
     // To classic temporaries and back.
-    let sources = format!("{dir}/src");
-    let classic = format!("{dir}/classic");
-    ends_with(0, &["convert", &sources, "--to-classic", "--out", &classic]);
-    ends_with(0, &["convert", &classic, "--in-place", "--initialised"]);
+    let sources = Path::new(dir).join("src");
+    let classic = Path::new(dir).join("classic");
+    let (sources, classic) = (sources.to_str().unwrap(), classic.to_str().unwrap());
+    ends_with(0, &["convert", sources, "--to-classic", "--out", classic]);
+    ends_with(0, &["convert", classic, "--in-place", "--initialised"]);
     let _ = std::fs::remove_dir_all(dir);
 }
 
