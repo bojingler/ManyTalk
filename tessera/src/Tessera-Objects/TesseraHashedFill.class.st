@@ -4,11 +4,11 @@ So the codec fills everything else first. Then each collection gets what it is t
 
 Whatever a turn committed can be filled, on every replica, now or from a checkpoint: a home whose replicas could not apply an entry would answer nobody again. A turn may change a key after it has placed it, and the key may then hold itself, or the same few Arrays over and over, each twice in the next, and have a hash that takes longer than any turn; or its class's hash may fail. So I count what a hash reads before I ask for it. A key whose hash reads as much as bound has no place: it stays in its collection, held and enumerated and not found (TesseraKeyTable keep:), and no turn could look it up either. Every other key has one, whatever else is filled with it. So a key is found or not by what it holds alone: at every replica, after each entry, and in a home that is rebuilt from a checkpoint, which fills all its collections at once. What keys have in common costs nothing twice: I take the hash of each Array, OrderedCollection and Dictionary in them once (hashOf:), from those of its parts, as the kernel takes it.
 
-What a resident's own hash does is its own: I neither count it nor follow it, and it may not end. Where the codec fills what is committed, one that signals leaves its key without a place (keepFailingKeys); one that looks something up in a collection whose keys are such residents may be asked before that is placed."
+What a resident's own hash does is its own: I neither count it nor follow it, and it may not end. Where the codec fills what is committed, one that signals leaves its key without a place (keepFailingKeys); one that looks something up in a collection whose keys are such residents, the same or another, is asked again once that is placed (placeLate:)."
 Class {
 	#name : #TesseraHashedFill,
 	#superclass : #IdentityObject,
-	#instVars : [ 'codec', 'collections', 'slots', 'keys', 'waiting', 'reading', 'costs', 'asking', 'hashes', 'keepsFailing' ],
+	#instVars : [ 'codec', 'collections', 'slots', 'keys', 'waiting', 'reading', 'costs', 'asking', 'hashes', 'keepsFailing', 'hasFailed' ],
 	#category : 'Tessera-Objects'
 }
 
@@ -43,7 +43,54 @@ TesseraHashedFill >> add: aCollection slots: someSlots keys: someKeys [
 TesseraHashedFill >> fill [
 	"Place the keys of every collection added."
 	collections do: [ :each | ((keys at: each) anySatisfy: [ :key | self asksResidents: key ]) ifFalse: [ self place: each ] ].
-	collections do: [ :each | self place: each ]
+	self placeLate: (collections select: [ :each | waiting includes: each ]) asArray
+]
+
+{ #category : #filling }
+TesseraHashedFill >> placeLate: someCollections [
+	"Place the keys of someCollections, for which a resident's own hash is asked. That may look something up in one of them, the same or another, which is not placed yet, and may signal where it finds nothing: so all are placed again until no slot moves, sixteen times at most, and a key whose hash signals is one without a place meanwhile. What they look up is found then in whatever order they come, those that one entry brings as those that a checkpoint fills together. Where whoever fills is to hear of a hash that signals (keepFailingKeys), it is asked once more at the end."
+	| strict var before var rounds var same |
+	someCollections isEmpty ifTrue: [ ^ self ].
+	strict := keepsFailing not.
+	keepsFailing := true.
+	self placeAgain: someCollections.
+	before := self tablesOf: someCollections.
+	rounds := 0.
+	same := false.
+	[ same or: [ rounds = 16 ] ] whileFalse: [ | after |
+		self placeAgain: someCollections.
+		after := self tablesOf: someCollections.
+		same := self are: before sameAs: after.
+		before := after.
+		rounds := rounds + 1 ].
+	(strict and: [ hasFailed ]) ifFalse: [ ^ self ].
+	keepsFailing := false.
+	self placeAgain: someCollections
+]
+
+{ #category : #filling }
+TesseraHashedFill >> placeAgain: someCollections [
+	"Place the keys of someCollections, whether they are placed or not, with nothing kept of the hashes taken before."
+	hashes := IdentityDictionary new.
+	hasFailed := false.
+	someCollections do: [ :each | waiting add: each ].
+	someCollections do: [ :each | self place: each ]
+]
+
+{ #category : #private }
+TesseraHashedFill >> tablesOf: someCollections [
+	^ (someCollections collect: [ :each | each tesseraTable ]) asArray
+]
+
+{ #category : #private }
+TesseraHashedFill >> are: someTables sameAs: others [
+	"Whether each slot of someTables holds what the same slot of others does."
+	1 to: someTables size do: [ :i | | one other |
+		one := someTables at: i.
+		other := others at: i.
+		one size = other size ifFalse: [ ^ false ].
+		1 to: one size do: [ :k | (one at: k) == (other at: k) ifFalse: [ ^ false ] ] ].
+	^ true
 ]
 
 { #category : #filling }
@@ -78,6 +125,7 @@ TesseraHashedFill >> place: aSlot key: aKey in: aTable [
 	(keepsFailing and: [ self asksResidents: aKey ]) ifFalse: [ ^ asked value ].
 	asked on: Exception do: [ :e |
 		(e isKindOf: ResourceExhausted) ifTrue: [ e pass ].
+		hasFailed := true.
 		aTable keep: aSlot.
 		e return: nil ]
 ]
@@ -133,6 +181,7 @@ TesseraHashedFill >> asksResidents: aKey [
 TesseraHashedFill >> setCodec: aCodec [
 	codec := aCodec.
 	keepsFailing := false.
+	hasFailed := false.
 	collections := OrderedCollection new.
 	slots := IdentityDictionary new.
 	keys := IdentityDictionary new.

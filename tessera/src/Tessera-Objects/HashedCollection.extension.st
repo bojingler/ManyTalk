@@ -6,3 +6,9 @@ HashedCollection >> tesseraTake: anArray tally: anInteger [
 	array := anArray.
 	tally := anInteger
 ]
+
+{ #category : #'*Tessera-Objects' }
+HashedCollection >> tesseraTable [
+	"My table (tesseraTake:tally:), to compare it with a later one, slot by slot (TesseraHashedFill placeLate:)."
+	^ array
+]

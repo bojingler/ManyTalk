@@ -55,6 +55,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   Dictionary with objects as keys is in the entry now whenever the turn put one in or took one out, or sent `rehash`, and
   is charged as any other that is stored into. Another value under a key that is there is logged as before, and the same
   value not at all. `rehash` helps where a key was changed in its place, too ([docs/modelling.md](docs/modelling.md)).
+- **What a class's own `hash` looks up in a Dictionary is there**, in the one that the key stands in or in another, in
+  whatever order they are filled. Keys were lost where one turn, or a checkpoint, brought both; and a deep copy failed
+  where such a `hash` signals as long as it finds nothing.
+- **A Dictionary that was large once and is emptied costs no more to walk than a small one.** It had kept its table at the
+  replicas that went on, whose turns met the work bound where those of a recovered one did not.
 
 ### What a new leader finds (2026-12-29)
 

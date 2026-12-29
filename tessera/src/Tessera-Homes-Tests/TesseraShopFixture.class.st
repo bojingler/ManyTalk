@@ -1188,3 +1188,145 @@ TesseraShopFixture >> raiseTariffsBy: anInteger [
 	large keys do: [ :each | large at: each put: (large at: each) + anInteger ].
 	^ large size
 ]
+
+{ #category : #'rebuilt replicas' }
+TesseraShopFixture >> openRanking [
+	"An empty Dictionary, for prices by rank (TesseraRankedFixture)."
+	large := { Dictionary new. nil }.
+	^ true
+]
+
+{ #category : #'rebuilt replicas' }
+TesseraShopFixture >> rankCrates: aCount [
+	"A register of ranks, keyed by crates, which are equal by what they hold."
+	| ranks |
+	ranks := Dictionary new.
+	1 to: aCount do: [ :i | ranks at: (TesseraCrateFixture label: 'rank' contents: i) put: 'rank ' , i printString ].
+	large at: 2 put: ranks.
+	^ aCount
+]
+
+{ #category : #'rebuilt replicas' }
+TesseraShopFixture >> priceRanks: aCount [
+	"A price for each rank, by an object that is equal to every other of the same rank."
+	1 to: aCount do: [ :i | large first at: (self ranked: i) put: i * 10 ].
+	^ aCount
+]
+
+{ #category : #'rebuilt replicas' }
+TesseraShopFixture >> ranked: anInteger [
+	^ TesseraRankedFixture crate: (TesseraCrateFixture label: 'asked' contents: anInteger) ranks: (large at: 2)
+]
+
+{ #category : #'rebuilt replicas' }
+TesseraShopFixture >> priceOfRank: anInteger [
+	^ large first at: (self ranked: anInteger) ifAbsent: [ #none ]
+]
+
+{ #category : #'rebuilt replicas' }
+TesseraShopFixture >> tally: aFirst to: aLast [
+	"Counts by number, in a Dictionary whose keys are values."
+	large isNil ifTrue: [ large := Dictionary new ].
+	aFirst to: aLast do: [ :i | large at: i put: 1 ].
+	^ large size
+]
+
+{ #category : #'rebuilt replicas' }
+TesseraShopFixture >> clearTallies [
+	"Begin again with one count."
+	large removeAll.
+	large at: 1 put: 1.
+	^ large size
+]
+
+{ #category : #'rebuilt replicas' }
+TesseraShopFixture >> talliesByWeekday [
+	"The sum of the counts of each day of the week, the numbers being days: a walk for each."
+	^ ((0 to: 6) collect: [ :day | | var sum |
+		sum := 0.
+		large keysAndValuesDo: [ :key :each | key \\ 7 = day ifTrue: [ sum := sum + each ] ].
+		sum ]) asArray
+]
+
+{ #category : #'rebuilt replicas' }
+TesseraShopFixture >> rankAndPrice: aCount [
+	"openRanking, rankCrates: and priceRanks: in one turn; how many prices it finds."
+	self openRanking; rankCrates: aCount; priceRanks: aCount.
+	^ ((1 to: aCount) select: [ :i | (self priceOfRank: i) = (i * 10) ]) size
+]
+
+{ #category : #requests }
+TesseraShopFixture >> openAliasOf: aRank [
+	"Crates and their ranks, and in the same Dictionary what is equal by the rank of the second."
+	large := Dictionary new.
+	1 to: 4 do: [ :i | large at: (TesseraCrateFixture label: 'r' contents: i) put: aRank , i printString ].
+	large at: (TesseraRankedFixture crate: (TesseraCrateFixture label: 'q' contents: 2) ranks: large) put: #alias.
+	^ self alias
+]
+
+{ #category : #requests }
+TesseraShopFixture >> rankOneMore: anInteger [
+	large at: (TesseraCrateFixture label: 'n' contents: 100 + anInteger) put: anInteger.
+	^ self alias
+]
+
+{ #category : #accessing }
+TesseraShopFixture >> alias [
+	^ large at: (TesseraRankedFixture crate: (TesseraCrateFixture label: 'asked' contents: 2) ranks: large) ifAbsent: [ #none ]
+]
+
+{ #category : #requests }
+TesseraShopFixture >> openStrictly: aRank [
+	"prices, keyed by what looks its rank up and signals where there is none, before the ranks."
+	| ranks |
+	ranks := Dictionary new at: (TesseraCrateFixture label: 'r' contents: 2) put: aRank; yourself.
+	large := { Dictionary new at: (TesseraStrictlyRankedFixture crate: (TesseraCrateFixture label: 'q' contents: 2) ranks: ranks) put: #price; yourself. ranks }.
+	^ 0
+]
+
+{ #category : #requests }
+TesseraShopFixture >> strictPriceOfACopy [
+	^ self strictPriceIn: large deeplyImmutableCopy
+]
+
+{ #category : #accessing }
+TesseraShopFixture >> strictPrice [
+	^ self strictPriceIn: large
+]
+
+{ #category : #accessing }
+TesseraShopFixture >> strictPriceIn: aPair [
+	^ aPair first at: (TesseraStrictlyRankedFixture crate: (TesseraCrateFixture label: 'asked' contents: 2) ranks: aPair last) ifAbsent: [ #none ]
+]
+
+{ #category : #requests }
+TesseraShopFixture >> openRankOf: aRank [
+	"ranks, keyed by a crate of 1; prices, keyed by what looks up the rank of a crate of 2, which has none."
+	| ranks prices |
+	ranks := Dictionary new at: (TesseraCrateFixture label: 'r' contents: 1) put: aRank; yourself.
+	prices := Dictionary new.
+	prices at: (TesseraRankedFixture crate: (TesseraCrateFixture label: 'q' contents: 2) ranks: ranks) put: #price.
+	large := { prices. ranks }.
+	^ 0
+]
+
+{ #category : #requests }
+TesseraShopFixture >> moveRank [
+	"The crate of 1 is one of 2 now: taken out, changed and put back; so is the key of the prices, which has another hash by it. Answers what is found."
+	| ranks crate rank prices held |
+	ranks := large at: 2.
+	prices := large at: 1.
+	held := prices associations.
+	held do: [ :each | prices removeKey: each key ].
+	crate := ranks keys asArray first.
+	rank := ranks removeKey: crate.
+	crate setLabel: 'r' contents: 2.
+	ranks at: crate put: rank.
+	held do: [ :each | prices at: each key put: each value ].
+	^ self priceOfMovedRank
+]
+
+{ #category : #accessing }
+TesseraShopFixture >> priceOfMovedRank [
+	^ (large at: 1) at: (TesseraRankedFixture crate: (TesseraCrateFixture label: 'asked' contents: 2) ranks: (large at: 2)) ifAbsent: [ #none ]
+]

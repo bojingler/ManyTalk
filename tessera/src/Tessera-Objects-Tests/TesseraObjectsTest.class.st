@@ -12,7 +12,7 @@ TesseraObjectsTest >> bytes: aHexString [
 
 { #category : #helpers }
 TesseraObjectsTest >> classes [
-	^ { TesseraStockFixture. TesseraSupplierFixture. TesseraPlaceFixture. TesseraBasketFixture }
+	^ { TesseraStockFixture. TesseraSupplierFixture. TesseraPlaceFixture. TesseraBasketFixture. TesseraPricedFixture. TesseraCountedFixture }
 ]
 
 { #category : #helpers }
@@ -373,4 +373,38 @@ TesseraObjectsTest >> testAKeyWithoutAPlaceIsOutOfTheWay [
 	20 to: 32 do: [ :i | self assert: (copy at: { i }) equals: i ].
 	self assert: copy size equals: 14.
 	self assert: (copy includes: #broken)
+]
+
+{ #category : #tests }
+TesseraObjectsTest >> testAKeyThatLooksSomethingUpIsFoundInEachOfTwoDictionaries [
+	"Two Dictionaries hold one key, an Array of many values with a resident whose hash looks something up in a third Dictionary, whose keys are residents. Each of forty such pairs finds it in both, whatever is filled first: the versions are installed in both orders (TesseraHashedFill placeLate:)."
+	| var first var second var firstReversed var secondReversed |
+	first := 0. second := 0. firstReversed := 0. secondReversed := 0.
+	1 to: 40 do: [ :shelf | | place prices plan resident key a b versions finds |
+		place := TesseraPlaceFixture aisle: 'a' shelf: shelf.
+		prices := Dictionary new at: place put: shelf * 7 + 5; yourself.
+		plan := (1 to: 8) collect: [ :i | ((1 to: 8) collect: [ :j | i * j ]) asArray ].
+		resident := TesseraPricedFixture new setPrices: prices key: place; yourself.
+		key := { resident. plan asArray }.
+		a := Dictionary new at: key put: #a; yourself.
+		b := Dictionary new at: key put: #b; yourself.
+		versions := self versionsOf: { a. prices. b }.
+		finds := [ :some :index | | root dictionary |
+			root := self installed: some root: (TesseraObjectVersions oidOf: versions first).
+			dictionary := root at: index.
+			(dictionary includesKey: dictionary keys asArray first) ifTrue: [ 1 ] ifFalse: [ 0 ] ].
+		first := first + (finds value: versions value: 1).
+		second := second + (finds value: versions value: 3).
+		firstReversed := firstReversed + (finds value: versions reversed value: 1).
+		secondReversed := secondReversed + (finds value: versions reversed value: 3) ].
+	self assert: { first. second. firstReversed. secondReversed } equals: { 40. 40. 40. 40 }
+]
+
+{ #category : #tests }
+TesseraObjectsTest >> testAKeyWithAHashOfItsOwnIsAskedThreeTimesAtMost [
+	"A Dictionary whose key has a hash of its class's own, alone or beside another, is placed, and placed again to see whether a slot moves, since the key might look something up in one of them (TesseraHashedFill placeLate:); none does, and that is the end. The first of the times counted is the test's own, as it makes the Dictionary."
+	self assert: ({ 1. 2 } collect: [ :many | | versions registers |
+		versions := self versionsOf: ((1 to: many) collect: [ :i | Dictionary new at: (TesseraCountedFixture aisle: 'a' shelf: i) put: i; yourself ]) asArray copy.
+		registers := self installed: versions root: (TesseraObjectVersions oidOf: versions first).
+		(registers at: 1) keys asArray first asked ]) asArray equals: #(3 3) asArray
 ]

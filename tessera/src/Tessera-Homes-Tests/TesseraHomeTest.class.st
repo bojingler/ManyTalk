@@ -1746,3 +1746,67 @@ TesseraHomeTest >> testADictionaryIsLoggedWhereAKeyWasPlacedAndNotForTheSameValu
 		self assert: (self submit: each first with: each last token: each printString) isCommitted.
 		(TesseraHomeEntries versionsOf: (TesseraTce decode: (self ask: log to: #entriesFrom: with: 1) last payload)) size ]) asArray equals: #(0 1 1) asArray
 ]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> testAHashThatLooksUpInARegisterIsTheSameAtARecoveredReplica [
+	"A class of the home defines a hash that looks something up in a Dictionary whose keys have a hash of their class's own. Each of the three entries installs one of the two Dictionaries, a checkpoint both at once, the one that asks first, since it was published first."
+	| prices |
+	self reopenWithClasses: #(#TesseraCrateFixture #TesseraShelfFixture #TesseraRankedFixture).
+	self assert: (self submit: #openRanking with: #() token: 't1') isCommitted.
+	self assert: (self submit: #rankCrates: with: { 20 } token: 't2') isCommitted.
+	self assert: (self submit: #priceRanks: with: { 20 } token: 't3') isCommitted.
+	prices := self replicas collect: [ :pair |
+		{ pair first. ((1 to: 20) select: [ :i | (self ask: pair last query: #priceOfRank: with: { i }) result ~= (i * 10) ]) size } ].
+	self assert: (prices allSatisfy: [ :each | each last = 0 ]) description: 'prices not found of 20: ' , prices printString
+]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> testAHashThatLooksUpWhatOneTurnPublished [
+	"The same Dictionaries, all in one turn: is what the turn found found after it."
+	| prices |
+	self reopenWithClasses: #(#TesseraCrateFixture #TesseraShelfFixture #TesseraRankedFixture).
+	self assert: (self submit: #rankAndPrice: with: { 20 } token: 't1') result equals: 20.
+	prices := self replicas collect: [ :pair |
+		{ pair first. ((1 to: 20) select: [ :i | (self ask: pair last query: #priceOfRank: with: { i }) result ~= (i * 10) ]) size } ].
+	self assert: (prices allSatisfy: [ :each | each last = 0 ]) description: 'prices not found of 20: ' , prices printString
+]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> testADictionaryThatWasLargeIsWalkedInTheSameWorkAtEveryReplica [
+	"A Dictionary of 3,200 counts is emptied and begun again: with one count left, seven walks over it cost what one count costs, at every replica."
+	0 to: 3 do: [ :i | | answer |
+		answer := self submit: #tally:to: with: { i * 800 + 1. i * 800 + 800 } token: 'a' , i printString.
+		self assert: answer isCommitted description: answer printString ].
+	self assert: (self submit: #clearTallies with: #() token: 't3') result equals: 1.
+	self assertReplicasAnswer: #(0 1 0 0 0 0 0) asArray to: #talliesByWeekday with: #()
+]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> testAKeyThatLooksUpInItsOwnDictionaryIsFound [
+	"In one Dictionary stand crates with their ranks, and an alias, equal by the rank of one of the crates, which it looks up there. A turn stores one more crate, so that the entry has this Dictionary alone: the alias is found at every replica."
+	1 to: 6 do: [ :i |
+		self reopenWithClasses: #(#TesseraCrateFixture #TesseraShelfFixture #TesseraRankedFixture).
+		self assert: (self submit: #openAliasOf: with: { 'rank ' , i printString } token: 'open') result equals: #alias.
+		self assert: (self submit: #rankOneMore: with: { i } token: 'more') result equals: #alias.
+		self assertReplicasAnswer: #alias to: #alias with: #() ]
+]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> testACopyFindsAKeyWhoseLookUpSignalsAtFirst [
+	"A key whose hash looks its rank up with at:, and signals where there is none. A deeply immutable copy places it before or after the Dictionary with the ranks: it is found, and the request is no rejection."
+	1 to: 6 do: [ :i |
+		self reopenWithClasses: #(#TesseraCrateFixture #TesseraShelfFixture #TesseraRankedFixture #TesseraStrictlyRankedFixture).
+		self assert: (self submit: #openStrictly: with: { 'rank ' , i printString } token: 'open') isCommitted.
+		self assert: (self submit: #strictPriceOfACopy with: #() token: 'copy') result equals: #price.
+		self assertReplicasAnswer: #price to: #strictPrice with: #() ]
+]
+
+{ #category : #'tests - rebuilt replicas' }
+TesseraHomeTest >> testAKeyWhoseLookUpFindsSomethingElseIsPlacedByIt [
+	"prices is keyed by an object whose hash looks its rank up in ranks. One turn takes the key of ranks out, changes it and puts it back, so that the look-up finds a rank where it found none, and does the same with the key of prices. The turn finds the price; so does every replica, whichever of the two is filled first."
+	self reopenWithClasses: #(#TesseraCrateFixture #TesseraShelfFixture #TesseraRankedFixture).
+	1 to: 4 do: [ :i |
+		self assert: (self submit: #openRankOf: with: { i } token: 'a' , i printString) isCommitted.
+		self assert: (self submit: #moveRank with: #() token: 'b' , i printString) result equals: #price ].
+	self assertReplicasAnswer: #price to: #priceOfMovedRank with: #()
+]

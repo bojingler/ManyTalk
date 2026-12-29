@@ -225,7 +225,10 @@ TesseraObjectCodec >> fillBytes: aBuffer from: someBytes [
 
 { #category : #applying }
 TesseraObjectCodec >> fillCollection: aCollection from: someStructures [
-	aCollection removeAll.
+	"A Set and a Dictionary get a table of the size that their contents ask for, as at a replica that is rebuilt: one that was large once would be walked at that cost for ever."
+	(self isHashed: aCollection)
+		ifTrue: [ aCollection tesseraTake: (Array new: (TesseraKeyTable capacityFor: ((self is: aCollection kindOf: Dictionary) ifTrue: [ someStructures size // 2 ] ifFalse: [ someStructures size ]))) tally: 0 ]
+		ifFalse: [ aCollection removeAll ].
 	(aCollection isKindOf: Dictionary) ifTrue: [
 		1 to: someStructures size by: 2 do: [ :i | aCollection at: (self valueOf: (someStructures at: i)) put: (self valueOf: (someStructures at: i + 1)) ].
 		^ aCollection ].

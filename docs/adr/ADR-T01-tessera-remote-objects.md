@@ -7483,6 +7483,11 @@ since it is taken from the versions, and a version does not say where a key stan
   when an entry brings another version of one. It covered a key that is changed where it is, too. But whatever a class's
   own `hash` may read had to be watched, one change could move the answer of the next hash, and turns that touched no
   key cost up to forty times more: a shop's own counter, where 800 articles as keys know their shop.
+- **Residents whose hash looks something up** in a collection with keys of that kind, their own or another, are placed
+  again until no slot moves, sixteen times at most, with nothing kept of the hashes of the round before (`placeLate:`).
+  The order in which the objects were published decided before what was found. A hash that signals has no place in a
+  round; only one that still signals at the end is heard of, where a copy is made.
+- **A filled Set or Dictionary has a table for what it holds**, and not the one that it had when it was larger.
 - **What is left.** A key that is changed where it is and not placed again, by itself or in what its hash reads, stands
   where it stood at the replicas that go on, and is placed anew by one that is rebuilt. `modelling.md` says so, and that
   `rehash` ends it. The same holds for a key that names an OID of its own home under which nothing is published yet, once
