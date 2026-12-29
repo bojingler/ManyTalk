@@ -690,8 +690,10 @@ with one of these names is refused when its image is built: give it another name
   `asInteger`, `asNumber`, `readFrom:`, `Json parse:`, the in-image compiler and `printString`. With 100,000 digits each of
   them took about 17 seconds, and four times as long for twice as many. In 0.10.1 and before. No step of it takes
   longer than some milliseconds however long the number is, so other processes and a cancellation don't wait for it.
-  A limit on steps (`Transaction stepLimit:during:`) meets other counts now: `asInteger` takes a fifth to a third more
-  steps than before, `printString` of a long number a third fewer.
+  `Integer class >> readFrom:` reads a stream once and keeps nothing of it, so it puts the number together in more and
+  smaller steps: with a million digits it takes several times as long as `asInteger`.
+  A limit on steps (`Transaction stepLimit:during:`) meets other counts now: `asInteger` takes up to two fifths more
+  steps than before, `Json parse:` of a short fraction up to a quarter more, `printString` of a long number a third fewer.
 - **A decimal number with a very long fraction no longer stops the other processes** (`Json parse:`,
   `String >> asNumber`, a Float in a source text; §1.11). In 0.10.1 and before, a power of ten as long as the
   fraction was computed in one step, and nothing else ran meanwhile: for a JSON text of 1 MB some seconds, for a
