@@ -5089,7 +5089,7 @@ ToolSessionTest >> testSetsTheCollectorSettingsAtRunTimeAndRefusesBeforeAnyChang
 ToolSessionTest >> testAnIntegerOfVeryManyDigitsIsToldByTheirNumber [
 	"By eval.evaluate and in the inspector's fields; one digit fewer than the limit allows, and it is printed."
 	| replies text fields |
-	connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "2 raisedTo: 4000000"}}'.
+	connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "1 bitShift: 4000000"}}'.
 	connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "(10 raisedTo: 100010) negated"}}'.
 	connection queue: '{"id": 3, "op": "eval.evaluate", "args": {"source": "(10 raisedTo: 99990) negated"}}'.
 	connection queue: '{"id": 4, "op": "eval.evaluate", "args": {"source": "{ 2 raisedTo: 333000. 7 }", "printLimit": 10}}'.
