@@ -144,12 +144,20 @@ fn every_way_of_nesting_holds_at_the_bound() {
     }
 }
 
-/// The caller's own stack is what it may be: here a quarter of a mebibyte.
+/// What a caller needs at least: the stack that a tree of [`ORDINARY_LEVELS`] takes, with something left of it.
+/// Every thread that compiles has more, the least of them the main thread's 1 MiB on Windows.
+const LITTLE_STACK: usize = if cfg!(debug_assertions) {
+    1 << 20
+} else {
+    384 << 10
+};
+
+/// A source at the bound asks no more of its caller than an ordinary one.
 #[test]
 fn a_caller_with_little_stack_compiles_at_the_bound() {
     for way in &WAYS {
         let source = way.method(way.most());
-        on_a_stack_of(256 << 10, move || walk_everything(&source).map(drop)).ok();
+        on_a_stack_of(LITTLE_STACK, move || walk_everything(&source).map(drop)).ok();
     }
 }
 
@@ -160,12 +168,7 @@ fn an_ordinary_tree_takes_little_stack() {
         let source = way.method((ORDINARY_LEVELS - 8) / way.levels);
         let levels = parse_method(&source).unwrap().levels;
         assert!(levels <= ORDINARY_LEVELS, "{}: {levels}", way.name);
-        let bytes = if cfg!(debug_assertions) {
-            1 << 20
-        } else {
-            384 << 10
-        };
-        on_a_stack_of(bytes, move || walk_everything(&source).map(drop)).unwrap();
+        on_a_stack_of(LITTLE_STACK, move || walk_everything(&source).map(drop)).unwrap();
     }
 }
 
