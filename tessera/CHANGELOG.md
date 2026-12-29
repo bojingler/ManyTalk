@@ -33,6 +33,14 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   request after more than a second of quiet takes some 10 ms longer (a median of 48 to 50 ms, where it was 38 to 39), and
   some 25 where the node that the caller asks first does not lead.
 
+### Keys at a recovered replica (2026-12-29)
+
+- **A replica recovered from a checkpoint finds every key that the others find.** Where the keys of a home's Sets and
+  Dictionaries are Arrays or other collections that hold much, their hashes shared a budget for everything that is filled
+  at once. That is one turn's change for an entry, and the whole home for a checkpoint: past a million objects and values
+  the rest of the keys stayed in their collections and were not found there, though what lay under them was committed.
+  Each part of a key is hashed once now, and there is no budget to share. A key has a place or not by what it holds alone.
+
 ### The cases with processes on Windows (2026-12-28)
 
 - `tessera_gate`, `tessera_nodes` and `tessera_relay` run on Windows as on macOS and Linux, 54 cases. A directory of keys

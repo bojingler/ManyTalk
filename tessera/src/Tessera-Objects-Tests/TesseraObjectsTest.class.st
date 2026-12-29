@@ -277,21 +277,41 @@ TesseraObjectsTest >> testAHashThatReadsCollectionsIsAskedOnceTheyAreFull [
 ]
 
 { #category : #tests }
-TesseraObjectsTest >> testTheKeysOfAFillShareOneBudget [
-	"A turn may put many keys that hold one Array, and then store into this a chain of Arrays, each holding the one before it twice: each key has a hash that ends, and all together would take minutes, on every replica, each time the Dictionary is installed. What the hashes of a fill may read is bounded for all of them (TesseraHashedFill budget). All keys stay, and those with a light hash are found, wherever they stand."
-	| shared register var chain versions copy |
-	shared := Array new: 1.
+TesseraObjectsTest >> testWhatKeysShareIsHashedOnce [
+	"A turn may put many keys that hold one Array, and then store into this a chain of Arrays, each holding the one before it twice. With 17 of them the hash of each key reads 2^18 Arrays, and all 400 together would take minutes, on every replica, each time the Dictionary is installed; but each Array's hash is taken once (TesseraHashedFill hashOf:), and every key has its place. With 20 it reads more than any turn could: such a key is held and enumerated, and has no place. The keys beside them are found either way."
+	#(17 20) do: [ :depth | | shared register var chain versions copy |
+		shared := Array new: 1.
+		register := Dictionary new.
+		1 to: 400 do: [ :i | register at: { i. shared } put: i ].
+		1 to: 20 do: [ :i | register at: { 'light'. i } put: i negated ].
+		chain := { 1 }.
+		depth timesRepeat: [ chain := { chain. chain } ].
+		shared at: 1 put: chain.
+		versions := self versionsOf: register.
+		copy := self installed: versions root: (TesseraObjectVersions oidOf: versions first).
+		self assert: copy size equals: 420.
+		self assert: (copy inject: 0 into: [ :sum :each | sum + each ]) equals: 400 * 401 // 2 - 210.
+		1 to: 20 do: [ :i | self assert: (copy at: { 'light'. i } ifAbsent: [ #lost ]) equals: i negated ].
+		depth = 17 ifTrue: [ | var asked |
+			asked := nil.
+			copy keysDo: [ :key | key first = 400 ifTrue: [ asked := key ] ].
+			self assert: (copy at: asked ifAbsent: [ #lost ]) equals: 400 ] ]
+]
+
+{ #category : #tests }
+TesseraObjectsTest >> testAHashPutTogetherFromPartsIsTheKernels [
+	"TesseraHashedFill hashOf: does what SequenceableCollection and Dictionary >> hash do, but for asking a part twice: if one of the two changes, a key is placed where nobody looks for it."
+	| part register samples fill |
+	part := { 1. 'two'. #three. 4.5. $6. nil. true. 8. 'the ninth is not read' }.
 	register := Dictionary new.
-	1 to: 400 do: [ :i | register at: { i. shared } put: i ].
-	1 to: 20 do: [ :i | register at: { 'light'. i } put: i negated ].
-	chain := { 1 }.
-	1 to: 17 do: [ :i | chain := { chain. chain } ].
-	shared at: 1 put: chain.
-	versions := self versionsOf: register.
-	copy := self installed: versions root: (TesseraObjectVersions oidOf: versions first).
-	self assert: copy size equals: 420.
-	self assert: (copy inject: 0 into: [ :sum :each | sum + each ]) equals: 400 * 401 // 2 - 210.
-	1 to: 20 do: [ :i | self assert: (copy at: { 'light'. i } ifAbsent: [ #lost ]) equals: i negated ]
+	register at: 1 put: 2; at: part put: 3; at: { part. part } put: 4.
+	samples := {
+		#() asArray. part. { part. part. { part } }.
+		OrderedCollection new. (OrderedCollection withAll: part). (OrderedCollection with: part with: register).
+		Dictionary new. register. { register. OrderedCollection with: register }.
+		17. 'text'. 3/4. Set new }.
+	fill := TesseraHashedFill on: (TesseraObjectCodec on: (self tableOfHome: 7) classes: self classes).
+	2 timesRepeat: [ samples do: [ :each | self assert: (fill hashOf: each) equals: each hash ] ]
 ]
 
 { #category : #helpers }

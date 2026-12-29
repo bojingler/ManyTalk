@@ -2,13 +2,13 @@
 
 So the codec fills everything else first. Then each collection gets what it is to hold (add:slots:keys:), whatever the hashes: whoever enumerates it or asks its size is answered from now on. Then I place the keys (fill), first where the kernel's classes alone decide, last where a resident's own hash is asked, which may read anything. I ask no key whether it equals another: two that are equal, since a turn changed one after it had placed it, stand one behind the other (TesseraKeyTable), the first is found, and nothing is lost.
 
-Whatever a turn committed can be filled, on every replica, now or from a checkpoint: a home whose replicas could not apply an entry would answer nobody again. A turn may change a key after it has placed it, and the key may then hold itself, or the same few Arrays over and over, each twice in the next, and have a hash that takes longer than any turn; or its class's hash may fail. So I count what a hash reads before I ask for it. One that reads up to light objects and values is always asked for; the others share one budget for the whole fill (left). A key that has no place then stays in its collection, held and enumerated and not found (TesseraKeyTable keep:); no turn could have looked it up either.
+Whatever a turn committed can be filled, on every replica, now or from a checkpoint: a home whose replicas could not apply an entry would answer nobody again. A turn may change a key after it has placed it, and the key may then hold itself, or the same few Arrays over and over, each twice in the next, and have a hash that takes longer than any turn; or its class's hash may fail. So I count what a hash reads before I ask for it. A key whose hash reads as much as bound has no place: it stays in its collection, held and enumerated and not found (TesseraKeyTable keep:), and no turn could look it up either. Every other key has one, whatever else is filled with it. So a key is found or not by what it holds alone: at every replica, after each entry, and in a home that is rebuilt from a checkpoint, which fills all its collections at once. What keys have in common costs nothing twice: I take the hash of each Array, OrderedCollection and Dictionary in them once (hashOf:), from those of its parts, as the kernel takes it.
 
 What a resident's own hash does is its own: I neither count it nor follow it, and it may not end. Where the codec fills what is committed, one that signals leaves its key without a place (keepFailingKeys); one that looks something up in a collection whose keys are such residents may be asked before that is placed."
 Class {
 	#name : #TesseraHashedFill,
 	#superclass : #IdentityObject,
-	#instVars : [ 'codec', 'collections', 'slots', 'keys', 'waiting', 'reading', 'costs', 'asking', 'left', 'keepsFailing' ],
+	#instVars : [ 'codec', 'collections', 'slots', 'keys', 'waiting', 'reading', 'costs', 'asking', 'hashes', 'keepsFailing' ],
 	#category : 'Tessera-Objects'
 }
 
@@ -19,13 +19,13 @@ TesseraHashedFill class >> on: aCodec [
 
 { #category : #accessing }
 TesseraHashedFill class >> light [
-	"How much a hash may read that is asked for in any case: 64 objects and values."
+	"How much a hash reads at most that the key itself is asked for, 64 objects and values; one that reads more is put together from those of its parts (hashOf:)."
 	^ 64
 ]
 
 { #category : #accessing }
-TesseraHashedFill class >> budget [
-	"What the hashes above light of one fill may read together: 2^20 objects and values, more than a turn could under its work bound (TesseraProfile turnWork), and about a second's work. A hash that reads as much counts as one without end."
+TesseraHashedFill class >> bound [
+	"What the hash of a key with a place reads less than: 2^20 objects and values, more than a turn could under its work bound (TesseraProfile turnWork). A hash that reads as much counts as one without end."
 	^ 1048576
 ]
 
@@ -62,7 +62,7 @@ TesseraHashedFill >> place: aCollection [
 	known := keys at: aCollection.
 	table := TesseraKeyTable room: held size.
 	1 to: held size do: [ :i |
-		(self affords: (self costOf: (known at: i)))
+		(self costOf: (known at: i)) < self class bound
 			ifTrue: [ self place: (held at: i) key: (known at: i) in: table ]
 			ifFalse: [ table keep: (held at: i) ] ].
 	table installIn: aCollection
@@ -71,25 +71,39 @@ TesseraHashedFill >> place: aCollection [
 { #category : #placing }
 TesseraHashedFill >> place: aSlot key: aKey in: aTable [
 	"Place aSlot, whose key aKey is or is the original of, or keep it where its hash fails."
-	(keepsFailing and: [ self asksResidents: aKey ]) ifFalse: [ ^ aTable place: aSlot ].
-	[ aTable place: aSlot ] on: Exception do: [ :e |
+	| asked |
+	asked := [ (self costOf: aKey) <= self class light
+		ifTrue: [ aTable place: aSlot ]
+		ifFalse: [ aTable place: aSlot by: (self hashOf: (aTable keyOf: aSlot)) ] ].
+	(keepsFailing and: [ self asksResidents: aKey ]) ifFalse: [ ^ asked value ].
+	asked on: Exception do: [ :e |
 		(e isKindOf: ResourceExhausted) ifTrue: [ e pass ].
 		aTable keep: aSlot.
 		e return: nil ]
 ]
 
-{ #category : #counting }
-TesseraHashedFill >> affords: aCost [
-	"Whether a hash that reads aCost objects and values can be asked for; what is above light is spent."
-	aCost <= self class light ifTrue: [ ^ true ].
-	(aCost < self class budget and: [ aCost <= left ]) ifFalse: [ ^ false ].
-	left := left - aCost.
-	^ true
+{ #category : #placing }
+TesseraHashedFill >> hashOf: anObject [
+	"The hash of anObject, a key with an end or a part of one, as it would answer it itself (SequenceableCollection, Dictionary >> hash): of what has it from its contents taken once in this fill, for whoever holds it."
+	| var hash class |
+	class := Behavior classOf: anObject.
+	(Array == class or: [ OrderedCollection == class or: [ Dictionary == class ] ]) ifFalse: [ ^ anObject hash ].
+	(hashes at: anObject ifAbsent: [ nil ]) ifNotNil: [ :known | ^ known ].
+	Dictionary == class
+		ifTrue: [
+			hash := anObject size.
+			anObject keysDo: [ :each | hash := hash bitXor: (self hashOf: each) ].
+			hash := hash bitAnd: 16r3FFFFFFF ]
+		ifFalse: [
+			hash := class name hash.
+			1 to: (anObject size min: 8) do: [ :i | hash := (hash bitXor: (self hashOf: (anObject at: i))) * 31 bitAnd: 16r3FFFFFFF ] ].
+	hashes at: anObject put: hash.
+	^ hash
 ]
 
 { #category : #counting }
 TesseraHashedFill >> costOf: anObject [
-	"How many objects and values the hash of anObject, a key or a part of one, reads: of an Array or an OrderedCollection the first eight elements, of a Dictionary the keys; the budget for one that holds itself."
+	"How many objects and values the hash of anObject, a key or a part of one, reads: of an Array or an OrderedCollection the first eight elements, of a Dictionary the keys; the bound for one that holds itself."
 	| var cost class reads |
 	class := Behavior classOf: anObject.
 	(reading at: class ifAbsentPut: [ codec comparesContents: class ]) ifFalse: [ ^ 1 ].
@@ -98,10 +112,10 @@ TesseraHashedFill >> costOf: anObject [
 		(codec isStandIn: anObject) ifFalse: [ asking add: anObject ].
 		costs at: anObject put: 1.
 		^ 1 ].
-	costs at: anObject put: self class budget.
+	costs at: anObject put: self class bound.
 	cost := 1.
 	reads := [ :each |
-		cost := cost + (self costOf: each) min: self class budget.
+		cost := cost + (self costOf: each) min: self class bound.
 		(asking notEmpty and: [ asking includes: each ]) ifTrue: [ asking add: anObject ] ].
 	Dictionary == class ifTrue: [ anObject keysDo: reads ] ifFalse: [ 1 to: (anObject size min: 8) do: [ :i | reads value: (anObject at: i) ] ].
 	costs at: anObject put: cost.
@@ -119,12 +133,12 @@ TesseraHashedFill >> asksResidents: aKey [
 TesseraHashedFill >> setCodec: aCodec [
 	codec := aCodec.
 	keepsFailing := false.
-	left := self class budget.
 	collections := OrderedCollection new.
 	slots := IdentityDictionary new.
 	keys := IdentityDictionary new.
 	waiting := IdentitySet new.
 	reading := IdentityDictionary new.
 	costs := IdentityDictionary new.
+	hashes := IdentityDictionary new.
 	asking := IdentitySet new
 ]

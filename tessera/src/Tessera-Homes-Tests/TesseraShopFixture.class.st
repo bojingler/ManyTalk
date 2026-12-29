@@ -77,6 +77,29 @@ TesseraShopFixture >> spawnSomething [
 ]
 
 { #category : #requests }
+TesseraShopFixture >> shelve: aNumber [
+	"Add to my large object a shelf of that number, a Dictionary with five places: each key a number with a plan that all keys of all shelves share and whose parts are shared too, so that a key's hash reads 4,683 objects and values."
+	| var plan shelf |
+	large isNil ifTrue: [
+		plan := (1 to: 8) asArray.
+		3 timesRepeat: [ | part |
+			part := plan.
+			plan := ((1 to: 8) collect: [ :i | part ]) asArray ].
+		large := Dictionary new.
+		large at: 'plan' put: plan ].
+	plan := large at: 'plan'.
+	shelf := Dictionary new.
+	1 to: 5 do: [ :i | shelf at: { i. plan } put: aNumber * 10 + i ].
+	large at: aNumber put: shelf
+]
+
+{ #category : #queries }
+TesseraShopFixture >> hasPlace: aPlace on: aNumber [
+	"Whether the shelf of aNumber finds what is under aPlace, by an equal key."
+	^ ((large at: aNumber) at: { aPlace. large at: 'plan' } ifAbsent: [ nil ]) = (aNumber * 10 + aPlace)
+]
+
+{ #category : #requests }
 TesseraShopFixture >> stock: aLabel count: anInteger [
 	"Restock an item, or add it; answer its count."
 	(items includesKey: aLabel)

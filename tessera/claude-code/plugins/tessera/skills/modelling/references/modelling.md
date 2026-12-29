@@ -164,9 +164,9 @@ terms of sale. From Phase 0b these are what another home's turn may read, staged
 - **Do not change an object while it is a key.** The leader leaves it where it was placed, and a
   replica that is rebuilt places it anew: the two answer differently. Nothing is lost by it. A key
   that can no longer be placed, because it holds itself, because its class's `hash` fails, or
-  because the hashes of the keys that one entry installs read more than a million objects together
-  (one that reads up to 64 is not counted), stays in its collection with its value, and is not
-  found; a turn that makes the collection grow is rejected. The way out is a new collection, filled
+  because its hash reads more than a million objects and values, which no turn could do either,
+  stays in its collection with its value, and is not found; a turn that makes the collection grow
+  is rejected. Every other key is found, at each replica alike, whatever else the home holds. The way out is a new collection, filled
   from the old one by `keysAndValuesDo:` or `do:` without the keys that are broken.
 
 ## What a turn costs

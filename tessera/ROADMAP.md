@@ -278,9 +278,6 @@ Left by the review of ManyTalk 0.10.0's new features (2026-12-26; ADR-T01's last
 
 - **A restart `#sendAgain`** where a request got no answer: a handler anywhere above sends the same request again
   under its key, which it never sees and cannot change by mistake.
-- **A key that has no place, refused by the home that runs the turn.** Every replica counts what the hashes of an
-  entry read, and leaves a key without a place where they read too much ([modelling.md](docs/modelling.md)).
-  The leader could count it before it logs the entry, and refuse the request.
 - **A turn that runs out of memory gets no answer from its home.** ManyTalk ends the process in which it runs, so
   the home cannot say anything; the node tells the caller after 50 seconds that none came. Nothing is recorded, and
   the home goes on. A bound on what a transaction allocates, beside the one on its steps, would end such a turn as

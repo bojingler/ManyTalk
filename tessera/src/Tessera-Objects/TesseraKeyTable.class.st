@@ -26,7 +26,13 @@ TesseraKeyTable class >> hold: someSlots in: aCollection [
 { #category : #filling }
 TesseraKeyTable >> place: aSlot [
 	"Place aSlot by the hash of its key."
-	self place: aSlot hash: (self keyOf: aSlot) hash.
+	self place: aSlot by: (self keyOf: aSlot) hash
+]
+
+{ #category : #filling }
+TesseraKeyTable >> place: aSlot by: aHash [
+	"Place aSlot, whose key has aHash."
+	self place: aSlot hash: aHash.
 	placed := placed + 1
 ]
 

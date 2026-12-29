@@ -7355,6 +7355,16 @@ The review found faults, two of them new with the changed rules, and the repair 
   alternative, to refuse a class of a home that defines `=` or `hash` as one that defines `==` (T47), was not
   taken: a class of a home may define both, which decide there, and it would not help a key that holds itself.
   A class's own `hash` that never ends holds the application up still.
+  *Amended 2026-12-29:* the shared budget is gone. An entry fills what one turn changed, but a checkpoint the whole home
+  at once, and so a replica that was recovered from one could leave keys without a place that every other replica found:
+  27 of 250 in fifty Dictionaries whose keys share a description of 4,681 values. What a request had put there was
+  committed, and a turn under that replica as the leader did not find it. Now the fill takes the hash of each Array,
+  OrderedCollection and Dictionary in the keys once, from those of its parts (`hashOf:`, which does what the kernel's two
+  `hash` methods do; a test compares them), so that what keys share costs nothing twice and no budget is needed. A key has
+  a place unless its own hash reads 2^20 objects and values, whatever is filled with it. What is left without one, a key
+  that holds itself, reads that much, or whose class's `hash` fails, is found by no turn on any replica. That a leader
+  refuses the turn which made it so, once planned, is not built: such a turn changes the key and seldom the collection, and
+  the home would have to look for every collection that holds it.
   *Amended 2026-12-28:* the same holds for an object of a class that the home's configuration does not name. No
   replica could make it from its version, so the home that had committed one answered nobody again. It has no version
   now (`TesseraObjectCodec >> namedVersionOf:oid:`): the turn is recorded as rejected, `#notPersistable`, and a home

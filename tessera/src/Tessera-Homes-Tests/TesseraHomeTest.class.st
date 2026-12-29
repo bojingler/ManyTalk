@@ -772,6 +772,20 @@ TesseraHomeTest >> testAHomeRecoveredFromACheckpointHasTheSameState [
 ]
 
 { #category : #tests }
+TesseraHomeTest >> testAHomeRecoveredFromACheckpointFindsEveryKey [
+	"What a request put under a key is found from then on, at the home as at a replica recovered from a checkpoint, whatever else the home holds (TesseraHashedFill). An entry fills what a turn changed, here a Dictionary of five keys, and a checkpoint everything at once: fifty of them, whose keys' hashes read 1.2 million objects and values together."
+	| replica |
+	1 to: 50 do: [ :i | self assert: (self submit: #shelve: with: { i } token: 'shelf ' , i printString) isCommitted ].
+	replica := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: replica to: #recoverFrom: with: (self ask: home to: #checkpointBytes)) equals: (self ask: home to: #revision).
+	{ home. replica } with: #('the home' 'the replica') do: [ :each :name | | lost |
+		lost := OrderedCollection new.
+		1 to: 50 do: [ :shelf | 1 to: 5 do: [ :place |
+			(self ask: each query: #hasPlace:on: with: { place. shelf }) result ifFalse: [ lost add: { shelf. place } ] ] ].
+		self assert: lost isEmpty description: name , ' does not find ' , lost size printString , ' of 250 places' ]
+]
+
+{ #category : #tests }
 TesseraHomeTest >> testACheckpointKeepsTheImmutableFlag [
 	"TESSERA §1.1.3 through a full checkpoint (§5.1): the immutable flag travels in the published version's flags, so a home recovered from a checkpoint finds the object deeply immutable."
 	| response item replica answer |
@@ -783,6 +797,12 @@ TesseraHomeTest >> testACheckpointKeepsTheImmutableFlag [
 	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest).
 	answer := self ask: replica to: #query: with: (TesseraTce encode: (TesseraRecords queryReceiver: rootRef operation: (TesseraRecords sendOperation: #isImmutable:) arguments: { item } declared: #())).
 	self assert: answer value description: 'the recovered home holds the flag'
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> ask: aHome query: aSelector with: someArguments [
+	"A strict query sent to the root at aHome, one of the home's replicas."
+	^ self ask: aHome to: #query: with: (TesseraTce encode: (TesseraRecords queryReceiver: rootRef operation: (TesseraRecords sendOperation: aSelector) arguments: someArguments declared: #()))
 ]
 
 { #category : #helpers }
