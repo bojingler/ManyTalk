@@ -4276,6 +4276,9 @@ fn run_beside(points: Vec<mt_interp::held::Point>, program: &str) -> (String, Ve
     let lines = Arc::clone(&told.lines);
     let mut points = points.into_iter();
     let (mut number, mut next) = (1, points.next());
+    // Said once for each process held, and not at each look: the trace keeps the newest 4096 passes alone, and a
+    // program that counts others in it would miss them when the borrower is slow.
+    let mut said = 0;
     s.interp
         .hold_processes(Some(Box::new(move |interp, heap, process, point| {
             if process.pid == main.0 {
@@ -4291,11 +4294,14 @@ fn run_beside(points: Vec<mt_interp::held::Point>, program: &str) -> (String, Ve
                 (number, next) = (number + 1, points.next());
                 return false;
             }
-            let held = format!("held{number}");
-            let context = mt_sched::FrameContext::none();
-            (interp.sched)
-                .pass(Pid(process.pid), &held, None, &context)
-                .unwrap();
+            if said < number {
+                said = number;
+                let held = format!("held{number}");
+                let context = mt_sched::FrameContext::none();
+                (interp.sched)
+                    .pass(Pid(process.pid), &held, None, &context)
+                    .unwrap();
+            }
             true
         })));
     let limit = Some(std::time::Instant::now() + Duration::from_secs(120));
