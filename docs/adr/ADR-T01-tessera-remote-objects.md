@@ -7652,17 +7652,47 @@ nothing but the last checkpoint would then have shown a commit, and everything a
 
 ## Implementation notes of sending a request again (2026-12-29)
 
-The first of the two uses that the review of 2026-12-26 found worth their cost.
+The first of the two uses that the review of 2026-12-26 found worth their cost. A second reading on the same day found
+what stands under *Amended*.
 
 - **One place** makes a delivery and signals that it brought no answer, for requests and strict queries
-  (`TesseraRouter answer:by:`). Only the signal stands under the restart `#sendAgain`, not the delivery: a handler inside the
-  home's turn never sees it. Chosen, it falls back into the loop, which waits and delivers the same key and binding as
+  (`TesseraRouter answer:by:repeating:`). Only the signal stands under the restart `#sendAgain`, not the delivery: a
+  handler inside the home's turn never sees it. Chosen, it falls back into the loop, which waits and delivers the same key and binding as
   the next attempt (§1.4), so what is uncertain stays so until the home answers.
-- **Offered where the same delivery may be answered later** (`TesseraResponse mayComeLater`): an unknown outcome, no leader,
-  a full queue or a spent reservation, an object not staged in time. Not for what a retry cannot change: a malformed
-  request, another caller's, one past a bound, a session that the home cannot verify, a home without a route.
-- **The wait is TESSERA's,** 100 ms and twice as long each time, 5 s at most, half of it by chance: an answer plan chooses
-  at once, and eight of them would otherwise ask a home that has no leader without a pause.
-- **It may be chosen from outside** (`withRestart:offering:do:` with no arguments), so that a plan reaches it across a task's
-  boundary. In a `parallelCollect:` without one, the first lost answer ends the other callbacks, whose requests are then
-  uncertain to the caller.
+- **Offered where the same delivery may be answered later** (`TesseraResponse mayComeLater`): an unknown outcome, no
+  leader, or a refusal whose reason ends without the request. *Amended:* each reason is decided for itself from the
+  specification, not by how its name begins. `TesseraRefusalReasonsTest` has the list with the sections, reads from the
+  port's methods which reasons they give, and fails at one that nobody has decided.
+  - *May come later:* `QueueFull` (§6.2), `BindingNotRetained` (§2.5), `LeadershipLost` (§2.3), `ResourceExhausted` and
+    `OutboxBacklogExceeded` (§2.4), `AllocationExhausted` (§1.1.1), `UnstagedDependency` (§2.5), and two that were taken
+    for lasting before: `LimitExceeded(openSessions)`, since the same request is admitted once a session closes at the
+    home, and `SessionUnverified`, since the home cannot establish the session *now* and admits the same request once a
+    statement verifies (§1.4). A statement whose signer has fallen below the floor has to be stated anew by the
+    authority; the text does not say which of the two it is.
+  - *Stays:* every other `LimitExceeded`. Work that does not fit is owed no execution (§1.3, §2.5), and `stagedBytes` is
+    decided by the binding as long as nothing is deleted (§1.2 rule 6). Such a turn can fit once the objects that it
+    works on have changed; no wait brings that about, so nothing is offered, and the page says what has to change.
+- **The signal says whether it was offered** (*amended*). A handler runs on top of the signal that it handles, whose
+  restart is still established there. `canSendAgain` asked for a restart of that name, and so said yes for another
+  request that failed in the handler: choosing it left the handler and sent the first request again, for ever where its
+  home did not answer, whatever bound the second had. `answer:by:repeating:` marks the exception that it signals under
+  its restart (`TesseraUnavailable offerToSendAgain`), and `canSendAgain` answers for that alone. A plan matches by
+  class and name, and a restart cannot be hidden from what runs above it: that a callback asks nothing else inside its
+  handler stands in the page.
+- **The wait is TESSERA's,** since an answer plan chooses at once, and eight of them would otherwise ask a home that has
+  no leader without a pause. *Amended:* it is Appendix A's *Client retry*, 50 to 100 ms at first, twice as long each
+  time, 2.5 to 5 s in the end, so that neither end is passed; none after `BindingNotRetained` (§2.5). It stands before
+  every delivery after the first, and thus also between the three that the façade makes by itself, which followed one
+  another without a pause since TM1; a request that is refused for a reason that stays is not sent again at all. A
+  choice of the restart makes one delivery, not another three. The generator of the jitter is made at the first wait, so
+  that a request inside a transaction is refused for its message to the home, as before, and not for its random numbers.
+- **Attempt IDs** (§1.4: a fresh one for every delivery). The deliveries of one call are numbered in turn, also across
+  the restart. A second call under the same request ID begins at 1 again, by `e retry` as by a caller of its own, and
+  there the façade does not do what §1.4 asks of a sender. Nobody can tell: a delivery is answered to who made it and by
+  nothing else, no response names an attempt, and a home neither records nor compares them (`TesseraAttempt`). It is
+  left so. A number that no other call has had would need a source that all processes of the caller share, or chance at
+  every request. A client whose history an oracle reads numbers all its deliveries in one series (`TesseraNodeCaller`),
+  as §7.2 asks.
+- **It may be chosen from outside** (`withRestart:offering:report:do:` with no arguments), so that a plan reaches it
+  across a task's boundary. In a `parallelCollect:` without one, the first lost answer ends the other callbacks, whose
+  requests are then uncertain to the caller.

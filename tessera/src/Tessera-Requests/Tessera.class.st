@@ -1,4 +1,4 @@
-"I am TESSERA's façade for callers (§1.2, §1.4), class side only. atomicOn: aStandIn requestId: aRequestId do: aBlock is §1.2's keyed request: aBlock, a clean block of no argument (hood item H10), runs at the home of aStandIn's object at most once under its key (timeline, home, caller, session, token), its captured values — values, or stand-ins, which become the residents at their home — its inputs (edition 18 R2 kind 9, R6; decision T22); atomicOn:requestId:provided:do: adds preconditions, blocks of no argument the home evaluates first, each of which must answer true (REJ reason 2 otherwise); atomicOn:requestId:send:withArguments: is edition 18's send form, a selector and its arguments. atomicOn:reading:testing:requestId:do: and atomicOn:reading:testing:requestId:send:withArguments: declare dependencies (§1.2 rule 2): objects a turn reads at another home, deeply immutable ones with everything they reach, and objects whose flag alone it tests; a declaration of the turn's own home stages nothing and costs nothing, and the declarations are part of the binding (edition 18 BIND-09). The home's leader stages a declaration of another home before the turn (TM5's slice 5b3), where its log reaches a replica of that home, as on a simulated group; on TM1's one-replica log it is answered NotAdmitted(UnstagedDependency), and until slice 5b4 a turn that reads a staged object is refused so as well. A block that is not clean signals CleanBlockError and a captured value that is no value TesseraEncodingError, before anything is sent. A delivery the home does not admit is sent again under the same key, a new attempt with the same binding, up to attemptBound times; the answer is the recorded result, a value or a stand-in of its object's class, or the recorded rejection signalled (TesseraRejected), or TesseraRequestIdConflict for another binding under the key, or TesseraRequestRetired once the key's record was retired (§1.5), or TesseraSessionClosed where its session is closed at the home and it never ran there (§1.4 rule 4), or TesseraSessionRetired where its session was compacted there, with the session's disposition (§1.4 rule 1), or TesseraUnavailable (a malformed request among them: a block whose code the home cannot find). The attemptOn: selectors make one raw delivery, for races and retries sent side by side. closeSession:at: is a caller's request to close its session at one home, on the home's record of the session or its statement of issuance (§1.5)."
+"I am TESSERA's façade for callers (§1.2, §1.4), class side only. atomicOn: aStandIn requestId: aRequestId do: aBlock is §1.2's keyed request: aBlock, a clean block of no argument (hood item H10), runs at the home of aStandIn's object at most once under its key (timeline, home, caller, session, token), its captured values — values, or stand-ins, which become the residents at their home — its inputs (edition 18 R2 kind 9, R6; decision T22); atomicOn:requestId:provided:do: adds preconditions, blocks of no argument the home evaluates first, each of which must answer true (REJ reason 2 otherwise); atomicOn:requestId:send:withArguments: is edition 18's send form, a selector and its arguments. atomicOn:reading:testing:requestId:do: and atomicOn:reading:testing:requestId:send:withArguments: declare dependencies (§1.2 rule 2): objects a turn reads at another home, deeply immutable ones with everything they reach, and objects whose flag alone it tests; a declaration of the turn's own home stages nothing and costs nothing, and the declarations are part of the binding (edition 18 BIND-09). The home's leader stages a declaration of another home before the turn (TM5's slice 5b3), where its log reaches a replica of that home, as on a simulated group; on TM1's one-replica log it is answered NotAdmitted(UnstagedDependency), and until slice 5b4 a turn that reads a staged object is refused so as well. A block that is not clean signals CleanBlockError and a captured value that is no value TesseraEncodingError, before anything is sent. A delivery the home does not admit now is sent again under the same key, a new attempt with the same binding, after a wait that grows, up to attemptBound deliveries in all (TesseraRouter answer:by:repeating:); the answer is the recorded result, a value or a stand-in of its object's class, or the recorded rejection signalled (TesseraRejected), or TesseraRequestIdConflict for another binding under the key, or TesseraRequestRetired once the key's record was retired (§1.5), or TesseraSessionClosed where its session is closed at the home and it never ran there (§1.4 rule 4), or TesseraSessionRetired where its session was compacted there, with the session's disposition (§1.4 rule 1), or TesseraUnavailable (a malformed request among them: a block whose code the home cannot find). The attemptOn: selectors make one raw delivery, for races and retries sent side by side. closeSession:at: is a caller's request to close its session at one home, on the home's record of the session or its statement of issuance (§1.5)."
 Class {
 	#name : #Tessera,
 	#superclass : #IdentityObject,
@@ -13,8 +13,7 @@ Tessera class >> answerOf: aResponse [
 	aResponse kind == #retiredRequest ifTrue: [ ^ TesseraRequestRetired new signal: aResponse disposition asString ].
 	aResponse kind == #closedSession ifTrue: [ ^ TesseraSessionClosed new signal: 'session ' , aResponse session printString , ' is closed at the home; the request never ran there' ].
 	aResponse kind == #sessionRetired ifTrue: [ ^ TesseraSessionRetired new signal: (aResponse disposition ifNil: [ 'NoDisposition' ] ifNotNil: [ :found | found asString ]) ].
-	aResponse kind == #notAdmitted ifTrue: [ ^ TesseraUnavailable new signal: 'not admitted: ' , aResponse text ].
-	^ TesseraUnavailable new signal: 'the home answered ' , aResponse printString
+	^ (TesseraUnavailable for: aResponse) signal
 ]
 
 { #category : #requests }
@@ -25,7 +24,7 @@ Tessera class >> atomicOn: aStandIn requestId: aRequestId send: aSelector withAr
 
 { #category : #requests }
 Tessera class >> attemptBound [
-	"How many deliveries of one request this façade makes while its home does not admit it."
+	"How many deliveries of one request this façade makes by itself while its home does not admit it, for a reason that may end without the request."
 	^ 3
 ]
 
@@ -72,20 +71,16 @@ Tessera class >> attemptOn: aStandIn requestId: aRequestId request: someParts at
 
 { #category : #requests }
 Tessera class >> deliver: someParts on: aStandIn requestId: aRequestId attempt: anInteger [
-	"Deliver the request to the home of aStandIn's object, and again under the same key, a new attempt with the same binding, while the home does not admit it, up to attemptBound deliveries; answer what answerOf: makes of the home's response. Where none came that a later delivery may bring, TesseraUnavailable is signalled under the restart #sendAgain, which delivers the same key and binding once more, up to attemptBound times again (TesseraRouter answer:by:)."
+	"Deliver the request to the home of aStandIn's object, and again under the same key, a new attempt with the same binding, while the home does not admit it for a reason that may end without it, up to attemptBound deliveries; answer what answerOf: makes of the home's response. Where none came that a later delivery may bring, TesseraUnavailable is signalled under the restart #sendAgain, which delivers the same key and binding once more (TesseraRouter answer:by:repeating:). anInteger is the first delivery's attempt ID, and each further one has the next: no two of this call have the same (TESSERA §1.4). A second call under the same key begins anew. No caller can tell, since each delivery is answered to who made it, and a home neither records nor compares attempt IDs (TesseraAttempt)."
 	| var attempt |
 	attempt := anInteger - 1.
 	^ TesseraRouter
-		answer: [ | var response var left |
-			left := self attemptBound.
-			response := nil.
-			[ attempt := attempt + 1.
-			left := left - 1.
-			response := TesseraRouter submit: (self attemptOn: aStandIn requestId: aRequestId request: someParts attempt: attempt) toHomeOf: aStandIn.
-			response ifNil: [ ^ TesseraUnavailable new signal: 'no route to the home of ' , aStandIn printString ].
-			response kind == #notAdmitted and: [ left > 0 ] ] whileTrue.
-			response ]
+		answer: [
+			attempt := attempt + 1.
+			(TesseraRouter submit: (self attemptOn: aStandIn requestId: aRequestId request: someParts attempt: attempt) toHomeOf: aStandIn)
+				ifNil: [ ^ TesseraUnavailable new signal: 'no route to the home of ' , aStandIn printString ] ]
 		by: [ :response | self answerOf: response ]
+		repeating: self attemptBound - 1
 ]
 
 { #category : #requests }

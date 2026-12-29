@@ -264,8 +264,20 @@ TesseraResponse class >> sessionRetired: aDispositionOrNil revision: aRevision [
 
 { #category : #testing }
 TesseraResponse >> mayComeLater [
-	"Whether the same delivery may be answered at a later time, where I answer nothing: no leader, a full queue, a lost reply. Not where the request itself stands in the way: malformed, or of another caller, past a bound of the profile, or in a session that the home cannot verify."
-	(#(#outcomeUnknown #unavailable #redirect #notAdmitted #noCachedValue) includes: kind) ifFalse: [ ^ false ].
-	text isNil ifTrue: [ ^ true ].
-	^ ((text asString startsWith: 'LimitExceeded') or: [ text asString = 'SessionUnverified' ]) not
+	"Whether the same delivery may be answered at a later time, where I answer nothing: the outcome is unknown, no leader is known or another one leads, or the home refused it for a reason that ends without the request (reasonsThatStay names the others). Not where I am an answer, nor where the request is malformed or another caller's, which no home admits at any time."
+	(#(#outcomeUnknown #redirect #noCachedValue) includes: kind) ifTrue: [ ^ true ].
+	(#(#notAdmitted #unavailable) includes: kind) ifFalse: [ ^ false ].
+	^ (self class reasonsThatStay includes: text asString asSymbol) not
+]
+
+{ #category : #testing }
+TesseraResponse >> isSentAgainAtOnce [
+	"Whether the next attempt after me waits for nothing: NotAdmitted(BindingNotRetained) says that the home did not keep the delivery's binding, and nothing of the home's load (TESSERA §2.5; Appendix A, Client retry)."
+	^ kind = #notAdmitted and: [ text asString = 'BindingNotRetained' ]
+]
+
+{ #category : #testing }
+TesseraResponse class >> reasonsThatStay [
+	"The reasons of a refusal, NotAdmitted(reason) or Unavailable(reason), that stay for as long as the request and what it works on are as they are: work that does not fit the profile is owed no execution (TESSERA §2.5: LimitExceeded conforms for as long as the evaluation passes the bound that it names; §1.3; stagedBytes, §1.2 rule 6; instructionSet, edition 18 R5.7), and a query that would change the home is none (§1.1.4). LimitExceeded(openSessions) is none of them, for all its name: the same request is admitted once a session closes at the home (§1.4). TesseraRefusalReasonsTest has every reason that the port gives, with its section, and fails where one is not decided there."
+	^ #(#'LimitExceeded(turnWork)' #'LimitExceeded(instructionSet)' #'LimitExceeded(privateAllocation)' #'LimitExceeded(dependencySet)' #'LimitExceeded(effectsPerRequest)' #'LimitExceeded(effectBytes)' #'LimitExceeded(resultBytes)' #'LimitExceeded(transitionBytes)' #'LimitExceeded(entryBytes)' #'LimitExceeded(nesting)' #'LimitExceeded(stagedBytes)' #MutationRequiresRequest)
 ]

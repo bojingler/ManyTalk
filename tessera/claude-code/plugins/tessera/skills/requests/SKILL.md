@@ -87,16 +87,20 @@ Tessera atomicOn: stock requestId: id do: [
 | `TesseraRequestRetired` | the request ran once, and its record was retired after `T_retire` (its text `WasCommitted` or `WasRejected`): done, the result is gone and it never runs again |
 | `TesseraSessionClosed` | the session is closed at the home and the request never ran there (§1.4 rule 4): issue the work again under a **new session** |
 | `TesseraSessionRetired` | the session was compacted at the home: `NoAdmissions` proves the request never ran there (issue it again under a new session); `HadAdmissions` or `NoDisposition` proves nothing about this request |
-| `TesseraUnavailable` | not known now (the outcome may be unknown, or the home did not admit it): **retry under the same ID**, later; a text naming `malformed` or `LimitExceeded` will not change by retrying, so fix the request |
+| `TesseraUnavailable` | not known now (the outcome may be unknown, or the home did not admit it): **retry under the same ID**, later; a text naming `malformed`, or a `LimitExceeded` bound other than `openSessions`, stays as long as the request and what it works on do, so change these |
 
-Send it again under the same request ID by the restart that the signal offers, which waits longer each time
-and never shows the ID, so that no handler can take another one:
+Send it again under the same request ID by the restart that the signal offers. TESSERA waits longer each
+time and never shows the ID, so that no handler can take another one:
 
 ```smalltalk
 sell: anOrderId for: aSession
     | var left |
     left := 5.
-    ^ [ Tessera atomicOn: stock requestId: (aSession requestId: anOrderId) send: #sellOneFor: withArguments: { anOrderId } ]
+    ^ [ Tessera
+            atomicOn: stock
+            requestId: (aSession requestId: anOrderId)
+            send: #sellOneFor:
+            withArguments: { anOrderId } ]
         on: TesseraUnavailable
         do: [ :e |
             left := left - 1.
@@ -104,8 +108,16 @@ sell: anOrderId for: aSession
             e pass ]
 ```
 
-Many requests at once: `parallelCollect:answering:` with `(AnswerPlan on: TesseraUnavailable choose: #sendAgain
-with: #() times: 9)`, the block capturing the request IDs and not the session.
+- **Ask `canSendAgain` first.** It is false where the same delivery would not be answered later either,
+  and in another process than the one that asked. A handler that chooses without asking may have an
+  earlier request sent again, whose handler it runs in.
+- **Many requests at once:** `parallelCollect:answering:` with `(AnswerPlan on: TesseraUnavailable
+  choose: #sendAgain with: #() times: 9)`. The callback captures the request IDs and the stand-in from
+  temporaries, not the session and no instance variable.
+- **Ask something else only after the handler** (`e return: nil`, then `ifNil:`), never inside it: a
+  plan would send the first request again and nobody would hear of the second failure.
+
+[references/answers.md](references/answers.md) has the whole, with the examples.
 
 ## Closing a session
 

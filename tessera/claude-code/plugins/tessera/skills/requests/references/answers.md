@@ -12,9 +12,9 @@ under a fresh one, which could run it twice. The model is in `tessera/docs/guide
 
 ## Through `Tessera` (the caller's façade)
 
-`Tessera atomicOn:requestId:do:` and its send form answer or signal one of these. The façade has
-already sent a delivery the home did not admit again under the same key, up to
-`Tessera attemptBound` times.
+`Tessera atomicOn:requestId:do:` and its send form answer or signal one of these. A request that the
+home did not admit, for a reason that may end by itself, the façade has already sent again under the
+same key: `Tessera attemptBound` deliveries in all, with a wait between them.
 
 | You get | It means | Next |
 |---|---|---|
@@ -24,7 +24,7 @@ already sent a delivery the home did not admit again under the same key, up to
 | `TesseraRequestRetired` (its text `WasCommitted` or `WasRejected`) | the request ran once and its record was retired (§1.5, after `T_retire`): its result is gone, the disposition remains | done; it never runs again under this request ID, and no retry brings the result back |
 | `TesseraSessionClosed` (its text names the session) | the request's session is closed at the home and the request never ran there (§1.4 rule 4, `ClosedSession`; §1.5): no key of the session will run there again | issue the work again under a **new session**: this answer is the proof that it never ran |
 | `TesseraSessionRetired` (its text `NoAdmissions`, `HadAdmissions` or `NoDisposition`) | the request's session was compacted at the home (§1.4 rule 1): `NoAdmissions` proves that no key of the session ran there, so neither did this one; `HadAdmissions` that some key of it ran there, perhaps this one; `NoDisposition` proves nothing | with `NoAdmissions`, issue the work again under a new session; otherwise the application decides, a second execution is possible |
-| `TesseraUnavailable` | no authoritative answer now: the outcome may be unknown (the leader changed while it waited, the reply was lost), or the home could not admit it within the attempts | **retry under the same request ID**, later; its answer is authoritative once it comes. Its text says why: one naming `malformed` or a `LimitExceeded` bound will not change by retrying, fix the request |
+| `TesseraUnavailable` | no authoritative answer now: the outcome may be unknown (the leader changed while it waited, the reply was lost), or the home could not admit it within the attempts | **retry under the same request ID**, later; its answer is authoritative once it comes. Its text says why. One that names `malformed`, or a `LimitExceeded` bound other than `openSessions`, stays as long as the request and what it works on stay as they are: change these |
 
 A message sent to a stand-in from outside a turn is a strict query (§2.3):
 
@@ -35,17 +35,22 @@ A message sent to a stand-in from outside a turn is a strict query (§2.3):
 | `TesseraRejected` | the query failed; the failure is ordered as a result is (a `NoOp` committed in its place) | done for this read |
 | `TesseraUnavailable` | no answer now (no leader, a full queue, the leader lost while the observation waited) | read again later; nothing failed |
 
-A request that keeps answering `TesseraUnavailable` while its outcome may be unknown is sent again under
-the same request ID. The signal offers that as the restart `#sendAgain`: whoever handles it chooses the
-restart, and TESSERA delivers the same request once more, after a wait of 100 ms that doubles each time, up
-to five seconds. The handler may stand anywhere above. It never sees the request ID, so it cannot take
-another one by mistake.
+A request that got no answer is sent again under the same request ID. The signal offers that as the
+restart `#sendAgain`: whoever handles it chooses the restart, and TESSERA delivers the same request once
+more. It waits before each delivery after the first: 50 to 100 ms, then twice as long each time, and 2.5 to
+5 seconds in the end; only after `BindingNotRetained`, which says nothing of the home's load, not at all.
+The handler may stand anywhere above in the process that asked. It never sees the request ID, so it cannot
+take another one by mistake.
 
 ```smalltalk
 sell: anOrderId for: aSession
     | var left |
     left := 5.
-    ^ [ Tessera atomicOn: stock requestId: (aSession requestId: anOrderId) send: #sellOneFor: withArguments: { anOrderId } ]
+    ^ [ Tessera
+            atomicOn: stock
+            requestId: (aSession requestId: anOrderId)
+            send: #sellOneFor:
+            withArguments: { anOrderId } ]
         on: TesseraUnavailable
         do: [ :e |
             left := left - 1.
@@ -53,20 +58,56 @@ sell: anOrderId for: aSession
             e pass ]
 ```
 
-`canSendAgain` is false where the same request would never be answered otherwise: malformed, past a
-bound, or without a route to the home. How often to try is the caller's to say; without a handler the
-signal goes on as any other. A strict query that got no answer offers the restart too.
+Here `stock` is an instance variable that holds the stand-in. How often to try is the caller's to say, and
+there should be an end to it: a request that uses up its home's memory ends without an answer each time,
+and each time its outcome is unknown. Without a handler the signal goes on as any other. A strict query that got no answer offers the restart
+too.
+
+**Ask `canSendAgain` before you choose.** It is true where the same delivery may be answered later: the
+outcome is unknown, no leader is known, or the home refused the request for a reason that can end by
+itself, as a full queue, a session that it cannot verify yet, or too many open sessions. It is false
+
+- for a request that is malformed or another caller's, and for one that passes a bound of the profile
+  (`LimitExceeded`, but for `openSessions`), as long as the request and what it works on are as they are;
+- where no route leads to the home;
+- in another process than the one that asked, as for whoever waits for a future: the request may be
+  answered all the same, so send it again yourself, under the same request ID;
+- once the handler has ended.
+
+A handler runs on top of the signal that it handles, so the restart of that request is still there for
+whatever fails in the handler. `canSendAgain` tells the two apart, and `invokeRestart:` alone does not.
 
 Many requests at once take an answer plan of ManyTalk, since a handler outside `parallelCollect:` hears
 of a lost answer only when the others have been ended:
 
 ```smalltalk
-ids
-    parallelCollect: [ :id | Tessera atomicOn: stock requestId: id send: #sellOneFor: withArguments: { 1 } ]
-    answering: (AnswerPlan on: TesseraUnavailable choose: #sendAgain with: #() times: 9)
+sellAll: someOrderIds for: aSession
+    | shop requestIds |
+    shop := stock.
+    requestIds := someOrderIds collect: [ :each | aSession requestId: each ].
+    ^ requestIds
+        parallelCollect: [ :id |
+            Tessera atomicOn: shop requestId: id send: #sellOneFor: withArguments: { id token utf8Decoded } ]
+        answering: (AnswerPlan on: TesseraUnavailable choose: #sendAgain with: #() times: 9)
 ```
 
-The block captures the request IDs, which are values, and not the session, which is its process's own.
+Each callback runs in a process of its own and has its own nine. It captures the stand-in from a
+temporary and the request IDs, which are values. It cannot capture the session, nor `stock` itself, since
+an instance variable is read from its object, and both belong to the process that calls.
+
+A plan knows the restart by its name alone, and takes every `TesseraUnavailable` that nobody handles in
+the callback. So a callback asks nothing else inside a handler of its own for `TesseraUnavailable`: where
+that fails too, the plan finds the restart of the first request, sends that one again, and nobody hears
+of the second failure. Ask after the handler, there and everywhere:
+
+```smalltalk
+sell: anOrderId orLookAt: anotherStock for: aSession
+    | sold |
+    sold := [ self sell: anOrderId for: aSession ] on: TesseraUnavailable do: [ :e | e return: nil ].
+    ^ sold ifNil: [ anotherStock count ]
+```
+
+The first sale may still have been made. Who sends it again later, under its request ID, hears of it.
 
 ## A home's responses (`TesseraResponse`)
 
@@ -84,7 +125,7 @@ A caller below the façade — a raw delivery (`Tessera attemptOn:…`), another
 | `#sessionRetired` | yes | the key's session was compacted at the home (§1.4 rule 1, ahead of every other rule); `disposition` is `#NoAdmissions`, `#HadAdmissions`, or nil once the home dropped the record of it (§1.5) | as `TesseraSessionRetired` above |
 | `#closed` | yes | a request to close a session (`TesseraSessionClose`) committed `SessionClose`, or found it committed; `revision` is the first closure's (§1.5) | done; it closes the session at this home only, the authority closes it everywhere |
 | `#outcomeUnknown` | no | the attempt may or may not have committed (§2.5) | retry the same key |
-| `#notAdmitted` | no | this delivery proposed nothing; `text` names why: `QueueFull`, `BindingNotRetained`, `SessionUnverified`, `AllocationExhausted` (the home's reservation of OIDs or effect IDs is spent while the identity authority cannot be reached; the home asks it for a further range, and the same key commits once it answers, §1.1.1), `OutboxBacklogExceeded` (the home's outbox has no room for the request's effects, §2.4), `ResourceExhausted` (the group's storage for requests is full, §2.4), `UnstagedDependency` (a declared dependency of another home was not staged before the turn, §1.2 rule 3: its supplier did not answer within the staging deadline, the leader shed the attempt before it took a staging place because its own probe of that home had just failed (rule 8), its answer did not verify, or nothing is published under its OID; on TM1's one-replica log, which reaches no other home, every such declaration), `LimitExceeded(…)` (a bound of the profile: `transitionBytes`, `resultBytes`, `effectBytes`, `turnWork`…; `stagedBytes` when what the request declares does not fit the staged-byte bound, §1.2 rule 6) | retry the same key, except for `LimitExceeded`, which repeats; `OutboxBacklogExceeded` repeats while the outbox is full, and in Phase 0a nothing drains it; `ResourceExhausted` until a checkpoint lets the voters drop their logs' prefix |
+| `#notAdmitted` | no | this delivery proposed nothing; `text` names why: `QueueFull`, `BindingNotRetained`, `SessionUnverified`, `AllocationExhausted` (the home's reservation of OIDs or effect IDs is spent while the identity authority cannot be reached; the home asks it for a further range, and the same key commits once it answers, §1.1.1), `OutboxBacklogExceeded` (the home's outbox has no room for the request's effects, §2.4), `ResourceExhausted` (the group's storage for requests is full, §2.4), `UnstagedDependency` (a declared dependency of another home was not staged before the turn, §1.2 rule 3: its supplier did not answer within the staging deadline, the leader shed the attempt before it took a staging place because its own probe of that home had just failed (rule 8), its answer did not verify, or nothing is published under its OID; on TM1's one-replica log, which reaches no other home, every such declaration), `LimitExceeded(…)` (a bound of the profile: `transitionBytes`, `resultBytes`, `effectBytes`, `turnWork`…; `stagedBytes` when what the request declares does not fit the staged-byte bound, §1.2 rule 6; `openSessions`, which ends once a session closes at the home, §1.4) | retry the same key, after a wait, but at once after `BindingNotRetained`; `LimitExceeded` repeats, except for `openSessions`; `OutboxBacklogExceeded` repeats while the outbox is full, and in Phase 0a nothing drains it; `ResourceExhausted` until a checkpoint lets the voters drop their logs' prefix |
 | `#redirect` | no | this replica does not lead; `text` hints the leader | send to the leader, same key |
 | `#malformed`, `#unauthorized` | no | refused before acceptance; a request to close another caller's session is `#unauthorized` | fix the request |
 | `#read` | yes | a strict query's result; `revision` its observation's | done |

@@ -75,11 +75,15 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### Sending a request again (2026-12-29)
 
-- **The restart `#sendAgain`.** Where a request or a strict query got no answer that may come later, `TesseraUnavailable`
-  is signalled under it. A handler anywhere above chooses it, or an `AnswerPlan` around `parallelCollect:`, and the same
-  request is delivered once more under its key, after a wait that grows. The handler never sees the key, so it cannot take
-  another one and have the work done twice. `canSendAgain` says whether it is offered. Nothing changes for whoever does not
-  choose it ([docs/answers.md](docs/answers.md)).
+- **The restart `#sendAgain`.** Where a request or a strict query got no answer that may come later,
+  `TesseraUnavailable` is signalled under it. A handler anywhere above chooses it, or an `AnswerPlan` around
+  `parallelCollect:`, and the same request is delivered once more under its key, after a wait that grows. The handler
+  never sees the key, so it cannot take another one and have the work done twice. `canSendAgain` says whether it is
+  offered for that very request, also in a handler of another ([docs/answers.md](docs/answers.md)).
+- **The façade waits before it sends a refused request again by itself.** Its three deliveries followed one another
+  without a pause, at a home whose queue was full too. They keep the backoff of the specification's Appendix A now, 50
+  to 100 ms and then twice as long, so that a request that is refused three times is heard of after 150 to 300 ms. One
+  that passes a bound of the profile is not sent again: it is refused at every attempt.
 
 ### Keys at a recovered replica (2026-12-29)
 

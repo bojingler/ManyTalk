@@ -12,7 +12,7 @@ TesseraRouter class >> answerOf: aResponse [
 	aResponse kind == #mutationRequiresRequest ifTrue: [
 		^ TesseraMutationRequiresRequest new signal: 'a send from outside any request stored into a published object; send it as a request (TESSERA §1.1.4, R5.6)' ].
 	aResponse kind == #queryFailed ifTrue: [ ^ (TesseraRejected outcome: aResponse outcome) signal: 'the query failed at its home' ].
-	^ TesseraUnavailable new signal: 'the home answered ' , aResponse printString
+	^ (TesseraUnavailable for: aResponse) signal
 ]
 
 { #category : #references }
@@ -36,24 +36,32 @@ TesseraRouter class >> forward: aSelector arguments: anArray to: aStandIn [
 			(self query: (self queryOf: aSelector arguments: anArray to: aStandIn) references: (self referencesOf: anArray) timeline: aStandIn timeline home: (TesseraOids homeOf: aStandIn oid))
 				ifNil: [ ^ TesseraUnavailable new signal: 'no route to the home of ' , aStandIn printString ] ]
 		by: [ :response | self answerOf: response ]
+		repeating: 0
 ]
 
 { #category : #routing }
-TesseraRouter class >> answer: aDelivery by: anAnswer [
-	"What anAnswer makes of the response that aDelivery brings. Where that is no answer and may come later (TesseraResponse mayComeLater), anAnswer signals TesseraUnavailable under the restart #sendAgain: whoever handles the signal, anywhere above, or an AnswerPlan around the work, chooses it by its name, and aDelivery is made anew, after a wait: 100 ms at first, then twice as long each time, 5 s at most, the half of it by chance. Whoever chooses says nothing of the request, and so cannot send another one in its place."
-	| var wait random |
-	wait := 100.
-	random := Random new.
+TesseraRouter class >> answer: aDelivery by: anAnswer repeating: anInteger [
+	"What anAnswer makes of the response that aDelivery brings. Where that is no answer, and one may come later (TesseraResponse mayComeLater), aDelivery is made anew: by itself up to anInteger times where the home did not admit it; otherwise where whoever handles TesseraUnavailable, anywhere above in this process, or an AnswerPlan around the work, chooses the restart #sendAgain, under which I signal it, once for each choice. Whoever chooses says nothing of the request, and so cannot send another one in its place.
+	Before each further delivery stands the client's backoff of TESSERA's Appendix A (Client retry: from 50 ms to 5 s, exponential, with jitter below the cap): 50 to 100 ms at first, then twice as long each time, 2.5 to 5 s in the end; none after BindingNotRetained."
+	| var left var backoff var random |
+	left := anInteger.
+	backoff := 50.
+	random := nil.
 	[ true ] whileTrue: [ | response |
 		response := aDelivery value.
 		response mayComeLater ifFalse: [ ^ anAnswer value: response ].
-		[ ^ anAnswer value: response ]
-			withRestart: #sendAgain
-			offering: #()
-			report: 'send the same again, after a wait'
-			do: [ ].
-		SystemClock sleepMillis: wait // 2 + (random nextInt: wait // 2).
-		wait := wait * 2 min: 5000 ]
+		(response kind = #notAdmitted and: [ left > 0 ])
+			ifTrue: [ left := left - 1 ]
+			ifFalse: [
+				[ ^ (TesseraUnavailable for: response) offerToSendAgain; signal ]
+					withRestart: #sendAgain
+					offering: #()
+					report: 'send the same again, after a wait'
+					do: [ ] ].
+		response isSentAgainAtOnce ifFalse: [
+			random ifNil: [ random := Random new ].
+			SystemClock sleepMillis: backoff + (random nextInt: backoff).
+			backoff := backoff * 2 min: 2500 ] ]
 ]
 
 { #category : #private }

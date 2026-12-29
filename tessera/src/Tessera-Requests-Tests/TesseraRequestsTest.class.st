@@ -577,12 +577,12 @@ TesseraRequestsTest >> testTheFacadeSignalsASessionsAnswers [
 
 { #category : #tests }
 TesseraRequestsTest >> testAPreconditionPastTheWorkBoundIsNotAdmitted [
-	"A precondition is part of the turn's work (TesseraProfile turnWork; hood item H3): one that never ends is stopped at the bound, the request is NotAdmitted(LimitExceeded(turnWork)) at each of the façade's attempts (TesseraUnavailable), and the operation never runs."
+	"A precondition is part of the turn's work (TesseraProfile turnWork; hood item H3): one that never ends is stopped at the bound, the request is NotAdmitted(LimitExceeded(turnWork)), which the façade does not send again (TesseraUnavailable), and the operation never runs."
 	| shop text |
 	shop := root.
 	self on: shop request: 'p0' stock: 'widget' count: 2.
 	text := [ Tessera atomicOn: shop requestId: (session requestId: 'p1') provided: { [ shop spin > 0 ] } do: [ shop reserve: 1 of: 'widget' ] ] on: TesseraUnavailable do: [ :e | e return: e messageText ].
-	self assert: text = 'not admitted: LimitExceeded(turnWork)' description: 'NotAdmitted at each attempt'.
+	self assert: text = 'not admitted: LimitExceeded(turnWork)' description: text.
 	self assert: (shop countOf: 'widget') equals: 2
 ]
 
