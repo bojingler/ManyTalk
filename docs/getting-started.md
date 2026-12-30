@@ -1350,8 +1350,8 @@ Beside the statement, the known limits of 0.11:
 - An image of 0.10 or older is refused and has to be rebuilt (section 2); before 1.0 no older image
   format is read (D201).
 - Many short pieces of work inside one transaction scale less than outside one: bodies of about 10 µs
-  read about 3.6 to 3.9 times the speed of one worker on 15 workers with the JIT on. 0.10 is held to
-  at least 2.5 times; 5 times stays an open target, bound to no release (D242).
+  read about 3.5 to 3.9 times the speed of one worker on 15 workers with the JIT on. 0.11 is held to
+  at least 2.5 times; 5 times stays an open target, bound to no release (D263).
 - A Set, Dictionary or Bag of more than 64 slots enumerates its elements in another order than in 0.8 and before,
   which no program may rely on (§11.2). A block that removes *other* elements from the collection it
   is walking may miss some of those that stay and meet some twice: enumerate a copy, or collect

@@ -4220,9 +4220,9 @@ P1.3's release-candidate pass satisfy:
    (the cold doits 3.02×); less D38's margin, about 0.83 (5× under 6.04× at 0.1), that is 2.43×,
    rounded to the half: 2.5×. A known limit whose cause the CHANGELOG and ADR-021's and ADR-036's
    notes record. At least 2.5× in the 0.9 series too, read with the JIT on (the administrator's
-   decision D208, slice WS-R090; WS-P15 read 3.43×), and in the 0.10 series (D242): 5× stays an open
-   target, bound to no release. Every other series, and headings without a version, keep 5×, unless a
-   new decision says otherwise.
+   decision D208, slice WS-R090; WS-P15 read 3.43×), in the 0.10 series (D242) and in the 0.11
+   series (D263): 5× stays an open target, bound to no release. Every other series, and headings
+   without a version, keep 5×, unless a new decision says otherwise.
 
 `--with-benches` then reruns the regression rows — `cargo build --release -p manytalk` and
 `MANYTALK_JIT=on cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling

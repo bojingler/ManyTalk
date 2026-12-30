@@ -112,9 +112,9 @@ The section's contract, which P1.1's pass and P1.3's release-candidate pass of
    runs 2.85 to 3.08×; the cold doits 3.02×), less D38's margin (about 0.83, 5× under 6.04×), 2.43×,
    rounded to the half: 2.5×; a known limit whose cause ADR-021's and ADR-036's notes record. At
    least 2.5× in the 0.9 series too, read with the JIT on (the administrator's decision D208, slice
-   WS-R090; WS-P15 read 3.43×), and in the 0.10 series (D242): 5× stays an open target, bound to no
-   release. Every other series, and a heading without a version, keep 5×, unless a new decision adds
-   a row.
+   WS-R090; WS-P15 read 3.43×), in the 0.10 series (D242) and in the 0.11 series (D263): 5× stays an
+   open target, bound to no release. Every other series, and a heading without a version, keep 5×,
+   unless a new decision adds a row.
 
 ``--with-benches`` reruns the regression rows: ``cargo build --release -p manytalk`` and
 ``MANYTALK_JIT=on cargo bench -p mt-conformance --bench family_costs -- --runs 3 --only scaling
@@ -295,6 +295,7 @@ CHECKS = (
 # rounded to the half: 2.5× —, a known limit whose cause ADR-021's and ADR-036's notes record. 0.9
 # (the administrator's decision D208, 2026-12-22; slice WS-R090): the same 2.5×, read with the JIT on
 # (D206; WS-P15 read 3.43×), 5× an open target bound to no release. 0.10 (D242, 2026-12-26): as 0.9.
+# 0.11 (D263, 2026-12-30): as 0.10.
 # A series without a row, and a heading without a version, keep 5×, unless a new decision adds one.
 D38_BY_SERIES = {
     (0, 8): (2.5, "D172: 2.5× for 0.8 alone, the bench row's 2.93× less D38's margin (about "
@@ -302,6 +303,8 @@ D38_BY_SERIES = {
     (0, 9): (2.5, "D208: 2.5× in the 0.9 series as in 0.8, read with the JIT on; a known limit; 5× an "
                   "open target, bound to no release"),
     (0, 10): (2.5, "D242: 2.5× in the 0.10 series as in 0.9, read with the JIT on; a known limit; 5× an "
+                   "open target, bound to no release"),
+    (0, 11): (2.5, "D263: 2.5× in the 0.11 series as in 0.10, read with the JIT on; a known limit; 5× an "
                    "open target, bound to no release"),
 }
 
