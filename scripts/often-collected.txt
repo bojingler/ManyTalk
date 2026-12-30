@@ -21,12 +21,16 @@ ConformanceOfferEndingTest
 ConformanceOfferWakeTest
 ConformanceScopeBodyOfferTest
 ConformanceTransferOfferTest
+ConformanceZeroDivideOfferTest
 ConformanceRestartOfferTest
 ConformanceAnswerPlanTest
 ConformanceScopePlanTest
 ConformanceAnsweredTransactionTest
 ConformanceAuthorityPlanTest
 StructuredPlanTest
+
+# The next settled child of a task scope
+ConformanceNextSettledTest
 
 # Restarts
 ConformanceRestartTest
