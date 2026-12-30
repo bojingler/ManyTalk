@@ -95,8 +95,9 @@ for Python (2025). What is unusual here is to have them all in one Smalltalk tha
 
 **Speed:** on a Mac with an M4 Max, many small independent pieces of work ran 10.1 times as fast on 15 workers as on one, and
 inside one transaction 3.8 times. A hundred thousand tiny futures that one process starts one after the other gain nothing (253 ms on 15
-workers, 222 on one): `parallelCollect:` is made for those. These are [our own measurements](crates/mt-conformance/benches/RESULTS.md). We haven't
-compared the speed on one core with other Smalltalks yet, and expect to be slower.
+workers, 222 on one): `parallelCollect:` is made for those. These are our own measurements
+(`crates/mt-conformance/benches/RESULTS.md` in the repository). We haven't compared the speed on one core with other Smalltalks
+yet, and expect to be slower.
 
 ## Quickstart
 
