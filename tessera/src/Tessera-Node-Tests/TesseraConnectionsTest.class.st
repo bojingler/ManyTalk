@@ -481,7 +481,7 @@ TesseraConnectionsTest >> testALinkNobodyTookEndsWithoutAWord [
 
 { #category : #tests }
 TesseraConnectionsTest >> testALinkWhosePeerIsSilentEndsAlone [
-	"TM7's slice 7n: node-1 writes to node-3 and node-4 each second, as a voter does, and asked node-2 once, whose owner paused the link over that request and works on it for forty seconds. node-2 and node-3 are stepped and give their signs; node-4's loop is busy for nine seconds, is there again, and is then busy for good. Its link ends alone, with a word for the operator. The seconds are the readings given to the steps."
+	"TM7's slice 7n: node-1 writes to node-3 and node-4 each second, as a voter does, and asked node-2 once, whose owner paused the link over that request and works on it for forty seconds. node-2 and node-3 are stepped and give their signs; node-4's loop is busy for eight seconds, is there again, and is then busy for good. Its link ends alone, with a word for the operator. The seconds are the readings given to the steps; what is sent in one has some 15 ms of real time to arrive, and may come a second late without harm (with nine seconds and 6 ms it failed once on a busy machine: 2026-12-30)."
 	| one two three four links began second |
 	one := self voters: 'node-1'.
 	two := self voters: 'node-2'.
@@ -500,9 +500,9 @@ TesseraConnectionsTest >> testALinkWhosePeerIsSilentEndsAlone [
 				each stepAt: began + (count * 1000000).
 				each read: each accepted do: [ :link :payload | self assert: payload equals: #[1] ] ].
 			one read: links do: [ :link :payload | self fail: 'a sign is no message' ].
-			SystemClock sleepMillis: 2 ] ].
-	1 to: 9 do: [ :count | second value: count value: true ].
-	10 to: 14 do: [ :count | second value: count value: false ].
+			SystemClock sleepMillis: 5 ] ].
+	1 to: 8 do: [ :count | second value: count value: true ].
+	9 to: 14 do: [ :count | second value: count value: false ].
 	15 to: 22 do: [ :count | second value: count value: true ].
 	self assert: (links allSatisfy: [ :each | each isOpen ]).
 	self assert: reports isEmpty.
