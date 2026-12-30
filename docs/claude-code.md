@@ -538,9 +538,8 @@ server.
   browser changed since is refused `stale` to Claude, never overwritten unseen; a code tool given
   a workspace reports in its reply the latest changes made elsewhere since that workspace's last
   call; and a browser editor whose method changed shows "changed elsewhere", keeping your text.
-  What is missing today — Claude learning of your edits before it acts on them, the browser
-  showing who changed what, your approval asked before Claude replaces your version — is section
-  K's design ([ADR-035 K](adr/ADR-035-claude-code-mcp.md)), not built yet.
+  Claude is told of your edits before it acts on them, the browser's Changes view shows who changed what, and
+  your approval is asked before Claude replaces your version (section 12).
 - **Stopping.** `stop`, the page's **Stop server…**, or Ctrl-C (which removes both token files
   first; in a Windows console since slice WS-MC4) ends the server; Claude Code retries a dropped HTTP server five times, then marks
   it failed. A restart makes both tokens afresh, and the helper reads the new file: **Reconnect**
@@ -564,8 +563,8 @@ server.
   fixed port, the URL in a file that a restart rewrites — in a `.mcp.json` entry of the project's
   own, which then needs the hooks of section 5.1 and, for the session's own project, the plugin's
   server off (section 5.1).
-- **Read-only**: `manytalk serve --project . --mcp --mcp-tools read --port 8796` lists 14 tools —
-  browsing, the transcript, `image_info`, the diagnostics and `checkpoint`, which writes the change
+- **Read-only**: `manytalk serve --project . --mcp --mcp-tools read --port 8796` lists 15 tools —
+  browsing, the transcript, `image_info`, the diagnostics, `notices` and `checkpoint`, which writes the change
   journal alone — and no request on `/mcp` evaluates, changes code or cancels (section 8).
 
 ### 5.1 Hooks for an entry of your own
@@ -858,8 +857,8 @@ The workflow skill teaches it; this is its outline (ADR-035 F).
 - **Files edited on disk** while the image runs — by hand, a checkout, Claude Code's own edit of a
   Tonel file or its `/rewind` — are not taken into the image (F.4), but noticed: a call whose
   target's file changed is refused `filesChanged`, and the image is rebuilt from the files by a
-  rewind (section 11). Change a loaded package through the tools. Section K's design offers to take
-  such files in with the user's approval; not built yet.
+  rewind (section 11), or takes the files' changes in with `adopt_changes` once you have approved them
+  (section 12). Change a loaded package through the tools.
 - **Other writers** — you in the browser, another workspace — are told to Claude as notices heading
   its replies; its writes and evaluations wait until it has read them, every write carries the
   base it read, and replacing your version asks you first (section 12).
@@ -1032,7 +1031,7 @@ code, any of its process's authority, the application's files written. Allow by 
 project's `.claude/settings.json` for the team or `.claude/settings.local.json` for yourself.
 
 **The read-only profile**, `--mcp-tools read` (D.5), lists and answers browsing, the transcript,
-`image_info` and the diagnostics alone: no workspace, no evaluation, no code change, no cancel.
+`image_info`, the diagnostics, `notices` and `checkpoint` alone: no workspace, no evaluation, no code change, no cancel.
 
 - **Attached** (`serve --mcp --mcp-tools read`) it is a boundary for an agent that never sees the
   page's token: no request on `/mcp` evaluates or changes code, and the MCP token opens nothing
@@ -1222,9 +1221,8 @@ The workflow skill's section 9 tells Claude the same.
   `closed`, and calls in flight `restarted`: open a new workspace. Attached, the image cannot
   restart in place: `rewind_image` is refused with the fix, and a restart of the server recovers
   the same way (the supervisor holds the port across its child's restarts, but a rewind there is a
-  follow-up of slice WS-RJ2's). Claude has no way to take the changed files as they are into a unit: that waits
-  for the user's approval by MCP elicitation (ADR-035 K.4 item 6, slice WS-MV3); until then the
-  user rewinds or restarts.
+  follow-up of slice WS-RJ2's). To take the changed files as they are into a unit Claude sends `checkpoint` with
+  `accept: true`, which asks for your approval (section 12).
 - **Privacy** (J.8; [SECURITY.md](../SECURITY.md)). The journal keeps the sources of evaluations
   and their print strings — whatever Claude typed or an evaluation printed, secrets included — for
   the last five sessions, and every replaced source. No prompt text reaches it: the hooks pass

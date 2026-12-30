@@ -45,7 +45,7 @@ The detail, with more examples:
 | `Smalltalk at: #Foo put: x`, assignable globals | every global is sealed | a constant, a `var` class variable, or a service (an actor) |
 | redefining a class changes it in place | a layout change is a new version; old instances keep the old class | `classify_class`, then `define_class` with `newVersion` |
 
-## 1. Two roots: IdentityObject and ValueObject
+## 1. The roots: IdentityObject, ValueObject and RemoteObject
 
 `Object` is abstract, and an application's class descends from one of two of its direct subclasses
 (spec §1). The third, `RemoteObject`, is for TESSERA's remote objects alone (below):
@@ -219,8 +219,9 @@ operation that starts work elsewhere has a plain form and **one** form whose las
 `under:` (`futureUnder:`, `Task execute:under:`, `asSafeCallableUnder:`, `Generator on:under:`,
 `scope fork:under:`, `parallelCollect:under:`). Its argument is one plan: a `CapturePlan`, or an
 array literal of Symbols as the snapshot shorthand; borrows and allocation requests compose with
-`,`. Never put a facet in the selector (`futureSnapshotting:` is the specification's illustration;
-`manytalk lint --fix` rewrites it) and never name a binding in a plan (redundant: the lint reports
+`,`. An answer plan and supervision also have forms of their own (`futureAnswering:`, `fork:answering:`,
+`futureSupervised`). Never make up a selector for another facet (`futureSnapshotting:` is the specification's
+illustration; `manytalk lint --fix` rewrites it) and never name a binding in a plan (redundant: the lint reports
 it). Which construct fits which job, borrows and leases: `manytalk:concurrency`.
 
 ## 4. Value classes

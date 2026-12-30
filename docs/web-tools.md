@@ -454,7 +454,7 @@ The tool bars' buttons moved into the menus, none lost:
 
 | Menu | Entries |
 |---|---|
-| **Package ▾** | Find class…, New package…, Remove package… (the packages' Remove… before) and Export as Tonel |
+| **Package ▾** | Find class…, New package…, Edit package…, Remove package… (the packages' Remove… before) and Export as Tonel |
 | **Class ▾** | Class references, New class…, Remove class… (the classes' Remove…) and Export as Tonel |
 | **Protocol ▾** | New protocol… and Remove protocol… |
 | **Method ▾** | Implementors, Senders, New method… and Remove method… |
@@ -969,8 +969,8 @@ closes one through an access edge.
 
 #### Admission ledger and Collections
 
-**Admission ledger** (badge *diagnostics*) lists the ten counts of `RuntimeDiagnostics
-ledgerCounts`.
+**Admission ledger** (badge *diagnostics*) lists the first ten of the seventeen counts of
+`RuntimeDiagnostics ledgerCounts`.
 
 **Collections** (badge *diagnostics*, since slice WS-E8.4; ADR-021 D.7, E.1; §29.1, §31) lists the
 collector's counters of `RuntimeDiagnostics collections` (`diag.collections`): the stop-the-world
@@ -1076,7 +1076,7 @@ reaches (ADR-013), so the session holds no lease of its own.
 across the whole image:
 
 - `RuntimeDiagnostics leases` — every live lease with its kind (`exclusive`, `readOnly`,
-  `allocation` once WS-A8 lands), grant class (`ordinary`, or since M6 `transactionLocal` for a
+  `allocation`), grant class (`ordinary`, or since M6 `transactionLocal` for a
   grant a plan makes inside a transaction, with the age of its transaction in the **Transaction**
   column; ADR-020 I.8), state, holder (pid and the holder process's name), depth in its lease tree
   and coverage (`subtree`, `range`, `union`, `fresh`, `sharedStorage`), with totals by kind and
@@ -1085,7 +1085,7 @@ across the whole image:
 - `RuntimeDiagnostics scopes` — every live task scope, parallel collection and reduction with its
   kind, state, owner (pid and name), positions, unsettled members and whether it was cancelled;
 - and the counts of `ledgerCounts` that bound them (live leases, lease capacity, temporary
-  footprints, live structured operations, aggregate capacity, live regions).
+  footprints, live structured operations, aggregate capacity, live regions, offer channels, offers).
 
 Counts and pids only, never contents (§31); at most 50 records of each kind, the active leases and
 the open scopes first.
@@ -1101,8 +1101,7 @@ which has no region); before WS-A11.1 a record did not name the region it covers
 
 A row held or owned by this connection's task is marked. Records are rendered generically: a field
 the page does not know by name (one a later runtime appends, which the session answers as
-`field<n>`) gets a column of its own under that name, so WS-A8's allocation leases and temporary
-footprints appear without a change of the page.
+`field<n>`) gets a column of its own under that name and appears without a change of the page.
 
 ### The inspector
 
@@ -1146,7 +1145,8 @@ The tool bar has **Back** (along the trail of objects opened), **Refresh**, **Ob
   `instVarAt:` — name, class, print string, and **Inspect** for a field with state, which has a
   handle of its own —; a field whose value the session may not read reads *not readable from this
   session*, and Inspect still opens it. A protocol object lists none: its state is its protocol's
-  (§28.2);
+  (§28.2). A remote object's stand-in counts as a protocol object too, but lists the `oid` and the `timeline` of the
+  object that it stands for;
 - **Elements** (badge *lifecycle*, since slice WS-E9.2): the indexed elements a page of 64 at a
   time, read through `basicSize` and `basicAt:` (`inspect.elements`) — index, class, print string,
   and **Inspect** for an element with state, which has a handle of its own —, with **Previous** and
@@ -1497,7 +1497,7 @@ numbers its requests; the server answers each by id and pushes events without an
                       "stack": [ { "className": "SmallInteger", "selector": "/", "isBlock": false },
                                  { "className": "UndefinedObject", "selector": "DoIt",
                                    "isBlock": true },
-                                 { "className": "Array", "selector": "do:", "isBlock": false },
+                                 { "className": "LiteralArray", "selector": "do:", "isBlock": false },
                                  { "className": "UndefinedObject", "selector": "DoIt",
                                    "isBlock": false } ] } }
 
@@ -1505,8 +1505,8 @@ numbers its requests; the server answers each by id and pushes events without an
 { "id": 4, "result": "pong" }
 ```
 
-An `evaluationFailed` error's text is the exception's message text, or its description when it has
-no message of its own (`ToolSession >> failureText:`).
+An `evaluationFailed` error's text is the exception's class name and message text (`Error: hi`), or its description
+alone when it has no message of its own (`ToolSession >> failureText:`).
 
 Since slice WS-E8.4 (ADR-021 D.5, the error-report viewer; no debugger, D37 question 2) it also
 carries `stack`, the **logical stack** of the evaluation at the signal (§31: a debugger
@@ -1708,7 +1708,7 @@ unnamed process).
   `running`, `waiting`, `terminal`; `waitKind` a wait's logical kind or `null`; `inTransaction`
   `true` for a process that runs a transaction, inside an attempt or at its retry point, as
   `diag.attempts` lists it — ADR-019 N, since M5);
-- `ledger` the ten counts of `RuntimeDiagnostics ledgerCounts` under their names.
+- `ledger` the first ten counts of `RuntimeDiagnostics ledgerCounts` under their names.
 
 Since slice WS-E9.2 (the administrator's decision D43; ADR-022 L.5 as amended) every row also
 carries `workers` — the workers active for the process now: the one running it, those running its
@@ -2225,7 +2225,7 @@ No record carries an attempt, a tentative allocation or, from M6, a transaction-
   [{ kind, state, ownerPid, ownerName, positions, unsettled, cancelled }] }`, `kind` `scope`,
   `collect`, `do`, `collectTransfer`, `fold`, `fixedTree` or `associative`, `state` `open`,
   `settling`, `settled` or `exited`, `unsettled` summed over them all;
-- and `ledger` the counts 9 and 11 to 15 of `RuntimeDiagnostics ledgerCounts` under their names.
+- and `ledger` the counts 9 and 11 to 17 of `RuntimeDiagnostics ledgerCounts` under their names.
 
 It is **bounded** like `diag.actors`: at most `limit` records of each kind (1 to 1000, default 50;
 an invalid `limit` is a `badRequest`), the active leases and the open scopes first, the totals
@@ -2538,7 +2538,7 @@ It answers `{ pattern, total, limit, classes: [{ name, package, match }] }`: `to
 `classes` at most `limit` of them (50 when absent, 1 to 1000), each with the package the browser
 lists it under. A retired version is never found, an empty pattern finds nothing; `badRequest` for a
 missing pattern or a mistyped limit. The names are read in place, character by character, about 55
-ms a query over the image's 585 classes in a release build.
+ms a query over 585 classes in a release build.
 
 `code.references { name, from?, limit? }` answers the methods of the classes bound to their names
 whose literal frame, or the literal frame of one of their blocks, holds the global binding of the
@@ -3175,7 +3175,7 @@ Error tags:
 - `badRequest` (not a JSON object, `op` not a string, `args` not an object, a missing or mistyped
   argument — the `id` is echoed when there was one, `null` otherwise);
 - `unknownOperation`;
-- `evaluationFailed` (the exception's `description`, and since WS-E8.4 its logical `stack`);
+- `evaluationFailed` (the exception's class name and text, and since WS-E8.4 its logical `stack`);
 - `notFound` (an unknown package, class or selector in a `code.*` request, a ref the inspector keeps
   nothing under, a pid no connection has in `server.cancelConnection`);
 - `unavailable` (`server.stop` and `server.cancelConnection` without a listener actor);
@@ -3400,8 +3400,7 @@ and every session among them, so such a test is `skipped` with the reason "sched
 every process of a served image: run this test with manytalk test --project".
 
 A run is not the conformance runner: kernel tests need `manytalk test`'s fresh process, and their
-failures in a live image are expected — in a served image `Kernel-Tests` reads 872 passed, 40
-failed, 3 errors and 95 skipped. It uses the session's image with its changes, under its executor,
+failures in a live image are expected. It uses the session's image with its changes, under its executor,
 with no seeds, and what a test leaves behind stays in the image.
 
 Refusals, before any test runs: `badRequest` for a mistyped argument, `notFound` for a class that is
@@ -3546,7 +3545,7 @@ each in constant time (`ServerConnection >> presents:`):
   records its pid, and runs the `ToolSession` (`serveAs:token:queue:control:`, then `run`), which
   spawns the session's **evaluator actor**, `session <n> evaluations`, a `ToolEvaluator`.
 
-The split's line is `ToolSession class >> evaluatorOperations`: `eval.evaluate`, `inspect.object`,
+The split's line is `ToolSession class >> evaluatorOperations`: `eval.evaluate`, `test.run`, `inspect.object`,
 `inspect.fields`, `inspect.id`, `inspect.release`, `inspect.elements`, `diag.owner` and
 `lifecycle.regions` — the evaluation and every operation that reads what it answered — are forwarded
 to the evaluator, the request's text as it arrived, one actor request each.
@@ -3798,9 +3797,9 @@ the file name through `WebAssets fileNameFor:` (only the paths of the asset tabl
 a request cannot name a file) and reads it with `SystemFile read:` on every request — edit, reload,
 done.
 
-`SystemFile read:` is the `fileRead` primitive of `mt-net`, the image's only way to the file system;
-the CLI host grants it the canonical `--assets-dir` directory alone and refuses every other path and
-every read without the flag (`crates/manytalk/src/host.rs`).
+`SystemFile read:` is the `fileRead` primitive of `mt-net`, the image's way to the page's files;
+the CLI host grants it the canonical `--assets-dir` directory, beside the directory of `--sources-dir` or the project's,
+and refuses every other path and every read without a grant (`crates/manytalk/src/host.rs`).
 
 When the page is finished, run `python3 web/embed.py`, rebuild the image and commit the regenerated
 `WebAssets.class.st` together with `web/`.

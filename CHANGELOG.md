@@ -161,9 +161,10 @@ with one of these names is refused when its image is built: give it another name
 
 ### Performance
 
-With the JIT on, 0.11.0 held its two ratified checks on the release machine: on 15 workers, parallel pieces of work of 10 µs
-ran 10.11 times as fast as on one (at least 8), and pieces of 100 µs inside one transaction 8.82 times (7). Pieces of 10 µs
-inside one transaction ran 3.84 times as fast (at least 2.5; D263). 0.10.2 read 10.08, 8.66 and 3.70 in the same night.
+With the JIT on, 0.11.0 held its two ratified checks on the release machine. Each compares an inline sequential arithmetic loop
+with a `parallelCollect:` operation of the same arithmetic on 15 workers: pieces of 10 µs ran 10.11 times as fast as the loop
+(at least 8), and pieces of 100 µs inside one transaction 8.82 times (7). Pieces of 10 µs inside one transaction ran 3.84 times
+as fast (at least 2.5; D263). 0.10.2 read 10.08, 8.66 and 3.70 in the same night.
 
 - **As fast as 0.10.2:** ordinary programs with the JIT on, though every send now asks whether its receiver is a remote object:
   sends and small whole programs stand at 1.00 of its time, `perform:` at 1.03. Interpreted programs take 1 to 3 % longer.
@@ -419,6 +420,13 @@ inside one transaction ran 3.84 times as fast (at least 2.5; D263). 0.10.2 read 
 
 ### Fixed
 
+- **The pages for readers say what 0.11 does.** They were read whole against the program (D264).
+  [What is different](docs/what-is-different.md) and the glossary name the third kind of object, `RemoteObject`. The
+  guides from which Claude learns ManyTalk know restarts, answer plans, supervised children, the parts of a shared storage that
+  can be lent, and what becomes of a transaction that a handler leaves; until now Claude was told that a future takes
+  no answer plan. Numbers, lists and "not built yet" are put right in
+  [Getting started](docs/getting-started.md), [Security](SECURITY.md), [Web tools](docs/web-tools.md),
+  [Claude Code](docs/claude-code.md) and the overviews.
 - **On macOS the memory of a deep recursion goes back to the system** (§27.6.1; ADR-003's amendment), once its process
   has left it or has ended. 0.10.2 keeps it for the next deep recursion: about 1 GB after one that has reached the
   limit, and after several at once about as much as ran at the same time. Here some 80 MB are left after 24 of them.
@@ -781,7 +789,7 @@ inside one transaction ran 3.84 times as fast (at least 2.5; D263). 0.10.2 read 
   garbage collection get in between two handlers, and other processes have their turn at the end of a quantum. That
   all these handlers end together is one step, in which each is compared with the others.
 - **Short pieces of work inside one transaction scale less than we want** (D263): the 0.11 series is held to
-  2.5 times one worker's speed on 15 workers, as 0.9 and 0.10 were; 5 times stays an open target.
+  2.5 times the speed of a sequential loop on 15 workers, as 0.9 and 0.10 were; 5 times stays an open target.
 - **A worker can still hold up the processes in its queue while every other worker is busy** (§27.2):
   during one long computation in the runtime, such as the product of two very large integers or a long compilation; during
   a call when no other worker is free of such calls, with `--workers 1` for example; and while `serve`

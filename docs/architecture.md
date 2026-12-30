@@ -50,13 +50,15 @@ class and size, its identity hash and its ownership tag. Immediates are tagged w
 formats, Strings, identity hashes and object IDs follow.
 
 [The two header words][2.1] · [Immediates][2.2] · [Formats][2.3] · [Strings][2.4] ·
-[Identity hashes and object IDs][2.5]
+[Identity hashes and object IDs][2.5] ·
+[Comparing two values][2.6]
 
 [2.1]: architecture/object-header.md#the-two-header-words
 [2.2]: architecture/object-header.md#immediates
 [2.3]: architecture/object-header.md#formats
 [2.4]: architecture/object-header.md#strings
 [2.5]: architecture/object-header.md#identity-hashes-and-object-ids
+[2.6]: architecture/object-header.md#comparing-two-values
 
 ### 3. [Ownership and authority](architecture/ownership-and-authority.md)
 
@@ -69,7 +71,9 @@ read and write, the quiescence handshake and the attempt modes complete it.
 [The access barrier][3.3] · [What primitives may read and write][3.4] ·
 [Closures and method installation][3.5] · [The rule for future writers][3.6] ·
 [The quiescence handshake][3.7] · [Transaction-local grants][3.8] · [The memory model][3.9] ·
-[Attempt modes][3.10]
+[Attempt modes][3.10] ·
+[Allocation under a selected region][3.11] ·
+[Returning a lease][3.12]
 
 [3.1]: architecture/ownership-and-authority.md#the-authority-structures
 [3.2]: architecture/ownership-and-authority.md#the-authority-tables-and-the-tag-budget
@@ -81,6 +85,8 @@ read and write, the quiescence handshake and the attempt modes complete it.
 [3.8]: architecture/ownership-and-authority.md#transaction-local-grants
 [3.9]: architecture/ownership-and-authority.md#the-memory-model
 [3.10]: architecture/ownership-and-authority.md#attempt-modes
+[3.11]: architecture/ownership-and-authority.md#allocation-under-a-selected-region
+[3.12]: architecture/ownership-and-authority.md#returning-a-lease
 
 ### 4. [Processes, scheduler, ledger](architecture/processes-and-scheduler.md)
 
@@ -112,7 +118,8 @@ designs that are parked or Proposed.
 [Semispaces, handles and the store site][5.1] · [Collection rounds][5.2] ·
 [The parallel copy][5.3] · [Sliding compaction][5.4] · [When the heap compacts][5.5] ·
 [The frozen code region][5.6] · [The re-form][5.7] · [The heap rule and the ceiling][5.8] ·
-[The count-up][5.9] · [Weak references][5.10] · [The heap on Windows][5.11]
+[The count-up][5.9] · [Weak references][5.10] · [The heap on Windows][5.11] ·
+[The process-local young space][5.12]
 
 [5.1]: architecture/heap-and-collector.md#semispaces-handles-and-the-store-site
 [5.2]: architecture/heap-and-collector.md#collection-rounds
@@ -125,6 +132,7 @@ designs that are parked or Proposed.
 [5.9]: architecture/heap-and-collector.md#the-count-up
 [5.10]: architecture/heap-and-collector.md#weak-references
 [5.11]: architecture/heap-and-collector.md#the-heap-on-windows
+[5.12]: architecture/heap-and-collector.md#the-process-local-young-space
 
 ### 6. [Transactions](architecture/transactions.md)
 
@@ -165,7 +173,9 @@ compiler's output byte for byte.
 [Capture and authority plans][7.3] · [Sealed class-side state][7.4] · [The class-side forms][7.5] ·
 [Initialization rules][7.6] · [Shared facilities][7.7] ·
 [Packages, declarations and the image format][7.8] · [The one writer][7.9] ·
-[The in-image compiler][7.10]
+[The in-image compiler][7.10] ·
+[How deep a source nests][7.11] ·
+[Protected selectors: equality and hashes][7.12]
 
 [7.1]: architecture/syntax-sources-image.md#standard-smalltalk-first
 [7.2]: architecture/syntax-sources-image.md#immutable-temporaries
@@ -177,6 +187,8 @@ compiler's output byte for byte.
 [7.8]: architecture/syntax-sources-image.md#packages-declarations-and-the-image-format
 [7.9]: architecture/syntax-sources-image.md#the-one-writer
 [7.10]: architecture/syntax-sources-image.md#the-in-image-compiler
+[7.11]: architecture/syntax-sources-image.md#how-deep-a-source-nests
+[7.12]: architecture/syntax-sources-image.md#protected-selectors-equality-and-hashes
 
 ### 8. [Level 0](architecture/level0.md)
 
@@ -200,7 +212,10 @@ classes defined at run time and the §34.4 baseline.
 
 [The three phases][9.1] · [The corpus][9.2] · [The library's everyday protocol][9.3] ·
 [The primitive table and the versions][9.4] · [Defining classes at run time][9.5] ·
-[The §34.4 baseline][9.6]
+[The §34.4 baseline][9.6] ·
+[The classes the runtime knows by name][9.7] ·
+[Array literals and Arrays][9.8] ·
+[The hashed collections' one walk][9.9]
 
 [9.1]: architecture/bootstrap-and-corpus.md#the-three-phases
 [9.2]: architecture/bootstrap-and-corpus.md#the-corpus
@@ -208,6 +223,9 @@ classes defined at run time and the §34.4 baseline.
 [9.4]: architecture/bootstrap-and-corpus.md#the-primitive-table-and-the-versions
 [9.5]: architecture/bootstrap-and-corpus.md#defining-classes-at-run-time
 [9.6]: architecture/bootstrap-and-corpus.md#the-344-baseline
+[9.7]: architecture/bootstrap-and-corpus.md#the-classes-the-runtime-knows-by-name
+[9.8]: architecture/bootstrap-and-corpus.md#array-literals-and-arrays
+[9.9]: architecture/bootstrap-and-corpus.md#the-hashed-collections-one-walk
 
 ### 10. [The web tools and the code-modification path](architecture/web-tools-and-mcp.md)
 
@@ -236,7 +254,7 @@ endpoint, with a change journal, a change stream, approvals, recovery and the Cl
 
 The paths below are in no part; `tools/architecture_check.py` reads these tables' first column as
 patterns of the map (D194) and wants a reason in the second. Everything else the repository tracks
-is in a part. A row may name a path the tree does not hold yet (`tessera`).
+is in a part.
 
 ### Tests
 
@@ -262,4 +280,4 @@ takes it back.
 | `conformance` | The conformance matrix and the stages' plans: data the gates read ([conformance](conformance.md)) |
 | `tools` · `scripts` · `.cargo` · `rust-toolchain.toml` · `.gitignore` · `.gitattributes` | The development's tools, gates, scripts and settings ([the development guide](development.md)); a tool a part describes is in that part |
 | `spikes` | Experiments of the design rounds, recorded in their ADRs; nothing of ManyTalk is built from them |
-| `tessera` | TESSERA, an application project in the tree once its branch merges: its own documents and its design record (ADR-T01) describe it; what it adds to the kernel is in the parts |
+| `tessera` | TESSERA, an application project in the tree: its own documents and its design record (ADR-T01) describe it; what it adds to the kernel is in the parts |

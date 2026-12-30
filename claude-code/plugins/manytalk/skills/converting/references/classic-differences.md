@@ -78,13 +78,25 @@ every break of the assign-once rule outside a `#classic` package.
 "=> statement after ^ is unreachable"
 ```
 
+## Errors and cleanup
+
+| Classic | ManyTalk | Write instead |
+|---|---|---|
+| `[ … ] ifCurtailed: [ ^ nil ]`, `[ … ] ensure: [ ^ x ]` that swallow an error | where nobody in the process handles the error, the block runs, the `^` is not performed, and the process ends by the error; so it is for an error that leaves a transaction or the body of a task scope. Under a handler further out the `^` still decides the answer | `[ … ] on: Error do: [ :e \| e return: nil ]` |
+
+```smalltalk refused
+[ 1 / 0 ] ifCurtailed: [ ^ 5 ]
+"=> ZeroDivide"
+```
+
 ## Errors across processes
 
 A failure inside a future, a task or an actor's turn does not hand the caller the original
 exception object: it crosses as a description (class, message text, declared fields), rebuilt on
 the caller's side as a fresh, non-resumable exception or delivered as that description. Code that
-resumed, retried or inspected the payload of an exception from another process is rewritten to
-compute what it needs where the error happens (`manytalk:concurrency`).
+resumed, retried or inspected the payload of an exception from another process is rewritten: it
+computes what it needs where the error happens, or it offers a restart there, which the waiting process or
+an answer plan chooses (`manytalk:concurrency`, "Recovering from a child's error").
 
 ## Missing protocol: your own method or an extension
 

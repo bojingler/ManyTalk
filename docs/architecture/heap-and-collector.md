@@ -433,7 +433,7 @@ D133, D135, D136; WS-FC1; `mt_heap::frozen`):
 
 - **Selection.** The load runs G.1's rule over the saved words: every compiled method and block,
   their inner objects and read-only literals that are no binding, every Symbol, `nil`, `true`,
-  `false` and every completed value — about 13 MiB of the kernel image's 13.9, 94.8 %. The loader
+  `false` and every completed value — about 27 MiB of the kernel image. The loader
   refuses an image whose symbol table is a value (ADR-038 B): in the region it would be weak no
   longer.
 - **Placement.** It lays the selection out at `base + 2·SPACE_STRIDE`, a mapping of exactly its
@@ -447,7 +447,7 @@ D133, D135, D136; WS-FC1; `mt_heap::frozen`):
   semispace reaches past that boundary (both asserted; the review of WS-FC1, m1).
 
 **The outward list.** The region's slots that refer out of it — the methods' `CLASS` slots and the
-bindings, about 19 500 on the kernel image — form the outward list, made at the load and roots of
+bindings, about 40 800 on the kernel image — form the outward list, made at the load and roots of
 every collection. The copy forwards them and stores the new address back (the collector's own
 store, inside the stop); the compaction marks and rewrites them.
 

@@ -2,7 +2,7 @@
 
 Spec §33.6 requires the corpus to document 30 programming-model examples with executable code — 27
 since the revision of 2026-10-19 withdrew 13, 27 and 28 with the redelegation depth, keeping their
-numbers —, and since the revisions of 2026-12-24 and 2026-12-25 examples 31 to 60 as well. Each
+numbers —, and since the revisions of 2026-12-24 to 2026-12-26 examples 31 to 61 as well. Each
 example is a class in `corpus/Examples-ProgrammingModel/`: a `TestCase` whose class comment is the
 documentation and whose test method is the executable example, carrying the `<conforms: 'E-33.6-nn'>`
 pragma of its matrix row. The narrative documents in this directory add the longer explanation.
@@ -114,7 +114,7 @@ answers, and what to write (§1.11; ADR-042; `ArrayLiteralTest` in `corpus/Confo
 | 61 | [An actor that is sent one request and then let go, beside the same actor with its reference in a global binding](61-actor-nobody-holds.md) | 1 | 0.11 | executable (`Example61AnActorNobodyHolds`, fixture `ExampleClerk`) |
 
 The revisions of 2026-12-24 to 2026-12-26 added examples 31 to 61. Those not in the table wait for a facility that
-is not built yet: `docs/coverage.md` lists their rows, E-33.6-31 to E-33.6-61, with their stage.
+is not built yet, but for 57, which `ConformanceTransferredBlockTest` tests: `docs/coverage.md` lists their rows, E-33.6-31 to E-33.6-61, with their stage.
 
 Conventions for a new example: class `ExampleNN<Topic>` in `corpus/Examples-ProgrammingModel/`,
 fixtures named `Example<Topic>...` (a pattern the specification names keeps its name: `TreeBuilder`), a class comment that explains the behaviour with the spec

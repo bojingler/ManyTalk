@@ -73,7 +73,7 @@ into a heap, runs the in-image boot phase (`Smalltalk bootstrap` in the privileg
 process, ADR-009: it initialises `Processor`, `Transcript` and the class-side state, then seals
 class-side state and global bindings, ADR-014), runs the work the boot left — the first turns
 of the actors it spawned — to quiescence, and writes the image with its idle actors (ADR-017 H)
-to `build/kernel.mtimage` (about 20 MB with the method sources, in under a second).
+to `build/kernel.mtimage` (about 30 MB with the method sources, in under a second).
 Two builds of the same sources are byte-identical.
 
 **An image of an older ManyTalk is rebuilt, not reused.** 0.11 reads and writes image format 4, 0.10
@@ -198,8 +198,8 @@ default: one worker, every scheduling decision drawn from a seed, and no compile
 each method and block is compiled at its first activation into machine code on the interpreter's own
 frames, a loop of sends and arithmetic running in a third of its interpreted time or less; the
 answers are the interpreter's ([ADR-036](adr/ADR-036-jit.md)). `--jit off` is the opt-out, which
-also spares the code region — 64 MiB of address space at the start, on Windows of commit charge,
-grown up to `--jit-code-limit` — per session; with `--level0` nothing is compiled, and no region is
+also spares the code region — the address space of `--jit-code-limit`, 1 GiB by default, of which 64 MiB are
+usable at the start, on Windows as commit charge, and more as it grows — per session; with `--level0` nothing is compiled, and no region is
 made. [The command line](cli.md#the-jit) has the rules:
 
 ```sh
@@ -423,7 +423,7 @@ Open that URL in Safari or Chrome — or start the server with `--open`, which h
 browser (`/usr/bin/open`; off by default, since the URL carries the token, `SECURITY.md`). On
 Windows `--open` hands the URL to `cmd`'s `start`, which opens the default browser (Edge unless you
 chose another); see `SECURITY.md` on machines that log process command lines. The main menu at the
-top has seven items — **Browser**, **Workspace**, **Transcript**, **Processes**, **Regions**,
+top has nine items — **Browser**, **Changes**, **Approvals**, **Workspace**, **Transcript**, **Processes**, **Regions**,
 **Inspector** and **System** (the System reporter: what the session runs with and what its heap
 does now, [web-tools.md](web-tools.md)) —, and the Browser is selected when the page opens. It is
 the system browser of the live image: pick a package (say `Kernel-Numbers`), then a class
@@ -745,8 +745,8 @@ child's exception object. The child's own unhandled-exception report goes to std
 **A parallel collection with a read-only borrow.** `parallelCollect:` runs one callback per
 element, each a logical process of its own, and answers the results in input order (§11). A
 callback may not capture an object its invoker owns — it would be a race — unless the operation's
-one `under:` plan lends it (ADR-013). Lendable storage lives in an explicit region; lending the
-whole region read-only lets every callback read it, while nobody writes it:
+one `under:` plan lends it (ADR-013). Lendable storage lives in an explicit region, or is a `SharedStorage`,
+whole or in ranges of its slots; lending the whole region read-only lets every callback read it, while nobody writes it:
 
 ```smalltalk
 | region rates footprint |
@@ -1212,7 +1212,7 @@ threads and on to the cores less one, ending at the first step that gains less t
 **knee**. Each collection then copies with one thread while the last collection's live words are
 below V₀, and above it with one thread for every V₀ of them, the knee's at most. The start waits for
 the count-up, within a budget of 100 ms: on the release machine it adds about 11 ms to a start
-(`run --eval nil` 24.46 ms against 13.12 ms without it) and 3.5 MiB of memory before the image
+and 3.5 MiB of memory before the image
 loads, on the administrator's 64-core Windows and Linux machines about 27 and 34 ms and 50 and 57
 MiB. Nothing is kept between starts. `RuntimeDiagnostics copyThreads` answers what the start chose —
 the knee, V₀ in words, the placement, the count-up's time in µs, why it ended (`#knee`, `#cores` at
@@ -1222,12 +1222,12 @@ over 64 MiB live with the count-up, which only reports (D.5):
 
 ```sh
 $ target/release/manytalk run --eval 'RuntimeDiagnostics copyThreads'
-#(8 18367 #compact 10927 #knee #(#(2 2623356 3084166) #(4 2623356 1769750) #(8 2623356 1094583) #(15 2623356 1307875)) 0 0 0 nil false)
+#(8 18367 #compact 10927 #knee #(#(2 2623356 3084166) #(4 2623356 1769750) #(8 2623356 1094583) #(15 2623356 1307875)) 0 0 0 nil false 0)
 ```
 
 On the release machine this start chose 8 threads, the knee, and a V₀ of 18 367 words, 143 KiB, in
 10.9 ms; its 20 MiB copy took 1.09 ms at 8 threads and 1.31 ms at 15. No collection had run yet, so
-the last five fields are 0, 0, 0, `nil` and `false`.
+the last six fields are 0, 0, 0, `nil`, `false` and 0.
 
 **The heap rule and its ceiling** (ADR-032 E). The heap collects when the space the last collection
 left fills, and grows that space for a program that allocates fast, so that collections take about
@@ -1270,8 +1270,8 @@ counts what it did.
 
 **The frozen code region** (ADR-033's stage C; the administrator's decisions D135 and D136). At
 the load of `run`, `test`, `serve`, `verify --fixpoint` and `mcp` the image's code — its methods
-and blocks, their literals, the Symbols and the completed values, 15.55 MiB for the kernel image
-in a reservation of 64 MiB — is laid out in a region that no collection copies or traces, the few slots of it
+and blocks, their literals, the Symbols and the completed values, about 27 MiB for the kernel image,
+in a reservation of four times that — is laid out in a region that no collection copies or traces, the few slots of it
 that point into the heap listed at the load; so a small program copies only its own data at every
 collection, 5 to 22 % of the MiB it copied before on the release machine. Nothing changes for a
 program but the collector's work: the region's objects are immutable, and no store barrier is
@@ -1329,12 +1329,12 @@ executors, Level 0 disabled (§21.1) — in every execution without `--level0`, 
 [conformance.md](conformance.md#the-staged-conformance-statement-of-manytalk-011) lists what the
 specification requires since its revision of 2026-12-24 and ManyTalk does not meet yet, transfer
 arguments of messages among them. It also lists what ManyTalk
-leaves out, each refused before it has any effect and each refusal tested: replay, public
+leaves out, each refused before it has any effect and each refusal tested: condition waits, finalizers, replay, public
 `become:`, unrestricted native integration, describers, persisted non-quiescent images, parcels
 (`manytalk pack` answers "not implemented yet"), a debugger, platforms other than macOS on Apple
 Silicon and Windows on x86_64, and remote access to the tools and the MCP server. The image carries its own copy of the statement,
-whose Level 0 field is the session's, `#disabled`, `#restricted` or `#broad`, and which answers the two
-lists as `leftOut` and `deviations`:
+whose `deviations` and `leftOut` name, by facility, what the specification requires or offers and ManyTalk does
+not have yet. Its Level 0 field is the session's, `#disabled`, `#restricted` or `#broad`:
 
 ```sh
 $ target/release/manytalk run --eval 'StagedConformance current levelZero'
@@ -1345,12 +1345,12 @@ $ target/release/manytalk run --level0=broad --eval 'StagedConformance current l
 #broad
 ```
 
-Beside the statement, the known limits of 0.11:
+Beside the statement, the known limits of 0.11 that a program meets first (the [CHANGELOG](../CHANGELOG.md) has all):
 
 - An image of 0.10 or older is refused and has to be rebuilt (section 2); before 1.0 no older image
   format is read (D201).
-- Many short pieces of work inside one transaction scale less than outside one: bodies of about 10 µs
-  read about 3.5 to 3.9 times the speed of one worker on 15 workers with the JIT on. 0.11 is held to
+- Many short pieces of work inside one transaction scale less than outside one: a `parallelCollect:` of
+  bodies of about 10 µs reads about 3.5 to 3.9 times the speed of a sequential loop on 15 workers with the JIT on. 0.11 is held to
   at least 2.5 times; 5 times stays an open target, bound to no release (D263).
 - A Set, Dictionary or Bag of more than 64 slots enumerates its elements in another order than in 0.8 and before,
   which no program may rely on (§11.2). A block that removes *other* elements from the collection it
@@ -1362,7 +1362,7 @@ Beside the statement, the known limits of 0.11:
   global stores run in the interpreter, compiled code exiting to it there; a workload whose code
   outgrows the region grows it, doubling from 64 MiB up to `--jit-code-limit` (1 GiB by default),
   and a full region flushes and compiles again, each flush a world stop. Every parallel session
-  outside Level 0 reserves the region's first 64 MiB, on Windows as commit charge, and a grown
+  outside Level 0 reserves the region's address space and makes its first 64 MiB usable, on Windows as commit charge, and a grown
   region keeps its pages after a flush; `--jit off` is the way out ([the command
   line](cli.md#the-jit); the CHANGELOG's known limits).
 

@@ -47,11 +47,13 @@ known only when the code runs.
 | Compute something elsewhere and use the result later | `[ … ] future`, then `value` |
 | …and be able to cancel it, or hand its result to others | `Task execute: [ … ]`: `cancel`, `observation` (a shareable `Future`), `cancellation` (a capability) |
 | Go on whatever happened to a dependency (supervision) | `aFuture awaitOutcome`: the `Outcome` as data, never signalled |
+| Recover from an error inside a child and let the child go on | a restart that the child offers, chosen by an answer plan or by its creator (see Recovering from a child's error) |
 | Several pieces of work that belong together: none outlives the operation, a failure cancels the rest | `TaskScope run: [ :scope \| … scope fork: [ … ] … scope join ]` |
 | The same work for every element; results in input order | `parallelCollect:`, `parallelDo:` |
 | Combine many elements with an associative operation | `parallelReduce:initial:` (a fixed tree: `parallelReduceFixed:initial:`); a sequential fold stays `inject:into:` |
 | Sort many values | `parallelSort`, `parallelSort:` |
 | Let structured children read, fill or grow the owner's objects | an `OwnedRegion` and a `BorrowRequest` in the `under:` plan (see Lending) |
+| Give each child slots of its own in shared cells | a `SharedStorage` lent in ranges, by the same plan (see Lending) |
 | One owner of mutable state, many clients, updates one at a time | an actor: `Actor spawn:`, `send:`, `request:` |
 | A few cells several processes read and write | `SharedStorage size:initial:`, compound updates in `Transaction atomic:` |
 | Hand elements from producers to consumers | `SharedQueue new:` (one each), `SharedQueue new:producers:consumers:` (many) |
@@ -157,10 +159,48 @@ Ordinary failure rolls nothing back: what a failed child wrote before it failed 
 `Transaction atomic:` each callback is a closed child transaction instead, and a failed one leaves
 nothing ([references/lessons.md](references/lessons.md)).
 
+## Recovering from a child's error
+
+A child that fails has unwound, and only a description of its failure comes back. Where the work could go on
+with something else, the code offers a restart, and somebody outside the child chooses it. `offering:`
+declares what the restart's block takes; without it (`withRestart:do:`) a restart serves the handlers of its own process
+alone. An answer plan is the choice made in advance:
+
+```smalltalk run
+#('12' 'x' '30')
+    parallelCollect: [ :text |
+        [ (text allSatisfy: [ :c | c isDigit ]) ifFalse: [ Error signal: 'no number: ' , text ].
+        text asInteger ]
+            withRestart: #useValue
+            offering: { #value -> #scalar }
+            do: [ :value | value ] ]
+    answering: (AnswerPlan on: Error choose: #useValue with: { 0 })
+"=> #(12 0 30)"
+```
+
+A supervised child stops at the error instead and asks its creator, whose own wait signals `RestartOffered`:
+
+```smalltalk run
+| child |
+child := [ [ Error signal: 'no rate' ]
+    withRestart: #useValue
+    offering: { #value -> #scalar }
+    do: [ :value | value * 3 ] ] futureSupervised.
+[ child value ]
+    on: RestartOffered
+    do: [ :offered | offered answer: #useValue with: 14 ]
+"=> 42"
+```
+
+A handler inside the child goes first; without an answer the child fails with its first error. Whoever creates a
+supervised child must wait on it, since it may wait for them. The forms, and what cannot be answered:
+[references/constructs.md](references/constructs.md), "Answer plans and supervised children".
+
 ## Lending the owner's data: regions, borrows and leases
 
 A callback may not capture an object its invoker owns — it would be a race — unless the
-operation's one `under:` plan lends it. Lendable storage lives in an explicit `OwnedRegion`:
+operation's one `under:` plan lends it. Lendable storage lives in an explicit `OwnedRegion` or
+`SharedRegion`, or is a `SharedStorage`, whole or in ranges of its slots:
 
 ```smalltalk run
 | region rates |
@@ -190,7 +230,8 @@ buffer
 
 A plan is one value: `#(total)` is the shorthand of `CapturePlan snapshotting: #(total)`, and `,`
 composes requests (`(BorrowRequest exclusive: slot) , (AllocationRequest into: region named:
-#growth)`). Futures, tasks, generators and safe callables take snapshot entries only. While a
+#growth)`). Futures and tasks take snapshot entries and an answer plan or supervision, generators and safe
+callables snapshot entries alone; none of them borrows. While a
 footprint is lent, the owner's own access to it signals `AccessSuspended`. A structured child
 allocates in the domain its invoker had selected — select the region around the scope
 (`region allocateDuring: [ TaskScope run: … ]`) and a child can install new nodes into a borrowed
@@ -318,7 +359,7 @@ entry of the user's own may run the parallel executor (`--parallel`, `--workers 
 
 - [references/constructs.md](references/constructs.md) — each construct's protocol: futures,
   tasks and outcomes; scopes, parallel collections, reductions and their failures; capture plans,
-  regions, borrows and allocation leases; actors; shared storage; transactions and escape
+  answer plans and supervised children, regions, borrows and allocation leases; actors; shared storage; transactions and escape
   schemas; generators. Read it when writing code with one of them.
 - [references/pitfalls.md](references/pitfalls.md) — the common mistakes, the error each raises
   with its message and the fix. Read it when an operation is refused or behaves unexpectedly.

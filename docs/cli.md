@@ -269,7 +269,7 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--jit on\|off` | `on` or `off` | `on` under the parallel executor (since slice WS-J5a, the candidate of J5's go/no-go; D164 (2)); the reference executor, every command's default, never compiles | `MANYTALK_JIT` | all four and `mcp`, `on` under the parallel executor alone | use | Whether the session runs bytecodes as compiled code between sends, arm64 on macOS and x86-64 on Windows, inside a transaction's attempt too ([the JIT](#the-jit)); `off` the opt-out; beside `--level0` (either form) accepted, and nothing compiled | [ADR-036](adr/ADR-036-jit.md); D164, D167 |
 | `--jit-code-limit <size>` | a size with `K`, `M` or `G` (powers of 1024), from `16K` to `1024G` (on Windows `4095M`) | `1G` | `MANYTALK_JIT_CODE_LIMIT` | all four and `mcp`, with the JIT on | use | The size the JIT's code region grows up to from its first 64 MiB, below `1G` lowering the default and above it raising it; at the limit a full region waits for its payback alone ([the JIT](#the-jit)); beside `MANYTALK_JIT_CODE_BUDGET` the region keeps the budget's fixed size | [ADR-036](adr/ADR-036-jit.md) A.4; D185 |
 | `--method-cache-sets N` | a power of two, 64 to 65 536 | a set per 8 of the image's methods, 1 024 to 16 384, resized as code loads | `MANYTALK_METHOD_CACHE_SETS` | all four and `mcp` | tune | The method cache's sets a worker, two ways of 32 bytes each, fixed for the session: 1 MiB a worker at 16 384, 4 MiB at 65 536 ([the method cache](#the-method-cache)) | [ADR-039 C.2, I](adr/ADR-039-method-cache-and-hashed-method-dictionaries.md); D201 (5) |
-| `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once; the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling, and the frozen code region's words, about 16 MiB, above it | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
+| `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once; the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling, and the frozen code region's words, about 27 MiB, above it | [ADR-027 B.2](adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
 
 ### Executors, seeds and the clock
 
@@ -416,7 +416,7 @@ given back (ADR-034 C.4; slice WS-RC3): **once the heap has compacted they are c
 the ceiling**, about 1.1 % of it, since the semispaces stay exactly half the ceiling each (the
 administrator's decision D126, "Keep half, document it"). **So are the frozen code region's
 words** (ADR-033 H.5; slice WS-FC2), with the region formed (`--gc-frozen-code on`): the region is
-a reservation of its own, committed as the load and each re-form fill it — about 16 MiB for the
+a reservation of its own, committed as the load and each re-form fill it — about 27 MiB for the
 kernel image —, above the semispaces' halves of the ceiling, as the side tables are.
 
 **Low space** ([ADR-032 E.11](adr/ADR-032-parallel-copying.md); the administrator's decision D200;
@@ -678,10 +678,10 @@ the image's code out in a region of its own (`HeapConfig::frozen`). Without it
 
 - **`on`**: at the load, G.1's rule selects every compiled method and block, their inner objects
   and read-only literals (no binding: the globals' and the class variables' are rebound in place),
-  every Symbol, `nil`, `true`, `false` and every completed value of the image — about 13 MiB of the
-  kernel image's 13.9 — and lays them out at `base + 2·SPACE_STRIDE`, filled once. No collection,
+  every Symbol, `nil`, `true`, `false` and every completed value of the image — about 27 MiB of the
+  kernel image — and lays them out at `base + 2·SPACE_STRIDE`, filled once. No collection,
   copy or compaction, requested or not, copies, marks or traces it; its slots that refer out of it
-  (the methods' classes, the bindings: about 19 500, the **outward list**) are roots of every
+  (the methods' classes, the bindings: about 40 800, the **outward list**) are roots of every
   collection. Code compiled after the load lives in the ordinary heap, as before, until a
   re-form folds it in (below). The heap rule's floor counts the region's words, so that
   collections fall where they fall at `off`; a ceiling and a fixed heap count them once (G.2).
@@ -720,7 +720,7 @@ build `frozen-knobs`' `MANYTALK_FROZEN_REFORM=<n>` re-forms every n-th collectio
 **A session's heap with the region does not save**: `mt_heap::ImageError::FrozenRegion` names
 G.5 (only `build` saves, from a heap no load gave a region). **On Windows** (since slice WS-FC2;
 ADR-024 B.6 as amended) the region is a reservation of its own, committed up to its words as the
-load and each re-form's fold fill it — about 16 MiB for the kernel image — and given back above a
+load and each re-form's fold fill it — about 27 MiB for the kernel image — and given back above a
 re-form's new top; the heap's commit charge counts it once, so that `--heap-limit` holds the
 semispaces, the compaction's side tables and the region together (D124, D125). **A known limit**
 (the review of slice WS-FC2, n1): a re-form's fold commits the words it adds inside the stop,

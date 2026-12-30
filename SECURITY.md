@@ -100,11 +100,12 @@ The baseline protections, as implemented in milestones M1 to M9:
   frame-ancestors 'none'`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and
   `Referrer-Policy: no-referrer`; the page uses no inline script or style, no external resource
   and no shadow DOM, so nothing but the served files runs in it.
-- **No file access by default.** The image reaches the file system only through the `fileRead` and
-  `fileWrite` primitives, which the CLI refuses unless `manytalk serve --assets-dir <dir>` (reads)
-  or `--sources-dir <dir>` (reads and writes) was given; under `--assets-dir` it reads files inside
-  that directory only (paths are canonicalised and must stay under it), and only the nine asset
-  files of the page (ten request paths) are ever mapped to files. For TESSERA also through
+- **No file access by default.** The image reaches the file system only through primitives that the
+  CLI refuses unless the command line grants a directory: `fileRead` and `fileWrite` under `manytalk serve
+  --assets-dir <dir>` (reads), `--sources-dir <dir>`, or `--project <dir>` of `serve` and `mcp` (reads and
+  writes), and with a project the change journal's (both below); under `--assets-dir` it reads files inside
+  that directory only (paths are canonicalised and must stay under it), and only the twelve asset
+  files of the page (thirteen request paths) are ever mapped to files. For TESSERA also through
   the data directory's seven primitives, which `manytalk run --data-dir <dir>` and `manytalk test`
   grant one directory each, and through the key directories' nine, which never answer what a file
   holds (both below).
@@ -148,8 +149,8 @@ The baseline protections, as implemented in milestones M1 to M9:
     key directory may not lie in the data directory or hold it, where the image could.
   - *Destroying a key* removes its file; what the device keeps of it is not overwritten.
 - **Third-party cryptography** (ADR-007's amendment of 2026-12-24). The
-  algorithms are those of RustCrypto and dalek and TLS is `rustls`, 59 crates at most per platform,
-  with exact versions, listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). The
+  algorithms are those of RustCrypto and dalek and TLS is `rustls`: the program links 51 crates at most per
+  platform, with exact versions, listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). The
   post-quantum ones (`ml-kem`, `ml-dsa`, `slh-dsa`) were never independently audited, by their own
   statement; machine signatures and the key exchange pair each with a classical algorithm, and both
   must hold. A fix of a crate reaches you as a release of ManyTalk.
@@ -244,7 +245,7 @@ The baseline protections, as implemented in milestones M1 to M9:
   output (slice WS-MC1b) and `manytalk serve --mcp` over HTTP at `/mcp` with a token of its own
   (slice WS-MC3, below), and whoever reaches it controls the image as a browser tab does:
   evaluation is remote code execution by design. Its **read-only profile** (`--mcp-tools read`)
-  lists and answers browsing, the transcript, `image_info`, the diagnostics and `checkpoint` (an
+  lists and answers browsing, the transcript, `image_info`, the diagnostics, `notices` and `checkpoint` (an
   end intent, which writes the change journal and no code) alone — no workspace, no evaluation, no
   code change, no collection, no cancel —; over standard input it is a
   profile, not a boundary, and over HTTP, with the MCP token of its own, a boundary for an agent
@@ -617,7 +618,7 @@ The baseline protections, as implemented in milestones M1 to M9:
   and in `diag.processes` each process's Workers column, how many workers run it, its speculative
   attempts and its structured operations' members, a count per process (the administrator's decision
   D43; slice WS-E9.2); `diag.levelZero`, the session's Level 0 mode and counts, since M9 with the
-  chain's fourteen counts (ADR-028 R.1), and under `serve --level0` and `serve --level0=broad` in
+  chain's fifteen counts (ADR-028 R.1), and under `serve --level0` and `serve --level0=broad` in
   `diag.attempts` the speculative attempts, each with its owner's pid and name, its state, its
   method's class and selector and the slot of its owner's table — never a value, a location or a
   worker, §21.6) are available to anyone who holds the token, which already grants evaluation; they
@@ -722,8 +723,8 @@ SSH) and treat the tunnel as granting shell-equivalent access.
 - **The release archive** `manytalk-<version>-macos-arm64.tar.gz` (`scripts/package.sh`) is
   unsigned and not notarised (the administrator's decision D37, question 15); its SHA-256 is
   published beside it (`<archive>.sha256`). Check the digest before you remove the quarantine
-  attribute that the [Gatekeeper note](docs/installing.md#gatekeeper) describes. The archive carries the tracked files of the
-  release commit and nothing else; `manytalk verify corpus kernel.mtimage` proves that the image in
+  attribute that the [Gatekeeper note](docs/installing.md#gatekeeper) describes. The archive carries the program, the image, the
+  generated third-party notice and otherwise only tracked files of the release commit; `manytalk verify corpus kernel.mtimage` proves that the image in
   it was built from the sources in it. The Windows archive, `manytalk-<version>-windows-x86_64.zip`
   (ADR-024 E.1, E.2), is unsigned too (the administrator's decision D52), with its SHA-256 beside
   it: check the digest (`Get-FileHash`) before you `Unblock-File` the zip, as the
@@ -740,14 +741,14 @@ Only the current series is supported (the administrator's decision D45, 2026-10-
 | 0.11.x — ManyTalk 0.11, the tag `v0.11.0` (version `0.11.0`, as the integrator's decision D262 took it) | yes: security fixes are taken over from `main` into a branch at the tag, and ship in the next 0.11.x archive |
 | 0.10.x — ManyTalk 0.10, the tags `v0.10.0`, `v0.10.1` and `v0.10.2` | no: its support ended with the cut of 0.11.0; upgrade to 0.11.x and rebuild your images (`manytalk build`). Who stays on it for a while takes 0.10.2: 0.10.0 and 0.10.1 have faults by which a recursion without an end or a large number ends the program, and 0.10.0 faults of isolation too |
 | 0.9.x — ManyTalk 0.9, the tags `v0.9.0` to `v0.9.3` | no: its support ended with the cut of 0.10.0; upgrade to 0.11.x and rebuild your images (`manytalk build`) |
-| 0.8.x — ManyTalk 0.8, the tags `v0.8.0`, `v0.8.1` and `v0.8.2` | no: its support ended with the cut of 0.9.0; upgrade to 0.9.x and rebuild your images (`manytalk build`) |
-| 0.7.x — ManyTalk 0.7, the tag `v0.7.0` | no: its support ended with the cut of 0.8.0; upgrade to 0.8.x |
-| 0.6.x — ManyTalk 0.6, the tag `v0.6.0` (its MCP commands a preview) | no: its support ended with the cut of 0.7.0; upgrade to 0.7.x |
-| 0.5.x — ManyTalk 0.5, the tag `v0.5.0` | no: its support ended with the cut of 0.6.0; upgrade to 0.6.x |
-| 0.4.x — ManyTalk 0.4, the tag `v0.4.0` | no: its support ended with the cut of 0.5.0; upgrade to 0.5.x |
-| 0.3.x — ManyTalk 0.3, the tag `v0.3.0` | no: its support ended with the cut of 0.4.0; upgrade to 0.4.x |
-| 0.2.x — ManyTalk 0.2, the tags `v0.2.0`, `v0.2.1` and `v0.2.2` | no: its support ended with the cut of 0.3.0; upgrade to 0.3.x |
-| 0.1.x — ManyTalk 0.1, the tag `v0.1.0` | no: its support ended with the cut of 0.2.0; upgrade to 0.2.x |
+| 0.8.x — ManyTalk 0.8, the tags `v0.8.0`, `v0.8.1` and `v0.8.2` | no: its support ended with the cut of 0.9.0; upgrade to 0.11.x and rebuild your images (`manytalk build`) |
+| 0.7.x — ManyTalk 0.7, the tag `v0.7.0` | no: its support ended with the cut of 0.8.0; upgrade to 0.11.x and rebuild your images (`manytalk build`) |
+| 0.6.x — ManyTalk 0.6, the tag `v0.6.0` (its MCP commands a preview) | no: its support ended with the cut of 0.7.0; upgrade to 0.11.x and rebuild your images (`manytalk build`) |
+| 0.5.x — ManyTalk 0.5, the tag `v0.5.0` | no: its support ended with the cut of 0.6.0; upgrade to 0.11.x and rebuild your images (`manytalk build`) |
+| 0.4.x — ManyTalk 0.4, the tag `v0.4.0` | no: its support ended with the cut of 0.5.0; upgrade to 0.11.x and rebuild your images (`manytalk build`) |
+| 0.3.x — ManyTalk 0.3, the tag `v0.3.0` | no: its support ended with the cut of 0.4.0; upgrade to 0.11.x and rebuild your images (`manytalk build`) |
+| 0.2.x — ManyTalk 0.2, the tags `v0.2.0`, `v0.2.1` and `v0.2.2` | no: its support ended with the cut of 0.3.0; upgrade to 0.11.x and rebuild your images (`manytalk build`) |
+| 0.1.x — ManyTalk 0.1, the tag `v0.1.0` | no: its support ended with the cut of 0.2.0; upgrade to 0.11.x and rebuild your images (`manytalk build`) |
 | the milestone states before 0.1 (M0–M6) | no |
 
 ## Reporting a vulnerability

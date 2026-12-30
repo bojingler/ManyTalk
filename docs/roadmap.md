@@ -127,13 +127,30 @@ What follows 0.11, in this order (D258, D262): four features that the administra
 what 0.10.0 leaves; and the extensions last.
 - the record of a region that a process has released goes while the process lives on: today it stays until the process
   has ended, 1.2 KB each;
-- what is left of the ten cases that D221 puts off, the known deviations of stage 10 among them;
 - an evaluation, in the workspace or over MCP, that waits at its error on request until somebody chooses how it goes
   on: a restart, a value, the message sent again after its method is defined, or giving up (D243);
 - `#resume` on offer for a `ZeroDivide` outside its process, to answer plans and supervised children (D244);
 - a wait for the next settled child of a task scope, which takes the first result whichever child has it (§10.3, D246);
 - a failed assertion in a child counted as a failure of the test, a real error beside it as an error (D245), and results
   that name the child and its error;
+- **the known deviations of stage 10** ([the statement](conformance.md#the-known-deviations-stage-10) has their 95 rows), what
+  is left of the ten cases that D221 put off, in this order (D265), each part with an estimate of its cost before it begins:
+  1. a changed class layout reaches the instances that exist (§28.3; 8 rows);
+  2. transfers, each step built on the one before: a transfer judged by its whole unit (§4.17; 22), a message that
+     carries a unit (§15.11.2; 12), an actor that starts with one (§15.12; 14), and the control of its region for the new
+     owner (§4.17.5; 6);
+  3. contexts that live and die with their activation (§28.1; 6) and protected runtime objects that no reflection
+     makes a second time (§28.2; 4), before the debugger, which needs both;
+  4. shared regions: a structured child that allocates there itself (§4.21.2; 8), and an extent in which accesses wait
+     for a grant (§4.14.5; 15);
+- **the documents in four layers** (D264), so that each page either describes the present or is history:
+  - *Learn*, short tutorials that build on each other; *Use*, the references of the language, the library, the command line
+    and the tools; *Understand*, the architecture and, in its own directory, the specification; *Maintain*, the design
+    records, the decisions, the measurements and the history;
+  - in this order: the structure with one sample page for each layer, shown to the administrator; the layers and the moves,
+    with the mentions in code and tools; the long pages that mix the layers (`getting-started.md`, `web-tools.md`,
+    `cli.md`, `claude-code.md`) divided; a language reference, and a library reference generated from the class
+    comments; the examples of the first two layers run by `scripts/check.sh`;
 - the consolidation of the specification into its nine layers, with its one renumbering (D227, D253);
 - **extensions such as TESSERA**, in this order (D257): a project that names other projects it builds on, where today
   it knows the kernel alone; a skill of the plugin `manytalk` by which Claude proposes TESSERA where it fits, and

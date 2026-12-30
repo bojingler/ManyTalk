@@ -2,7 +2,8 @@
 
 Each section lists what an application uses; the examples run under the reference executor with
 seed 1. Every operation that starts work elsewhere has a plain form and one `under:` form taking
-one plan (Capture plans, below).
+one plan (Capture plans, below); an answer plan and supervision have short forms of their own beside it
+(Answer plans and supervised children, below).
 
 ## Futures
 
@@ -74,7 +75,8 @@ answers the block's value once every child has settled.
 - `join` closes the scope, waits for every child and delivers failure over cancellation over
   success: a `ScopeFailure`, or cancellation. A later `fork:` signals `ScopeStateError`.
 - A failing child, a failure of the body or a cancellation of the owner cancels the unfinished
-  children. An `Error` escaping the body becomes a `ScopeFailure` whose `cause` is that error.
+  children. An `Error` escaping the body becomes a `ScopeFailure`: `bodyFailure` describes that error, and
+  `cause` is the exception itself, where its storage may still be read.
 - `cancel` stops the children the owner no longer needs, and the owner goes on: it waits for
   nothing, and the join (or the end of the body) then waits for their cleanup and returns. A
   completed child keeps its result, a cancelled one's `value` is `NoResult`. A child whose
@@ -137,8 +139,8 @@ non-associative block gives a tree-shaped answer:
 A failure arrives as a `CollectionFailure` (`ReductionFailure` for reductions; a scope's is a
 `ScopeFailure`), all three `StructuredFailure`s: `failures` (safe `FailureDescription`s, never the
 exception objects; at most 16 kept), `positions` (1-based, parallel to `failures`), `omitted`,
-`truncated`, `operationFailures`, `cancellation`. The first established failure cancels the
-unfinished callbacks.
+`truncated`, `operationFailures`, `cancellation`; a `ScopeFailure` has `bodyFailure` too, nil unless the body failed.
+The first established failure cancels the unfinished callbacks.
 
 ## Capture plans
 
@@ -152,9 +154,44 @@ What enters a child beyond its immutable bindings travels in the operation's one
 An array literal of Symbols in the `under:` position is compiled to the plan once. `,` composes
 (start from a plan or a request, since an Array's own `,` concatenates Arrays). A snapshot reads
 the `var` cell once, when the operation is accepted; the child works on a private copy, and
-neither side sees the other's later assignments. Futures, tasks, generators and safe callables
-take snapshot entries only; borrows and allocation requests are for forks and parallel
-collections (`InvalidCapture` otherwise). A plan naming an assign-once binding is redundant.
+neither side sees the other's later assignments. Borrows and allocation requests are for forks and parallel
+collections alone; futures and tasks take snapshot entries and an answer plan or supervision, generators and safe
+callables snapshot entries only (`InvalidCapture` otherwise). A plan naming an assign-once binding is redundant.
+
+## Answer plans and supervised children
+
+Code offers ways to go on around an expression: `aBlock withRestart: #useValue do: [ :value | … ]` for the
+handlers of its own process (`e restarts`, `e hasRestart: #useValue`, `e invokeRestart: #useValue with: 5`), and
+`aBlock withRestart: #useValue offering: { #value -> #scalar } do: [ :value | … ]` for its creator and for plans
+too. Choosing one unwinds to that expression, whose value the restart's block answers.
+
+- **A plan**: `AnswerPlan on: anExceptionClass choose: #name with: { … }` (`onExactly:`, `onTagOf:`,
+  `onEveryExceptionChoose:with:`; `times:` for more than once in each child). `,` joins entries, and the first that
+  fits applies, so a subclass comes before its superclass. It goes with `futureAnswering:`,
+  `Task execute:answering:`, `fork:answering:`, `parallelCollect:answering:`, `parallelDo:answering:`, the
+  reductions, `Transaction atomic:answering:`, or into the `under:` plan with `,`.
+- **Supervision**: `futureSupervised`, `Task executeSupervised:`, `forkSupervised:`, `parallelCollectSupervised:`, or
+  `CapturePlan supervised` in the `under:` plan. The child waits at the signal; its creator's `value`, `join` or
+  `awaitOutcome` signals `RestartOffered`, to be answered with `offered answer: #name with: x` or
+  `offered decline`. `awaitOutcomeOrOffer` answers the offer as an object. `isPending` asks nobody, so a loop
+  over it may wait for ever. Nor does the end of a scope's body: without a `join` or a `value` a supervised fork
+  that waits fails.
+- **Not on offer**: an error around which the child has offered nothing. A `ZeroDivide` is one: a plan cannot
+  `#resume` it, so offer a restart around the division.
+- **Afterwards**: a failure's `lapsedOffer` tells what was on offer, and `lapsedOffer planChoosing: #name with: { x }`
+  makes the plan for another run (`planChoosing: #name` for a restart without a parameter).
+
+```smalltalk run
+| var rate child |
+rate := 3.
+child := [ rate * ([ Error signal: 'no amount' ]
+    withRestart: #useValue
+    offering: { #value -> #scalar }
+    do: [ :value | value ]) ]
+        futureUnder: #(rate) asCapturePlan , (AnswerPlan on: Error choose: #useValue with: { 9 }).
+child value
+"=> 27"
+```
 
 ## Safe callables
 
@@ -175,7 +212,8 @@ tally := [ :amount | total := total + amount. total ] asSafeCallableUnder: #(tot
 ## Regions, borrows and allocation leases
 
 Lendable storage lives in an `OwnedRegion` (`OwnedRegion create`; owner-bound, refused inside a
-transaction). `region allocateDuring: [ … ]` allocates into it; registrations name what can be
+transaction), in a `SharedRegion`, whose `control` registers and lends in the same way, or is a `SharedStorage`
+(below). `region allocateDuring: [ … ]` allocates into it; registrations name what can be
 lent: `region registerRangeOf: anArray from: first length: count`, `registerDisjointRanges: {
 { anArray. first. count } … }` (all or none), `registerSubregionContaining: members`, and `region
 control wholeRegionFootprint`.
@@ -207,6 +245,21 @@ region allocateDuring: [
         scope join ] ].
 parent
 "=> #(#(#grown))"
+```
+
+A `SharedStorage` is lent whole (`control footprint`) or in ranges, each a pair of the first slot and the length. A slot
+that is lent exclusively belongs to its child until the child has ended; the others stay everybody's:
+
+```smalltalk run
+| control storage slots |
+control := SharedStorage managedSize: 3 initial: 0.
+storage := control readWrite.
+slots := control registerDisjointRanges: #( #(1 1) #(2 1) ).
+#(1 2)
+    parallelDo: [ :i | storage at: i put: i * 10 ]
+    under: (BorrowRequest exclusiveEach: slots).
+{ storage at: 1. storage at: 2. storage at: 3 }
+"=> #(10 20 0)"
 ```
 
 ## Actors
@@ -248,8 +301,10 @@ log send: #removeFirst.
 
 - `SharedStorage size: n initial: x` answers a `SharedReference`: `at:`, `at:put:`, `size`,
   `readOnly` (an attenuated reference; writes through it are `OwnershipError`). Each access is
-  one atomic event; a stored value must be shareable. `awaitAt:` and `awaitAt:put:` wait while a
-  borrow suspends the storage.
+  one atomic event; a stored value must be shareable. `SharedStorage managedSize: n initial: x` answers its control
+  instead: `readWrite` and `readOnly` answer references, and it registers ranges to lend (above). While a slot is
+  lent exclusively, `at:` and `at:put:` there signal `AccessSuspended` to everybody else, and `awaitAt:` and
+  `awaitAt:put:` wait; while it is lent read-only, that goes for `at:put:` alone.
 - `SharedQueue new: n` (16 by default): one producer and one consumer by construction.
   `SharedQueue new: n producers: #many consumers: #one` (or `#one`/`#many` either side) answers an
   `AtomicSharedQueue`. `nextPut:` waits while full, `next` while empty; `nextOrNil`, `peek`,
@@ -308,7 +363,22 @@ up to `--speculation-window` positions, 16 by default); `atomicNested:`. Refused
 with `TransactionEffectError`: futures, tasks, waiting on any of them (a finished one too),
 cancellation, actor spawns and sends, task scopes, `parallelCollectTransfer:`, I/O, clocks,
 creating regions, registrations, shared storage, and code changes. A `Warning` or `Notification`
-stays inside unless a handler there forwards it.
+stays inside unless a handler there forwards it with `pass` or `outer`. Then it leaves the transaction, whose writes
+are discarded, and where nobody outside handles it the expression signals `TransactionFailure` (`reason`
+`#defaultActionReturned`, `cause` the exception).
+
+A handler that enters a transaction and leaves it by `return:`, `retry` or `resume:` discards what the transaction
+wrote, without an error. Let the transaction end first:
+
+```smalltalk run
+| cell |
+cell := SharedStorage size: 1 initial: 0.
+{ [ Error signal ] on: Error do: [ :e | Transaction atomic: [ cell at: 1 put: 1. e return: 5 ] ].
+  cell at: 1.
+  [ Error signal ] on: Error do: [ :e | e return: (Transaction atomic: [ cell at: 1 put: 1. 5 ]) ].
+  cell at: 1 }
+"=> #(5 0 5 1)"
+```
 
 After an abort the handler outside receives a reconstruction that cannot be resumed (`resume:`
 signals `TransactionBoundaryError`). An application exception arrives as itself only when its class

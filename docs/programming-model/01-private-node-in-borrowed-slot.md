@@ -8,8 +8,7 @@ grants and borrows of ADR-018 B (milestone M4).
 
 ## The owner lends one slot
 
-The owner keeps its graph in an explicit region — only an `OwnedRegion`'s control can register
-footprints, so lendable data lives there (ADR-018 open question 13) — and registers the slot a
+The owner keeps its graph in an explicit region, whose control registers footprints (ADR-018 open question 13), and registers the slot a
 child may write: child slot 1 of the parent node, a one-slot range.
 
 ```smalltalk

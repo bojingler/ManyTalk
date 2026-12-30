@@ -23,12 +23,19 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   status Proposed, Accepted or Superseded. Changing a layout described in the architecture
   ([docs/architecture.md](docs/architecture.md), an index of its ten parts in
   `docs/architecture/`) requires a new or amended ADR.
-- **Documentation is part of done.** A change that adds behaviour updates the relevant
-  documents in the same change: `README.md` status, `CHANGELOG.md`, `docs/roadmap.md`,
+- **Documentation is part of done.** A change that adds, changes or removes behaviour updates the
+  relevant documents in the same change: `CHANGELOG.md`, `docs/roadmap.md`,
   `docs/decisions.md` for an administrator's decision, the architecture part that describes it
   (`docs/architecture/`), rustdoc, corpus class comments, and `docs/cli.md` for a command, an
   option, an environment variable or a measuring feature's command-line effect. Generated documents
   (`docs/coverage.md`) are never hand-edited.
+- **So are the pages for readers:** `README.md`, `SECURITY.md`, `docs/what-is-different.md`,
+  `docs/getting-started.md`, `docs/installing.md`, `docs/glossary.md`, `docs/web-tools.md`,
+  `docs/claude-code.md`, `docs/compatibility-plan.md`, `docs/programming-model/`, `corpus/README.md` and the
+  skills in `claude-code/`. A check runs the skills' examples; nothing reads what the pages say. Whoever writes an entry under the CHANGELOG's
+  Added, Changed or Removed therefore searches these pages for the names, numbers and defaults that the
+  entry changes, and for the overview that would now lack it, and repairs them in the same change.
+  Before a release they are read whole ("The release", step 2).
 
 ## Gates
 
@@ -191,7 +198,9 @@ with TESSERA in the repository, loans of parts, image format 4 and a full baseli
 2. **The documents.** `CHANGELOG.md` cuts `## [x.y.z] - <date>` from `[Unreleased]` — Added,
    Changed, Removed, Fixed, since 0.6.0 Security, Specification, a *Known limits* subsection, and
    an empty `[Unreleased]` above it (ADR-021 G.6) —, `SECURITY.md`'s "Supported versions" names the
-   series, `README.md`'s status table and `docs/roadmap.md` close the milestone,
+   series, `docs/releases.md` gets the release's line and `docs/roadmap.md` closes the milestone,
+   somebody who did not write them reads the pages for readers whole against the CHANGELOG's sections since
+   the last such reading ("How work is organised"),
    `docs/adr/README.md` records the milestone's or the round's ADR as accepted (ADR-021 for 0.1,
    ADR-022 for 0.2, ADR-026 for 0.2.1, ADR-027 for 0.2.2, ADR-028 for 0.3.0, ADR-032 for 0.4.0,
    ADR-034 for 0.5.0, ADR-033 and ADR-035 for 0.7.0 at the administrator's acceptance, D157;
@@ -213,7 +222,8 @@ with TESSERA in the repository, loans of parts, image format 4 and a full baseli
    `[workspace.package] version` is the version `manytalk --version` prints with the image format,
    bytecode and runtime layout versions beside it (G.2).
 3. **The archive.** `scripts/package.sh` builds the release binary, a fresh image with sources
-   and the archive `manytalk-<version>-macos-arm64.tar.gz` — `manytalk`, `kernel.mtimage`,
+   and the archive `manytalk-<version>-macos-arm64.tar.gz`, on Windows `manytalk-<version>-windows-x86_64.zip`
+   — `manytalk`, `kernel.mtimage`,
    `corpus/`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/`, `spec/`,
    `claude-code/`, `CREDITS.md` and this file, the tracked files of a clean checkout, and since 0.7.0
    `THIRD-PARTY-NOTICES.txt`, generated for the binary from the toolchain's copyright records by
@@ -227,10 +237,9 @@ with TESSERA in the repository, loans of parts, image format 4 and a full baseli
    it (G.1's amendment of 2026-12-28). The archive is unsigned and not notarised (D37, question 15): the
    Gatekeeper note of `docs/installing.md` tells its user what to do.
 4. **The tag.** After the administrator accepts the release's record as built, the integrator tags
-   the release commit `v<version>` and attaches the archive and its `.sha256` to it in the
-   repository, which stays private past 0.1 (D37, question 7): the release is the tag and the
-   archive, with no publication step. `SECURITY.md` names the security contact (D41; G.7 as
-   amended).
+   the release commit `v<version>` and publishes the release on GitHub under that tag, with the archives
+   for macOS and Windows and their `.sha256` files. The repository is public (D162). `SECURITY.md` names
+   the security contact (D41; G.7 as amended).
 
 ## Conventions
 
@@ -258,10 +267,9 @@ with TESSERA in the repository, loans of parts, image format 4 and a full baseli
   immutable temporaries with `var` for cells (ADR-012), one `under:` plan per operation (ADR-013),
   sealed class-side state — constants, or one of the forms `var`, `local`, `dynamic` and `once`
   (ADR-021 F.1) — and system services (ADR-014).
-- A class is a subclass of `IdentityObject` or `ValueObject`, never of `Object` (Foundation §1:
-  the two roots; ADR-021 F.7) — or, of the third root `RemoteObject`, for
-  a remote object of TESSERA's, resident in one home and a stand-in outside it (ADR-T01 B.1, D;
-  the decision T10). A class with mutable state, or a class-side-only class whose
+- A class is a subclass of one of the three roots, never of `Object` itself (Foundation §1; ADR-021 F.7):
+  of `IdentityObject` or `ValueObject`, or of `RemoteObject` for a remote object of TESSERA's, resident in one
+  home and a stand-in outside it (ADR-T01 B.1, D; the decision T10). A class with mutable state, or a class-side-only class whose
   protocol is external effects or mutation of its arguments, is an identity class; a class whose
   instances are immutable and compared by content is a value class (`#kind : #value` with
   `#fields`, factories over `basicNew` and `complete`, no `=`, `hash` or `new` of its own); a

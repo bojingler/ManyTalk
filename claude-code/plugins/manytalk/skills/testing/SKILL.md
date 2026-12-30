@@ -160,7 +160,7 @@ Arguments: `workspace` (required: open one with `open_workspace`), and optionall
 - nothing else — every test class of the application's packages;
 - `package` — the test classes of that package (a kernel package's too); `class` — one class
   (with `package`, it must be in it); `selector` — only the tests of that selector, within what
-  the rest selects; `kernel: true` — every kernel test besides the application's (over 1 600:
+  the rest selects; `kernel: true` — every kernel test besides the application's (over 4 000:
   slow, and many fail here by design, below);
 - `timeoutSeconds` — each test's limit, 10 by default: a test past it is cancelled and reported
   as an error naming the limit, and the run goes on.

@@ -95,9 +95,11 @@ current research: [Dala](https://arxiv.org/abs/2109.07541) (2021), and
 [Dynamic Region Ownership](https://pldi25.sigplan.org/details/pldi-2025-papers/64/Dynamic-Region-Ownership-for-Concurrency-Safety)
 for Python (2025). What is unusual here is to have them all in one Smalltalk that you can download and try.
 
-**Speed:** on a Mac with an M4 Max, many small independent pieces of work ran 10.1 times as fast on 15 workers as on one, and
-inside one transaction 3.8 times. A hundred thousand tiny futures that one process starts one after the other gain nothing (253 ms on 15
-workers, 222 on one): `parallelCollect:` is made for those. These are our own measurements
+**Speed:** the scaling benchmark compares an inline sequential arithmetic loop with a `parallelCollect:` operation that does the same
+arithmetic: 100,000 independent pieces of about 10 µs each. On a Mac with an M4 Max the operation was 10.1 times as fast as the loop on 15
+workers, and 3.8 times inside one transaction. The cost of starting and collecting the pieces is in these numbers; how much faster a
+whole program gets is another matter. A hundred thousand tiny futures that one process starts one after the other gain nothing (253 ms
+on 15 workers, 222 on one): `parallelCollect:` is made for those. These are our own measurements
 (`crates/mt-conformance/benches/RESULTS.md` in the repository). We haven't compared the speed on one core with other Smalltalks
 yet, and expect to be slower.
 

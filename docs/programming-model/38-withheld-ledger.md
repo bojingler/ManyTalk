@@ -48,4 +48,4 @@ In all three cases the restarts are on offer and the failure itself is complete.
 escape schema makes an offer, too; its summary is a fallback.
 
 The descriptor of a footprint stays, whether it is a region's, a range's or a subregion's: it says which
-storage is meant, and gives nobody but its owner the object.
+storage is meant, and gives the object to nobody but its owner and whoever has borrowed it.
