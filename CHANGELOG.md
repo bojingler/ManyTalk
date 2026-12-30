@@ -160,6 +160,15 @@ The limits of 0.11.0 below hold here too, but for these two:
   do: [ :value | value ]`, and choose that. A handler in the process itself resumes it as before.
 - **A `Fraction` divided by zero can be resumed** (see "Fixed").
 
+And one more, which was there before and departs from the specification (§5.5.5; `R-5.5.5-01`; ADR-040 C):
+
+- **Where `isNested` asks an exception selector, an error of the selector goes to its own handler first.** `isNested`
+  asks the handlers further out whether they would take the exception. If the `handles:` of one of them signals an error
+  at that moment and this same handler takes errors, its block runs, and a handler further out isn't asked. Where
+  a signal asks the selector, that no longer happens (see "Fixed"). Exception classes and sets of them signal no such
+  error. If you write a `handles:` that can fail, handle the error in it: `^ [ self decideOn: anException ] on: Error
+  do: [ :e | e return: false ]`.
+
 ## [0.11.0] - 2026-12-31
 
 ManyTalk 0.11.0 brings **TESSERA**, persistent objects that several machines keep together, as an experiment in the

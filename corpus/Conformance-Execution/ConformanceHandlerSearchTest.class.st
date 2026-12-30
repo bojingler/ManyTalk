@@ -3,7 +3,8 @@ block sets up, then those that enclose the on:do: of the running handler. The ha
 the signal point have been passed over once and are not asked. The boundary of a task scope or a transaction
 that lies between applies before a handler outside it is asked (§10.8, §18.2), and restarts are seen from the
 signal point as ever (§5.5.3). What a default action signals is searched from the signal whose default action
-it is. What an exception selector signals while it is asked goes the way of a handler block's signal. The last test
+it is. What an exception selector signals while it is asked goes the way of a handler block's signal, but where
+isNested asks it: that is a known deviation (R-5.5.5-01), whose test is skipped as long as it shows. The last test
 has the signal that resume: concerns when the exception is in a later one.
 
 A handler that must not be asked answers #between. Of the exceptions, inner is what the handler block takes and
@@ -586,6 +587,27 @@ ConformanceHandlerSearchTest >> testIsNestedInASelector [
 	self assert: #nested equals: ([ run value: [ Warning signal ] ]
 		on: Notification
 		do: [ :e | e return: #around ])
+]
+
+{ #category : #'tests - the exception selector' }
+ConformanceHandlerSearchTest >> testTheErrorOfASelectorThatIsNestedAsks [
+	<conforms: 'R-5.5.5-01'>
+	"A KNOWN DEVIATION (docs/conformance.md, stage 10). §5.5.5 sends the error of handles: to the handlers around the
+	on:do:, whoever asks. Where isNested asks, ManyTalk offers it to the handler of that very on:do: first, for the send
+	leaves no trace of the question on the stack (ADR-040 C). While that is so I am skipped, and I fail as soon as it is
+	no longer: the row then goes to stage 1, and the last three statements become one assertion."
+	| ended |
+	ended := [ [ [ Warning signal ] on: Warning do: [ :e | e return: e isNested ] ]
+		on: (ConformanceSelectingBlock selecting: [ :e |
+			e class == Warning ifTrue: [ ZeroDivide signal ].
+			true ])
+		do: [ :e | e return: #own ] ]
+			on: ZeroDivide
+			do: [ :e | e return: #around ].
+	ended == #own ifTrue: [
+		self skip: 'R-5.5.5-01, a known deviation: the error of a selector that isNested asks went to its own handler' ].
+	self assert: #around equals: ended.
+	self fail: 'R-5.5.5-01 is met: give it stage 1 in conformance/matrix.toml, take the deviation out of docs/conformance.md, StagedConformance and the CHANGELOG, and let me assert #around alone'
 ]
 
 { #category : #'tests - a later signal' }

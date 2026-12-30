@@ -141,7 +141,8 @@ StagedConformance class >> initialize [
 			#'waiting-access selection'
 			#'transfer arguments'
 			#'actor creation by transfer'
-			#'region control of a new owner');
+			#'region control of a new owner'
+			#'selectors that isNested asks');
 		complete
 ]
 

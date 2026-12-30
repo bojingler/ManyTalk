@@ -231,6 +231,14 @@ something above it that is no question, since the runtime signals there too: a h
 the last handler has answered already. So the frame says whether it is asking (`asking`), and only then the walk
 passes anything over.
 
+*A known deviation* (R-5.5.5-01, stage 10; the administrator, 2026-12-30: to be fixed later). `isNested` asks a
+selector with a send of `handles:` from the corpus (`Exception >> isNested`). No search is at work then, and nothing
+on the stack says which `on:do:` is being asked. So an error of the selector is offered to the handler of that
+`on:do:` first, and goes further out only if this one declines. The fix needs a mark on the activation that asks, with
+the place of the `on:do:`, which the walk reads as it reads the cursor of a `HandlerSearch`: a change of the frame's
+layout or a marker of its own (ADR-003). A selector that sends `isNested` to an exception it is asked about can ask
+itself, without an end; that is the program's own recursion and stays one.
+
 *What a default action signals* is searched from the signal whose default action it is. After `outer` of a
 resumable exception that is the `outer` expression, in the handler block. `pass` signals nothing, and a handler
 that only passes on changes nothing: at the frame of a default action that says so (`RunsFor::PassedSignal`)

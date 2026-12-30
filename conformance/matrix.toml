@@ -10618,6 +10618,17 @@ status = "passing"
 notes = "Hand-selected row of ADR-023 F.1 as the owner's decision D47 words it (slice WS-W2.2, 2026-10-31): stage 1, as R-28.4-01 to R-28.4-03 are, its transactional legs using stage-5 facilities. Conformance-Execution.WeakReferencesTest: an ephemeron keeps its key and value part while its key is reached from the test's holder or a surviving ephemeron's value part and loses both together once nothing else reaches the key, a value part that refers back to its own key keeping nothing, a cleared ephemeron staying cleared; Ephemeron key:value:, instVarAt: 1 put: and WeakIdentityKeyDictionary >> at:put: refuse every value as the key, decided by the value's header branch; and an aborted and a retried attempt's own allocations stored into an ephemeron's key and value part are never exposed. Flipped to passing by WS-W2.2's run under both executors (2026-10-31)."
 
 [[requirement]]
+id = "R-5.5.5-01"
+group = "exceptions"
+text = "an error of an exception selector that `isNested` asks being offered, as the error of one that is asked for a signal, to the handlers established within that evaluation and then to those that enclose the `on:do:` expression, and not to the handler of that expression itself"
+source = "spec/foundation_specification.md:4893"
+stage = 10
+awaits = "selectors that isNested asks"
+tests = ["Conformance-Execution.ConformanceHandlerSearchTest>>testTheErrorOfASelectorThatIsNestedAsks"]
+status = "planned"
+notes = "Hand-selected on 2026-12-30 by the administrator's decision: a known deviation until a later version. The test tries what §5.5.5 requires. While the deviation shows it is skipped and names this row; once it no longer shows it fails and says what to change."
+
+[[requirement]]
 id = "F-34.3-326"
 group = "General combinations"
 text = "an idle actor that was created by transfer, with no accepted message and with no reachable actor reference or control handle: a finalizer that a turn registered for an object that only its receiver reaches not becoming due at a forced collection (§4.12.4)"
