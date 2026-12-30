@@ -593,9 +593,10 @@ impl ActorTable {
         } else {
             slot.generation = RETIRED;
         }
+        // Counted before the lock goes: whoever finds the record gone finds it counted.
+        self.reclaimed.fetch_add(1, Ordering::Relaxed);
         drop(guard);
         self.committed.fetch_sub(1, Ordering::AcqRel);
-        self.reclaimed.fetch_add(1, Ordering::Relaxed);
         taken
     }
 
@@ -1453,6 +1454,39 @@ mod tests {
         assert!(closing.terminated);
         assert!(ledger.release_actor(idle, 0));
         assert_eq!(ledger.reclaimed_actors(), 2);
+    }
+
+    #[test]
+    fn a_record_that_is_gone_is_counted() {
+        // ADR-017 F.1 as amended in M4 slice 0: `actors` lists the records that exist and `actorCounts` counts those
+        // reclaimed; another worker that finds a record gone finds it counted.
+        let ledger = ledger();
+        let rounds = 50_000u32;
+        let spawned = AtomicU32::new(0);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                // One slot serves all of them, so the round is the actor's generation.
+                for round in 0..rounds {
+                    let aid = spawn(&ledger, None, Admission::Reject);
+                    spawned.store(round + 1, Ordering::Release);
+                    assert!(close(&ledger, aid).0.terminated);
+                    assert!(ledger.release_actor(aid, 0));
+                }
+            });
+            loop {
+                let latest = spawned.load(Ordering::Acquire);
+                if latest > 0
+                    && ledger
+                        .with_actor(ActorId::new(0, latest - 1), |_| ())
+                        .is_none()
+                {
+                    assert!(ledger.reclaimed_actors() >= u64::from(latest));
+                    if latest == rounds {
+                        break;
+                    }
+                }
+            }
+        });
     }
 
     #[test]

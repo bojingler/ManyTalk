@@ -719,6 +719,8 @@ inside one transaction ran 3.84 times as fast (at least 2.5; D263). 0.10.2 read 
   same. 16 tasks that ran 250 new blocks each on 16 workers left a table of 4 MiB where 64 KiB do, larger programs one
   of 32 MiB and more. It lies in the heap, counts against `--heap-limit`, is gone through at each collection and is never
   given back. Now the table doubles only when it is full. In 0.10.2 and before.
+- **`RuntimeDiagnostics actorCounts` counts an actor that has ended as soon as `actors` no longer lists it.** For a moment
+  another worker could find it neither listed nor counted. In 0.10.2 and before.
 
 ### Known limits
 
