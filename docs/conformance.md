@@ -4053,7 +4053,13 @@ machine (the oracle, 1 and 15 threads, the region on and off). Since 0.8.1's gat
 operating system's entropy, so its allocation differs from run to run — the oracle's two runs
 parted at collection 1117 of 1 509 in three of the gate's four aligned suites on its candidate;
 without it every run agreed over every collection, three times. Since 0.10.0's rehearsal also
-`Example55RuleWithAnEffect`, whose rule draws from the entropy on purpose. Every other test takes a
+`Example55RuleWithAnEffect`, whose rule draws from the entropy on purpose. Since 0.11's rehearsal on a
+busy Mac also the classes `NetConnectTest`, whose connections are ready at once or after a wait, and
+`NetSecureTest`, whose handshakes draw random keys: the counts parted from the oracle at collection
+2692 or 2693 of 2 708, at one copy thread too, and in two of six repeats the oracle from itself. Run
+alone with a collection every 300 steps, each of the two parted from itself in some of 60 runs, and
+their neighbours `NetSocketTest`, `SystemDataTest`, `SystemTrustTest` and `SystemClockTest` in none.
+Every other test takes a
 seeded `Random` or the clock, so that a seed repeats itself.
 `manytalk test` selects by substring and excludes nothing, so the tool selects every other test
 class of the corpus by `--filter Package.Class>>`, and the other tests of a class with an excluded

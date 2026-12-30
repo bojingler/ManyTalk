@@ -224,15 +224,17 @@ class SuiteSelectionTests(unittest.TestCase):
         # Mcp-Server.McpEndpointTest, whose helpers serve the endpoint by the monotonic clock; since
         # slice WS-FC2b the eighth, Mcp-Server.McpHttpTest, whose allocations depend on wall time;
         # since 0.8.1's gate the ninth, RandomTest's entropy test (Random new), whose do too; since
-        # 0.10.0's rehearsal the tenth, the example of a rule that draws from the entropy.
+        # 0.10.0's rehearsal the tenth, the example of a rule that draws from the entropy; since 0.11's
+        # the classes whose connections may have to wait and whose handshakes draw random keys.
         text = (REPO / "scripts" / "release-gate.sh").read_text(encoding="utf-8")
         block = re.search(r"^gc_aligned_excluded=\((.*?)\)$", text, re.MULTILINE | re.DOTALL).group(1)
         excluded = [word for word in shlex.split(block, comments=True) if word != "--exclude"]
-        self.assertEqual(len(excluded), 10, excluded)
+        self.assertEqual(len(excluded), 12, excluded)
         filters = gc_checks.suite_filters(REPO / "corpus", excluded)
         inspector = "Kernel-Tests.InspectorPrimitivesTest>>"
         for kept in ("Kernel-Tests.EphemeronTest>>", "Kernel-Tests.WeakIdentitySetTest>>",
-                     "Conformance-Actors.ActorCompositionTest>>",
+                     "Conformance-Actors.ActorCompositionTest>>", "Web-Server.NetSocketTest>>",
+                     "Web-Server.SystemTrustTest>>",
                      inspector + "testCollectGarbageCompactingCompactsAndCompactionsReportIt",
                      inspector + "testHeapReportsTheCeilingTheThresholdTheTouchedWordsAndTheSettingsInForce"):
             self.assertIn(kept, filters)
@@ -240,7 +242,8 @@ class SuiteSelectionTests(unittest.TestCase):
                           or "testTheCollectorSettingsChangeAtRunTime" in f
                           or "McpEndpointTest" in f or "McpHttpTest" in f
                           or "testNewDrawsFromTheSystemsEntropy" in f
-                          or "Example55RuleWithAnEffect" in f])
+                          or "Example55RuleWithAnEffect" in f
+                          or "NetConnectTest" in f or "NetSecureTest" in f])
 
 
 def finished(name: str, tmp: Path, text: str, status: int = 0, results: list | None = None) -> gc_checks.Run:

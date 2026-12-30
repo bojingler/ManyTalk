@@ -398,7 +398,10 @@ gc_soak_filters=(
 # it the oracle's two runs parted at collection 1117 of 1 509 (8 words) in three of the four
 # aligned suites; without it every run agreed over every collection, three times (the oracle, 1
 # and 15 threads, the region on). For the same reason, since 0.10.0's rehearsal on Windows, the
-# example Example55RuleWithAnEffect, which draws from the entropy on purpose.
+# example Example55RuleWithAnEffect, which draws from the entropy on purpose. Since 0.11's rehearsal
+# on a busy Mac the classes NetConnectTest, whose connections are ready at once or after a wait, and
+# NetSecureTest, whose handshakes draw random keys: alone and with a collection every 300 steps they
+# parted from themselves in some of 60 runs, and their neighbours in Web-Server in none.
 gc_aligned_excluded=(
     --exclude 'Kernel-Compiler-Tests.MethodCompilerTest>>testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime'
     --exclude 'Kernel-Compiler-Tests.ParserTest>>testLongLiteralsParseInTimeLinearInTheirLength'
@@ -408,6 +411,7 @@ gc_aligned_excluded=(
     --exclude 'Kernel-Tests.InspectorPrimitivesTest>>testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange'
     --exclude 'Kernel-Tests.RandomTest>>testNewDrawsFromTheSystemsEntropy'
     --exclude Examples-ProgrammingModel.Example55RuleWithAnEffect
+    --exclude Web-Server.NetConnectTest --exclude Web-Server.NetSecureTest
 )
 # The oversubscription soak's seeds: the stage gates' N up to 100 (a rehearsal's N below it).
 gc_soak_seeds=$(( seeds < 100 ? seeds : 100 ))
