@@ -101,7 +101,7 @@ TesseraTce class >> put: aValue on: aStream depth: anInteger [
 		self putHead: 4 count: aValue size on: aStream.
 		^ aValue do: [ :each | self put: each on: aStream depth: anInteger + 1 ] ].
 	aValue class == Dictionary ifTrue: [ ^ self putMap: aValue on: aStream depth: anInteger ].
-	^ self refuse: 'no canonical encoding for a ' , aValue class name
+	^ self refuse: 'no canonical encoding for a ' , (TesseraValues classNameOf: aValue)
 ]
 
 { #category : #encoding }

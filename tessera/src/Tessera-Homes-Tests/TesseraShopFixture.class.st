@@ -1399,5 +1399,18 @@ TesseraShopFixture class >> one: aClaim [
 
 { #category : #values }
 TesseraShopFixture class >> claims [
-	^ #(#subclass #isNil #isString #isArray #isSymbol #isCharacter #isInteger #isRemote #kindOf #standIn #structure #class)
+	^ #(#subclass #isNil #isString #isArray #isSymbol #isCharacter #isInteger #isRemote #kindOf #standIn #structure #class #classNumber #classNil #classFails #isValueNumber)
+]
+
+{ #category : #requests }
+TesseraShopFixture >> keepMask: aClaim [
+	"Publish an item that says aClaim of its class, and answer it."
+	large := TesseraMaskFixture claiming: aClaim.
+	^ large
+]
+
+{ #category : #refused }
+TesseraShopFixture >> failWith: aClaim [
+	"Fail with an exception that says aClaim of itself."
+	^ (TesseraFailureFixture new claim: aClaim; yourself) signal: 'broken'
 ]

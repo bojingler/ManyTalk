@@ -109,7 +109,7 @@ TesseraValues class >> structureOf: aValue depth: anInteger within: aBudget [
 		TesseraTce checkDepth: anInteger + 1.
 		^ { 5. (aValue collect: [ :each | self structureOf: each depth: anInteger + 2 within: aBudget ]) asArray } ].
 	(self structuredClasses anySatisfy: [ :each | each == class ]) ifTrue: [ ^ aValue tesseraStructure ].
-	^ self refuse: 'no form in R2 for a ' , class name
+	^ self refuse: 'no form in R2 for a ' , (self classNameOf: aValue)
 ]
 
 { #category : #decoding }
@@ -158,6 +158,12 @@ TesseraValues class >> valueOfKind: aKind structure: aStructure [
 	inputs isArray ifFalse: [ ^ self refuse: 'a block without an array of inputs' ].
 	inputs do: [ :each | self valueOf: each ].
 	^ TesseraBlockValue codeIdentity: (aStructure at: 2) inputStructures: inputs
+]
+
+{ #category : #testing }
+TesseraValues class >> classNameOf: anObject [
+	"The name of anObject's class, a Symbol, read without a message to anObject or to its class (Behavior classOf:, nameOf:): an application's class may override class, and its class side name. For whatever a home or a caller has to say of an object that it refuses, or that it answers."
+	^ (Behavior nameOf: (Behavior classOf: anObject)) asSymbol
 ]
 
 { #category : #testing }

@@ -8,8 +8,8 @@ Class {
 
 { #category : #testing }
 TesseraTurnSelector class >> goesOn: anException [
-	"Whether a turn goes on with anException's default action, as it does outside a transaction: a Warning or a Notification that can be resumed, also one that a handler passed on."
-	^ ((anException isKindOf: Warning) or: [ anException isKindOf: Notification ]) and: [ anException isResumable ]
+	"Whether a turn goes on with anException's default action, as it does outside a transaction: a Warning or a Notification that can be resumed, also one that a handler passed on. Told by its class, which may override class."
+	^ ((TesseraValues is: anException kindOf: Warning) or: [ TesseraValues is: anException kindOf: Notification ]) and: [ anException isResumable ]
 ]
 
 { #category : #testing }

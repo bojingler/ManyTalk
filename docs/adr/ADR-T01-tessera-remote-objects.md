@@ -7585,12 +7585,23 @@ field refused the subclass of `Array` already, because it is no value and none o
 - **Left on purpose:** `isRemote`, asked of an instance of a `RemoteObject` subclass. The kernel answers it for a
   stand-in, and a home refuses a class that defines it (`walkSelectors`). A class that no home has may claim to be a
   stand-in, and then crosses as the reference that its `timeline` and `oid` name. Anybody can build that reference, and
-  it confers nothing (section D). `isValue` in `fieldStructureOf:` only chooses between two refusals.
+  it confers nothing (section D).
 - No byte of an encoding changes, and nothing that a home or a log holds is read differently.
 - `TesseraTce put:on:depth:` still asks: it gets the port's own structures and records, never an application's object.
 - **Tested** (`TesseraRequestsTest >> testOnlyTheClassesNamedCross`): a subclass of `Array` and a declared value with
   ten claims, one after the other (`TesseraShopFixture claims`), alone and inside an `Array`, as arguments of a query
   and of a keyed request, whose id serves another request afterwards, as answers and in a field.
+- **Nor is an object asked for its class where it is refused, published or failed with** (after 0.11). The refusals named an
+  object by `anObject class name`. One whose class overrides `class` and answers a number, `nil` or an error broke the
+  refusal itself: the caller got a bare error in place of `#resultNotAValue`, and the outcome of a keyed request was not
+  recorded, so that a retry was evaluated again; nothing in the home changed either time. A resident of such a class could not be published, and one that named another
+  class of the home was published as an object of that one. `TesseraValues classNameOf:` reads the name without a message
+  to the object or to its class (`Behavior nameOf:`, `classOf:`), and the codec takes a resident's class and slots the same
+  way. An application's exception is told by its class too (`failureOf:`, `isRefusal:`, `TesseraTurnSelector goesOn:`), and
+  its message text is taken where it has one that is a String (`textOf:`). The class OID of a class whose own side overrides
+  `name` is made from its true name now; objects of such a class in a log written before are not found again.
+- **Tested** (`testOnlyTheClassesNamedCross` with four more claims and the name that the refusal gives;
+  `testAnObjectIsPublishedAsWhatItIs`; `testAFailureIsRecordedAsWhatItIs`), each red before.
 
 ## Implementation notes: a checkpoint that ends at the eligible entry (2026-12-30)
 

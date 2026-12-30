@@ -1,4 +1,4 @@
-"A fixture of Tessera-Homes-Tests: a declared value that says of itself what one question of the encoding would ask for — with #isNil, #isString and so on, or #kindOf for everything that isKindOf: may be asked, #standIn for that and isRemote, #structure for a structure of its own, #class for a class that is not its own — and is none of it (TesseraRequestsTest >> testOnlyTheClassesNamedCross). It understands what would be asked of it next, so that nothing but its class gives it away."
+"A fixture of Tessera-Homes-Tests: a declared value that says of itself what one question of the encoding would ask for — with #isNil, #isString and so on, or #kindOf for everything that isKindOf: may be asked, #standIn for that and isRemote, #structure for a structure of its own, #class for a class that is not its own, #classNumber, #classNil and #classFails for no class at all, #isValueNumber for an isValue that answers no Boolean — and is none of it (TesseraRequestsTest >> testOnlyTheClassesNamedCross). It understands what would be asked of it next, so that nothing but its class gives it away."
 Class {
 	#name : #TesseraLabelFixture,
 	#superclass : #ValueObject,
@@ -60,13 +60,22 @@ TesseraLabelFixture >> isKindOf: aClass [
 ]
 
 { #category : #testing }
+TesseraLabelFixture >> isValue [
+	^ claim == #isValueNumber ifTrue: [ 5 ] ifFalse: [ true ]
+]
+
+{ #category : #testing }
 TesseraLabelFixture >> respondsTo: aSelector [
 	^ claim == #structure
 ]
 
 { #category : #accessing }
 TesseraLabelFixture >> class [
-	^ claim == #class ifTrue: [ TesseraStoredReference ] ifFalse: [ super class ]
+	claim == #class ifTrue: [ ^ TesseraStoredReference ].
+	claim == #classNumber ifTrue: [ ^ 5 ].
+	claim == #classNil ifTrue: [ ^ nil ].
+	claim == #classFails ifTrue: [ ^ Error signal: 'who asks?' ].
+	^ super class
 ]
 
 { #category : #accessing }

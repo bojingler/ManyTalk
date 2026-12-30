@@ -22,6 +22,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - One question is left on purpose: an instance of a `RemoteObject` subclass is asked `isRemote`. A stand-in answers it
   from the kernel, and a home does not open with a class that defines it. A class that no home has, and that claims to
   be a stand-in, crosses as the reference it names, which anybody can build.
+- **An object that lies about its class is refused, published and reported as what it is.** A class may override
+  `class`, and its class side `name`. An answer of such a class reached the caller as a bare error instead of
+  `#resultNotAValue`, and the keyed request was not recorded, so that a retry was evaluated again, though nothing
+  changed in the home; a remote object of one could not be published, or was published as an object of another class.
+  The same holds for an application's error whose class overrides `class` or `messageText`. Found by a second reader's
+  cases.
 
 ### A checkpoint that ends at a voter's last entry (2026-12-30)
 

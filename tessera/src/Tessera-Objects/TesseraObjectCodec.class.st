@@ -9,7 +9,7 @@ Class {
 { #category : #classes }
 TesseraObjectCodec class >> classOidOf: aClass [
 	"T14: C of the canonical encoding of [4, the class's name]."
-	^ (TesseraSha384 digestOf: (TesseraTce encode: { 4. aClass name utf8Encoded })) copyFrom: 1 to: 16
+	^ (TesseraSha384 digestOf: (TesseraTce encode: { 4. (Behavior nameOf: aClass) utf8Encoded })) copyFrom: 1 to: 16
 ]
 
 { #category : #classes }
@@ -174,7 +174,7 @@ TesseraObjectCodec >> collectionVersionOf: aCollection oid: anOid [
 	bytes := aCollection isKindOf: ByteBuffer.
 	^ TesseraObjectVersions
 		oid: anOid
-		classOid: (self class classOidOf: aCollection class)
+		classOid: (self class classOidOf: (Behavior classOf: aCollection))
 		shape: 1
 		immutable: (table isImmutable: aCollection)
 		format: (bytes ifTrue: [ 2 ] ifFalse: [ 1 ])
@@ -191,7 +191,7 @@ TesseraObjectCodec >> fieldStructureOf: aValue [
 		^ { 6. aValue oid } ].
 	(self isPersistent: aValue) ifTrue: [ ^ { 6. self oidOfRegistered: aValue } ].
 	(Behavior classOf: aValue) == TesseraStoredReference ifTrue: [ ^ aValue tesseraStructure ].
-	aValue isValue ifFalse: [ ^ TesseraEncodingError new signal: 'a home cannot persist a ' , aValue class name ].
+	(self isValue: aValue) ifFalse: [ ^ TesseraEncodingError new signal: 'a home cannot persist a ' , (TesseraValues classNameOf: aValue) ].
 	^ budget isNil ifTrue: [ TesseraValues structureOf: aValue ] ifFalse: [ TesseraValues structureOf: aValue within: budget ]
 ]
 
@@ -240,7 +240,7 @@ TesseraObjectCodec >> fillCollection: aCollection from: someStructures [
 TesseraObjectCodec >> fillNamed: anObject from: aVersion [
 	| named |
 	named := TesseraObjectVersions namedOf: aVersion.
-	named size = anObject class allInstanceVariableNames size ifFalse: [ ^ TesseraEncodingError new signal: 'a version of ' , anObject class name , ' with another shape' ].
+	named size = (Behavior allInstanceVariableNamesOf: (Behavior classOf: anObject)) size ifFalse: [ ^ TesseraEncodingError new signal: 'a version of ' , (TesseraValues classNameOf: anObject) , ' with another shape' ].
 	named keysAndValuesDo: [ :field :structure | anObject instVarAt: field put: (self valueOf: structure) ].
 	^ anObject
 ]
@@ -281,10 +281,10 @@ TesseraObjectCodec >> isPersistent: anObject [
 TesseraObjectCodec >> namedVersionOf: anObject oid: anOid [
 	"The version of a resident. An object of a class that the home's configuration does not name has none: no replica could make it again from the entry (classForOid:), and a home that had committed one would apply nothing any more (T83)."
 	| named classOid |
-	classOid := self class classOidOf: anObject class.
-	(classes includesKey: classOid) ifFalse: [ ^ TesseraEncodingError new signal: 'a home cannot persist a ' , anObject class name , ': its configuration does not name the class' ].
+	classOid := self class classOidOf: (Behavior classOf: anObject).
+	(classes includesKey: classOid) ifFalse: [ ^ TesseraEncodingError new signal: 'a home cannot persist a ' , (TesseraValues classNameOf: anObject) , ': its configuration does not name the class' ].
 	named := Dictionary new.
-	1 to: anObject class allInstanceVariableNames size do: [ :i | named at: i put: (self fieldStructureOf: (anObject instVarAt: i)) ].
+	1 to: (Behavior allInstanceVariableNamesOf: (Behavior classOf: anObject)) size do: [ :i | named at: i put: (self fieldStructureOf: (anObject instVarAt: i)) ].
 	^ TesseraObjectVersions oid: anOid classOid: classOid shape: 1 immutable: (table isImmutable: anObject) format: 0 named: named indexed: nil
 ]
 
@@ -319,7 +319,7 @@ TesseraObjectCodec >> objectFor: aVersion [
 
 { #category : #encoding }
 TesseraObjectCodec >> oidOfRegistered: anObject [
-	^ (table oidOf: anObject) ifNil: [ TesseraEncodingError new signal: 'a ' , anObject class name , ' the home has not published' ]
+	^ (table oidOf: anObject) ifNil: [ TesseraEncodingError new signal: 'a ' , (TesseraValues classNameOf: anObject) , ' the home has not published' ]
 ]
 
 { #category : #publishing }
@@ -463,8 +463,8 @@ TesseraObjectCodec >> storageOf: aCollection [
 TesseraObjectCodec >> slotsOf: anObject [
 	"What anObject holds in its named and its indexed slots; nothing for a byte object, whose slots hold bytes."
 	| named |
-	(anObject isKindOf: ByteBuffer) ifTrue: [ ^ #() ].
-	named := (1 to: anObject class allInstanceVariableNames size) collect: [ :i | anObject instVarAt: i ].
+	(self is: anObject kindOf: ByteBuffer) ifTrue: [ ^ #() ].
+	named := (1 to: (Behavior allInstanceVariableNamesOf: (Behavior classOf: anObject)) size) collect: [ :i | anObject instVarAt: i ].
 	^ named asArray , ((1 to: anObject basicSize) collect: [ :i | anObject basicAt: i ]) asArray
 ]
 

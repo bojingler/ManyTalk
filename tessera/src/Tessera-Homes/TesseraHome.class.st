@@ -71,11 +71,11 @@ TesseraHome >> evaluateLeaving: aBlock [
 { #category : #evaluating }
 TesseraHome >> failureOf: anError [
 	"The REJ of a failure the turn met: Rejected(UndeclaredRead) for a send to another home's object that nothing declared covers (§1.1.4, §1.2 rule 7; R7 reason 9), Rejected(CrossHomeTransaction) for one that reads a declared mutable object (reason 3), Rejected(ImmutabilityViolation) for a break of §1.1.3's rules (reason 4), otherwise an application-signalled failure (R5.3; the port's details, T17)."
-	(anError isKindOf: TesseraUndeclaredRead) ifTrue: [ ^ TesseraRecords undeclaredRead: anError reference ].
-	(anError isKindOf: TesseraCrossHomeTransaction) ifTrue: [ ^ TesseraRecords crossHomeTransaction: anError reference ].
-	(anError isKindOf: TesseraImmutabilityViolation) ifTrue: [ ^ TesseraRecords immutabilityViolation: anError reference ].
-	(anError isKindOf: MessageNotUnderstood) ifTrue: [ ^ TesseraRecords applicationFailure: { #doesNotUnderstand. anError message selector } ].
-	^ TesseraRecords applicationFailure: { #signal. anError class name asSymbol. (anError messageText ifNil: [ '' ]) asString }
+	(codec is: anError kindOf: TesseraUndeclaredRead) ifTrue: [ ^ TesseraRecords undeclaredRead: anError reference ].
+	(codec is: anError kindOf: TesseraCrossHomeTransaction) ifTrue: [ ^ TesseraRecords crossHomeTransaction: anError reference ].
+	(codec is: anError kindOf: TesseraImmutabilityViolation) ifTrue: [ ^ TesseraRecords immutabilityViolation: anError reference ].
+	(codec is: anError kindOf: MessageNotUnderstood) ifTrue: [ ^ TesseraRecords applicationFailure: { #doesNotUnderstand. anError message selector } ].
+	^ TesseraRecords applicationFailure: { #signal. TesseraValues classNameOf: anError. self textOf: anError }
 ]
 
 { #category : #applying }
@@ -105,8 +105,16 @@ TesseraHome >> isOwnReference: aStructure [
 ]
 
 { #category : #evaluating }
+TesseraHome >> textOf: anError [
+	"The message text of an application's failure as a String; '' where it has none, or where what it answers has no text or fails: its class may override messageText."
+	| text |
+	text := [ (anError messageText ifNil: [ '' ]) asString ] on: Error do: [ :e | e return: nil ].
+	^ (Behavior classOf: text) == String ifTrue: [ text ] ifFalse: [ '' ]
+]
+
+{ #category : #evaluating }
 TesseraHome >> isRefusal: anError [
-	^ (anError isKindOf: TesseraNotAdmitted) or: [ (anError isKindOf: TesseraAllocationExhausted) or: [ anError isKindOf: TransactionEffectError ] ]
+	^ (codec is: anError kindOf: TesseraNotAdmitted) or: [ (codec is: anError kindOf: TesseraAllocationExhausted) or: [ codec is: anError kindOf: TransactionEffectError ] ]
 ]
 
 { #category : #admission }
@@ -155,7 +163,7 @@ TesseraHome >> liveOutcomeOf: aRemoteObject [
 	"The RES of a remote object as a result: the live reference of a published object of the home, or of the other home's object a staged copy copies (§1.2 rule 7; TesseraObjectCodec oidOfForeign:)."
 	| oid |
 	oid := (table oidOf: aRemoteObject) ifNil: [ codec oidOfForeign: aRemoteObject ].
-	oid ifNil: [ ^ TesseraRecords applicationFailure: { #resultNotPublished. aRemoteObject class name asSymbol } ].
+	oid ifNil: [ ^ TesseraRecords applicationFailure: { #resultNotPublished. TesseraValues classNameOf: aRemoteObject } ].
 	^ TesseraRecords result: (TesseraQualifiedReference timeline: configuration timeline oid: oid)
 ]
 
@@ -183,7 +191,7 @@ TesseraHome >> open [
 TesseraHome >> outcomeOf: anObject [
 	"The RES of a result (R7): a published remote object of the home or a stand-in as its live reference, a value as itself; the REJ of an application failure for anything else, which cannot leave the home (ADR-T01 B.3). A value past the bounds of the encoding, or longer than a result may be, ends the attempt (bounding:during:)."
 	((codec is: anObject kindOf: TesseraObject) and: [ (codec isStandIn: anObject) not ]) ifTrue: [ ^ self liveOutcomeOf: anObject ].
-	^ [ self bounding: 'resultBytes' during: [ TesseraRecords result: anObject ] ] on: TesseraEncodingError do: [ :e | e return: (TesseraRecords applicationFailure: { #resultNotAValue. anObject class name asSymbol }) ]
+	^ [ self bounding: 'resultBytes' during: [ TesseraRecords result: anObject ] ] on: TesseraEncodingError do: [ :e | e return: (TesseraRecords applicationFailure: { #resultNotAValue. TesseraValues classNameOf: anObject }) ]
 ]
 
 { #category : #serving }
@@ -209,8 +217,8 @@ TesseraHome >> queryFrom: someBytes [
 { #category : #evaluating }
 TesseraHome >> reasonOfRefusal: anError [
 	"An effect inside a turn has no instruction in TESSERA's set: as R5.7 says of one outside it, NotAdmitted(LimitExceeded(instructionSet))."
-	(anError isKindOf: TesseraNotAdmitted) ifTrue: [ ^ anError messageText asSymbol ].
-	(anError isKindOf: TesseraAllocationExhausted) ifTrue: [ ^ #AllocationExhausted ].
+	(codec is: anError kindOf: TesseraNotAdmitted) ifTrue: [ ^ anError messageText asSymbol ].
+	(codec is: anError kindOf: TesseraAllocationExhausted) ifTrue: [ ^ #AllocationExhausted ].
 	^ #'LimitExceeded(instructionSet)'
 ]
 
@@ -344,7 +352,7 @@ TesseraHome >> referencesIn: aStructure into: aCollection [
 		(aStructure at: 2) do: [ :each | self referencesIn: each into: aCollection ].
 		^ aCollection ].
 	(aStructure first = 7 and: [ self isOwnReference: aStructure ]) ifFalse: [ ^ aCollection ].
-	(table objectAt: (aStructure at: 3)) ifNotNil: [ :object | aCollection add: { aStructure at: 3. object class name asSymbol } ].
+	(table objectAt: (aStructure at: 3)) ifNotNil: [ :object | aCollection add: { aStructure at: 3. TesseraValues classNameOf: object } ].
 	^ aCollection
 ]
 
@@ -2408,7 +2416,7 @@ TesseraHome >> stagedRead: aQuestion in: aTurn [
 TesseraHome >> deciding: aBlock in: aTurn [
 	"aBlock, which answers what the turn's code asked. Where it finds a violation, which it has recorded in the turn, or signals a refusal, the turn ends there (TESSERA §1.1.2: 'no handler in a turn catches the rejection'): the record of the outcome is made and kept, and the kernel ends the transaction as at the work bound (Transaction privateKeep:key:, chargeSteps:key:), so that no handler and no cleanup block of the application's code runs, inside a child transaction (atomicNested:) or out of one."
 	^ aBlock on: Error do: [ :e |
-		((e isKindOf: TesseraNotAdmitted) or: [ e isKindOf: TesseraAllocationExhausted ]) ifTrue: [ aTurn refusedFor: (self reasonOfRefusal: e) ].
+		((codec is: e kindOf: TesseraNotAdmitted) or: [ codec is: e kindOf: TesseraAllocationExhausted ]) ifTrue: [ aTurn refusedFor: (self reasonOfRefusal: e) ].
 		(aTurn refusal notNil or: [ aTurn violation notNil ]) ifTrue: [
 			Transaction privateKeep: (Transaction uncounted: [ self outcomeOfEnding: aTurn ] key: aTurn workKey) key: aTurn workKey.
 			Transaction chargeSteps: SmallInteger maxVal key: aTurn workKey ].
@@ -2532,7 +2540,7 @@ TesseraHome >> is: anObject changedSince: aSnapshot [
 	"Whether a store changed what anObject holds since aSnapshot of it was taken (snapshotOf:): a child that is not the same object, or other bytes."
 	| now |
 	now := self snapshotOf: anObject.
-	(anObject isKindOf: ByteBuffer) ifTrue: [ ^ aSnapshot ~= now ].
+	(codec is: anObject kindOf: ByteBuffer) ifTrue: [ ^ aSnapshot ~= now ].
 	aSnapshot size = now size ifFalse: [ ^ true ].
 	1 to: now size do: [ :i | (aSnapshot at: i) == (now at: i) ifFalse: [ ^ true ] ].
 	^ false
@@ -3517,7 +3525,7 @@ TesseraHome >> classesOutcomeOf: someOids [
 	^ TesseraRecords result: (someOids collect: [ :each |
 		(table objectAt: each)
 			ifNil: [ nil ]
-			ifNotNil: [ :object | (Behavior classOf: object) name asSymbol ] ]) asArray
+			ifNotNil: [ :object | TesseraValues classNameOf: object ] ]) asArray
 ]
 
 { #category : #sessions }

@@ -662,11 +662,32 @@ TesseraRequestsTest >> testOnlyTheClassesNamedCross [
 		self should: [ root returning: { 1. one } ] raise: TesseraEncodingError.
 		self should: [ self on: root request: id send: #keepAndReturn: with: { one } ] raise: TesseraEncodingError.
 		self assert: (self on: root request: id send: #keepAndReturn: with: { 7 }) equals: 7.
-		self assert: ([ root answerOne: claim ] on: TesseraRejected do: [ :e | e return: e detail first ]) equals: #resultNotAValue.
+		self assert: ([ root answerOne: claim ] on: TesseraRejected do: [ :e | e return: e detail ]) equals: { #resultNotAValue. claim = #subclass ifTrue: [ #TesseraRowFixture ] ifFalse: [ #TesseraLabelFixture ] }.
 		self should: [ self on: root request: 'a-' , claim send: #answerOne: with: { claim } ] raise: TesseraRejected.
 		self should: [ self on: root request: 'k-' , claim send: #keepOne: with: { claim } ] raise: TesseraRejected.
 		self assert: root large equals: 7 ].
 	self assert: (root returning: { 1. 'a'. #b. $c. #(2 3). #[4]. 1.5. { nil. true } }) equals: { 1. 'a'. #b. $c. #(2 3). #[4]. 1.5. { nil. true } }.
 	self assert: (root returning: { 1 bitShift: 100. false }) equals: { 1 bitShift: 100. false }.
 	self assert: (root returning: root) == root
+]
+
+{ #category : #'tests - values' }
+TesseraRequestsTest >> testAnObjectIsPublishedAsWhatItIs [
+	"A remote object whose class overrides class, or whose class's own side overrides name: published, answered as a stand-in and changed as an object of its class, whatever it says of it."
+	| shop |
+	shop := self openShopWith: #(#TesseraShopFixture #TesseraItemFixture #TesseraMaskFixture).
+	#(#none #class #classNumber #classNil #classFails) do: [ :claim | | mask |
+		mask := self on: shop request: 'mask-' , claim send: #keepMask: with: { claim }.
+		self assert: (Behavior nameOf: (Behavior classOf: shop large)) equals: (Behavior nameOf: (Behavior classOf: mask)).
+		self assert: (self on: mask request: 'wear-' , claim send: #wear with: #()) equals: 1.
+		self assert: (self on: mask request: 'wear again-' , claim send: #wear with: #()) equals: 2 ]
+]
+
+{ #category : #'tests - values' }
+TesseraRequestsTest >> testAFailureIsRecordedAsWhatItIs [
+	"An application's error whose class overrides class, messageText or asString: the request is rejected and recorded, by its class's name and with a text, or with none where it has none."
+	#(#(#none 'broken') #(#classNumber 'broken') #(#classNil 'broken') #(#classFails 'broken') #(#textNumber '5') #(#textOdd '') #(#textFails '')) do: [ :pair | | first |
+		first := [ self on: root request: 'f-' , pair first send: #failWith: with: { pair first } ] on: TesseraRejected do: [ :e | e return: e detail ].
+		self assert: first equals: { #signal. #TesseraFailureFixture. pair last }.
+		self should: [ self on: root request: 'f-' , pair first send: #failWith: with: { pair first } ] raise: TesseraRejected ]
 ]
