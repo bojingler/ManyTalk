@@ -406,3 +406,22 @@ TesseraIssuingAuthority >> withdraw: anOrder caller: aCallerIdentity key: aKey [
 	machine := issuer machineOfOrder: anOrder.
 	^ self accountOf: machine words: 'withdrawn'
 ]
+
+{ #category : #restoring }
+TesseraIssuingAuthority >> checkRestores [
+	"Refused: a new lineage needs an issuer that the trust root certifies for it, under which every machine is enrolled again (§6.5.3), and nothing makes one yet (TM9's slice 9g)."
+	^ TesseraAuthorityRefused new signal: 'an authority with keys restores nothing yet'
+]
+
+{ #category : #restoring }
+TesseraIssuingAuthority >> replicaOf: signedCredential lineage: aLineage [
+	"The machine credential that signedCredential is, once my issuer's key verifies it and the floor I hold accepts it."
+	^ store trust judge: signedCredential issuer: store trust issuer
+]
+
+{ #category : #trust }
+TesseraIssuingAuthority >> floorBytesOf: aLineage [
+	"The newest floor of my lineage's issuer; none of another."
+	aLineage = self lineage ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no issuer of lineage ' , aLineage printString , ' here' ].
+	^ self floorBytes
+]

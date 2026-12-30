@@ -1,0 +1,373 @@
+"I am what the identity authority records of a deployment's recovery lineages and of its registered backups (TESSERA §6.4.3, §6.4.4, §6.5.5; TM9's slice 9a2), and the rules by which one lineage takes the place of another. I judge and remember; the authority checks who asks, makes my records durable before it applies them, signs, and gives out sessions and leases. Replaying the records with apply: rebuilds me.
+
+One lineage is current: the one in which sessions and leases are given out. A restoration goes in steps, each a record: a backup registered when it is made [120, reading, machine, lineage, group, digest, position, homes], and destroyed [121, reading, caller, key, lineage, group, digest]; a new lineage reserved, with the backup that each of its groups starts from [122, reading, caller, key, new lineage, lineage it replaces, mechanisms, serving epoch, groups, leaseMillis], a later reservation taking the place of the standing one; the current lineage fenced for it [123, reading, caller, key, lineage, serving epoch, S_fence, successor], which cannot be taken back; a machine's empty storage confirmed for its place in a new group, once [126, reading, machine, storage, new lineage, new group, digest]; the baseline declared, with the places accepted as empty [124, reading, caller, key, lineage, places]; and the body of a fenced lineage given up [125, reading, caller, key, lineage], which cannot be taken back either. A fence is kept for the life of the deployment, and nothing drops one.
+
+A place is a voter of a group, { group. machine }. It is taken while its machine has shown, a minute ago at most, that it runs on the storage confirmed for it (isShown:at:); that alone is kept in memory only, so that after a start of the authority each voter shows it again.
+
+The acts of an operator are keyed requests of a caller (§6.3): the repeat of one changes nothing and is answered as the first was, and a key that named another act is refused."
+Class {
+	#name : #TesseraLineages,
+	#superclass : #IdentityObject,
+	#instVars : [ 'lineages', 'current', 'reserved', 'nextNumber', 'backups', 'storages', 'shown', 'acts' ],
+	#category : 'Tessera-Authority'
+}
+
+{ #category : #'instance creation' }
+TesseraLineages class >> beginningWith: aLineage [
+	"The lineages of a deployment whose genesis made aLineage."
+	^ self new setFirst: aLineage
+]
+
+{ #category : #initialization }
+TesseraLineages >> setFirst: aLineage [
+	lineages := Dictionary new.
+	lineages at: aLineage number put: aLineage.
+	current := aLineage number.
+	reserved := nil.
+	nextNumber := aLineage number + 1.
+	backups := Dictionary new.
+	storages := Dictionary new.
+	shown := Dictionary new.
+	acts := Dictionary new
+]
+
+{ #category : #accessing }
+TesseraLineages >> at: aNumber [
+	"The lineage of that number, a reserved one among them; TesseraAuthorityRefused where there is none."
+	^ lineages at: aNumber ifAbsent: [ self refuse: 'no lineage ' , aNumber printString ]
+]
+
+{ #category : #accessing }
+TesseraLineages >> current [
+	"The lineage in which sessions and leases are given out."
+	^ lineages at: current
+]
+
+{ #category : #accessing }
+TesseraLineages >> reserved [
+	"The number of the lineage reserved to take the current one's place, or nil."
+	^ reserved
+]
+
+{ #category : #accessing }
+TesseraLineages >> fenced [
+	"The fenced lineages, ascending."
+	^ ((lineages keys select: [ :each | (lineages at: each) isFenced ]) asArray sorted: [ :a :b | a <= b ]) collect: [ :each | lineages at: each ]
+]
+
+{ #category : #accessing }
+TesseraLineages >> fences [
+	"[lineage, servingEpoch, S_fence] of each fenced lineage, ascending: what a statement of type 4 lists."
+	^ (self fenced collect: [ :each | { each number. each epoch. each fence } asReadOnlyCopy ]) asArray asReadOnlyCopy
+]
+
+{ #category : #accessing }
+TesseraLineages >> lineageOfSession: aSession [
+	"The number of the lineage that issued aSession, an ID issued: session IDs only rise, so it is the first whose fence is not below it, and the current one where there is none (§6.4.4, 'Restoring more than once'). Of two with one fence the first issued it, since the second issued nothing."
+	self fenced do: [ :each | each fence >= aSession ifTrue: [ ^ each number ] ].
+	^ current
+]
+
+{ #category : #accessing }
+TesseraLineages >> activationAt [
+	"The reading before which nothing of the current lineage is activated, since a lease of a fenced one may still be in force (§6.4.3, 'Timing rules'); 0 where none was given."
+	^ self fenced inject: 0 into: [ :latest :each | each guardEndsAt isNil ifTrue: [ latest ] ifFalse: [ latest max: each guardEndsAt ] ]
+]
+
+{ #category : #backups }
+TesseraLineages >> backupOf: aDigest [
+	"{ machine. lineage. group. position. its homes, { home. timeline } each. whether it is destroyed } of the backup registered with that digest, or nil."
+	^ backups at: aDigest ifAbsent: [ nil ]
+]
+
+{ #category : #backups }
+TesseraLineages >> registrationOf: aBackup by: aMachineId at: aReading [
+	"The record that registers aBackup (TesseraBackupRecord), whose description a replica on that machine signed, or nil where it is registered; TesseraAuthorityRefused for a lineage that I do not know or that was never begun, for a machine that is no voter of its group, for one whose body is given up, and for a backup that was destroyed (§6.5.5; the approved formats, 2)."
+	| its group held digest |
+	digest := aBackup digest.
+	held := self backupOf: digest.
+	held notNil ifTrue: [
+		held last ifTrue: [ ^ self refuse: 'that backup was destroyed' ].
+		^ nil ].
+	its := self at: aBackup lineage.
+	its number = reserved ifTrue: [ ^ self refuse: 'lineage ' , its number printString , ' has not begun' ].
+	its hasBody ifFalse: [ ^ self refuse: 'the body of lineage ' , its number printString , ' is given up' ].
+	group := its groupNumbered: aBackup group.
+	group isNil ifTrue: [ ^ self refuse: 'no group ' , aBackup group printString , ' in lineage ' , its number printString ].
+	((group at: 2) includes: aMachineId) ifFalse: [ ^ self refuse: 'that machine is no voter of the group' ].
+	^ { 120. aReading. aMachineId. its number. group first. digest. aBackup position. (aBackup homes collect: [ :each | { each first. each at: 2 } ]) asArray }
+]
+
+{ #category : #backups }
+TesseraLineages >> destructionOf: aDigest caller: aCallerIdentity key: aKey at: aReading [
+	"The record that says that the backup was destroyed, or nil for a repeat. Refused while a group of the reserved lineage, or of one whose baseline is not declared, starts from it."
+	| held |
+	(self isDone: { 121. aDigest } caller: aCallerIdentity key: aKey) ifTrue: [ ^ nil ].
+	held := self backupOf: aDigest.
+	held isNil ifTrue: [ ^ self refuse: 'no backup of that digest is registered' ].
+	held last ifTrue: [ ^ self refuse: 'that backup is destroyed already' ].
+	(self isNeeded: aDigest) ifTrue: [ ^ self refuse: 'a lineage that is not in service yet starts from that backup' ].
+	^ { 121. aReading. aCallerIdentity. aKey. held at: 2. held at: 3. aDigest }
+]
+
+{ #category : #backups }
+TesseraLineages >> isNeeded: aDigest [
+	| waiting |
+	waiting := OrderedCollection new.
+	reserved notNil ifTrue: [ waiting addAll: (lineages at: reserved) groups ].
+	self current isDeclared ifFalse: [ waiting addAll: self current groups ].
+	^ waiting anySatisfy: [ :each | (each at: 3) notNil and: [ ((each at: 3) at: 3) = aDigest ] ]
+]
+
+{ #category : #restoring }
+TesseraLineages >> reservationFor: aNumber groups: someGroups caller: aCallerIdentity key: aKey at: aReading [
+	"The record that reserves a new lineage to take the place of lineage aNumber, or nil for a repeat (§6.4.3, step 1). someGroups are its groups, { number. machines. digest of the registered backup } each. A reservation gives out nothing, and the next one takes its place; its number is used once all the same.
+
+	Refused: for another lineage than the current one; where fencing the current one would pass the bound on fenced lineages; for a group's number, or a machine, of a lineage that is or was current, so that nothing an old voter says can be taken for the new group's; for a backup that is not registered or is destroyed; where two groups would receive one home in one timeline; and where a home that some backup holds is in none of those named."
+	| act |
+	act := { 122. aNumber. someGroups }.
+	(self isDone: act caller: aCallerIdentity key: aKey) ifTrue: [ ^ nil ].
+	aNumber = current ifFalse: [ ^ self refuse: 'lineage ' , aNumber printString , ' is not the current one' ].
+	self checkBound.
+	self checkGroups: someGroups.
+	self checkHomesOf: someGroups.
+	^ { 122. aReading. aCallerIdentity. aKey. nextNumber. aNumber. self current mechanisms. self current epoch + 1.
+		(someGroups collect: [ :each | | held |
+			held := self backupOf: (each at: 3).
+			{ each first. (each at: 2) asArray. { held at: 2. held at: 3. each at: 3 } } ]) asArray.
+		self current lease // 1000 }
+]
+
+{ #category : #restoring }
+TesseraLineages >> checkBound [
+	"At most TesseraProfile fencedLineagesBound lineages are fenced, the current one among them once a restoration fences it: checked at the reservation and again at the fence, since otherwise the old lineage would be stopped and no statement of type 4 could carry the new one (the approved formats, 4)."
+	self fenced size < TesseraProfile fencedLineagesBound ifFalse: [
+		^ self refuse: TesseraProfile fencedLineagesBound printString , ' lineages are fenced, and no further one may be' ]
+]
+
+{ #category : #restoring }
+TesseraLineages >> checkGroups: someGroups [
+	| numbers |
+	(someGroups isArray and: [ someGroups notEmpty ]) ifFalse: [ ^ self refuse: 'a lineage without a group' ].
+	numbers := Set new.
+	someGroups do: [ :each | | machines held |
+		(each isArray and: [ each size = 3 and: [ (TesseraTrustRecords isUnsigned: each first) and: [ each first > 0 ] ] ]) ifFalse: [ ^ self refuse: 'a group is its number, its machines and a backup''s digest' ].
+		(numbers includes: each first) ifTrue: [ ^ self refuse: 'group ' , each first printString , ' twice' ].
+		numbers add: each first.
+		machines := each at: 2.
+		(machines isArray and: [ machines notEmpty and: [ (machines allSatisfy: [ :one | one class == ByteArray and: [ one notEmpty ] ]) and: [ machines asSet size = machines size ] ] ])
+			ifFalse: [ ^ self refuse: 'group ' , each first printString , ' without its machines, or with one twice' ].
+		self begun do: [ :lineage |
+			(lineage groupNumbered: each first) notNil ifTrue: [ ^ self refuse: 'group ' , each first printString , ' is of lineage ' , lineage number printString ].
+			lineage groups do: [ :old | (old at: 2) do: [ :one | (machines includes: one) ifTrue: [ ^ self refuse: 'machine ' , one printString , ' is a voter of lineage ' , lineage number printString ] ] ] ].
+		held := self backupOf: (each at: 3).
+		(held isNil or: [ held last ]) ifTrue: [ ^ self refuse: 'group ' , each first printString , ' names no registered backup' ] ]
+]
+
+{ #category : #restoring }
+TesseraLineages >> checkHomesOf: someGroups [
+	"Each home, in each of its timelines, comes into one new group alone: two could serve it otherwise. And no home that a backup holds is left behind unsaid."
+	| taken |
+	taken := Set new.
+	someGroups do: [ :group | ((self backupOf: (group at: 3)) at: 5) do: [ :home |
+		(taken includes: home) ifTrue: [ ^ self refuse: 'home ' , home first printString , ' would come into two groups' ].
+		taken add: home ] ].
+	backups keysAndValuesDo: [ :digest :held |
+		held last ifFalse: [ (held at: 5) do: [ :home |
+			(taken includes: home) ifFalse: [ ^ self refuse: 'home ' , home first printString , ' stands in a registered backup, and in none of those named' ] ] ] ]
+]
+
+{ #category : #accessing }
+TesseraLineages >> begun [
+	"Every lineage that is or was current."
+	^ (lineages keys reject: [ :each | each = reserved ]) asArray collect: [ :each | lineages at: each ]
+]
+
+{ #category : #restoring }
+TesseraLineages >> fenceOf: aNumber at: aSession caller: aCallerIdentity key: aKey at: aReading [
+	"The record that fences lineage aNumber with the session fence aSession, for the lineage reserved, or nil for a repeat (§6.4.3, step 2). It cannot be taken back."
+	(self isDone: { 123. aNumber } caller: aCallerIdentity key: aKey) ifTrue: [ ^ nil ].
+	aNumber = current ifFalse: [ ^ self refuse: 'lineage ' , aNumber printString , ' is not the current one' ].
+	reserved isNil ifTrue: [ ^ self refuse: 'no lineage is reserved to take the place of lineage ' , aNumber printString ].
+	self checkBound.
+	^ { 123. aReading. aCallerIdentity. aKey. aNumber. self current epoch. aSession. reserved }
+]
+
+{ #category : #restoring }
+TesseraLineages >> confirmationFor: aPlace on: aStorage at: aReading [
+	"The record that confirms the backup of aPlace's group to its machine on aStorage, or nil where that storage has it already (the approved formats, 3): the lineage's group and machine, before the lineage is in service, and to one storage once. A machine that lost its disk after that does not install the backup again: what it confirmed meanwhile would be forgotten. Refused also for a storage that holds a voter of another place or of an old lineage, which must not be written over."
+	| lineage group its |
+	lineage := self current.
+	(aStorage class == ByteArray and: [ aStorage size = 16 ]) ifFalse: [ ^ self refuse: 'a storage is named by 16 bytes' ].
+	group := lineage groupNumbered: aPlace first.
+	(group notNil and: [ (group at: 2) includes: (aPlace at: 2) ]) ifFalse: [ ^ self refuse: 'no such place in lineage ' , lineage number printString ].
+	(group at: 3) isNil ifTrue: [ ^ self refuse: 'lineage ' , lineage number printString , ' starts from no backup' ].
+	lineage isDeclared ifTrue: [ ^ self refuse: 'lineage ' , lineage number printString , ' is in service: no backup is installed any more' ].
+	its := self storageOf: aPlace.
+	its = aStorage ifTrue: [ ^ nil ].
+	its notNil ifTrue: [ ^ self refuse: 'that place has its backup on another storage' ].
+	(storages includes: aStorage) ifTrue: [ ^ self refuse: 'that storage holds another voter' ].
+	^ { 126. aReading. aPlace at: 2. aStorage. lineage number. aPlace first. (group at: 3) at: 3 }
+]
+
+{ #category : #restoring }
+TesseraLineages >> storageOf: aPlace [
+	"The storage confirmed for aPlace of the current lineage, or nil."
+	^ storages at: { current. aPlace first. aPlace at: 2 } ifAbsent: [ nil ]
+]
+
+{ #category : #restoring }
+TesseraLineages >> noteStorage: aStorage of: aMachineId in: aGroup [
+	"A voter of the current lineage has its log on aStorage, as its first lease says."
+	storages at: { current. aGroup. aMachineId } asReadOnlyCopy put: aStorage
+]
+
+{ #category : #restoring }
+TesseraLineages >> show: aPlace at: aReading [
+	"The machine of aPlace said, at aReading, that it runs on the storage confirmed for it, which the authority has compared."
+	shown at: { aPlace first. aPlace at: 2 } asReadOnlyCopy put: aReading
+]
+
+{ #category : #restoring }
+TesseraLineages >> isShown: aPlace at: aReading [
+	| last |
+	last := shown at: { aPlace first. aPlace at: 2 } ifAbsent: [ ^ false ].
+	^ aReading - last <= TesseraProfile storageShownForMicros
+]
+
+{ #category : #restoring }
+TesseraLineages >> emptyPlacesAt: aReading [
+	"The places of the current lineage whose machines have not shown lately that they run on the storage confirmed for them, { group. machine } each: what the deployment is told of before it returns to service (the approved formats, 7)."
+	^ (self current places reject: [ :each | self isShown: each at: aReading ]) asArray
+]
+
+{ #category : #restoring }
+TesseraLineages >> baselineOf: aNumber accepting: somePlaces caller: aCallerIdentity key: aKey at: aReading [
+	"The record that declares the recovered baseline of lineage aNumber, after which it is in service, or nil for a repeat (§6.4.3, step 6). somePlaces are the empty places that the deployment accepts, and they are exactly the empty ones: refused where one is empty that they do not name, or not empty and named; and where a group would be left without a majority, which could never commit anything. Refused before the wait after the last lease of the old lineage has ended."
+	| empty accepted |
+	(self isDone: { 124. aNumber. somePlaces } caller: aCallerIdentity key: aKey) ifTrue: [ ^ nil ].
+	aNumber = current ifFalse: [ ^ self refuse: 'lineage ' , aNumber printString , ' is not the current one' ].
+	self current isDeclared ifTrue: [ ^ self refuse: 'lineage ' , aNumber printString , ' is in service' ].
+	aReading < self activationAt ifTrue: [ ^ self refuse: 'a lease of the old lineage may still be in force' ].
+	empty := self emptyPlacesAt: aReading.
+	accepted := (somePlaces collect: [ :each | { each first. each at: 2 } ]) asArray.
+	empty do: [ :each | (accepted includes: each) ifFalse: [ ^ self refuse: 'the place of ' , each last printString , ' in group ' , each first printString , ' is empty, and was not accepted so' ] ].
+	accepted do: [ :each | (empty includes: each) ifFalse: [ ^ self refuse: 'the place of ' , each last printString , ' in group ' , each first printString , ' is not empty' ] ].
+	self current groups do: [ :group |
+		(empty count: [ :each | each first = group first ]) * 2 >= (group at: 2) size ifTrue: [ ^ self refuse: 'group ' , group first printString , ' has no majority' ] ].
+	^ { 124. aReading. aCallerIdentity. aKey. aNumber. accepted }
+]
+
+{ #category : #restoring }
+TesseraLineages >> surrenderOf: aNumber caller: aCallerIdentity key: aKey at: aReading [
+	"The record that gives up the body of the fenced lineage aNumber, or nil for a repeat (§6.4.3, 'Giving the body up'). It cannot be taken back; refused before a lineage that came after it has declared its baseline. Its fence stays."
+	| its |
+	(self isDone: { 125. aNumber } caller: aCallerIdentity key: aKey) ifTrue: [ ^ nil ].
+	its := self at: aNumber.
+	its isFenced ifFalse: [ ^ self refuse: 'lineage ' , aNumber printString , ' is not fenced' ].
+	its hasBody ifFalse: [ ^ self refuse: 'the body of lineage ' , aNumber printString , ' is given up already' ].
+	(self begun anySatisfy: [ :each | each number > aNumber and: [ each isDeclared ] ]) ifFalse: [
+		^ self refuse: 'no lineage after lineage ' , aNumber printString , ' has declared its baseline' ].
+	^ { 125. aReading. aCallerIdentity. aKey. aNumber }
+]
+
+{ #category : #leases }
+TesseraLineages >> checkLeaseOf: aPlace at: aReading [
+	"Whether a voter of the current lineage may ask for a lease: always in one that starts from no backup. Otherwise not before the wait after the old lineage's last lease has ended (§6.4.3: no activation before), and only once the backup was confirmed to its storage; on another one it gets none, as ever (TesseraAuthority isOfAnotherStorage:)."
+	| group |
+	group := self current groupNumbered: aPlace first.
+	(group at: 3) isNil ifTrue: [ ^ self ].
+	aReading < self activationAt ifTrue: [ ^ self refuse: 'no lease in lineage ' , current printString , ' yet: one of the old lineage may still be in force' ].
+	(self storageOf: aPlace) isNil ifTrue: [ ^ self refuse: 'that voter has installed no backup' ]
+]
+
+{ #category : #journal }
+TesseraLineages >> apply: aRecord guardEndsAt: aReadingOrNil [
+	"The change aRecord stands for, as it is made or replayed (my class comment lists the numbers); aReadingOrNil is the reading at which the last lease given in the current lineage has surely run out."
+	| number |
+	number := aRecord first.
+	number = 120 ifTrue: [ ^ self applyRegistration: aRecord ].
+	number = 121 ifTrue: [ ^ self applyDestruction: aRecord ].
+	number = 122 ifTrue: [ ^ self applyReservation: aRecord ].
+	number = 123 ifTrue: [ ^ self applyFence: aRecord guardEndsAt: aReadingOrNil ].
+	number = 124 ifTrue: [ ^ self applyBaseline: aRecord ].
+	number = 125 ifTrue: [ ^ self applySurrender: aRecord ].
+	number = 126 ifTrue: [ ^ self applyConfirmation: aRecord ].
+	^ TesseraLogFault new signal: 'no record of a lineage ' , number printString
+]
+
+{ #category : #journal }
+TesseraLineages >> applyRegistration: aRecord [
+	backups at: (aRecord at: 6) put: { aRecord at: 3. aRecord at: 4. aRecord at: 5. aRecord at: 7. (aRecord at: 8) collect: [ :each | each asReadOnlyCopy ]. false } asReadOnlyCopy
+]
+
+{ #category : #journal }
+TesseraLineages >> applyDestruction: aRecord [
+	| held |
+	held := backups at: (aRecord at: 7).
+	backups at: (aRecord at: 7) put: ((held copyFrom: 1 to: 5) asArray copyWith: true) asReadOnlyCopy.
+	self noteAct: { 121. aRecord at: 7 } of: aRecord
+]
+
+{ #category : #journal }
+TesseraLineages >> applyReservation: aRecord [
+	| groups |
+	reserved notNil ifTrue: [ lineages removeKey: reserved ].
+	reserved := aRecord at: 5.
+	nextNumber := reserved + 1.
+	groups := (aRecord at: 9) collect: [ :each | { each first. (each at: 2) asReadOnlyCopy. (each at: 3) asReadOnlyCopy } asReadOnlyCopy ].
+	lineages at: reserved put: (TesseraLineage number: reserved mechanisms: (aRecord at: 7) asReadOnlyCopy epoch: (aRecord at: 8) groups: groups asReadOnlyCopy lease: (aRecord at: 10) * 1000 declared: false).
+	self noteAct: { 122. aRecord at: 6. ((aRecord at: 9) collect: [ :each | { each first. each at: 2. (each at: 3) at: 3 } ]) asArray } of: aRecord
+]
+
+{ #category : #journal }
+TesseraLineages >> applyFence: aRecord guardEndsAt: aReadingOrNil [
+	lineages at: current put: (self current fencedAt: (aRecord at: 7) guardEndsAt: aReadingOrNil by: (aRecord at: 8)).
+	current := aRecord at: 8.
+	reserved := nil.
+	shown := Dictionary new.
+	self noteAct: { 123. aRecord at: 5 } of: aRecord
+]
+
+{ #category : #journal }
+TesseraLineages >> applyBaseline: aRecord [
+	lineages at: (aRecord at: 5) put: (lineages at: (aRecord at: 5)) withBaseline.
+	self noteAct: { 124. aRecord at: 5. aRecord at: 6 } of: aRecord
+]
+
+{ #category : #journal }
+TesseraLineages >> applySurrender: aRecord [
+	lineages at: (aRecord at: 5) put: (lineages at: (aRecord at: 5)) withoutBody.
+	self noteAct: { 125. aRecord at: 5 } of: aRecord
+]
+
+{ #category : #journal }
+TesseraLineages >> applyConfirmation: aRecord [
+	storages at: { aRecord at: 5. aRecord at: 6. aRecord at: 3 } asReadOnlyCopy put: (aRecord at: 4)
+]
+
+{ #category : #checking }
+TesseraLineages >> isDone: anAct caller: aCallerIdentity key: aKey [
+	"Whether the caller's request under aKey was carried out before, as anAct; one that carried out another act is refused (§6.3: a keyed request)."
+	| done |
+	done := acts at: { aCallerIdentity. aKey } ifAbsent: [ ^ false ].
+	done first = (TesseraTce encode: anAct) ifTrue: [ ^ true ].
+	^ self refuse: 'the key names another request'
+]
+
+{ #category : #checking }
+TesseraLineages >> lineageOfAct: aKey caller: aCallerIdentity [
+	"The number of the lineage that the caller's act under aKey was about: the one it reserved, where it reserved one."
+	^ (acts at: { aCallerIdentity. aKey }) last
+]
+
+{ #category : #checking }
+TesseraLineages >> noteAct: anAct of: aRecord [
+	"The act that the caller's key, the third and fourth element of aRecord, names from now on, as its encoding, with the lineage it was about, the fifth."
+	acts at: { aRecord at: 3. aRecord at: 4 } asReadOnlyCopy put: { TesseraTce encode: anAct. aRecord at: 5 } asReadOnlyCopy
+]
+
+{ #category : #checking }
+TesseraLineages >> refuse: aString [
+	^ TesseraAuthorityRefused new signal: aString
+]

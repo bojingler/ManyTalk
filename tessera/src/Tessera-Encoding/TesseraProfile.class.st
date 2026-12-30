@@ -524,3 +524,21 @@ TesseraProfile class >> deploymentBound [
 	"Appendix A, Credentials: a deployment identity takes at most 256 bytes, as its own bytes count them. No machine is provisioned for a deployment of a longer one (TesseraTrustStore), the identity authority's machine among them, with which a deployment begins."
 	^ 256
 ]
+
+{ #category : #restoring }
+TesseraProfile class >> restoreActivation [
+	"Appendix A, Restore fencing: whether a restoration may be carried out. Disabled; switching it on is a decision of its own and a profile of its own."
+	^ false
+]
+
+{ #category : #restoring }
+TesseraProfile class >> fencedLineagesBound [
+	"At most 64 fenced lineages in the life of a deployment (approved for the edition after 18): the authority's statement of the fences lists every one."
+	^ 64
+]
+
+{ #category : #restoring }
+TesseraProfile class >> storageShownForMicros [
+	"The port's own value, one minute: a voter's word that it runs on the storage confirmed for it counts for so long, where its lineage's return to service is asked for. A disk lost since the word was given is missed for no longer than that."
+	^ 60000000
+]

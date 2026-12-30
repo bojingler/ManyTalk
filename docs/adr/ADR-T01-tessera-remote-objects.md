@@ -7803,3 +7803,55 @@ stop, at any point between two writes, kept a voter from starting or lost anythi
   ends before, within or after any change, also while the store opens, and a power failure that undoes deletions. With this
   day's repair of a checkpoint that ends at the eligible entry taken out, each of its six parts finds that fault. 16,000 further
   sequences found nothing.
+
+## Implementation notes of slice 9a2 (the authority keeps several recovery lineages; TM9; 2026-12-30)
+
+A restoration ends one recovery lineage for good and begins another (§6.4.3). This slice is the identity authority's part of
+it: the records, the statements and the refusals. No home and no voter of a group takes part yet, and no profile lets a
+deployment do it: `TesseraProfile restoreActivation` answers false, and only the tests switch an authority of theirs on. The
+forms are the ones the administrator approved for the edition after 18.
+
+- **Who holds what.** `TesseraLineage` is one lineage as a value; `TesseraLineages` holds a deployment's lineages, its
+  registered backups and the rules, and answers either the record of an act or a refusal. The authority checks who asks, makes
+  the record durable, applies it and signs, as it does with the issuer's records. `TesseraBackupRecord` (`Tessera-Trust`) is
+  the description of a backup, `BKUP`; its test holds it and the statements 4 and 15 against the bytes that the
+  specification's reference program encoded.
+- **The records of the authority's journal:** 120 a backup registered, 121 destroyed; 122 a lineage reserved; 123 the
+  present lineage fenced; 124 the baseline declared; 125 a body given up; 126 a machine's storage confirmed for a place. Each
+  names its lineage. They are the port's own and stay out of the edition.
+- **The fence is one record** (123). Applying it closes every session that the old lineage issued, takes the highest of them
+  as `S_fence`, drops its waiting requests for leases and its grants, gives every home the next allocation incarnation, so
+  that what the old one left of its ranges stays spent, and passes to the new lineage's number, serving epoch, group and
+  credential. There is no state in between in which the old lineage has stopped in part.
+- **One lineage is current.** A session or a lease is given out in it alone. A request for a lease names its group, and a
+  group's number is never used in a second lineage, so that an old voter's request finds no group. The new machines have
+  names of their own for the same reason.
+- **No lease before the wait has ended.** The new lineage's voters get none until `Δ_guard` after the last lease of any fenced
+  lineage, the wait of an earlier one included where the one after it gave none; and none at all before the backup was
+  confirmed to their storage. The baseline is refused as long.
+- **The confirmation of a backup** (statement type 15, with type 4 beside it) goes to one storage of a place, once; the same
+  storage gets it again until the lineage is in service. It is refused to a storage that holds another voter, an old
+  lineage's among them as far as its leases named it.
+- **An empty place** is one whose voter has not shown within the last minute that it runs on the storage confirmed for it: a
+  request for a lease shows it, and so does the question for the fences (`showStorage:of:in:`), which a restored voter asks
+  while it waits for its lineage's return to service. The minute is the port's own value. The word is kept in memory alone, so after a
+  start of the authority the voters say it again. The deployment names the empty places it accepts, and those are exactly the empty
+  ones: one it does not name, and one that is not empty, are both refused.
+- **Two rights** (`restoredBy:bodiesGivenUpBy:`), nobody's unless the deployment names callers: one for the acts of a
+  restoration, one for giving up a body. An administrator who may rotate keys has neither.
+- **The port's own refusals, beyond the text's:** a reservation that leaves behind a home which some registered backup holds;
+  a return to service of a group without a majority, which could commit nothing; the destruction of a backup that a lineage not
+  yet in service starts from. A reservation answers besides which homes no backup holds, since those would be lost. A
+  reservation stops nothing, so the next one takes its place.
+- **A backup may be of an earlier lineage than the one replaced.** A lineage that loses its majority before it was in service
+  has no backup of its own, and the next one starts from the same backup as it did (§6.4.4, 'Restoring more than once').
+- **Which lineage issued a session** follows from the fences alone, since IDs only rise: the first whose fence is not below
+  it. A lineage that issued none has the fence of the one before.
+- **Read as follows, not settled by the text:** a body may be given up once *any* later lineage has declared its baseline. The
+  text asks for the baseline of "the restoration that fenced the lineage", which never comes where that restoration was itself
+  replaced before its return to service.
+- **With keys nothing is restored yet** (`TesseraIssuingAuthority checkRestores`): the new lineage needs an issuer that the
+  trust root certifies for it, and every machine is enrolled again (slice 9g). Registering a backup works there already.
+- **Tested** by `TesseraLineagesTest`, one of whose cases starts the authority again after every step. Forty-four deliberate breaks:
+  42 were noticed, one showed a check that another had made already, which was removed, and one changes nothing that can be
+  seen (what was shown in the old lineage is forgotten at the fence).

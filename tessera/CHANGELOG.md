@@ -67,6 +67,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   term that is shown committed at its place was never committed, and neither was what follows it in its log. It is the judgement
   alone: nothing restores yet.
 
+- **The identity authority can keep several recovery lineages.** It registers backups on the word of a replica, reserves a new
+  lineage, ends the old one in a single record, confirms a backup to one storage of a machine once, and records the return to
+  service with the places that stay empty. Fencing a lineage, and giving up what its machines retained, are two rights that
+  nobody has unless the deployment names callers. **Restoring stays switched off in the profile**, and an authority with keys
+  refuses it altogether: no node takes part in it yet.
+
 ### The runs across machines
 
 - **The ports drawn for one machine of an inventory are not drawn for another.** `machines.py` gave each machine's free

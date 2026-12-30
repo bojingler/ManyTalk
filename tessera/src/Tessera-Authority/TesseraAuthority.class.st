@@ -8,11 +8,15 @@ I grant the leases of fencing mechanism 3 (§6.4.3; Appendix A, Leases; TM4's sl
 
 Every act that changes my state is one record of my journal (TesseraAuthorityJournal), appended and made durable before I answer it (L1572, L1574, L3368), and my state is what replaying the journal rebuilds (start): the genesis AGEN [80, deployment, lineage, mechanisms, servingEpoch, groupNumber, machines, leaseMillis], written at my first start, then AHOM [81, home], AINC [82, home, incarnation], ARNG [83, kind (1 OIDs, 2 effect IDs), home, incarnation, low, high, requestKey], the request key a further range's number or nil, ASES [84, session, caller, reading], ACLS [85, session, reading], AGRT [86, reading, servingEpoch, grants], each grant [holder, group, request, leaseMillis], ACLK [87, reading], written when my clock has gone a minute past its last recorded reading, ALIF [88, sessionLifetimeMicros], ARSZ [89, oidRangeSize, effectRangeSize] and ABND [90, openSessionsBound] (TM6's slice 6b), and ARAT [105, sessionRate] (TM7's slice 7o). Waiting requests and an outstanding proposal are not recorded: a crash forgets them, and the voters ask again. My clock is a monotonic reading in microseconds that only grows, the readings I am given (on a simulated group the world's time; across processes the authority process's timer), and after a restart it starts from the largest reading my journal holds: time stands still while I am down, so Δ_guard then waits longer in real time, which is safe, and sessions expire later by the downtime, during which no session expiry is certified anyway (L3368). setDeployment: keeps a journal in memory of my own; setDeployment:machines:lease:journal: takes one a world or a process keeps. My lineage and timeline are 1, the production timeline of Phase 0, and my serving epoch is 1.
 
-A simulated world stops me and starts me again in place, so that the references to me stay good (TM4's slice 4f3; §7.2 L2402, §7.6 L2722, L2726): crash detaches my journal, what it holds staying, forgets what waits and what is outstanding, and refuses every act with TesseraAuthorityUnavailable until restart (checkAvailable), which starts me on my journal's store under its writer's next incarnation (TesseraAuthorityJournal reopened) and replays it; isStopped says which. What only inspects me (my clock, my journal, the counts, the trust and lease values a world already holds) stays answered while I am down. leaseFacts answers what a world needs of my genesis to hold my leases: { groupNumber. servingEpoch. machines. leaseDuration. leaseGuard }. addToOutstanding: is a broken variant for the tests (§7.6 L2730, its first): a request that arrives while a transition is outstanding is added to it, which the run's oracle must catch."
+A simulated world stops me and starts me again in place, so that the references to me stay good (TM4's slice 4f3; §7.2 L2402, §7.6 L2722, L2726): crash detaches my journal, what it holds staying, forgets what waits and what is outstanding, and refuses every act with TesseraAuthorityUnavailable until restart (checkAvailable), which starts me on my journal's store under its writer's next incarnation (TesseraAuthorityJournal reopened) and replays it; isStopped says which. What only inspects me (my clock, my journal, the counts, the trust and lease values a world already holds) stays answered while I am down. leaseFacts answers what a world needs of my genesis to hold my leases: { groupNumber. servingEpoch. machines. leaseDuration. leaseGuard }.
+
+I keep the deployment's recovery lineages and its registered backups (TesseraLineages; TM9's slice 9a2; records 120 to 126), and my own lineage, serving epoch, group and lease are the current one's of them. registerBackup:statement:credential: registers a backup when it is made. A restoration (§6.4.3) is reserveLineageFor:groups:caller:key:, fenceLineage:caller:key:, which passes to the new lineage in one record (passTo:fencing:), confirmBackupTo:in:storage: for each machine, and declareBaselineOf:accepting:caller:key:; giveUpBodyOf:caller:key: ends the retention of what an old lineage's voters hold. The profile disables it (checkRestores), and nobody may order it unless named (restoredBy:bodiesGivenUpBy:).
+
+addToOutstanding: is a broken variant for the tests (§7.6 L2730, its first): a request that arrives while a transition is outstanding is added to it, which the run's oracle must catch."
 Class {
 	#name : #TesseraAuthority,
 	#superclass : #IdentityObject,
-	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'openSessions', 'openOrder', 'closedSessions', 'openSessionsBound', 'sessionRate', 'issuedLately', 'issuedTo', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded', 'stopped', 'addsToOutstanding', 'rangeSizes', 'kept', 'keptUnder', 'storages' ],
+	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'openSessions', 'openOrder', 'closedSessions', 'openSessionsBound', 'sessionRate', 'issuedLately', 'issuedTo', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded', 'stopped', 'addsToOutstanding', 'rangeSizes', 'kept', 'keptUnder', 'lineages', 'restores', 'restorers', 'relinquishers' ],
 	#category : 'Tessera-Authority'
 }
 
@@ -63,9 +67,15 @@ TesseraAuthority >> credentialBytes [
 
 { #category : #trust }
 TesseraAuthority >> floorBytes [
-	"The issuer's floor: epoch 1, nothing revoked, no suite retired."
+	"The issuer's floor in my lineage (floorBytesOf:)."
+	^ self floorBytesOf: lineage
+]
+
+{ #category : #trust }
+TesseraAuthority >> floorBytesOf: aLineage [
+	"The issuer's floor in aLineage: epoch 1, nothing revoked, no suite retired."
 	^ suite
-		signRecord: (TesseraTrustRecords floorSuite: suite suiteNumber deployment: deployment lineage: lineage sequence: 1 epoch: 1 revoked: #() retiredSuites: #())
+		signRecord: (TesseraTrustRecords floorSuite: suite suiteNumber deployment: deployment lineage: aLineage sequence: 1 epoch: 1 revoked: #() retiredSuites: #())
 		key: TesseraTrustSuite issuerKeyName
 ]
 
@@ -220,7 +230,7 @@ TesseraAuthority >> setDeployment: aDeployment machines: someMachineIds lease: a
 	outstanding := nil.
 	nextToken := 1.
 	grants := Dictionary new.
-	storages := Dictionary new.
+	lineages := nil.
 	lastGrantReading := nil.
 	keptUnder := nil.
 	self forgetSigned.
@@ -266,6 +276,7 @@ TesseraAuthority >> apply: aRecord [
 	number = 89 ifTrue: [ rangeSizes := { aRecord at: 2. aRecord at: 3 } asReadOnlyCopy. ^ self ].
 	number = 90 ifTrue: [ openSessionsBound := aRecord at: 2. ^ self ].
 	number = 105 ifTrue: [ sessionRate := aRecord at: 2. ^ self ].
+	(number between: 120 and: 126) ifTrue: [ ^ self applyLineage: aRecord ].
 	^ TesseraLogFault new signal: 'no authority record ' , number printString
 ]
 
@@ -279,6 +290,7 @@ TesseraAuthority >> applyGenesis: aRecord [
 	groupNumber := aRecord at: 6.
 	machines := (aRecord at: 7) asReadOnlyCopy.
 	leaseDuration := (aRecord at: 8) * 1000.
+	lineages := TesseraLineages beginningWith: (TesseraLineage number: lineage mechanisms: mechanisms epoch: servingEpoch groups: { { groupNumber. machines. nil } asReadOnlyCopy } asReadOnlyCopy lease: leaseDuration declared: true).
 	credential := self openCredential
 ]
 
@@ -324,7 +336,7 @@ TesseraAuthority >> applyGrants: aRecord [
 	granted := (aRecord at: 4) collect: [ :each | each at: 3 ].
 	(aRecord at: 4) do: [ :each |
 		grants at: (each at: 3) put: { each at: 1. each at: 2. each at: 3. (each at: 4) * 1000. reading } asReadOnlyCopy.
-		(each size > 4 and: [ (storages includesKey: (each at: 1)) not ]) ifTrue: [ storages at: (each at: 1) put: (each at: 5) ] ].
+		(each size > 4 and: [ (lineages storageOf: { each at: 2. each at: 1 }) isNil ]) ifTrue: [ lineages noteStorage: (each at: 5) of: (each at: 1) in: (each at: 2) ] ].
 	waiting := (waiting reject: [ :each | (granted includes: (each at: 3)) or: [ self isOfAnotherStorage: each ] ]) asOrderedCollection.
 	lastGrantReading := reading.
 	self observe: reading
@@ -354,14 +366,15 @@ TesseraAuthority >> clock [
 { #category : #leases }
 TesseraAuthority >> requestLease: aRequest at: aReading [
 	"A voter's lease request { holder. group. request }, with the identity of the storage that holds its log as a fourth element in a node's (TesseraFileStore storageId; a simulated one has none), (§6.4.3, L1714–1718, L1730), my clock reading aReading: #waiting while it waits for a transition, in one queue in arrival order, a repeat keeping its place; the recorded grant's statement for a request already granted (L1717), unless the grant is older than Δ_guard on my clock (Q1); refused for a holder that is not a voter of my group, another group, or a request ID of another length than 16 bytes (R9.3). Under the broken variant addToOutstanding: a new request that arrives while a transition is outstanding joins it, if its scope is not in it and it has room (L2730's first; L2726 forbids it)."
-	| holder group request grant |
+	| holder group request grant its |
 	self checkAvailable.
 	holder := aRequest at: 1.
 	group := aRequest at: 2.
 	request := aRequest at: 3.
 	self advanceTo: aReading.
-	(machines includes: holder) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'machine ' , holder printString , ' is no voter of group ' , groupNumber printString ].
-	group = groupNumber ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no group ' , group printString , ' in lineage ' , lineage printString ].
+	its := lineages current groupNumbered: group.
+	its isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'no group ' , group printString , ' in lineage ' , lineage printString ].
+	((its at: 2) includes: holder) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'machine ' , holder printString , ' is no voter of group ' , group printString ].
 	((request isKindOf: ByteArray) and: [ request size = 16 ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'a lease request is named by 16 bytes (R9.3)' ].
 	grant := grants at: request ifAbsent: [ nil ].
 	grant notNil ifTrue: [
@@ -369,6 +382,8 @@ TesseraAuthority >> requestLease: aRequest at: aReading [
 		clock - (grant at: 5) > self leaseGuard ifTrue: [ ^ TesseraAuthorityRefused new signal: 'request ' , request printString , ' was granted more than Δ_guard ago' ].
 		^ self statementOfGrant: grant ].
 	(self isOfAnotherStorage: aRequest) ifTrue: [ ^ TesseraAuthorityRefused new signal: self class otherStorage , ': ' , holder utf8Decoded , ' had its leases on a storage that holds its log, and asks with one that does not. What it acknowledged there is not here. It must not come back as the same voter' ].
+	lineages checkLeaseOf: { group. holder } at: clock.
+	lineages show: { group. holder } at: clock.
 	(addsToOutstanding == true and: [ outstanding notNil and: [ ((outstanding at: 2) anySatisfy: [ :each | (each at: 1) = holder and: [ (each at: 2) = group ] ]) not and: [ (outstanding at: 2) size < TesseraProfile grantsPerTransition ] ] ])
 		ifTrue: [
 			outstanding := { outstanding first. ((outstanding at: 2) , { { holder. group. request } asReadOnlyCopy }) asReadOnlyCopy } asReadOnlyCopy.
@@ -387,7 +402,8 @@ TesseraAuthority class >> otherStorage [
 TesseraAuthority >> isOfAnotherStorage: aRequest [
 	"Whether the holder of aRequest { holder. group. request } or { holder. group. request. storage } had a lease on another storage than the one it names, or names none now. A voter whose disk is gone has lost what it acknowledged and whom it voted for (§2.1, L904): with an empty log it would help to elect a leader that lacks answered requests."
 	| its |
-	its := storages at: (aRequest at: 1) ifAbsent: [ ^ false ].
+	its := lineages storageOf: { aRequest at: 2. aRequest at: 1 }.
+	its isNil ifTrue: [ ^ false ].
 	^ aRequest size < 4 or: [ (aRequest at: 4) ~= its ]
 ]
 
@@ -462,8 +478,7 @@ TesseraAuthority >> guardEndsAt [
 { #category : #leases }
 TesseraAuthority >> lineageMechanisms: aLineage [
 	"The restore-fencing mechanisms recorded for aLineage when it was created (§6.4.3; Appendix A, Restore fencing: 2 and 3; L2566)."
-	aLineage = lineage ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no lineage ' , aLineage printString ].
-	^ mechanisms
+	^ (lineages at: aLineage) mechanisms
 ]
 
 { #category : #leases }
@@ -785,7 +800,7 @@ TesseraAuthority >> certificationOfRun: aRun [
 
 { #category : #trust }
 TesseraAuthority >> signedOnce: aType about: anId body: aBody do: aBlock [
-	"The statement of type aType about anId that says aBody: the one I signed before, where I did under the credential I hold now, or what aBlock signs, which I keep. anId is a session (1, an issuance stated anew), the first session of a closed run (3) or a lease request (13), and has one statement at a time. A statement under another credential than my present one is given to nobody: with the first request after a renewal all are forgotten. They are kept in memory alone, so that after a start each is signed once again."
+	"The statement of type aType about anId that says aBody: the one I signed before, where I did under the credential I hold now, or what aBlock signs, which I keep. anId is a session (1, an issuance stated anew), the first session of a closed run (3), a lease request (13), a group (15, the registration of the backup it starts from) or 0 (4, my lineage's fences), and has one statement at a time. A statement under another credential than my present one is given to nobody: with the first request after a renewal all are forgotten. They are kept in memory alone, so that after a start each is signed once again."
 	| own its held signed |
 	own := self credential signed.
 	own = keptUnder ifFalse: [
@@ -803,7 +818,7 @@ TesseraAuthority >> signedOnce: aType about: anId body: aBody do: aBlock [
 TesseraAuthority >> forgetSigned [
 	"No statement is kept (signedOnce:about:body:do:)."
 	kept := Dictionary new.
-	#(1 3 13) do: [ :type | kept at: type put: Dictionary new ]
+	#(1 3 4 13 15) do: [ :type | kept at: type put: Dictionary new ]
 ]
 
 { #category : #leases }
@@ -812,4 +827,197 @@ TesseraAuthority >> forgetOldGrants [
 	| its |
 	its := kept at: 13.
 	its keys do: [ :each | clock - ((grants at: each) at: 5) > self leaseGuard ifTrue: [ its removeKey: each ] ]
+]
+
+{ #category : #restoring }
+TesseraAuthority >> restores: aBoolean [
+	"Whether I carry out a restoration at all. The profile says no (TesseraProfile restoreActivation), and switching it on is a decision of its own; the tests switch it on for an authority of theirs, and no request of the wire or of an operator leads here."
+	restores := aBoolean
+]
+
+{ #category : #restoring }
+TesseraAuthority >> restoredBy: someCallers bodiesGivenUpBy: moreCallers [
+	"The callers whom the deployment authorizes for the two acts of §6.3 that a restoration needs, each act by a right of its own: someCallers order a restoration, whose fence ends the old lineage for good; moreCallers give up what the old lineage's voters retained. Neither right includes the other, nor does an administrator's; nobody has either unless told."
+	restorers := (someCallers collect: [ :each | each utf8Encoded ]) asArray.
+	relinquishers := (moreCallers collect: [ :each | each utf8Encoded ]) asArray
+]
+
+{ #category : #restoring }
+TesseraAuthority >> checkRestorer: aCallerIdentity [
+	"Refused unless I restore (checkRestores) and that caller may order it."
+	self checkAvailable.
+	self checkRestores.
+	((restorers ifNil: [ #() ]) includes: aCallerIdentity) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'this caller is not authorized to order a restoration' ]
+]
+
+{ #category : #restoring }
+TesseraAuthority >> checkRestores [
+	(restores ifNil: [ TesseraProfile restoreActivation ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'restoring is disabled in profile ' , TesseraProfile channelProfile ]
+]
+
+{ #category : #restoring }
+TesseraAuthority >> registerBackup: someBytes statement: signedStatement credential: signedCredential [
+	"Register the backup that someBytes describe (BKUP, TesseraBackupRecord) when it is made (§6.5.5, 'Artifacts that outlive their group'), recorded before I answer its digest; a repeat is answered so too. signedStatement is the word of a replica of its group about it, of type 11: subject [null, null, group], fence [7, servingEpoch], body the digest, all in the lineage backed up. It is verified now, against the credential that the replica shows and the floor of that lineage, and never again. Refused where the two do not speak of one deployment, lineage and group, for homes I never issued, and as TesseraLineages registrationOf:by:at: says."
+	| backup statement signer its record |
+	self checkAvailable.
+	backup := TesseraBackupRecord fromBytes: someBytes.
+	(backup deployment = deployment and: [ backup suiteNumber = suite suiteNumber ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'a backup of another deployment or suite' ].
+	its := lineages at: backup lineage.
+	signer := self replicaOf: signedCredential lineage: its number.
+	statement := TesseraStatement fromSigned: signedStatement.
+	statement verifiedWith: suite signer: signer floor: (TesseraFloor fromSigned: (self floorBytesOf: its number)) roleKind: 1.
+	(statement statementType = 11
+		and: [ statement subject = { nil. nil. backup group }
+		and: [ statement fence = { 7. its epoch }
+		and: [ statement body = backup digest ] ] ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'that statement does not speak of this backup' ].
+	backup homes do: [ :each | ((each at: 2) = timeline and: [ incarnations includesKey: each first ]) ifFalse: [
+		^ TesseraAuthorityRefused new signal: 'no home ' , each first printString , ' in timeline ' , (each at: 2) printString ] ].
+	record := lineages registrationOf: backup by: signer machineId at: clock.
+	record notNil ifTrue: [ self record: record ].
+	^ backup digest
+]
+
+{ #category : #restoring }
+TesseraAuthority >> replicaOf: signedCredential lineage: aLineage [
+	"The machine credential that signedCredential is, once the issuer's key of aLineage verifies it."
+	^ (TesseraCredential fromSigned: signedCredential) verifiedBy: suite issuerKey: issuerKey
+]
+
+{ #category : #restoring }
+TesseraAuthority >> destroyBackup: aDigest caller: aCallerIdentity key: aKey [
+	"The deployment says that the backup of that digest was destroyed: no lineage starts from it any more (TesseraLineages destructionOf:caller:key:at:). Answers the digest."
+	self checkRestorer: aCallerIdentity.
+	(lineages destructionOf: aDigest caller: aCallerIdentity key: aKey at: clock) ifNotNil: [ :record | self record: record ].
+	^ aDigest
+]
+
+{ #category : #restoring }
+TesseraAuthority >> reserveLineageFor: aLineage groups: someGroups caller: aCallerIdentity key: aKey [
+	"Reserve a new recovery lineage to take the place of aLineage, the present one (§6.4.3, step 1), someGroups its groups, { number. machines. digest of a registered backup } each (TesseraLineages reservationFor:groups:caller:key:at:). Nothing is given out for it, and nothing changes for the present lineage; a later reservation takes its place. Answers { the new lineage's number. the homes that no backup named holds, which would be lost }."
+	self checkRestorer: aCallerIdentity.
+	(lineages reservationFor: aLineage groups: someGroups caller: aCallerIdentity key: aKey at: clock) ifNotNil: [ :record | self record: record ].
+	^ { lineages lineageOfAct: aKey caller: aCallerIdentity. self homesLostWith: someGroups } asReadOnlyCopy
+]
+
+{ #category : #restoring }
+TesseraAuthority >> homesLostWith: someGroups [
+	"The homes I issued that none of the backups named in someGroups holds, ascending."
+	| held |
+	held := Set new.
+	someGroups do: [ :group | ((lineages backupOf: (group at: 3)) at: 5) do: [ :each | held add: each first ] ].
+	^ ((incarnations keys reject: [ :each | held includes: each ]) asArray sorted: [ :a :b | a <= b ]) asReadOnlyCopy
+]
+
+{ #category : #restoring }
+TesseraAuthority >> fenceLineage: aLineage caller: aCallerIdentity key: aKey [
+	"End aLineage, the present one, for good, and begin the one reserved in its place (§6.4.3, step 2), an act that cannot be taken back (§6.3). It is one record: from it on I issue no session and give no lease in aLineage, every session it issued is closed against new execution, and the highest session ID it issued is its fence S_fence. Answers my statement of the fences (fenceStatement)."
+	self checkRestorer: aCallerIdentity.
+	(lineages fenceOf: aLineage at: nextSession - 1 caller: aCallerIdentity key: aKey at: clock) ifNotNil: [ :record | self record: record ].
+	^ self fenceStatement
+]
+
+{ #category : #restoring }
+TesseraAuthority >> fenceStatement [
+	"My statement of type 4: subject [null, null, null], fence [2, S_fence of the last fenced lineage], body [[[lineage, servingEpoch, S_fence], ...], inService], every fenced lineage ascending, inService 1 once my lineage's baseline is declared. A home learns from it which lineage issued a session; it is cumulative, so that a home refuses one that takes back what it holds. Refused while no lineage is fenced."
+	| fences body |
+	self checkAvailable.
+	fences := lineages fences.
+	fences isEmpty ifTrue: [ ^ TesseraAuthorityRefused new signal: 'no lineage is fenced' ].
+	body := { fences. lineages current isDeclared ifTrue: [ 1 ] ifFalse: [ 0 ] }.
+	^ self signedOnce: 4 about: 0 body: body do: [ self statementOfType: 4 subject: { nil. nil. nil } fence: { 2. fences last last } body: body ]
+]
+
+{ #category : #restoring }
+TesseraAuthority >> confirmBackupTo: aMachineId in: aGroup storage: aStorage [
+	"What a machine asks before it installs the backup of its group on aStorage, the identity it drew for its empty storage and wrote there first: { my statement of type 15. my statement of type 4 }. The first says which backup the group starts from: subject [null, null, group], fence [7, servingEpoch] of my lineage, body [lineage, group, position, digest] of the backup. It is recorded with the storage and given to that one alone, and to none once the lineage is in service (TesseraLineages confirmationFor:on:at:); a repeat from the same storage is answered so too."
+	| place origin body |
+	self checkAvailable.
+	self checkRestores.
+	place := { aGroup. aMachineId }.
+	(lineages confirmationFor: place on: aStorage at: clock) ifNotNil: [ :record | self record: record ].
+	origin := (lineages current groupNumbered: aGroup) at: 3.
+	body := { origin first. origin at: 2. (lineages backupOf: (origin at: 3)) at: 4. origin at: 3 }.
+	^ {
+		self signedOnce: 15 about: aGroup body: body do: [ self statementOfType: 15 subject: { nil. nil. aGroup } fence: { 7. servingEpoch } body: body ].
+		self fenceStatement } asReadOnlyCopy
+]
+
+{ #category : #restoring }
+TesseraAuthority >> showStorage: aStorage of: aMachineId in: aGroup [
+	"The machine says that it runs on aStorage, as it does while its lineage waits for its baseline (the approved formats, 7), and is answered with my statement of the fences, from which it learns that the lineage is in service. Nothing is recorded. Refused for another storage than the one confirmed for its place."
+	| place |
+	self checkAvailable.
+	place := { aGroup. aMachineId }.
+	(aStorage notNil and: [ (lineages storageOf: place) = aStorage ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'that storage is not the one confirmed for the place' ].
+	lineages show: place at: clock.
+	^ self fenceStatement
+]
+
+{ #category : #restoring }
+TesseraAuthority >> emptyPlaces [
+	"What the deployment is told before it returns to service: { group. machine } of each voter of my lineage that has not shown within the last minute that it runs on the storage confirmed for it. It accepts each of them, or starts the restoration again."
+	self checkAvailable.
+	^ (lineages emptyPlacesAt: clock) asReadOnlyCopy
+]
+
+{ #category : #restoring }
+TesseraAuthority >> declareBaselineOf: aLineage accepting: somePlaces caller: aCallerIdentity key: aKey [
+	"The recovered baseline of my lineage aLineage is declared, and it is in service (§6.4.3, step 6). somePlaces are the empty places that the deployment accepts, { group. machine } each (TesseraLineages baselineOf:accepting:caller:key:at:). Answers my statement of the fences, which says so from now on."
+	self checkRestorer: aCallerIdentity.
+	(lineages baselineOf: aLineage accepting: somePlaces caller: aCallerIdentity key: aKey at: clock) ifNotNil: [ :record | self record: record ].
+	^ self fenceStatement
+]
+
+{ #category : #restoring }
+TesseraAuthority >> giveUpBodyOf: aLineage caller: aCallerIdentity key: aKey [
+	"What the voters of the fenced lineage aLineage retained is given up (§6.4.3, 'Giving the body up'), an act that cannot be taken back, by a right of its own (restoredBy:bodiesGivenUpBy:): from now on every one of them counts as not retained, and what they could still have settled stays open for good. The fence stays. Answers aLineage."
+	self checkAvailable.
+	((relinquishers ifNil: [ #() ]) includes: aCallerIdentity) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'this caller is not authorized to give up a lineage''s body' ].
+	(lineages surrenderOf: aLineage caller: aCallerIdentity key: aKey at: clock) ifNotNil: [ :record | self record: record ].
+	^ aLineage
+]
+
+{ #category : #restoring }
+TesseraAuthority >> lineageOfSession: aSession [
+	"The number of the lineage that issued aSession (§6.4.4: which proof a session needs); refused for an ID never issued."
+	self checkAvailable.
+	(aSession between: 1001 and: nextSession - 1) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no session ' , aSession printString ].
+	^ lineages lineageOfSession: aSession
+]
+
+{ #category : #restoring }
+TesseraAuthority >> lineages [
+	"The lineages and backups I record (TesseraLineages)."
+	^ lineages
+]
+
+{ #category : #journal }
+TesseraAuthority >> applyLineage: aRecord [
+	"A record of the lineages, 120 to 126, is theirs to apply; with 123 my own state passes from the lineage it fences to the one that takes its place."
+	| guard |
+	guard := self guardEndsAt.
+	self observe: (aRecord at: 2).
+	lineages apply: aRecord guardEndsAt: guard.
+	aRecord first = 123 ifTrue: [ self passTo: lineages current fencing: (aRecord at: 7) ]
+]
+
+{ #category : #journal }
+TesseraAuthority >> passTo: aLineage fencing: aSession [
+	"I serve aLineage from now on: every session up to aSession is closed; no lease, asked for or given, is left of the lineage before; and every home has a new allocation incarnation, so that what the old one did not use of its ranges stays spent."
+	closedSessions := closedSessions union: (TesseraIdRuns from: 1001 to: aSession).
+	openSessions := Dictionary new.
+	openOrder := OrderedCollection new.
+	waiting := OrderedCollection new.
+	outstanding := nil.
+	grants := Dictionary new.
+	lastGrantReading := nil.
+	incarnations keys do: [ :home | incarnations at: home put: (incarnations at: home) + 1 ].
+	lineage := aLineage number.
+	mechanisms := aLineage mechanisms.
+	servingEpoch := aLineage epoch.
+	groupNumber := aLineage groups first first.
+	machines := aLineage groups first at: 2.
+	leaseDuration := aLineage lease.
+	credential := self openCredential.
+	self forgetSigned
 ]

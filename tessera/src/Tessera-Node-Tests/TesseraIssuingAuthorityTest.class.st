@@ -111,3 +111,26 @@ TesseraIssuingAuthorityTest >> testARestartIsNotBehindItsEpoch [
 	authority crash; restart.
 	self assert: authority clock equals: 100000000
 ]
+
+{ #category : #tests }
+TesseraIssuingAuthorityTest >> testItRegistersABackupAndRestoresNothingYet [
+	"§6.5.5: the word of a replica about its backup is verified under the issuer's key, the floor and its own key, and registered. A restoration needs an issuer certified for the new lineage, which nothing makes yet (TM9's slice 9g), so an authority with keys refuses one whatever it is told."
+	| authority replica signed digest backup word |
+	authority := self authorityOver: self storeProvisioned.
+	authority ensureGenesisHomes: 1.
+	authority beginWith: (self issuerSignedBy: 'root').
+	replica := TesseraTrustRecords replicaOfGroup: 1.
+	signed := (authority admit: 'node-1' utf8Encoded over: (self suite publicKeyOf: 'node-1') roles: { replica }) at: 3.
+	digest := TesseraSha384 digestOf: 'a copy' utf8Encoded.
+	backup := TesseraBackupRecord suite: 1 profile: TesseraProfile channelProfile deployment: self deployment lineage: 1 group: 1 base: { 0. 0 } position: { 5. 1 } homes: { { 1. 1. 5. 5. digest } } entriesDigest: digest.
+	word := [ :key | self suite
+		signRecord: (TesseraTrustRecords statementSuite: 1 deployment: self deployment lineage: 1 type: 11 signer: (TesseraCredential fromSigned: signed) identity subject: { nil. nil. 1 } fence: { 7. 1 } body: backup digest)
+		key: key ].
+	self should: [ authority registerBackup: backup bytes statement: (word value: 'node-2') credential: signed ] raise: TesseraTrustRefused.
+	self should: [ authority registerBackup: backup bytes statement: (word value: 'node-1') credential: (self credentialOf: 'node-1' roles: { replica } epoch: 1 by: 'root') ] raise: TesseraTrustRefused.
+	self assert: (authority registerBackup: backup bytes statement: (word value: 'node-1') credential: signed) equals: backup digest.
+	authority restores: true; restoredBy: #('operator') bodiesGivenUpBy: #('keeper').
+	self
+		assert: ([ authority reserveLineageFor: 1 groups: { { 2. { 'node-4' utf8Encoded }. backup digest } } caller: 'operator' utf8Encoded key: #[1]. nil ] on: TesseraAuthorityRefused do: [ :e | e return: e messageText ])
+		equals: 'an authority with keys restores nothing yet'
+]
