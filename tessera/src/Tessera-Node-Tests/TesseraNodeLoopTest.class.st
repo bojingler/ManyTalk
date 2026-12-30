@@ -159,11 +159,8 @@ TesseraNodeLoopTest >> patience [
 
 { #category : #running }
 TesseraNodeLoopTest >> sleepsInRealTime [
-	"Whether a sleep here takes real time, asked before any loop runs: a sleep of 50 ms with nothing else to run. manytalk test's reference executor keeps a virtual clock, on which such a sleep ends at once and any sleep ends only when no I/O is pending (ADR-011's notes WS-K3), so that loops polling sockets crawl at the pace of the I/O's time limits; the image, run, serve and the parallel executor sleep on the monotonic clock."
-	| began |
-	began := SystemClock monotonicMillis.
-	SystemClock sleepMillis: 50.
-	^ SystemClock monotonicMillis - began >= 40
+	"Whether a sleep here takes real time, asked before any loop runs, with nothing else to run. manytalk test's reference executor keeps a virtual clock, on which such a sleep ends at once and any sleep ends only when no I/O is pending (ADR-011's notes WS-K3), so that loops polling sockets crawl at the pace of the I/O's time limits; the image, run, serve and the parallel executor sleep on the monotonic clock."
+	^ TesseraTestDeployment sleepsInRealTime
 ]
 
 { #category : #running }

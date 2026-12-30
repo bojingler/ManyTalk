@@ -85,11 +85,8 @@ TesseraSeveralHomesNodeLoopTest >> setUp [
 
 { #category : #running }
 TesseraSeveralHomesNodeLoopTest >> sleepsInRealTime [
-	"Whether a sleep here takes real time (TesseraNodeLoopTest sleepsInRealTime)."
-	| began |
-	began := SystemClock monotonicMillis.
-	SystemClock sleepMillis: 50.
-	^ SystemClock monotonicMillis - began >= 40
+	"Whether a sleep here takes real time (TesseraTestDeployment sleepsInRealTime)."
+	^ TesseraTestDeployment sleepsInRealTime
 ]
 
 { #category : #running }

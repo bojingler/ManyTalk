@@ -228,10 +228,8 @@ TesseraPendingConnectionTest >> lengthBytes: aLength [
 { #category : #tests }
 TesseraPendingConnectionTest >> testMemoryDoesNotGrowWithTheConnectionsTried [
 	"§7.10, 'An opening that is too long': 'memory use must not grow with the number of connections tried'. The heap is one for the process, and under the parallel executor other tests fill it at the same time: it is read only under the reference executor, where this one runs alone, and which is known by its virtual clock."
-	| began before after |
-	began := SystemClock monotonicMillis.
-	SystemClock sleepMillis: 50.
-	SystemClock monotonicMillis - began >= 40 ifTrue: [ ^ self skip: 'other tests share the heap: it is read under the reference executor' ].
+	| before after |
+	TesseraTestDeployment sleepsInRealTime ifTrue: [ ^ self skip: 'other tests share the heap: it is read under the reference executor' ].
 	before := self liveWordsAfter: 50.
 	after := self liveWordsAfter: 300.
 	Transcript show: '300 connections with an opening too long or cut short: ' , (after - before) printString , ' words more alive on the heap than after 50'; cr.

@@ -183,6 +183,16 @@ TesseraTestDeployment class >> patienceMillis [
 ]
 
 { #category : #waiting }
+TesseraTestDeployment class >> sleepsInRealTime [
+	"Whether a sleep here takes real time, or none, as on the virtual clock of manytalk test's reference executor: three sleeps of 50 ms, where the first that ends sooner says no. On the virtual clock each ends at once; one alone took the time between two readings of the real clock for a sleep, where a busy machine had held the process up in that moment, and a test then ran that has to be skipped there. That would have to happen in each of the three now."
+	3 timesRepeat: [ | began |
+		began := SystemClock monotonicMillis.
+		SystemClock sleepMillis: 50.
+		SystemClock monotonicMillis - began < 40 ifTrue: [ ^ false ] ].
+	^ true
+]
+
+{ #category : #waiting }
 TesseraTestDeployment class >> stoppingMillis [
 	"How long a tearDown waits for what it stopped, 20 s. It is less than patienceMillis: the runner gives a test that it has cut off as long again as its limit, for its tearDown, and goes on in a new process where that was not enough."
 	^ 20000
