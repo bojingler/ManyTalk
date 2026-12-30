@@ -437,7 +437,7 @@ TesseraMemoryStore >> homes: aCollection [
 
 { #category : #checkpoints }
 TesseraMemoryStore >> installSnapshot: someCopies cut: aCut term: aTerm by: anIncarnation [
-	"Take a leader's checkpoints in place of the entries I lack (Raft's InstallSnapshot; TM4's slice 4b2, a copy per home since TM5's slice 5a1): someCopies, each { home. cut. C. content } with its cut at aCut or later and its content checked against its C before anything changes, kept as that home's copy; my log made to begin after aCut, whose entry has term aTerm — the entries after it kept when mine holds the cut's entry in aTerm, every entry dropped otherwise; a copy of mine that covers less than aCut is dropped, and one of a home the leader sent none of that covers aCut stays. Refused before effect while checkpoint storage is withheld (§7.3), for content that fails its C, for a copy before aCut, for a cut at or below my base, and past the quota (§2.4). The record of eligibility is lowered to the cut where every entry is dropped and it named one after it. Answers the manifests { home. cut. C } of the copies taken, in their order."
+	"Take a leader's checkpoints in place of the entries I lack (Raft's InstallSnapshot; TM4's slice 4b2, a copy per home since TM5's slice 5a1): someCopies, each { home. cut. C. content } with its cut at aCut or later and its content checked against its C before anything changes, kept as that home's copy; my log made to begin after aCut, whose entry has term aTerm — the entries after it kept when mine holds the cut's entry in aTerm, every entry dropped otherwise; a copy of mine that covers less than aCut is dropped, and one of a home the leader sent none of that covers aCut stays. Refused before effect while checkpoint storage is withheld (§7.3), for content that fails its C, for a copy before aCut, for a cut at or below my base, and past the quota (§2.4). The record of eligibility is set to the cut where every entry is dropped and it named one there or after it. Answers the manifests { home. cut. C } of the copies taken, in their order."
 	| keep kept copies size |
 	self checkWriter: anIncarnation.
 	withheld ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' has no checkpoint storage' ].
@@ -454,7 +454,7 @@ TesseraMemoryStore >> installSnapshot: someCopies cut: aCut term: aTerm by: anIn
 	someCopies do: [ :copy | copies at: copy first put: { copy first. copy at: 2. copy at: 3. copy last } asReadOnlyCopy ].
 	size := copies values inject: 0 into: [ :sum :copy | sum + copy last size ].
 	kept + size > quota ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' would pass its quota' ].
-	(keep not and: [ eligibility notNil and: [ (self eligibility at: 1) > aCut ] ]) ifTrue: [
+	(keep not and: [ eligibility notNil and: [ (self eligibility at: 1) >= aCut ] ]) ifTrue: [
 		self writeEligibility: { aCut. aTerm. eligibility at: 3. eligibility at: 4 } ].
 	keep
 		ifTrue: [ [ base < aCut ] whileTrue: [

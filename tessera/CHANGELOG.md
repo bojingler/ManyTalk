@@ -23,6 +23,13 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   from the kernel, and a home does not open with a class that defines it. A class that no home has, and that claims to
   be a stand-in, crosses as the reference it names, which anybody can build.
 
+### A checkpoint that ends at a voter's last entry (2026-12-30)
+
+- **A voter starts again whose last entry gave way to a leader's checkpoint that ends at the same place.** Its record went
+  on naming the entry of the earlier term until the next validation, and a process that ended before that did not start
+  again: `names entry … in another term: it stops`. No data were lost, but the node stayed out of its group. A directory
+  that was left so is put in order as it is opened.
+
 ### With ManyTalk 0.11's changes to the kernel (after the merge)
 
 - **Images have to be built anew:** the runtime layout is 16. The stand-in is as it was in layout 15, and the bytes of

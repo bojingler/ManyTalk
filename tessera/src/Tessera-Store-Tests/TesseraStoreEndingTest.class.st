@@ -255,6 +255,27 @@ TesseraStoreEndingTest >> testOneCopyOfTheIdentityIsEnough [
 ]
 
 { #category : #tests }
+TesseraStoreEndingTest >> testACheckpointThatEndsAtTheEligibleEntryInAnotherTerm [
+	"Entry 2 of term 1 was eligible and never committed; a leader's checkpoint through entry 2, of term 2, takes the log's place. The record of eligibility names what stands there now, in memory and in files, and the voter starts again; until 0.11 it went on naming term 1, and a voter that ended before its next validation refused to start. A directory left so is put in order as it is opened."
+	| disk stores old store |
+	disk := TesseraMemoryDisk empty.
+	stores := { TesseraMemoryStore node: 1 quota: 1000000. self storeOn: disk }.
+	stores do: [ :each |
+		each attach: #w.
+		1 to: 2 do: [ :i | each append: (self entry: i term: 1) by: #w ].
+		each recordEligibility: { 2. 1. 1. nil } by: #w ].
+	old := disk read: stores last eligibilityPath from: 0 count: 1000.
+	stores do: [ :each |
+		each installSnapshot: #[1 1 1] home: 1 cut: 2 term: 2 sum: (self sumOf: #[1 1 1]) by: #w.
+		self assert: each eligibility asArray equals: { 2. 2. 1. nil } ].
+	self assert: (self storeOn: disk) fault isNil.
+	disk replace: stores last eligibilityPath bytes: old.
+	store := self storeOn: disk.
+	self assert: store fault isNil.
+	self assert: store eligibility asArray equals: { 2. 2. 1. nil }
+]
+
+{ #category : #tests }
 TesseraStoreEndingTest >> testAJournalWhoseLogIsGoneIsNoNewOne [
 	"The identity authority's journal says after each entry how many it holds. With its log file gone, empty, or short of its last entry or half of it, it stops, and does not give out again what it had given out."
 	{ [ :disk :path | disk delete: path ]. [ :disk :path | disk truncate: path to: 0 ]. [ :disk :path | disk truncate: path to: (disk sizeOf: path) - 1 ]. [ :disk :path | disk truncate: path to: (disk sizeOf: path) // 2 ] } do: [ :loss |

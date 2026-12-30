@@ -7589,3 +7589,11 @@ field refused the subclass of `Array` already, because it is no value and none o
 - **Tested** (`TesseraRequestsTest >> testOnlyTheClassesNamedCross`): a subclass of `Array` and a declared value with
   ten claims, one after the other (`TesseraShopFixture claims`), alone and inside an `Array`, as arguments of a query
   and of a keyed request, whose id serves another request afterwards, as answers and in a field.
+
+## Implementation notes: a checkpoint that ends at the eligible entry (2026-12-30)
+
+A leader's checkpoint through entry c takes the place of a log whose own entry c is of another term. The store set its record of
+eligibility to the cut where it named an entry AFTER c, and not where it named c itself, which then stood there in a term that
+no entry has any more. The next validation writes the record anew; a process that ended before that refused to start (a record
+that names an entry in another term means damage). Both stores set it at the cut too. A store that opens a directory left so
+takes the record as one from before the checkpoint, since what a verified checkpoint covers was committed.

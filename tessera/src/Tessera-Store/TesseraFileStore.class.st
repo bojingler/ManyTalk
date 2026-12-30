@@ -659,7 +659,7 @@ TesseraFileStore >> finishReplacing [
 	(disk list: self logDirectory) do: [ :each | each value ifFalse: [ self drop: self logDirectory , '/' , each key ] ].
 	(disk sizeOf: self eligibilityPath) ifNotNil: [ :size |
 		(self class eligibilityOfRecord: (self readWhole: self eligibilityPath size: size)) ifNotNil: [ :held |
-			(held at: 1) > base ifTrue: [ self writeEligibility: { base. baseTerm. held at: 3. held at: 4 } ] ] ].
+			(held at: 1) >= base ifTrue: [ self writeEligibility: { base. baseTerm. held at: 3. held at: 4 } ] ] ].
 	self writeBase: base term: baseTerm
 ]
 
@@ -844,14 +844,14 @@ TesseraFileStore >> eligibilityPath [
 
 { #category : #opening }
 TesseraFileStore >> openEligibility [
-	"The record of eligibility, from the file eligible: none without the file; one that fails, or that names an entry my log does not hold in that term, stops me (§2.1), since what is eligible is then unknown. One that names an entry before my base was written before a leader's checkpoint took those entries' place, and the process ended in between: what a checkpoint covers was committed, so my log is eligible through the base, and the term and the vote as recorded. One beyond my last entry says that I acknowledged more than I hold, a segment lost, empty or cut among the reasons."
+	"The record of eligibility, from the file eligible: none without the file; one that fails, or that names an entry my log does not hold in that term, stops me (§2.1), since what is eligible is then unknown. One that names an entry before my base, or at it in another term, was written before a leader's checkpoint took those entries' place, and the process ended in between: what a checkpoint covers was committed, so my log is eligible through the base, and the term and the vote as recorded. One beyond my last entry says that I acknowledged more than I hold, a segment lost, empty or cut among the reasons."
 	| size held |
 	eligibility := nil.
 	size := disk sizeOf: self eligibilityPath.
 	size isNil ifTrue: [ ^ self ].
 	held := self class eligibilityOfRecord: (self readWhole: self eligibilityPath size: size).
 	held isNil ifTrue: [ ^ self stopWith: 'the record of eligibility of node ' , node printString , ' fails its checksum: it stops' ].
-	(held at: 1) < base ifTrue: [
+	((held at: 1) < base or: [ (held at: 1) = base and: [ (held at: 2) ~= baseTerm ] ]) ifTrue: [
 		^ self writeEligibility: { base. baseTerm. held at: 3. held at: 4 } ].
 	((held at: 1) between: base and: self lastIndex) ifFalse: [ ^ self stopWith: 'the record of eligibility of node ' , node printString , ' names entry ' , (held at: 1) printString , ', which its log does not hold: it stops' ].
 	(self termAt: (held at: 1)) = (held at: 2) ifFalse: [ ^ self stopWith: 'the record of eligibility of node ' , node printString , ' names entry ' , (held at: 1) printString , ' in another term: it stops' ].
@@ -966,7 +966,7 @@ TesseraFileStore >> homes: aCollection [
 
 { #category : #checkpoints }
 TesseraFileStore >> installSnapshot: someCopies cut: aCut term: aTerm by: anIncarnation [
-	"Take a leader's checkpoints in place of the entries I lack (Raft's InstallSnapshot; TM4's slice 4b2, a copy per home since TM5's slice 5a1), as TesseraMemoryStore does: someCopies, each { home. cut. C. content } with its cut at aCut or later, every content checked against its C before anything changes; then each copy written, read back and verified, then the base, then my copies that cover less than aCut deleted (a home the leader sent none of keeps a copy that covers aCut), then — when my log holds the cut's entry in aTerm — the entries through the cut dropped with the segments wholly at or below it, and otherwise the record of eligibility lowered to the cut where it named an entry after it, then every segment. A crash before the copies that cover less are deleted leaves one before the base, and I stop on open: safe, and rebuilt from the peers. Refused before effect while checkpoint storage is withheld (§7.3), for content that fails its C, for a copy before aCut, for a cut at or below my base, and past the quota (§2.4). Answers the manifests { home. cut. C } of the copies taken, in their order."
+	"Take a leader's checkpoints in place of the entries I lack (Raft's InstallSnapshot; TM4's slice 4b2, a copy per home since TM5's slice 5a1), as TesseraMemoryStore does: someCopies, each { home. cut. C. content } with its cut at aCut or later, every content checked against its C before anything changes; then each copy written, read back and verified, then the base, then my copies that cover less than aCut deleted (a home the leader sent none of keeps a copy that covers aCut), then — when my log holds the cut's entry in aTerm — the entries through the cut dropped with the segments wholly at or below it, and otherwise the record of eligibility set to the cut where it named an entry of the old log there or after it, then every segment. A crash before the copies that cover less are deleted leaves one before the base, and I stop on open: safe, and rebuilt from the peers. Refused before effect while checkpoint storage is withheld (§7.3), for content that fails its C, for a copy before aCut, for a cut at or below my base, and past the quota (§2.4). Answers the manifests { home. cut. C } of the copies taken, in their order."
 	| keep kept sent size stale |
 	self checkWriter: anIncarnation.
 	withheld ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' has no checkpoint storage' ].
@@ -994,7 +994,7 @@ TesseraFileStore >> installSnapshot: someCopies cut: aCut term: aTerm by: anInca
 				base := base + 1 ].
 			self dropCompactedSegments ]
 		ifFalse: [
-			(eligibility notNil and: [ (eligibility at: 1) > aCut ]) ifTrue: [
+			(eligibility notNil and: [ (eligibility at: 1) >= aCut ]) ifTrue: [
 				self writeEligibility: { aCut. aTerm. eligibility at: 3. eligibility at: 4 } ].
 			segments do: [ :each | self drop: (each at: 2) ].
 			self writeBase: aCut term: aTerm.
