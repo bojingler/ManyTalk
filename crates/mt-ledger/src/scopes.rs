@@ -1812,7 +1812,10 @@ impl Ledger {
                 self.cancel_for_member(scope, position, &mut wake);
             }
             self.settle_child(child, *outcome, publish, &mut wake_all);
-            return self.settle_member(scope, position, outcome, wake, wake_all);
+            let member = self.settle_member(scope, position, outcome, wake, wake_all);
+            // `None` would say that nothing has been settled, and the fork is.
+            debug_assert!(member.is_some(), "a scope outlives its unsettled forks");
+            return member;
         }
         let _zone = NoAllocZone::enter();
         let mut of_the_fork = WaitList::new();
