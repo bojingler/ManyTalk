@@ -622,3 +622,58 @@ TesseraFileStoreTest >> testDamageInTheFirstEntryIsNoEmptyLog [
 		disk damage: store segmentPaths first at: offset ].
 	self assert: (self store entriesFrom: 1) size equals: 3
 ]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testHowFarTheLogIsCommittedIsKeptWithTheRecordOfEligibility [
+	"TM9's slice 9a1; §6.4.4, 'Shown committed, by state made from it': the commit position in the file eligible: 0 without one; kept across a reopen and by a truncation after it; never lowered; refused past the log; a store that was told of a commit its log does not hold stops; a rebuild forgets it, and a snapshot that drops every entry sets it to its cut. A file written before, with four elements, is read, and names no commit position."
+	| var store var again bytes |
+	store := self fill: self store count: 4.
+	self assert: store commitPosition equals: 0.
+	store recordEligibility: { 4. 1. 2. nil } committed: 3 by: #w.
+	self should: [ store recordEligibility: { 4. 1. 2. nil } committed: 5 by: #w ] raise: TesseraStoreRefused.
+	store recordEligibility: { 4. 1. 2. 2 } committed: 1 by: #w.
+	again := self store.
+	self assert: again commitPosition equals: 3.
+	self assert: again eligibility equals: { 4. 1. 2. 2 }.
+	again attach: #v.
+	again truncateFrom: 4 by: #v.
+	self assert: self store commitPosition equals: 3.
+	disk replace: 'raft/eligible' bytes: (TesseraFileStore recordOf: (TesseraTce encode: { 3. 1. 2. 2 })).
+	again := self store.
+	self deny: again isStopped.
+	self assert: again eligibility equals: { 3. 1. 2. 2 }.
+	self assert: again commitPosition equals: 0.
+	disk replace: 'raft/eligible' bytes: (TesseraFileStore recordOf: (TesseraFileStore bodyOfEligibility: { 3. 1. 2. 2 } committed: 4)).
+	again := self store.
+	self assert: again isStopped.
+	again rebuild.
+	self assert: self store commitPosition equals: 0.
+	store := self fill: self store count: 4.
+	store recordEligibility: { 4. 1. 2. 2 } committed: 4 by: #w.
+	bytes := #[9 9].
+	store installSnapshot: bytes home: 2 cut: 2 term: 3 sum: (TesseraFileStore checksumOf: bytes size: 16) by: #w.
+	again := self store.
+	self deny: again isStopped.
+	self assert: again commitPosition equals: 2
+]
+
+{ #category : #tests }
+TesseraFileStoreTest >> testARecordBehindTheBaseKeepsHowFarTheLogIsCommitted [
+	"Found by the review of TM9's slice 9a1: a record of eligibility that names an entry before the base, as a world's hold leaves it, lowered the commit position to the base as the store was opened; and one that said more than the log holds was let pass. A store that has stopped answers no commit position. The record names one only where there is one, so that a journal that is no voter's keeps its file as it was."
+	| store var again bytes |
+	bytes := #[9 9].
+	store := self fill: self store count: 6.
+	store recordEligibility: { 2. 1. 1. nil } by: #w.
+	self assert: (TesseraTce decode: (TesseraFileStore bodyOfRecord: (disk read: 'raft/eligible' from: 0 count: (disk sizeOf: 'raft/eligible')))) size equals: 4.
+	store recordEligibility: { 2. 1. 1. nil } committed: 5 by: #w.
+	store homes: #(2); putCheckpoint: bytes home: 2 cut: 3 by: #w; compactThrough: 3 by: #w.
+	self assert: store base equals: 3.
+	self assert: store commitPosition equals: 5.
+	again := self store.
+	self assert: again commitPosition equals: 5.
+	self assert: (again eligibility at: 1) equals: 3.
+	disk replace: 'raft/eligible' bytes: (TesseraFileStore recordOf: (TesseraFileStore bodyOfEligibility: { 2. 1. 1. nil } committed: 99)).
+	again := self store.
+	self assert: again isStopped.
+	self should: [ again commitPosition ] raise: TesseraLogFault
+]

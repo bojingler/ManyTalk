@@ -1,12 +1,12 @@
 "I am a simulated node's durable state (the TESSERA session's TM2 design; TESSERA §2.1's storage fault model, §2.4's quotas): what I acknowledged I keep through the node's crash, and I hand back nothing I cannot verify. I hold the node's log entries (TesseraLogEntry, each with its checksum), its current term and vote (with a checksum of their own), a byte quota and the bytes used, an epoch that counts the times I was rebuilt from peers, and the latest full checkpoint of each home of my group (§5.1, Appendix A 'Checkpoints'; TM4's slice 4b, a copy per home since TM5's slice 5a1): its content's bytes with the home, the cut and C of the content, replaced only by a later copy of the same home (putCheckpoint:home:cut:by:) and verified as it is read (checkpointManifestOf:, checkpointBytesOf:; checkpointManifest and checkpointBytes name the copy of a group's one home), so that a damaged copy is neither reported nor loaded. My log may begin after a base (TM4's slice 4b2): compactThrough:by: drops the entries through a cut that the copy of every home of my group covers (homes:, as the world or the node tells me them; coveredCut), and never further (§2.4, L1015: what the prefix did is then in the copies), so that the group's log keeps whatever one of its homes still needs; installSnapshot:cut:term:by: takes a leader's copies in place of the entries I lack. The base and its entry's term (baseTerm) answer for the dropped prefix: termAt: the base answers baseTerm, lastIndex and lastTerm count from them, and an entry at or below the base is gone (TesseraLogCompacted). Once my log is compacted, a copy that fails its checksum stops me, since nothing stands in for the prefix.
 
-For fencing mechanism 3 (§6.4.3, 'Across a restart'; TM4's slice 4f2) I keep with every entry the term of the leader from which the voter accepted it (append:acceptedIn:by:, acceptedTermAt:; append:by: takes the entry's own term, a leader's), and the voter's durable record of eligibility (recordEligibility:by:, eligibility): { logIndex. logTerm. term. vote }, how far its log is eligible by index and term, and the term and vote that are, with a checksum of its own. The voter writes it only after the validation it records; a truncation lowers it first to the entry before the cut, so that it never names an index whose entry changed; a compaction and a snapshot leave it, since what lies at or below the base was committed; a rebuild drops it. None recorded, nothing is eligible after a restart until the voter validates again; a record that fails its checksum stops me, as a damaged term and vote do.
+For fencing mechanism 3 (§6.4.3, 'Across a restart'; TM4's slice 4f2) I keep with every entry the term of the leader from which the voter accepted it (append:acceptedIn:by:, acceptedTermAt:; append:by: takes the entry's own term, a leader's), and the voter's durable record of eligibility (recordEligibility:by:, eligibility): { logIndex. logTerm. term. vote }, how far its log is eligible by index and term, and the term and vote that are, with a checksum of its own, and kept with it how far the voter knew my log to be committed (recordEligibility:committed:by:, commitPosition; TM9's slice 9a1), which a restoration reads. The voter writes it only after the validation it records; a truncation lowers it first to the entry before the cut, so that it never names an index whose entry changed; a compaction and a snapshot leave it, since what lies at or below the base was committed; a rebuild drops it. None recorded, nothing is eligible after a restart until the voter validates again; a record that fails its checksum stops me, as a damaged term and vote do.
 
 One writer at a time (attach:, detach:): a second process acting as the same voter is outside the fault budget (§2.1) and I refuse it (TesseraStoreRefused). Every entry, checkpoint, term and vote and record of eligibility I hand back is verified first: one whose checksum fails stops me — I serve nothing more until rebuilt; a checkpoint only once my log is compacted — and signals TesseraLogFault, never skipping, truncating or guessing (§2.1). A record is checked once while it stays the same (verifiedEntries by index, verifiedCopies by home since slice 6i2, verifiedVote, verifiedEligibility): my records are immutable values that change only through my own methods, the fault injection among them, and a damaged record is another value, which the next read checks; a check at every read had made the checksums most of a simulated run's steps (TM5's slice 5a1), and the copies, reported at every heartbeat, most of a run's with several large homes (slice 6i2). damageEntry:payload:, damageVote, damageEligibility, damageCheckpoint (every copy), damageCheckpointOf: and withholdCheckpoints: (§7.3's checkpoint storage taken away: a copy is refused before effect) are fault injection for tests; rebuild empties me for a catch-up from the node's peers and counts the epoch, so that a rebuilt voter is told apart from a disk reverted to an earlier state (§2.1, a finding for the administrator: the specification's rebuild under the same identity cannot be told from a reversion without such a mark)."
 Class {
 	#name : #TesseraMemoryStore,
 	#superclass : #IdentityObject,
-	#instVars : [ 'node', 'writer', 'entries', 'term', 'vote', 'voteChecksum', 'quota', 'used', 'stopped', 'epoch', 'checkpoints', 'withheld', 'base', 'baseTerm', 'accepted', 'eligibility', 'eligibilityChecksum', 'homes', 'verifiedEntries', 'verifiedVote', 'verifiedEligibility', 'verifiedCopies', 'restoring' ],
+	#instVars : [ 'node', 'writer', 'entries', 'term', 'vote', 'voteChecksum', 'quota', 'used', 'stopped', 'epoch', 'checkpoints', 'withheld', 'base', 'baseTerm', 'accepted', 'eligibility', 'eligibilityChecksum', 'committed', 'homes', 'verifiedEntries', 'verifiedVote', 'verifiedEligibility', 'verifiedCopies', 'restoring' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -121,6 +121,7 @@ TesseraMemoryStore >> rebuild [
 	checkpoints := Dictionary new.
 	verifiedCopies := Dictionary new.
 	eligibility := nil.
+	committed := 0.
 	eligibilityChecksum := nil.
 	verifiedEligibility := nil.
 	used := 0.
@@ -163,6 +164,7 @@ TesseraMemoryStore >> setNode: aNode quota: aByteCount [
 	homes := nil.
 	withheld := false.
 	eligibility := nil.
+	committed := 0.
 	eligibilityChecksum := nil.
 	verifiedEligibility := nil.
 	verifiedVote := nil.
@@ -332,10 +334,25 @@ TesseraMemoryStore >> acceptedTermAt: anIndex [
 
 { #category : #eligibility }
 TesseraMemoryStore >> recordEligibility: aRecord by: anIncarnation [
-	"Durably record aRecord { logIndex. logTerm. term. vote }: the voter's log is eligible through logIndex, whose entry has logTerm, and the term and vote are those eligible (§6.4.3 'Across a restart'). The voter calls it only after the validation it records has succeeded ('The record follows the validation'). Refused for an index past my log or a log term that is not its entry's."
+	"recordEligibility:committed:by:, the commit position as I hold it."
+	^ self recordEligibility: aRecord committed: committed by: anIncarnation
+]
+
+{ #category : #eligibility }
+TesseraMemoryStore >> commitPosition [
+	"How far my log is known to be committed, as far as my voter recorded it (recordEligibility:committed:by:), and at least through my base, since a checkpoint covers committed entries alone. One voter's durable commit position shows that the entries it covers were committed (§6.4.4, 'Shown committed, by state made from it'). Verified as the record of eligibility is, with which it is kept."
+	self eligibility.
+	^ committed max: base
+]
+
+{ #category : #eligibility }
+TesseraMemoryStore >> recordEligibility: aRecord committed: anIndex by: anIncarnation [
+	"Durably record aRecord { logIndex. logTerm. term. vote }: the voter's log is eligible through logIndex, whose entry has logTerm, and the term and vote are those eligible (§6.4.3 'Across a restart'); and that my log is committed through anIndex, as the voter knows it then (commitPosition; TM9's slice 9a1). The voter calls it only after the validation it records has succeeded ('The record follows the validation'). Refused for an index past my log, a log term that is not its entry's, or a commit position past my log."
 	self checkWriter: anIncarnation.
+	anIndex <= self lastIndex ifFalse: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' holds no committed entry ' , anIndex printString ].
 	((aRecord at: 1) between: base and: self lastIndex) ifFalse: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' holds no entry ' , (aRecord at: 1) printString ].
 	(self termAt: (aRecord at: 1)) = (aRecord at: 2) ifFalse: [ ^ TesseraStoreRefused new signal: 'entry ' , (aRecord at: 1) printString , ' of node ' , node printString , ' is not of term ' , (aRecord at: 2) printString ].
+	committed := committed max: anIndex.
 	^ self writeEligibility: aRecord
 ]
 
@@ -361,10 +378,10 @@ TesseraMemoryStore >> writeEligibility: aRecord [
 
 { #category : #eligibility }
 TesseraMemoryStore >> checksumOfEligibility: aRecord [
-	"C of the record of eligibility, a vote that is a Symbol (#abstain) by its UTF-8 bytes, since the canonical encoding has no Symbol."
+	"C of the record of eligibility and of the commit position kept with it, a vote that is a Symbol (#abstain) by its UTF-8 bytes, since the canonical encoding has no Symbol."
 	| voted |
 	voted := aRecord at: 4.
-	^ TesseraLogEntry checksumOf: { 'eligible' utf8Encoded. node. aRecord at: 1. aRecord at: 2. aRecord at: 3. (voted isSymbol ifTrue: [ voted asString utf8Encoded ] ifFalse: [ voted ]) }
+	^ TesseraLogEntry checksumOf: { 'eligible' utf8Encoded. node. aRecord at: 1. aRecord at: 2. aRecord at: 3. (voted isSymbol ifTrue: [ voted asString utf8Encoded ] ifFalse: [ voted ]). committed }
 ]
 
 { #category : #faults }
@@ -454,7 +471,8 @@ TesseraMemoryStore >> installSnapshot: someCopies cut: aCut term: aTerm by: anIn
 	someCopies do: [ :copy | copies at: copy first put: { copy first. copy at: 2. copy at: 3. copy last } asReadOnlyCopy ].
 	size := copies values inject: 0 into: [ :sum :copy | sum + copy last size ].
 	kept + size > quota ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' would pass its quota' ].
-	(keep not and: [ eligibility notNil and: [ (self eligibility at: 1) >= aCut ] ]) ifTrue: [
+	(keep not and: [ eligibility notNil and: [ (self eligibility at: 1) >= aCut or: [ committed > aCut ] ] ]) ifTrue: [
+		committed := aCut.
 		self writeEligibility: { aCut. aTerm. eligibility at: 3. eligibility at: 4 } ].
 	keep
 		ifTrue: [ [ base < aCut ] whileTrue: [

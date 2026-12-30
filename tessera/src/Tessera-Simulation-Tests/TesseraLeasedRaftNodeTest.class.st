@@ -241,3 +241,71 @@ TesseraLeasedRaftNodeTest >> testAPausedLeaderHearsTheAnswersItMissedAgain [
 	self deliverAll.
 	self assert: first commitIndex equals: 1
 ]
+
+{ #category : #helpers }
+TesseraLeasedRaftNodeTest >> commitPositions [
+	^ (stores collect: [ :each | each commitPosition ]) asArray
+]
+
+{ #category : #tests }
+TesseraLeasedRaftNodeTest >> testEveryVoterKeepsHowFarTheLogIsCommitted [
+	"TM9's slice 9a1; §6.4.4, 'Shown committed, by state made from it': with each entry a voter records the commit it knew of before it, and nothing further is written for it; once two rounds of heartbeats bring no entry it records the last commit too, once; and a voter that comes back, which knows less until its leader speaks, lowers nothing. So one voter's store shows what was committed."
+	| second |
+	self elect: 1.
+	1 to: 3 do: [ :i |
+		self propose: { i } asByteArray at: 1.
+		self deliverAll ].
+	self assert: (nodes at: 1) commitIndex equals: 3.
+	self assert: (stores at: 1) commitPosition equals: 2.
+	self assert: ((stores at: 2) commitPosition between: 1 and: 2).
+	self timeout: 1.
+	self deliverAll.
+	self assert: (nodes at: 2) commitIndex equals: 3.
+	self assert: ((stores at: 2) commitPosition between: 1 and: 2).
+	2 timesRepeat: [
+		self timeout: 1.
+		self deliverAll ].
+	self assert: self commitPositions equals: { 3. 3. 3 }.
+	second := self restart: 2.
+	self assert: second store commitPosition equals: 3.
+	self propose: #[4] at: 1.
+	self deliverAll.
+	self assert: (stores at: 2) commitPosition equals: 3
+]
+
+{ #category : #tests }
+TesseraLeasedRaftNodeTest >> testAVoterWithoutALeaseRecordsNoCommit [
+	"§6.4.3: a voter without a live lease writes nothing, the commit position among it."
+	self elect: 1.
+	self propose: #[1] at: 1.
+	self deliverAll.
+	self lapse: 2.
+	4 timesRepeat: [
+		self timeout: 1.
+		self deliverAll ].
+	self assert: self commitPositions equals: { 1. 0. 1 }
+]
+
+{ #category : #tests }
+TesseraLeasedRaftNodeTest >> testAHeldVoterBehindItsBaseRecordsNoCommit [
+	"A world's hold keeps voter 2 eligible no further than entry 1 while its log is committed and compacted through 3: its record names an entry that its log no longer holds, and it writes no other until the hold ends (found by the review of TM9's slice 9a1: the store refused the write, and the refusal left the voter)."
+	| second |
+	self elect: 1.
+	second := nodes at: 2.
+	second holdEligibilityFrom: 2.
+	1 to: 3 do: [ :i |
+		self propose: { i } asByteArray at: 1.
+		self deliverAll ].
+	self timeout: 1.
+	self deliverAll.
+	self assert: second commitIndex equals: 3.
+	(stores at: 2) homes: #(2); putCheckpoint: #[9] home: 2 cut: 3 by: 1; compactThrough: 3 by: 1.
+	self assert: (stores at: 2) base equals: 3.
+	4 timesRepeat: [
+		self timeout: 1.
+		self deliverAll ].
+	self assert: ((stores at: 2) eligibility at: 1) equals: 1.
+	second holdEligibilityFrom: nil.
+	self assert: second revalidate.
+	self assert: self commitPositions equals: { 3. 3. 3 }
+]

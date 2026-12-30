@@ -208,3 +208,38 @@ TesseraSimulationTest >> testTheHistoryWritersVersionThreeCarriesDeclaredDepende
 	self assert: ((TesseraHistoryWriter new version: 3; yourself) binding: (TesseraRecords bindingReceiver: here operation: (TesseraRecords sendOperation: #count) arguments: #() preconditions: #() declared: #())) text equals: '{"receiver":"' , (TesseraTce hexOf: here oid) , '","selector":"count","args":[],"declared":[]}'.
 	self deny: (two includesSubstring: '"declared"')
 ]
+
+{ #category : #tests }
+TesseraSimulationTest >> testTheStoreKeepsHowFarItsLogIsCommitted [
+	"TM9's slice 9a1; §6.4.4, 'Shown committed, by state made from it': the commit position a voter records with its eligibility, on the memory store: kept through a crash and by a truncation after it, never lowered, refused past the log, at least the base, a snapshot's cut where that drops every entry, gone with a rebuild; and verified with the record it is kept with."
+	| store other bytes |
+	store := TesseraMemoryStore node: 1 quota: 1000.
+	store attach: 1.
+	1 to: 4 do: [ :i | store append: (self entry: i term: 1 payload: #[1]) by: 1 ].
+	self assert: store commitPosition equals: 0.
+	store recordEligibility: { 4. 1. 1. 1 } committed: 2 by: 1.
+	self should: [ store recordEligibility: { 4. 1. 1. 1 } committed: 5 by: 1 ] raise: TesseraStoreRefused.
+	store detach: 1.
+	store attach: 2.
+	self assert: store commitPosition equals: 2.
+	store recordEligibility: { 4. 1. 1. 1 } by: 2.
+	store recordEligibility: { 4. 1. 1. 1 } committed: 1 by: 2.
+	self assert: store commitPosition equals: 2.
+	store truncateFrom: 4 by: 2.
+	self assert: store commitPosition equals: 2.
+	self assert: store eligibility equals: { 3. 1. 1. 1 }.
+	bytes := #[9 9].
+	store putCheckpoint: bytes home: 2 cut: 3 by: 2.
+	store compactThrough: 3 by: 2.
+	self assert: store commitPosition equals: 3.
+	store damageEligibility.
+	self should: [ store commitPosition ] raise: TesseraLogFault.
+	store rebuild.
+	self assert: store commitPosition equals: 0.
+	other := TesseraMemoryStore node: 2 quota: 1000.
+	other attach: 1.
+	1 to: 3 do: [ :i | other append: (self entry: i term: 2 payload: #[1]) by: 1 ].
+	other recordEligibility: { 3. 2. 2. nil } committed: 3 by: 1.
+	other installSnapshot: bytes home: 2 cut: 2 term: 3 sum: (TesseraMemoryStore checksumOf: bytes) by: 1.
+	self assert: other commitPosition equals: 2
+]

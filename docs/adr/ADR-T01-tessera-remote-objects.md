@@ -1756,6 +1756,8 @@ push follows the full check of the first slice (T33, T21's moment).
     holds the voter's record of eligibility `{ logIndex. logTerm. term. vote }`, replaced
     atomically, and each log record's body is the entry's seven fields followed by the term the
     voter accepted it in; a data directory of seven-field records is refused (see 4f2's note).
+    *Amended in TM9's slice 9a1:* `eligible` holds the commit position as its fifth field; a file of
+    four is read, and names none.
   - **A record** is its body's length in four bytes, the first 8 bytes of their checksum, the
     body — TCE-1 of the entry's fields, its own checksum among them — and the body's C. The
     header's own check keeps a damaged length from being taken for a torn tail. Every append is
@@ -7597,3 +7599,49 @@ eligibility to the cut where it named an entry AFTER c, and not where it named c
 no entry has any more. The next validation writes the record anew; a process that ended before that refused to start (a record
 that names an entry in another term means damage). Both stores set it at the cut too. A store that opens a directory left so
 takes the record as one from before the checkpoint, since what a verified checkpoint covers was committed.
+
+## Implementation notes of slice 9a1 (a voter keeps how far its log is committed; TM9; 2026-12-30)
+
+The first slice of restoration from backups (T44, T87). A restoration reads what the voters of the old lineage left
+behind, and gives a definite answer about a request only where that shows whether its entry was committed (§6.4.4,
+'What a recovered log shows'). A voter's durable commit position shows it, and the evidence of one voter is enough. The
+port's voters kept theirs in memory alone. After the loss of two machines of three, which is what restorations are for,
+nothing but the last checkpoint would then have shown a commit, and everything after it would have stayed
+`OutcomeUnknown` for good.
+
+- **Where.** The record of eligibility has a fifth field, the commit position as the voter knows it when it writes the
+  record (`TesseraRaftNode >> recordCommitWith:`, `recordEligibility:committed:by:`, `commitPosition` of both stores).
+  It goes with a write that every entry causes anyway, so a voter under load writes and syncs no more than before.
+- **What it says.** With each entry, the commit of the entries before it. The last one is recorded in the second round
+  of heartbeats that brings no entry, by the leader and by the followers, once (`recordCommitAtRest`): 100 to 200 ms
+  after it under the nodes' timing. What was committed after a voter's last
+  record, and is held by no readable majority, stays unknown.
+- **What it costs.** Counted on the simulated voters over 20 seconds, with heartbeats every 100 ms: entries in every
+  round cause one write each, as before; from 150 to 200 ms apart it depends on how they fall between the heartbeats,
+  one write each or two; further apart two, the second when the caller has long had its answer. So a voter writes at
+  most five times a second more, and nothing more under load. The heartbeat that finds the write due waits for it, as an
+  entry waits for its own: some 8 ms on the Mac where it was measured.
+- **It is never lowered**, and never past the log: a store refuses to record such a position, and one that is opened
+  and finds one stops, as it does for a record of eligibility that names an entry it lacks; a store that has stopped
+  answers none. A truncation leaves it,
+  since no committed entry is truncated; a snapshot that drops every entry sets it to the cut; a rebuild forgets it. It
+  is at least the base.
+- **It follows the validation**, being part of a record that does (§6.4.3, 'The record follows the validation'): a
+  voter without a live lease writes nothing. It would be true without that. It says what a leader told, and a leader
+  counts only eligible reports.
+- **A directory written before** has a file of four fields. It is read as naming no commit position, and gets the fifth
+  with the voter's next record that knows one. An older ManyTalk refuses a file of five, and its node stops. So a node
+  does not go back to an older version over the same directory. The identity authority and a machine's trust keep their
+  journals in the same store and record no commit position; their files stay as they were, for every version.
+- **Not used yet.** Nothing reads the position but the tests; the reconciler will (slice 9e1). In particular a voter
+  that starts again still takes its commit index from its base and learns the rest from its leader, as before.
+- **Tested** (`TesseraLeasedRaftNodeTest >> testEveryVoterKeepsHowFarTheLogIsCommitted` and
+  `testAVoterWithoutALeaseRecordsNoCommit`; `TesseraSimulationTest >> testTheStoreKeepsHowFarItsLogIsCommitted`;
+  `TesseraFileStoreTest >> testHowFarTheLogIsCommittedIsKeptWithTheRecordOfEligibility`, over a memory disk and over
+  files). Ten deliberate breaks of the code are each noticed by one of them.
+- **Read by another pair of eyes**, with some 1,800 random schedules of losses, crashes, rebuilds, snapshots and lapsed
+  leases, the file store opened after every single write: no position past what was committed, none lowered. Two faults
+  were found under a world's hold of the eligibility alone, which no node has, and are repaired with a case each: the
+  store refused the write at rest of a voter whose record lies behind its base (`testAHeldVoterBehindItsBaseRecordsNoCommit`),
+  and such a record lowered the position to the base as the file store was opened
+  (`testARecordBehindTheBaseKeepsHowFarTheLogIsCommitted`).

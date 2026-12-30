@@ -1,12 +1,12 @@
 "I am a voter's durable state in files (the TESSERA session's TM3 design, slice 3b; TESSERA §2.1, §7.3), TesseraMemoryStore's protocol over a disk: the class SystemData, whose data directory a process is granted (hood item H5), or any object with its class-side protocol (TesseraMemoryDisk in the tests). Under my prefix (raft by default) I keep the term-and-vote record in two copies, vote-1 and vote-2, each replaced atomically, the first before the second, the log as segment files log/<first index in 12 digits>, a new one begun when the next record would take the last one past segmentBytes, and the latest full checkpoint of each home of my group (§5.1; TM4's slice 4b, a file per home since TM5's slice 5a1) in the file checkpoints/<the home's canonical encoding in hex>, each replaced atomically: a record of { home. cut. C. content }, read back and verified before its manifest { home. cut. C } is reported (checkpointManifestOf:; checkpointManifest and checkpointBytes name the copy of a group's one home), and verified again on open and whenever its content is read (checkpointBytesOf:); a damaged copy is neither reported nor loaded. TM4's one file checkpoint is no longer read (none was deployed). My log may begin after a base (TM4's slice 4b2), kept with its entry's term in the file base, a record replaced atomically before any segment goes: compactThrough:by: drops the entries through a cut that the copy of every home of my group covers (homes:, as the node tells me them; coveredCut), and never further (§2.4, L1015), deleting the segments wholly at or below the base; installSnapshot:cut:term:by: takes a leader's checkpoints in place of the entries I lack. On open, records at or below the base are read and verified but not served, segments wholly below it are deleted, and a log that does not reach the base, a base that no verified copy covers or that a copy's cut lies before, or a damaged copy where the log begins after a base, stops me: the prefix is gone, and nothing stands in for it.
 
-For fencing mechanism 3 (§6.4.3, 'Across a restart'; TM4's slice 4f2) each log record holds, beside its entry, the term of the leader from which the voter accepted it (append:acceptedIn:by:, acceptedTermAt:), and the file eligible holds the voter's record of eligibility { logIndex. logTerm. term. vote }, replaced atomically (recordEligibility:by:), which the voter writes only after the validation it records; a truncation lowers it first to the entry before the cut, a snapshot that drops every entry to the cut, and a rebuild deletes it. Without the file nothing is eligible after a restart until the voter validates again; a damaged one stops me, as a damaged base does.
+For fencing mechanism 3 (§6.4.3, 'Across a restart'; TM4's slice 4f2) each log record holds, beside its entry, the term of the leader from which the voter accepted it (append:acceptedIn:by:, acceptedTermAt:), and the file eligible holds the voter's record of eligibility { logIndex. logTerm. term. vote } and, as its fifth field, how far the voter knew my log to be committed (recordEligibility:committed:by:, commitPosition; TM9's slice 9a1; a file of four fields, written before, names none), replaced atomically, which the voter writes only after the validation it records; a truncation lowers it first to the entry before the cut, a snapshot that drops every entry to the cut, and a rebuild deletes it. Without the file nothing is eligible after a restart until the voter validates again; a damaged one stops me, as a damaged base does.
 
-A record is its body's length in four bytes, the most significant first, the first 8 bytes of their checksum, the body — the canonical encoding (TCE-1) of an entry's seven fields, its own checksum among them, followed by its term of acceptance, of { term. vote. epoch }, with a fourth field while the voter restores its log after a rebuild (isRestoring), of { base. baseTerm }, with a third while a leader's checkpoint takes the log's place (installSnapshot:cut:term:by:), of { logIndex. logTerm. term. vote }, or of a checkpoint's four fields — and the body's checksum C (16 bytes); a vote that is #abstain is written as its UTF-8 bytes. A log record of seven fields alone, as slice 3b wrote them, is refused (none was deployed). An append is synced before it is acknowledged. I verify every record I read, on open and whenever an entry is asked for. On open, a record cut short at the end of the last segment — what a process killed in an append leaves, never acknowledged — is cut away (§7.3). Any other damage stops me, at the tail too, since a torn write cannot be told from damage to the last acknowledged record and only stopping is safe: a failed checksum, an undecodable record, an entry out of place, a short record before the end, a damaged or missing copy of the term and vote, a damaged base or record of eligibility. Stopped, I serve nothing (TesseraLogFault) until rebuilt from the node's peers (§2.1: never skip, truncate or guess). rebuild keeps the term and vote of an intact copy, so that the node never votes twice in a term, and refuses when neither copy is intact; it drops the checkpoints, the base and the record of eligibility with the log. One writer at a time within the process (attach:, detach:); two processes over one data directory are outside the fault budget (§2.1), and a deployment gives each node its own. withholdCheckpoints: takes checkpoint storage away for §7.3's case. The bytes of my checkpoints are not in used, but a checkpoint is refused past the quota with the entries and the other homes' copies (§2.4)."
+A record is its body's length in four bytes, the most significant first, the first 8 bytes of their checksum, the body — the canonical encoding (TCE-1) of an entry's seven fields, its own checksum among them, followed by its term of acceptance, of { term. vote. epoch }, with a fourth field while the voter restores its log after a rebuild (isRestoring), of { base. baseTerm }, with a third while a leader's checkpoint takes the log's place (installSnapshot:cut:term:by:), of { logIndex. logTerm. term. vote }, with a fifth, the commit position, once the voter knows one, or of a checkpoint's four fields — and the body's checksum C (16 bytes); a vote that is #abstain is written as its UTF-8 bytes. A log record of seven fields alone, as slice 3b wrote them, is refused (none was deployed). An append is synced before it is acknowledged. I verify every record I read, on open and whenever an entry is asked for. On open, a record cut short at the end of the last segment — what a process killed in an append leaves, never acknowledged — is cut away (§7.3). Any other damage stops me, at the tail too, since a torn write cannot be told from damage to the last acknowledged record and only stopping is safe: a failed checksum, an undecodable record, an entry out of place, a short record before the end, a damaged or missing copy of the term and vote, a damaged base or record of eligibility. Stopped, I serve nothing (TesseraLogFault) until rebuilt from the node's peers (§2.1: never skip, truncate or guess). rebuild keeps the term and vote of an intact copy, so that the node never votes twice in a term, and refuses when neither copy is intact; it drops the checkpoints, the base and the record of eligibility with the log. One writer at a time within the process (attach:, detach:); two processes over one data directory are outside the fault budget (§2.1), and a deployment gives each node its own. withholdCheckpoints: takes checkpoint storage away for §7.3's case. The bytes of my checkpoints are not in used, but a checkpoint is refused past the quota with the entries and the other homes' copies (§2.4)."
 Class {
 	#name : #TesseraFileStore,
 	#superclass : #IdentityObject,
-	#instVars : [ 'node', 'disk', 'prefix', 'segmentBytes', 'quota', 'writer', 'segments', 'tailSize', 'locations', 'term', 'vote', 'epoch', 'voteKnown', 'used', 'fault', 'checkpoints', 'withheld', 'base', 'baseTerm', 'eligibility', 'homes', 'restoring', 'storageId', 'begunWhole' ],
+	#instVars : [ 'node', 'disk', 'prefix', 'segmentBytes', 'quota', 'writer', 'segments', 'tailSize', 'locations', 'term', 'vote', 'epoch', 'voteKnown', 'used', 'fault', 'checkpoints', 'withheld', 'base', 'baseTerm', 'eligibility', 'committed', 'homes', 'restoring', 'storageId', 'begunWhole' ],
 	#category : 'Tessera-Store'
 }
 
@@ -220,6 +220,7 @@ TesseraFileStore >> open [
 	base := 0.
 	baseTerm := 0.
 	eligibility := nil.
+	committed := 0.
 	storageId := nil.
 	begunWhole := false.
 	self removeStrayFilesIn: prefix.
@@ -399,6 +400,7 @@ TesseraFileStore >> letGo [
 	(disk sizeOf: self basePath) ifNotNil: [ :size | self drop: self basePath ].
 	checkpoints := Dictionary new.
 	eligibility := nil.
+	committed := 0.
 	base := 0.
 	baseTerm := 0.
 	segments := OrderedCollection new.
@@ -659,7 +661,9 @@ TesseraFileStore >> finishReplacing [
 	(disk list: self logDirectory) do: [ :each | each value ifFalse: [ self drop: self logDirectory , '/' , each key ] ].
 	(disk sizeOf: self eligibilityPath) ifNotNil: [ :size |
 		(self class eligibilityOfRecord: (self readWhole: self eligibilityPath size: size)) ifNotNil: [ :held |
-			(held at: 1) >= base ifTrue: [ self writeEligibility: { base. baseTerm. held at: 3. held at: 4 } ] ] ].
+			((held at: 1) >= base or: [ (held at: 5) > base ]) ifTrue: [
+				committed := base.
+				self writeEligibility: { base. baseTerm. held at: 3. held at: 4 } ] ] ].
 	self writeBase: base term: baseTerm
 ]
 
@@ -772,22 +776,24 @@ TesseraFileStore class >> acceptedEntryOfRecord: aRecord [
 ]
 
 { #category : #records }
-TesseraFileStore class >> bodyOfEligibility: aRecord [
-	"The canonical encoding of the record of eligibility { logIndex. logTerm. term. vote }, a vote that is a Symbol (#abstain) by its UTF-8 bytes."
+TesseraFileStore class >> bodyOfEligibility: aRecord committed: anIndex [
+	"The canonical encoding of the record of eligibility { logIndex. logTerm. term. vote }, a vote that is a Symbol (#abstain) by its UTF-8 bytes, followed by anIndex, the commit position kept with it (commitPosition; TM9's slice 9a1), where there is one: the journals of the identity authority and of a machine's trust, which use the record to know a log that lost its end, name none, and stay as they were."
 	| voted |
 	voted := aRecord at: 4.
-	^ TesseraTce encode: { aRecord at: 1. aRecord at: 2. aRecord at: 3. (voted isSymbol ifTrue: [ voted asString utf8Encoded ] ifFalse: [ voted ]) }
+	^ TesseraTce encode: { aRecord at: 1. aRecord at: 2. aRecord at: 3. (voted isSymbol ifTrue: [ voted asString utf8Encoded ] ifFalse: [ voted ]) } , (anIndex = 0 ifTrue: [ #() asArray ] ifFalse: [ { anIndex } ])
 ]
 
 { #category : #records }
 TesseraFileStore class >> eligibilityOfRecord: aRecord [
-	"{ logIndex. logTerm. term. vote } that a whole record of eligibility holds, verified; nil when anything fails."
-	| body fields |
+	"{ logIndex. logTerm. term. vote. commit position } that a whole record of eligibility holds, verified; nil when anything fails. A record of four elements names no commit position: 0, which says nothing. One written before TM9's slice 9a1 has four, and so has one of a journal that is no voter's."
+	| body read fields |
 	body := self bodyOfRecord: aRecord.
 	body isNil ifTrue: [ ^ nil ].
-	fields := [ TesseraTce decode: body ] on: Error do: [ :e | e return: nil ].
-	((fields isKindOf: Array) and: [ fields size = 4 and: [ (fields copyFrom: 1 to: 3) allSatisfy: [ :each | each isInteger and: [ each >= 0 ] ] ] ]) ifFalse: [ ^ nil ].
-	^ { fields at: 1. fields at: 2. fields at: 3. ((fields at: 4) = 'abstain' utf8Encoded ifTrue: [ #abstain ] ifFalse: [ fields at: 4 ]) } asReadOnlyCopy
+	read := [ TesseraTce decode: body ] on: Error do: [ :e | e return: nil ].
+	((read isKindOf: Array) and: [ read size = 4 or: [ read size = 5 ] ]) ifFalse: [ ^ nil ].
+	fields := read size = 4 ifTrue: [ read , { 0 } ] ifFalse: [ read ].
+	({ fields at: 1. fields at: 2. fields at: 3. fields at: 5 } allSatisfy: [ :each | each isInteger and: [ each >= 0 ] ]) ifFalse: [ ^ nil ].
+	^ { fields at: 1. fields at: 2. fields at: 3. ((fields at: 4) = 'abstain' utf8Encoded ifTrue: [ #abstain ] ifFalse: [ fields at: 4 ]). fields at: 5 } asReadOnlyCopy
 ]
 
 { #category : #log }
@@ -851,28 +857,46 @@ TesseraFileStore >> openEligibility [
 	size isNil ifTrue: [ ^ self ].
 	held := self class eligibilityOfRecord: (self readWhole: self eligibilityPath size: size).
 	held isNil ifTrue: [ ^ self stopWith: 'the record of eligibility of node ' , node printString , ' fails its checksum: it stops' ].
+	(held at: 5) <= self lastIndex ifFalse: [ ^ self stopWith: 'the record of eligibility of node ' , node printString , ' says that entry ' , (held at: 5) printString , ' was committed, which its log does not hold: it stops' ].
+	committed := held at: 5.
 	((held at: 1) < base or: [ (held at: 1) = base and: [ (held at: 2) ~= baseTerm ] ]) ifTrue: [
+		committed := committed max: base.
 		^ self writeEligibility: { base. baseTerm. held at: 3. held at: 4 } ].
 	((held at: 1) between: base and: self lastIndex) ifFalse: [ ^ self stopWith: 'the record of eligibility of node ' , node printString , ' names entry ' , (held at: 1) printString , ', which its log does not hold: it stops' ].
 	(self termAt: (held at: 1)) = (held at: 2) ifFalse: [ ^ self stopWith: 'the record of eligibility of node ' , node printString , ' names entry ' , (held at: 1) printString , ' in another term: it stops' ].
-	eligibility := held
+	eligibility := (held copyFrom: 1 to: 4) asReadOnlyCopy
 ]
 
 { #category : #eligibility }
 TesseraFileStore >> recordEligibility: aRecord by: anIncarnation [
-	"Durably record aRecord { logIndex. logTerm. term. vote } in the file eligible, replaced atomically: the voter's log is eligible through logIndex, whose entry has logTerm, and the term and vote are those eligible (§6.4.3 'Across a restart'). The voter calls it only after the validation it records has succeeded ('The record follows the validation'). Refused for an index my log does not hold or a log term that is not its entry's."
+	"recordEligibility:committed:by:, the commit position as I hold it."
+	^ self recordEligibility: aRecord committed: committed by: anIncarnation
+]
+
+{ #category : #eligibility }
+TesseraFileStore >> commitPosition [
+	"How far my log is known to be committed, as far as my voter recorded it in the file eligible (recordEligibility:committed:by:), and at least through my base, since a checkpoint covers committed entries alone. One voter's durable commit position shows that the entries it covers were committed (§6.4.4, 'Shown committed, by state made from it'), also where the other voters' state is lost. A store that has stopped answers nothing."
+	self checkReadable.
+	^ committed max: base
+]
+
+{ #category : #eligibility }
+TesseraFileStore >> recordEligibility: aRecord committed: anIndex by: anIncarnation [
+	"Durably record aRecord { logIndex. logTerm. term. vote } in the file eligible, replaced atomically: the voter's log is eligible through logIndex, whose entry has logTerm, and the term and vote are those eligible (§6.4.3 'Across a restart'); and, in the same write, that my log is committed through anIndex, as the voter knows it then (commitPosition; TM9's slice 9a1). The voter calls it only after the validation it records has succeeded ('The record follows the validation'). Refused for an index my log does not hold, a log term that is not its entry's, or a commit position past my log."
 	self checkWriter: anIncarnation.
+	anIndex <= self lastIndex ifFalse: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' holds no committed entry ' , anIndex printString ].
 	((aRecord at: 1) between: base and: self lastIndex) ifFalse: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' holds no entry ' , (aRecord at: 1) printString ].
 	(self termAt: (aRecord at: 1)) = (aRecord at: 2) ifFalse: [ ^ TesseraStoreRefused new signal: 'entry ' , (aRecord at: 1) printString , ' of node ' , node printString , ' is not of term ' , (aRecord at: 2) printString ].
+	committed := committed max: anIndex.
 	^ self writeEligibility: aRecord
 ]
 
 { #category : #eligibility }
 TesseraFileStore >> writeEligibility: aRecord [
-	"Replace the file eligible atomically with aRecord; a failure stops me, since what the disk records is then unknown."
+	"Replace the file eligible atomically with aRecord and the commit position I hold; a failure stops me, since what the disk records is then unknown."
 	| var done |
 	done := false.
-	[ disk replace: self eligibilityPath bytes: (self class recordOf: (self class bodyOfEligibility: aRecord)).
+	[ disk replace: self eligibilityPath bytes: (self class recordOf: (self class bodyOfEligibility: aRecord committed: committed)).
 	done := true ] ensure: [ done ifFalse: [ self stopWith: 'writing the record of eligibility of node ' , node printString , ' failed: it stops' ] ].
 	eligibility := aRecord asArray asReadOnlyCopy.
 	^ eligibility
@@ -994,7 +1018,8 @@ TesseraFileStore >> installSnapshot: someCopies cut: aCut term: aTerm by: anInca
 				base := base + 1 ].
 			self dropCompactedSegments ]
 		ifFalse: [
-			(eligibility notNil and: [ (eligibility at: 1) >= aCut ]) ifTrue: [
+			(eligibility notNil and: [ (eligibility at: 1) >= aCut or: [ committed > aCut ] ]) ifTrue: [
+				committed := aCut.
 				self writeEligibility: { aCut. aTerm. eligibility at: 3. eligibility at: 4 } ].
 			segments do: [ :each | self drop: (each at: 2) ].
 			self writeBase: aCut term: aTerm.

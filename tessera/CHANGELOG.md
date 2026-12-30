@@ -30,6 +30,15 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   again: `names entry … in another term: it stops`. No data were lost, but the node stayed out of its group. A directory
   that was left so is put in order as it is opened.
 
+### Towards restoration from backups (TM9, from 2026-12-30)
+
+- **A voter keeps on disk how far its log is committed.** It writes this into a record that every entry updates anyway,
+  and once more where 100 to 200 ms pass without a further entry: at most five writes a second more, and none under
+  load. A later restoration can then recover what was committed from a single machine that is left; without it, only
+  what the last checkpoint holds. Nothing reads it yet.
+  A data directory written before is read as it is. A node that has run with this version does not start with an older
+  ManyTalk over the same directory; the identity authority does.
+
 ### With ManyTalk 0.11's changes to the kernel (after the merge)
 
 - **Images have to be built anew:** the runtime layout is 16. The stand-in is as it was in layout 15, and the bytes of
