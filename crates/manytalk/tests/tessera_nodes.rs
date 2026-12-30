@@ -667,6 +667,103 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
 /// A's 6 hours to 24 hours of `T_retire`; TM6's slice 6k), in microseconds.
 const RETIREMENT_SCALE: &str = "#(6400000 60000000 12800000 15000000)";
 
+/// A node that must not start says why on its standard error and ends (`tessera/docs/deploying.md`,
+/// "To move a node to another disk" and "Damage stops a node"): first where the identity of its
+/// storage was taken away, as from the old disk of a node that was moved, then where one byte of its
+/// log is another. With its files as they were it starts and is ready.
+#[test]
+fn a_node_that_must_not_start_says_why_and_ends() {
+    let Some((corpus, tessera)) = roots() else {
+        return;
+    };
+    let deployed = Deployed::shared(&tessera, &corpus);
+    with_fresh_ports_on_a_taken_port("must-not-start", |dir| {
+        let dir = dir.to_path_buf();
+        deployed.equip(&dir);
+        let ports = free_ports(7);
+        let (peers, rest) = ports.split_at(3);
+        let (clients, authority) = rest.split_at(3);
+        let ports: Ports = (peers, clients, authority[0]);
+        let (lines, received) = std::sync::mpsc::channel();
+        let mut seen = Vec::new();
+        let mut processes = Processes(Vec::new());
+        for id in 1..=3 {
+            let child = start_node(&deployed, &dir, id, ports, Start::default(), &lines);
+            processes.0.push(Some(child));
+        }
+        let child = start_authority(&deployed, &dir, authority[0], &lines);
+        processes.0.push(Some(child));
+        wait_until_ready(&received, &mut seen, &mut processes.0, &GROUP, &dir);
+        let data = directories(&dir, "node-2").0;
+        let log = data.join("raft/log/000000000001");
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while std::fs::metadata(&log).map_or(0, |file| file.len()) < 60 {
+            assert!(
+                Instant::now() < deadline,
+                "no log: {seen:#?}\n{}",
+                errors(&dir)
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let mut node = processes.0[1].take().expect("node 2");
+        node.kill().expect("node 2 is ended");
+        node.wait().expect("node 2 has ended");
+
+        let refused = |words: &str| {
+            let mut node = start_node(&deployed, &dir, 2, ports, Start::default(), &lines);
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let status = loop {
+                if let Some(status) = node.try_wait().expect("its state") {
+                    break status;
+                }
+                if Instant::now() > deadline {
+                    let _ = node.kill();
+                    let _ = node.wait();
+                    panic!("the node runs on: {words}\n{}", errors(&dir));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            };
+            let said = std::fs::read_to_string(dir.join("node-2.err")).unwrap_or_default();
+            let last = said.lines().rfind(|line| line.starts_with("Unhandled"));
+            let last = last.unwrap_or_default().to_string();
+            println!("{status:?}: {last}");
+            assert!(!status.success(), "{status:?}: {last}");
+            assert!(
+                last.starts_with("Unhandled TesseraLogFault: ") && last.contains(words),
+                "{last}\n{said}"
+            );
+        };
+
+        let copies = ["raft-begun", "raft/storage"].map(|name| data.join(name));
+        for copy in &copies {
+            std::fs::rename(copy, copy.with_extension("aside")).expect("a copy of the identity");
+        }
+        refused("no identity of its storage");
+        for copy in &copies {
+            std::fs::rename(copy.with_extension("aside"), copy).expect("the copy put back");
+        }
+
+        let whole = std::fs::read(&log).expect("the log");
+        let mut damaged = whole.clone();
+        damaged[40] ^= 1;
+        std::fs::write(&log, damaged).expect("the log, one byte another");
+        refused("fails its checksum");
+        std::fs::write(&log, whole).expect("the log as it was");
+
+        let node = start_node(&deployed, &dir, 2, ports, Start::default(), &lines);
+        processes.0[1] = Some(node);
+        let ready = wait_for_line(
+            &received,
+            Duration::from_secs(120),
+            &mut seen,
+            |tag, line| tag == 2 && line.contains("tessera node 2 ready"),
+        );
+        assert!(ready.is_some(), "{seen:#?}\n{}", errors(&dir));
+        drop(processes);
+        case_ends(&deployed, &dir);
+    });
+}
+
 /// TM4's slice 4g: a key retires across processes (§1.5 'Retirement', §1.4 rule 2). The nodes run
 /// with a gate run's scaled intervals; the caller commits a request, keeps the committed log as
 /// it runs (the nodes compact theirs once a checkpoint qualifies), retries the key until it is

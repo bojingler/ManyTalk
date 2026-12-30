@@ -157,6 +157,8 @@ TesseraVerdicts >> openSessionsOf: aHome [
 { #category : #initialization }
 TesseraVerdicts >> setVoters: someVoters mechanism: aMechanism witnesses: someTransitions [
 	voters := someVoters.
+	(voters collect: [ :each | each node ]) asSet size = voters size ifFalse: [
+		^ TesseraEvidenceConflict new signal: 'a voter is given twice: of its directories one alone is what it left' ].
 	mechanism := aMechanism.
 	witnesses := someTransitions.
 	keysOfHomes := Dictionary new.

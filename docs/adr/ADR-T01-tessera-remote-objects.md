@@ -7608,8 +7608,9 @@ field refused the subclass of `Array` already, because it is no value and none o
 A leader's checkpoint through entry c takes the place of a log whose own entry c is of another term. The store set its record of
 eligibility to the cut where it named an entry AFTER c, and not where it named c itself, which then stood there in a term that
 no entry has any more. The next validation writes the record anew; a process that ended before that refused to start (a record
-that names an entry in another term means damage). Both stores set it at the cut too, and so does the voter's memory (`lowerEligibleTo:`). A store that opens a directory left so
-takes the record as one from before the checkpoint, since what a verified checkpoint covers was committed.
+that names an entry in another term means damage). Both stores set it at the cut too, and so does the voter's memory
+(`lowerEligibleTo:`). A store that opens a directory left so takes the record as one from before the checkpoint, since what a
+verified checkpoint covers was committed.
 
 ## Implementation notes of slice 9a1 (a voter keeps how far its log is committed; TM9; 2026-12-30)
 
@@ -7771,3 +7772,34 @@ restoration itself.
   open as a voter that holds nothing (L2740).
 - **Not in it:** a joint configuration, since the port changes no membership; the deployment's record of what was kept,
   which says whether a directory may be read at all; the proof's commit and the replay.
+
+## Implementation notes: what an independent reading of TM9's first slices found (2026-12-30)
+
+A second reader read the store and the verdicts, and ran a store of its own making to its end some 20,000 times. No ordinary
+stop, at any point between two writes, kept a voter from starting or lost anything that it had validated. It found this:
+
+- **A wiped voter that was started once more read as an intact one that holds nothing.** Its process writes a vote and an
+  identity before the authority refuses it a lease. `retainedVoter:storage:disk:prefix:` takes the storage's identity on which
+  the authority gave the voter its leases, and any other storage is a voter that could not be read (`#anotherStorage`; L2740).
+  Without that a key which had completed was proved not admitted.
+- **A checkpoint missing for one of several homes went unnoticed.** `raft/base` holds a third and a fourth field now: whether a
+  leader's checkpoint is taking the log's place, and the homes whose checkpoints stand in for what the log let go. A store that
+  misses one of them stops as it opens. A record of two or three fields is read as before, and the next compaction writes the
+  new form; an earlier version does not read that, as it does not read the record of eligibility with its fifth field (slice
+  9a1). A retained directory with the old form counts as not read where its log begins after a base (`#homesUnknown`).
+- **A leader's checkpoint that lacks a home of which the receiver holds an older one is refused** (`installSnapshot:`, by both
+  stores), before anything changes. It was taken, and the receiver's own went, so that a leader's loss became the group's. No
+  leader whose store is whole sends one: a home it has no checkpoint of was created after its base, and then nobody's covers less
+  than the cut. This closes besides the one point at which the process could end in an installation and not start again, a gap
+  that the method's comment had admitted since TM5.
+- **Empty segments are let go before the last one is looked for.** A truncation empties them, synced, and deletes them, which
+  nothing syncs. Where the power failed within the next append they could stand there again, the half written record was not at the
+  end of the log, and the store stopped for damage. A segment that damage emptied is still missed, by the one after it or by the
+  record of eligibility.
+- **A rebuild is refused without the storage's identity**, and a voter given twice for a verdict is refused.
+- **A node that finds damage as it starts ends**, with the reason on its standard error; `deploying.md` said that it runs on.
+  `a_node_that_must_not_start_says_why_and_ends` runs both cases with real processes.
+- **The reader's test of the store stays** (`TesseraStoreByChanceTest`, 240 sequences over `TesseraFailingDisk`): a process that
+  ends before, within or after any change, also while the store opens, and a power failure that undoes deletions. With this
+  day's repair of a checkpoint that ends at the eligible entry taken out, each of its six parts finds that fault. 16,000 further
+  sequences found nothing.

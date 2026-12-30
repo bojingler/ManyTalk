@@ -6,7 +6,7 @@ A record is its body's length in four bytes, the most significant first, the fir
 Class {
 	#name : #TesseraFileStore,
 	#superclass : #IdentityObject,
-	#instVars : [ 'node', 'disk', 'prefix', 'segmentBytes', 'quota', 'writer', 'segments', 'tailSize', 'locations', 'term', 'vote', 'epoch', 'voteKnown', 'used', 'fault', 'checkpoints', 'withheld', 'base', 'baseTerm', 'eligibility', 'committed', 'homes', 'restoring', 'storageId', 'begunWhole' ],
+	#instVars : [ 'node', 'disk', 'prefix', 'segmentBytes', 'quota', 'writer', 'segments', 'tailSize', 'locations', 'term', 'vote', 'epoch', 'voteKnown', 'used', 'fault', 'checkpoints', 'withheld', 'base', 'baseHomes', 'baseTerm', 'eligibility', 'committed', 'homes', 'restoring', 'storageId', 'begunWhole' ],
 	#category : 'Tessera-Store'
 }
 
@@ -77,14 +77,18 @@ TesseraFileStore class >> node: aNode disk: aDisk prefix: aName segmentBytes: aS
 ]
 
 { #category : #'instance creation' }
-TesseraFileStore class >> retainedVoter: aNode disk: aDisk prefix: aName [
-	"The voter of a fenced lineage whose directory is retained under aName on aDisk (TesseraRetainedVoter; §6.4.3, §6.4.4; TM9's slice 9e1), read without writing a byte of it (TesseraRetainedDisk). A directory without any copy of the term-and-vote record is one that was wiped, or never a voter's: every voter writes that record before it does anything else, so it counts as a voter that could not be read, and never as one that holds nothing. Whether the directory stands as its voter left it is the deployment's record to say."
-	| votes |
+TesseraFileStore class >> retainedVoter: aNode storage: anId disk: aDisk prefix: aName [
+	"The voter of a fenced lineage whose directory is retained under aName on aDisk (TesseraRetainedVoter; §6.4.3, §6.4.4; TM9's slice 9e1), read without writing a byte of it (TesseraRetainedDisk). A directory without any copy of the term-and-vote record is one that was wiped, or never a voter's: every voter writes that record before it does anything else, so it counts as a voter that could not be read, and never as one that holds nothing.
+
+	anId is the storage's identity on which the identity authority gave that voter its leases (T79). Where the directory has another one, the voter's process was started again over a disk that had been emptied: it wrote a vote and an identity, got no lease and took part in nothing, and what it lacks shows nothing (#anotherStorage; §6.4.3: wiped is not empty). nil, where the authority recorded none, is another storage too. A store whose base record does not name the homes it rests on (one of a version before TM9) cannot say that a checkpoint is missing, and counts as not read (#homesUnknown). Whether the directory stands as its voter left it is otherwise the deployment's record to say."
+	| votes store |
 	votes := #('/vote-1' '/vote-2') collect: [ :each | aDisk sizeOf: aName , each ].
 	(votes allSatisfy: [ :each | each isNil ]) ifTrue: [ ^ TesseraRetainedVoter node: aNode unread: #wiped ].
-	^ TesseraRetainedVoter
-		node: aNode
-		store: (self node: aNode disk: (TesseraRetainedDisk on: aDisk) prefix: aName segmentBytes: 8388608 quota: SmallInteger maxVal)
+	store := self node: aNode disk: (TesseraRetainedDisk on: aDisk) prefix: aName segmentBytes: 8388608 quota: SmallInteger maxVal.
+	store isStopped ifFalse: [
+		(anId notNil and: [ store storageId = anId ]) ifFalse: [ ^ TesseraRetainedVoter node: aNode unread: #anotherStorage ].
+		(store base > 0 and: [ store baseHomes isNil ]) ifTrue: [ ^ TesseraRetainedVoter node: aNode unread: #homesUnknown ] ].
+	^ TesseraRetainedVoter node: aNode store: store
 ]
 
 { #category : #'instance creation' }
@@ -230,6 +234,7 @@ TesseraFileStore >> open [
 	checkpoints := Dictionary new.
 	base := 0.
 	baseTerm := 0.
+	baseHomes := nil.
 	eligibility := nil.
 	committed := 0.
 	storageId := nil.
@@ -243,6 +248,9 @@ TesseraFileStore >> open [
 	self openCheckpoints.
 	(fault isNil and: [ base > 0 and: [ checkpoints isEmpty or: [ checkpoints values inject: false into: [ :any :each | any or: [ (each at: 2) < base ] ] ] ] ]) ifTrue: [
 		self stopWith: 'the log of node ' , node printString , ' begins after ' , base printString , ' and no verified checkpoint covers it: it stops' ].
+	(fault isNil and: [ baseHomes notNil ]) ifTrue: [
+		(baseHomes reject: [ :each | checkpoints includesKey: each ]) do: [ :each |
+			self stopWith: 'the log of node ' , node printString , ' begins after ' , base printString , ' and the checkpoint of home ' , each printString , ', on which that rests, is gone: it stops' ] ].
 	fault isNil ifTrue: [ self openEligibility ].
 	(absent and: [ fault isNil ]) ifTrue: [
 		(locations isEmpty and: [ base = 0 ])
@@ -330,7 +338,7 @@ TesseraFileStore >> begunPath [
 
 { #category : #opening }
 TesseraFileStore >> openLog [
-	"Every segment of the log in the order of its first index, each continuing the one before, the first kept at the base + 1 or before it. A segment followed by one that begins at or below the base + 1 holds nothing after the base and is deleted, and so is every segment when the log ends at or below the base (what a crash in a compaction or in a snapshot's installation leaves). A file a crashed replace left (its name begins with a dot) is deleted; any other entry that is no segment stops me."
+	"Every segment of the log in the order of its first index, each continuing the one before, the first kept at the base + 1 or before it. A segment followed by one that begins at or below the base + 1 holds nothing after the base and is deleted, and so is every segment when the log ends at or below the base (what a crash in a compaction or in a snapshot's installation leaves). An empty segment holds nothing: it is one that was let go (drop:), or one that its first append never reached, and is deleted before I look at which segment is the last, since only there a record may be cut short; one emptied by damage is missed by the next segment or by the record of eligibility. A file a crashed replace left (its name begins with a dot) is deleted; any other entry that is no segment stops me."
 	| names var last |
 	names := OrderedCollection new.
 	(disk list: self logDirectory) do: [ :each |
@@ -338,7 +346,9 @@ TesseraFileStore >> openLog [
 			ifTrue: [ disk delete: self logDirectory , '/' , each key ]
 			ifFalse: [
 				(each value not and: [ self class isSegmentName: each key ]) ifFalse: [ ^ self stopWith: 'an unknown entry ' , each key printString , ' in the log of node ' , node printString , ': it stops' ].
-				names add: each key ] ].
+				(disk sizeOf: self logDirectory , '/' , each key) = 0
+					ifTrue: [ disk delete: self logDirectory , '/' , each key ]
+					ifFalse: [ names add: each key ] ] ].
 	last := 0.
 	1 to: names size do: [ :i |
 		fault isNil ifTrue: [
@@ -399,8 +409,9 @@ TesseraFileStore >> readWhole: aPath size: aSize [
 
 { #category : #faults }
 TesseraFileStore >> rebuild [
-	"Empty the log, its base, the record of eligibility and the checkpoints for a catch-up from the node's peers, under the node's identity, the epoch counted (§2.1), so that a rebuilt voter is told apart from a disk reverted to an earlier state. A rebuild restores the log and state alone: the term and vote are the node's own, and stay as an intact copy of their record holds them, so that the node never votes twice in a term (§2.1 L904). With neither copy intact the terms it voted in are unknown: it votes no more under its membership and rejoins only as a new voter, by a change of configuration (L904; TESSERA v1.6, slice 5p), and I refuse (TesseraStoreRefused), staying stopped: the node needs its operator. The homes of my group stay: they are the group's, not my state."
+	"Empty the log, its base, the record of eligibility and the checkpoints for a catch-up from the node's peers, under the node's identity, the epoch counted (§2.1), so that a rebuilt voter is told apart from a disk reverted to an earlier state. A rebuild restores the log and state alone: the term and vote are the node's own, and stay as an intact copy of their record holds them, so that the node never votes twice in a term (§2.1 L904). With neither copy intact the terms it voted in are unknown: it votes no more under its membership and rejoins only as a new voter, by a change of configuration (L904; TESSERA v1.6, slice 5p), and I refuse (TesseraStoreRefused), staying stopped: the node needs its operator. I refuse too without the identity of my storage: the identity authority would give a voter without it no lease. The homes of my group stay: they are the group's, not my state."
 	voteKnown ifFalse: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' has no intact copy of its term and vote: it votes no more under its membership, and rejoins only as a new voter' ].
+	storageId isNil ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' has no identity of its storage: it was moved to another disk, or this is a part of a copy, and it is not rebuilt here' ].
 	fault := nil.
 	writer := nil.
 	epoch := epoch + 1.
@@ -417,6 +428,7 @@ TesseraFileStore >> letGo [
 	(disk list: self logDirectory) do: [ :each | each value ifFalse: [ self drop: self logDirectory , '/' , each key ] ].
 	(disk list: self checkpointDirectory) do: [ :each | each value ifFalse: [ self drop: self checkpointDirectory , '/' , each key ] ].
 	(disk sizeOf: self basePath) ifNotNil: [ :size | self drop: self basePath ].
+	baseHomes := nil.
 	checkpoints := Dictionary new.
 	eligibility := nil.
 	committed := 0.
@@ -605,20 +617,25 @@ TesseraFileStore >> withholdCheckpoints: aBoolean [
 ]
 
 { #category : #records }
-TesseraFileStore class >> bodyOfBase: anIndex term: aTerm replacing: aBoolean [
-	"The canonical encoding of the base record: the index the log begins after and its entry's term; a third field, true, while the segments on the disk are still those of the log that a leader's checkpoint replaces (installSnapshot:cut:term:by:)."
-	^ TesseraTce encode: (aBoolean ifTrue: [ { anIndex. aTerm. true } ] ifFalse: [ { anIndex. aTerm } ])
+TesseraFileStore class >> bodyOfBase: anIndex term: aTerm replacing: aBoolean homes: someHomes [
+	"The canonical encoding of the base record: the index the log begins after and its entry's term; whether the segments on the disk are still those of the log that a leader's checkpoint replaces (installSnapshot:cut:term:by:); and the homes whose checkpoints stand in for what the log no longer holds, ascending; without them (nil) the record of a version before TM9, as it was read."
+	someHomes isNil ifTrue: [ ^ TesseraTce encode: (aBoolean ifTrue: [ { anIndex. aTerm. true } ] ifFalse: [ { anIndex. aTerm } ]) ].
+	^ TesseraTce encode: { anIndex. aTerm. aBoolean. someHomes asArray }
 ]
 
 { #category : #records }
 TesseraFileStore class >> baseOfRecord: aRecord [
-	"{ base. baseTerm. replacing } that a whole base record holds, verified; nil when anything fails."
+	"{ base. baseTerm. replacing. homes } that a whole base record holds, verified, homes nil in one of a version before TM9, which had two fields, or a third, true, while it was replacing; nil when anything fails."
 	| body fields |
 	body := self bodyOfRecord: aRecord.
 	body isNil ifTrue: [ ^ nil ].
 	fields := [ TesseraTce decode: body ] on: Error do: [ :e | e return: nil ].
-	((fields isKindOf: Array) and: [ (fields size = 2 or: [ fields size = 3 and: [ (fields at: 3) == true ] ]) and: [ ((fields copyFrom: 1 to: 2) allSatisfy: [ :each | each isInteger and: [ each >= 0 ] ]) ] ]) ifFalse: [ ^ nil ].
-	^ { fields first. fields at: 2. fields size = 3 }
+	((fields isKindOf: Array) and: [ (fields size between: 2 and: 4) and: [ (fields copyFrom: 1 to: 2) allSatisfy: [ :each | each isInteger and: [ each >= 0 ] ] ] ]) ifFalse: [ ^ nil ].
+	fields size = 4 ifTrue: [
+		(((fields at: 3) == true or: [ (fields at: 3) == false ]) and: [ ((fields at: 4) isKindOf: Array) and: [ (fields at: 4) allSatisfy: [ :each | each isInteger ] ] ]) ifFalse: [ ^ nil ].
+		^ fields ].
+	(fields size = 2 or: [ (fields at: 3) == true ]) ifFalse: [ ^ nil ].
+	^ { fields first. fields at: 2. fields size = 3. nil }
 ]
 
 { #category : #paths }
@@ -647,10 +664,10 @@ TesseraFileStore >> writeBase: anIndex term: aTerm [
 
 { #category : #log }
 TesseraFileStore >> writeBase: anIndex term: aTerm replacing: aBoolean [
-	"Replace the file base atomically with { anIndex. aTerm }, before any segment it lets go is deleted; a failure stops me, since which prefix the disk holds is then unknown."
+	"Replace the file base atomically with { anIndex. aTerm. aBoolean. baseHomes }, before any segment it lets go is deleted; a failure stops me, since which prefix the disk holds is then unknown."
 	| var done |
 	done := false.
-	[ disk replace: self basePath bytes: (self class recordOf: (self class bodyOfBase: anIndex term: aTerm replacing: aBoolean)).
+	[ disk replace: self basePath bytes: (self class recordOf: (self class bodyOfBase: anIndex term: aTerm replacing: aBoolean homes: baseHomes)).
 	done := true ] ensure: [ done ifFalse: [ self stopWith: 'writing the base of node ' , node printString , ' failed: it stops' ] ].
 	^ anIndex
 ]
@@ -671,6 +688,7 @@ TesseraFileStore >> openBase [
 	pair isNil ifTrue: [ ^ self stopWith: 'the base of node ' , node printString , ' fails its checksum: it stops' ].
 	base := pair first.
 	baseTerm := pair at: 2.
+	baseHomes := pair at: 4.
 	(pair at: 3) ifTrue: [ self finishReplacing ]
 ]
 
@@ -688,13 +706,10 @@ TesseraFileStore >> finishReplacing [
 
 { #category : #opening }
 TesseraFileStore >> openSegment: aName last: isLast after: anIndex [
-	"Read and verify every record of the segment aName (§7.3): its first entry follows entry anIndex, or, for the first segment kept (anIndex 0), lies at the base + 1 or before it; records at or below the base are verified, and not served. An empty segment — one a truncation emptied and a crash kept — is deleted. Answers the index of the last record read."
+	"Read and verify every record of the segment aName (§7.3): its first entry follows entry anIndex, or, for the first segment kept (anIndex 0), lies at the base + 1 or before it; records at or below the base are verified, and not served. Answers the index of the last record read."
 	| path size first bytes var offset var index |
 	path := self logDirectory , '/' , aName.
 	size := disk sizeOf: path.
-	size = 0 ifTrue: [
-		disk delete: path.
-		^ anIndex ].
 	first := aName asInteger.
 	(anIndex = 0 ifTrue: [ first <= (base + 1) ] ifFalse: [ first = (anIndex + 1) ]) ifFalse: [
 		self stopWith: 'segment ' , aName , ' of node ' , node printString , ' does not continue its log at entry ' , ((anIndex max: base) + 1) printString , ': it stops'.
@@ -754,6 +769,7 @@ TesseraFileStore >> compactThrough: aCut by: anIncarnation [
 	covered := self coveredCut.
 	(covered notNil and: [ covered >= aCut ]) ifFalse: [ ^ base ].
 	cutTerm := (self entryAt: aCut) term.
+	baseHomes := self checkpointHomes.
 	self writeBase: aCut term: cutTerm.
 	[ base < aCut ] whileTrue: [
 		used := used - locations removeFirst last.
@@ -1009,8 +1025,8 @@ TesseraFileStore >> homes: aCollection [
 
 { #category : #checkpoints }
 TesseraFileStore >> installSnapshot: someCopies cut: aCut term: aTerm by: anIncarnation [
-	"Take a leader's checkpoints in place of the entries I lack (Raft's InstallSnapshot; TM4's slice 4b2, a copy per home since TM5's slice 5a1), as TesseraMemoryStore does: someCopies, each { home. cut. C. content } with its cut at aCut or later, every content checked against its C before anything changes; then each copy written, read back and verified, then the base, then my copies that cover less than aCut deleted (a home the leader sent none of keeps a copy that covers aCut), then — when my log holds the cut's entry in aTerm — the entries through the cut dropped with the segments wholly at or below it, and otherwise the record of eligibility set to the cut where it named an entry of the old log there or after it, then every segment. A crash before the copies that cover less are deleted leaves one before the base, and I stop on open: safe, and rebuilt from the peers. Refused before effect while checkpoint storage is withheld (§7.3), for content that fails its C, for a copy before aCut, for a cut at or below my base, and past the quota (§2.4). Answers the manifests { home. cut. C } of the copies taken, in their order."
-	| keep kept sent size stale |
+	"Take a leader's checkpoints in place of the entries I lack (Raft's InstallSnapshot; TM4's slice 4b2, a copy per home since TM5's slice 5a1), as TesseraMemoryStore does: someCopies, each { home. cut. C. content } with its cut at aCut or later, every content checked against its C before anything changes; then each copy written, read back and verified, then the base, then — when my log holds the cut's entry in aTerm — the entries through the cut dropped with the segments wholly at or below it, and otherwise the record of eligibility set to the cut where it named an entry of the old log there or after it, then every segment. A home the leader sent none of keeps a copy that covers aCut. Refused before effect while checkpoint storage is withheld (§7.3), for content that fails its C, for a copy before aCut, for a cut at or below my base, past the quota (§2.4), and where I hold a copy of a home that covers less than aCut and the leader sent none of it: a home created since the leader's base has no such copy anywhere, so the leader has lost one, and what I hold of that home must not go with it. Answers the manifests { home. cut. C } of the copies taken, in their order."
+	| keep kept sent size |
 	self checkWriter: anIncarnation.
 	withheld ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' has no checkpoint storage' ].
 	someCopies do: [ :copy |
@@ -1022,14 +1038,14 @@ TesseraFileStore >> installSnapshot: someCopies cut: aCut term: aTerm by: anInca
 		ifTrue: [ ((aCut + 1 - base) to: locations size) inject: 0 into: [ :sum :i | sum + (locations at: i) last ] ]
 		ifFalse: [ 0 ].
 	sent := (someCopies collect: [ :copy | copy first ]) asArray.
-	stale := ((checkpoints values select: [ :copy | (copy at: 2) < aCut and: [ (sent includes: copy first) not ] ]) collect: [ :copy | copy first ]) asArray.
-	size := (self checkpointSizeBesides: sent , stale) + (someCopies inject: 0 into: [ :sum :copy | sum + copy last size ]).
+	checkpoints values do: [ :copy |
+		((copy at: 2) < aCut and: [ (sent includes: copy first) not ]) ifTrue: [
+			^ TesseraStoreRefused new signal: 'a snapshot for node ' , node printString , ' lacks home ' , copy first printString , ', of which it holds a checkpoint' ] ].
+	size := (self checkpointSizeBesides: sent) + (someCopies inject: 0 into: [ :sum :copy | sum + copy last size ]).
 	kept + size > quota ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' would pass its quota' ].
 	someCopies do: [ :copy | self writeCheckpoint: copy last home: copy first cut: (copy at: 2) sum: (copy at: 3) ].
+	baseHomes := self checkpointHomes.
 	self writeBase: aCut term: aTerm replacing: keep not.
-	stale do: [ :home |
-		self drop: (self checkpointPathOf: home).
-		checkpoints removeKey: home ].
 	keep
 		ifTrue: [
 			[ base < aCut ] whileTrue: [
@@ -1127,4 +1143,10 @@ TesseraFileStore >> compactThrough: aCut home: aHome by: anIncarnation [
 TesseraFileStore >> copySizes [
 	"{ home. cut. size } of every copy I hold: what the copies take of my quota (TesseraStorageAccount, TM6's slice 6i2), asked at every proposal, so without reading a file."
 	^ (checkpoints values collect: [ :each | { each first. each at: 2. each last } asReadOnlyCopy ]) asArray asReadOnlyCopy
+]
+
+{ #category : #accessing }
+TesseraFileStore >> baseHomes [
+	"The homes whose checkpoints stand in for what my log no longer holds, as the base record names them; nil without a base, and where a version before TM9 wrote it."
+	^ baseHomes
 ]

@@ -51,10 +51,19 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - **A directory without the identity of its storage does not start.** A node that found its log and neither copy of the
   identity drew a new one and ran on; the identity authority then refused it. It stops now. So a node can be moved to
   another disk of its machine: `deploying.md` has the steps, the last but one of which makes the old copy unusable.
+- **A node whose group has several homes notices a checkpoint that is gone.** With one home it always stopped. With
+  several it ran on without the one, and as the leader could pass the gap on: a node that had fallen behind took
+  its checkpoints and let go its own older one of that home. The log's base names the homes it rests on now, and a
+  checkpoint that lacks a home which its receiver holds one of is refused.
+- **A power failure within the append after a shortened log no longer looks like damage.** Files that had been emptied and
+  deleted could stand there again, and the half written record was then not the last one of the log. The node did not
+  start, though nothing was lost.
+- **The guide says what a node does that finds damage as it starts:** its process ends, with the reason on its standard
+  error. It said that the process runs on, which holds for damage found later.
 - **What the old machines still show can be judged** (package `Tessera-Recovery`): which entries of a fenced lineage's log
   were committed, which were provably not, and which stay unknown, from what each voter left behind; and from that, for a
   request key, whether it completed or was never admitted. Bytes at a majority show nothing, a missing record shows
-  nothing, a wiped machine is no empty log, and evidence that contradicts itself is refused whole. An entry beside one of another
+  nothing, a wiped machine is no empty log, also where its node was started once more, and evidence that contradicts itself is refused whole. An entry beside one of another
   term that is shown committed at its place was never committed, and neither was what follows it in its log. It is the judgement
   alone: nothing restores yet.
 

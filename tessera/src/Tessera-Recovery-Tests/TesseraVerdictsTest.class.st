@@ -57,13 +57,13 @@ TesseraVerdictsTest >> testAnEntryNeverCommittedIsNoKeyNotAdmitted [
 { #category : #tests }
 TesseraVerdictsTest >> testWhatLiesBehindTheEndIsNoneOfTheLog [
 	"'Follows' means in the log as its voter would load it. What a disk can keep of a branch that was given up: nothing behind an end that was cut, since the file is shortened before the next entry is written; the segments that a leader's checkpoint replaced, where the process ended before they were deleted. And a cut entry put back by hand behind the new end, which no voter writes: its term falls, and nothing of that voter is read."
-	| disk store voter var verdicts replaced segments copy left |
+	| disk store voter var verdicts replaced segments copy left again |
 	disk := TesseraMemoryDisk empty.
 	store := self fill: (TesseraFileStore node: 1 disk: disk quota: 1000000).
 	store setTerm: 2 vote: 2 by: 1.
 	store truncateFrom: 2 by: 1.
 	store append: (self entryAt: 2 term: 2 letter: $d) acceptedIn: 2 by: 1.
-	voter := TesseraFileStore retainedVoter: 1 disk: disk prefix: 'raft'.
+	voter := TesseraFileStore retainedVoter: 1 storage: store storageId disk: disk prefix: 'raft'.
 	self assert: { voter lastIndex. voter termAt: 2 } equals: #(2 2) asArray.
 	verdicts := TesseraVerdicts of: { voter. self voter: 2 from: '0.0:1/1a,1/1b,1/1c:-:3:-'. self voter: 3 from: '-' } mechanism: 3.
 	self assert: (self textOf: verdicts letters: 'abcd') equals: 'c3 1.1+ 2.1+ 2.2- 3.1+ | a+ b+ c+ d-'.
@@ -71,20 +71,21 @@ TesseraVerdictsTest >> testWhatLiesBehindTheEndIsNoneOfTheLog [
 		append: 'raft/log/' , (disk list: 'raft/log') last key
 		bytes: (TesseraFileStore recordOf: (TesseraFileStore bodyOf: (self entryAt: 3 term: 1 letter: $c) acceptedIn: 1))
 		sync: true.
-	self assert: (TesseraFileStore retainedVoter: 1 disk: disk prefix: 'raft') reason equals: #termsFall.
+	self assert: (TesseraFileStore retainedVoter: 1 storage: store storageId disk: disk prefix: 'raft') reason equals: #termsFall.
 
 	replaced := TesseraMemoryDisk empty.
 	copy := self checkpointAt: 2 term: 2 completing: 'ad'.
 	(self fill: (TesseraFileStore node: 1 disk: replaced quota: 1000000)) homes: { self home }.
 	segments := self filesOn: replaced under: 'raft/log'.
-	(TesseraFileStore node: 1 disk: replaced quota: 1000000)
+	again := TesseraFileStore node: 1 disk: replaced quota: 1000000.
+	again
 		homes: { self home };
 		attach: 2;
 		installSnapshot: { copy } cut: 2 term: 2 by: 2.
 	segments do: [ :each | replaced replace: each first bytes: (each at: 2) ].
-	replaced replace: 'raft/base' bytes: (TesseraFileStore recordOf: (TesseraFileStore bodyOfBase: 2 term: 2 replacing: true)).
+	replaced replace: 'raft/base' bytes: (TesseraFileStore recordOf: (TesseraFileStore bodyOfBase: 2 term: 2 replacing: true homes: { self home })).
 	left := self filesOn: replaced under: 'raft'.
-	verdicts := TesseraVerdicts of: { TesseraFileStore retainedVoter: 1 disk: replaced prefix: 'raft'. self voter: 2 from: '-'. self voter: 3 from: '0.0:1/1a:-:0:-' } mechanism: 3.
+	verdicts := TesseraVerdicts of: { TesseraFileStore retainedVoter: 1 storage: again storageId disk: replaced prefix: 'raft'. self voter: 2 from: '-'. self voter: 3 from: '0.0:1/1a:-:0:-' } mechanism: 3.
 	self assert: { (verdicts voters at: 1) base. (verdicts voters at: 1) lastIndex } equals: #(2 2) asArray.
 	self assert: (self textOf: verdicts letters: 'acd') equals: 'c2 1.1? | a+ c- d+'.
 	self assert: (self filesOn: replaced under: 'raft') = left description: 'reading wrote into the retained directory'
@@ -278,16 +279,17 @@ TesseraVerdictsTest >> filesOn: aDisk under: aDirectory [
 { #category : #tests }
 TesseraVerdictsTest >> testARetainedDirectoryIsReadAndNotWritten [
 	"A directory that a stopped process left with a torn tail and without the second copy of its vote, which a voter that starts again would put in order, in memory and in real files: it is read as that voter would find it, and every byte stays."
-	(SystemData isGranted ifTrue: [ { TesseraMemoryDisk empty. TesseraScratchDisk fresh } ] ifFalse: [ { TesseraMemoryDisk empty } ]) do: [ :disk | | before voter copy |
+	(SystemData isGranted ifTrue: [ { TesseraMemoryDisk empty. TesseraScratchDisk fresh } ] ifFalse: [ { TesseraMemoryDisk empty } ]) do: [ :disk | | before voter copy store |
 		copy := self checkpointAt: 1 term: 1 completing: 'a'.
-		(self fill: (TesseraFileStore node: 1 disk: disk prefix: 'raft' segmentBytes: 400 quota: 1000000))
+		store := self fill: (TesseraFileStore node: 1 disk: disk prefix: 'raft' segmentBytes: 400 quota: 1000000).
+		store
 			homes: { self home };
 			putCheckpoint: copy last home: self home cut: 1 by: 1;
 			compactThrough: 1 by: 1.
 		disk cut: 'raft/log/' , (disk list: 'raft/log') last key by: 5.
 		disk delete: 'raft/vote-2'.
 		before := self filesOn: disk under: 'raft'.
-		voter := TesseraFileStore retainedVoter: 1 disk: disk prefix: 'raft'.
+		voter := TesseraFileStore retainedVoter: 1 storage: store storageId disk: disk prefix: 'raft'.
 		self assert: voter isRead.
 		self assert: { voter base. voter lastIndex. voter shownThrough. voter coveredThrough } equals: #(1 2 1 1) asArray.
 		self assert: (self filesOn: disk under: 'raft') = before description: 'reading wrote into the retained directory'.
@@ -309,11 +311,59 @@ TesseraVerdictsTest >> testNoVoterRunsOverARetainedDirectory [
 { #category : #tests }
 TesseraVerdictsTest >> testAWipedDirectoryIsAVoterThatWasNotRead [
 	"L2740, 'Wiped is not empty': a directory that was emptied, or never held a voter, opens as an empty store where a node starts there; for reconciliation it is a voter that could not be read. So is one with a flipped byte, whatever else it holds."
-	| disk |
+	| disk its |
 	disk := TesseraMemoryDisk empty.
-	self assert: (TesseraFileStore retainedVoter: 1 disk: disk prefix: 'raft') reason equals: #wiped.
-	self fill: (TesseraFileStore node: 1 disk: disk quota: 1000000).
-	self assert: (TesseraFileStore retainedVoter: 1 disk: disk prefix: 'raft') isRead.
+	self assert: (TesseraFileStore retainedVoter: 1 storage: #[1] disk: disk prefix: 'raft') reason equals: #wiped.
+	its := (self fill: (TesseraFileStore node: 1 disk: disk quota: 1000000)) storageId.
+	self assert: (TesseraFileStore retainedVoter: 1 storage: its disk: disk prefix: 'raft') isRead.
 	disk damage: 'raft/log/' , (disk list: 'raft/log') first key at: 40.
-	self assert: (TesseraFileStore retainedVoter: 1 disk: disk prefix: 'raft') reason equals: #damaged
+	self assert: (TesseraFileStore retainedVoter: 1 storage: its disk: disk prefix: 'raft') reason equals: #damaged
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testADiskStartedOverIsAVoterThatWasNotRead [
+	"L2740: voters 1 and 2 committed the entry that carries key a, and its caller was answered. Machine 1 is lost. The disk of voter 2 was wiped, and its process started again before anybody saw it: it has a vote and an identity, but no lease, since the authority knows its voter on another storage, so it took part in nothing. An empty log there says nothing of what voter 2 held. Voter 3 never had the entry."
+	| disk its judge |
+	disk := TesseraMemoryDisk empty.
+	its := (TesseraFileStore node: 2 disk: disk quota: 1000000) storageId.
+	judge := [ :storage | (TesseraVerdicts
+		of: { self voter: 1 from: '-'. TesseraFileStore retainedVoter: 2 storage: storage disk: disk prefix: 'raft'. self voter: 3 from: '0.0::-:0:-' }
+		mechanism: 3) verdictOnKey: (self keyOf: $a) ].
+	self assert: (judge value: #[1 2 3]) equals: #open.
+	self assert: (judge value: nil) equals: #open.
+	self assert: (TesseraFileStore retainedVoter: 2 storage: #[1 2 3] disk: disk prefix: 'raft') reason equals: #anotherStorage.
+	self assert: (judge value: its) = #notAdmitted description: 'the storage on which it had its leases, and nothing ever written there'
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testACheckpointThatIsGoneIsNoEvidence [
+	"Two homes, the log compacted through the entry in which home 2's key a completed, and the file of home 2's checkpoint gone: the voter is damaged, and what it does not show proves nothing. So does one of an earlier version, whose base does not say which checkpoints belong to it."
+	| disk var store copy judge |
+	disk := TesseraMemoryDisk empty.
+	store := TesseraFileStore node: 1 disk: disk quota: 1000000.
+	store homes: { self home. self home + 1 }.
+	store attach: #w.
+	store append: (self entryAt: 1 term: 1 letter: $a) by: #w.
+	store append: (self entryAt: 2 term: 1 letter: $_) by: #w.
+	copy := self checkpointAt: 2 term: 1 completing: 'a'.
+	store putCheckpoint: copy last home: self home cut: 2 by: #w.
+	store putCheckpoint: #[1 2 3] home: self home + 1 cut: 2 by: #w.
+	store compactThrough: 2 by: #w.
+	store recordEligibility: { 2. 1. 1. nil } committed: 2 by: #w.
+	judge := [ | voter |
+		voter := TesseraFileStore retainedVoter: 1 storage: store storageId disk: disk prefix: 'raft'.
+		{ voter reason. (TesseraVerdicts of: { voter. self voter: 2 from: '0.0::-:0:-'. self voter: 3 from: '-' } mechanism: 3) verdictOnKey: (self keyOf: $a) } ].
+	self assert: judge value equals: { nil. #completed }.
+	disk delete: 'raft/checkpoints/' , (store checkpointNameOf: self home).
+	self assert: judge value equals: { #damaged. #open }.
+	disk replace: 'raft/base' bytes: (TesseraFileStore recordOf: (TesseraTce encode: { 2. 1 })).
+	self assert: judge value equals: { #homesUnknown. #open }
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testAVoterGivenTwiceIsRefused [
+	"Of a voter that was moved two directories are left, and only one is what it left: given as two of three they would make a majority."
+	| one |
+	one := self voter: 1 from: '0.0:1/1a:1.1:0:-'.
+	self should: [ TesseraVerdicts of: { one. one. self voter: 3 from: '0.0::-:0:-' } mechanism: 3 ] raise: TesseraEvidenceConflict
 ]

@@ -313,3 +313,126 @@ TesseraStoreEndingTest >> testAJournalWhoseLogIsGoneIsNoNewOne [
 			loss value: disk value: store segmentPaths first.
 			self assert: (TesseraFileStore node: 0 disk: disk prefix: 'authority' segmentBytes: 8388608 quota: 1000000) isStopped ] ]
 ]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testATornAppendBesideSegmentsThatWereLetGo [
+	"A truncation empties the later segments, synced, and deletes them, which nothing syncs. The power fails within the next append: the deletions are undone, and the record cut short is still the end of the log, though empty segments of a later index stand beside it."
+	| disk var store left |
+	disk := TesseraFailingDisk empty.
+	store := self storeOn: disk.
+	store attach: #w.
+	1 to: 6 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+	store recordEligibility: { 1. 1. 1. nil } by: #w.
+	left := (disk list: 'raft/log') size.
+	self assert: left > 1.
+	store truncateFrom: 2 by: #w.
+	store append: (self entry: 2 term: 2) by: #w.
+	disk cut: 'raft/log/' , (disk list: 'raft/log') first key by: 5.
+	disk powerLoss: [ :path | true ].
+	self assert: (disk list: 'raft/log') size equals: left.
+	store := self storeOn: disk.
+	self deny: store isStopped description: (store fault ifNil: [ '' ]).
+	self assert: store lastIndex equals: 1.
+	self assert: (disk list: 'raft/log') size equals: 1
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testAnEmptiedSegmentWithinTheLogStops [
+	"An empty segment is let go wherever it stands. One that damage emptied is missed all the same: by the segment after it, or at the end of the log by the record of eligibility."
+	#(#first #last) do: [ :which | | disk var store names |
+		disk := TesseraMemoryDisk empty.
+		store := self storeOn: disk.
+		store attach: #w.
+		1 to: 12 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+		store recordEligibility: { 12. 1. 1. nil } by: #w.
+		names := disk list: 'raft/log'.
+		self assert: names size > 2.
+		disk truncate: 'raft/log/' , (which = #first ifTrue: [ names at: 2 ] ifFalse: [ names last ]) key to: 0.
+		store := self storeOn: disk.
+		self assert: store isStopped ]
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testACheckpointOfOneHomeIsGone [
+	"The log begins after a base that rests on the checkpoints of two homes, and one of the files is gone: the store stops, as it does with one home. A home created since then has no checkpoint yet, and nothing is missing."
+	| var disk var store |
+	disk := TesseraMemoryDisk empty.
+	store := self storeOn: disk.
+	store homes: #(2 3).
+	store attach: #w.
+	1 to: 4 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+	#(2 3) do: [ :home | store putCheckpoint: #[1 2 3] home: home cut: 3 by: #w ].
+	store compactThrough: 3 by: #w.
+	store := self storeOn: disk.
+	store homes: #(2 3 4).
+	self deny: store isStopped.
+	self assert: store baseHomes equals: #(2 3) asArray.
+	disk delete: 'raft/checkpoints/' , (store checkpointNameOf: 3).
+	store := self storeOn: disk.
+	self assert: store isStopped.
+	self assert: (store fault includesSubstring: 'the checkpoint of home 3').
+	"So for a base that a leader's checkpoints gave."
+	disk := TesseraMemoryDisk empty.
+	store := self storeOn: disk.
+	store homes: #(2 3).
+	store attach: #w.
+	store installSnapshot: (#(2 3) collect: [ :home | { home. 9. self sumOf: #[7]. #[7] } ]) asArray cut: 9 term: 1 by: #w.
+	store := self storeOn: disk.
+	self assert: store baseHomes equals: #(2 3) asArray.
+	disk delete: 'raft/checkpoints/' , (store checkpointNameOf: 2).
+	self assert: ((self storeOn: disk) fault includesSubstring: 'the checkpoint of home 2')
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testABaseOfAnEarlierVersion [
+	"A base record of two fields names no homes: the store opens as it did, and the next compaction names them."
+	| disk var store |
+	disk := TesseraMemoryDisk empty.
+	store := self storeOn: disk.
+	store homes: #(2).
+	store attach: #w.
+	1 to: 4 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+	store putCheckpoint: #[1 2 3] home: 2 cut: 2 by: #w.
+	store compactThrough: 2 by: #w.
+	disk replace: 'raft/base' bytes: (TesseraFileStore recordOf: (TesseraTce encode: { 2. 1 })).
+	store := self storeOn: disk.
+	self deny: store isStopped.
+	self assert: { store base. store baseHomes } equals: { 2. nil }.
+	store homes: #(2).
+	store attach: #w.
+	store putCheckpoint: #[1 2 4] home: 2 cut: 3 by: #w.
+	store compactThrough: 3 by: #w.
+	store := self storeOn: disk.
+	self assert: { store base. store baseHomes } equals: { 3. { 2 } }
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testACheckpointThatLacksAHomeIsRefused [
+	"A leader that lost its checkpoint of home 3 sends home 2's alone. Taken, it would cost this voter its own checkpoint of home 3 and the entries after it, and the loss would go round the group: it is refused before anything changes, by the file store and by the simulated one. One of a home that covers the cut stays, and the leader's is taken."
+	{ self storeOn: TesseraMemoryDisk empty. TesseraMemoryStore node: 1 quota: 1000000 } do: [ :store |
+		store homes: #(2 3).
+		store attach: #w.
+		1 to: 4 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+		#(2 3) do: [ :home | store putCheckpoint: #[1 2 3] home: home cut: 2 by: #w ].
+		self should: [ store installSnapshot: { { 2. 9. self sumOf: #[7]. #[7] } } cut: 9 term: 1 by: #w ] raise: TesseraStoreRefused.
+		self assert: { store base. store lastIndex. store checkpointHomes } equals: { 0. 4. { 2. 3 } }.
+		self assert: (store checkpointBytesOf: 2) equals: #[1 2 3].
+		store putCheckpoint: #[1 2 4] home: 3 cut: 4 by: #w.
+		store installSnapshot: { { 2. 4. self sumOf: #[7]. #[7] } } cut: 4 term: 1 by: #w.
+		self assert: { store base. store checkpointHomes } equals: { 4. { 2. 3 } } ]
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testNoRebuildWithoutTheIdentity [
+	"The old copy of a moved node, both files of its identity taken away: it stops, and is not rebuilt either."
+	| disk var store |
+	disk := TesseraMemoryDisk empty.
+	store := self storeOn: disk.
+	store attach: #w.
+	store setTerm: 3 vote: 2 by: #w.
+	disk delete: store begunPath.
+	disk delete: store innerBegunPath.
+	store := self storeOn: disk.
+	self should: [ store rebuild ] raise: TesseraStoreRefused.
+	self assert: store isStopped
+]
