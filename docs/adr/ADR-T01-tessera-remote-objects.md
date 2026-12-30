@@ -7707,3 +7707,52 @@ what stands under *Amended*.
 - **It may be chosen from outside** (`withRestart:offering:report:do:` with no arguments), so that a plan reaches it
   across a task's boundary. In a `parallelCollect:` without one, the first lost answer ends the other callbacks, whose
   requests are then uncertain to the caller.
+
+## Implementation notes of slice 9e1 (what a recovered log shows; TM9; 2026-12-30)
+
+A restoration has to say of every request of the old lineage whether it was carried out, and may say so only on evidence
+(§6.4.4, 'What a recovered log shows'). This slice is that judgement alone, as pure objects in a package of their own,
+`Tessera-Recovery`: no actor, no clock, no wire, and nothing that commits a proof or replays an entry. That comes with the
+restoration itself.
+
+- **What is read.** `TesseraRetainedVoter` is one old voter as its store was left: the log after its base with each
+  entry's term of acceptance, the record of eligibility, the commit position (slice 9a1), the checkpoints. A voter that the
+  deployment's record does not show retained is `unread`, with the reason, and so is one of whose store any checked part
+  fails its checksum: it is never read in part. A voter rebuilt from its peers that does not hold again what it once
+  acknowledged (`isRestoring`) gives evidence by what it holds and none by what it lacks.
+- **Committed** (`TesseraVerdicts`): what lies at or below a voter's base or commit position in that voter's log; what a
+  majority accepted from the leader of its own term, each with an eligible write (under mechanism 2 every stored write); what
+  evidence given out on an entry names; and everything before such an entry in every log that holds it.
+- **A checkpoint shows its index and its keys, not its voter's log.** With several homes in a group a voter can hold a
+  leader's checkpoint whose cut lies after its log's base, beside entries of an earlier leader that nobody has replaced
+  yet. So the cut does not show which entry of that voter's own log was committed.
+- **Not committed** by the count alone, as the text has it: the possible holders and the voters that could not be read are
+  fewer than a majority. A voter whose applied state covers the index counts among the possible holders, unless the
+  entry committed there is shown to be another. That a different entry is shown committed at the same index would decide
+  it as well; the text does not name that, and the verdict stays `#open` there.
+- **Keys** (`TesseraRetainedKeys`): `#completed` by a committed transition or by a checkpoint's table, retired keys among
+  them; `#sessionRetired`; `#notAdmitted` where every entry that carries the key is shown not committed and the unread
+  voters are a minority; `#open` otherwise. `openSessionsOf:` names the sessions that a proof cannot cover yet.
+- **Contradictions are refused whole** (`TesseraEvidenceConflict`): two logs that show different entries committed at one
+  index, two entries of one index and term, and a commit that too few voters hold for a majority ever to have held it, while
+  the others are said to be whole. The last is what a copy taken too early or a disk set back leaves (L2736). The deployment's
+  record has to be corrected then; a verdict drawn from such voters could tell a caller something false for good.
+- **Tested** against the gate's named cases as evidence written by hand (`TesseraVerdictsTest`); against what really
+  happened in random schedules of three voters with losses, crashes, rebuilds, compactions, lapsed leases and stalled
+  validations, judged at every fifth step with every set of voters read (`TesseraVerdictSchedulesTest`; 1,600 further
+  schedules once, none contradicted); over a real group whose last request only its leader held
+  (`TesseraRetainedGroupTest`). Sixteen deliberate breaks of the rules are each noticed.
+- **Judged a second time, by another hand.** `crates/mt-conformance/tests/tessera_verdict_model.rs` has a reconciliation of
+  its own, written from the specification alone, and a model of a group that runs into the fence, which holds it against
+  every history within its bounds (checker.md, 'What the verdict model checks'). Both judge the same 236 cases
+  (`TesseraVerdictCasesTest`). The first comparison differed in ten: eight cases written by hand were evidence that no
+  history can leave, which this side refused and the other judged, and both refuse now; two turned on a voter that holds a
+  stale entry beside a checkpoint that covers its index, and there both count it now, as L1770 reads.
+- **A retained directory is read and never written** (`TesseraFileStore class >> retainedVoter:disk:prefix:`,
+  `TesseraRetainedDisk`). A store puts in order what a stopped process left as it opens: it cuts a torn tail, deletes
+  segments that a checkpoint covers, writes a missing second copy. Over this disk all that stays in memory, and an append is
+  refused, so that no voter runs over it (§6.4.3, 'Readable, and unable to serve'). A directory without any copy of the
+  term-and-vote record is `#wiped`: a voter writes that record before anything else, and an empty directory would otherwise
+  open as a voter that holds nothing (L2740).
+- **Not in it:** a joint configuration, since the port changes no membership; the deployment's record of what was kept,
+  which says whether a directory may be read at all; the proof's commit and the replay.

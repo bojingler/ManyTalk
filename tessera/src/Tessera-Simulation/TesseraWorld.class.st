@@ -774,6 +774,12 @@ TesseraWorld class >> spawnSeed: aSeed voters: aCount timing: aTiming delays: so
 			arguments: { aSeed. aCount. aTiming asArray asReadOnlyCopy. someDelays asArray asReadOnlyCopy } asReadOnlyCopy ])) reference
 ]
 
+{ #category : #accessing }
+TesseraWorld >> retainedVoters [
+	"What every voter's store holds now, as a restoration reads the voters of a fenced lineage (TesseraRetainedVoter; §6.4.3; TM9's slice 9e1), asked while no run is under way."
+	^ (voters collect: [ :each | TesseraRetainedVoter node: each store: (stores at: each) ]) asArray asReadOnlyCopy
+]
+
 { #category : #leases }
 TesseraWorld >> storeOf: aNode [
 	"The voter's store, which a crash keeps."

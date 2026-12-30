@@ -77,6 +77,17 @@ TesseraFileStore class >> node: aNode disk: aDisk prefix: aName segmentBytes: aS
 ]
 
 { #category : #'instance creation' }
+TesseraFileStore class >> retainedVoter: aNode disk: aDisk prefix: aName [
+	"The voter of a fenced lineage whose directory is retained under aName on aDisk (TesseraRetainedVoter; §6.4.3, §6.4.4; TM9's slice 9e1), read without writing a byte of it (TesseraRetainedDisk). A directory without any copy of the term-and-vote record is one that was wiped, or never a voter's: every voter writes that record before it does anything else, so it counts as a voter that could not be read, and never as one that holds nothing. Whether the directory stands as its voter left it is the deployment's record to say."
+	| votes |
+	votes := #('/vote-1' '/vote-2') collect: [ :each | aDisk sizeOf: aName , each ].
+	(votes allSatisfy: [ :each | each isNil ]) ifTrue: [ ^ TesseraRetainedVoter node: aNode unread: #wiped ].
+	^ TesseraRetainedVoter
+		node: aNode
+		store: (self node: aNode disk: (TesseraRetainedDisk on: aDisk) prefix: aName segmentBytes: 8388608 quota: SmallInteger maxVal)
+]
+
+{ #category : #'instance creation' }
 TesseraFileStore class >> node: aNode disk: aDisk quota: aByteCount [
 	"A store under the prefix raft, with segments of 8 MiB, opened (recovered) at once."
 	^ self node: aNode disk: aDisk prefix: 'raft' segmentBytes: 8388608 quota: aByteCount

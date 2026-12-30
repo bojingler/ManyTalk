@@ -41,12 +41,18 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - **A voter keeps on disk how far its log is committed.** It writes this into a record that every entry updates anyway,
   and once more where 100 to 200 ms pass without a further entry: at most five writes a second more, and none under
   load. A later restoration can then recover what was committed from a single machine that is left; without it, only
-  what the last checkpoint holds. Nothing reads it yet.
+  what the last checkpoint holds. Nothing that runs reads it yet.
   A data directory written before is read as it is. A node that has run with this version does not start with an older
   ManyTalk over the same directory; the identity authority does.
 - **After a leader's checkpoint a voter reports nothing that it did not validate.** One that had led alone, and whose
   lease ended while the checkpoint took the place of what it had written, reported the entries that came next as
   eligible, and the leader counted it. Nothing rests on that rule before there are restorations.
+
+- **What the old machines still show can be judged** (package `Tessera-Recovery`): which entries of a fenced lineage's log
+  were committed, which were provably not, and which stay unknown, from what each voter left behind; and from that, for a
+  request key, whether it completed or was never admitted. Bytes at a majority show nothing, a missing record shows
+  nothing, a wiped machine is no empty log, and evidence that contradicts itself is refused whole. It is the judgement
+  alone: nothing restores yet.
 
 ### With ManyTalk 0.11's changes to the kernel (after the merge)
 
