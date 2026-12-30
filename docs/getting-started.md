@@ -1255,8 +1255,10 @@ collector (it copies under `auto`; under `always` it holds about 1.02 times SIZE
 it). `run`, `test`, `serve` and
 `verify --fixpoint` take either, before the command or after it, never both; `build` takes neither.
 A size below what the image needs stops the command with the image's size. What still does not fit
-after a collection at the bound ends as heap exhaustion always does: `ResourceExhausted` under an
-allocation lease, and otherwise a fatal error, exit status 1:
+after a collection at the bound ends as heap exhaustion always does: with `ResourceExhausted` under an
+allocation lease, and otherwise with the end of the process that asked for the memory. Its `ensure:` and
+`ifCurtailed:` blocks don't run then. A child fails, and its creator sees `ResourceExhausted`; the main
+process stops the program with a fatal error, exit status 1:
 
 ```sh
 target/release/manytalk run --heap-limit 128M --eval '3 + 4'
