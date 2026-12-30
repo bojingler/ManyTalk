@@ -11,6 +11,15 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### What crosses is told by its class (2026-12-30)
+
+- **An instance of a subclass of `Array` no longer arrives as a plain `Array`.** It is refused, as the guide had always
+  said: as an argument before anything is sent (`TesseraEncodingError`), as an answer with `#resultNotAValue`. The same holds
+  for a declared value whose class answers true to `isString`, `isArray` or the like. Such a value arrived as the
+  `String` it claimed to be, and stayed in a field as one. The encoding asks no object any more what it is, but looks at its
+  class. A program that sent such objects now gets an error where it silently got something else. Found by
+  a case of ManyTalk's on stand-ins.
+
 ### With ManyTalk 0.11's changes to the kernel (after the merge)
 
 - **Images have to be built anew:** the runtime layout is 16. The stand-in is as it was in layout 15, and the bytes of

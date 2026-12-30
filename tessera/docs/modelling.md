@@ -105,7 +105,8 @@ read-only, a reference in it as its object in the turn, or as a stand-in, as an 
 ([array literals](../../docs/programming-model/array-literals.md)), so compare an answer that is an
 `Array` with `{ 1. 2 }` or `#(1 2) asArray`. A `Dictionary`, an `OrderedCollection` or a `Set` does not cross: a turn that answers
 one is recorded as rejected (`#resultNotAValue`). Answer an `Array` instead, sorted where order
-matters, or a tuple of pairs. An instruction is a tuple too, built by a class-side method (the
+matters, or a tuple of pairs. What crosses is of exactly the classes named: an instance of a subclass of
+`Array` is refused, as an argument before anything is sent, as an answer as above. An instruction is a tuple too, built by a class-side method (the
 example's `TesseraShipOrder for:` answers `{ #shipOrder. anOrderId }`).
 
 The encoding has no form yet for a `Fraction`, a declared value class, or a collection other than

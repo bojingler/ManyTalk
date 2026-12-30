@@ -607,3 +607,23 @@ TesseraRequestsTest >> testADeepCopyFindsItsKeysThatAreObjects [
 	self assert: (bags first includes: bags first asArray first).
 	self assert: (bags last at: { 1. 2 } ifAbsent: [ #none ]) equals: 7
 ]
+
+{ #category : #tests }
+TesseraRequestsTest >> testOnlyTheClassesNamedCross [
+	"tessera/docs/modelling.md: exactly these classes and not their subclasses. An instance of a subclass of Array, and a value that says of itself that it is a String, an Array and an Integer, arrived as a plain Array and an Integer or a String, and the second stayed in a field as one. They are refused: as an argument before anything is sent, alone or inside an Array, by a query and by a keyed request, whose id serves another request afterwards; as a result and in a field at the home."
+	| var id |
+	{ TesseraRowFixture with: 1 with: 2. TesseraLabelFixture on: 'widget' } do: [ :each |
+		self should: [ root returning: each ] raise: TesseraEncodingError.
+		self should: [ root returning: { 1. each } ] raise: TesseraEncodingError.
+		id := 'r-' , each class name.
+		self should: [ self on: root request: id send: #keepAndReturn: with: { each } ] raise: TesseraEncodingError.
+		self assert: (self on: root request: id send: #keepAndReturn: with: { 7 }) equals: 7.
+		self should: [ root answerOneOf: each class name asSymbol ] raise: TesseraRejected.
+		self
+			should: [ self on: root request: 'a-' , each class name send: #answerOneOf: with: { each class name asSymbol } ]
+			raise: TesseraRejected.
+		self
+			should: [ self on: root request: 'k-' , each class name send: #keepOneOf: with: { each class name asSymbol } ]
+			raise: TesseraRejected ].
+	self assert: (root returning: { 1. 'a'. #b. $c. #(2 3). #[4]. 1.5. { nil. true } }) equals: { 1. 'a'. #b. $c. #(2 3). #[4]. 1.5. { nil. true } }
+]

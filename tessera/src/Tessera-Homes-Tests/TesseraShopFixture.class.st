@@ -1351,3 +1351,22 @@ TesseraShopFixture >> stir: aCount seed: anInteger [
 TesseraShopFixture >> stirredAnswers [
 	^ (TesseraKeyStirrer pool: (items at: #pool) registers: large seed: 0) answers
 ]
+
+{ #category : #values }
+TesseraShopFixture >> answerOneOf: aClassName [
+	"An instance of a class whose instances cannot leave a home (one:)."
+	^ self one: aClassName
+]
+
+{ #category : #values }
+TesseraShopFixture >> keepOneOf: aClassName [
+	large := self one: aClassName.
+	^ true
+]
+
+{ #category : #values }
+TesseraShopFixture >> one: aClassName [
+	^ aClassName = #TesseraRowFixture
+		ifTrue: [ TesseraRowFixture with: 1 with: 2 ]
+		ifFalse: [ TesseraLabelFixture on: 'widget' ]
+]

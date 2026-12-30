@@ -7559,3 +7559,22 @@ changes a record or an encoding.
   the case, in general up to what each home's own quota allows. `restoreIfFresh` answers whether it restored a copy, as
   `resetFromCopy` does, and `applyThrough:` reports then too (`TesseraGroupOutboxQuotaTest`,
   `testARestartedVoterKeepsTheGroupsAccount` and `testAGroupThatWasRestartedKeepsItsQuota`).
+
+## Implementation notes: values are told by their class (2026-12-30)
+
+`TesseraValues structureOf:` asked `isArray`, `isString`, `isSymbol`, `isCharacter` and `isInteger`, and took whoever answered
+yes for one. An instance of a subclass of `Array` crossed as a plain `Array`, in both directions and without an error, where
+modelling.md says "exactly these classes and not their subclasses". A declared value that answers true to `isString`
+crossed as a `String`, and a field kept it as one, so that the object read back was another than the one stored. A
+field refused the subclass of `Array` already, because it is no value and none of the five collections (E.5).
+
+- The class decides now, read without a message to the object (`Behavior classOf:`), as the codec tells what is persistent:
+  `Array`, `LiteralArray`, `String`, `Symbol`, `Character` and `ByteArray` exactly, `Integer` with its subclasses, `Float` as
+  before. Anything else has no form in R2 and is refused as an `OrderedCollection` is.
+- The router's walk for the references among the arguments goes by the class as well, so that it does not ask an object to
+  enumerate itself that is refused in the next step.
+- No byte of an encoding changes, and nothing that a home or a log holds is read differently.
+- `TesseraTce put:on:depth:` still asks `isArray`: it gets the port's own structures and records, never an application's object.
+- **Tested** (`TesseraRequestsTest >> testOnlyTheClassesNamedCross`): both kinds, alone and inside an `Array`, as arguments
+  of a query and of a keyed request, whose id serves another request afterwards, as answers and in a field. Each of five
+  class checks put back to its old question is noticed.

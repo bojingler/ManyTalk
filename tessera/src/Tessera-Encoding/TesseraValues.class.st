@@ -81,7 +81,8 @@ TesseraValues class >> structureOf: aValue within: aBudget [
 
 { #category : #encoding }
 TesseraValues class >> structureOf: aValue depth: anInteger within: aBudget [
-	"The R2 structure of aValue, which stands anInteger deep, or TesseraEncodingBoundError past the bounds of R1; so an Array that holds itself, which nests without end, is refused and not followed. aBudget counts what the encoding takes at least and stops a value that holds the same parts over and over (TesseraByteBudget). A stand-in is its live reference [7, timeline, oid] (ADR-T01 D.1); it is tested first, with the selectors it answers itself (D.3), since any other would go to its home. A resident has no R2 form: it never leaves its home (B.3)."
+	"The R2 structure of aValue, which stands anInteger deep, or TesseraEncodingBoundError past the bounds of R1; so an Array that holds itself, which nests without end, is refused and not followed. aBudget counts what the encoding takes at least and stops a value that holds the same parts over and over (TesseraByteBudget). A stand-in is its live reference [7, timeline, oid] (ADR-T01 D.1); it is tested first, with the selectors it answers itself (D.3), since any other would go to its home. A resident has no R2 form: it never leaves its home (B.3). The rest is told by its class, read without a message to it: an instance of a subclass of Array, or of a class of the application that answers true to isString or isArray, would arrive as the plain Array or String that it is not, and is refused as any other object is."
+	| class |
 	aValue isNil ifTrue: [ aBudget take: 1. ^ nil ].
 	(aValue isKindOf: RemoteObject) ifTrue: [
 		aValue isRemote ifFalse: [ ^ self refuse: 'a resident of a home, which never leaves it' ].
@@ -89,25 +90,26 @@ TesseraValues class >> structureOf: aValue depth: anInteger within: aBudget [
 		aBudget take: 20.
 		^ { 7. aValue timeline. aValue oid } ].
 	(aValue == true or: [ aValue == false ]) ifTrue: [ aBudget take: 1. ^ aValue ].
-	aValue isInteger ifTrue: [
+	class := Behavior classOf: aValue.
+	(class inheritsFrom: Integer) ifTrue: [
 		aBudget take: 1.
 		aValue abs < (1 bitShift: 4096) ifFalse: [ ^ TesseraTce refuseBound: 'an Integer of magnitude 2^4096 or more' ].
 		^ aValue ].
 	(aValue isKindOf: Float) ifTrue: [ aBudget take: 9. ^ aValue ].
 	TesseraTce checkDepth: anInteger.
 	aBudget take: 3.
-	aValue isCharacter ifTrue: [ ^ { 1. aValue asInteger } ].
-	aValue isSymbol ifTrue: [ aBudget take: aValue size. ^ { 3. aValue utf8Encoded } ].
-	aValue isString ifTrue: [ aBudget take: aValue size. ^ { 2. aValue utf8Encoded } ].
-	aValue class == ByteArray ifTrue: [ aBudget take: aValue size. ^ { 4. aValue } ].
-	aValue class == LiteralArray ifTrue: [
+	class == Character ifTrue: [ ^ { 1. aValue asInteger } ].
+	class == Symbol ifTrue: [ aBudget take: aValue size. ^ { 3. aValue utf8Encoded } ].
+	class == String ifTrue: [ aBudget take: aValue size. ^ { 2. aValue utf8Encoded } ].
+	class == ByteArray ifTrue: [ aBudget take: aValue size. ^ { 4. aValue } ].
+	class == LiteralArray ifTrue: [
 		TesseraTce checkDepth: anInteger + 1.
 		^ { 64. (aValue collect: [ :each | self structureOf: each depth: anInteger + 2 within: aBudget ]) } ].
-	aValue isArray ifTrue: [
+	class == Array ifTrue: [
 		TesseraTce checkDepth: anInteger + 1.
 		^ { 5. (aValue collect: [ :each | self structureOf: each depth: anInteger + 2 within: aBudget ]) asArray } ].
 	(aValue respondsTo: #tesseraStructure) ifTrue: [ ^ aValue tesseraStructure ].
-	^ self refuse: 'no form in R2 for a ' , aValue class name
+	^ self refuse: 'no form in R2 for a ' , class name
 ]
 
 { #category : #decoding }
