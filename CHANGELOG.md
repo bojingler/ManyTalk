@@ -415,6 +415,7 @@ inside one transaction ran 3.84 times as fast (at least 2.5; D263). 0.10.2 read 
   is the text of a collection that holds such an Integer.
 - **The release gate runs the tests of its soaks side by side** where a machine has the processors, one session for every 16
   (`tools/machine.py soak-jobs`; `manytalk test --jobs`), every test over every seed as before.
+  The soaks with injected faults have the time for each test that the others have.
 
 ### Fixed
 

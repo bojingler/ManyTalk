@@ -130,6 +130,7 @@ class Stage7GateScriptTests(unittest.TestCase):
         self.assertIn("--skip-stage6) stage6=", text)
         # The soak's budget: D8.1's line for PackageManagerTest's two walks (departure 12).
         self.assertIn("--test-budget 100", step("soak-level0")[1])
+        self.assertIn("--test-budget 100", step("soak-fi-level0")[1])
         self.assertIn('--seeds "1..$seeds"', step("soak-level0")[1])
         self.assertIn("--seeds 1..300", step("interleavings-level0")[1])
         self.assertNotIn("--parallel", step("reference-level0")[1])

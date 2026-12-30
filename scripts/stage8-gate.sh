@@ -432,7 +432,7 @@ run_step soak-broad $((1800 + 28 * seeds)) "$release" test --image "$image" --pa
     --seeds "1..$seeds" --test-budget 100 ${soak_jobs[@]+"${soak_jobs[@]}"} \
     "${soak_filters[@]}" --coverage -o "$out/results-broad-soak.json"
 run_step soak-fi-broad $((1800 + 4 * seeds)) "$fi_release" test --image "$image" --parallel --level0=broad \
-    --seeds "1..$seeds" ${soak_jobs[@]+"${soak_jobs[@]}"} \
+    --seeds "1..$seeds" --test-budget 100 ${soak_jobs[@]+"${soak_jobs[@]}"} \
     "${fi_soak_filters[@]}" --coverage -o "$out/results-broad-fi-soak.json"
 run_step one-worker-broad 1800 "$release" test --image "$image" --workers 1 --level0=broad --seeds "1..$few" \
     "${broad_filters[@]}" --coverage -o "$out/results-broad-one-worker.json"

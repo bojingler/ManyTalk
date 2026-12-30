@@ -162,6 +162,7 @@ class Stage8GateScriptTests(unittest.TestCase):
         self.assertIn("trace_release=./target/l0t/release/manytalk", text)
         # The soak's budget: the stage-6 soak's (WS-D8.1's departure 12).
         self.assertIn("--test-budget 100", step("soak-broad")[1])
+        self.assertIn("--test-budget 100", step("soak-fi-broad")[1])
         self.assertIn('--seeds "1..$seeds"', step("soak-broad")[1])
         self.assertIn("--parallel", step("soak-broad")[1])
         self.assertIn("interleaving_seeds=300", text)

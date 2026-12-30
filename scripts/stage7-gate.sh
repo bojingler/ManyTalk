@@ -394,7 +394,7 @@ run_step soak-level0 $((1800 + 28 * seeds)) "$release" test --image "$image" --p
     --seeds "1..$seeds" --test-budget 100 ${soak_jobs[@]+"${soak_jobs[@]}"} \
     "${soak_filters[@]}" --coverage -o "$out/results-level0-soak.json"
 run_step soak-fi-level0 $((1800 + 4 * seeds)) "$fi_release" test --image "$image" --parallel --level0 \
-    --seeds "1..$seeds" ${soak_jobs[@]+"${soak_jobs[@]}"} \
+    --seeds "1..$seeds" --test-budget 100 ${soak_jobs[@]+"${soak_jobs[@]}"} \
     "${fi_soak_filters[@]}" --coverage -o "$out/results-level0-fi-soak.json"
 run_step one-worker-level0 1800 "$release" test --image "$image" --workers 1 --level0 --seeds "1..$few" \
     "${level0_filters[@]}" --coverage -o "$out/results-level0-one-worker.json"
