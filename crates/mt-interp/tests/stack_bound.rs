@@ -893,15 +893,6 @@ fn a_process_that_uses_up_the_room_of_its_handler_ends_and_no_other() {
             "| f | f := [ {twice} ] future. \
              [ f value ] on: Error do: [ :e | {{ e class name. e messageText }} ]"
         )));
-        // A handler for `nil`: the search asks it, `nil` does not understand `handles:`, and the search
-        // for that asks it again. The signal for the bound takes the same way, so that the handler around
-        // it is not reached.
-        let search = "[ [ Error new signal: 'x' ] on: nil do: [ :e | 0 ] ] \
-             on: ResourceExhausted do: [ :e | 0 ]";
-        used_up(&s.eval(&format!(
-            "| f | f := [ {search} ] future. \
-             [ f value ] on: Error do: [ :e | {{ e class name. e messageText }} ]"
-        )));
         // A member of a transaction's parallel collection hands its end in to its owner.
         let member = s.eval(&format!(
             "Transaction atomic: [ [ (1 to: 3) parallelCollect: [ :i | \
@@ -912,18 +903,29 @@ fn a_process_that_uses_up_the_room_of_its_handler_ends_and_no_other() {
             member.contains(" has used up its stack, and the room for handling that as well."),
             "{way:?}: {member}"
         );
-        for source in [twice, search] {
-            let (outcome, used, held, _) = s.measured(source, 1024);
-            assert!(
-                outcome.starts_with("Error(StackExhausted"),
-                "{way:?}: {outcome}"
-            );
-            assert!(
-                used <= MOST && held <= MOST,
-                "{way:?}: {used} bytes, {held} held"
-            );
-        }
+        let (outcome, used, held, _) = s.measured(twice, 1024);
+        assert!(
+            outcome.starts_with("Error(StackExhausted"),
+            "{way:?}: {outcome}"
+        );
+        assert!(
+            used <= MOST && held <= MOST,
+            "{way:?}: {used} bytes, {held} held"
+        );
         assert_eq!(s.eval("3 + 4"), "7", "{way:?}");
+    });
+}
+
+#[test]
+fn a_handler_for_what_does_not_understand_the_question_is_asked_once() {
+    // §5.5.5, F-34.3-907: the error of the selector goes to the handlers around the `on:do:`. In 0.11.0 the
+    // search for that asked the selector again, and so on to the bound of the stack.
+    in_every_way(|s, way| {
+        let search = "[ [ Error new signal: 'x' ] on: nil do: [ :e | 0 ] ] \
+             on: Error do: [ :e | e message selector == #handles: ifTrue: [ 7 ] ifFalse: [ 8 ] ]";
+        let (outcome, used, _, _) = s.measured(search, 1024);
+        assert_eq!(outcome, "7", "{way:?}");
+        assert!(used < 64 << 10, "{way:?}: {used} bytes");
     });
 }
 

@@ -71,10 +71,12 @@ An accepted cancellation begins a transfer that lasts as long as the process
 for handlers**. The `UnwindContinue` frame of a cancellation's cleanup carries
 `Marker::CancellationCleanup`, that of a cleanup of a transaction's or a closed child's abortive exit
 `Marker::AbortCleanup`, and that of a cleanup of a failure which nobody has handled and which ends the
-process or the body of a task scope `Marker::FailureCleanup`. A transfer that leaves such a cleanup and takes the exit's place marks the
+process or the body of a task scope `Marker::FailureCleanup`. A failure that leaves such a cleanup and takes the exit's place marks the
 cleanups that it runs inside it as well (`Process::exit_mark`), so what the left cleanup block had
-established ends with it. The exit frame of a collection or a reduction that is left on such a way keeps
-the mark and hands it on (`Process::cleanup_mark`). `Process::live_frames_below` is the one walk every search for a handler reads:
+established ends with it. So does a completion or a restart that leaves a transaction. One that leaves the failing
+body of a task scope marks only the cleanups of the body that remain: a cleanup that it runs before that, inside the
+left one, still reaches the handlers there (§10.8). The exit frame of a collection or a reduction that is left on such
+a way keeps the mark and hands it on (`Process::cleanup_mark`). `Process::live_frames_below` is the one walk every search for a handler reads:
 it ends at the first mark, jumps from the second to the boundary of the scope that is left, and ends at the
 third or jumps to the boundary of the task scope. So an
 error in a cancellation's cleanup asks no handler outside the cleanup; it takes the cancelled
@@ -96,7 +98,8 @@ activation that runs its default action (`Marker::DefaultAction`). `pass` pushes
 says that it is no signal. `Process::signal_of` answers the innermost live one that is, and none where the
 handler that goes on has outlived its own (§10.8): an earlier signal is another handler's. From a frame that
 `pass` pushed it goes to the signal of the handler that has passed, though a later one may lie between. The search for a
-handler leaves out those between a running handler block and the `on:do:` of its handler
+handler leaves out those between a running handler block and the `on:do:` of its handler, and for what an
+exception selector signals while it is asked those between the signal and its `on:do:`
 (`Process::search_frames_below`; §5.5.5). The frame of a signal also
 holds whether the signal can be resumed: its first step asks the exception's class, once
 (`Interpreter::ask_resumable`), and every later question is answered from there

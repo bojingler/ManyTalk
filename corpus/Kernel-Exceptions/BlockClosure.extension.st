@@ -7,7 +7,10 @@ BlockClosure >> on: exceptionSelector do: handlerBlock [
 	finds handler frames by the marker primitive, reads exceptionSelector and handlerBlock from
 	this activation's argument slots, and runs handlerBlock (with 0 or 1 argument) above the
 	signal context; a handler that completes normally makes its value the value of this
-	expression. The marker primitive never succeeds; it only marks."
+	expression. exceptionSelector is asked at a signal and not before: where it does not
+	understand handles:, as nil in the place of a class, or its method signals, that goes to
+	the handlers around this expression (§5.5.5). The marker primitive never succeeds; it only
+	marks."
 	<primitive: #handlerMarker>
 	^ self value
 ]

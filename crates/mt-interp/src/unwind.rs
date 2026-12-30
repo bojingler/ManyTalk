@@ -474,6 +474,7 @@ impl Interpreter {
                 cursor,
                 begun_by,
                 resumable,
+                ..
             } => {
                 let resumable = match resumable {
                     Some(resumable) => resumable,
@@ -831,6 +832,12 @@ impl Interpreter {
         if answer == Some(self.true_object) {
             return self.accept_handler(heap, process, index, exception, cursor, signal);
         }
+        if answer.is_some()
+            && let FrameKind::Native(NativeKind::HandlerSearch { asking, .. }) =
+                &mut process.frames[index].kind
+        {
+            *asking = false;
+        }
         let pass = signal == RunsFor::PassedSignal;
         // `outer` signals where it stands and searches below the handler that forwards. An answer plan
         // of a block between is asked first (§19.12.4); `pass` signals nothing.
@@ -969,10 +976,10 @@ impl Interpreter {
             }
             _ => {}
         }
-        if let FrameKind::Native(NativeKind::HandlerSearch { cursor, .. }) =
+        if let FrameKind::Native(NativeKind::HandlerSearch { cursor, asking, .. }) =
             &mut process.frames[index].kind
         {
-            *cursor = i as u32;
+            (*cursor, *asking) = (i as u32, true);
         }
         let selector_object = match self.read_temp(heap, process, i, 0) {
             Ok(s) => s,
@@ -1225,6 +1232,7 @@ impl Interpreter {
                 cursor,
                 begun_by: SearchBy::Signal,
                 resumable: None,
+                asking: false,
             },
             Marker::None,
             0,
@@ -1274,6 +1282,7 @@ impl Interpreter {
                 cursor: handler_index as u32,
                 begun_by,
                 resumable: Some(resumable),
+                asking: false,
             },
             Marker::None,
             0,

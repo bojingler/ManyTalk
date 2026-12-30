@@ -220,6 +220,17 @@ The frame decides, not who has sent the message. So a cleanup block within the h
 and a cleanup that runs as the handler leaves does not: the frame has gone. The frame of a handler that has
 outlived its signal counts, though it has ended (below).
 
+*What an exception selector signals* (*since 2026-12-30*; §5.5.5, the administrator; F-34.3-907). `handles:` is a
+send of the program's, and nothing keeps a program from writing `on: nil do:`. Its error, or a signal of a `handles:`
+method, asks the handlers established within that evaluation and then those that enclose the `on:do:`, as a signal of
+the handler's block does. Up to 0.11.0 it was offered to the same handler again, and so on without an end. The walk
+goes on from the cursor of the `HandlerSearch` frame, which is at the `on:do:` that is being asked, and it leaves out
+the handlers above that. The boundaries, the plans and the restarts between stay, as above. An `on:do:` checks
+nothing when it begins: `on: nil do:` around a block that signals nothing answers its value. The same frame can have
+something above it that is no question, since the runtime signals there too: a hold's error at the offer point, where
+the last handler has answered already. So the frame says whether it is asking (`asking`), and only then the walk
+passes anything over.
+
 *What a default action signals* is searched from the signal whose default action it is. After `outer` of a
 resumable exception that is the `outer` expression, in the handler block. `pass` signals nothing, and a handler
 that only passes on changes nothing: at the frame of a default action that says so (`RunsFor::PassedSignal`)

@@ -825,15 +825,25 @@ cancellation (§8.3) and in an abortive exit (§18.4).
   held further out all the same, by the cleanup in which it was set up, the transfer stays as well, since a
   return that is not performed changes nothing (F-34.3-870): the cleanup block that raised the signal ends. Where the
   `^` leaves a cleanup block of the handler whose transfer it is, that block ends as a whole (F-34.3-885). Once the scope has been left the question does not arise.
-- **What leaves a cleanup block** takes the failure's place, as before, and ends what that block had set up:
-  the cleanups on its way carry the mark too. The host has reported the first failure of a process
-  (`Host::report_unhandled`). A cleanup block of a scope's body can choose a restart outside the scope, or
-  complete a handler there, which leaves the scope; a failed child still makes the scope fail. Such a transfer
+- **What leaves a cleanup block** takes the failure's place, as before. A failure begins the exit anew and ends
+  what that block had set up: the cleanups on its way carry the mark too. The host has reported the first failure
+  of a process (`Host::report_unhandled`). A cleanup block of a scope's body can choose a restart outside the scope,
+  or complete a handler there, which leaves the scope; a failed child still makes the scope fail. Such a transfer
   takes the failure's place and does not undo the exit, since the children have been cancelled: for the cleanup
   blocks that remain, what the body had set up stays ended, and a `^` out of them is not performed.
   `Process::exit_mark` tells it from a transfer out of a body that has not failed by the frame of the failure's
-  cleanup above the `ScopeBoundary`. So `Interpreter::end_cleanup` leaves that frame on the stack until the next
-  cleanup is armed, as it does with a cancellation's.
+  cleanup, which lies above the next cleanup of the body. So `Interpreter::end_cleanup` leaves that frame on the
+  stack until the next cleanup is armed, as it does with a cancellation's.
+- **Such a transfer ends nothing by itself** (*since 2026-12-30*; §10.8, the administrator; F-34.3-904, F-34.3-905).
+  Before it comes to the next cleanup of the body it may run others: inside the cleanup block that it leaves, in a
+  further scope there, or in the block of the handler whose transfer it is. These get no mark, so a handler or a
+  restart that was set up around them applies, where the exit of the body had begun by then. If it completes within
+  that block, it has replaced the transfer, and the exit goes on with the body's failure when the block ends. What is
+  older stays ended, because the search meets the frame of the failure's cleanup further down. Up to 0.11.0 it was
+  enough that this frame lay anywhere above the `ScopeBoundary`. So these handlers were not asked, but for those in
+  a handler's own block and for those with a further scope between. An exit frame of an operation goes by the same
+  mark (below): a failure that it delivers in the place of such a transfer asks the handlers of the cleanup block in
+  which the operation runs.
 - **An operation on the way** hands the mark on. A body can fail, or its process be cancelled, in the handler of
   the offer of a collection or a reduction (ADR-041 J.3). The operation's exit settles its other children in the
   middle of the end of that body, and drops the frames above it, those of the cleanups among them. So
@@ -896,7 +906,11 @@ itself, because its body is the default action.
 - **`NativeKind::HandlerSearch` and `HandlerRun`** gain the flag `pass`: the search was begun by
   `pass`, which signals nothing (§5.5.5). `NativeKind` stays 48 bytes. *Since 2026-12-25* the search
   names what began it, `begun_by: SearchBy` (`Signal`, `Outer`, `Pass`), in the place of its flag: at an
-  abort boundary `outer` forwards and `signal` does not (§18.1; ADR-019 L.1). The size stays.
+  abort boundary `outer` forwards and `signal` does not (§18.1; ADR-019 L.1). The size stays. *Since
+  2026-12-30* `HandlerSearch` also says whether the `handles:` of the handler at its cursor runs above it, `asking`,
+  set with the send and cleared with its answer: what that signals passes over the handlers down to the cursor
+  (§5.5.5; ADR-040 C). It lies in the variant's padding, so `NativeKind` and the frame keep their 48 and 160 bytes,
+  and compiled code reads none of it.
 - **Whether a signal can be resumed** (*since 2026-12-25*; ADR-040 B) is in its frame: `HandlerSearch` has
   `resumable: Option<bool>`, and `HandlerRun` and `DefaultAction` have `RunsFor` in the place of the flag
   `pass`, which is `PassedSignal` or `OwnSignal { resumable }`. It takes the one byte that the flag took, so
@@ -969,9 +983,10 @@ end of the protected block and it. Handlers and the unwinding have as much room 
 
 A process that uses up that room too ends as a full heap ends one: `VmError::StackExhausted`, with the record
 of D199, so that whoever observes it gets a `ResourceExhausted` (`STACK_USED_UP` says that it was the stack).
-A handler that recurses in turn comes there, and also a handler for an object that does not understand
-`handles:`, whose search signals again and again. A handler around that one is not asked. The signal comes once,
-until the stacks are within the bound again. So a handler that has finished above the bound has used it up too:
+A handler that recurses in turn comes there. (Up to 0.11.0 so did a handler for an object that does not
+understand `handles:`, whose search signalled again and again; that error goes to the handlers further out now,
+ADR-040 C.) The signal comes once, until the stacks are within the bound again. So a handler that has finished
+above the bound has used it up too:
 a recursion with a handler for `ResourceExhausted` of its own at each level, which goes on recursing after it,
 ends its process there, without a second signal and without the `ensure:` blocks further out.
 

@@ -2,7 +2,9 @@
 §5.4, §10.8; ADR-003, slice NF1): once that has begun, nothing in the cleanup brings it back. The handlers
 and restarts from before end as the unwinding begins, as in a cancellation (§8.3) and in a transaction's
 abortive exit (§18.4): a cleanup block that fails, completes one of them or returns does not save the
-process. What a cleanup block sets up itself works, and while a handler takes the failure nothing ends.
+process. What a cleanup block sets up itself works, and while a handler takes the failure nothing ends. Out of a
+failing body of a task scope a handler or a restart further out may lead; that transfer does not end what the
+cleanup block has set up which it leaves (§10.8).
 
 endOf: runs a block as the body of a future and tells how it ended: #value and its value, or #failed and
 the class of the failure."
@@ -746,24 +748,282 @@ ConformanceFailureExitTest >> testATransferOutOfAFailingBodyBringsNothingBack [
 
 { #category : #'tests - a task scope' }
 ConformanceFailureExitTest >> testWhatATransferOutOfTheScopeEndsAndWhatNot [
-	"The same transfer ends what the cleanup block had set up that it leaves (§8.3, 'A cleanup block runs with
-	those that it establishes itself'). Out of a body that has not failed it ends nothing: the handler of the
-	body takes the error of a cleanup block, and the scope goes on (§10.8, 'the body is not failing then')."
+	"The same transfer does not end what the cleanup block had set up that it leaves (§10.8; F-34.3-904): the handler
+	there takes the error of a cleanup block on the way, and the body goes on failing with its first failure. Up to
+	0.11.0 it was not asked, by §8.3's 'A cleanup block runs with those that it establishes itself', which is said of
+	a failure that leaves the block. Out of a body that has not failed the transfer ends nothing either: there the
+	scope goes on (§10.8, 'the body is not failing then')."
 	| run |
 	run := [ :body |
 		[ [ TaskScope run: [ :scope | body value ] ] withRestart: #around do: [ #transferred ] ]
 			on: ScopeFailure
 			do: [ :e | e return: e cause class name asSymbol ] ].
-	self assert: #KeyNotFound equals: (run value: [
+	self assert: #ZeroDivide equals: (run value: [
 		[ ZeroDivide signal ] ensure: [
 			[ [ [ Error signal ] on: Error do: [ :e | e invokeRestart: #around ] ] ensure: [ KeyNotFound signal ] ]
 				on: KeyNotFound
 				do: [ :e | self class note: #handlerRan. e return: nil ] ] ]).
-	self assert: 0 equals: (self arrivalsAt: #handlerRan).
+	self assert: 1 equals: (self arrivalsAt: #handlerRan).
 	self assert: #wentOn equals: (run value: [
 		[ [ [ Error signal ] on: Error do: [ :e | e invokeRestart: #around ] ] ensure: [ KeyNotFound signal ] ]
 			on: KeyNotFound
 			do: [ :e | e return: #wentOn ] ])
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> leaveBy: aWay from: aBlock handling: aHandlerBlock noting: aLog [
+	"The body of a scope fails. Its cleanup block establishes the restart #within around aBlock and, around that, a
+	handler for a Notification, a SubscriptOutOfBounds and a CollectionFailure, whose block is aHandlerBlock. aBlock
+	gets a block that leaves the body with #left: by a handler outside the scope, or by a restart there. The body
+	itself has set up a handler for the same exceptions before it failed. Answers the value, or the class of the scope
+	failure's cause."
+	| signals leaving |
+	signals := Notification , SubscriptOutOfBounds , CollectionFailure.
+	leaving := aWay == #handler
+		ifTrue: [ [ ConformanceResumableSignal signal ] ]
+		ifFalse: [ [ [ Error signal ] on: Error do: [ :e | e invokeRestart: #outside ] ] ].
+	^ [ [ [ TaskScope run: [ :scope |
+		[ [ KeyNotFound signal ] ensure: [
+			[ [ aBlock value: leaving ] withRestart: #within do: [ aLog add: #within ] ] on: signals do: aHandlerBlock.
+			aLog add: #cleanupWentOn ] ]
+				on: signals
+				do: [ :e | aLog add: #ofTheBody. e return: nil ] ] ]
+					on: ConformanceResumableSignal
+					do: [ :e | e return: #left ] ]
+						withRestart: #outside do: [ #left ] ]
+							on: ScopeFailure
+							do: [ :e | e return: e cause class name asSymbol ]
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> leaveBy: aWay from: aBlock returningAfter: aLog [
+	"The same, with a handler that performs a ^ out of the cleanup block and of both scopes."
+	^ self
+		leaveBy: aWay
+		from: aBlock
+		handling: [ :e | aLog add: #asked. ^ #late ]
+		noting: aLog
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> nested: aBlock inAScope: aBoolean [
+	"For leaveBy:from:handling:noting:, a block that leaves the body from within a cleanup block, aBlock."
+	^ [ :leaving |
+		aBoolean
+			ifTrue: [ TaskScope run: [ :own | leaving ensure: aBlock ] ]
+			ifFalse: [ leaving ensure: aBlock ] ]
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> collectionThatFailsWhenLeft [
+	"For leaveBy:from:handling:noting:, a block that leaves the body in the handler of an offer, which a collection has
+	made. The other invocation fails as it is cancelled, and so the collection fails in the place of the transfer."
+	^ [ :leaving | | began |
+		began := SharedStorage size: 1 initial: 0.
+		[ #(0 1) parallelCollectSupervised: [ :each |
+			each = 0
+				ifTrue: [
+					ConformanceFailureExitTest waitForFlag: began.
+					[ ZeroDivide signal ] withRestart: #skip offering: { #v -> #completedValue } do: [ :v | v ] ]
+				ifFalse: [
+					[ began at: 1 put: 1. [ true ] whileTrue: [ Processor yield ] ] ensure: [ KeyNotFound signal ] ] ] ]
+			on: RestartOffered
+			do: [ :offered | leaving value ] ]
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testTheFailureOfACollectionThatSuchATransferLeaves [
+	"The exit of an operation follows the same rule as a cleanup block: a failure that it delivers in the place of the
+	transfer is offered to the handler of the cleanup block in which the collection runs, and not to that of the body."
+	#(#handler #restart) do: [ :way | | var log |
+		log := OrderedCollection new.
+		self assert: #KeyNotFound equals: (self class
+			leaveBy: way
+			from: self class collectionThatFailsWhenLeft
+			handling: [ :e | log add: e class name asSymbol. e return: nil ]
+			noting: log).
+		self assert: #(#CollectionFailure #cleanupWentOn) asArray equals: log asArray.
+		log := OrderedCollection new.
+		self assert: #CollectionFailure equals: (self class
+			leaveBy: way
+			from: self class collectionThatFailsWhenLeft
+			handling: [ :e | log add: e class name asSymbol. e pass ]
+			noting: log).
+		self assert: #(#CollectionFailure) asArray equals: log asArray ]
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testACleanupBlockKeepsItsHandlersWhileATransferLeavesTheBody [
+	<conforms: 'F-34.3-904'>
+	"§10.8: 'So do those that a cleanup block of the body ... establishes after the exit has begun. A transfer that
+	leaves the failing body does not end them when it begins: a cleanup block that it runs within their extent still
+	reaches them.' That of the body from before has ended. Whether the handler is in a further scope or not."
+	| var log asking resuming |
+	asking := [
+		log add: Notification signal.
+		[ Error signal ] on: Error do: [ :e |
+			log add: ((e hasRestart: #within) ifTrue: [ #visible ] ifFalse: [ #notVisible ]).
+			e return: nil ] ].
+	resuming := [ :e | log add: #asked. e resume: 2 ].
+	#(#handler #restart) do: [ :way |
+		#(false true) do: [ :inAScope |
+			log := OrderedCollection new.
+			self assert: #left equals: (self class
+				leaveBy: way
+				from: (self class nested: asking inAScope: inAScope)
+				handling: resuming
+				noting: log).
+			self assert: #(#asked 2 #visible) asArray equals: log asArray.
+			log := OrderedCollection new.
+			self assert: #left equals: (self class
+				leaveBy: way
+				from: (self class nested: asking inAScope: inAScope)
+				handling: [ :e | log add: #asked. e pass ]
+				noting: log).
+			self assert: { #asked. nil. #visible } equals: log asArray ].
+		"A failure, in contrast, 'begins the exit anew, and they end with it'."
+		log := OrderedCollection new.
+		self assert: #InvalidArgument equals: (self class
+			leaveBy: way
+			from: [ :leaving | [ InvalidArgument signal ] ensure: asking ]
+			handling: resuming
+			noting: log).
+		self assert: { nil. #notVisible } equals: log asArray ]
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testAHandlerOfACleanupBlockReplacesTheTransfer [
+	<conforms: 'F-34.3-904'>
+	"§10.8: 'Where a handler that was established before the transfer began completes other than by resuming, or a
+	restart so established is invoked, and control stays within the cleanup block that established it, the transfer
+	is replaced, and the exit continues with the failure of the body when that cleanup block completes.' An Error of
+	the nested cleanup block goes the same way."
+	| var log asking completing |
+	asking := [ Notification signal. log add: #afterTheSignal ].
+	completing := {
+		[ :e | log add: #asked. e return: nil ].
+		[ :e | log add: #asked ].
+		[ :e | log add: #asked. e retryUsing: [ nil ] ] }.
+	#(#handler #restart) do: [ :way |
+		#(false true) do: [ :inAScope |
+			completing do: [ :each |
+				log := OrderedCollection new.
+				self assert: #KeyNotFound equals: (self class
+					leaveBy: way
+					from: (self class nested: asking inAScope: inAScope)
+					handling: each
+					noting: log).
+				self assert: #(#asked #cleanupWentOn) asArray equals: log asArray ].
+			log := OrderedCollection new.
+			self assert: #KeyNotFound equals: (self class
+				leaveBy: way
+				from: (self class
+					nested: [ [ Error signal ] on: Error do: [ :e | e invokeRestart: #within ] ]
+					inAScope: inAScope)
+				handling: completing first
+				noting: log).
+			self assert: #(#within #cleanupWentOn) asArray equals: log asArray ].
+		log := OrderedCollection new.
+		self assert: #KeyNotFound equals: (self class
+			leaveBy: way
+			from: (self class nested: [ SubscriptOutOfBounds signal ] inAScope: false)
+			handling: completing first
+			noting: log).
+		self assert: #(#asked #cleanupWentOn) asArray equals: log asArray ]
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testAHandlerWithinTheCleanupBlockOfATransferLeavesThatAlone [
+	<conforms: 'F-34.3-904'>
+	"The last words of the row: a handler that the cleanup block sets up itself, while the transfer runs it, doesn't
+	replace the transfer when it completes."
+	| var log |
+	#(#handler #restart) do: [ :way |
+		#(false true) do: [ :inAScope |
+			{ Notification. SubscriptOutOfBounds } do: [ :class |
+				log := OrderedCollection new.
+				self assert: #left equals: (self class
+					leaveBy: way
+					from: (self class
+						nested: [ log add: ([ class new signal. #late ] on: class do: [ :e | e return: #own ]) ]
+						inAScope: inAScope)
+					handling: [ :e | log add: #asked. e return: nil ]
+					noting: log).
+				self assert: #(#own) asArray equals: log asArray ] ] ]
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testAReturnOfAHandlerOfACleanupBlock [
+	"Where such a handler performs a ^ that leaves the cleanup block which has set it up, it is not performed, and the
+	transfer goes on (the second paragraph of §10.8). One that stays in there replaces the transfer."
+	| var log |
+	#(#handler #restart) do: [ :way |
+		#(false true) do: [ :inAScope |
+			log := OrderedCollection new.
+			self assert: #left equals: (self class
+				leaveBy: way
+				from: (self class nested: [ Notification signal. log add: #afterTheSignal ] inAScope: inAScope)
+				returningAfter: log).
+			self assert: #(#asked) asArray equals: log asArray.
+			log := OrderedCollection new.
+			self assert: #KeyNotFound equals: (self class
+				leaveBy: way
+				from: [ :leaving | log add: (self class
+					returnWithin: [ (self class nested: [ Notification signal ] inAScope: inAScope) value: leaving ]
+					from: Notification
+					noting: log) ]
+				handling: [ :e | log add: #asked. e return: nil ]
+				noting: log).
+			self assert: #(#handler 8 #cleanupWentOn) asArray equals: log asArray ] ]
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testAnErrorOfAHandlerOutsideEndsWhatItsBlockHadSetUp [
+	<conforms: 'F-34.3-905'>
+	"§10.8: 'An Error that a handler outside the scope raises while it handles a signal of the body, and that no handler
+	within its block accepts, makes the body fail (§5.5.5). The handlers and restarts that the block of this handler
+	has established have then ended as well.' If the block leaves with return: instead, they apply, and an Error that
+	it handles itself changes nothing. It is the same whether the signal is the body's or that of a cleanup block of
+	its failure: 'So do those that a cleanup block of the body, or the block of a handler outside the scope,
+	establishes after the exit has begun.' Where that handler completes, the transfer is replaced."
+	#(false true) do: [ :failing | | run |
+		run := [ :aBlock :aCompletion | | log answer |
+			log := OrderedCollection new.
+			answer := [ [ [ TaskScope run: [ :scope |
+				failing ifTrue: [ [ KeyNotFound signal ] ensure: [ ConformanceResumableSignal signal ] ].
+				ConformanceResumableSignal signal ] ]
+				on: ConformanceResumableSignal
+				do: [ :e |
+					[ [ [ aBlock value: e ] ensure: [
+						log add: Notification signal.
+						[ Error signal ] on: Error do: [ :other |
+							log add: ((other hasRestart: #ofTheBlock) ifTrue: [ #visible ] ifFalse: [ #notVisible ]).
+							other return: nil ] ] ]
+								withRestart: #ofTheBlock do: [ nil ] ]
+									on: Notification
+									do: [ :n | log add: #within. aCompletion value: n ].
+					#afterwards ] ]
+										on: Notification
+										do: [ :n | log add: #around. n resume: 3 ] ]
+											on: ScopeFailure
+											do: [ :e | e return: e cause class name asSymbol ].
+			{ answer. log asArray } ].
+		self
+			assert: { #ZeroDivide. #(#around 3 #notVisible) asArray }
+			equals: (run value: [ :e | ZeroDivide signal ] value: [ :n | n resume: 2 ]).
+		self
+			assert: { #left. #(#within 2 #visible) asArray }
+			equals: (run value: [ :e | e return: #left ] value: [ :n | n resume: 2 ]).
+		self
+			assert: { #left. #(#within 2 #visible) asArray }
+			equals: (run
+				value: [ :e |
+					[ ZeroDivide signal ] on: ZeroDivide do: [ :other | other return: nil ].
+					e return: #left ]
+				value: [ :n | n resume: 2 ]).
+		self
+			assert: { #afterwards. #(#within) asArray }
+			equals: (run value: [ :e | e return: #left ] value: [ :n | n return: nil ]) ]
 ]
 
 { #category : #'tests - a task scope' }

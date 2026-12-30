@@ -3,7 +3,7 @@ block sets up, then those that enclose the on:do: of the running handler. The ha
 the signal point have been passed over once and are not asked. The boundary of a task scope or a transaction
 that lies between applies before a handler outside it is asked (§10.8, §18.2), and restarts are seen from the
 signal point as ever (§5.5.3). What a default action signals is searched from the signal whose default action
-it is.
+it is. What an exception selector signals while it is asked goes the way of a handler block's signal.
 
 A handler that must not be asked answers #between. Of the exceptions, inner is what the handler block takes and
 outer what it signals; both are resumable, and nobody taking one is no error."
@@ -451,4 +451,138 @@ ConformanceHandlerSearchTest >> testTheDefaultActionAfterACrossing [
 		#(true false) do: [ :between |
 			self assert: #aroundIt equals: (self class
 				defaultActionOf: ConformanceSignallingException new forwardedBy: way between: between) ] ]
+]
+
+{ #category : #fixtures }
+ConformanceHandlerSearchTest class >> selectorsThatFail [
+	"What stands in the place of an exception class in on:do: and cannot tell whether it handles an exception, each with
+	the class of its error."
+	^ {
+		nil -> MessageNotUnderstood.
+		(SubscriptOutOfBounds , nil) -> MessageNotUnderstood.
+		(ConformanceSelectingBlock selecting: [ :e | ZeroDivide signal ]) -> ZeroDivide }
+]
+
+{ #category : #fixtures }
+ConformanceHandlerSearchTest class >> signal: aClass past: anInteger [
+	"The selector with that number stands in the outer one of two on:do:, that of its error in the inner one."
+	| failing |
+	failing := self selectorsThatFail at: anInteger.
+	^ [ [ aClass new signal ] on: failing value do: [ :e | e return: #between ] ]
+		on: failing key
+		do: [ :e | e return: #own ]
+]
+
+{ #category : #'tests - the exception selector' }
+ConformanceHandlerSearchTest >> testTheErrorOfASelectorGoesFurtherOut [
+	<conforms: 'F-34.3-907'>
+	"§5.5.5: 'The same holds while the exception selector of a handler decides whether it handles a signal. A signal
+	that handles: raises, or the error where the selector does not understand it, is offered to the handlers established
+	within that evaluation and then to those that enclose the on:do: expression.' Neither the handler itself is asked
+	nor one further in, and nobody taking it, the process fails."
+	self class selectorsThatFail doWithIndex: [ :each :index |
+		{ Warning. KeyNotFound } do: [ :class |
+			self assert: each value equals: ([ self class signal: class past: index ]
+				on: Error
+				do: [ :e | e return: e class ]).
+			self
+				assert: each value name asSymbol
+				equals: [ ConformanceHandlerSearchTest signal: class past: index ] future awaitOutcome
+					failureDescription className.
+			"What the selector is asked for again is the scope's failure."
+			self assert: each value equals: ([ [ TaskScope run: [ :scope | class new signal ] ]
+				on: each key
+				do: [ :e | e return: #own ] ]
+					on: Error
+					do: [ :e | e return: e class ]) ].
+		self assert: 7 equals: ([ 7 ] on: each key do: [ :e | e return: #own ]) ]
+]
+
+{ #category : #'tests - the exception selector' }
+ConformanceHandlerSearchTest >> testTheAnswerOfASelectorAfterItsError [
+	"The error is a signal like any other: whoever resumes it gives handles: its value, and the search goes on with
+	that. A handler within the evaluation takes the error first."
+	| run |
+	run := [ :aSelector :aValue |
+		[ [ [ Warning signal ] on: aSelector do: [ :e | e return: #own ] ]
+			on: MessageNotUnderstood , ZeroDivide
+			do: [ :e | e resume: aValue ] ]
+				on: Warning
+				do: [ :e | e return: #furtherOut ] ].
+	{ nil. ConformanceSelectingBlock selecting: [ :e | ZeroDivide signal ] } do: [ :each |
+		self assert: #own equals: (run value: each value: true).
+		self assert: #furtherOut equals: (run value: each value: false).
+		self assert: #furtherOut equals: (run value: each value: nil) ].
+	self assert: #own equals: (run
+		value: (ConformanceSelectingBlock selecting: [ :e |
+			[ ZeroDivide signal ] on: ZeroDivide do: [ :inner | inner return: true ] ])
+		value: false)
+]
+
+{ #category : #'tests - the exception selector' }
+ConformanceHandlerSearchTest >> testWhomASelectorsErrorAsksWhileAnExceptionIsForwarded [
+	"The search of a pass or an outer, that of what a default action signals, and that for a handler which the selector
+	has set up itself. In each the handlers between the on:do: and the signal point are left out."
+	| failing |
+	failing := ConformanceSelectingBlock selecting: [ :e | ZeroDivide signal ].
+	#(#pass #outer) do: [ :operation | | log |
+		log := OrderedCollection new.
+		self assert: #around equals: ([ [ [ self class inner signal ]
+			on: ConformanceAskedException , ZeroDivide
+			do: [ :e | log add: e class name asSymbol. e perform: operation ] ]
+				on: failing
+				do: [ :e | e return: #own ] ]
+					on: ZeroDivide
+					do: [ :e | e return: #around ]).
+		self assert: #(#ConformanceAskedException) asArray equals: log asArray ].
+	self assert: #around equals: ([ [ [ (ConformanceChosenException
+		resumable: true
+		defaultAction: [ Warning signal ]) signal ]
+			on: ZeroDivide do: [ :e | e return: #between ] ]
+				on: (ConformanceSelectingBlock selecting: [ :e | (e isKindOf: Warning) and: [ ZeroDivide signal ] ])
+				do: [ :e | e return: #own ] ]
+					on: ZeroDivide
+					do: [ :e | e return: #around ])
+]
+
+{ #category : #'tests - the exception selector' }
+ConformanceHandlerSearchTest >> testASelectorsErrorAndTheBoundariesBetween [
+	"§10.8, §18.2: a boundary between the signal point and the on:do: applies before a handler outside it is asked. The
+	body of the scope fails with the error of the selector, which is then asked for the ScopeFailure. Out of a transaction
+	the exception has crossed when the selector is asked, and the error of one within crosses in its place."
+	| var asked selector run |
+	asked := OrderedCollection new.
+	selector := ConformanceSelectingBlock selecting: [ :e | asked add: e class name asSymbol. ZeroDivide signal ].
+	run := [ :aBlock |
+		[ [ aBlock on: selector do: [ :e | e return: #own ] ] on: ZeroDivide do: [ :e | e return: #around ] ]
+			on: Error
+			do: [ :e | e return: e class name asSymbol ] ].
+	self assert: #around equals: (run value: [ TaskScope run: [ :scope |
+		[ Warning signal ] on: ZeroDivide do: [ :e | e return: #between ] ] ]).
+	self assert: #(#Warning #ScopeFailure) asArray equals: asked asArray.
+	asked := OrderedCollection new.
+	self assert: #around equals: (run value: [ Transaction atomic: [ KeyNotFound signal ] ]).
+	self assert: #(#KeyNotFound) asArray equals: asked asArray.
+	self assert: #around equals: ([ Transaction atomic: [
+		[ [ KeyNotFound signal ] on: ZeroDivide do: [ :e | e return: #between ] ]
+			on: (ConformanceSelectingBlock selecting: [ :e | ZeroDivide signal ])
+			do: [ :e | e return: #own ] ] ]
+				on: ZeroDivide
+				do: [ :e | e return: #around ])
+]
+
+{ #category : #'tests - the exception selector' }
+ConformanceHandlerSearchTest >> testIsNestedInASelector [
+	"A handler that a selector sets up asks for the handlers around it: those between the on:do: and the signal point are
+	none, nor is the handler that is being asked."
+	| run |
+	run := [ :aBlock |
+		[ [ aBlock value ] on: Notification do: [ :e | e return: #between ] ]
+			on: (ConformanceSelectingBlock selecting: [ :e |
+				[ Notification signal ] on: Notification do: [ :n | n return: n isNested ] ])
+			do: [ :e | e return: #nested ] ].
+	self assert: nil equals: (run value: [ Warning signal ]).
+	self assert: #nested equals: ([ run value: [ Warning signal ] ]
+		on: Notification
+		do: [ :e | e return: #around ])
 ]

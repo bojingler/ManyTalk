@@ -315,6 +315,9 @@ pub enum NativeKind {
         /// Whether the signal can be resumed ([`RunsFor::OwnSignal`]). `None` until the first step knows
         /// it: the exception's own `isResumable` may be running above.
         resumable: Option<bool>,
+        /// Whether `handles:` of the handler at `cursor` runs above. Not so for whatever else is signalled
+        /// there: `isResumable`, and an error at the offer point, where the last handler has answered.
+        asking: bool,
     },
     /// The runtime continuation above the signal context while a handler block runs; a normal
     /// return of the handler block becomes `exceptionReturn` of its value, a resumption makes

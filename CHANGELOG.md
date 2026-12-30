@@ -16,7 +16,26 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
    every exception now applies to a `ZeroDivide` too; put the entry for `ZeroDivide` first. *With an error:* if only
    another process waits for the child, the program ends with a deadlock report.
 
-2. **A name that a process gives itself in a transaction stays after an abort.** *Without an error:* it had its old
+2. **A cleanup block of a failing task scope body keeps its handlers while a handler or a restart outside takes over.**
+   This concerns a program only where such a cleanup block sets up a handler or a restart around a further cleanup
+   block, and the transfer begins within that:
+
+   ```smalltalk
+   [ TaskScope run: [ :scope | [ KeyNotFound signal ] ensure: [
+       [ [ Warning signal: 'w' ] ensure: [ self tidyUp ] ] on: Notification do: [ :n | … ] ] ] ]
+           on: Warning do: [ :w | w return: #left ]
+   ```
+
+   | `tidyUp` | in 0.11.0 | now |
+   |---|---|---|
+   | signals a `Notification`, and the handler resumes it | its default action ran | it answers the handler's value; the whole is `#left` as before |
+   | signals a `Notification`, and the handler completes, by its end or `return:` | the whole was `#left` | the handler replaces the transfer: a `ScopeFailure` with the `KeyNotFound` |
+   | signals an `Error` that the handler takes in the same way | a `ScopeFailure` with that `Error` | a `ScopeFailure` with the `KeyNotFound` |
+
+   A restart there goes the same way: it is on offer to `tidyUp` now, and choosing it replaces the transfer. If
+   `#left` is to stand, resume the exception, or handle it within `tidyUp`.
+
+3. **A name that a process gives itself in a transaction stays after an abort.** *Without an error:* it had its old
    name again. If a program counts on that, set the old name in an `ensure:` block around the transaction.
 
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
@@ -84,8 +103,23 @@ them now: rename yours.
   block changed is kept, and the request is recorded as rejected; where the answer passes a bound of the home, for
   instance the one on nesting, nothing is recorded, and its key is free. The program is as before.
 
+- **A cleanup block of a failing task scope body keeps the handlers and restarts that it has set up while the body is
+  left by a transfer** (§10.8; F-34.3-904; ADR-003's amendment). When a handler or a restart outside the scope takes
+  over within such a cleanup block, a further cleanup block inside it still reaches them, as it did where a further
+  task scope lay between or the body was not failing. In 0.10.0 to 0.11.0 they had ended. The failure of a parallel
+  collection that is left on this way is offered to them as well. If one of these handlers completes, or one of these
+  restarts is chosen, that replaces the transfer, and the body goes on failing with its own failure. What the body had
+  set up before it failed stays ended, and an `Error` that leaves the cleanup block ends all of it, as before. See
+  "What to change in a program of 0.11".
+
 ### Fixed
 
+- **An error of an exception selector goes to the handlers further out** (§5.5.5; F-34.3-907; ADR-040 C). `[ Error
+  signal: 'x' ] on: nil do: [ … ]` never came to its end, in 0.11.0 and before: `nil` does not understand `handles:`,
+  and the same handler was asked for that error, again and again, until the process had used up its stack or was
+  cancelled. Now a handler around the `on:do:` gets the `MessageNotUnderstood`, or the process fails with it. The same
+  holds for what a `handles:` method of a program signals. Handlers between the `on:do:` and the signal are not asked,
+  as for an error in a handler's block. A block that signals nothing still answers its value.
 - **A `Fraction` divided by zero can be resumed with any value** (§5.5.5). `[ (1/2) / 0 ] on: ZeroDivide do: [ :e | e
   resume: 5 ]` signalled `MessageNotUnderstood: reduced`, in 0.11.0 and before, and `e dividend` was 1. The
   expression answers 5 now, and the dividend is `(1/2)`. The same goes for a division by a `Fraction` that is zero and

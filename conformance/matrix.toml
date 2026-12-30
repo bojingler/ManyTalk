@@ -3179,9 +3179,9 @@ group = "Cancellation, reductions, and task scopes"
 text = "a cleanup block of a failing scope body that establishes a handler and a restart around a nested cleanup block, and a transfer that leaves the body from within both, by a handler outside the scope and by a restart outside it: for a `Notification` that the nested cleanup block signals, the handler asked and the restart visible, with a further task scope between them and the nested cleanup block and without one; where the handler resumes, the transfer completing with its value; where it completes with `return:`, the first cleanup block continuing, and the scope failure signaled with its original failure; a handler that the body established before the failure not asked; and where an `Error` escapes the first cleanup block in place of the transfer, neither the handler asked nor the restart visible; and where a cleanup block that the transfer runs establishes a handler itself and that handler completes a signal of the same block with `return:`, the transfer completing"
 source = "spec/foundation_specification.md:15070"
 class = "B"
-stage = 0
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transactions.ConformanceFailureExitTest>>testACleanupBlockKeepsItsHandlersWhileATransferLeavesTheBody", "Conformance-Transactions.ConformanceFailureExitTest>>testAHandlerOfACleanupBlockReplacesTheTransfer", "Conformance-Transactions.ConformanceFailureExitTest>>testAHandlerWithinTheCleanupBlockOfATransferLeavesThatAlone"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-905"
@@ -3189,9 +3189,9 @@ group = "Cancellation, reductions, and task scopes"
 text = "a handler outside a scope that takes a `Warning` of the body and, in its block, establishes a handler for a `Notification` around a cleanup block: where the block raises an `Error` that no handler within it accepts, the body failing with that `Error`, the new handler not asked for a `Notification` that the cleanup block signals, and a handler for it that encloses the scope asked; and where the block leaves with `return:` instead, the new handler asked and the transfer completing"
 source = "spec/foundation_specification.md:15071"
 class = "B"
-stage = 0
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Transactions.ConformanceFailureExitTest>>testAnErrorOfAHandlerOutsideEndsWhatItsBlockHadSetUp"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-885"
@@ -7190,9 +7190,9 @@ group = "Restarts and restart offers"
 text = "an `on:do:` whose selector does not understand `handles:`, and one whose `handles:` method signals an `Error`: for a signal in the receiver, that error offered to a handler that encloses the `on:do:` expression, neither its own handler nor one further in being asked for it, and the process ending as failed where none accepts it; and the value of the receiver answered where it signals nothing"
 source = "spec/foundation_specification.md:15520"
 class = "B"
-stage = 0
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Execution.ConformanceHandlerSearchTest>>testTheErrorOfASelectorGoesFurtherOut"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-639"
