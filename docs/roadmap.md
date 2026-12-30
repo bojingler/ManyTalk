@@ -10,8 +10,9 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.10.1** (2026-12-28), the 0.10 series' first patch release (D258), is the current release: 0.10.0 with
-repairs, cut from its tag; its section of the CHANGELOG has them.
+**ManyTalk 0.10.2** (2026-12-28), the 0.10 series' second patch release (D260), is the current release: 0.10.1 with
+repairs, as 0.10.1 (2026-12-28; D258) is 0.10.0 with repairs, each cut from the tag before; their sections of the
+CHANGELOG have them.
 
 **ManyTalk 0.10.0** (2026-12-27), the first release on the Foundation Specification of 2026-12-24 (D221,
 D241), came before it: both release gates passed but for one item, since eleven repairs followed the
@@ -127,7 +128,7 @@ The [README](../README.md) gives the status in short, a line per release.
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
 What is released from `main` from now on is **0.11**: `main` holds TESSERA and writes image format 4 (D256).
-The 0.10 series is repaired from a branch at its last tag, now `v0.10.1` (D258, D259).
+The 0.10 series is repaired from a branch at its last tag, now `v0.10.2` (D258 to D260).
 
 **0.11** is what `main` holds now; its baseline and its release gates are next. What follows it, in this order (D258):
 the rest of what 0.10.0 leaves, and the extensions last.

@@ -1205,7 +1205,7 @@ and fails the gate when a category row is empty or the section's commit is not t
 candidate. *Note (slice WS-R090, 2026-12-22):* a release may keep an earlier baseline by the
 administrator's decision, step 5's commit item then the gate's expected failure and its rerun of the
 three checks on the candidate binding: the 0.8 series' patches (D182, D198), 0.9.0 (D207), 0.9.1 (D213),
-0.9.2 (D215) and 0.9.3 (D217) keep 0.8.0's; 0.10.0 has a full baseline of its own (D241), which 0.10.1 keeps (D258). The three checks of 0.9.0 bind with the JIT
+0.9.2 (D215) and 0.9.3 (D217) keep 0.8.0's; 0.10.0 has a full baseline of its own (D241), which 0.10.1 (D258) and 0.10.2 (D260) keep. The three checks of 0.9.0 bind with the JIT
 on (D206), D38's at 2.5× (D208; E.3's amendments).
 
 ### F. The corpus work (D19, ADR-014's amendment; ADR-009's table; §33.6; §33.2)

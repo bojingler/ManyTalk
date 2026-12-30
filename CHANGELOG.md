@@ -65,7 +65,7 @@ These now signal an error, or another one than before: registering a range that 
 (`OwnershipError`; make the safe callable before the return), a store into a union's Array by reflection
 (`ImmutableError`), and `pass` or `outer` out of a transaction once the handler's signal has ended
 (`TransactionFailure`, was `CannotReturn`), and a recursion deeper than a process's stack may be, some millions
-of calls (`ResourceExhausted`; write a loop with a collection of its own). Each has its entry below.
+of calls (`ResourceExhausted`, in 0.10.2 already; write a loop with a collection of its own). Each has its entry below.
 `manytalk build` refuses an application that adds `whenUnreachableDo:` to `Object`, or a variable `bodyFailure` to a subclass of `StructuredFailure` (such as
 `ScopeFailure`, `CollectionFailure` and `ReductionFailure`), since the kernel has them now: rename yours.
 
@@ -275,7 +275,7 @@ with one of these names is refused when its image is built: give it another name
   handler lies outside a task scope whose body has signalled, an error of its block still fails that scope.
 - **A transaction that is lost no longer passes for one that has answered nil** (§18.1, §18.2; ADR-019 L.1,
   L.6). An exception leaves the transaction, nobody outside handles it, and its default action returns. Up to
-  0.10.0 `atomic:` answered the value of that action, and the program went on without what the transaction had
+  0.10.2 `atomic:` answered the value of that action, and the program went on without what the transaction had
   written. Now the expression signals `TransactionFailure`. For `Exception new signal`, and for a class of your
   own without an escape schema, its `tag` is the name of the class, its `reason` is `#descriptive`, and it has no
   `cause`. An exception that leaves the transaction as itself, such as a `Warning`, is its `cause`, and the
@@ -287,7 +287,7 @@ with one of these names is refused when its image is built: give it another name
   Transaction atomic: [ [ MyNote signal ] on: MyNote do: [ :e | e pass ] ]    "a Notification without a schema"
   ```
 
-  | | Up to 0.10.0 | Now |
+  | | Up to 0.10.2 | Now |
   |---|---|---|
   | The first | nil, and the write is gone | a `TransactionFailure`; unhandled, it ends the process |
   | The second | shows the message, then nil | shows the message, then a `TransactionFailure` whose cause is the `Warning` |
@@ -316,14 +316,14 @@ with one of these names is refused when its image is built: give it another name
       do: [ :e | [ ^ #first ] ensure: [ ^ #second ] ]
   ```
 
-  In a cleanup block of the handler itself: this answered `#second` in 0.10.0 and answers `#first` now, also where
+  In a cleanup block of the handler itself: this answered `#second` up to 0.10.2 and answers `#first` now, also where
   a further handler, set up within that cleanup block, has the `^` (F-34.3-885). If the
   other value is meant, put it into the handler's own `^`. So it is in a cleanup block of a handler that has
   passed the signal on to that one with `pass` or `outer`. And in a cleanup block within a further
   `TaskScope run:` that the cleanup block of the body has opened: there the handler's transfer was lost, and
   the `ScopeFailure` came. And between two failing bodies, the inner scope in a cleanup block of the outer one
   (F-34.3-870): a restart leaves both, and a handler within that cleanup block takes a signal of the inner body
-  and has a `^` that would leave the block. 0.10.0 dropped the `^` and the restart with it, and the
+  and has a `^` that would leave the block. 0.10.2 dropped the `^` and the restart with it, and the
   outer body's `ScopeFailure` came. The restart goes on now, and its block is evaluated. Unchanged:
   where no body is failing, and once the scope has been left, the later `^` replaces the earlier
   exit; a `^` that stays in a method which the cleanup block calls is performed; and so is the `^`
@@ -379,30 +379,10 @@ with one of these names is refused when its image is built: give it another name
 
 ### Fixed
 
-- **A recursion without an end ends its own process and no longer the whole program** (§27.6.1; ADR-003's
-  amendment). A process's stack may use 1 GiB, or as much as `--heap-limit` where that is less. Past it
-  `ResourceExhausted` is signalled in the process: "5835574 nested calls are open, and the stack of a process
-  ends at 1024 MB. Is the recursion endless?". Handlers and `ensure:` blocks run, and every other process goes
-  on. Its stack's memory goes back to the system. On macOS the memory of any deep recursion stayed with the
-  program before, even after its process had ended. The error comes only where a cancellation could, so it
-  interrupts no cleanup block, unless that recurses without an end itself. **What fails now:** a program that
-  recurses deeper than that on purpose. A block that calls itself gets 5.8 million levels deep, with
-  `--heap-limit 256M` 1.4 million, with `64M` 365,000. **What to write instead:** a loop with a collection of
-  its own, `pending addLast: …` where the recursion called itself and `[ pending isEmpty ] whileFalse: [ …
-  pending removeLast … ]` around it, or a larger `--heap-limit` if it is below 1 GiB. A recursion with a
-  handler at each level that passes the error on, `[ … ] on: Error do: [ :e | e pass ]`, or goes on recursing
-  uses up the room for handling the error as well: its process ends without its outer handlers and `ensure:`
-  blocks. An unhandled exception's report shows more than a thousand calls by the innermost hundred, the
-  outermost twenty and the number between. In 0.10.1 and before, the stack grew until the system refused the
-  memory, and then the program ended.
-- **Leaving a deep recursion with an `ensure:` at each level no longer takes time with the square of its
-  depth** (§5.4, §8.3; ADR-003's amendment). The same holds for `ifCurtailed:` and `value:during:`, and for an
-  exception, a return and a cancellation alike. 80,000 levels take 0.06 seconds, where 0.10.1 took 43 on the
-  same machine. A collection of the memory for another process gets in between two cleanups too. Still slow
-  are a recursion whose cleanup blocks fail at each level, and an error that leaves one with `Transaction
-  atomicNested:` at each level. With `--heap-limit 64M` one of the first kind, without an end, was not through
-  after eight minutes, and a cancellation waits for it. In 0.10.1 and before, each cleanup block of an
-  unwinding searched the whole stack below it.
+- **On macOS the memory of a deep recursion goes back to the system** (§27.6.1; ADR-003's amendment), once its process
+  has left it or has ended. 0.10.2 keeps it for the next deep recursion: about 1 GB after one that has reached the
+  limit, and after several at once about as much as ran at the same time. Here some 80 MB are left after 24 of them.
+  The most that one takes meanwhile is about a tenth more than in 0.10.2.
 - **Source text that nests deeply no longer ends the whole system** (§28.3; ADR-004's amendment). Some thousand
   strings joined with `,` in one expression, or as many parentheses, blocks or literal arrays one in another,
   overflowed the stack of the thread that compiled them, and with it every process and every open workspace was gone:
@@ -411,7 +391,7 @@ with one of these names is refused when its image is built: give it another name
   than 32,768 levels, or 4,096 blocks one in another, is a `CompilationError` with its position, "nested too deep",
   and a compile error of `manytalk build`; both are more than any stack held before. "Too many captured variables" is
   one too: the blocks of a method capture at most 1,048,576 together, each variable counted in every block that
-  captures it, for half a megabyte of source could take 12 GB. That refuses methods that 0.10.0 compiled: more than
+  captures it, for half a megabyte of source could take 12 GB. That refuses methods that 0.10.2 compiled: more than
   1,448 blocks one in another whose innermost uses an argument of each, or fewer blocks with many arguments each. A
   `MethodModel` whose literals nest compiles as well, and `disassembly` shows it; one that shares its parts so often
   that they would fill the memory written out is refused. A header in a source file nests at most 256 arrays and
@@ -423,30 +403,30 @@ with one of these names is refused when its image is built: give it another name
   shown by `disassembly`. Each of its digits went through the whole number, in one primitive that no cancellation
   interrupts and that a garbage collection waits for. A save or a `disassembly` with 40,000 digits took nearly two
   seconds, a million would have taken a good quarter of an hour. Now nine digits are taken at a time, and a save takes
-  them without arithmetic. A scaled decimal such as `123…9.5s2` took longer still. In 0.10.1 and before.
+  them without arithmetic. A scaled decimal such as `123…9.5s2` took longer still. In 0.10.2 and before.
 - **A method with a very long name and very many blocks no longer takes all memory.** The compiler kept the selector and
   the name of the class in every block, and the name of a variable in every block that captures it. A selector of
   100,000 letters over 16,000 empty blocks, 148 KB of source, took 1.9 GB, and a megabyte of source could take 80. Names
   of more than 64 bytes that the code keeps take 32 MiB together at most now. Beyond that a save and `Compiler evaluate:`
   signal a `CompilationError`, and `manytalk build` a compile error: "names too long", with the position. The save
   refused such a method already, in other words and without a position. A name of up to 64 bytes is not counted, and the
-  corpus' own method with the most long names keeps one kilobyte of them. In 0.10.1 and before.
+  corpus' own method with the most long names keeps one kilobyte of them. In 0.10.2 and before.
 - **A loop without an end can be returned or assigned in a block,** as in `[ ^ [ self serve ] repeat ]` or
   `on: Error do: [ :e | answer := [ e retry ] repeat ]`. Until now both compilers refused the method with an internal
   error, "generated code failed verification". At a method's top level it compiled. `answer` is declared `var` here, as
-  for every assignment within a block; without it the usual error says so now. In 0.10.1 and before.
+  for every assignment within a block; without it the usual error says so now. In 0.10.2 and before.
 - **`disassembly` of very many blocks one in another no longer takes gigabytes.** Each line was indented by the depth of
   its block: 4,000 blocks with 10,000 sends in the innermost, 66 KB of source, made 370 MB of text. Now a line is indented
   by at most 40 levels, and a deeper one names its own level behind them, `[41] code`. Up to 40 levels the text is letter
-  for letter what it was. In 0.10.1 and before.
+  for letter what it was. In 0.10.2 and before.
 - **The names in a method are names** (§28.3). `disassembly` writes them as they are, so one with white space, a control
   character or one of `( ) ; ' < >` made its text ambiguous. In a source only a `primitive:` pragma can have such a one,
   behind `primitive:`, `module:` or `error:`; it is a compile error at the pragma now, from the build and from a save. And
   a method that is assembled from a `MethodModel` is refused with a `CompilationError` if the name of a temporary, a
   captured variable, a binding, a primitive or a pragma is empty or has such a character; a binary pragma may have `<` and
-  `>`. In 0.10.1 and before.
+  `>`. In 0.10.2 and before.
 - **A `CapturePlan` in a `MethodModel` keeps what it says or is refused.** One with an answer plan or with supervision was
-  assembled without either. No compiler makes one. In 0.10.0 and 0.10.1.
+  assembled without either. No compiler makes one. In 0.10.0 to 0.10.2.
 - **Loops one in another compile in time.** The compiler, and the one in the image, looked through the body of an
   inlined loop two or three times, and at each level again: 20 loops with a temporary each took 12 seconds, two more
   took a minute and a half, and collections waited as long. Now 1,000 take a tenth of a second. And a save in the
@@ -494,7 +474,7 @@ with one of these names is refused when its image is built: give it another name
   still took it. They signal `OwnershipError` too. Make the safe callable before `lease return`; it stays
   usable.
 - **A failure's description no longer tells of an exception that its process has given back** (§19.11.5, amended;
-  F-34.3-865, F-34.3-866; ADR-011's amendment; 0.9.3 and before too). A child can signal an exception that lies in
+  F-34.3-865, F-34.3-866; ADR-011's amendment; 0.10.2 and before too). A child can signal an exception that lies in
   storage it has borrowed, and return the borrow in a cleanup block. It may not read the exception any more, and
   yet its outcome had the text:
 
@@ -548,11 +528,10 @@ with one of these names is refused when its image is built: give it another name
   on the members of an ended registration). It kept the descriptor of each until the region's end, so a
   program that registers and unregisters in many phases became slower with every one: a collection and
   `registeredFootprints` went through them all. Now it keeps about as many as are registered at
-  once. A shared storage's control does the same. `registeredFootprints` answers what it did. In
-  0.10.0 and before too.
+  once. A shared storage's control does the same. `registeredFootprints` answers what it did. In 0.10.2 and before.
 - **`wholeRegionFootprint` may be asked for as often as a program likes** (§4.13.4; ADR-018 B.3). Each call
   left a record in the runtime for as long as the region was there, for a shared region until the program's
-  end. A region has one now, and each call still answers a descriptor of its own. In 0.10.0 and before too.
+  end. A region has one now, and each call still answers a descriptor of its own. In 0.10.2 and before.
 - **A child starts under the plan that was accepted** (§4.15.3, §6.8.4, §4.15.6; ADR-018's amendment to B.3).
   `fork:under:`, `forkAll:under:` and the parallel operations read their plan again after they had accepted
   it, and did not ask whether the caller may read it. A plan from its constructors cannot change. But if a
@@ -569,10 +548,10 @@ with one of these names is refused when its image is built: give it another name
 - **An object longer than any may be is a shortage like any other** (§27.6.1; ADR-011's amendment to C.3). A child or an
   actor's turn that asked for one, `ByteArray new: (1 bitShift: 44)`, ended with an `IndependentFailure` of reason `#vmFault`,
   as if the runtime were at fault. Its creator gets `ResourceExhausted` now, as where an object has merely no room. In the
-  main process both still end the program. In 0.10.1 and before.
+  main process both still end the program. In 0.10.2 and before.
 - **A future or a task refuses a block that takes arguments** (§6.8.2, §4.11.4; ADR-011's amendment to C.4).
   `[ :x | x ] future`, `futureSupervised`, `Task execute:` and their other forms signal `InvalidArgument` in the
-  process that sends them, before there is a child: "a future or a task takes a block of no argument". In 0.10.1
+  process that sends them, before there is a child: "a future or a task takes a block of no argument". In 0.10.2
   and before this ended that process, the main process with the whole program, and no handler and no `ensure:`
   block ran. `parallelSort:` refuses a block that does not take two arguments in the same way, however many
   elements there are. It failed with a `CollectionFailure`, or not at all where there was nothing to compare.
@@ -581,16 +560,16 @@ with one of these names is refused when its image is built: give it another name
   activation). `thisContext printString` inside a block, and `selector` of such a context, ended in "Message
   not understood: selector". `selector` answers that of the method the block is written in now, and the context
   prints as `[] in OrderedCollection>>collect:`, in a future, a fork and a parallel callback too. The context of
-  a method prints as before. In 0.10.1 and before.
+  a method prints as before. In 0.10.2 and before.
 - **When a cancel has ended an `inspect`, nothing more of it begins** (ADR-035 E.4). A call of several requests, `inspect` or
   `release`, could begin its next one in the moment after its cancel had ended the running one, by the client, by the
   limit or by `cancel_evaluation`. Printing an object of yours then began once more and was stopped at once.
-  In 0.9.1 to 0.10.1.
+  In 0.9.1 to 0.10.2.
 - **Every progress that an MCP call reports is above the one before** (ADR-035 E.4), as the protocol wants it, also where two
-  reports come within one second. They come five seconds apart, so nobody will have seen two alike. In 0.10.1 and before.
+  reports come within one second. They come five seconds apart, so nobody will have seen two alike. In 0.10.2 and before.
 - **No progress is reported for an MCP call that its client has cancelled** (ADR-035 E.4). An `evaluate` whose cleanup
   block went on after the cancel could still send `notifications/progress`, and so could a `run_tests` that had ended a
-  test just before. A call past its limit reports until it is answered, as before. In 0.10.1 and before.
+  test just before. A call past its limit reports until it is answered, as before. In 0.10.2 and before.
 - **The MCP endpoint looks at the length of what a request names before it uses it** (ADR-035 E.6). A request's `id` is a
   string or an integer, as MCP has it, of at most 64 bits; any other is refused as an invalid request (-32600) under
   `id` null. A tool's numbers have the same limit, and its names, of classes, selectors, packages, paths and handles, at
@@ -604,75 +583,61 @@ with one of these names is refused when its image is built: give it another name
   place of one that was still open. They have 64 bits now.
 - **`manytalk convert --initialised` converts a first statement whose value has a first statement of its own to fold**
   (ADR-012), as in `| a | a := [ | b | b := 1. b ] value. ^ a`. It ended with a panic and wrote nothing; the value takes
-  along now what is folded within it, however deep. In 0.10.1 and before.
-- **A copy of an object in a shared region holds nothing that a borrower of the region writes** (§4.14.2, §4.15.4;
-  ADR-018's amendment on what a verdict rests on). `shallowCopy`, `asReadOnlyCopy`, a failure's description and a
-  host operation with several arguments ask again for the object after each allocation, and are refused with
-  `AccessSuspended`, or leave that part out of the description, where an exclusive loan has begun meanwhile. In
-  0.10.1 and before, a copy made at the moment at which another process borrowed the region could hold what the
-  borrower wrote, inside a transaction too, which could commit it, and so could the arguments of a host
-  operation or of a message to an actor. A failure's description now asks for the
-  `Association` objects of a dictionary as well. It told of one that was lent on its own. And a failure that
-  leaves a transaction asks for the `TransactionFailure` whose `tag` and `origin` it takes over: of one that is
-  lent exclusively it tells the class alone.
+  along now what is folded within it, however deep. In 0.10.2 and before.
+- **A failure that leaves a transaction tells nothing that a borrower writes into the signaled exception** (§19.11.5,
+  §4.15.4). 0.10.2 asks for the objects that the exception refers to, and names the exception itself as still open.
+  Where that lies in a region which is lent exclusively at that moment, the description now has its type tag or the
+  name of its class and no text, field or cause, and says that it is incomplete. Of a `TransactionFailure` whose `tag`
+  and `origin` a further one takes over, it tells the class alone then.
 - **The report of an unhandled exception shows a completed text alone** (§8.3, §4.15.4; ADR-018's amendment on
   what a verdict rests on). It showed whatever bytes `messageText` held, also those of a buffer in a region that
   another process had borrowed exclusively. Now it asks first whether the process may read the exception, and
   then shows a String or a Symbol, which nobody can change any more. With anything else, a `ByteBuffer` for example,
-  also one of the process's own, it names the class alone: `Unhandled Error`. In 0.10.1 and before.
+  also one of the process's own, it names the class alone: `Unhandled Error`. In 0.10.2 and before.
 - **An actor's environment stays as its init turn has declared it** (§13.3; ADR-017's amendment on the declared
   environment). The runtime compared the pairs that `Actor class >> declareEnvironment:` hands to it with those of
   the spawner, but then kept the Array that it had been given, which could still change. It reads the Array once now,
-  with the turn's authority, and keeps a copy of what it has compared. In 0.10.1 and before.
+  with the turn's authority, and keeps a copy of what it has compared. In 0.10.2 and before.
 - **A failure that reflection has changed no longer ends the whole program when it leaves a transaction**
   (§19.11.5; ADR-019 L.6). In 0.10.1 and 0.10.2 it could, where a collection came at one moment of its description.
   Now it is described like any other.
-- **An append to a `StringBuilder` ends no process and no system any more** (§4.4, §4.14.5). In 0.10.1 and before,
-  processes that appended to one builder of a shared region without coordination could end with a fault of the
-  virtual machine, or drop in silence what the others had appended, and a program that had put something else
-  into the slots of a builder could end the whole system. The append checks now what it finds there, and of
-  several that overlap each is one step for the others. An `Error` comes only for a builder whose slots hold
-  something that doesn't fit. **Coordinate such processes all the same**, by transactions or by one that writes:
-  otherwise their texts still come mixed, and beside a `reset` or a transaction parts can be missing, without
-  an error.
-- **The poll of the sources root asks whether the process may read the Array of paths it is given, and each path**
-  (§4.1, §4.14.2; ADR-002's note on primitives). A refusal is `OwnershipError` or `AccessSuspended`, as for a single
-  String, and the host is given nothing. So it is where a Symbol that is still under construction names a method's
-  category for the compiler. In 0.10.1 and before, these were read without asking. An Array of more than 65,536 paths is
-  refused with an `Error`; the tools ask for a longer list in portions, so any number of files can have changed on disk.
-- **A declaration with a very long Array no longer holds up every other process** (§27.2; ADR-002's note on
-  primitives). What `ValueClass named:fields:`, or the definition or update of a class, is given is read in one go,
-  up to 65,536 slots; beyond that it is refused with `InvalidDeclaration`. Numbers and `nil` were not counted: in
-  0.10.1 and before, an Array of a hundred million of them as a class's fields was read to its end, and whoever needed
-  a stop of the others waited nearly two seconds.
+- **The poll of the sources root takes a list in a shared region** (§4.14.2; ADR-002's note on primitives), and one
+  with a path there. The host is given a copy. 0.10.2 refuses such a list with an `Error`. While the region is lent,
+  the refusal is `AccessSuspended`. And a Symbol that is still under construction is asked for like any other storage
+  where it names a value class, or a method's category for the compiler. In 0.10.2 and before, it was read without
+  asking.
+- **The definition or update of a class with a very long Array no longer holds up every other process** (§27.2;
+  ADR-002's note on primitives). It is read in one go, up to 65,536 slots; beyond that it is refused with
+  `InvalidDeclaration`, as 0.10.2 does it for `ValueClass named:fields:`. In 0.10.2 and before, numbers and `nil` in
+  it were not counted.
 - **Lending large unions no longer holds up every other process** (§4.16.3; ADR-018's amendment on what a large union
   costs). A plan that lent two unions of n footprints compared each with each, twice, while others that registered, lent or
   returned waited: nine million comparisons for two unions of 3,000, three times as many for empty footprints. Whoever had
   borrowed a union and lent it on made half as many, and so did whoever borrowed a union of ranges for reading while another
-  read it. Each footprint is looked up now. In 0.10.1 and before.
+  read it. Each footprint is looked up now. In 0.10.2 and before.
 - **A child reaches what it has borrowed in many ranges without going through all of them** (§4.15.4; the same amendment).
   Each access to an object of which a range is lent went through the whole loan twice, so a child with a union of 3,000 ranges
-  that wrote each slot once took eighteen million steps, and others that registered, lent or returned waited. In 0.10.1 and
+  that wrote each slot once took eighteen million steps, and others that registered, lent or returned waited. In 0.10.2 and
   before.
 - **What a child captures of a large union is looked up once** (§6.8.7; the same amendment). Starting a child that captures
   two Arrays, each lent to it in 1,000 ranges of one union, took two million steps, and one that captures 1,000 objects, a
-  range of each lent to it, 500 million. In 0.10.1 and before.
+  range of each lent to it, 500 million. In 0.10.2 and before.
 - **The return of a loan does not search the others** (§4.16.1; the same amendment). It went through all the loans of its
-  region, or all those over shared storages, so 3,000 that lived at once took two million steps to return. In 0.10.1 and
+  region, or all those over shared storages, so 3,000 that lived at once took two million steps to return. In 0.10.2 and
   before.
 - **`FootprintDescriptor unionOf:` takes time in proportion to what it names** (§4.13.1; the same amendment). It compared each
   footprint with each, four and a half million times for 3,000, and went through a union anew for every part that names it. It
-  is one step for the rest of the program, which waits for it when memory is collected. In 0.10.1 and before.
+  is one step for the rest of the program, which waits for it when memory is collected. In 0.10.2 and before.
 - **A union of footprints can be lent however deep unions lie within it** (§4.13.1; ADR-018's amendment on the parts of a
   descriptor). A program that collects footprints one by one, `FootprintDescriptor unionOf: { union. next }`, had a valid
-  union, and from the tenth footprint on a borrow of it was refused with `InvalidFootprint`. In 0.10.1 and before.
+  union, and from the tenth footprint on a borrow of it was refused with `InvalidFootprint`. In 0.10.2 and before.
 - **Nothing is kept for a region that is gone because something in it was once lent** (ADR-018 G.3, ADR-022's amendment on
   the range index). Each such region cost some 70 to 100 bytes until the program ended, and each object of which a range was
-  lent an entry of its own. In 0.10.1 and before.
+  lent an entry of its own. In 0.10.2 and before.
 - **The numbers of the regions and the footprints no longer run out** (ADR-018 G.3). A session had 4,294,967,295 of
   each. Every actor takes a region number, and so does each future and each task that allocates, and each region that a
   program creates; every footprint takes a number, a registered range for example. At 100,000 a second they lasted
-  twelve hours. 0.10.1 ends the session with a message then. In 0.10.0 and before the numbers began again at 0: the
+  twelve hours. 0.10.1 and 0.10.2 end the session with a message then. In 0.10.0 and before the numbers began again at 0: the
   region of everything shared then belonged to one process, and an old descriptor could be valid again.
 - **A method is installed under the Symbol that sends use** (§1.1, §28.3; ADR-039). `addSelector:withMethod:` with a
   completed Symbol that the program has built itself installed a method that no send found. Installing, looking up
@@ -681,50 +646,31 @@ with one of these names is refused when its image is built: give it another name
   Symbol that the program has built, one signalled `MessageNotUnderstood` and the other `KeyNotFound`, although it
   is `==` to the literal. And a `perform:` of `==`, `=` or `class` to a remote object was sent to its home with such a
   Symbol; it is answered here now, as with the literal.
-- **A `perform:` that performs itself no longer ends the whole program** (§27.2; ADR-011's amendment on a send that a
-  primitive makes). `perform:withArguments:` whose arguments are a `perform:withArguments:` again, and so on, overflowed
-  the stack of the thread that ran it: from some thousand such messages one in another, or with an Array that holds
-  itself. No handler and no `ensure:` block ran. Now a chain may have any length, and one without an end is a loop like any
-  other: it can be cancelled, and other processes go on beside it. In 0.10.1 and before.
 - **`perform:` refuses a Symbol that is still under construction** (§1.3), with the error that a wrong number of arguments
   gives. It was sent before, to the home of a remote object too, and when its characters had changed the method of
   the old ones could still answer.
-- **A shift to the left asks for room before it is made** (`bitShift:`; §27.6.1). The length of its answer comes from
-  a number, and the whole answer was built in other memory before the heap was asked for room: where the system refused
-  that memory, the whole program ended, whatever handlers it had. Now the heap is asked first, and a shift without
-  room signals an `Error` that says so. Where there was one before, its text was that of a wrong argument. In 0.10.1 too.
-- **Arithmetic with numbers of a megabyte or more asks the system for memory first** (§27.6.1). It copies them out of the
-  heap to compute with them, which `--heap-limit` does not count; where the system refused that memory, the
-  whole program ended: a long number that had just found its room could do so when it was added to, compared,
-  converted or printed. Now such an operation signals an `Error`. For a comparison with a Fraction or a Float it is
-  what any object without room is: the process ends, and whoever made it receives a `ResourceExhausted`.
-  Asking is no promise: where something else takes the memory in between, the program can still end. Shorter
-  numbers are computed with as before.
-- **Two numbers are compared for `=` where they lie**, without a copy, whatever their length and their kinds. So `=` has
-  its answer however little memory there is.
+- **Arithmetic with numbers of a megabyte or more takes less memory beside the heap** (§27.6.1). As in 0.10.2, the
+  system is asked before such numbers are copied. It is asked for up to seven times their length for a shift, where
+  0.10.2 asks for ten, and for four times for `+`, `-`, `*` and the divisions, where 0.10.2 asks for five. So one of
+  these can go through that 0.10.2 refuses.
+- **Two numbers are compared for `=` where they lie**, without a copy, whatever their length and their kinds. So `=`
+  has its answer however little memory there is. In 0.10.2, `=` copies numbers of a megabyte or more, and the process
+  ends where the system refuses the memory for that.
 - **An Integer operation without room says so** (§27.6.1). `//`, `\\`, `quo:` and `rem:` signalled `ZeroDivide` then,
   `bitAnd:`, `bitOr:` and `bitXor:` named a wrong argument, and the others said that a primitive had failed. A product
   longer than the whole heap is refused before it is computed.
 - **A power without room is refused at once** (`raisedTo:`; §27.6.1). It squared its way up for hours first, a negative
   exponent likewise.
-- **A shift to the right by more bits than a SmallInteger counts answers 0 or -1** (`bitShift:`). It was refused.
-- **A JSON text whose arrays and objects stand more than 1,024 deep in each other is refused** by `Json parse:`, with
-  the `Error` that a malformed text gets. There was no limit, and a client's message could take more memory than the
-  heap's limit allows. In 0.10.1 and before.
+- **A shift by more bits than a SmallInteger counts answers where no room is needed** (`bitShift:`): to the right 0 or
+  -1, and 0 shifted to the left 0. In 0.10.2 and before, both were refused.
 - **An Integer of very many digits is read and printed without a long multiplication or division for each digit**, by
   `asInteger`, `asNumber`, `readFrom:`, `Json parse:`, the in-image compiler and `printString`. With 100,000 digits each of
-  them took about 17 seconds, and four times as long for twice as many. In 0.10.1 and before. No step of it takes
+  them took about 17 seconds, and four times as long for twice as many. In 0.10.2 and before. No step of it takes
   longer than some milliseconds however long the number is, so other processes and a cancellation don't wait for it.
   `Integer class >> readFrom:` reads a stream once and keeps nothing of it, so it puts the number together in more and
   smaller steps: with a million digits it takes several times as long as `asInteger`.
   A limit on steps (`Transaction stepLimit:during:`) meets other counts now: `asInteger` takes up to two fifths more
   steps than before, `Json parse:` of a short fraction up to a quarter more, `printString` of a long number a third fewer.
-- **A decimal number with a very long fraction no longer stops the other processes** (`Json parse:`,
-  `String >> asNumber`, a Float in a source text; §1.11). In 0.10.1 and before, a power of ten as long as the
-  fraction was computed in one step, and nothing else ran meanwhile: for a JSON text of 1 MB some seconds, for a
-  longer one far more. Now a Float is computed from the first 800 digits and from whether anything but zeros
-  follows them. That is as exact: every text denotes the same Float as before. Integers and scaled decimals keep all
-  their digits, and a very long Integer still takes its time, in short steps.
 - **A message with more than 4,096 arguments no longer ends the whole program** on a Mac with Apple silicon when it runs
   as compiled code. An instruction there holds 12 bits of that number, so the program ended with "immediate 5000 not
   encodable" unless it was a multiple of 4,096; now it takes two instructions. Under `--jit off`, on the reference
@@ -733,29 +679,29 @@ with one of these names is refused when its image is built: give it another name
   worker that had waited while another one doubled the table doubled it again, and that made others wait and do the
   same. 16 tasks that ran 250 new blocks each on 16 workers left a table of 4 MiB where 64 KiB do, larger programs one
   of 32 MiB and more. It lies in the heap, counts against `--heap-limit`, is gone through at each collection and is never
-  given back. Now the table doubles only when it is full. In 0.10.1 and before.
+  given back. Now the table doubles only when it is full. In 0.10.2 and before.
 
 ### Known limits
 
 - **The descriptor of a shared storage's footprint keeps the storage in memory** until the storage's manager has ended
   (§4.12.4), one in the summary of an old offer as well. Let go of it, or of the offer, when it is no longer needed.
 - **A program that registers subregions of a shared region without end runs out of the numbers for them** (§4.13.5; see the entry on
-  the members of an unregistered subregion): at a thousand registrations a second after about fifty days. In 0.10.0 too. Keep a
+  the members of an unregistered subregion): at a thousand registrations a second after about fifty days. In 0.10.2 too. Keep a
   division registered as long as it stays the same.
 - **An object that dies as a member of a subregion that has ended keeps the runtime's record of that subregion** for as long as the
   region is there (ADR-018's amendment on the members of an ended registration). It is small, and it goes when every member has
-  been registered anew. In 0.10.0 the record of every ended subregion stayed.
+  been registered anew. Up to 0.10.2 the record of every ended subregion stayed.
 - **A child that writes into many borrowed subregions goes through its loan at each write**: with a union of n subregions, n
   writes take time in proportion to n², and others that register, lend or return wait meanwhile. Borrow one subregion that
-  contains all the objects, or ranges of one Array (ADR-018's amendment on what a large union costs). In 0.10.0 too.
+  contains all the objects, or ranges of one Array (ADR-018's amendment on what a large union costs). In 0.10.2 too.
 - **Thousands of accesses that wait for one shared storage go through each other**, those for other slots included: whoever
   comes, looks again or leaves goes through the queue of the storage. Beside other workers 3,000 of them that wait for as
   many slots take some three million steps to come and go, and others that lend or return wait meanwhile. A hundred
-  take a few thousand. In 0.10.0 too.
+  take a few thousand. In 0.10.2 too.
 - **Two transactions that each lend thousands of parts hold up others while somebody waits for one of the loans** (§4.16.6),
   from a transaction of its own or at an object of a region. The parts of the one are compared with those of the other, each
   with each, also where they belong to different storages: 18 million comparisons for two unions of 3,000, and two million for
-  1,000. Lend fewer and larger parts within a transaction (ADR-019's amendment on a turn for each slot). In 0.10.0 too.
+  1,000. Lend fewer and larger parts within a transaction (ADR-019's amendment on a turn for each slot). In 0.10.2 too.
 - **TESSERA is an experiment**; its page (`tessera/README.md`, "State and limits") says what it does not do yet. Three things
   a program may meet. A request that runs out of memory ends, and its caller hears that the outcome is unknown; nothing of
   it is recorded, but the whole node was short of memory meanwhile, so keep what one request builds small. A request that
@@ -814,11 +760,11 @@ with one of these names is refused when its image is built: give it another name
     six;
   - some thousand loops one in another: one or two seconds.
 
-  In 0.10.1 too, and there numbers and loops took far longer.
+  In 0.10.2 too, and there numbers and loops took far longer.
 - **A save of a method whose blocks capture very much takes long** in the running image: about an eighth of a
   millisecond for each variable in each block that captures it, ten seconds for 400 blocks one in another whose innermost
   uses an argument of each. Other processes go on meanwhile, and `manytalk build` compiles such a method at once. No
-  method that is written by hand comes near it. In 0.10.0 too, and longer.
+  method that is written by hand comes near it. In 0.10.2 too, and longer.
 - **A value under construction that its owner completes while a transaction of another process already holds
   a reference to it** is read as completed there, whatever that transaction read before (§3.4.1, §16.3).
   Pass a value on only when it is complete; one made by its class's constructor always is.
@@ -832,9 +778,144 @@ with one of these names is refused when its image is built: give it another name
   if `footprint` was asked for, and one for each range that was never unregistered. A process or an actor that makes a
   storage for every request and lends it grows by that. Unregister the ranges, and use a storage again. The storages
   themselves and the regions of a process or an actor go when they are done with.
+- **What 0.10.2 says of deep recursions holds here too** (§27.6.1, §8.3; [0.10.2]'s first two entries): the stacks of
+  all processes together have no bound; a handler at each level that passes the error on uses up the room for handling
+  it; and an unwinding is still slow where the cleanup blocks fail at each level, or where an error leaves a
+  `Transaction atomicNested:` at each level.
+- **Of 0.10.2's limits below, the long calculations that are named above hold here too, and no other.** A message with
+  more than 4,096 arguments runs everywhere now, and on macOS the memory of a deep recursion goes back to the system.
 - **Two of 0.10.1's limits below hold here too:** `on:do:` with something that is no exception class, and that others can read
   the name that a process gives itself in a transaction before the transaction has ended. Its other four are lifted.
 - 0.9.1's, 0.9.0's and 0.8.2's limits below that still hold. 0.10.0's others are lifted.
+
+## [0.10.2] - 2026-12-28
+
+ManyTalk 0.10.2, the 0.10 series' second patch release (decision D260): 0.10.1 with
+repairs, cut from its tag. **Whoever runs 0.10 should update.** Two ordinary mistakes ended the whole program,
+past every handler: a recursion without an end in a future, a task or an actor, and a number that is too large
+in `bitShift:`. Both are errors of the process that makes them now, and everybody else goes on. **Whoever runs a
+server that reads JSON from others should update at once:** a decimal number with some million digits in a message
+stopped every process for so long that `serve` and `mcp` took the image for hung and started it again. Besides, a copy
+of an object in a shared region could hold what another process was writing under an exclusive loan, also in a
+transaction, and processes that append to one shared `StringBuilder` lost text or ended with a fault.
+
+**One thing to know before you update: the stack of a process has a limit now**, the smaller of `--heap-limit` and
+1 GB, which is some 5.8 million nested calls of a small block. A program that recurses deeper on purpose worked in 0.10.1
+and gets `ResourceExhausted` in 0.10.2: keep what is still to do in a collection instead of on the stack. And
+`Json parse:` refuses a text nested more than 1,024 levels deep. Everything else that worked in 0.10.1 answers the same.
+
+**Programs and images of 0.10.0 and 0.10.1 run as they are otherwise**: image format 3, bytecode 2 and runtime layout 14,
+as there; the repairs of the library's own methods come with a rebuilt image (`manytalk build`, or `build --project`
+for an application's). Coming from 0.9, read "What to change in a program of 0.9" under 0.10.0, below.
+
+For macOS on Apple Silicon and Windows 11 on x86_64. Built with rustc 1.100.1 (20ddd0171 2026-11-25) on both
+platforms; the archives `manytalk-0.10.2-macos-arm64.tar.gz` and `manytalk-0.10.2-windows-x86_64.zip`, which
+replace 0.10.1's as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows),
+`kernel.mtimage`, `corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents, each with
+its SHA-256 beside it.
+
+### Fixed
+
+- **A recursion without an end ends its own process and no longer the whole program** (§27.6.1; ADR-003's
+  amendment). In 0.10.1 and before, a process's stack grew until the system refused the memory, and then the program
+  ended. Now it may use 1 GiB, or as much as the heap's limit where that is less (`--heap-limit`, or a quarter of
+  the machine's memory without it). Past that `ResourceExhausted` is signalled in the process: "5835574 nested calls
+  are open, and the stack of a process ends at 1024 MB. Is the recursion endless?". Handlers and `ensure:` blocks
+  run, and every other process goes on. The error comes only where a cancellation could, so it interrupts no cleanup
+  block, unless that recurses without an end itself.
+  - **What fails now:** a program that recurses deeper than that on purpose. A block that calls itself gets 5.8
+    million levels deep, with `--heap-limit 256M` 1.4 million, with `64M` 365,000.
+  - **What to write instead:** a loop with a collection of its own, `pending addLast: …` where the recursion called
+    itself and `[ pending isEmpty ] whileFalse: [ … pending removeLast … ]` around it, or a larger `--heap-limit` if
+    the limit is below 1 GiB.
+  - **How long it takes:** a plain recursion gets its error after about a second. With a large bound, handlers at
+    each level that forward the error (`pass`, `outer`, a new signal) take minutes, and so does a signal at each
+    level that nobody takes. The process can be cancelled meanwhile.
+  - **Where the outer handler isn't reached:** a handler at each level that passes the error on, or handles it and
+    goes on recursing, uses up the room that the stack has for handling it. The process ends then, without its outer
+    handlers and `ensure:` blocks.
+  - **What stays without a bound:** the stacks of all processes together. Many that recurse without an end at the
+    same time can still take the machine's memory.
+  - **What stays in memory:** on macOS, the storage of a very deep stack, for the next one that needs it. After
+    recursions to the bound of 1 GiB the program holds about 1 GB, whether it was one or 24, and after rounds of
+    eight at once about 8 GB: as much as ran at the same time. At `--heap-limit 64M` it is about 200 MB. The most
+    that one recursion takes has not grown. A process that goes on living may keep a storage much larger than what
+    it needs. Other systems get the storage back.
+  - **What else is different:** a recursion deeper than about 44,000 levels of a small block can get another
+    schedule from a seed (`--seed`). An unhandled exception's report shows more than a thousand calls by the
+    innermost hundred, the outermost twenty and the number between.
+- **Leaving a deep recursion with an `ensure:` at each level no longer takes time with the square of its depth**
+  (§5.4, §8.3; ADR-003's amendment). The same holds for `ifCurtailed:` and `value:during:`, and for an exception, a
+  return and a cancellation alike. In 0.10.1 and before, each cleanup block of an unwinding searched the whole stack
+  below it: an `Error` below 80,000 levels took about half a minute to unwind, and four times as long for twice as
+  many. Now it takes a moment, and the time grows with the depth alone. The blocks run in the same order. **Still
+  slow** are a recursion whose cleanup blocks fail at each level, and an error that leaves a transaction within
+  another at each level (`Transaction atomicNested:`). One of the first kind, without an end and at
+  `--heap-limit 64M`, was not through after eight minutes. A cancellation waits for both, and the other processes go
+  on meanwhile.
+- **A shift to the left asks for room before it is made** (`bitShift:`; §27.6.1). In 0.10.1 and before, its whole
+  answer was built in other memory before the heap was asked, and where the system refused that memory, the whole
+  program ended, whatever handlers it had. Now the heap is asked first, and a shift without room signals an `Error`
+  that says so. Where there was an `Error` before, its text was that of a wrong argument.
+- **Arithmetic with numbers of a megabyte or more asks the system for memory first** (§27.6.1). It copies them out
+  of the heap to compute with them, which `--heap-limit` doesn't count. In 0.10.1 and before, the whole program
+  ended where the system refused that memory, also with a number that had just found its room. Now the operation
+  signals an `Error`. For `=`, and for a comparison with a Fraction or a Float, it is what any object without room
+  is: the process ends, and whoever made it receives a `ResourceExhausted`. Asking is no promise: where something
+  else takes the memory in between, the program can still end. Nothing changes for shorter numbers.
+- **A decimal number with a very long fraction no longer stops the other processes** (`Json parse:`,
+  `String >> asNumber`, a Float in a source text; §1.11). In 0.10.1 and before, a power of ten as long as the
+  fraction was computed in one step, and nothing else ran meanwhile: some seconds for a JSON text of 1 MB, far more
+  for a longer one. Now a Float is computed from the first 800 digits and from whether anything but zeros follows
+  them. That is as exact: every text denotes the same Float as before. Integers and scaled decimals keep all their
+  digits, and a very long Integer still takes its time, in short steps.
+- **A `perform:` that performs itself no longer ends the whole program** (§27.2; ADR-011's amendment on a send that
+  a primitive makes). In 0.10.1 and before, a `perform:withArguments:` whose arguments are a
+  `perform:withArguments:` again, and so on, took stack of the thread that ran it for each, and a long chain
+  overflowed it. No handler and no `ensure:` block ran. Now a chain may have any length, and one without an end is a
+  loop like any other: it can be cancelled, and other processes go on beside it.
+- **A JSON text whose arrays and objects stand more than 1,024 deep in each other is refused** by `Json parse:`
+  (ADR-008), with the `Error` that any malformed text gets. In 0.10.1 and before there was no limit, and reading
+  such a text could take more memory than the heap's limit allows. `Json render:` still writes deeper ones.
+- **An append to a `StringBuilder` ends no process and no program any more** (§4.4, §4.14.5). In 0.10.1 and before,
+  processes that appended to one builder of a shared region without coordination could end with a fault of the
+  virtual machine, or drop in silence what the others had appended, and a builder that reflection had changed could
+  end the whole program. Now the append checks what it finds in the builder, and of several that overlap each is one
+  step for the others. An `Error` comes only for a builder whose slots hold something that doesn't fit. **Coordinate
+  such processes all the same**, by transactions or by one that writes: otherwise their texts still come mixed, and
+  beside a `reset` or a transaction parts can be missing or `size` can be wrong, as a rule without an error.
+- **A copy of an object in a shared region holds nothing that a borrower of the region writes** (§4.14.2, §4.15.4;
+  ADR-018's amendment on what a verdict rests on). In 0.10.1 and before it could, where an exclusive loan began
+  during the copy, and so could the arguments of a host operation or of a message to an actor. A transaction could
+  commit such a copy. Now `shallowCopy`, `asReadOnlyCopy`, a failure's description and a host operation with several
+  arguments ask for the object again after each allocation. Where a loan has begun meanwhile, they are refused with
+  `AccessSuspended`, or leave that part out of the description. A message to an actor carries the arguments that
+  were checked. A failure's description also asks for each `Association` of a dictionary now, which can be lent on
+  its own. The signaled exception itself is not asked for yet: where it lies in an owned region that is lent
+  exclusively at that moment, the failure that leaves a transaction can hold what the borrower has written into it.
+- **The poll of the sources root asks whether the process may read the paths that it is given** (§4.1; ADR-002's
+  note on primitives), the Array and each path in it. In 0.10.1 and before, the host read them without asking. Now a
+  refusal is an `OwnershipError`, as for a single String, and the host is given nothing. An Array in a shared
+  region, or one with a path there, is refused with an `Error`, and so is one of more than 65,536 paths. The tools
+  ask for a longer list in portions, so any number of files can have changed on disk.
+- **A value class with a very long Array of fields no longer holds up every other process** (§27.2; ADR-002's note
+  on primitives). What `ValueClass named:fields:` is given is read in one go, up to 65,536 slots, and beyond that it
+  is refused with `InvalidDeclaration`. In 0.10.1 and before, numbers and `nil` were not counted: an Array of a
+  hundred million of them was read to its end, and whoever needed a stop of the others waited nearly two seconds.
+
+### Known limits
+
+- **One calculation with very long numbers holds up every other process until it has ended** (§27.2), and cannot be
+  cancelled meanwhile: `*` with two numbers of a million digits for 12 seconds, a `Fraction` or a division of two numbers
+  of 200,000 digits for 8, `10 raisedTo: 1000000` for more than 2. Limit the size of numbers and exponents that a server
+  takes from others and calculates with. A literal of 100,000 digits in source text does the same while it is saved, for
+  almost 13 seconds. Reading a long number from a String or from JSON holds up nobody.
+- **A message with more than 4,096 arguments ends the program on Apple Silicon with the JIT** (`--jit on`, the default
+  under `--parallel`).
+- **On macOS a program keeps the memory of its deepest recursion** for the next one: about 1 GB after a recursion that
+  has reached the limit, and no more after many one after another; after several at once about as much as ran at the
+  same time. On Windows it goes back to the system.
+- 0.10.1's limits below hold here too, but for the chains of `perform:withArguments:`.
 
 ## [0.10.1] - 2026-12-28
 
