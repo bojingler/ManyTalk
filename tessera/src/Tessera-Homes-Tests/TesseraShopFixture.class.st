@@ -570,9 +570,9 @@ TesseraShopFixture >> refersToItself: anOid timeline: aTimeline [
 
 { #category : #staging }
 TesseraShopFixture >> keepComparing: anObject in: aSymbol [
-	"keep:in:, and comparing: in the same turn."
+	"keep:in:, and comparing: in the same turn, with anObject and with a reference to its object that this turn makes anew: seven answers for each."
 	self keep: anObject in: aSymbol.
-	^ self comparing: anObject
+	^ (self comparing: anObject) , (self comparing: (RemoteStandIn for: TesseraShopFixture oid: anObject oid timeline: anObject timeline))
 ]
 
 { #category : #requests }

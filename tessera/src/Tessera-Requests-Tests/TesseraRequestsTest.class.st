@@ -302,13 +302,13 @@ TesseraRequestsTest >> testAReferenceToAnUnpublishedObjectOfItsOwnHomeIsKept [
 
 { #category : #tests }
 TesseraRequestsTest >> testAFieldsReferenceIsEveryOtherOfItsObject [
-	"§1.1.1 ('Within a timeline, == and identityHash are invariant'), F-34.3-899: a reference to an object of another home that a turn stores is == and = to any other reference to it, with the same identityHash, in that turn, in every later one and in a query, held in a field or in a collection. A field held a value of its own once its entry was applied, and compared different from then on."
+	"§1.1.1 ('Within a timeline, == and identityHash are invariant'), F-34.3-899: a reference to an object of another home that a turn stores is == and = to any other reference to it, one that the turn makes anew among them, with the same identityHash, in that turn, in every later one and in a query, held in a field or in a collection. A field held a value of its own once its entry was applied, and compared different from then on."
 	| other again same |
 	other := self openShop.
 	again := RemoteStandIn for: TesseraShopFixture oid: other oid timeline: timeline.
 	same := (1 to: 7) collect: [ :i | true ].
 	#(#field #array #set) do: [ :kind |
-		self assert: (self on: root request: 'k' , kind send: #keepComparing:in: with: { other. kind }) asArray = same asArray description: 'in the turn, ' , kind.
+		self assert: (self on: root request: 'k' , kind send: #keepComparing:in: with: { other. kind }) asArray = (same , same) asArray description: 'in the turn, ' , kind.
 		self assert: (self on: root request: 'l' , kind send: #comparing: with: { again }) asArray = same asArray description: 'in a later turn, ' , kind.
 		self assert: (root comparing: again) asArray = same asArray description: 'in a query, ' , kind.
 		self deny: ((root comparing: root) copyFrom: 1 to: 4) asArray = (same copyFrom: 1 to: 4) asArray description: 'another object, ' , kind ]
