@@ -830,6 +830,15 @@ cancellation (§8.3) and in an abortive exit (§18.4).
   held further out all the same, by the cleanup in which it was set up, the transfer stays as well, since a
   return that is not performed changes nothing (F-34.3-870): the cleanup block that raised the signal ends. Where the
   `^` leaves a cleanup block of the handler whose transfer it is, that block ends as a whole (F-34.3-885). Once the scope has been left the question does not arise.
+- **A transfer that has been replaced does not come back** (*since 2026-12-30*; §10.8, the administrator; F-34.3-910).
+  A cleanup block may put something in the place of the transfer that runs it: an `Error`, with which the body of its
+  scope fails, or the transfer of a handler or a restart further down that stays within the cleanup block of the
+  failing body. While that one runs cleanup blocks in turn, the frame of the first transfer stays on the stack below
+  them, and up to 0.11.0 `Process::return_stops_at` took it for one still under way: a `^` held further out went on
+  with it, and one that meets no other was not performed. Now the walk notes how far down the last transfer under way
+  goes, a failure as far as the boundary of its scope or transaction. A frame above that has been left. It no longer
+  says where the exit goes on, so the cleanup block that holds the `^` ends as a whole, and its body goes on failing. It
+  still holds a `^` where what has replaced it leaves a failing body too, since that transfer unwinds the block as well.
 - **What leaves a cleanup block** takes the failure's place, as before. A failure begins the exit anew and ends
   what that block had set up: the cleanups on its way carry the mark too. The host has reported the first failure
   of a process (`Host::report_unhandled`). A cleanup block of a scope's body can choose a restart outside the scope,

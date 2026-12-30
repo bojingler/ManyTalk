@@ -53,6 +53,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
    ^ #left ]`. If the failure is to go on, let the block answer `false` without a `^`. The `^` in `handles:` itself is
    not meant: it gives the answer to the question, as before.
 
+5. **A handler or a restart that was leaving a failing task scope, and that has been replaced, does not come back.**
+   *Without an error.* This concerns a program only where the cleanup block of a failing body runs another one that
+   raises an `Error` of its own or completes a handler, and a third one within that performs a `^` or signals to a
+   handler that does:
+
+   ```smalltalk
+   tryIt
+       ^ [ TaskScope run: [ :outer | [ KeyNotFound signal ] ensure: [
+           [ TaskScope run: [ :inner | [ Warning signal: 'w' ] ensure: [
+               [ 1 / 0 ] ensure: [ Notification signal: 'n' ] ] ] ]
+                   on: Notification do: [ :n | ^ #late ] ] ] ]
+                       on: Warning do: [ :w | w return: #left ]
+   ```
+
+   In 0.11.0 `tryIt` answered `#left`, although the inner scope had failed with the `ZeroDivide` by then. Now it ends
+   with the `ScopeFailure` of the outer one, whose cause is the `KeyNotFound`, as it does with `n return: nil`. If
+   `#left` is to stand, handle the `ZeroDivide` within the cleanup block that raises it.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -136,6 +154,13 @@ them now: rename yours.
 
 ### Fixed
 
+- **A transfer that has been replaced does not come back** (§10.8; F-34.3-910; ADR-003's amendment). While the body of
+  a task scope fails, a handler or a restart outside may take over and leave. A cleanup block on its way may replace that
+  transfer: it raises an `Error` with which a scope within fails, or a handler within the cleanup block of the failing
+  body completes. In 0.11.0 and before, a `^` that came after this, out of a further cleanup block or from a handler that
+  takes a signal of it, brought the first transfer back. Now a `^` that leaves the cleanup block of the failing body ends
+  that block, and the scope fails with its own failure; one that stays within the block is performed. The text has a new
+  sentence for the `Error`. See "What to change in a program of 0.11".
 - **An error of an exception selector goes to the handlers further out** (§5.5.5; F-34.3-907; ADR-040 C). `[ Error
   signal: 'x' ] on: nil do: [ … ]` never came to its end, in 0.11.0 and before: `nil` does not understand `handles:`,
   and the same handler was asked for that error, again and again, until the process had used up its stack or was

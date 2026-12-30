@@ -1556,32 +1556,59 @@ impl Process {
     ///
     /// A return that is not performed changes nothing: it does not take the place of such a transfer
     /// either which it meets before the cleanup that holds it, and which leaves that one too.
+    ///
+    /// **A transfer that has been replaced** does not go on (§10.8). A cleanup may put a failure in the
+    /// place of the transfer that runs it, or a transfer that goes below the cleanup's frame. While that
+    /// one runs cleanups in turn, the frame stays on the stack below theirs. A failure goes as far as the
+    /// boundary of the scope or the transaction that it ends. The cleanup still holds a return if what
+    /// has replaced its transfer leaves a failing body as well, since that one unwinds it too.
     pub fn return_stops_at(&self, floor: usize) -> Option<usize> {
+        // The transfers under way that leave a failing body: the frame of the cleanup and where they go.
+        let mut leaving: Vec<(usize, usize)> = Vec::new();
+        // Where the last transfer under way goes, whether it is one of these, and whether it is a
+        // failure whose boundary the walk has not come to.
+        let (mut goes_to, mut leaves, mut fails) = (self.frames.len(), false, false);
+        // From here on up it has been decided that the return leaves.
         let mut top = self.frames.len();
-        let running = loop {
-            let running = (floor..top)
-                .rev()
-                .find(|&i| self.is_exit_cleanup(i) || self.leaves_a_failing_body(i).is_some())?;
-            let outside = match self.frames[running].marker {
-                Marker::FailureCleanup => {
-                    let mut below = self.frames[..running].iter();
-                    match below.rposition(|frame| frame.marker == Marker::ScopeBoundary) {
-                        Some(body) => body,
-                        // The process itself is ending, and no handler from before is left.
-                        None => break running,
+        for index in (floor..self.frames.len()).rev() {
+            let Frame { marker, kind, .. } = self.frames[index];
+            fails &= !matches!(marker, Marker::ScopeBoundary | Marker::AbortBoundary);
+            let mut holds = self.is_exit_cleanup(index);
+            if let FrameKind::Native(NativeKind::UnwindContinue(pending)) = kind
+                && !fails
+            {
+                let to = self.leaves_a_failing_body(index);
+                if goes_to >= index {
+                    leaves = to.is_some();
+                    leaving.extend(to.map(|to| (index, to)));
+                    match pending.target().and_then(|target| self.live_index(target)) {
+                        // A failure that is forwarded stops at the boundary too.
+                        Some(target) if pending.failure().is_none() => goes_to = target,
+                        _ => fails = true,
                     }
                 }
-                _ if self.is_exit_cleanup(running) => break running,
-                _ => running,
-            };
-            if !self.runs_for_a_handler_outside(running, outside) {
-                break running;
+                holds |= leaves && to.is_some();
             }
-            top = outside;
-        };
-        let goes_on = |&i: &usize| (self.leaves_a_failing_body(i)).is_some_and(|to| to < running);
-        let above = (running + 1..self.frames.len()).rev().find(goes_on);
-        Some(above.unwrap_or(running))
+            if !holds || index >= top {
+                continue;
+            }
+            let outside = match marker {
+                // Without a scope the process itself is ending, and no handler from before is left.
+                Marker::FailureCleanup => (self.frames[..index].iter())
+                    .rposition(|frame| frame.marker == Marker::ScopeBoundary),
+                _ if self.is_exit_cleanup(index) => None,
+                _ => Some(index),
+            };
+            match outside {
+                Some(outside) if self.runs_for_a_handler_outside(index, outside) => top = outside,
+                _ => {
+                    let goes_on = |&&(at, to): &&(usize, usize)| at > index && to < index;
+                    let above = leaving.iter().find(goes_on);
+                    return Some(above.map_or(index, |&(at, _)| at));
+                }
+            }
+        }
+        None
     }
 
     /// The frame that a transfer goes to which has run the cleanup that the frame `index` continues, on
@@ -3497,17 +3524,19 @@ mod tests {
     #[test]
     fn a_return_of_a_handler_outside_a_failing_scope_leaves_its_cleanup() {
         // §10.8: who performs the return decides. `Run(i)` is the frame of a handler that runs, whose
-        // `on:do:` is the i-th frame, and `Leaving` that of a cleanup which the completion of the first
-        // handler runs; the return is performed on top, towards the lowest frame. `Search(i, asking)` is
-        // the frame of a search that has come to the i-th frame, and that asks its selector if `asking`.
+        // `on:do:` is the i-th frame, `To(i)` that of a cleanup which the completion of that handler runs,
+        // `leaving` the same for the first one, and `failing` that of a cleanup which a failure runs; the
+        // return is performed on top, towards the lowest frame. `Search(i, asking)` is the frame of a
+        // search that has come to the i-th frame, and that asks its selector if `asking`.
         #[derive(Clone, Copy)]
         enum F {
             On(Marker),
             Run(usize),
             Search(usize, bool),
-            Leaving,
+            To(usize),
+            Fails,
         }
-        use F::{Leaving, On, Run, Search};
+        use F::{Fails, On, Run, Search, To};
         let frames = |list: &[F]| {
             let mut p = process();
             let mut at = Vec::new();
@@ -3534,9 +3563,15 @@ mod tests {
                         p.push_native_fresh(kind, Marker::None, Oop::NULL);
                         p.frames.len() - 1
                     }
-                    Leaving => {
+                    Fails => {
+                        let failure = Termination::Unhandled(int(9).into());
+                        let kind = NativeKind::UnwindContinue(Pending::Terminate(failure));
+                        p.push_native_fresh(kind, Marker::FailureCleanup, Oop::NULL);
+                        p.frames.len() - 1
+                    }
+                    To(handler) => {
                         let pending = Pending::HandlerReturn {
-                            handler: p.frame_ref(at[0]),
+                            handler: p.frame_ref(at[handler]),
                             value: int(1),
                         };
                         let kind = NativeKind::UnwindContinue(pending);
@@ -3549,7 +3584,7 @@ mod tests {
         };
         let handler = On(Marker::Handler { active: true });
         let scope = On(Marker::ScopeBoundary);
-        let failing = On(Marker::FailureCleanup);
+        let (failing, leaving) = (Fails, To(0));
         for (list, stops) in [
             // The cleanup itself, a handler that it has set up, and one from outside.
             (vec![handler, scope, failing], Some(2)),
@@ -3588,27 +3623,84 @@ mod tests {
             ),
             // The transfer of a handler outside stays, in the body's cleanup, in a scope that this one has
             // opened and in the handler's own block; a handler further in that takes a signal there.
-            (vec![handler, scope, failing, Leaving], Some(3)),
-            (vec![handler, scope, failing, scope, Leaving], Some(4)),
-            (vec![handler, scope, failing, Run(0), Leaving], Some(4)),
+            (vec![handler, scope, failing, leaving], Some(3)),
+            (vec![handler, scope, failing, scope, leaving], Some(4)),
+            (vec![handler, scope, failing, Run(0), leaving], Some(4)),
             (
-                vec![handler, scope, failing, scope, Leaving, handler, Run(5)],
+                vec![handler, scope, failing, scope, leaving, handler, Run(5)],
                 Some(4),
             ),
             // A handler around that cleanup: the return of one that the body's cleanup has set up is not
             // performed, and the transfer stays. That of the handler's own block, and of the handler
             // outside once more, is.
             (
-                vec![handler, scope, failing, scope, handler, Leaving, Run(4)],
+                vec![handler, scope, failing, scope, handler, leaving, Run(4)],
                 Some(5),
             ),
             (
-                vec![handler, scope, failing, Run(0), handler, Leaving, Run(4)],
+                vec![handler, scope, failing, Run(0), handler, leaving, Run(4)],
                 None,
             ),
-            (vec![handler, scope, failing, Leaving, Run(0)], None),
+            (vec![handler, scope, failing, leaving, Run(0)], None),
             // No body fails.
-            (vec![handler, scope, Leaving], None),
+            (vec![handler, scope, leaving], None),
+            // A cleanup of the inner scope fails on the transfer's way, and that one has been replaced: a
+            // return held further out ends the cleanup there. A scope between keeps the failure to itself.
+            (
+                vec![
+                    handler,
+                    scope,
+                    failing,
+                    handler,
+                    scope,
+                    leaving,
+                    failing,
+                    Run(3),
+                ],
+                Some(2),
+            ),
+            (
+                vec![
+                    handler,
+                    scope,
+                    failing,
+                    handler,
+                    scope,
+                    leaving,
+                    scope,
+                    failing,
+                    Run(3),
+                ],
+                Some(5),
+            ),
+            // The same with the transfer of a handler that the cleanup of the failing body has set up. The
+            // return of the cleanup that it runs is held there too, or performed if it stays within.
+            (
+                vec![handler, scope, failing, handler, leaving, To(3), Run(3)],
+                Some(2),
+            ),
+            (
+                vec![handler, scope, failing, handler, leaving, To(3)],
+                Some(2),
+            ),
+            (
+                vec![handler, scope, failing, leaving, handler, To(4), Run(4)],
+                Some(3),
+            ),
+            // One that leaves the failing body too unwinds the cleanup of the first as well.
+            (
+                vec![
+                    handler,
+                    scope,
+                    failing,
+                    Run(0),
+                    leaving,
+                    handler,
+                    To(0),
+                    Run(5),
+                ],
+                Some(6),
+            ),
         ] {
             // The selector of a handler, while it is asked, does as its block. What a search calls
             // before it asks or when all have answered belongs to the code that signals.
@@ -3621,6 +3713,9 @@ mod tests {
                 assert_eq!(p.return_stops_at(0), stops.map(|stop: usize| at[stop]));
             }
         }
+        // Back to the block in which the handler that took over was set up, the return is performed.
+        let (p, at) = frames(&[handler, scope, failing, handler, leaving, To(3)]);
+        assert_eq!(p.return_stops_at(at[3]), None);
         let (p, at) = frames(&[handler, scope, failing, Search(0, false)]);
         assert_eq!(p.return_stops_at(0), Some(at[2]));
         // On its way: the cleanups of the handler's own block are not the body's, those of the body are.

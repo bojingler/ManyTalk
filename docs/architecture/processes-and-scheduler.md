@@ -86,7 +86,8 @@ a cancelled owner goes the same way (`Interpreter::signal_failure`). A `^` out o
 the cleanup, and the exit goes on; only the `^` of a handler outside a failing scope, which has taken a
 signal of the cleanup, is a transfer of that handler and is performed, and so is one of its exception selector while it
 is asked for such a signal. That transfer, and a completion or a
-restart in its place, is not replaced in its turn by a `^` out of a cleanup that it runs within the scope
+restart in its place, is not replaced in its turn by a `^` out of a cleanup that it runs within the scope.
+Once a failure, or a transfer that stays in the cleanup, has replaced it, it does not come back
 (`Process::return_stops_at`; §5.4, §8.3, §8.9, §10.8, §18.4; ADR-003's amendments of slice NF1 and of
 2026-12-25).
 

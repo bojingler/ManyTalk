@@ -1507,6 +1507,26 @@ ConformanceFailureExitTest class >> failTheInnerBody: aCase signalling: aClass n
 ]
 
 { #category : #fixtures }
+ConformanceFailureExitTest class >> failTheInnerBodyAgain: aCase signalling: aClass noting: aLog [
+	"The first cleanup block of a failing body chooses the restart #out. The second one raises an Error that nothing in
+	it handles, so the body fails with that instead of being left. Then an aClass is signaled: by a cleanup block within
+	the second one, or by the third one in the case #failsBefore. In the case #failsAtLast the body itself chooses the
+	restart, and that Error is its first failure."
+	| choosing signalling |
+	choosing := [ [ Warning signal ] on: Warning do: [ :e | e invokeRestart: #out ] ].
+	signalling := [ aLog add: #signals. aClass new signal. aLog add: #afterTheSignal ].
+	^ TaskScope run: [ :inner |
+		[ [ [ aCase == #failsAtLast
+			ifTrue: choosing
+			ifFalse: [ [ KeyNotFound signal ] ensure: [ aLog add: #innerFirst. choosing value ] ] ]
+				ensure: [
+					aLog add: #innerSecond.
+					[ InvalidArgument signal ] ensure: [ aCase == #failsBefore ifFalse: signalling ] ] ]
+						ensure: [ aLog add: #innerThird. aCase == #failsBefore ifTrue: signalling ] ]
+							ensure: [ aLog add: #innerFourth ] ]
+]
+
+{ #category : #fixtures }
 ConformanceFailureExitTest class >> returnWithin: aBlock from: aClass noting: aLog [
 	"The home of the ^ is this activation."
 	aBlock on: aClass do: [ :e | aLog add: #handler. ^ 8 ].
@@ -1520,7 +1540,9 @@ ConformanceFailureExitTest class >> failTwoBodies: aCase signalling: aClass noti
 	that this block has called. The restart lies outside both scopes, in the case #targetWithin in that block."
 	| restarting failing handling |
 	restarting := [ :aBlock | aBlock withRestart: #out do: [ aLog add: #restart. 5 ] ].
-	failing := [ self failTheInnerBody: aCase signalling: aClass noting: aLog ].
+	failing := (#(#failsAround #failsBefore #failsAtLast) includes: aCase)
+		ifTrue: [ [ self failTheInnerBodyAgain: aCase signalling: aClass noting: aLog ] ]
+		ifFalse: [ [ self failTheInnerBody: aCase signalling: aClass noting: aLog ] ].
 	handling := [ failing on: aClass do: [ :e | aLog add: #handler. ^ 8 ] ].
 	^ restarting value: [ TaskScope run: [ :outer |
 		[ [ ZeroDivide signal ] ensure: [
@@ -1562,6 +1584,83 @@ ConformanceFailureExitTest >> testARestartLeavesTwoFailingBodiesWithAHandlerBetw
 	self
 		assert: { #ScopeFailure. #(#outerFirst #innerFirst #innerSecond #innerThird #outerSecond) asArray }
 		equals: (self class endOfTwoBodies: #leaving signalling: InvalidArgument)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testAFailureReplacesTheRestartBeforeAHandlerBetweenReturns [
+	<conforms: 'F-34.3-910'>
+	"§10.8: 'Where the failure of a body that the earlier transfer was leaving has replaced that transfer in the
+	meantime, the cleanup block that the return leaves ends as a whole instead, and the exit of the failing body to which
+	that cleanup block belongs continues with the failure of that body.' Up to 0.11.0 the restart was chosen all the same
+	where the cleanup block that signals lies within the one that raised the Error."
+	{ Warning. ConformanceSignallingException } do: [ :class |
+		self
+			assert: {
+				#ZeroDivide.
+				#(#outerFirst #innerFirst #innerSecond #signals #handler #innerThird #innerFourth #outerSecond) asArray }
+			equals: (self class endOfTwoBodies: #failsAround signalling: class).
+		self
+			assert: {
+				#ZeroDivide.
+				#(#outerFirst #innerFirst #innerSecond #innerThird #signals #handler #innerFourth #outerSecond) asArray }
+			equals: (self class endOfTwoBodies: #failsBefore signalling: class).
+		self
+			assert: {
+				#ZeroDivide.
+				#(#outerFirst #innerSecond #signals #handler #innerThird #innerFourth #outerSecond) asArray }
+			equals: (self class endOfTwoBodies: #failsAtLast signalling: class) ]
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> takeOverTwice: aWay inAScope: aBoolean leaving: aBlock noting: aLog [
+	"A handler outside takes the Warning and leaves. The first cleanup block on its way signals a Notification, and the
+	handler here takes over with 5. What the next cleanup block does then: nothing, a ^ of its own, or a signal whose
+	handler performs the ^. The home of the ^ 9 is this activation."
+	| body |
+	body := [ [ Warning signal ] ensure: [
+		[ Notification signal ] ensure: [
+			aLog add: #cleanup.
+			aWay == #returns ifTrue: aBlock.
+			aWay == #returnsWithin ifTrue: [ ^ 9 ].
+			(aWay beginsWith: 'signals') ifTrue: [ ConformanceSignallingException new signal ].
+			aLog add: #cleanupEnded ] ] ].
+	^ [ (aBoolean ifTrue: [ [ TaskScope run: [ :scope | body value ] ] ] ifFalse: [ body ])
+		on: Notification
+		do: [ :e | aLog add: #within. e return: 5 ] ]
+			on: ConformanceSignallingException
+			do: [ :e | aWay == #signalsWithin ifTrue: [ ^ 9 ]. aBlock value ]
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> takeOverTwice: aWay inAScope: aBoolean noting: aLog [
+	"In a cleanup block of a failing body. The home of the ^ 8 lies outside the scope."
+	^ [ TaskScope run: [ :outer |
+		[ [ ZeroDivide signal ] ensure: [
+			aLog add: (self takeOverTwice: aWay inAScope: aBoolean leaving: [ ^ 8 ] noting: aLog).
+			aLog add: #wentOn ] ]
+				ensure: [ aLog add: #further ] ] ]
+		on: Warning
+		do: [ :e | aLog add: #outside. e return: #left ]
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testATransferThatAHandlerHasReplacedDoesNotComeBack [
+	"§10.8: a handler that the cleanup block has established completes, and 'the transfer is replaced, and the exit
+	continues with the failure of the body when that cleanup block completes'. So the ^ of a later cleanup block meets the
+	transfer of that handler, which does not leave the failing body: it replaces it 'as usual', and it is held only by the
+	cleanup block of the failing body, where it leaves that."
+	#(true false) do: [ :inAScope |
+		{ #nothing -> #(#outside #within #cleanup #cleanupEnded 5 #wentOn #further).
+		#returns -> #(#outside #within #cleanup #further).
+		#returnsWithin -> #(#outside #within #cleanup 9 #wentOn #further).
+		#signals -> #(#outside #within #cleanup #further).
+		#signalsWithin -> #(#outside #within #cleanup 9 #wentOn #further) } do: [ :each |
+			| log |
+			log := OrderedCollection new.
+			self assert: #ZeroDivide equals: ([ self class takeOverTwice: each key inAScope: inAScope noting: log ]
+				on: ScopeFailure
+				do: [ :e | e return: e cause class name asSymbol ]).
+			self assert: each value asArray equals: log asArray ] ]
 ]
 
 { #category : #'tests - a task scope' }
