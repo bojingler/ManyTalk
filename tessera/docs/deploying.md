@@ -316,10 +316,22 @@ and a part of the network is cut off, stop the revoked machine itself, or the pr
   storage on which each voter had its leases and refuses any other: the node says `otherStorage another
   storage: …` and takes no part. Its place stays empty until a change of the group's members is
   supported. The group goes on with the other two, and bears no further loss: plan the move of its state to
-  a new deployment. A directory that you move to another disk whole is the same storage.
+  a new deployment. A directory that you move whole to another disk of the same machine, as below, is
+  the same storage.
 - **Never start a node from an older copy of its data directory**, as little as the authority. The copy lacks what
-  the node acknowledged since, and nothing finds that out: requests that were answered can be lost. To move a
-  directory, stop the node first, copy it, start the node from the copy, and never start the old one again.
+  the node acknowledged since, and nothing finds that out: requests that were answered can be lost. Leave the data
+  directory out of every backup of the machine: it holds the identity of the storage, by which the authority knows
+  the voter, and that must be lost when the data are.
+- **To move a node to another disk of the same machine:**
+  1. Stop the node.
+  2. Copy its whole data directory. The identity is in two places there, `raft-begun` and `raft/storage`: see that
+     both are in the copy, and compare the copy with the original, byte by byte (`diff -r`).
+  3. On the old disk rename or remove both, `raft-begun` and `raft/storage`. A node that finds its log and no
+     identity does not start: it says `no identity of its storage`.
+  4. Only then start the node from the copy, and never start the old one again.
+
+  With these steps no two copies of a voter run, which §2.1 asks a deployment to see to. **Not to another machine:**
+  a node's key never leaves its machine (§6.5.3), so a node whose machine is replaced is one whose data are lost.
 - **A revoked voter counts as one that is down**: a group of three goes on with two, and stops if
   another one ends. Bring it back soon.
 - **A restored backup or a copied disk** may hold a key that was used elsewhere: revoke the machine.

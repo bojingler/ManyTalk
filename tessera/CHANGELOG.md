@@ -48,6 +48,9 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   lease ended while the checkpoint took the place of what it had written, reported the entries that came next as
   eligible, and the leader counted it. Nothing rests on that rule before there are restorations.
 
+- **A directory without the identity of its storage does not start.** A node that found its log and neither copy of the
+  identity drew a new one and ran on; the identity authority then refused it. It stops now. So a node can be moved to
+  another disk of its machine: `deploying.md` has the steps, the last but one of which makes the old copy unusable.
 - **What the old machines still show can be judged** (package `Tessera-Recovery`): which entries of a fenced lineage's log
   were committed, which were provably not, and which stay unknown, from what each voter left behind; and from that, for a
   request key, whether it completed or was never admitted. Bytes at a majority show nothing, a missing record shows

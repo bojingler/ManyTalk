@@ -7708,6 +7708,16 @@ what stands under *Amended*.
   across a task's boundary. In a `parallelCollect:` without one, the first lost answer ends the other callbacks, whose
   requests are then uncertain to the caller.
 
+## Implementation notes: a storage without its identity (2026-12-30)
+
+A voter's leases are bound to one storage (T79), known by an identity that is drawn at the first start and kept twice, in the
+log's directory and beside it. One missing copy is written again from the other. With both missing, the store took what it found
+for a first start and drew another identity, although a vote or a log lay there. It stops now (`TesseraFileStore >> open`,
+`isUntouched`); a first start that ended between its first vote record and the identity still begins. Two things rest on it: a
+node that was moved to another disk is made unusable on the old one by taking the two files away (§2.1 asks a deployment to say
+how it keeps two copies of a voter from running), and a part of a copied directory is no voter. The administrator allows such a
+move to another disk of the same machine alone.
+
 ## Implementation notes of slice 9e1 (what a recovered log shows; TM9; 2026-12-30)
 
 A restoration has to say of every request of the old lineage whether it was carried out, and may say so only on evidence

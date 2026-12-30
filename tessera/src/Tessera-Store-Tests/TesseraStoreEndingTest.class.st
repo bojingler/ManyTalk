@@ -276,6 +276,31 @@ TesseraStoreEndingTest >> testACheckpointThatEndsAtTheEligibleEntryInAnotherTerm
 ]
 
 { #category : #tests }
+TesseraStoreEndingTest >> testAVoterWithoutItsIdentityDoesNotStart [
+	"A node was moved to another disk, and both copies of the identity were taken away from the old one: what is left there does not start, with a vote alone or with a log, and draws no identity of its own. With both back it is the storage that it was. What a first start leaves that ended before the identity was written begins as one."
+	| disk var store id paths kept |
+	disk := TesseraMemoryDisk empty.
+	store := self storeOn: disk.
+	paths := { store begunPath. store innerBegunPath }.
+	paths do: [ :path | disk delete: path ].
+	store := self storeOn: disk.
+	self deny: store isStopped.
+	id := store storageId.
+	kept := paths collect: [ :path | disk read: path from: 0 count: 1000 ].
+	{ [ store setTerm: 1 vote: 1 by: #w ]. [ store append: (self entry: 1 term: 1) by: #w ] } do: [ :step |
+		store := self storeOn: disk.
+		store attach: #w.
+		step value.
+		paths do: [ :path | disk delete: path ].
+		store := self storeOn: disk.
+		self assert: store isStopped.
+		self assert: (store fault includesSubstring: 'no identity').
+		self assert: (paths allSatisfy: [ :path | (disk sizeOf: path) isNil ]).
+		paths with: kept do: [ :path :bytes | disk replace: path bytes: bytes ].
+		self assert: (self storeOn: disk) storageId equals: id ]
+]
+
+{ #category : #tests }
 TesseraStoreEndingTest >> testAJournalWhoseLogIsGoneIsNoNewOne [
 	"The identity authority's journal says after each entry how many it holds. With its log file gone, empty, or short of its last entry or half of it, it stops, and does not give out again what it had given out."
 	{ [ :disk :path | disk delete: path ]. [ :disk :path | disk truncate: path to: 0 ]. [ :disk :path | disk truncate: path to: (disk sizeOf: path) - 1 ]. [ :disk :path | disk truncate: path to: (disk sizeOf: path) // 2 ] } do: [ :loss |

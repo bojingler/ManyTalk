@@ -251,14 +251,22 @@ TesseraFileStore >> open [
 					ifTrue: [ self writeTerm: 0 vote: nil ]
 					ifFalse: [ self stopWith: 'the files of node ' , node printString , ' under ' , prefix , ' are gone, and with them what it acknowledged and voted for: it stops, and must not begin anew' ] ]
 			ifFalse: [ self stopWith: 'node ' , node printString , ' has log entries but no term-and-vote record: it stops' ] ].
+	(fault isNil and: [ storageId isNil and: [ self isUntouched not ] ]) ifTrue: [
+		self stopWith: 'node ' , node printString , ' has a log or a vote under ' , prefix , ' and no identity of its storage, in ' , self begunPath , ' nor in ' , self innerBegunPath , ': it was moved to another disk, or this is a part of a copy; it stops' ].
 	(fault isNil and: [ begunWhole not ]) ifTrue: [
 		storageId isNil ifTrue: [ storageId := self class newStorageId ].
 		self writeBegun ]
 ]
 
 { #category : #opening }
+TesseraFileStore >> isUntouched [
+	"Whether I hold nothing but what a first start writes before the identity of the storage: a process that ended between the two is still in its first start (open)."
+	^ term = 0 and: [ vote isNil and: [ epoch = 0 and: [ restoring = 0 and: [ base = 0 and: [ locations isEmpty and: [ checkpoints isEmpty and: [ eligibility isNil ] ] ] ] ] ] ]
+]
+
+{ #category : #opening }
 TesseraFileStore >> openBegun [
-	"Which storage I am (storageId), from two copies: the file beside my directory (begunPath) and one inside it. Neither exists on a first start. One that is missing or damaged is written again from the other once I am open (writeBegun), so that no such loss makes an intact voter a stranger to the identity authority; a directory that was emptied leaves the first and is told by the vote that is missing (open). Two that differ, or a damaged one alone, stop me."
+	"Which storage I am (storageId), from two copies: the file beside my directory (begunPath) and one inside it. Neither exists on a first start, and where neither does beside a log or a vote I stop: whoever moves a node to another disk takes both away from the old one, so that nobody starts it again (open; deploying.md). One that is missing or damaged is written again from the other once I am open (writeBegun), so that no such loss makes an intact voter a stranger to the identity authority; a directory that was emptied leaves the first and is told by the vote that is missing (open). Two that differ, or a damaged one alone, stop me."
 	| outer inner |
 	outer := self readBegunAt: self begunPath.
 	inner := self readBegunAt: self innerBegunPath.
