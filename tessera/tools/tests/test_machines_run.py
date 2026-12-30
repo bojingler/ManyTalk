@@ -195,7 +195,8 @@ class Lines(unittest.TestCase):
                 asked.append(line)
                 return ["/bin/echo", "7"]
 
-        machine = machines.inventory_from(json.dumps(EXAMPLE))[0][0]
+        example = with_machine(1, system=machines.THIS_SYSTEM)
+        machine = machines.inventory_from(example)[0][0]
         machine.system, machine.reach = Windows(), Told("second")
         machine.do("list", "Get-ChildItem")
         self.assertEqual(asked, [Windows().line("Get-ChildItem")])
@@ -234,6 +235,35 @@ class Lines(unittest.TestCase):
         for system in machines.SYSTEMS.values():
             said = system.kill("/run/process-1") + system.kill("/run/process-1", True)
             self.assertIsNone(re.search(r"pkill|killall|taskkill|-Name|-ProcessName", said))
+
+
+@unittest.skipIf(machines.THIS_SYSTEM not in machines.SYSTEMS, "needs /bin/sh")
+class Ports(Scratch):
+    def naming(self, *ports: int):
+        """A system that names these ports as free ones, in this order."""
+        named = iter(ports)
+
+        def server(*_, **__):
+            port = next(named)
+            return types.SimpleNamespace(getsockname=lambda: ("127.0.0.1", port), close=lambda: None)
+
+        return mock.patch.object(machines.socket, "create_server", server)
+
+    def test_a_port_is_drawn_for_one_machine_alone(self):
+        """What was drawn is given back at once, so that the system may name it again."""
+        with self.naming(*range(5001, 5006), *range(5001, 5011), 5010, 5003, *range(5011, 5016)):
+            read = self.here()
+        drawn = [port for machine in read for port in machine.ports.values()]
+        self.assertEqual(drawn, list(range(5001, 5016)))
+
+    def test_a_port_that_the_inventory_gives_is_not_drawn(self):
+        self.here()
+        given = json.loads(self.inventory)
+        given["machines"][2]["ports"] = dict(zip(machines.PORTS, range(5001, 5006)))
+        with self.naming(*range(5004, 5016)):
+            read, _ = machines.inventory_from(json.dumps(given))
+        self.assertEqual(list(read[0].ports.values()), list(range(5006, 5011)))
+        self.assertEqual(list(read[1].ports.values()), list(range(5011, 5016)))
 
 
 @unittest.skipIf(machines.THIS_SYSTEM not in machines.SYSTEMS, "needs /bin/sh")

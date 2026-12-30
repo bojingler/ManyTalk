@@ -640,7 +640,8 @@ def inventory_from(text: str) -> tuple[list[Machine], dict[str, int]]:
     """The machines, ordered by number, and which of them has the authority and which the caller."""
     try:
         given = json.loads(text)
-        machines = [_machine_from(each) for each in given["machines"]]
+        taken = {int(p) for each in given["machines"] for p in (each.get("ports") or {}).values()}
+        machines = [_machine_from(each, taken) for each in given["machines"]]
         roles = {role: int(given[role]) for role in ("authority", "caller")}
     except (KeyError, TypeError, ValueError, AttributeError) as failure:
         raise Failed(f"the inventory does not read: {type(failure).__name__}: {failure}") from None
@@ -664,7 +665,7 @@ def inventory_from(text: str) -> tuple[list[Machine], dict[str, int]]:
     return machines, roles
 
 
-def _machine_from(given: dict) -> Machine:
+def _machine_from(given: dict, taken: set[int]) -> Machine:
     if unknown := set(given) - _KEYS:
         raise ValueError(f"unknown: {', '.join(sorted(unknown))}")
     reach = Here() if given["reach"] == "here" else Ssh(_alias(given["reach"]["ssh"]))
@@ -681,7 +682,7 @@ def _machine_from(given: dict) -> Machine:
     if ipaddress.ip_address(address).is_unspecified:
         raise ValueError("an address of the machine, not all of them")
     if reach.kind == "here":
-        ports = given.get("ports") or _free_ports(address)
+        ports = given.get("ports") or _free_ports(address, taken)
         given = {"tools": str(Path(__file__).resolve().parent), **given}
     else:
         ports = given["ports"]
@@ -703,13 +704,20 @@ def _alias(text: str) -> str:
     return text
 
 
-def _free_ports(address: str) -> dict[str, int]:
+def _free_ports(address: str, taken: set[int]) -> dict[str, int]:
+    """A free port for each purpose, none of the inventory's others: what was drawn for one machine
+    is given back at once, and the system may well name it again for the next."""
     if not ipaddress.ip_address(address).is_loopback:
         raise ValueError("ports, for an address beyond loopback")
     family = socket.AF_INET6 if ":" in address else socket.AF_INET
-    held = [socket.create_server((address, 0), family=family) for _ in PORTS]
+    held, found = [], []
     try:
-        return {name: each.getsockname()[1] for name, each in zip(PORTS, held)}
+        while len(found) < len(PORTS):
+            held.append(socket.create_server((address, 0), family=family))
+            if (port := held[-1].getsockname()[1]) not in taken:
+                found.append(port)
     finally:
         for each in held:
             each.close()
+    taken.update(found)
+    return dict(zip(PORTS, found))

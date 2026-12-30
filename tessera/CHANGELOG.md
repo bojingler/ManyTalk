@@ -58,6 +58,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   term that is shown committed at its place was never committed, and neither was what follows it in its log. It is the judgement
   alone: nothing restores yet.
 
+### The runs across machines
+
+- **The ports drawn for one machine of an inventory are not drawn for another.** `machines.py` gave each machine's free
+  ports back before it asked for the next one's, and on Linux about one inventory in 85 named one twice and was refused:
+  `two of the inventory's ports are the same place`. It concerned inventories whose machines are directories of this one.
+
 ### With ManyTalk 0.11's changes to the kernel (after the merge)
 
 - **Images have to be built anew:** the runtime layout is 16. The stand-in is as it was in layout 15, and the bytes of
