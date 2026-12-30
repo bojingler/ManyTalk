@@ -423,6 +423,51 @@ TesseraRequestsTest >> testAnArrayThatHoldsItselfIsRefused [
 ]
 
 { #category : #tests }
+TesseraRequestsTest >> testWhatBecomesOfARequestWhoseAnswerMayNotCross [
+	"Foundation §1.12: 'Where the answer of the block may not cross, nothing that the block changed is kept. The request is recorded as rejected, except where the answer passes a bound of the home, such as the one on nesting: then nothing is recorded under its key (TESSERA §1.3).' A collection is refused for what it is, and the same key gets the same refusal. An answer that nests too deep, and an Array that holds itself, which nests without end, leave the key to another request."
+	| shop |
+	shop := root.
+	2 timesRepeat: [
+		self assert: (self rejectionOf: [
+			Tessera atomicOn: shop requestId: (session requestId: 'a') do: [ shop bump. OrderedCollection with: 1 ] ]) equals: { 1. { #resultNotAValue. #OrderedCollection } }.
+		self assert: root sold equals: 0 ].
+	self should: [ self on: root request: 'a' send: #bump with: {  } ] raise: TesseraRequestIdConflict.
+	{ [ shop bump. shop nest: 2048 around: 1 ]. [ shop bump. shop arrayThatHoldsItself ] } withIndexDo: [ :block :i | | token |
+		token := 'b' , i printString.
+		2 timesRepeat: [
+			self
+				assert: ([ Tessera atomicOn: shop requestId: (session requestId: token) do: block ] on: TesseraUnavailable do: [ :e | e return: e messageText ])
+				equals: 'not admitted: LimitExceeded(nesting)'.
+			self assert: root sold equals: i - 1 ].
+		self on: root request: token send: #bump with: {  }.
+		self assert: root sold equals: i ]
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testHowDeepAnArrayMayNestInEachDirection [
+	"Foundation §1.12: an Array that 'nests deeper than the encoding of a home allows' is refused. An Array takes two levels of the encoding (edition 18 R2, a tuple), and what holds it takes some more (§1.3): the result one, so that 2,047 Arrays are its 4,095 levels; the binding more for an argument, and more again for what a block has captured. One Array more is refused, on the way there before anything is sent, so that the key serves another request."
+	| shop depthOf nested |
+	shop := root.
+	depthOf := [ :array | | var depth var inner |
+		depth := 0.
+		inner := array.
+		[ inner isArray ] whileTrue: [ depth := depth + 1. inner := inner first ].
+		depth ].
+	nested := [ :depth | (1 to: depth) inject: 1 into: [ :inner :i | { inner } ] ].
+	self assert: (depthOf value: (self on: root request: 'a' send: #nest:around: with: { 2047. 1 })) equals: 2047.
+	self should: [ self on: root request: 'b' send: #nest:around: with: { 2048. 1 } ] raise: TesseraUnavailable.
+	self assert: (self on: root request: 'c' send: #sizeOf: with: { nested value: 2046 }) equals: 1.
+	self should: [ self on: root request: 'd' send: #sizeOf: with: { nested value: 2047 } ] raise: TesseraEncodingBoundError.
+	{ 2045. 2046 } withIndexDo: [ :depth :i | | captured block |
+		captured := nested value: depth.
+		block := [ shop sizeOf: captured ].
+		i = 1
+			ifTrue: [ self assert: (Tessera atomicOn: shop requestId: (session requestId: 'e') do: block) equals: 1 ]
+			ifFalse: [ self should: [ Tessera atomicOn: shop requestId: (session requestId: 'f') do: block ] raise: TesseraEncodingBoundError ] ].
+	#('b' 'd' 'f') do: [ :token | self assert: (self on: root request: token send: #sizeOf: with: { { 1. 2 } }) equals: 2 ]
+]
+
+{ #category : #tests }
 TesseraRequestsTest >> testAReferenceInAnArrayArrivesAsItsObject [
 	"§1.1.4, edition 18 R2 (kinds 5 and 7): a live reference in a tuple is one as it is by itself. In an Array among a request's arguments, however deep, or among the values that its block captures, it is the object of the turn's home, or a stand-in of another home's object; it arrived as a TesseraQualifiedReference, a value that understands none of the object's messages."
 	| widget gadget other pairs |

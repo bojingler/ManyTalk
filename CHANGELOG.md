@@ -79,8 +79,10 @@ them now: rename yours.
 - **The text says what a process does whose memory is exhausted** (§27.6.8, §27.6.10; F-34.3-908, X-27.6.10-11).
   The program is as before: the process ends without its cleanup blocks, its creator gets `ResourceExhausted`, and
   what it had borrowed is accessible again. `docs/cli.md` says so too.
-- **The text says how the block of a keyed request treats what it has captured** (§1.12): as an argument, an `Array`
-  included. The program is as before.
+- **The text says how the block of a keyed request treats what it has captured, and an answer that may not cross**
+  (§1.12). What it has captured crosses as an argument does, an `Array` included. With such an answer nothing that the
+  block changed is kept, and the request is recorded as rejected; where the answer passes a bound of the home, for
+  instance the one on nesting, nothing is recorded, and its key is free. The program is as before.
 
 ### Fixed
 
