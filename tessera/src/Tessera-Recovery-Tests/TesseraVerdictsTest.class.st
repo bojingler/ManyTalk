@@ -39,6 +39,58 @@ TesseraVerdictsTest >> testAMinorityOfIntactVotersShowsNotCommitted [
 ]
 
 { #category : #tests }
+TesseraVerdictsTest >> testAnEntryBesideACommittedOneWasNeverCommitted [
+	"Finding 45: another term is shown committed at the entry's index, or at that of an entry before it in its log. What lies before the first such index stays open. A checkpoint alone does not tell the committed entry's term, and proves nothing."
+	self assert: (self judge: 'm3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- -') equals: 'c1 1.1- 1.2+ | a+ b-'.
+	self assert: (self judge: 'm3 1.1:1/1b,1/1c:3.1:1:2a 1.1:2/2a:2.2:2:1 -') equals: 'c2 2.1- 2.2+ 3.1- | a+ b- c-'.
+	self assert: (self judge: 'm3 2.2::2.2:0:2a 0.0:1/1b,1/1c:2.1:0:- 2.2::-:0:2a') equals: 'c2 1.1? 2.1- | a+ b? c-'.
+	self assert: (self judge: 'm3 1.1:1/1b:2.1:1:2a 1.1:2/2a:2.2:0:1 -') equals: 'c2 2.1? 2.2? | a+ b?'
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testAnEntryNeverCommittedIsNoKeyNotAdmitted [
+	"§6.4.4, 'From entries to keys', beside finding 45: the entry of key b is shown not committed, and the key stays open where a majority could not be read, and where another entry that carries it is open."
+	self assert: (self judge: 'm3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- - - -') equals: 'c1 1.1- 1.2+ | a+ b?'.
+	self assert: (self judge: 'm3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- 0.0:2/2a,3/3b:-:0:- - -') equals: 'c1 1.1- 1.2+ 2.3? | a+ b?'
+]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testWhatLiesBehindTheEndIsNoneOfTheLog [
+	"'Follows' means in the log as its voter would load it. What a disk can keep of a branch that was given up: nothing behind an end that was cut, since the file is shortened before the next entry is written; the segments that a leader's checkpoint replaced, where the process ended before they were deleted. And a cut entry put back by hand behind the new end, which no voter writes: its term falls, and nothing of that voter is read."
+	| disk store voter var verdicts replaced segments copy left |
+	disk := TesseraMemoryDisk empty.
+	store := self fill: (TesseraFileStore node: 1 disk: disk quota: 1000000).
+	store setTerm: 2 vote: 2 by: 1.
+	store truncateFrom: 2 by: 1.
+	store append: (self entryAt: 2 term: 2 letter: $d) acceptedIn: 2 by: 1.
+	voter := TesseraFileStore retainedVoter: 1 disk: disk prefix: 'raft'.
+	self assert: { voter lastIndex. voter termAt: 2 } equals: #(2 2) asArray.
+	verdicts := TesseraVerdicts of: { voter. self voter: 2 from: '0.0:1/1a,1/1b,1/1c:-:3:-'. self voter: 3 from: '-' } mechanism: 3.
+	self assert: (self textOf: verdicts letters: 'abcd') equals: 'c3 1.1+ 2.1+ 2.2- 3.1+ | a+ b+ c+ d-'.
+	disk
+		append: 'raft/log/' , (disk list: 'raft/log') last key
+		bytes: (TesseraFileStore recordOf: (TesseraFileStore bodyOf: (self entryAt: 3 term: 1 letter: $c) acceptedIn: 1))
+		sync: true.
+	self assert: (TesseraFileStore retainedVoter: 1 disk: disk prefix: 'raft') reason equals: #termsFall.
+
+	replaced := TesseraMemoryDisk empty.
+	copy := self checkpointAt: 2 term: 2 completing: 'ad'.
+	(self fill: (TesseraFileStore node: 1 disk: replaced quota: 1000000)) homes: { self home }.
+	segments := self filesOn: replaced under: 'raft/log'.
+	(TesseraFileStore node: 1 disk: replaced quota: 1000000)
+		homes: { self home };
+		attach: 2;
+		installSnapshot: { copy } cut: 2 term: 2 by: 2.
+	segments do: [ :each | replaced replace: each first bytes: (each at: 2) ].
+	replaced replace: 'raft/base' bytes: (TesseraFileStore recordOf: (TesseraFileStore bodyOfBase: 2 term: 2 replacing: true)).
+	left := self filesOn: replaced under: 'raft'.
+	verdicts := TesseraVerdicts of: { TesseraFileStore retainedVoter: 1 disk: replaced prefix: 'raft'. self voter: 2 from: '-'. self voter: 3 from: '0.0:1/1a:-:0:-' } mechanism: 3.
+	self assert: { (verdicts voters at: 1) base. (verdicts voters at: 1) lastIndex } equals: #(2 2) asArray.
+	self assert: (self textOf: verdicts letters: 'acd') equals: 'c2 1.1? | a+ c- d+'.
+	self assert: (self filesOn: replaced under: 'raft') = left description: 'reading wrote into the retained directory'
+]
+
+{ #category : #tests }
 TesseraVerdictsTest >> testWipedVotersAreNoEmptyLogs [
 	"L2739, L2740: with a majority wiped no key is proved not admitted, whatever the other holds, and one that nobody names stays open."
 	| verdicts |
@@ -64,10 +116,10 @@ TesseraVerdictsTest >> testARecordThatNamesAnotherTermCoversNothing [
 
 { #category : #tests }
 TesseraVerdictsTest >> testWhatOneLogShowsHoldsInEveryLogThatSharesIt [
-	"Raft's log matching: voter 1 knows of two commits and has compacted the first; voter 2 holds both entries and voter 3 the first, each committed by what voter 1 shows. The entry that voter 3 holds beside the second is counted: one voter of three, all read. In the last case voter 1 no longer has the first entry, and its term is known through what voter 2's log shares with it after."
+	"Raft's log matching: voter 1 knows of two commits and has compacted the first; voter 2 holds both entries and voter 3 the first, each committed by what voter 1 shows. The entry that voter 3 holds beside the second was never committed, with voter 2 read or not (finding 45). In the last case voter 1 no longer has the first entry, and its term is known through what voter 2's log shares with it after."
 	| verdicts |
 	self assert: (self judge: 'm3 1.1:1/1b:-:2:1a 0.0:1/1a,1/1b:-:0:- 0.0:1/1a,2/2c:-:0:-') equals: 'c2 1.1+ 2.1+ 2.2- | a+ b+ c-'.
-	self assert: (self judge: 'm3 1.1:1/1b:-:2:1a - 0.0:1/1a,2/2c:-:0:-') equals: 'c2 1.1+ 2.1+ 2.2? | a+ b+ c?'.
+	self assert: (self judge: 'm3 1.1:1/1b:-:2:1a - 0.0:1/1a,2/2c:-:0:-') equals: 'c2 1.1+ 2.1+ 2.2- | a+ b+ c-'.
 	verdicts := TesseraVerdicts of: { self voter: 1 from: '2.1:1/1c:-:3:2ab'. self voter: 2 from: '0.0:1/1a,1/1b,1/1c,1/1d:-:0:-'. self voter: 3 from: '-' } mechanism: 3.
 	self assert: (self textOf: verdicts letters: 'abcd') equals: 'c3 1.1+ 2.1+ 3.1+ 4.1? | a+ b+ c+ d?'.
 	self assert: ((verdicts committedEntriesAfter: 0) collect: [ :each | each index ]) asArray equals: #(1 2 3) asArray
@@ -106,8 +158,11 @@ TesseraVerdictsTest >> testEvidenceGivenOutOnAnEntryShowsItCommitted [
 
 { #category : #tests }
 TesseraVerdictsTest >> testContradictoryEvidenceIsRefusedWhole [
-	"Two logs that show different entries committed at one index; two different entries of one index and term; and a commit that no majority can have held, beside voters said to be whole (a copy taken too early, L2736): no verdict on any of it."
+	"Two logs that show different entries committed at one index, the second one's through an entry that follows it (finding 47), also where the log that holds that one no longer tells what lies before it and its term is the lower one; two different entries of one index and term; and a commit that no majority can have held, beside voters said to be whole (a copy taken too early, L2736): no verdict on any of it."
 	self should: [ self judge: 'm3 0.0:1/1a:-:1:- 0.0:2/2b:-:1:- -' ] raise: TesseraEvidenceConflict.
+	self should: [ self judge: 'm3 0.0:2/2a:-:1:- 0.0:1/1b,3/3c:-:2:- -' ] raise: TesseraEvidenceConflict.
+	self should: [ self judge: 'm3 0.0:2/2a,2/2b:-:1:- 2.1::2.1:0:2c -' ] raise: TesseraEvidenceConflict.
+	self should: [ TesseraVerdicts of: { self voter: 1 from: '0.0:2/2a:-:1:-'. self voter: 2 from: '-'. self voter: 3 from: '-' } mechanism: 3 witnesses: { { 4. 1 } } ] raise: TesseraEvidenceConflict.
 	self should: [ self judge: 'm3 0.0:1/1a:-:0:- 0.0:1/1b:-:0:- -' ] raise: TesseraEvidenceConflict.
 	self should: [ self judge: 'm3 0.0:1/1a:-:1:- 0.0::-:0:- 0.0::-:0:-' ] raise: TesseraEvidenceConflict.
 	self should: [ self judge: 'm3 1.1::-:0:1a 0.0::-:0:- 0.0::-:0:-' ] raise: TesseraEvidenceConflict.

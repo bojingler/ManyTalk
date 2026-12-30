@@ -5,7 +5,7 @@
 - by Raft's own rule: a majority accepted it from the leader of its own term, each with a write that counts. An entry of an earlier term is never shown so by a count;
 - and every entry before one that is shown, in every log that holds that one, since two logs that hold an entry of the same index and term are the same through it.
 
-What shows an entry not committed is a count alone: the voters that hold it, in their logs or possibly in their applied state, together with those that could not be read, are fewer than a majority. Everything else is open, and stays unknown: neither the number of voters that store an entry's bytes nor a missing record of eligibility says anything. (An entry beside another that is shown committed at its index could be judged by that; the text names the count alone, so I do too.)
+What shows an entry not committed is a count, the voters that hold it, in their logs or possibly in their applied state, together with those that could not be read, being fewer than a majority; or another entry, one of another term, that is shown committed at the same index, or at the index of an entry before it in a log that holds it (finding 45): had it been committed, every entry before it in that log would be too. The second needs the committed entry's term: a checkpoint alone tells that its index is committed, and not with which entry, so it proves nothing here. Everything else is open, and stays unknown: neither the number of voters that store an entry's bytes nor a missing record of eligibility says anything.
 
 committedThrough is the highest index shown committed, verdictAt:term: an entry's verdict (#committed, #notCommitted, #open), committedEntriesAfter: the entries that a restoration from a backup replays, in order and without a gap. verdictOnKey: is a key's: #completed where a committed entry or a retained checkpoint shows its completion, #sessionRetired where one shows its session compacted, #notAdmitted where every entry that carries it is shown not committed and the voters that could not be read are too few to have committed another, #open otherwise. openSessionsOf: names the sessions for which that is not yet so for every key.
 
@@ -13,7 +13,7 @@ I read nothing from a store and write nothing; the same voters give the same ans
 Class {
 	#name : #TesseraVerdicts,
 	#superclass : #IdentityObject,
-	#instVars : [ 'voters', 'mechanism', 'witnesses', 'own', 'keysOfHomes' ],
+	#instVars : [ 'voters', 'mechanism', 'witnesses', 'own', 'stale', 'keysOfHomes' ],
 	#category : 'Tessera-Recovery'
 }
 
@@ -67,9 +67,22 @@ TesseraVerdicts >> committedThrough [
 
 { #category : #entries }
 TesseraVerdicts >> verdictAt: anIndex term: aTerm [
-	"#committed, #notCommitted or #open for the entry of aTerm at anIndex."
-	(self committedTermAt: anIndex) = aTerm ifTrue: [ ^ #committed ].
+	"#committed, #notCommitted or #open for the entry of aTerm at anIndex: not committed where the entry shown committed there, or beside an entry before it in its log, is of another term, whatever the count (§6.4.4; finding 45), and else by the count."
+	| known |
+	known := self committedTermAt: anIndex.
+	known = aTerm ifTrue: [ ^ #committed ].
+	(known notNil or: [ self isStaleAt: anIndex term: aTerm ]) ifTrue: [ ^ #notCommitted ].
 	^ (self possibleHoldersAt: anIndex term: aTerm) + self unreadCount < self majority ifTrue: [ #notCommitted ] ifFalse: [ #open ]
+]
+
+{ #category : #entries }
+TesseraVerdicts >> isStaleAt: anIndex term: aTerm [
+	"Whether a log that holds the entry of aTerm at anIndex leaves the committed one at that index or before it (staleFrom:)."
+	1 to: voters size do: [ :i | | first voter |
+		first := stale at: i.
+		voter := voters at: i.
+		(first notNil and: [ anIndex >= first and: [ (voter hasEntryAt: anIndex) and: [ (voter termAt: anIndex) = aTerm ] ] ]) ifTrue: [ ^ true ] ].
+	^ false
 ]
 
 { #category : #entries }
@@ -153,7 +166,20 @@ TesseraVerdicts >> setVoters: someVoters mechanism: aMechanism witnesses: someTr
 	[ self spread ] whileTrue.
 	self checkAgreement.
 	self checkWitnesses.
-	self checkHeld
+	self checkRising.
+	self checkHeld.
+	stale := ((1 to: voters size) collect: [ :i | self staleFrom: i ]) asArray
+]
+
+{ #category : #initialization }
+TesseraVerdicts >> staleFrom: aPosition [
+	"The first index at which the log of the voter at aPosition holds an entry of another term than the one shown committed there, nil where none is known. No entry from there on was ever committed: index and term together fix all that lies before an entry (Raft's log matching), and with an entry every one before it is committed. The log is the one that the voter itself would load (TesseraRetainedVoter)."
+	| voter |
+	voter := voters at: aPosition.
+	(own at: aPosition) + 1 to: (voter lastIndex min: self committedThrough) do: [ :index | | known |
+		known := self committedTermAt: index.
+		(known notNil and: [ known ~= (voter termAt: index) ]) ifTrue: [ ^ index ] ].
+	^ nil
 ]
 
 { #category : #initialization }
@@ -213,7 +239,7 @@ TesseraVerdicts >> sharedFrom: from to: to [
 
 { #category : #initialization }
 TesseraVerdicts >> checkAgreement [
-	"Two logs shown committed through an index hold the same entries as far as both go (Raft's state machine safety), and two entries of one index and term are the same: refused where they are not (TesseraEvidenceConflict)."
+	"Two logs shown committed through an index, by an entry there or by one that follows it, hold the same entries as far as both go (Raft's state machine safety; finding 47), and two entries of one index and term are the same: refused where they are not (TesseraEvidenceConflict)."
 	1 to: voters size do: [ :i |
 		i + 1 to: voters size do: [ :j | | one other var low |
 			one := voters at: i.
@@ -237,6 +263,23 @@ TesseraVerdicts >> checkHeld [
 		((through = 0 or: [ (self possibleHoldersAt: through term: (voter termAt: through)) + self unreadCount >= self majority ])
 			and: [ reaching + self unreadCount >= self majority ]) ifFalse: [
 				^ TesseraEvidenceConflict new signal: 'voter ' , voter node printString , ' shows the log committed through ' , (through max: covered) printString , ', which too few of the others hold: one of them is not a voter of this lineage as it stood at its fence' ] ]
+]
+
+{ #category : #initialization }
+TesseraVerdicts >> checkRising [
+	"The terms along one log never fall. So an entry shown committed after another one, in a lower term, contradicts it although no log tells what it holds at the first one's index: with it an entry of no higher term is committed there (finding 47). Each voter shows a stretch of the committed log, from its base to what it is shown to have committed, and a witness shows one entry; where two stretches meet they agree (checkAgreement, checkWitnesses), so a stretch is compared with the furthest one that ends before it."
+	| stretches var furthest |
+	stretches := OrderedCollection new.
+	1 to: voters size do: [ :i | | voter from |
+		voter := voters at: i.
+		from := voter base max: 1.
+		(own at: i) >= from ifTrue: [ stretches add: { from. voter termAt: from. own at: i. voter termAt: (own at: i) } ] ].
+	witnesses do: [ :each | stretches add: { each first. each last. each first. each last } ].
+	furthest := { 0. 0. 0. 0 }.
+	(stretches asArray sorted: [ :a :b | a first <= b first ]) do: [ :each |
+		((furthest at: 3) < each first and: [ (furthest at: 4) > (each at: 2) ]) ifTrue: [
+			^ TesseraEvidenceConflict new signal: 'the log is shown committed at index ' , (furthest at: 3) printString , ' in term ' , (furthest at: 4) printString , ' and at index ' , each first printString , ' in the earlier term ' , (each at: 2) printString , ': one of the voters is not a voter of this lineage as it stood at its fence' ].
+		(each at: 3) > (furthest at: 3) ifTrue: [ furthest := each ] ]
 ]
 
 { #category : #initialization }

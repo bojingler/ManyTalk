@@ -17,7 +17,9 @@
 //! hold an entry as eligible, accepted from the leader of the entry's own term (L1769; L1698); that two
 //! logs which hold an entry of one index and term are the same through it (Raft's log matching). An
 //! entry is not committed where those that hold it, in their logs or in their applied state, and those
-//! that could not be read are fewer than a majority (L1770), and on that count alone. A copy's cut
+//! that could not be read are fewer than a majority (L1770), or where an entry of another term is shown
+//! committed at its index, or at that of an entry before it in a log that holds it (finding 45, which the
+//! next text answers so). A copy's cut
 //! shows that its index is committed, and not that its voter's own log is: a voter that took a
 //! leader's checkpoints begins its log after the least of their cuts, and may keep a stale entry above
 //! it.
@@ -100,7 +102,7 @@
 //!
 //! Each [`Fault`] is a switch, in the group or in the reconciliation. `every_fault_is_found` finds those
 //! of §7.8 (L2992 to L2997) and of §7.6 (L2736, L2740) that concern what a log shows, each with a
-//! shortest run; `what_the_verdicts_rest_on` finds three that the specification does not list.
+//! shortest run; `what_the_verdicts_rest_on` finds four that the specification does not list.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -440,6 +442,9 @@ enum Fault {
     /// Not in §7.8's list: a copy's cut is taken as showing that the voter's own log is committed up
     /// to it, where another voter made the copy.
     CutCoversOwnLog,
+    /// Not in §7.8's list: an index that a voter's applied state covers is taken as showing that a stored
+    /// entry there is another than the committed one, although nothing shows the committed one's term.
+    CutRefutes,
     /// Not in §7.8's list: a voter compares a candidate's log with the eligible part of its own log
     /// alone, and not with all that it stores. L1698's rule rests on the comparison with all of it.
     VoteByEligible,
@@ -538,11 +543,27 @@ fn judge_with(e: &Evidence, fault: Option<Fault>) -> Verdicts {
             .filter(|v| silent(v) || v.as_ref().is_some_and(|v| holds(v, i, t)))
             .count()
     };
+    let beside = |i: u8, t: u8| {
+        let mut there = shown.range((i, 0)..=(i, u8::MAX));
+        there.any(|&(_, other)| other != t)
+    };
     let sign = |i: u8, t: u8| {
         if shown.contains(&(i, t)) {
             return Sign::Committed;
         }
-        if possible(i, t) < majority {
+        // "Shown not committed, by another entry" (finding 45): an entry of another term is shown
+        // committed at the index, or beside an entry before it in a log that holds it. An index covered
+        // by a copy, or lying below a base, shows no term.
+        let another = beside(i, t)
+            || read
+                .iter()
+                .filter(|v| v.get(i).is_some_and(|h| h.term == t))
+                .any(|v| (v.base + 1..i).any(|j| v.term_at(j).is_some_and(|u| beside(j, u))))
+            || fault == Some(Fault::CutRefutes)
+                && read
+                    .iter()
+                    .any(|v| i <= v.applied() && v.term_at(i).is_none());
+        if another || possible(i, t) < majority {
             Sign::NotCommitted
         } else {
             Sign::Open
@@ -551,13 +572,14 @@ fn judge_with(e: &Evidence, fault: Option<Fault>) -> Verdicts {
     let signs: Vec<(u8, u8, Sign)> = entries.keys().map(|&(i, t)| (i, t, sign(i, t))).collect();
 
     // Evidence that Raft allows no history to leave: one of the voters read is not what the record of
-    // what was kept says (L1676), and nobody can tell which. Two entries shown committed at one index;
+    // what was kept says (L1676), and nobody can tell which. Two entries shown committed at one index, or
+    // a later one in a lower term, whose own log has another entry at the first one's index (finding 47);
     // two entries of one index and term that differ; a commit that a majority cannot have held, since a
     // voter loses what it acknowledged only to its checkpoint or in a rebuild.
-    let two_at_an_index = shown
+    let two_committed = shown
         .iter()
         .zip(shown.iter().skip(1))
-        .any(|(a, b)| a.0 == b.0);
+        .any(|(a, b)| a.0 == b.0 || a.1 > b.1);
     let differ = entries.values().any(|k| k.count_ones() > 1)
         || read.iter().any(|v| {
             (v.base + 1..)
@@ -570,7 +592,7 @@ fn judge_with(e: &Evidence, fault: Option<Fault>) -> Verdicts {
             .filter(|v| silent(v) || v.as_ref().is_some_and(|v| v.last().max(v.applied()) >= i))
             .count()
     };
-    let refused = two_at_an_index
+    let refused = two_committed
         || differ
         || shown.iter().any(|&(i, t)| possible(i, t) < majority)
         || read.iter().any(|v| reach(v.applied()) < majority);
@@ -1771,15 +1793,16 @@ impl<const N: usize> Group<N> {
     }
 }
 
-/// What Raft's rules show of an evidence's entries besides the count of L1770: for an entry, whether
-/// it is committed, and the kind of reasoning that shows it. The verdict uses none of this.
+/// What Raft's rules show of an evidence's entries besides what the verdict uses: for an entry, whether
+/// it is committed, and the kind of reasoning that shows it.
 struct Beyond<'a> {
     e: &'a Evidence,
     read: Vec<&'a Readable>,
     shown: BTreeMap<(u8, u8), (bool, &'static str)>,
 }
 
-const ANOTHER: &str = "another entry is shown committed at its index";
+const ANOTHER: &str =
+    "another entry is committed at its index, or at that of an entry before it in its log";
 const LATER: &str =
     "an entry of a later leader stands at its index, which holds all that is committed";
 const FALLING: &str = "a base above it has an earlier term, and terms never fall";
@@ -2504,7 +2527,8 @@ fn every_fault_is_found() {
 }
 
 /// What the verdicts rest on besides, each shown by what falls without it: that the evidence says
-/// which voter was rebuilt; that a copy's cut says nothing of its voter's own log; and that a voter
+/// which voter was rebuilt; that a copy's cut says nothing of its voter's own log, neither that it is
+/// committed nor that it is not; and that a voter
 /// compares a candidate's log with all that it stores, validated or not (Raft's election restriction),
 /// without which the majority of L1698 does not commit.
 #[test]
@@ -2532,6 +2556,17 @@ fn what_the_verdicts_rest_on() {
             ..with(Fault::CutCoversOwnLog)
         },
         &[V1_],
+    );
+    finds(
+        Config {
+            longest: 2,
+            proposals: 2,
+            checkpoints: 1,
+            any_unread: true,
+            every_step: false,
+            ..with(Fault::CutRefutes)
+        },
+        &[V2_],
     );
     finds(
         Config {
@@ -2690,8 +2725,12 @@ m3 0.0:1/1a,1/1b:2.1:0:- 0.0:1/1a,1/2b:2.1:0:- 0.0::-:0:- => c1 1.1+ 2.1? | a+ b
 # Two logs that hold an entry of one index and term are the same through it.
 m3 0.0:1/1a,2/2b:-:2:- 0.0:1/2a,2/2b:-:0:- 0.0:2/2c:-:0:- => c2 1.1+ 1.2- 2.2+ | a+ b+ c-
 m3 2.2::2.2:0:2ab 0.0:1/1a,2/2b,2/2c:-:0:- 0.0:1/1a:-:0:- => c2 1.1+ 2.2+ 3.2- | a+ b+ c-
-# An entry is not committed on the count alone, although another entry of its index is committed.
-m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- - => c1 1.1? 1.2+ | a+ b?
+# An entry beside one of another term that is shown committed at its index is not committed, whatever
+# the count (finding 45). Its key may still be open: too many voters are not read, or another entry
+# carries it (L1772).
+m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- - => c1 1.1- 1.2+ | a+ b-
+m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- - - - => c1 1.1- 1.2+ | a+ b?
+m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- 0.0:2/2a,3/3b:-:0:- - - => c1 1.1- 1.2+ 2.3? | a+ b?
 m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- 0.0:2/2a:-:0:- => c1 1.1- 1.2+ | a+ b-
 # A base past an index whose entry nothing shows: its voter may hold any entry of that index.
 m3 2.1::2.1:0:2a 0.0:1/1a:1.1:0:- 2.1::-:0:2a => c2 1.1? | a+
@@ -2706,14 +2745,19 @@ m3 0.0::-:0:2a 0.0:1/1b:1.1:0:- 2.1::-:0:2a => c2 1.1? | a+ b?
 m3 0.0::-:0:2a 0.0:1/1b,1/1c:1.1:0:- 0.0:1/1b:1.1:0:- => c2 1.1+ 2.1? | a+ b+ c?
 m3 1.1::1.1:1:3ab 0.0:1/1a:-:0:- - => c3 1.1+ | a+ b+
 m3 1.1:1/1b:2.1:1:2a 1.1:2/2a:2.2:0:1 - => c2 2.1? 2.2? | a+ b?
-# The same, and the entry at the cut is shown to be another. The voter's own log still holds the stale
-# one, and L1770 counts those that hold an entry \"in their stored logs or in their applied state\".
-m3 1.1:1/1b:2.1:1:2a 1.1:2/2a:2.2:2:1 - => c2 2.1? 2.2+ | a+ b?
-m3 1.1:1/1b,1/1c:3.1:1:2a 1.1:2/2a:2.2:2:1 - => c2 2.1? 2.2+ 3.1? | a+ b? c?
-# Evidence that contradicts itself is refused whole: two entries committed at one index; two entries of
+# The same, and the entry at the cut is shown to be another: the stale one is not committed, and
+# neither is what follows it in its log (finding 45). What stands at the same index in a log that does
+# not hold the stale entry stays open.
+m3 0.0:2/2a,2/2d:-:1:- 0.0:1/1b,1/1c:-:0:- - => c1 1.1- 1.2+ 2.1- 2.2? | a+ b- c- d?
+m3 1.1:1/1b:2.1:1:2a 1.1:2/2a:2.2:2:1 - => c2 2.1- 2.2+ | a+ b-
+m3 1.1:1/1b,1/1c:3.1:1:2a 1.1:2/2a:2.2:2:1 - => c2 2.1- 2.2+ 3.1- | a+ b- c-
+# Evidence that contradicts itself is refused whole: two entries committed at one index, by themselves or
+# through one that follows (finding 47); two entries of
 # one index and term; a commit that too few of the voters hold for a majority ever to have held it, as a
 # copy taken too early or a disk set back leaves it (L2736). With a voter unread it is no contradiction.
 m3 0.0:1/1a:-:1:- 0.0:2/2b:-:1:- - => refused
+m3 0.0:2/2a:-:1:- 0.0:1/1b,3/3c:-:2:- - => refused
+m3 0.0:2/2a,2/2b:-:1:- 2.1::2.1:0:2c - => refused
 m3 2.1::-:0:2a 0.0:1/1a,2/2b:-:2:- - => refused
 m3 0.0:1/1a:-:0:- 0.0:1/1b:-:0:- - => refused
 m3 0.0:1/1a:-:0:- 0.0:1/1_:-:0:- - => refused

@@ -31,7 +31,7 @@ TesseraRetainedVoter class >> node: aNode store: aStore [
 
 { #category : #'instance creation' }
 TesseraRetainedVoter class >> node: aNode unread: aReason [
-	"A voter that could not be read: aReason, a Symbol, is the deployment's (#wiped, #notRetained, #copiedTooEarly, #startedAgain, #givenUp) or #damaged."
+	"A voter that could not be read: aReason, a Symbol, is the deployment's (#wiped, #notRetained, #copiedTooEarly, #startedAgain, #givenUp), or what reading it found: #damaged, #termsFall."
 	^ self basicNew
 		setNode: aNode reason: aReason base: 0 term: 0 entries: #() accepted: #() eligibility: nil committed: 0 copies: #() restoring: false;
 		complete
@@ -39,7 +39,8 @@ TesseraRetainedVoter class >> node: aNode unread: aReason [
 
 { #category : #'instance creation' }
 TesseraRetainedVoter class >> node: aNode base: anIndex term: aTerm entries: someEntries accepted: someTerms eligibility: aRecordOrNil committed: aPosition copies: someCopies restoring: aBoolean [
-	"The parts of node:store:, as they are: someEntries the log's after the base, someTerms the term each was accepted in, aRecordOrNil { logIndex. logTerm. term. vote }, someCopies { home. cut. C. content } each."
+	"The parts of node:store:, as they are: someEntries the log's after the base, someTerms the term each was accepted in, aRecordOrNil { logIndex. logTerm. term. vote }, someCopies { home. cut. C. content } each. No voter's log has a term that falls: where one does, its storage is damaged or the program has a fault, and the voter counts as one that could not be read (#termsFall), a reason of its own that the deployment is told."
+	(self isRising: someEntries from: aTerm) ifFalse: [ ^ self node: aNode unread: #termsFall ].
 	^ self basicNew
 		setNode: aNode
 			reason: nil
@@ -52,6 +53,17 @@ TesseraRetainedVoter class >> node: aNode base: anIndex term: aTerm entries: som
 			copies: (someCopies collect: [ :each | each asReadOnlyCopy ]) asArray asReadOnlyCopy
 			restoring: aBoolean;
 		complete
+]
+
+{ #category : #testing }
+TesseraRetainedVoter class >> isRising: someEntries from: aTerm [
+	"Whether the terms of someEntries, after a base of aTerm, never fall."
+	| var last |
+	last := aTerm.
+	someEntries do: [ :each |
+		each term < last ifTrue: [ ^ false ].
+		last := each term ].
+	^ true
 ]
 
 { #category : #accessing }

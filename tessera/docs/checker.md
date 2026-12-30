@@ -1704,12 +1704,12 @@ shown committed, what is shown not committed, and what stays open. Its model let
 every step of a voter apart from the next — the durable write, the validation, the record of eligibility with the commit
 position, a stop, a loss, a rebuild, a checkpoint of its own or a leader's — and judges each state after the fence for every
 set of voters that could not be read. Nothing is shown committed that was not (V1), nothing shown not committed that was (V2),
-no answered key is proved not admitted (V3), and no evidence that a history leaves is refused as contradictory (V5). Eleven
-deliberate faults are each found with a shortest run: those of L2992 to L2997, L2736 and L2740, and three that §7.8 does not
+no answered key is proved not admitted (V3), and no evidence that a history leaves is refused as contradictory (V5). Twelve
+deliberate faults are each found with a shortest run: those of L2992 to L2997, L2736 and L2740, and four that §7.8 does not
 list. One of these is worth knowing: a voter that compares a candidate's log only with the validated part of its own lets two
 entries be committed at one index.
 
-The two reconciliations share the 236 cases of `verdicts.txt` and nothing else. After a change of the rules:
+The two reconciliations share the 241 cases of `verdicts.txt` and nothing else. After a change of the rules:
 `MANYTALK_UPDATE_GOLDEN=1 cargo test -p mt-conformance --test tessera_verdict_model` writes the file anew, and the lines go
 into the image's class; a test on either side fails until both agree. How tight the verdicts are is printed and not
 required: some entries stay open although every history of the model agrees on them, most of them because a voter may have

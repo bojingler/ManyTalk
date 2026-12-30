@@ -67,8 +67,12 @@ m3 0.0:1/1a,1/1b:2.1:0:- 0.0:1/1a,1/2b:2.1:0:- 0.0::-:0:- => c1 1.1+ 2.1? | a+ b
 # Two logs that hold an entry of one index and term are the same through it.
 m3 0.0:1/1a,2/2b:-:2:- 0.0:1/2a,2/2b:-:0:- 0.0:2/2c:-:0:- => c2 1.1+ 1.2- 2.2+ | a+ b+ c-
 m3 2.2::2.2:0:2ab 0.0:1/1a,2/2b,2/2c:-:0:- 0.0:1/1a:-:0:- => c2 1.1+ 2.2+ 3.2- | a+ b+ c-
-# An entry is not committed on the count alone, although another entry of its index is committed.
-m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- - => c1 1.1? 1.2+ | a+ b?
+# An entry beside one of another term that is shown committed at its index is not committed, whatever
+# the count (finding 45). Its key may still be open: too many voters are not read, or another entry
+# carries it (L1772).
+m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- - => c1 1.1- 1.2+ | a+ b-
+m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- - - - => c1 1.1- 1.2+ | a+ b?
+m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- 0.0:2/2a,3/3b:-:0:- - - => c1 1.1- 1.2+ 2.3? | a+ b?
 m3 0.0:2/2a:1.2:1:- 0.0:1/1b:1.1:0:- 0.0:2/2a:-:0:- => c1 1.1- 1.2+ | a+ b-
 # A base past an index whose entry nothing shows: its voter may hold any entry of that index.
 m3 2.1::2.1:0:2a 0.0:1/1a:1.1:0:- 2.1::-:0:2a => c2 1.1? | a+
@@ -83,14 +87,19 @@ m3 0.0::-:0:2a 0.0:1/1b:1.1:0:- 2.1::-:0:2a => c2 1.1? | a+ b?
 m3 0.0::-:0:2a 0.0:1/1b,1/1c:1.1:0:- 0.0:1/1b:1.1:0:- => c2 1.1+ 2.1? | a+ b+ c?
 m3 1.1::1.1:1:3ab 0.0:1/1a:-:0:- - => c3 1.1+ | a+ b+
 m3 1.1:1/1b:2.1:1:2a 1.1:2/2a:2.2:0:1 - => c2 2.1? 2.2? | a+ b?
-# The same, and the entry at the cut is shown to be another. The voter's own log still holds the stale
-# one, and L1770 counts those that hold an entry "in their stored logs or in their applied state".
-m3 1.1:1/1b:2.1:1:2a 1.1:2/2a:2.2:2:1 - => c2 2.1? 2.2+ | a+ b?
-m3 1.1:1/1b,1/1c:3.1:1:2a 1.1:2/2a:2.2:2:1 - => c2 2.1? 2.2+ 3.1? | a+ b? c?
-# Evidence that contradicts itself is refused whole: two entries committed at one index; two entries of
+# The same, and the entry at the cut is shown to be another: the stale one is not committed, and
+# neither is what follows it in its log (finding 45). What stands at the same index in a log that does
+# not hold the stale entry stays open.
+m3 0.0:2/2a,2/2d:-:1:- 0.0:1/1b,1/1c:-:0:- - => c1 1.1- 1.2+ 2.1- 2.2? | a+ b- c- d?
+m3 1.1:1/1b:2.1:1:2a 1.1:2/2a:2.2:2:1 - => c2 2.1- 2.2+ | a+ b-
+m3 1.1:1/1b,1/1c:3.1:1:2a 1.1:2/2a:2.2:2:1 - => c2 2.1- 2.2+ 3.1- | a+ b- c-
+# Evidence that contradicts itself is refused whole: two entries committed at one index, by themselves or
+# through one that follows (finding 47); two entries of
 # one index and term; a commit that too few of the voters hold for a majority ever to have held it, as a
 # copy taken too early or a disk set back leaves it (L2736). With a voter unread it is no contradiction.
 m3 0.0:1/1a:-:1:- 0.0:2/2b:-:1:- - => refused
+m3 0.0:2/2a:-:1:- 0.0:1/1b,3/3c:-:2:- - => refused
+m3 0.0:2/2a,2/2b:-:1:- 2.1::2.1:0:2c - => refused
 m3 2.1::-:0:2a 0.0:1/1a,2/2b:-:2:- - => refused
 m3 0.0:1/1a:-:0:- 0.0:1/1b:-:0:- - => refused
 m3 0.0:1/1a:-:0:- 0.0:1/1_:-:0:- - => refused
@@ -127,8 +136,8 @@ m3 1.1:1/1_:-:0:1 2.1::2.1:0:2 1.1::-:1:2 => c2 2.1+ |
 m3 2.1::2.1:0:2 1.1::1.1:1:2 1.1:1/1_:2.1:0:2 => c2 2.1+ |
 m3 1.1:1/1_:2.1:0:2 2.1::-:0:2 2.1::1.1:0:2 => c2 2.1+ |
 m3 - 0.0:1/1_:-:0:- 0.0:2/2_:-:0:- => c0 1.1? 1.2? |
-m3 0.0:1/1_,1/1_:2.1:1:- 2.2::1.1:2:2 - => c2 1.1+ 2.1? |
-m3 1.1:1/1_:1.1:1:1 - 0.0:1/1_,2/2_:1.1:2:- => c2 1.1+ 2.1? 2.2+ |
+m3 0.0:1/1_,1/1_:2.1:1:- 2.2::1.1:2:2 - => c2 1.1+ 2.1- |
+m3 1.1:1/1_:1.1:1:1 - 0.0:1/1_,2/2_:1.1:2:- => c2 1.1+ 2.1- 2.2+ |
 m3 0.0:1/1a:-:0:- 0.0:2/2_:-:1:- 0.0:2/2_:1.2:0:- => c1 1.1- 1.2+ | a-
 m3 0.0:2/2_:-:1:- 0.0:2/2_:1.2:1:- 0.0:1/1_:1.1:0:- => c1 1.1- 1.2+ |
 m3 0.0:1/1_,2/2_:2.2:1:- 0.0:1/1_:1.1:1:1 0.0:1/1_,1/1_:1.1:1:- => c1 1.1+ 2.1- 2.2- |
@@ -211,10 +220,10 @@ m2 1.1:1/1a:-:2:2a 0.0:1/1_,1/1a:-:0:- 1.1::-:0:2a => c2 1.1+ 2.1+ | a+
 m2 0.0:1/1_,1/1_:-:2:- 1.1::-:0:2 1.1:1/1_:-:2:2 => c2 1.1+ 2.1+ |
 m2 1.1:1/1a:-:0:2a 2.1::-:0:2a 0.0:1/2_,1/2a:-:0:- => c2 1.1+ 2.1+ | a+
 m2 - 0.0:1/1_:-:0:- 0.0:2/2_:-:0:- => c0 1.1? 1.2? |
-m2 0.0:1/1a:-:0:- r0.0:2/2b:-:1:- - => c1 1.1? 1.2+ | a? b+
-m2 0.0:2/2_:-:1:- 0.0:1/1_:-:0:- 0.0:2/2_:-:0:- => c1 1.1- 1.2+ |
-m2 0.0:1/1_:-:0:- 0.0:2/2a:-:0:- r0.0:2/2a:-:1:- => c1 1.1? 1.2+ | a+
-m2 0.0:2/2a:-:1:- r0.0:1/1_:-:0:- 0.0:2/2a:-:0:- => c1 1.1- 1.2+ | a+
+m2 0.0:1/1b:-:0:- r0.0:2/2a:-:1:- - => c1 1.1- 1.2+ | a+ b?
+m2 0.0:2/2b:-:0:- 0.0:1/1a:-:0:- 0.0:2/2b:-:0:- => c1 1.1- 1.2+ | a- b+
+m2 0.0:1/1_:-:0:- 0.0:2/2_:-:0:- r0.0:2/2_:-:1:- => c1 1.1- 1.2+ |
+m2 0.0:2/2_:-:1:- r0.0::-:0:- 0.0:1/1a:-:0:- => c1 1.1- 1.2+ | a-
 m2 - - r0.0::-:0:- => c0 |
 m2 0.0:1/1a,1/1_:-:1:- r0.0:1/1a:-:1:- 0.0::-:0:- => c1 1.1+ 2.1? | a+
 m2 r0.0::-:0:- 0.0:1/1_:-:1:- 0.0:1/1_,1/1a:-:1:- => c1 1.1+ 2.1? | a?

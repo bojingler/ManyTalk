@@ -54,7 +54,8 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - **What the old machines still show can be judged** (package `Tessera-Recovery`): which entries of a fenced lineage's log
   were committed, which were provably not, and which stay unknown, from what each voter left behind; and from that, for a
   request key, whether it completed or was never admitted. Bytes at a majority show nothing, a missing record shows
-  nothing, a wiped machine is no empty log, and evidence that contradicts itself is refused whole. It is the judgement
+  nothing, a wiped machine is no empty log, and evidence that contradicts itself is refused whole. An entry beside one of another
+  term that is shown committed at its place was never committed, and neither was what follows it in its log. It is the judgement
   alone: nothing restores yet.
 
 ### With ManyTalk 0.11's changes to the kernel (after the merge)
