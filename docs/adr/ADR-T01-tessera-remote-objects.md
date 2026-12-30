@@ -7855,3 +7855,42 @@ forms are the ones the administrator approved for the edition after 18.
 - **Tested** by `TesseraLineagesTest`, one of whose cases starts the authority again after every step. Forty-four deliberate breaks:
   42 were noticed, one showed a check that another had made already, which was removed, and one changes nothing that can be
   seen (what was shown in the old lineage is forgotten at the fence).
+
+## Implementation notes of slice 9c (a home under a fence; TM9; 2026-12-30)
+
+A home that was restored from a backup does not know what the old lineage did after the backup was cut. This slice is what such a
+home answers, and what it keeps in its state about it (§6.4.3, 'The session fence'; §6.4.4). Nothing restores a group yet: the
+tests put a replica of a log into the next lineage, with the authority of slice 9a2 fencing the one before.
+
+- **`TesseraRecovery`** is the part of a home's applied state that a restoration left: its lineage, the fences before it, the
+  first serial of its new allocation incarnation, the sessions whose table is complete (*settled*), the proofs for single keys, and
+  the revision of the recovered baseline. A home of the first lineage has none, and its checkpoints keep their bytes: the part is a
+  29th element that only a restored home's content has.
+- **Three entries of the home's log**, the port's own (T17), of type `sessionControl`: SFN 106 installs the fences from the
+  authority's statement of type 4, RCN 107 commits a proof, for one key or for runs of sessions, and BAS 108 declares the baseline.
+- **Which lineage a home serves comes twice:** from its configuration, as the authority said, and from its applied state. While
+  the two differ (`isBehindItsFence`) the home answers nothing out of its state, diagnostic reads included, and its leader takes no
+  allocation block: the first entry of its term is SFN, and the block after it lies in the new incarnation's range.
+- **Before the baseline** the answers are those of the decision T94 (`answerUnreconciled:`). A close is treated as a request
+  that changes something. A fetch by another home is declined, so that its request is not staged on what the baseline may still
+  change, and a request for an observation of publication is sent again. The check stands where deliveries are received and
+  where a query is evaluated, since a direct query passes the first by; a test found that.
+- **The fence closes every old session** by one range closure, so that an old key goes the way of the lookups as under any
+  closed session, and can become no attempt. `ClosedSession` then asks one thing more than before: that the session is settled or
+  that a proof for this key stands. Otherwise the answer is `OutcomeUnknown`, and nothing is committed for it, so that asking again
+  costs the log nothing. What is shed for want of room under such a session is unknown too.
+- **What the image shows keeps its force:** a completion, a conflict, a retired key, a retired session.
+- **An incomplete session is not compacted**, alone or in a run, and so pins the horizon for good where nothing can settle it.
+- **A proof names the lineage whose requests it is about,** and is refused unless that one issued the session: what a later
+  lineage's log shows proves nothing about it. What one restoration settled stays through the next.
+- **A home that begins in the new lineage** gets the same fence with every session at or below it settled (`isNew`): it did not
+  exist, so nothing can have been admitted at it.
+- **Every OID below the new incarnation's first serial is spent** unless something is published under it: the authority gives a
+  home's serials in ascending order, so that no list of the abandoned ranges is needed.
+- **A restored home dispatches nothing,** since the identifier that orders dispatches is not defined across a restoration
+  (§6.4.1).
+- **The new refusal reason `Unreconciled`** ends by itself, and a caller may send again (`TesseraRefusalReasonsTest`).
+- **Not in it:** the completions that reconciliation recovers (the third kind of RCN, `LATE`), and the group that starts from a
+  backup (slices 9b, 9d and 9e2); lineages in the history format and the oracle, which come with the first simulated restoration.
+- **Tested** by `TesseraHomeUnderAFenceTest`, 15 cases. Of 36 deliberate breaks seven were not noticed at first; five cases
+  were added or widened for them, and all 36 are now.

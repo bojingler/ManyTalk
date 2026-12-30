@@ -18,6 +18,7 @@ TesseraRefusalReasonsTest >> decided [
 		{ #UnstagedDependency. true. '§2.5: conforms only while a declared dependency cannot be staged' }.
 		{ #SessionUnverified. true. '§1.4, The refusal: this home cannot now establish the session; the same request is admitted once a statement verifies' }.
 		{ #'LimitExceeded(openSessions)'. true. '§1.4, Open sessions: the same request is admitted once a recorded session closes at the home' }.
+		{ #Unreconciled. true. '§6.4.3, steps 3 to 6: a restored home before its recovered baseline; the same request is admitted, and the same read served, once that is declared (the decision T94)' }.
 		{ #'LimitExceeded(stagedBytes)'. false. '§1.2 rule 6: decided by the binding, at every attempt, while nothing is deleted (§4.3)' }.
 		{ #'LimitExceeded(turnWork)'. false. '§1.3, §2.5: work that does not fit is owed no execution' }.
 		{ #'LimitExceeded(instructionSet)'. false. 'edition 18 R5.7: an instruction outside the set' }.

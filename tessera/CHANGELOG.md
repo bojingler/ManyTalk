@@ -73,6 +73,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   nobody has unless the deployment names callers. **Restoring stays switched off in the profile**, and an authority with keys
   refuses it altogether: no node takes part in it yet.
 
+- **A home knows what a restoration leaves it ignorant of.** Restored from a backup, it answers nothing until its fence is
+  installed, and admits nothing until its recovered baseline is declared. A request of before that it has no record of is
+  `#outcomeUnknown` from then on, never "not admitted" and never run again, until something proves what became of it. Until the
+  return to service new requests and reads get the reason `Unreconciled`. No group is restored yet.
+
 ### The runs across machines
 
 - **The ports drawn for one machine of an inventory are not drawn for another.** `machines.py` gave each machine's free

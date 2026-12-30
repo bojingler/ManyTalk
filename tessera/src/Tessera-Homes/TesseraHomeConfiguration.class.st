@@ -3,8 +3,8 @@ Class {
 	#name : #TesseraHomeConfiguration,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch, #stagedBytes, #stagingPlaces, #stagingDeadline, #observationOids, #cacheBytes, #dependencySet, #privateObjects, #certificationEvery, #certificationCount, #openSessions, #dispatchMode, #ledgerVariant, #groupOutboxQuota, #suite, #issuerKey ],
-	#equalityKey : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch, #stagedBytes, #stagingPlaces, #stagingDeadline, #observationOids, #cacheBytes, #dependencySet, #privateObjects, #certificationEvery, #certificationCount, #openSessions, #dispatchMode, #ledgerVariant, #groupOutboxQuota, #suite, #issuerKey ],
+	#fields : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch, #stagedBytes, #stagingPlaces, #stagingDeadline, #observationOids, #cacheBytes, #dependencySet, #privateObjects, #certificationEvery, #certificationCount, #openSessions, #dispatchMode, #ledgerVariant, #groupOutboxQuota, #suite, #issuerKey, #lineage ],
+	#equalityKey : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch, #stagedBytes, #stagingPlaces, #stagingDeadline, #observationOids, #cacheBytes, #dependencySet, #privateObjects, #certificationEvery, #certificationCount, #openSessions, #dispatchMode, #ledgerVariant, #groupOutboxQuota, #suite, #issuerKey, #lineage ],
 	#category : 'Tessera-Homes'
 }
 
@@ -124,7 +124,8 @@ TesseraHomeConfiguration >> setHome: aHome timeline: aTimeline group: aGroup roo
 	dispatchMode := #none.
 	ledgerVariant := nil.
 	suite := TesseraOpenSuite open.
-	issuerKey := nil
+	issuerKey := nil.
+	lineage := 1
 ]
 
 { #category : #copying }
@@ -279,7 +280,8 @@ TesseraHomeConfiguration >> copyWith: aBlock [
 		setOpenSessions: openSessions;
 		setDispatchMode: dispatchMode;
 		setLedgerVariant: ledgerVariant;
-		setSuite: suite issuerKey: issuerKey.
+		setSuite: suite issuerKey: issuerKey;
+		setLineage: lineage.
 	aBlock value: copy.
 	^ copy complete
 ]
@@ -541,4 +543,21 @@ TesseraHomeConfiguration >> withSuite: aSuite issuerKey: aPublicKeyOrNil [
 	"This configuration in a deployment under aSuite, whose issuer has the public key aPublicKeyOrNil (§6.5.3; TM7's slice 7d). Only the open suite, which signs nothing, goes without a key: under any other a credential that nobody could check would pass for a good one."
 	(aPublicKeyOrNil isNil and: [ aSuite suiteNumber > 0 ]) ifTrue: [ ^ TesseraTrustRefused new signal: 'a suite that signs, and no issuer''s key' ].
 	^ self copyWith: [ :copy | copy setSuite: aSuite issuerKey: aPublicKeyOrNil ]
+]
+
+{ #category : #accessing }
+TesseraHomeConfiguration >> lineage [
+	"The recovery lineage in which this home's group serves (§6.4.3), as the identity authority says; 1 unless inLineage: gave another. A replica whose applied state is of an earlier one answers nothing until the fence is installed in it (TesseraHome isBehindItsFence)."
+	^ lineage
+]
+
+{ #category : #initialization }
+TesseraHomeConfiguration >> setLineage: aNumber [
+	lineage := aNumber
+]
+
+{ #category : #copying }
+TesseraHomeConfiguration >> inLineage: aNumber [
+	"This configuration in recovery lineage aNumber (TM9's slice 9c): its reservations, its credential and its floor are that lineage's."
+	^ self copyWith: [ :copy | copy setLineage: aNumber ]
 ]

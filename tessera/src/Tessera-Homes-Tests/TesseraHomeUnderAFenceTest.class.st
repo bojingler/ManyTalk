@@ -1,0 +1,463 @@
+"A home restored from a backup (TESSERA §6.4.3, 'The session fence'; §6.4.4; TM9's slice 9c): what it answers before its fence is installed, before its recovered baseline and after it. One home over the one-replica log. The backup is what the log holds when the old lineage is fenced: what that lineage admitted later is a key, or a session, that the home never sees. The authority is the real one, told to restore, which no profile lets one do yet."
+Class {
+	#name : #TesseraHomeUnderAFenceTest,
+	#superclass : #TestCase,
+	#instVars : [ 'authority', 'log', 'home', 'configuration', 'rootRef', 'alice', 'bob', 'carol', 'dave', 'fence', 'lineage' ],
+	#category : 'Tessera-Homes-Tests'
+}
+
+{ #category : #running }
+TesseraHomeUnderAFenceTest >> setUp [
+	"Lineage 1: home 1 open, alice's t1 stocked five widgets and bob's t1 was rejected. The backup is taken. carol gets a session that the home never sees, lineage 2 takes the place of lineage 1, and dave gets a session in it. home is a replica of the backup's state that serves lineage 2, its fence not installed."
+	authority := (Actor spawn: TesseraAuthority with: (ActorSpec build: [ :spec | spec name: 'tessera authority'; arguments: 'deployment-1' utf8Encoded ])) reference.
+	self tell: #restores: with: { true }.
+	self tell: #restoredBy:bodiesGivenUpBy: with: { #('operator'). #() }.
+	self tell: #ensureGenesisHomes: with: { 2 }.
+	lineage := 1.
+	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
+	configuration := self configurationOf: 1 oids: (self tell: #rangesOf: with: { 1 }) first effects: (self tell: #rangesOf: with: { 1 }) last.
+	home := TesseraHome spawnWith: configuration log: log.
+	rootRef := self ask: #open.
+	alice := self sessionOf: 'alice'.
+	bob := self sessionOf: 'bob'.
+	self assert: (self submit: #stock:count: with: { 'widget'. 5 } token: 't1' as: alice) isCommitted.
+	self assert: (self submit: #reserve:of: with: { 9. 'widget' } token: 't1' as: bob) kind equals: #rejected.
+	self restoreGroup: 1 into: 2.
+	dave := self sessionOf: 'dave'
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> tell: aSelector with: someArguments [
+	^ (authority request: aSelector withArguments: (self shared: someArguments)) observation value
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> ask: aSelector [
+	^ (home request: aSelector) observation value
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> ask: aSelector with: someArguments [
+	^ (home request: aSelector withArguments: (self shared: someArguments)) observation value
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> shared: aStructure [
+	"aStructure read-only at every level, as it has to be to cross to an actor."
+	^ aStructure isArray ifTrue: [ (aStructure collect: [ :each | self shared: each ]) asArray asReadOnlyCopy ] ifFalse: [ aStructure ]
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> configurationOf: aHome oids: aRange effects: anotherRange [
+	^ (TesseraHomeConfiguration
+		home: aHome
+		timeline: 1
+		group: 'group-1' utf8Encoded
+		root: #TesseraShopFixture
+		classes: #(#TesseraShopFixture #TesseraItemFixture)
+		serials: aRange
+		effects: anotherRange
+		manifest: (TesseraSha384 digestOf: 'tessera-homes-test' utf8Encoded)
+		credential: (self tell: #credentialBytes with: #())
+		floor: (self tell: #floorBytes with: #())) inLineage: lineage
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> sessionOf: aName [
+	"{ the caller. the statement of issuance. the session's ID }, from the authority."
+	| statement |
+	statement := self tell: #issueSessionTo: with: { aName utf8Encoded }.
+	^ { aName utf8Encoded. statement. (TesseraStatement fromSigned: statement) body first }
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> key: aToken as: aSession [
+	^ TesseraTce encode: (TesseraRecords keyTimeline: 1 home: configuration home caller: aSession first session: aSession last token: aToken utf8Encoded)
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> attempt: aSelector with: someArguments token: aToken as: aSession [
+	^ TesseraAttempt
+		key: (self key: aToken as: aSession)
+		binding: (TesseraTce encode: (TesseraRecords bindingReceiver: rootRef operation: (TesseraRecords sendOperation: aSelector) arguments: someArguments preconditions: #() declared: (TesseraRecords declared: #())))
+		statement: (aSession at: 2)
+		attempt: 1
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> submit: aSelector with: someArguments token: aToken as: aSession [
+	^ self ask: #submit: with: { self attempt: aSelector with: someArguments token: aToken as: aSession }
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> stock: aToken as: aSession [
+	^ self submit: #stock:count: with: { 'widget'. 5 } token: aToken as: aSession
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> lookUp: aToken as: aSession [
+	^ self ask: #lookUp: with: { self attempt: #stock:count: with: { 'widget'. 5 } token: aToken as: aSession }
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> count [
+	"A strict read of the widgets."
+	^ self ask: #query: with: { self query }
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> query [
+	^ TesseraTce encode: (TesseraRecords queryReceiver: rootRef operation: (TesseraRecords sendOperation: #countOf:) arguments: { 'widget' } declared: #())
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> close: aSession [
+	^ self ask: #closeSession: with: { TesseraSessionClose session: aSession last requester: aSession first statement: (aSession at: 2) }
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> entries [
+	^ (log request: #committedIndex) observation value
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> restoreGroup: aGroup into: aLineage [
+	"Back up the present lineage, whose group is aGroup, let carol have a session after that, and fence it for aLineage; home is then a replica of what the log holds, which serves aLineage."
+	| suite credential backup digest machine |
+	suite := TesseraOpenSuite open.
+	machine := lineage = 1 ifTrue: [ 'node-1' utf8Encoded ] ifFalse: [ 'r' utf8Encoded , aGroup printString utf8Encoded ].
+	credential := suite
+		signRecord: (TesseraTrustRecords machineCredentialSuite: 0 deployment: 'deployment-1' utf8Encoded lineage: lineage epoch: 1 machine: machine roles: { TesseraTrustRecords replicaOfGroup: aGroup } publicKey: machine)
+		key: TesseraTrustSuite issuerKeyName.
+	digest := TesseraSha384 digestOf: 'a copy' utf8Encoded.
+	backup := TesseraBackupRecord suite: 0 profile: TesseraProfile channelProfile deployment: 'deployment-1' utf8Encoded lineage: lineage group: aGroup base: { 0. 0 } position: { self entries. 1 } homes: { { 1. 1. self entries. 1. digest }. { 2. 1. self entries. 1. digest } } entriesDigest: digest.
+	self tell: #registerBackup:statement:credential: with: {
+		backup bytes.
+		suite signRecord: (TesseraTrustRecords statementSuite: 0 deployment: 'deployment-1' utf8Encoded lineage: lineage type: 11 signer: (TesseraCredential fromSigned: credential) identity subject: { nil. nil. aGroup } fence: { 7. lineage } body: backup digest) key: 'its'.
+		credential }.
+	carol := self sessionOf: 'carol'.
+	self tell: #reserveLineageFor:groups:caller:key: with: { lineage. { { aGroup + 1. { 'r' utf8Encoded , (aGroup + 1) printString utf8Encoded }. backup digest } }. 'operator' utf8Encoded. { 1. aLineage } }.
+	fence := self tell: #fenceLineage:caller:key: with: { lineage. 'operator' utf8Encoded. { 2. aLineage } }.
+	lineage := aLineage.
+	self tell: #ensureGenesisHomes: with: { 2 }.
+	configuration := self configurationOf: 1 oids: (self tell: #rangesOf: with: { 1 }) first effects: (self tell: #rangesOf: with: { 1 }) last.
+	home := TesseraHome spawnWith: configuration log: log.
+	self ask: #recover
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> inService [
+	"The authority's statement that the present lineage is in service: its one machine confirms its storage first."
+	| machine storage |
+	machine := 'r' utf8Encoded , lineage printString utf8Encoded.
+	storage := ByteArray withAll: ((1 to: 16) collect: [ :i | lineage ]) asArray.
+	self tell: #confirmBackupTo:in:storage: with: { machine. lineage. storage }.
+	self tell: #showStorage:of:in: with: { storage. machine. lineage }.
+	^ self tell: #declareBaselineOf:accepting:caller:key: with: { lineage. #(). 'operator' utf8Encoded. { 3. lineage } }
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> serve [
+	"The fence installed and the baseline declared."
+	self ask: #installFence: with: { fence }.
+	self ask: #declareBaseline: with: { self inService }
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> evidence [
+	^ TesseraSha384 digestOf: 'the old lineage''s log through its fence' utf8Encoded
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> refusalOf: aBlock [
+	^ [ aBlock value. nil ] on: TesseraTrustRefused do: [ :e | e return: e messageText ]
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testNothingIsAnsweredBeforeTheFenceIsInstalled [
+	"§7.6 L2688: with the installation left out, nothing that the restored state holds comes out, diagnostic reads included, and nothing is committed."
+	| before |
+	before := self entries.
+	{ alice. bob. carol. dave } do: [ :each |
+		self assert: (self stock: 't1' as: each) kind equals: #outcomeUnknown.
+		self assert: (self stock: 'new' as: each) kind equals: #outcomeUnknown.
+		self assert: (self lookUp: 't1' as: each) kind equals: #outcomeUnknown.
+		self assert: (self close: each) kind equals: #outcomeUnknown ].
+	self assert: { self count kind. self count text } equals: { #unavailable. #Unreconciled }.
+	self assert: (self ask: #readStale:minimum: with: { self query. nil }) text equals: #Unreconciled.
+	self assert: (self ask: #answerFetch: with: { { rootRef oid. 1000. 0 } }) kind equals: #declined.
+	self assert: self entries equals: before
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testBeforeTheBaselineOnlyDiagnosticReadsGoOn [
+	"The table of T94. A key under a session above the fence cannot have been admitted before, so it may come back later; one under an older session may have, and even the answer that the restored state holds is kept back."
+	| before stale |
+	self ask: #installFence: with: { fence }.
+	before := self entries.
+	{ alice. bob. carol } do: [ :each |
+		self assert: (self stock: 't1' as: each) kind equals: #outcomeUnknown.
+		self assert: (self stock: 'new' as: each) kind equals: #outcomeUnknown.
+		self assert: (self close: each) kind equals: #outcomeUnknown ].
+	{ self stock: 't1' as: dave. self close: dave } do: [ :each | self assert: { each kind. each text } equals: { #notAdmitted. #Unreconciled } ].
+	{ alice. carol. dave } do: [ :each | self assert: (self lookUp: 't1' as: each) kind equals: #outcomeUnknown ].
+	self assert: self count text equals: #Unreconciled.
+	stale := self ask: #readStale:minimum: with: { self query. nil }.
+	self assert: { stale kind. stale result. stale lineageRead } equals: { #stale. 5. 2 }.
+	self assert: (self ask: #readStale:minimum: with: { self query. { 1. 1. 1 } }) kind = #noCachedValue description: 'a revision of the old lineage means nothing here'.
+	self assert: (self ask: #answerFetch: with: { { rootRef oid. 1000. 0 } }) kind equals: #declined.
+	self assert: self entries equals: before
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testAfterTheBaselineAnOldKeyIsKnownOrUnknownAndNeverRuns [
+	"§6.4.4; §7.6 L2679 to L2682: what the image shows keeps its force; an unfamiliar key under a session of the old lineage, seen here or not, is OutcomeUnknown and commits nothing; new work goes on under a new session."
+	| before |
+	self serve.
+	before := self entries.
+	{ alice. bob. carol } do: [ :each |
+		self assert: (self stock: 'new' as: each) kind equals: #outcomeUnknown.
+		self assert: (self lookUp: 'new' as: each) kind equals: #outcomeUnknown ].
+	self assert: self entries equals: before.
+	self assert: (self stock: 't1' as: alice) isCommitted.
+	self assert: (self lookUp: 't1' as: bob) kind equals: #requestIdConflict.
+	self assert: self count result equals: 5.
+	self assert: (self submit: #reserve:of: with: { 2. 'widget' } token: 't1' as: dave) isCommitted.
+	self assert: self count result equals: 3.
+	self assert: (self lookUp: 'never' as: dave) kind equals: #unrecorded.
+	self assert: (self close: alice) kind equals: #closed.
+	self assert: (self close: dave) kind equals: #closed.
+	self assert: (self lookUp: 'never' as: dave) kind equals: #closedSession.
+	self assert: (self lookUp: 'never' as: alice) kind equals: #outcomeUnknown
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testAProofForOneKeySettlesThatKeyAlone [
+	"§6.4.4; §7.6 L2694."
+	self serve.
+	self ask: #proveNotAdmitted:issuedIn:evidence: with: { self key: 'lost' as: carol. 1. self evidence }.
+	self assert: (self lookUp: 'lost' as: carol) kind equals: #closedSession.
+	self assert: (self stock: 'lost' as: carol) kind equals: #closedSession.
+	self assert: (self lookUp: 'other' as: carol) kind equals: #outcomeUnknown.
+	self assert: ((self refusalOf: [ self ask: #proveNotAdmitted:issuedIn:evidence: with: { self key: 't1' as: alice. 1. self evidence } ]) beginsWith: 'that key was admitted').
+	self assert: ((self refusalOf: [ self ask: #proveNotAdmitted:issuedIn:evidence: with: { self key: 'x' as: carol. 2. self evidence } ]) endsWith: 'its log proves nothing about it').
+	self assert: ((self refusalOf: [ self ask: #proveNotAdmitted:issuedIn:evidence: with: { self key: 'x' as: dave. 2. self evidence } ]) endsWith: 'its log proves nothing about it')
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testASettledSessionAnswersAsAClosedOne [
+	"Reconciliation may go on before the baseline and after it: with the proof for its sessions the table is complete, and every other key of theirs was never admitted."
+	self ask: #installFence: with: { fence }.
+	self ask: #settle:issuedIn:evidence: with: { { { alice last. alice last } }. 1. self evidence }.
+	self assert: (self lookUp: 'new' as: alice) kind = #outcomeUnknown description: 'before the baseline every lookup is'.
+	self ask: #declareBaseline: with: { self inService }.
+	self assert: (self lookUp: 'new' as: alice) kind equals: #closedSession.
+	self assert: (self stock: 'new' as: alice) kind equals: #closedSession.
+	self assert: (self stock: 't1' as: alice) isCommitted.
+	self assert: (self lookUp: 'new' as: bob) kind equals: #outcomeUnknown.
+	self assert: ((self refusalOf: [ self ask: #settle:issuedIn:evidence: with: { { { bob last. dave last } }. 1. self evidence } ]) endsWith: 'its log proves nothing about it')
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testTheFenceIsInstalledFromTheAuthoritysStatementAlone [
+	| old other var before |
+	before := self entries.
+	old := self tell: #issueSessionTo: with: { 'eve' utf8Encoded }.
+	self assert: ((self refusalOf: [ self ask: #installFence: with: { old } ]) beginsWith: 'no statement of the fences').
+	other := TesseraOpenSuite open signRecord: (TesseraTrustRecords statementSuite: 0 deployment: 'deployment-1' utf8Encoded lineage: 2 type: 4 signer: (TesseraSha384 digestOf: 'another' utf8Encoded) subject: { nil. nil. nil } fence: { 2. 1 } body: { { { 1. 1. 1 } }. 0 }) key: 'another'.
+	self assert: ((self refusalOf: [ self ask: #installFence: with: { other } ]) beginsWith: 'no statement of the fences').
+	self assert: ((self refusalOf: [ self ask: #declareBaseline: with: { fence } ]) beginsWith: 'the fences are not installed').
+	self assert: self entries equals: before.
+	self ask: #installFence: with: { fence }.
+	before := self entries.
+	self ask: #installFence: with: { fence }.
+	self assert: self entries equals: before.
+	self assert: ((self refusalOf: [ self ask: #declareBaseline: with: { fence } ]) beginsWith: 'the statement does not say that this lineage is in service')
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testTheRestoredHomeAllocatesInItsNewIncarnation [
+	"§1.1.1: every OID of the old incarnation under which nothing was published is spent; what is published now lies in the new one's range."
+	| range new |
+	self serve.
+	range := (self tell: #rangesOf: with: { 1 }) first.
+	self assert: (self submit: #keepNew: with: { 'gadget' } token: 'i1' as: dave) isCommitted.
+	new := (self submit: #item: with: { 'gadget' } token: 'i2' as: dave) result.
+	self assert: ((TesseraOids serialOf: new oid) between: range first and: range last).
+	self assert: (self ask: #isSpent: with: { range first - 1 }).
+	self assert: (self ask: #isSpent: with: { 1000 }).
+	self assert: (self ask: #isSpent: with: { range last }) not
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testEveryReplicaHoldsWhatWasInstalled [
+	"A replica that applies the log, and one that begins with a checkpoint cut after the restoration, hold the same state and answer alike; a checkpoint of the first lineage has no element more than before."
+	| bytes digest var replica |
+	self serve.
+	self ask: #proveNotAdmitted:issuedIn:evidence: with: { self key: 'lost' as: carol. 1. self evidence }.
+	self ask: #settle:issuedIn:evidence: with: { { { bob last. bob last } }. 1. self evidence }.
+	bytes := self ask: #checkpointBytes.
+	digest := self ask: #stateDigest.
+	self assert: (TesseraTce decode: bytes) size equals: 29.
+	#(#recover #recoverFrom:) do: [ :each |
+		replica := TesseraHome spawnWith: configuration log: log.
+		(each = #recover ifTrue: [ replica request: each ] ifFalse: [ replica request: each with: bytes ]) observation value.
+		self assert: (replica request: #stateDigest) observation value equals: digest ].
+	home := replica.
+	self assert: (self lookUp: 'lost' as: carol) kind equals: #closedSession.
+	self assert: (self lookUp: 'other' as: carol) kind equals: #outcomeUnknown.
+	self assert: (self lookUp: 'other' as: bob) kind equals: #closedSession
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testRestoringOnceMore [
+	"§6.4.4, 'Restoring more than once'; §7.6 L2695 to L2700. Lineage 2 settled alice's session and nothing of carol's. Lineage 3 is restored from it: what lineage 2 settled of lineage 1 stays, carol's keys stay unknown however complete lineage 2's log is, and dave's, issued in lineage 2, are now incomplete too."
+	| first |
+	self serve.
+	first := carol.
+	self ask: #settle:issuedIn:evidence: with: { { { alice last. alice last } }. 1. self evidence }.
+	self ask: #proveNotAdmitted:issuedIn:evidence: with: { self key: 'lost' as: first. 1. self evidence }.
+	self assert: (self submit: #reserve:of: with: { 2. 'widget' } token: 't1' as: dave) isCommitted.
+	self restoreGroup: 2 into: 3.
+	self assert: (self lookUp: 'new' as: alice) kind equals: #outcomeUnknown.
+	self assert: (self stock: 'new' as: dave) kind = #outcomeUnknown description: 'above the fence that the image knows, and lineage 2 may have admitted it all the same'.
+	self serve.
+	self assert: (self ask: #lineage) equals: 3.
+	self assert: self count result equals: 3.
+	self assert: (self lookUp: 'new' as: alice) kind equals: #closedSession.
+	self assert: (self lookUp: 'lost' as: first) kind equals: #closedSession.
+	self assert: (self lookUp: 'other' as: first) kind equals: #outcomeUnknown.
+	self assert: (self lookUp: 'new' as: dave) kind equals: #outcomeUnknown.
+	self assert: (self submit: #reserve:of: with: { 2. 'widget' } token: 't1' as: dave) isCommitted.
+	self assert: ((self refusalOf: [ self ask: #settle:issuedIn:evidence: with: { { { first last. first last } }. 2. self evidence } ]) endsWith: 'its log proves nothing about it').
+	self ask: #settle:issuedIn:evidence: with: { { { dave last. dave last } }. 2. self evidence }.
+	self assert: (self lookUp: 'new' as: dave) kind equals: #closedSession
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testAHomeThatBeginsInTheNewLineage [
+	"§7.6 L2705: it did not exist before, so that its table is complete for every session of an earlier lineage: a key under one was never admitted there."
+	| ranges |
+	ranges := self tell: #rangesOf: with: { 2 }.
+	configuration := self configurationOf: 2 oids: ranges first effects: ranges last.
+	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
+	home := TesseraHome spawnWith: configuration log: log.
+	self should: [ self ask: #open ] raise: TesseraEncodingError.
+	self ask: #installFence: with: { fence }.
+	rootRef := self ask: #open.
+	self ask: #declareBaseline: with: { self inService }.
+	self assert: (self stock: 't1' as: alice) kind equals: #closedSession.
+	self assert: (self lookUp: 't1' as: carol) kind equals: #closedSession.
+	self assert: (self stock: 't1' as: dave) isCommitted
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> replicaUnder: aConfiguration after: someEntries [
+	"A replica of aConfiguration's home in this process, to which someEntries were applied, term 1: its state alone is looked at, and what it answers is kept in its answered."
+	| replica |
+	replica := TesseraHome newActorBehaviour: { aConfiguration. TesseraPlacingLog new }.
+	someEntries doWithIndex: [ :each :i | replica apply: (TesseraTce encode: each) at: { i. 1 } ].
+	replica instVarNamed: 'answered' put: Dictionary new.
+	^ replica
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> fencedThrough: aSession [
+	"SFN of home 1 in lineage 2."
+	^ TesseraHomeEntries fenceHome: 1 lineage: 2 fences: { { 1. 1. aSession } } serials: { 5000. 6000 } effects: { 1. 0 } evidence: self evidence isNew: false
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testAShedLookupUnderAnIncompleteSessionIsUnknown [
+	"§6.4.4; §7.6 L2691: a queue of one position, taken. What is shed under a session above the fence was not admitted; under an older one nobody can say so, whether or not its key is familiar. So it is for a full group."
+	| replica deliver reasons |
+	replica := self
+		replicaUnder: (configuration withQueueOf: 1 groupsOf: 1)
+		after: { self fencedThrough: 1010. TesseraHomeEntries baselineHome: 1 lineage: 2 evidence: self evidence }.
+	deliver := [ :operation :session :token :delivery |
+		replica receive: { self attempt: #stock:count: with: { 'widget'. 5 } token: token as: { 'alice' utf8Encoded. nil. session }. operation. delivery } ].
+	deliver value: #submit: value: 1001 value: 'a' value: 1.
+	deliver value: #submit: value: 1001 value: 'b' value: 2.
+	deliver value: #lookUp: value: 1002 value: 'c' value: 3.
+	deliver value: #submit: value: 1001 value: 'a' value: 4.
+	deliver value: #submit: value: 1011 value: 'd' value: 5.
+	deliver value: #lookUp: value: 1011 value: 'd' value: 6.
+	reasons := (replica instVarNamed: 'answered') associations collect: [ :each | { each key. each value kind. each value text } ].
+	self assert: ((reasons asArray sorted: [ :a :b | a first <= b first ]) asArray) equals: {
+		{ 2. #outcomeUnknown. nil }.
+		{ 3. #outcomeUnknown. nil }.
+		{ 4. #outcomeUnknown. nil }.
+		{ 5. #notAdmitted. #QueueFull }.
+		{ 6. #notAdmitted. #QueueFull } }
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testAnIncompleteSessionPinsTheHorizon [
+	"§1.5, condition 5; §7.6 L2706: ten sessions fenced and certified closed, their closure included in a checkpoint and T_retire long past. None is compacted, alone or in a run, until its table is complete, and then those alone that were settled."
+	| replica entries |
+	entries := {
+		self fencedThrough: 1010.
+		TesseraHomeEntries baselineHome: 1 lineage: 2 evidence: self evidence.
+		TesseraHomeEntries rangeCloseHome: 1 low: 1001 high: 1010 evidence: self evidence.
+		TesseraHomeEntries checkpointHome: 1.
+		TesseraHomeEntries inclusionHome: 1 cut: 0 sum: #[1] holders: #(1 2) committed: 4 reading: 0.
+		TesseraHomeEntries tickHome: 1 committed: 5 reading: 900000000 }.
+	replica := self replicaUnder: (configuration withRetirementAfter: 60000000 inclusionLag: 60000000) after: entries.
+	self assert: replica retirableRuns isEmpty.
+	replica apply: (TesseraTce encode: (TesseraHomeEntries reconciledHome: 1 lineage: 2 kind: 2 issuer: 1 content: { { 1001. 1004 }. { 1007. 1007 } } evidence: self evidence)) at: { 7. 1 }.
+	self assert: replica retirableRuns equals: { { 1001. 1004 }. { 1007. 1007 } }.
+	replica apply: (TesseraTce encode: (TesseraHomeEntries retiredRangeHome: 1 low: 1001 high: 1004 admitted: #())) at: { 8. 1 }.
+	self assert: replica retirableRuns equals: { { 1007. 1007 } }.
+	self assert: (replica isIncompleteSession: 1005)
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> statementOf: someFences inService: aNumber [
+	"A statement of the fences as the authority would sign it in the present lineage, which TS-0 lets anybody write."
+	| signer |
+	signer := (TesseraCredential fromSigned: (self tell: #credentialBytes with: #())) identity.
+	^ TesseraOpenSuite open
+		signRecord: (TesseraTrustRecords statementSuite: 0 deployment: 'deployment-1' utf8Encoded lineage: lineage type: 4 signer: signer subject: { nil. nil. nil } fence: { 2. someFences last last } body: { someFences. aNumber })
+		key: 'authority-1'
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testTheFencesFollowFromTheImage [
+	"A home takes the fences that hold the lineage of its image and extend those it knows; a baseline is declared after exactly the fences installed; and a home configured for another lineage than its authority's credential takes none."
+	| refused |
+	refused := [ :fences | self refusalOf: [ self ask: #installFence: with: { self statementOf: fences inService: 0 } ] ].
+	self assert: ((refused value: { { 7. 1. 1003 } }) beginsWith: 'the fences do not follow').
+	self ask: #installFence: with: { fence }.
+	self assert: ((self refusalOf: [ self ask: #declareBaseline: with: { self statementOf: { { 1. 1. 1004 } } inService: 1 } ]) beginsWith: 'the statement does not say').
+	self ask: #declareBaseline: with: { self inService }.
+	self restoreGroup: 2 into: 3.
+	self assert: ((refused value: { { 2. 2. 1004 } }) beginsWith: 'the fences do not follow').
+	self assert: ((refused value: { { 1. 1. 1002 }. { 2. 2. 1004 } }) beginsWith: 'the fences do not follow').
+	configuration := configuration inLineage: 4.
+	home := TesseraHome spawnWith: configuration log: log.
+	self ask: #recover.
+	self assert: ((refused value: { { 1. 1. 1003 }. { 2. 2. 1004 } }) beginsWith: 'no statement of the fences')
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testWhatTheOldIncarnationReservedIsAbandoned [
+	"A further range that the old lineage's leader was given is none of the restored home's: the next one it asks for is the second of its new incarnation."
+	| further var replica |
+	further := TesseraHomeEntries rangeHome: 1 kind: #oids incarnation: 1 number: 2 range: { 2000. 2999 }.
+	replica := self replicaUnder: configuration after: { further }.
+	self assert: (replica rangesOf: #oids) size equals: 2.
+	replica := self replicaUnder: configuration after: { further. self fencedThrough: 1010 }.
+	self assert: (replica rangesOf: #oids) equals: { { configuration lowSerial. configuration highSerial } }
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testARestoredHomeDispatchesNothing [
+	"The identifier that orders a home's dispatches is not defined across a restoration (§6.4.1), so that nothing leaves a restored outbox; the port asked for it here would not understand."
+	| replica |
+	replica := self replicaUnder: (configuration withDispatchMode: #nonProduction) after: { self fencedThrough: 1010. TesseraHomeEntries baselineHome: 1 lineage: 2 evidence: self evidence }.
+	replica instVarNamed: 'leaderTerm' put: 1.
+	replica instVarNamed: 'outbox' put: (Dictionary new at: #[1] put: { #pending. 0. #[2] }; yourself).
+	self shouldnt: [ replica dispatchDue ] raise: Error.
+	replica instVarNamed: 'recovery' put: nil.
+	self should: [ replica dispatchDue ] raise: Error
+]

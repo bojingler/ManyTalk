@@ -119,3 +119,21 @@ TesseraHomeEntries class >> outboxControlHome: aHome changes: someChanges [
 	"OBC [93, homeId, changes]: OutboxControl, the home-side state changes of outbox items (§6.4.1 L1618, L1627; TM6's slice 6h), each [effectId, code, attempt, evidence]: code 1 Registered (the journal registered the key's complete association), 2 Dispatching under attempt (the journal authorized it, before the dispatch), 3 Resolved, 4 UnresolvedDelivery under attempt (left only by reconciliation), 5 compacted (the item leaves the outbox), evidence the journal's compaction evidence for 5 and empty bytes otherwise. Log type outboxControl; it takes the slot of serialized admission. The port's own record (T17)."
 	^ { 93. aHome. someChanges asArray }
 ]
+
+{ #category : #records }
+TesseraHomeEntries class >> fenceHome: aHome lineage: aLineage fences: someFences serials: aRange effects: anEffectRange evidence: someBytes isNew: aBoolean [
+	"SFN [106, homeId, lineage, fences, [low, high], [lowEffect, highEffect], evidence, isNew]: the fences before lineage, [lineage, servingEpoch, S_fence] each, installed in the home (§6.4.3, step 3; TM9's slice 9c), with the first reservations of its new allocation incarnation, evidence H of the authority's statement (type 4), and whether the home begins in this lineage. Log type sessionControl; it takes the slot of serialized admission. The port's own record (T17)."
+	^ { 106. aHome. aLineage. someFences. aRange. anEffectRange. someBytes. aBoolean }
+]
+
+{ #category : #records }
+TesseraHomeEntries class >> reconciledHome: aHome lineage: aLineage kind: aKind issuer: anotherLineage content: aStructure evidence: someBytes [
+	"RCN [107, homeId, lineage, kind, issuingLineage, content, evidence]: something that reconciliation proved (§6.4.4; TM9's slice 9c) about requests of issuingLineage, evidence the digest of what shows it: kind 1, that one key was never admitted there, content [sessionId, keyDigest]; kind 2, that the home holds all that was admitted under the sessions of the runs that content lists. Log type sessionControl; it takes the slot of serialized admission. The port's own record (T17)."
+	^ { 107. aHome. aLineage. aKind. anotherLineage. aStructure. someBytes }
+]
+
+{ #category : #records }
+TesseraHomeEntries class >> baselineHome: aHome lineage: aLineage evidence: someBytes [
+	"BAS [108, homeId, lineage, evidence]: the recovered baseline is declared, and the home serves from here on (§6.4.3, step 6; TM9's slice 9c), evidence H of the authority's statement that the lineage is in service (type 4). Log type sessionControl; it takes the slot of serialized admission. The port's own record (T17)."
+	^ { 108. aHome. aLineage. someBytes }
+]
