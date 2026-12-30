@@ -9215,7 +9215,7 @@ stage = 9
 awaits = "homes of remote objects"
 tests = []
 status = "missing"
-notes = "Not met yet: a handler for Exception in the turn's own code is asked before the turn."
+notes = "TESSERA's suite shows it: Tessera-Requests-Tests.TesseraRequestsTest>>testNoHandlerKeepsAnUndeclaredReadFromTheTurn and Tessera-Homes-Tests.TesseraHomeTest>>testNoHandlerKeepsAnInstructionOrAFreezingFromTheTurn."
 
 [[requirement]]
 id = "F-34.3-894"
@@ -9228,7 +9228,7 @@ stage = 9
 awaits = "homes of remote objects"
 tests = []
 status = "missing"
-notes = "Not met yet: the OID is given at publication, and only a stand-in has the hash derived from it."
+notes = "TESSERA's suite shows it: Tessera-Homes-Tests.TesseraHomeTest>>testAnObjectHasItsIdentityHashFromTheStart and Tessera-Requests-Tests.TesseraRequestsTest>>testAStandInHasTheIdentityHashOfTheTurnThatMadeItsObject."
 
 [[requirement]]
 id = "F-34.3-895"
@@ -9254,7 +9254,7 @@ stage = 9
 awaits = "homes of remote objects"
 tests = []
 status = "missing"
-notes = "Not met yet for an Array; for a remote object and an OrderedCollection it is so."
+notes = "TESSERA's suite shows it: Tessera-Requests-Tests.TesseraRequestsTest>>testAStoreIntoAnyFrozenCollectionAbortsTheTurn."
 
 [[requirement]]
 id = "F-34.3-897"
@@ -9291,7 +9291,7 @@ stage = 9
 awaits = "homes of remote objects"
 tests = []
 status = "missing"
-notes = "Not met yet: the field answers another reference in a later turn, and a turn's stand-in for its own object is not == to self."
+notes = "TESSERA's suite shows it: Tessera-Requests-Tests.TesseraRequestsTest>>testAFieldsReferenceIsEveryOtherOfItsObject and Tessera-Requests-Tests.TesseraRequestsTest>>testAReferenceThatATurnMakesToItsOwnObjectIsTheObject."
 
 [[requirement]]
 id = "F-34.3-901"
