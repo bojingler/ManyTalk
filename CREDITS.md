@@ -73,6 +73,8 @@ behind it stands this work:
   Family", in Advances in Exception Handling Techniques, Springer 2001, pp. 39–59, [doi](https://doi.org/10.1007/3-540-45407-1_3). Guy L. Steele Jr.:
   Common Lisp the Language, second edition, 1990, chapter 29. Restarts that cross a process or a transaction are ManyTalk's own
   ([ADR-040](docs/adr/ADR-040-restarts-and-their-transfers.md), [ADR-041](docs/adr/ADR-041-restart-offers.md)).
+- **CORBA,** for TESSERA: objects on other machines, called through references. Object Management Group: "Common Object Request
+  Broker Architecture", first version 1991, [page](https://www.omg.org/spec/CORBA).
 - **The Analyst** of Xerox PARC, which showed early what a Smalltalk application can be: windows, pictures, links and the network in one.
 - **Research on parallel programs:** ownership regions, transactions with closed children, structured borrowing, isolated actors and
   speculation are the ideas that [Background and Technical Overview](docs/history.md) names as what a parallel Smalltalk needs. The works
