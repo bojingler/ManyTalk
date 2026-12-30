@@ -473,6 +473,15 @@ PackageManagerTest >> freshName: aString [
 ]
 
 { #category : #support }
+PackageManagerTest >> unlinkedName: aString [
+	"A fresh name that no class carries. The classes of earlier seeds stay linked, and of a million identity hashes some hundred come twice."
+	| var name |
+	[ name := self freshName: aString.
+	  (Smalltalk classNamed: name) isNil ] whileFalse.
+	^ name
+]
+
+{ #category : #support }
 PackageManagerTest >> scratchPackageNamed: aString [
 	"A package defined at run time under a fresh name (ADR-021 C.6): every seed of a soak has its own."
 	| name |
@@ -599,8 +608,8 @@ PackageManagerTest >> testAMethodChangeNamingNoBoundClassIsRefusedBeforeEffect [
 	"Slice WS-K7 (ADR-021 C.5, C.6; the notes of slice E8.2, departure 15): a method change finds its class as a class change does, the class bound to its name. While a version is bound, a save and a removal naming the name reach it and never its retired predecessor. A save and a removal naming a removed class, or a name whose versions were all unbound — still linked, so that Smalltalk classNamed: finds one —, are refused before effect as a missing class is (notFound): nothing installed or removed, nothing published, the epoch unchanged."
 	| package name removedName first second removed found epoch var changes var refusal |
 	package := self scratchPackageNamed: 'PMBound'.
-	name := self freshName: 'PMVersioned'.
-	removedName := self freshName: 'PMRemoved'.
+	name := self unlinkedName: 'PMVersioned'.
+	removedName := self unlinkedName: 'PMRemoved'.
 	PackageManager apply: (ClassSave package: package definition: 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ''a'' ] }' comment: nil newVersion: false methods: { { #instance. 'kept ^ 1'. #probing } }).
 	first := Smalltalk at: name.
 	PackageManager apply: (ClassSave package: package definition: 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ''a'', ''b'' ] }' comment: nil newVersion: true methods: #()).
@@ -617,9 +626,9 @@ PackageManagerTest >> testAMethodChangeNamingNoBoundClassIsRefusedBeforeEffect [
 	PackageManager apply: (ClassRemoval className: removedName).
 	PackageManager apply: (ClassRemoval className: name).
 	self deny: (Smalltalk includesKey: name).
-	self assert: (Smalltalk classNamed: removedName) == removed.
+	self assert: (Smalltalk classNamed: removedName) == removed description: 'a removed class is found by its name'.
 	found := Smalltalk classNamed: name.
-	self assert: (found == first or: [ found == second ]).
+	self assert: (found == first or: [ found == second ]) description: 'one of the unbound versions is found by their name'.
 	epoch := RuntimeDiagnostics codeModificationEpoch.
 	changes := self changesDuring: [
 		{ { name. #instance }. { name. #class }. { removedName. #instance } } do: [ :pair |
@@ -629,7 +638,7 @@ PackageManagerTest >> testAMethodChangeNamingNoBoundClassIsRefusedBeforeEffect [
 			refusal := PackageManager apply: (MethodRemoval className: (pair at: 1) side: #instance selector: #kept) ifRefused: [ :each | each ].
 			self assert: #notFound equals: refusal tag ].
 		self should: [ PackageManager apply: (MethodSave behavior: removed source: 'probe ^ #unbound' category: #probing) ] raise: CodeChangeRefused ].
-	self assert: changes isEmpty.
+	self assert: changes isEmpty description: 'published: ' , changes printString.
 	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch.
 	{ first. second. removed } do: [ :each |
 		self deny: (each includesSelector: #probe).
