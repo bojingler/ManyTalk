@@ -10,3 +10,5 @@
 # owner released the document on 2026-10-29.
 
 README.md tessera/README.md archive   # no archive holds tessera/ yet (T82)
+docs/README.md ../tessera/README.md archive
+docs/releases.md ../tessera/README.md archive

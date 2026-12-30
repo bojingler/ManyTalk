@@ -1,7 +1,11 @@
 # The execution engine's next steps: the concurrent collector and the JIT compiler
 
+**Today:** the JIT exists, since ManyTalk 0.8 ([ADR-036](adr/ADR-036-jit.md)), and the collector copies in parallel
+while the program stands still, since 0.4 ([ADR-032](adr/ADR-032-parallel-copying.md)). A concurrent collector does not exist.
+What follows is the plan as it was written before, with what became of it.
+
 Status: a plan, not a design (the administrator's decision D82, 2026-11-10). Neither a concurrent
-collector nor a JIT exists or is designed. Each design is a future ADR, started on the
+collector nor a JIT existed then or was designed. Each design is a future ADR, started on the
 administrator's word. This file gathers what the project has said about them, what they must honour,
 what waits for them, and in which order they come. The collector's design has since been written to
 the administrator's shape, as [ADR-030](adr/ADR-030-concurrent-collector.md), parked by D84 beside

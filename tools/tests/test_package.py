@@ -46,7 +46,7 @@ WINDOWS = os.name == "nt"
 # ADR-021 G.1: what the archive holds, and nothing else (spec/ and CONTRIBUTING.md since slice
 # WS-K7, so the README's links resolve).
 CONTENTS = {"manytalk", "kernel.mtimage", "corpus", "README.md", "CHANGELOG.md", "SECURITY.md",
-            "LICENSE", "THIRD-PARTY-NOTICES.txt", "docs", "spec", "CONTRIBUTING.md", "claude-code"}
+            "LICENSE", "THIRD-PARTY-NOTICES.txt", "docs", "spec", "CONTRIBUTING.md", "CREDITS.md", "claude-code"}
 WINDOWS_CONTENTS = CONTENTS - {"manytalk"} | {"manytalk.exe"}
 DOCS_CHECK = REPO / "tools" / "docs_check.py"
 DOCS_CHECK_ALLOW = REPO / "tools" / "docs_check_allow.txt"
@@ -59,7 +59,7 @@ README = textwrap.dedent('''
     [CONTRIBUTING.md](CONTRIBUTING.md), [the history](docs/history.md) and
     [the guide](docs/development.md#commands).
 ''').lstrip("\n")
-VERSION_LINE = "manytalk 0.10.2 (image format 2, bytecode 2, runtime layout 12)"
+VERSION_LINE = "manytalk 0.11.0 (image format 2, bytecode 2, runtime layout 12)"
 
 STUB = textwrap.dedent('''
     #!/bin/sh
@@ -155,6 +155,7 @@ class StubRepository:
         self.write("spec/companion.md", "# Companion\n\nRead with [the Foundation](foundation_specification.md).\n")
         self.write("README.md", readme)
         self.write("CONTRIBUTING.md", "# Contributing\n\nSee [the README](README.md).\n")
+        self.write("CREDITS.md", "# Credits\n")
         self.write("CHANGELOG.md", "# Changelog\n")
         self.write("SECURITY.md", "# Security\n")
         self.write("LICENSE", "MIT\n")
@@ -235,7 +236,7 @@ class PackageScriptTests(unittest.TestCase):
         repo = StubRepository(self.tmp, windows=False)
         result = repo.package()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        name = f"manytalk-0.10.2-{native_suffix()}"
+        name = f"manytalk-0.11.0-{native_suffix()}"
         archive = self.tmp / "out" / f"{name}.tar.gz"
         self.assertTrue(archive.is_file(), result.stdout)
         digest = (self.tmp / "out" / f"{name}.tar.gz.sha256").read_text(encoding="utf-8")
@@ -246,7 +247,7 @@ class PackageScriptTests(unittest.TestCase):
         with tarfile.open(archive) as tar:
             members = tar.getmembers()
             notice = tar.extractfile(f"{name}/THIRD-PARTY-NOTICES.txt").read().decode("utf-8")
-        self.assertTrue(notice.startswith("Third-party notices for ManyTalk 0.10.2, stub (stub)"),
+        self.assertTrue(notice.startswith("Third-party notices for ManyTalk 0.11.0, stub (stub)"),
                         "the target's notice, not the repository's (D161)")
         names = [m.name for m in members]
         self.assertIn(name, names, "one top-level directory of the archive's name")
@@ -271,7 +272,7 @@ class PackageScriptTests(unittest.TestCase):
         out = result.stdout
         # Slice WS-K7: the staged Markdown's links resolve inside it, the owner's docs/history.md
         # among them since its release (2026-10-29); the untracked draft does not travel.
-        self.assertIn("docs_check: 9 relative link(s) in 11 Markdown file(s), 0 unresolved, "
+        self.assertIn("docs_check: 9 relative link(s) in 12 Markdown file(s), 0 unresolved, "
                       "0 allowed failure(s)", out)
         self.assertNotIn("does not resolve", out)
         self.assertIn(f"./manytalk --version: {VERSION_LINE}", out)
@@ -280,7 +281,7 @@ class PackageScriptTests(unittest.TestCase):
         self.assertIn("./manytalk verify corpus kernel.mtimage: ok:", out)
         # D154: the notice written for the staged binary, unpacked beside LICENSE.
         self.assertRegex(out, rf"third_party_notices: stub: write \S*/stage/{name}/manytalk\n")
-        self.assertIn("THIRD-PARTY-NOTICES.txt: Third-party notices for ManyTalk 0.10.2, stub (stub)", out)
+        self.assertIn("THIRD-PARTY-NOTICES.txt: Third-party notices for ManyTalk 0.11.0, stub (stub)", out)
         self.assertIn("package: ok", out)
         self.assertIn("WARNING: the working tree has uncommitted changes", out,
                       "the stub repository has no commit")
@@ -293,7 +294,7 @@ class PackageScriptTests(unittest.TestCase):
         repo = StubRepository(self.tmp, windows=True)
         result = repo.package()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        name = f"manytalk-0.10.2-windows-{architecture()}"
+        name = f"manytalk-0.11.0-windows-{architecture()}"
         archive = self.tmp / "out" / f"{name}.zip"
         self.assertTrue(archive.is_file(), result.stdout)
         self.assertEqual(sorted(p.name for p in (self.tmp / "out").iterdir()), sorted([f"{name}.zip", f"{name}.zip.sha256"]),
@@ -303,7 +304,7 @@ class PackageScriptTests(unittest.TestCase):
         with zipfile.ZipFile(archive) as zipped:
             infos = zipped.infolist()
             notice = zipped.read(f"{name}/THIRD-PARTY-NOTICES.txt").decode("utf-8")
-        self.assertTrue(notice.startswith("Third-party notices for ManyTalk 0.10.2, stub (stub)"),
+        self.assertTrue(notice.startswith("Third-party notices for ManyTalk 0.11.0, stub (stub)"),
                         "the target's notice, not the repository's (D161)")
         names = [info.filename for info in infos]
         self.assertEqual(names, sorted(names))
@@ -319,7 +320,7 @@ class PackageScriptTests(unittest.TestCase):
         self.assertIn(f"{name}/manytalk.exe run --eval '3 + 4' from an unrelated directory: 7", out)
         self.assertIn("./manytalk.exe verify corpus kernel.mtimage: ok:", out)
         self.assertRegex(out, rf"third_party_notices: stub: write \S*/stage/{name}/manytalk\.exe\n")
-        self.assertIn("THIRD-PARTY-NOTICES.txt: Third-party notices for ManyTalk 0.10.2, stub (stub)", out)
+        self.assertIn("THIRD-PARTY-NOTICES.txt: Third-party notices for ManyTalk 0.11.0, stub (stub)", out)
         self.assertIn(f"{name}/THIRD-PARTY-NOTICES.txt", names)
         self.assertRegex(out, r"pe_imports: stub: --check \S*manytalk\.exe")
         self.assertIn(f"sha256: {hashlib.sha256(archive.read_bytes()).hexdigest()}", out)

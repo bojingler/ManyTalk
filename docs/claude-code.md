@@ -14,8 +14,8 @@ release (slices WS-CC1, WS-CC2, WS-RJ1 and WS-MV3).
 
 The plugin and this guide are released with ManyTalk 0.7, MCP's own release (the administrator's
 decision D136, question 4); ManyTalk 0.6 carried them as a preview. This page describes ManyTalk
-0.10 (version `0.10.2`): the plugin's server stays interpreted by default, and the JIT, since 0.8,
-comes with more workers (section 5.2). A project of 0.9 needs no step for 0.10's new image format,
+0.11 (version `0.11.0`): the plugin's server stays interpreted by default, and the JIT, since 0.8,
+comes with more workers (section 5.2). A project of 0.10 needs no step for 0.11's new image format,
 since every start builds the project's image afresh.
 
 1. [What it is and what it is not](#1-what-it-is-and-what-it-is-not)
@@ -176,7 +176,7 @@ home directory, up to Claude Code: every command below ran as printed there. The
 ### 3.1 ManyTalk in a stable place
 
 ManyTalk comes as the release archive `manytalk-<version>-macos-arm64.tar.gz` with its SHA-256
-beside it ([the README](../README.md#the-release-archive)); from a checkout,
+beside it ([Installing](installing.md)); from a checkout,
 `scripts/package.sh` makes the same archive in `build/release/`. A checkout's
 `target/release/manytalk` serves too, while you work on ManyTalk itself: it has no kernel's corpus
 beside it, which the archive's layout gives the binary, and finds the checkout's `corpus/` instead
@@ -187,7 +187,7 @@ binary serves the `kernel.mtimage` beside it. Unpack the archive once under `~/m
 `~/.local/bin`:
 
 ```sh
-version=0.10.2                                  # the version in the archive's name
+version=0.11.0                                  # the version in the archive's name
 cd ~/Downloads                                  # where the archive and its .sha256 are
 shasum -a 256 -c manytalk-$version-macos-arm64.tar.gz.sha256
 mkdir -p ~/manytalk
@@ -197,13 +197,13 @@ mkdir -p ~/.local/bin
 ln -sf ~/manytalk/current/manytalk ~/.local/bin/manytalk
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 source ~/.zshrc
-manytalk --version                              # manytalk 0.10.2 (image format …)
+manytalk --version                              # manytalk 0.11.0 (image format …)
 ```
 
 The binary finds the kernel's corpus and image next to itself through the links. If a browser
 downloaded the archive, remove the quarantine attribute after checking the digest
-(`xattr -dr com.apple.quarantine ~/manytalk/manytalk-$version-macos-arm64`; the README's
-Gatekeeper note). **An upgrade** is the link swapped — unpack the new release beside the old one
+(`xattr -dr com.apple.quarantine ~/manytalk/manytalk-$version-macos-arm64`; [the
+Gatekeeper note](installing.md#gatekeeper)). **An upgrade** is the link swapped — unpack the new release beside the old one
 and run `ln -sfn manytalk-<new version>-macos-arm64 ~/manytalk/current` — and the next session
 (or `/reload-plugins` in a running one) uses it: no marketplace added again, no plugin
 reinstalled (ADR-035 H.3).
@@ -406,13 +406,13 @@ claude
 
 ## 4. Setup on Windows
 
-Written from ADR-035, the README's Windows notes and the notes of slices WS-K35, WS-K38 and WS-MC3,
+Written from ADR-035, the Windows notes of [Installing](installing.md) and the notes of slices WS-K35, WS-K38 and WS-MC3,
 and corrected by slice WS-MC4's visit to the administrator's Windows machine, which ran the
 commands below but the `PATH` line (a user setting the visit changes nothing of) and Claude Code's
 steps, the administrator's own. The same steps as on macOS, in PowerShell with `manytalk.exe`:
 
 ```powershell
-$version = '0.10.2'                             # the version in the archive's name
+$version = '0.11.0'                             # the version in the archive's name
 cd $HOME\Downloads
 (Get-FileHash .\manytalk-$version-windows-x86_64.zip -Algorithm SHA256).Hash -eq (Get-Content .\manytalk-$version-windows-x86_64.zip.sha256).Split(' ')[0]   # True
 Unblock-File .\manytalk-$version-windows-x86_64.zip
@@ -427,8 +427,8 @@ New-Item -ItemType Junction -Path $HOME\manytalk\current -Target $HOME\manytalk\
   (`cmd /c rmdir "$HOME\manytalk\current"`, which leaves the release's directory) and makes it
   again for the new release.
 - **SmartScreen and Smart App Control**: the archive is unsigned; `Unblock-File` before the
-  extraction, and the README's notes on what Smart App Control refuses
-  ([the README](../README.md#the-release-archive)).
+  extraction, and what Smart App Control refuses
+  ([Installing](installing.md#smartscreen)).
 - **The project**: the files of section 3.3, saved as UTF-8 by an editor — with or without a
   byte-order mark, with CRLF or LF line ends: the build, the poll and the image's saves read them
   alike, a save keeping the mark (slice WS-MC4) —, then `manytalk test --project .`. A file

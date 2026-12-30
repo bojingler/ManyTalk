@@ -21,7 +21,7 @@
 #      corpus/, README.md, CHANGELOG.md, SECURITY.md, LICENSE, docs/, since slice WS-K7 spec/ and
 #      CONTRIBUTING.md, which the README links, since slice WS-CC1 claude-code/, the Claude Code
 #      plugin's marketplace (ADR-035 H.1), and since slice WS-K48 THIRD-PARTY-NOTICES.txt beside
-#      LICENSE (the administrator's decision D154); the sources and documents as the tracked files
+#      LICENSE (the administrator's decision D154), and since 0.11 CREDITS.md; the sources and documents as the tracked files
 #      of the checkout (git ls-files: nothing untracked travels, an eval run's results/ among it) —
 #      and nothing else (no web/, no target/), checked against that list. Before them the binary and
 #      the image are searched for the packer's home, its Cargo home and the checkout: a release names
@@ -109,8 +109,8 @@ unset MANYTALK_IMAGE
 # third-party notice since slice WS-K48, generated for the binary, not a tracked file (D154).
 bin=manytalk$exe
 notice=THIRD-PARTY-NOTICES.txt
-contents=( "$bin" kernel.mtimage corpus README.md CHANGELOG.md SECURITY.md LICENSE "$notice" docs spec CONTRIBUTING.md claude-code )
-sources=( corpus docs README.md CHANGELOG.md SECURITY.md LICENSE spec CONTRIBUTING.md claude-code )
+contents=( "$bin" kernel.mtimage corpus README.md CHANGELOG.md SECURITY.md LICENSE "$notice" docs spec CONTRIBUTING.md CREDITS.md claude-code )
+sources=( corpus docs README.md CHANGELOG.md SECURITY.md LICENSE spec CONTRIBUTING.md CREDITS.md claude-code )
 
 git rev-parse --show-toplevel >/dev/null 2>&1 || fail "not a git checkout: the archive takes the tracked files of one"
 commit=$(git rev-parse --short HEAD 2>/dev/null || echo "no commit")

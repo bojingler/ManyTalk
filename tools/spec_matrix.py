@@ -243,11 +243,11 @@ SEEDED = [
 # slice WS-H6.1 of ManyTalk 0.4 (ADR-032 H), since slice WS-RCH of ManyTalk 0.5 (ADR-034 F.3),
 # since slice WS-FCH of ManyTalk 0.6 (ADR-033 H.3), since slice WS-MCH of ManyTalk 0.7 (ADR-035
 # I), since slice WS-J5a of ManyTalk 0.8 (ADR-036 F), since slice WS-R090 of ManyTalk 0.9 (the
-# administrator's decision D198), and since D241 of ManyTalk 0.10. Since the Foundation revision of 2026-12-24 the list of stage 9's
+# administrator's decision D198), since D241 of ManyTalk 0.10, and since D262 of ManyTalk 0.11. Since the Foundation revision of 2026-12-24 the list of stage 9's
 # rows is a list of facilities, each with its number of rows, and the known deviations (stage 10)
 # have a list of their own (ADR-021 A.2's amendment).
 CONFORMANCE_DOC = ROOT / "docs" / "conformance.md"
-STATEMENT_HEADING = "## The staged-conformance statement of ManyTalk 0.10"
+STATEMENT_HEADING = "## The staged-conformance statement of ManyTalk 0.11"
 FLAG_ROWS_HEADING = "### The rows of stages 7 and 8, passing behind the flag"
 LEFT_OUT_HEADING = "### The facilities left out (stage 9)"
 DEVIATIONS_HEADING = "### The known deviations (stage 10)"

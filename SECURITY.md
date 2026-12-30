@@ -722,12 +722,12 @@ SSH) and treat the tunnel as granting shell-equivalent access.
 - **The release archive** `manytalk-<version>-macos-arm64.tar.gz` (`scripts/package.sh`) is
   unsigned and not notarised (the administrator's decision D37, question 15); its SHA-256 is
   published beside it (`<archive>.sha256`). Check the digest before you remove the quarantine
-  attribute the README's Gatekeeper note describes. The archive carries the tracked files of the
+  attribute that the [Gatekeeper note](docs/installing.md#gatekeeper) describes. The archive carries the tracked files of the
   release commit and nothing else; `manytalk verify corpus kernel.mtimage` proves that the image in
   it was built from the sources in it. The Windows archive, `manytalk-<version>-windows-x86_64.zip`
   (ADR-024 E.1, E.2), is unsigned too (the administrator's decision D52), with its SHA-256 beside
-  it: check the digest (`Get-FileHash`) before you `Unblock-File` the zip, as the README's
-  SmartScreen note describes. Under Smart App Control Windows refuses it outright; turning that off
+  it: check the digest (`Get-FileHash`) before you `Unblock-File` the zip, as the
+  [SmartScreen note](docs/installing.md#smartscreen) describes. Under Smart App Control Windows refuses it outright; turning that off
   is the user's decision about the whole machine, not one this archive should make for them.
 
 ## Supported versions
@@ -736,9 +736,10 @@ Only the current series is supported (the administrator's decision D45, 2026-10-
 
 | Version | Supported |
 |---|---|
-| `main`, from which ManyTalk 0.11 will be cut | not a release: security fixes land here first |
-| 0.10.x — ManyTalk 0.10, the tags `v0.10.0`, `v0.10.1` and `v0.10.2` (version `0.10.2`, as the integrator's decision D260 took it) | yes: security fixes are taken over from `main` into a branch at the tag, and ship in the next 0.10.x archive. 0.10.0 has faults of isolation that 0.10.1 repairs, and both have faults by which a recursion without an end or a large number ends the program, and copies from a shared region could hold what a borrower was writing: update |
-| 0.9.x — ManyTalk 0.9, the tags `v0.9.0` to `v0.9.3` | no: its support ended with the cut of 0.10.0; upgrade to 0.10.x and rebuild your images (`manytalk build`) |
+| `main`, from which ManyTalk 0.12 will be cut | not a release: security fixes land here first |
+| 0.11.x — ManyTalk 0.11, the tag `v0.11.0` (version `0.11.0`, as the integrator's decision D262 took it) | yes: security fixes are taken over from `main` into a branch at the tag, and ship in the next 0.11.x archive |
+| 0.10.x — ManyTalk 0.10, the tags `v0.10.0`, `v0.10.1` and `v0.10.2` | no: its support ended with the cut of 0.11.0; upgrade to 0.11.x and rebuild your images (`manytalk build`). Who stays on it for a while takes 0.10.2: 0.10.0 and 0.10.1 have faults by which a recursion without an end or a large number ends the program, and 0.10.0 faults of isolation too |
+| 0.9.x — ManyTalk 0.9, the tags `v0.9.0` to `v0.9.3` | no: its support ended with the cut of 0.10.0; upgrade to 0.11.x and rebuild your images (`manytalk build`) |
 | 0.8.x — ManyTalk 0.8, the tags `v0.8.0`, `v0.8.1` and `v0.8.2` | no: its support ended with the cut of 0.9.0; upgrade to 0.9.x and rebuild your images (`manytalk build`) |
 | 0.7.x — ManyTalk 0.7, the tag `v0.7.0` | no: its support ended with the cut of 0.8.0; upgrade to 0.8.x |
 | 0.6.x — ManyTalk 0.6, the tag `v0.6.0` (its MCP commands a preview) | no: its support ended with the cut of 0.7.0; upgrade to 0.7.x |

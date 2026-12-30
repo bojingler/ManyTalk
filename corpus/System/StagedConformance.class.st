@@ -2,9 +2,9 @@
 §21.6, §34.1, §34.2): the read-only record StagedConformance current, a value built at boot and
 sealed with the class side (ADR-014), so that a program — and StagedConformanceTest, the tests of
 Conformance-Statement — can ask the image what it is. The normative text is the section 'The
-staged-conformance statement of ManyTalk 0.10' of docs/conformance.md; README.md carries a pointer.
+staged-conformance statement of ManyTalk 0.11' of docs/conformance.md; README.md carries a pointer.
 
-ManyTalk 0.10 is a staged implementation of the reference language: ManyTalk with Level 0
+ManyTalk 0.11 is a staged implementation of the reference language: ManyTalk with Level 0
 disabled (§21.1), which retains explicit concurrency, transactions, ownership, cancellation, logical
 reflection and external-effect semantics. Every execution without manytalk --level0 is a reference
 execution, so §21.4's refinement obligation holds by construction; with the flag the session runs
@@ -12,13 +12,13 @@ restricted Level 0 (stage 7), whose committed projection refines the reference l
 A.3), and with --level0=broad broader Level 0 (stage 8; ADR-028 A.4): segments over the
 continuation, coordinated release and recovery that preserve the irrevocable prefix, and fallback by
 inline execution, its committed projection refining the reference language too. My fields, each a
-Symbol, an Array of Symbols or Integers, or a String, name what 0.10 provides and what it leaves out,
+Symbol, an Array of Symbols or Integers, or a String, name what 0.11 provides and what it leaves out,
 each refusal tested by the row named (rows R-21.1-01 to R-21.1-11 of the conformance matrix).
 Since the specification's revision of 2026-12-24 it does not claim full baseline conformance: what
 the revision requires and the image does not meet yet is in deviations.
 
-- version: the release version, '0.10.2' (ADR-021 G.2; the integrator's decision D260, the
-  0.10 series' second patch release) — the version manytalk --version
+- version: the release version, '0.11.0' (ADR-021 G.2; the administrator's decision D259 and
+  the integrator's D262) — the version manytalk --version
   prints; no primitive answers the binary's version in the image, so the record states it and
   crates/manytalk/tests/statement.rs checks the two agree;
 - stages: the §34 stages the image implements under both executors, #(1 2 3 4 5 6);
@@ -38,11 +38,13 @@ the revision requires and the image does not meet yet is in deviations.
   with shouldNotImplement (M10, if ever);
 - nativeIntegration: #primitiveTable (R-21.1-04; §30.1–30.3, §33.4) — the native surface is the
   primitive table alone (the rows of corpus/PRIMITIVES.md, each with an effect category); the
-  external-effect primitives are mt-net's: loopback sockets, the clock, entropy, fileRead under
-  --assets-dir only, and fileWrite under --sources-dir only — the opt-in grant of one directory to
-  manytalk serve (D37, question 9), into which the browser's edits write the Tonel files of the
-  loaded packages and nothing else; no foreign-function call exists, and a method declaring an
-  unknown <primitive:> runs its fallback body (M10);
+  external-effect primitives are sockets, the clock, entropy, fileRead under --assets-dir only,
+  fileWrite under --sources-dir only — the opt-in grant of one directory to manytalk serve (D37,
+  question 9), into which the browser's edits write the Tonel files of the loaded packages and
+  nothing else —, and since 0.11, for manytalk run alone, a directory for data and signatures and
+  secured connections with the keys that the command line names (ADR-T01, H5 and H8); no
+  foreign-function call exists, and a method declaring an unknown <primitive:> runs its fallback
+  body (M10);
 - describers: #notRun (R-21.1-05; ADR-016 §4, §19.11) — a field declared #described is exported
   through its class's projection and a describer method is never sent; the header key
   #exportDescriber is refused by the Tonel reader as unknown, so no class declares one (when
@@ -57,8 +59,10 @@ the revision requires and the image does not meet yet is in deviations.
   server.cancelEvaluation reach no other process's context (M10);
 - platforms: #(#'macos-arm64' #'windows-x86_64') — macOS on Apple Silicon and, since 0.2, Windows
   11 on x86_64 (ADR-024; the owner's decision D52), each with its archive and one image format, the
-  same bytes on both; ARM64 Windows builds from source and is not tested; mt-net refuses every
-  address but loopback (M10: Linux; remote access when requested, ADR-008);
+  same bytes on both; ARM64 Windows builds from source and is not tested, Linux builds from source
+  and has no JIT (M10). The browser's tools and the MCP server listen on loopback alone; since 0.11
+  manytalk run reaches the other addresses that --listen and --connect name, one by one, and no byte
+  passes there before the connection is secured (ADR-008);
 - paths, leftOut, deviations: array literals of Symbols (R-21.1-10; Conformance, §34.3) — the implementation
   paths and variants of §34.3 that ManyTalk uses; the optional facilities it does not provide and
   the variants it does not use; the requirements it does not meet yet. The last two are the names
@@ -89,7 +93,7 @@ StagedConformance class >> initialize [
 	the image (ADR-021 A.2, slice D7.1), and crates/manytalk/tests/statement.rs checks the record
 	against manytalk --version."
 	Current := self basicNew
-		setVersion: '0.10.2'
+		setVersion: '0.11.0'
 		stages: #(1 2 3 4 5 6)
 		levelZero: #disabled
 		replay: #absent
@@ -285,7 +289,7 @@ StagedConformance >> deviations [
 
 { #category : #printing }
 StagedConformance >> printOn: aStream [
-	"'ManyTalk 0.10.2 (the reference language, stages 1 to 6, Level 0 disabled)', or under
+	"'ManyTalk 0.11.0 (the reference language, stages 1 to 6, Level 0 disabled)', or under
 	manytalk --level0 '..., restricted Level 0 (--level0))' (ADR-022 A.3), under --level0=broad
 	'..., broader Level 0 (--level0=broad))' (ADR-028 A.4)."
 	aStream

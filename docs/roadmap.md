@@ -10,19 +10,12 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.10.2** (2026-12-28), the 0.10 series' second patch release (D260), is the current release: 0.10.1 with
-repairs, as 0.10.1 (2026-12-28; D258) is 0.10.0 with repairs, each cut from the tag before; their sections of the
-CHANGELOG have them.
-
-**ManyTalk 0.10.0** (2026-12-27), the first release on the Foundation Specification of 2026-12-24 (D221,
-D241), came before it: both release gates passed but for one item, since eleven repairs followed the
-full baseline (D254) and what they can reach was measured again, and the administrator accepted it (D255). Code
-around an error offers ways to go on, and stricter rules hold for transactions, cleanups and cancellations. The
-0.10 series is the one supported series (D45); it is repaired from a branch at its tag, since `main` goes on to
-0.11 (D256).
-- **Platforms and formats:** macOS on Apple Silicon and Windows 11 on x86_64; image format 3, bytecode 2,
-  runtime layout 14. An image of an earlier format is refused (D201): rebuild it with `manytalk build`.
-  `main` has image format 4 and runtime layout 16.
+**ManyTalk 0.11.0** (2026-12-31; D259, D262) is the current release. It brings TESSERA into the repository, lends parts of a
+shared collection, and lifts most of 0.10's known limits. The 0.11 series is the one supported series (D45); it is repaired
+from a branch at its tag, since `main` goes on to 0.12. The 0.10 series, the first on the Foundation Specification of 2026-12-24
+(D221, D241), ended with 0.10.2 (2026-12-28; D260).
+- **Platforms and formats:** macOS on Apple Silicon and Windows 11 on x86_64; image format 4, bytecode 2,
+  runtime layout 16. An image of an earlier format is refused (D201): rebuild it with `manytalk build`.
 - **The JIT** ([ADR-036](adr/ADR-036-jit.md)): on by default wherever the parallel executor runs
   (`--parallel`, `--workers N`), `--jit off` the opt-out; every command's default executor, the
   reference executor, stays the interpreter. The §34.4 scaling checks bind with the JIT on from
@@ -38,7 +31,7 @@ around an error offers ways to go on, and stricter rules hold for transactions, 
 - **MCP:** `manytalk mcp`, `serve --mcp`, application projects and the Claude Code plugin
   `manytalk` with its guide ([ADR-035](adr/ADR-035-claude-code-mcp.md)).
 
-**On main since 0.10.0** (the CHANGELOG's `[Unreleased]` has each):
+**What 0.11.0 brought** (the CHANGELOG has each):
 - **TESSERA**, the extension with remote objects, and what it needs in the kernel, the runtime and the command
   line (D256; ADR-T01);
 - **a large project's first start** under `serve` and `mcp`, which the supervisor took for a hang (ADR-035 J.6);
@@ -121,17 +114,19 @@ first library slices and the size audit's first fixes (0.8.1), the process-local
 are under [Done](#done), the CHANGELOG has each release in short, and `git show
 v0.9.0:docs/roadmap.md` the slices one by one.
 
-The [README](../README.md) gives the status in short, a line per release.
+[releases.md](releases.md) has a line for each release.
 
 ## What comes next
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
-What is released from `main` from now on is **0.11**: `main` holds TESSERA and writes image format 4 (D256).
-The 0.10 series is repaired from a branch at its last tag, now `v0.10.2` (D258 to D260).
+What is released from `main` from now on is **0.12**. The 0.11 series is repaired from a branch at its last tag, now
+`v0.11.0`.
 
-**0.11** is what `main` holds now; its baseline and its release gates are next. What follows it, in this order (D258):
-the rest of what 0.10.0 leaves, and the extensions last.
+What follows 0.11, in this order (D258, D262): four features that the administrator had decided for 0.11, D243 to D246; the rest of
+what 0.10.0 leaves; and the extensions last.
+- the record of a region that a process has released goes while the process lives on: today it stays until the process
+  has ended, 1.2 KB each;
 - what is left of the ten cases that D221 puts off, the known deviations of stage 10 among them;
 - an evaluation, in the workspace or over MCP, that waits at its error on request until somebody chooses how it goes
   on: a restart, a value, the message sent again after its method is defined, or giving up (D243);
@@ -143,10 +138,6 @@ the rest of what 0.10.0 leaves, and the extensions last.
 - **extensions such as TESSERA**, in this order (D257): a project that names other projects it builds on, where today
   it knows the kernel alone; a skill of the plugin `manytalk` by which Claude proposes TESSERA where it fits, and
   sets it up once the user has said yes; a dialog of the browser tools that adds an extension;
-- **before the next archive:** the paths of the machine that builds it go from the binary, which the trust layer's
-  crates bring in (`--remap-path-prefix`), and `scripts/package.sh` refuses one that has any; a timed reading of what
-  a program without TESSERA pays, about 1 % more instructions by count, the sends and the comparison of two objects
-  first;
 - **the first start of a large project:** the snapshot of its sources leaves the slice of the image, which answers
   nobody meanwhile, and which the supervisor still ends after 120 s;
 - **a stop of the world with many processes:** `flush_parked_caches` costs about 400 instructions for every live
@@ -584,5 +575,6 @@ age, in full in the release's tag) and `git show v0.4.0:docs/roadmap.md`.
 | Round PF's second round (C1 to C3) | 0.9.0 | 2026-12-23 | ADR-006, ADR-011 A.2 (D205) | trusted reads in one locate, resized objects with their logical size, stopped workers that sleep |
 | Hashed symbols and method dictionaries | 0.9.0 | 2026-12-23 | ADR-038, ADR-039 (D201) | image format 2: loading a class, making a Symbol and finding a method cost the same at every size; a method cache of the image's size |
 | What 0.9.0 left (WS-EN, WS-CX, WS-LIM, WS-WK, WS-MT) | 0.9.1 | 2026-12-23 | ADR-003, ADR-011, ADR-035 (D209, D211 to D213) | cleanups run whole and an accepted cancellation goes on; limits answer beside a cleanup that never ends; six stale references rooted, five of them in every release since 0.1.0 |
-
 | The changes to the Foundation | 0.10.0 | 2026-12-27 | ADR-040 to ADR-042; ADR-018, ADR-019 (D221 to D255) | restarts and restart offers, answer plans, supervised children, a task scope that its owner cancels, array literals as values, stricter rules for transactions, cleanups and cancellations; image format 3, a full §34.4 baseline |
+| Repairs of 0.10.0 | 0.10.1, 0.10.2 | 2026-12-28 | ADR-003, ADR-011, ADR-018, ADR-019, ADR-040, ADR-041 (D258, D260) | nothing of an unfinished transaction or of another process gets out; a recursion without an end and a number too large end their own process, not the program |
+| TESSERA and the first two parts of what 0.10.0 left | 0.11.0 | 2026-12-31 | ADR-T01, ADR-018, ADR-003, ADR-004 (D256 to D262) | remote objects as an experiment in the repository; parts of a shared collection lent; secured connections; source text and numbers of any size in short steps; image format 4, a full §34.4 baseline |

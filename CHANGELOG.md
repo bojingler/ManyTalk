@@ -7,8 +7,21 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-31
+
+ManyTalk 0.11.0 brings **TESSERA**, persistent objects that several machines keep together, as an experiment in the
+repository, and what a program needs for such a thing: secured connections to other machines, files of its own and runs
+without an end. An owner can lend **parts** of a shared collection instead of the whole. And a long list of faults and limits
+of 0.10 is gone, those of 0.10.2's repairs that went only halfway among them.
+
 **Rebuild your images.** The image format is 4 and the runtime layout 16. An image of 0.10 is
 refused with the command to run, `manytalk build`; and 0.10 refuses an image of this version.
+
+For macOS on Apple Silicon and Windows 11 on x86_64. Built with rustc 1.100.1 (20ddd0171 2026-11-25) on both
+platforms; the archives `manytalk-0.11.0-macos-arm64.tar.gz` and `manytalk-0.11.0-windows-x86_64.zip`, which
+replace 0.10.2's as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows),
+`kernel.mtimage`, `corpus/`, `spec/`, `claude-code/`, `CREDITS.md`, `THIRD-PARTY-NOTICES.txt` and the documents, each with
+its SHA-256 beside it.
 
 ### What to change in a program of 0.10
 
@@ -141,8 +154,29 @@ with one of these names is refused when its image is built: give it another name
 - **`SystemClock class >> continuousMicros`** (H13): microseconds since the machine's start on a clock that
   goes on while it sleeps.
 
+### Performance
+
+With the JIT on, 0.11.0 held its two ratified checks on the release machine: on 15 workers, parallel pieces of work of 10 µs
+ran 10.11 times as fast as on one (at least 8), and pieces of 100 µs inside one transaction 8.82 times (7). Pieces of 10 µs
+inside one transaction ran 3.84 times as fast (@@D38@@). 0.10.2 read 10.08, 8.66 and 3.70 in the same night.
+
+- **As fast as 0.10.2:** ordinary programs with the JIT on, though every send now asks whether its receiver is a remote object:
+  sends and small whole programs stand at 1.00 of its time, `perform:` at 1.03. Interpreted programs take 1 to 3 % longer.
+- **Slower:** a program starts 4 ms later (1.09 times), for the kernel has grown. A signal under a hundred handlers that each
+  signal a new error takes 1.23 times as long, under a thousand 1.41 times, and what a default action signals after many
+  handlers have passed 2.2 to 4.4 times. A method whose blocks nest deeper than 64 levels compiles 5.4 times as slowly in
+  `manytalk build` (0.09 ms more for each) and 1.27 times in the image.
+- **Faster:** copying bytes (64 KiB in 0.05 ms, not 32), unions of ranges (1,000 formed, lent and returned in 0.38 of the time),
+  equality of values (0.82), arithmetic with Floats (0.81), and an interpreted loop on several workers, which could take up to 1.6
+  times as long in 0.10.
+
+`RESULTS.md` has all readings (D262).
+
 ### Added
 
+- **[CREDITS.md](CREDITS.md)** names the research, the software and the earlier work of others that ManyTalk stands on, and the
+  [README](README.md) is written anew for whoever sees ManyTalk for the first time. Installing, the releases and the list of the
+  documents have pages of their own.
 - **The slots of a `SharedStorage` are registered in ranges** (§4.14.1, §4.13.3, §4.13.5; F-34.3-853;
   ADR-018's amendment). `control registerDisjointRanges: #( #(1 4) #(5 4) )` registers all of the
   ranges or none and answers a descriptor for each. `registerRangeFrom:length:` registers one,
@@ -710,7 +744,7 @@ with one of these names is refused when its image is built: give it another name
   in a Dictionary or a member of a Set is found once it has changed only if the collection placed it again: take it out,
   change it and put it back, or send the collection `rehash` (`tessera/docs/modelling.md`).
 - **The new specification is not met as a whole**: the 95 known deviations and the facilities left out are in
-  [the staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-010).
+  [the staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-011).
 - **While a shared region is selected, `parallelCollect:` answers a collection in that region, but the objects that
   its block creates still belong to the calling process**: another process that takes one out of the collection gets
   `OwnershipError` when it uses it. Let the block select the region itself: `shared allocateDuring: [ items
@@ -719,11 +753,16 @@ with one of these names is refused when its image is built: give it another name
   `AllocationRequest private` permits, the operation ends as if nothing had happened, but its result now lies in the
   new owner's region, and reading it signals `OwnershipError`. Don't give a region away before the operation in it has
   ended.
+- **A region that a process has released leaves a record** (§4.12), about 1.2 KB, until other processes have ended, 256 of them or an
+  eighth of the records there are, or until a collection is asked for. The records of a process that goes on living stay
+  until it ends: after a million regions they take 1.2 GB. Let a child or a future make the regions, or use one again. In
+  0.10 too, with 0.9 KB each.
 - **An answer plan cannot resume an error or a warning of ManyTalk's own classes**, such as `ZeroDivide`: a plan and a
   supervised child see `#resume` only where the class's escape schema declares a resumption value, and none of
   them does. `AnswerPlan on: ZeroDivide choose: #resume with: { 0 }` is accepted and never applies. Offer a restart
   around the expression, `[ a / b ] withRestart: #useValue offering: { #value -> #scalar } do: [ :value | value ]`,
-  and choose that. A handler in the process itself resumes them as before.
+  and choose that. A handler in the process itself resumes them as before. 0.10.0 announced
+  for 0.11 that a plan could resume a `ZeroDivide`; it comes in a later version.
 - **An error that no entry of an answer plan fits, in a recursion with a `TaskScope run:answering:` at each level, takes
   time with the cube of the depth**: some seconds at 1,000 levels. On the reference executor no other process has a
   turn meanwhile.
@@ -733,8 +772,7 @@ with one of these names is refused when its image is built: give it another name
   asked again by what the default action signals, each of them is a question more than before. A cancellation and a
   garbage collection get in between two handlers, and other processes have their turn at the end of a quantum. That
   all these handlers end together is one step, in which each is compared with the others.
-- **Short pieces of work inside one transaction scale less than we want** (D242): the 0.10 series is held to
-  2.5 times one worker's speed on 15 workers, as 0.9 was; 5 times stays an open target.
+- **Short pieces of work inside one transaction scale less than we want** (D242): @@D38LIMIT@@
 - **A worker can still hold up the processes in its queue while every other worker is busy** (§27.2):
   during one long computation in the runtime, such as the product of two very large integers or a long compilation; during
   a call when no other worker is free of such calls, with `--workers 1` for example; and while `serve`
@@ -778,251 +816,71 @@ with one of these names is refused when its image is built: give it another name
   if `footprint` was asked for, and one for each range that was never unregistered. A process or an actor that makes a
   storage for every request and lends it grows by that. Unregister the ranges, and use a storage again. The storages
   themselves and the regions of a process or an actor go when they are done with.
-- **What 0.10.2 says of deep recursions holds here too** (§27.6.1, §8.3; [0.10.2]'s first two entries): the stacks of
-  all processes together have no bound; a handler at each level that passes the error on uses up the room for handling
-  it; and an unwinding is still slow where the cleanup blocks fail at each level, or where an error leaves a
-  `Transaction atomicNested:` at each level.
-- **Of 0.10.2's limits below, the long calculations that are named above hold here too, and no other.** A message with
-  more than 4,096 arguments runs everywhere now, and on macOS the memory of a deep recursion goes back to the system.
-- **Two of 0.10.1's limits below hold here too:** `on:do:` with something that is no exception class, and that others can read
-  the name that a process gives itself in a transaction before the transaction has ended. Its other four are lifted.
-- 0.9.1's, 0.9.0's and 0.8.2's limits below that still hold. 0.10.0's others are lifted.
+- **Very deep recursions** (§27.6.1, §8.3): the stacks of all processes together have no bound, so many that recurse without an
+  end at the same time can still take the machine's memory. A handler at each level that passes the error on uses up the
+  room for handling it, and the process ends without its outer handlers and `ensure:` blocks. And an unwinding is still slow
+  where the cleanup blocks fail at each level, or where an error leaves a `Transaction atomicNested:` at each level. In
+  0.10.2 too.
+- **`on:do:` with something that is no exception class,** such as `nil` or a number, searches for ever as soon as
+  an exception is signaled in its block. The process goes on until it is cancelled; the others go on beside it, but
+  with a single worker (`--parallel --workers 1`) they wait longer and longer. In 0.10 too.
+- **Other processes can read the name that a process gives itself in a transaction before the transaction has
+  ended** (`Process >> name`). An abort gives the process its old name back. Whoever has read the new one by then
+  keeps it as a String of its own. In 0.10.1 too.
+- 0.9.1's, 0.9.0's and 0.8.2's limits below that still hold. 0.10's others are lifted.
 
 ## [0.10.2] - 2026-12-28
 
-ManyTalk 0.10.2, the 0.10 series' second patch release (decision D260): 0.10.1 with
-repairs, cut from its tag. **Whoever runs 0.10 should update.** Two ordinary mistakes ended the whole program,
-past every handler: a recursion without an end in a future, a task or an actor, and a number that is too large
-in `bitShift:`. Both are errors of the process that makes them now, and everybody else goes on. **Whoever runs a
-server that reads JSON from others should update at once:** a decimal number with some million digits in a message
-stopped every process for so long that `serve` and `mcp` took the image for hung and started it again. Besides, a copy
-of an object in a shared region could hold what another process was writing under an exclusive loan, also in a
-transaction, and processes that append to one shared `StringBuilder` lost text or ended with a fault.
+ManyTalk 0.10.2, the 0.10 series' second patch release (decision D260), repaired two ordinary mistakes that ended the whole
+program: a recursion without an end, and a number too large for `bitShift:`. Images of 0.10.0 and 0.10.1 ran as they
+were: image format 3, bytecode 2 and runtime layout 14. For macOS on Apple Silicon and Windows 11 on x86_64; built with
+rustc 1.100.1; the archives replaced 0.10.1's (D45).
 
-**One thing to know before you update: the stack of a process has a limit now**, the smaller of `--heap-limit` and
-1 GB, which is some 5.8 million nested calls of a small block. A program that recurses deeper on purpose worked in 0.10.1
-and gets `ResourceExhausted` in 0.10.2: keep what is still to do in a collection instead of on the stack. And
-`Json parse:` refuses a text nested more than 1,024 levels deep. Everything else that worked in 0.10.1 answers the same.
-
-**Programs and images of 0.10.0 and 0.10.1 run as they are otherwise**: image format 3, bytecode 2 and runtime layout 14,
-as there; the repairs of the library's own methods come with a rebuilt image (`manytalk build`, or `build --project`
-for an application's). Coming from 0.9, read "What to change in a program of 0.9" under 0.10.0, below.
-
-For macOS on Apple Silicon and Windows 11 on x86_64. Built with rustc 1.100.1 (20ddd0171 2026-11-25) on both
-platforms; the archives `manytalk-0.10.2-macos-arm64.tar.gz` and `manytalk-0.10.2-windows-x86_64.zip`, which
-replace 0.10.1's as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows),
-`kernel.mtimage`, `corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents, each with
-its SHA-256 beside it.
+**What to know coming from 0.10.1:** a process's stack ends at the smaller of `--heap-limit` and 1 GB, some 5.8 million nested calls,
+with a `ResourceExhausted`; and `Json parse:` refuses a text nested more than 1,024 levels deep.
 
 ### Fixed
 
-- **A recursion without an end ends its own process and no longer the whole program** (§27.6.1; ADR-003's
-  amendment). In 0.10.1 and before, a process's stack grew until the system refused the memory, and then the program
-  ended. Now it may use 1 GiB, or as much as the heap's limit where that is less (`--heap-limit`, or a quarter of
-  the machine's memory without it). Past that `ResourceExhausted` is signalled in the process: "5835574 nested calls
-  are open, and the stack of a process ends at 1024 MB. Is the recursion endless?". Handlers and `ensure:` blocks
-  run, and every other process goes on. The error comes only where a cancellation could, so it interrupts no cleanup
-  block, unless that recurses without an end itself.
-  - **What fails now:** a program that recurses deeper than that on purpose. A block that calls itself gets 5.8
-    million levels deep, with `--heap-limit 256M` 1.4 million, with `64M` 365,000.
-  - **What to write instead:** a loop with a collection of its own, `pending addLast: …` where the recursion called
-    itself and `[ pending isEmpty ] whileFalse: [ … pending removeLast … ]` around it, or a larger `--heap-limit` if
-    the limit is below 1 GiB.
-  - **How long it takes:** a plain recursion gets its error after about a second. With a large bound, handlers at
-    each level that forward the error (`pass`, `outer`, a new signal) take minutes, and so does a signal at each
-    level that nobody takes. The process can be cancelled meanwhile.
-  - **Where the outer handler isn't reached:** a handler at each level that passes the error on, or handles it and
-    goes on recursing, uses up the room that the stack has for handling it. The process ends then, without its outer
-    handlers and `ensure:` blocks.
-  - **What stays without a bound:** the stacks of all processes together. Many that recurse without an end at the
-    same time can still take the machine's memory.
-  - **What stays in memory:** on macOS, the storage of a very deep stack, for the next one that needs it. After
-    recursions to the bound of 1 GiB the program holds about 1 GB, whether it was one or 24, and after rounds of
-    eight at once about 8 GB: as much as ran at the same time. At `--heap-limit 64M` it is about 200 MB. The most
-    that one recursion takes has not grown. A process that goes on living may keep a storage much larger than what
-    it needs. Other systems get the storage back.
-  - **What else is different:** a recursion deeper than about 44,000 levels of a small block can get another
-    schedule from a seed (`--seed`). An unhandled exception's report shows more than a thousand calls by the
-    innermost hundred, the outermost twenty and the number between.
-- **Leaving a deep recursion with an `ensure:` at each level no longer takes time with the square of its depth**
-  (§5.4, §8.3; ADR-003's amendment). The same holds for `ifCurtailed:` and `value:during:`, and for an exception, a
-  return and a cancellation alike. In 0.10.1 and before, each cleanup block of an unwinding searched the whole stack
-  below it: an `Error` below 80,000 levels took about half a minute to unwind, and four times as long for twice as
-  many. Now it takes a moment, and the time grows with the depth alone. The blocks run in the same order. **Still
-  slow** are a recursion whose cleanup blocks fail at each level, and an error that leaves a transaction within
-  another at each level (`Transaction atomicNested:`). One of the first kind, without an end and at
-  `--heap-limit 64M`, was not through after eight minutes. A cancellation waits for both, and the other processes go
-  on meanwhile.
-- **A shift to the left asks for room before it is made** (`bitShift:`; §27.6.1). In 0.10.1 and before, its whole
-  answer was built in other memory before the heap was asked, and where the system refused that memory, the whole
-  program ended, whatever handlers it had. Now the heap is asked first, and a shift without room signals an `Error`
-  that says so. Where there was an `Error` before, its text was that of a wrong argument.
-- **Arithmetic with numbers of a megabyte or more asks the system for memory first** (§27.6.1). It copies them out
-  of the heap to compute with them, which `--heap-limit` doesn't count. In 0.10.1 and before, the whole program
-  ended where the system refused that memory, also with a number that had just found its room. Now the operation
-  signals an `Error`. For `=`, and for a comparison with a Fraction or a Float, it is what any object without room
-  is: the process ends, and whoever made it receives a `ResourceExhausted`. Asking is no promise: where something
-  else takes the memory in between, the program can still end. Nothing changes for shorter numbers.
-- **A decimal number with a very long fraction no longer stops the other processes** (`Json parse:`,
-  `String >> asNumber`, a Float in a source text; §1.11). In 0.10.1 and before, a power of ten as long as the
-  fraction was computed in one step, and nothing else ran meanwhile: some seconds for a JSON text of 1 MB, far more
-  for a longer one. Now a Float is computed from the first 800 digits and from whether anything but zeros follows
-  them. That is as exact: every text denotes the same Float as before. Integers and scaled decimals keep all their
-  digits, and a very long Integer still takes its time, in short steps.
-- **A `perform:` that performs itself no longer ends the whole program** (§27.2; ADR-011's amendment on a send that
-  a primitive makes). In 0.10.1 and before, a `perform:withArguments:` whose arguments are a
-  `perform:withArguments:` again, and so on, took stack of the thread that ran it for each, and a long chain
-  overflowed it. No handler and no `ensure:` block ran. Now a chain may have any length, and one without an end is a
-  loop like any other: it can be cancelled, and other processes go on beside it.
-- **A JSON text whose arrays and objects stand more than 1,024 deep in each other is refused** by `Json parse:`
-  (ADR-008), with the `Error` that any malformed text gets. In 0.10.1 and before there was no limit, and reading
-  such a text could take more memory than the heap's limit allows. `Json render:` still writes deeper ones.
-- **An append to a `StringBuilder` ends no process and no program any more** (§4.4, §4.14.5). In 0.10.1 and before,
-  processes that appended to one builder of a shared region without coordination could end with a fault of the
-  virtual machine, or drop in silence what the others had appended, and a builder that reflection had changed could
-  end the whole program. Now the append checks what it finds in the builder, and of several that overlap each is one
-  step for the others. An `Error` comes only for a builder whose slots hold something that doesn't fit. **Coordinate
-  such processes all the same**, by transactions or by one that writes: otherwise their texts still come mixed, and
-  beside a `reset` or a transaction parts can be missing or `size` can be wrong, as a rule without an error.
-- **A copy of an object in a shared region holds nothing that a borrower of the region writes** (§4.14.2, §4.15.4;
-  ADR-018's amendment on what a verdict rests on). In 0.10.1 and before it could, where an exclusive loan began
-  during the copy, and so could the arguments of a host operation or of a message to an actor. A transaction could
-  commit such a copy. Now `shallowCopy`, `asReadOnlyCopy`, a failure's description and a host operation with several
-  arguments ask for the object again after each allocation. Where a loan has begun meanwhile, they are refused with
-  `AccessSuspended`, or leave that part out of the description. A message to an actor carries the arguments that
-  were checked. A failure's description also asks for each `Association` of a dictionary now, which can be lent on
-  its own. The signaled exception itself is not asked for yet: where it lies in an owned region that is lent
-  exclusively at that moment, the failure that leaves a transaction can hold what the borrower has written into it.
-- **The poll of the sources root asks whether the process may read the paths that it is given** (§4.1; ADR-002's
-  note on primitives), the Array and each path in it. In 0.10.1 and before, the host read them without asking. Now a
-  refusal is an `OwnershipError`, as for a single String, and the host is given nothing. An Array in a shared
-  region, or one with a path there, is refused with an `Error`, and so is one of more than 65,536 paths. The tools
-  ask for a longer list in portions, so any number of files can have changed on disk.
-- **A value class with a very long Array of fields no longer holds up every other process** (§27.2; ADR-002's note
-  on primitives). What `ValueClass named:fields:` is given is read in one go, up to 65,536 slots, and beyond that it
-  is refused with `InvalidDeclaration`. In 0.10.1 and before, numbers and `nil` were not counted: an Array of a
-  hundred million of them was read to its end, and whoever needed a stop of the others waited nearly two seconds.
+- **A recursion without an end ends its own process** (§27.6.1; ADR-003), and leaving a deep one takes time with its depth and no
+  longer with the square of it.
+- **Long numbers**: a shift and an operation with numbers of a megabyte or more ask for room first (§27.6.1), and a decimal number
+  with a very long fraction in JSON no longer stops the other processes (§1.11).
+- **A `perform:` that performs itself** no longer ends the whole program (§27.2; ADR-011).
+- **An append to a `StringBuilder`** that several processes share ends no process and no program (§4.4, §4.14.5).
+- **A copy of an object in a shared region** holds nothing that a borrower of the region writes (§4.14.2, §4.15.4; ADR-018).
+- **What the host reads of an image's Arrays** is asked for first, and is bounded (§4.1, §27.2; ADR-002).
 
 ### Known limits
 
-- **One calculation with very long numbers holds up every other process until it has ended** (§27.2), and cannot be
-  cancelled meanwhile: `*` with two numbers of a million digits for 12 seconds, a `Fraction` or a division of two numbers
-  of 200,000 digits for 8, `10 raisedTo: 1000000` for more than 2. Limit the size of numbers and exponents that a server
-  takes from others and calculates with. A literal of 100,000 digits in source text does the same while it is saved, for
-  almost 13 seconds. Reading a long number from a String or from JSON holds up nobody.
-- **A message with more than 4,096 arguments ends the program on Apple Silicon with the JIT** (`--jit on`, the default
-  under `--parallel`).
-- **On macOS a program keeps the memory of its deepest recursion** for the next one: about 1 GB after a recursion that
-  has reached the limit, and no more after many one after another; after several at once about as much as ran at the
-  same time. On Windows it goes back to the system.
-- 0.10.1's limits below hold here too, but for the chains of `perform:withArguments:`.
+0.11.0 lifted them, but for those its own entry names.
+
+The release's full entry is in its tag: `git show v0.10.2:CHANGELOG.md`.
 
 ## [0.10.1] - 2026-12-28
 
-ManyTalk 0.10.1, the 0.10 series' first patch release (the administrator's decision D258): 0.10.0 with
-repairs, cut from its tag. **Whoever runs 0.10.0 should update.** The review of 0.11's first part found ways
-by which something of an unfinished transaction or of another process got out, or by which one process ended
-or held up the whole program: by the name that a process gives itself in a transaction, by a restart whose
-name or report is another object than it says, by text whose bytes are none, by a method put together by
-hand, and by numbers that a long session uses up. An ordinary program meets the first and the last of them;
-the others need an object that answers for what it isn't, or that was written by reflection. Besides, a
-method's name may begin with any letter, and very large projects start.
-
-**Programs and images of 0.10.0 run as they are**: image format 3, bytecode 2 and runtime layout 14, as there;
-the repairs of the library's own methods come with a rebuilt image (`manytalk build`, or `build --project` for
-an application's). Coming from 0.9, read "What to change in a program of 0.9" under 0.10.0, below.
-
-For macOS on Apple Silicon and Windows 11 on x86_64. Built with rustc 1.100.1 (20ddd0171 2026-11-25) on both
-platforms; the archives `manytalk-0.10.1-macos-arm64.tar.gz` and `manytalk-0.10.1-windows-x86_64.zip`, which
-replace 0.10.0's as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows),
-`kernel.mtimage`, `corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents, each with
-its SHA-256 beside it.
+ManyTalk 0.10.1, the 0.10 series' first patch release (the administrator's decision D258), repaired what the review of 0.11's
+first part found in 0.10.0: ways by which something of an unfinished transaction or of another process got out, or by which one
+process ended or held up the whole program. Images of 0.10.0 ran as they were. For macOS on Apple Silicon and Windows 11 on x86_64;
+built with rustc 1.100.1; the archives replaced 0.10.0's (D45).
 
 ### Fixed
 
-- **The tag and the origin of a `TransactionFailure` that leaves a further transaction are the image's own
-  Symbols** (§1.1, §19.11.5; ADR-019 L.6), whoever made those of the failure that leaves.
-- **A restart's name, report, declaration and block are checked where the runtime takes them** (§5.5.2,
-  §19.12.2; ADR-040 A). The name is a completed Symbol, the report nil or a completed String, of a subclass too if
-  its bytes are characters, and the declaration is what `withRestart:offering:do:` describes. The runtime decides that by
-  their classes. Anything else is `InvalidArgument`, and the protected block does not run. A name is compared by
-  its characters, wherever the Symbol comes from: by a handler, by an answer plan and by the restart itself.
-- **An answer plan is made of completed Symbols and integers alone** (§19.12.6; ADR-041 F). A kind, a name or a
-  bound that is still under construction is `InvalidArgument` where the plan is made.
-- **A message to an actor has a completed Symbol as its selector** (§15.1; ADR-017 B.2). A send or a request
-  with one that is still under construction is `InvalidArgument`, and nothing is accepted.
-- **A process keeps a copy of the name that it gives itself** (`Process >> name:`; §1.8, §8.11.7; ADR-019 C.6). The
-  name is a completed String, as every literal is and what `,`, `printString` and a stream answer. Anything else
-  is `InvalidArgument`, a String still under construction too, and the process keeps the name it had; it was
-  `OwnershipError`, or taken. The copy is made outside the running transaction, and an abort gives the process its
-  old name back as before. Where the heap has no room for the copy, the process gets `ResourceExhausted`.
-- **A String or a Symbol made of bytes that are no text is an error that a program can handle** (§1.9.1,
-  §19.11.6). A String that `basicNew:` has made can hold any bytes until it is completed. Where such bytes
-  were no UTF-8, `asSymbol` ended the whole run with a "fatal interpreter error", and no handler and no
-  `ensure:` ran. So did `asString` and `printString` of a Symbol made in the same way. Now they signal
-  `ValueConstructionError`, as `complete` does, in the process that asks. A failure that holds a
-  `StringBuilder` with such bytes had the same end when it left a transaction. It is delivered now, and its
-  description of the builder lists no fields. In 0.10.0 and 0.9.3.
-- **A method's name may begin with any letter**, `änder` or `ändere:zu:` (ADR-021). Until now such a method
-  could not be installed: `manytalk build` stopped with "cannot install #'änder' in Konto", and so did a save
-  in the browser. `perform:` and requests to actors refused these names too. Names of one keyword such as
-  `ändere:`, and names with other letters further on, such as `größe`, always worked. In 0.10.0 and before.
-- **A method with fewer arguments than its primitive takes runs its body** (ADR-011). A method that declares
-  `<primitive: #basicAtPut>`, for example, has at least two arguments; otherwise the primitive does not run.
-  The compilers accept such a method and say nothing. In 0.10.0 and before the primitive ran without its
-  arguments. The library has no such method.
-- **The verifier checks the number of arguments of every send** (ADR-005). A method that a program assembles
-  from a `MethodModel` is refused with a `CompilationError` when a send in it, to `super` as well, has another
-  number of arguments than its selector takes, or when it makes a block with copied values. Nothing that a
-  compiler makes is refused. In 0.10.0 and before such a model was accepted.
-- **A session that has used up its region numbers or its footprint numbers ends with a message** (ADR-018 G.3). It
-  has 4,294,967,295 of each, less the few regions of its image. Each actor takes a region number, and so does each
-  future and each task that allocates, and each region that a program creates; the children of a task scope and of a
-  parallel operation take none, unless they are given private allocation (`AllocationRequest private`). Each
-  footprint takes a number: a registered range or subregion, a union, the footprint of a whole region or shared
-  storage each time it is asked for, and a temporary one. At 100,000 a second they last twelve hours. In 0.10.0 the
-  numbers began again at 0: the region of everything shared then belonged to one process, and an old descriptor
-  could be valid again. Start the session again before that.
-- **A session no longer fails at its 2,147,483,649th task scope** (ADR-011 C.3). Every task scope, future, task,
-  lease, transfer endpoint and offer has a slot in the runtime's ledger, and a program that makes one after the other
-  uses the same slot again and again, or up to sixteen in turn for futures and tasks. After 2,147,483,648 uses, 25
-  days at a thousand a second, the next one ended its process with a fatal error such as "scope index does not
-  pack", and so did every one after it, until the session was started again. In 0.10.0 and before. A slot is replaced
-  now long before that.
-- **`manytalk serve` and `manytalk mcp` come up with a large project whose sources take long to store** (ADR-035
-  J.6). The first start of a project stores a copy of every source file, and until that is done the image answers
-  nobody. With some thousand files, or fewer on a busy disk, `serve` took it for hung after 30 s if somebody
-  connected meanwhile, and both commands after about a minute if a call was waiting; under `mcp` the client's
-  `initialize` always is. The image was started again, began to store from the first file, and after three
-  restarts the command gave up. Now the time of such work, and of a long garbage collection, does not count, up
-  to 120 s. In 0.10.0 and 0.9.2 start such a project once with
-  `MANYTALK_SUPERVISOR_LIMITS=accept=120,call=120`; that start can take over a minute, and later ones do not
-  need it.
+- **What the runtime takes is checked where it takes it**: a restart's name, report and block (§5.5.2; ADR-040), an answer plan's parts
+  (§19.12.6; ADR-041), a message's selector (§15.1; ADR-017), a process's name (§1.8; ADR-019) and the tag and origin of a
+  `TransactionFailure` (§19.11.5).
+- **A String or a Symbol made of bytes that are no text** is an error that a program can handle (§1.9.1, §19.11.6).
+- **A method's name may begin with any letter**, `änder` or `ändere:zu:` (ADR-021).
+- **Methods put together by hand**: one with fewer arguments than its primitive takes runs its body, and the verifier checks the number of
+  arguments of every send (ADR-005, ADR-011).
+- **Long sessions**: one that has used up its region or footprint numbers ends with a message (ADR-018), and none fails at its
+  2,147,483,649th task scope (ADR-011).
+- **`manytalk serve` and `manytalk mcp` come up with a large project** whose sources take long to store (ADR-035 J.6).
 
 ### Known limits
 
-- **Source text that nests very deep, or chains very long, ends the whole program**, with a stack overflow in the
-  compiler and not with a `CompilationError`: when a worker compiles it, from somewhere above 700 nested
-  parentheses or 2,000 binary messages in one expression (`a , b , c …`); on the main thread, from somewhere above
-  2,000 and 5,000. `mcp` and `serve --project … --mcp` start their image again, but what lived in the image alone is
-  lost, and every workspace is closed; any other `serve` ends. No text written by hand comes near it; text that a
-  program generates can. Split such an expression into several statements. In 0.10.0 too; 0.11 will refuse such a
-  text.
-- **`on:do:` with something that is no exception class,** such as `nil` or a number, searches for ever as soon as
-  an exception is signaled in its block. The process goes on until it is cancelled; the others go on beside it, but
-  with a single worker (`--parallel --workers 1`) they wait longer and longer. In 0.10.0 too; 0.11 will settle what
-  such a handler does.
-- **A block that takes arguments can't be a future or a task**: `[ :x | x ] future` ends the process that sends it with
-  a fatal error, "wrong arity", without its handlers and `ensure:` blocks; `futureSupervised` and `Task execute:` too. In
-  0.10.0 too; 0.11 signals `InvalidArgument`.
-- **Loops nested more than about a dozen deep in one method** can take very long to compile, each further one about
-  three times as long, and other processes may wait meanwhile. In 0.10.0 too; 0.11 repairs it.
-- **Other processes can read the name that a process gives itself in a transaction before the transaction has
-  ended** (`Process >> name`). An abort gives the process its old name back. Whoever has read the new one by then
-  keeps it as a String of its own. 0.11 decides whether that stays.
-- **A session numbers its network connections up to 4,294,967,295** and then begins again at the first ones, which
-  a server's own listener still has: it may stop answering or be closed then. Start a server again before that; at
-  1,000 connections a second it takes 49 days. In 0.10.0 too; 0.11 has larger numbers.
+0.10.2 and 0.11.0 lifted them, but for those that 0.11.0's own entry names.
+
+The release's full entry is in its tag: `git show v0.10.1:CHANGELOG.md`.
 
 ## [0.10.0] - 2026-12-27
 
@@ -1037,11 +895,7 @@ the command to run, `manytalk build`.
 ManyTalk does not meet the whole new specification yet. `docs/conformance.md` names what it leaves out and
 where it deviates; `StagedConformance current` answers the same in the image.
 
-For macOS on Apple Silicon and Windows 11 on x86_64. Built with rustc 1.100.1 (20ddd0171 2026-11-25) on both
-platforms; the archives `manytalk-0.10.0-macos-arm64.tar.gz` and `manytalk-0.10.0-windows-x86_64.zip`, which
-replace 0.9.3's as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows),
-`kernel.mtimage`, `corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents, each with
-its SHA-256 beside it.
+For macOS on Apple Silicon and Windows 11 on x86_64; built with rustc 1.100.1; the archives replaced 0.9.3's (D45).
 
 ### What to change in a program of 0.9
 
@@ -1082,21 +936,12 @@ yours that defines `~=`. The release's full entry says of each what to write ins
 - **Answer plans** choose a restart in advance for what runs in parallel: `lines parallelCollect: [ … ]
   answering: (AnswerPlan on: ParseError choose: #skip with: #() times: 100)`. `atomic:` and `TaskScope run:`
   take one too. A plan can't resume ManyTalk's own errors yet, such as `ZeroDivide`: offer a restart around
-  the expression and choose that ("Known limits" says how).
+  the expression and choose that (0.11.0's "Known limits" say how).
 - **Supervised children** wait at an error and ask the process that made them, instead of failing:
   `parallelCollectSupervised:`, `futureSupervised`, `forkSupervised:`.
 - **`TaskScope >> cancel`** stops the remaining children, and the owner goes on: take the first result and
   stop the rest.
 - **A failure tells what could have been done**: `lapsedOffer`.
-
-### Performance
-
-With the JIT on, 0.10.0 held its three checks on the release machine: on 15 workers, parallel pieces of work of 10 µs
-ran 9.55 times as fast as on one (at least 8), pieces of 100 µs inside one transaction 8.57 times (7), and pieces of
-10 µs inside one 3.70 times (2.5; D242). Most programs ran within 5 % of 0.9.3. Slower were errors (a plain `Error`
-handled 1.11 times, a future or a transaction that fails 1.16 to 1.38 times, deeply nested handlers up to twice),
-`isResumable`, allocation into a region (1.26 times), and an interpreted loop on several workers with `--jit off` (up
-to 1.6 times, depending on where its data lie). `RESULTS.md` has all readings (D207, D254).
 
 ### Added
 
@@ -1146,68 +991,7 @@ to 1.6 times, depending on where its data lie). `RESULTS.md` has all readings (D
 
 ### Known limits
 
-- **The new specification is not met as a whole**: the 121 known deviations and the facilities left out are in
-  [the staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-010).
-- **A `SharedStorage` is lent only as a whole** (§4.14.1, D247). To lend single slots, use an Array in a shared region
-  and register ranges of it, as the example of §20.13.2 does here. 0.11 brings the ranges of a storage.
-- **An answer plan cannot resume an error or a warning of ManyTalk's own classes**, such as `ZeroDivide`: a plan and a
-  supervised child see `#resume` only where the class's escape schema declares a resumption value, and none of
-  them does. `AnswerPlan on: ZeroDivide choose: #resume with: { 0 }` is accepted and never applies. Offer a restart
-  around the expression, `[ a / b ] withRestart: #useValue offering: { #value -> #scalar } do: [ :value | value ]`,
-  and choose that. A handler in the process itself resumes them as before. In 0.11 `ZeroDivide` will declare one, and
-  a supervised child will wait at a division by zero, where it fails today (D244).
-- **Do not send `pass` from a `defaultAction`** (§5.5.5, §18.5). If a handler has entered a transaction and signals
-  the exception again there, the transaction is rolled back, and then the program goes on at the first signal without
-  the rest of the handler, or gets `CannotReturn`.
-- **Short pieces of work inside one transaction scale less than we want** (D242): the 0.10 series is held to
-  2.5 times one worker's speed on 15 workers, as 0.9 was; 5 times stays an open target.
-
-In 0.9.3 and before too:
-- **A worker can still hold up the processes in its queue while every other worker is busy** (§27.2):
-  during one long computation in the runtime, such as the product of two very large integers; during
-  a call when no other worker is free of such calls, with `--workers 1` for example; and while `serve`
-  and `mcp` do their own work between two turns of the program. And a garbage collection waits for a call
-  that reads the clock, asks for random bytes, opens a listener, closes a connection, or writes to the
-  change journal or to a file under a sources root: if one comes while such a call hangs, every process
-  stands still until the call returns. Ordinary network traffic, accepting, reading and writing, holds up
-  no worker and no collection.
-- **A warning that has left a transaction, and that nobody outside handles, does not say that the
-  transaction was rolled back** (§18.1). A handler in the transaction hands a `Warning` or a
-  `Notification` out with `pass` or `outer`; the transaction is rolled back; and where no handler outside
-  takes the exception, its default action runs there and `Transaction atomic:` answers that action's
-  value, `nil`. The program goes on as if nothing had been lost. Put a handler around the transaction,
-  `[ Transaction atomic: [ … ] ] on: Warning do: [ :e | … ]`, where a block in it hands warnings out. In
-  0.11 `atomic:` will signal a `TransactionFailure` instead.
-- **A value under construction that its owner completes while a transaction of another process already holds
-  a reference to it** is read as completed there, whatever that transaction read before (§3.4.1, §16.3).
-  Pass a value on only when it is complete; one made by its class's constructor always is.
-- **A `Fraction` divided by zero cannot be resumed with a number** (§5.5.5): `[ (1 / 2) / 0 ] on: ZeroDivide do: [ :e |
-  e resume: 5 ]` signals `MessageNotUnderstood` for `reduced`, and `e dividend` answers 1 and not 1/2. Leave the handler
-  with `return:`. Integers and Floats are resumed as they should be.
-- **An object that has been in a subregion cannot be registered in another one**, not even after the first has been
-  unregistered (§§4.13.2, 4.13.5): `registerSubregionContaining:` answers `InvalidFootprint`. In 0.9.3 too. Where
-  the division stays the same, keep the subregion registered and lend it again. Where a program divides its data
-  anew for each phase, register ranges, which can be registered again, or make the objects of each phase afresh. Or
-  register each object once as a subregion of its own, and lend a phase the ones it needs with
-  `FootprintDescriptor unionOf:`. Only an object that the owner has allocated itself can be in a subregion: for one
-  that a child or a parallel collection has built the answer is `InvalidFootprint` too. Register ranges of it. 0.11
-  lifts both limits.
-- **A future or a task that is created when the memory is used up to the last word can end its creator** (§27.6). If
-  there is no room for the process of a child that has already been accepted, the process that creates it with `future`
-  or `Task execute:` ends, where it should get `ResourceExhausted` and go on: the program, if that is the main process.
-  Nobody waits for the child for ever, but its place in the runtime's books stays taken until the program ends. The
-  children of a `TaskScope` and the parallel operations do not have this.
-- **The footprint descriptor of a `SharedStorage` lets whoever holds it read the storage**, through `target`
-  (§4.11.2, §7.5), where a descriptor should give no access at all. It never lets anybody write. Give it only to
-  code that may read the storage. 0.11 takes the access away: pass `control readOnly` where reading is meant.
-- **An actor manages a shared storage only in the turn that made it** (§4.14.4): in a later turn its control answers
-  `OwnershipError` to `readWrite`, `readOnly` and `footprint`. Take the references in the turn that makes the storage
-  and keep them; they go on working.
-- **A shared region stays until the program ends**, also when nothing refers to it any more, and so does a
-  record of every `footprint` a shared storage was asked for (§4.13, §4.14.1): a few hundred bytes each. A
-  server that makes one for every request grows by that. Make it once and use it again. Shared storages
-  themselves and the regions of a process or an actor go when they are done with.
-- 0.9.1's, 0.9.0's and 0.8.2's limits below that still hold. 0.9.3's others are lifted.
+0.10.1, 0.10.2 and 0.11.0 lifted them, but for those that 0.11.0's own entry names.
 
 The release's full entry is in its tag: `git show v0.10.0:CHANGELOG.md`.
 

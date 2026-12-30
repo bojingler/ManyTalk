@@ -115,7 +115,9 @@ Foundation, image format 3 and a full baseline of its own; the eighteenth, the 0
 release, ManyTalk 0.10.1, version `0.10.1`, as the administrator's decision D258 took it, with the
 faults of isolation that the review of 0.11's first part found; the nineteenth, the series'
 second, ManyTalk 0.10.2, version `0.10.2`, as the integrator's decision D260 took it, with a recursion
-without an end and a number too large for `bitShift:` that no longer end the program):
+without an end and a number too large for `bitShift:` that no longer end the program; the twentieth,
+ManyTalk 0.11.0, version `0.11.0`, as the administrator's decision D259 and the integrator's D262 took it,
+with TESSERA in the repository, loans of parts, image format 4 and a full baseline of its own):
 
 1. **The gate.** `scripts/release-gate.sh --seeds 1000` (WS-D7, WS-D8, WS-D9, WS-H6.2, WS-RC1,
    WS-FC4; ADR-021 J.1, ADR-022 K.4, ADR-028 N.4, ADR-032 G.4, ADR-034 E.4, ADR-033 G.8) passes on the release candidate
@@ -196,7 +198,8 @@ without an end and a number too large for `bitShift:` that no longer end the pro
    ADR-036 for 0.8.0 at J0's go, before its build, D167; none of its own for 0.8.1, D181; for 0.8.2
    ADR-037, the young space's, accepted before its build, D193; for 0.9.0 ADR-038 and ADR-039,
    accepted before their build, D201; none of its own for 0.9.1 to 0.9.3, D213, D215, D217; for 0.10.0
-   ADR-040, ADR-041 and ADR-042; none of its own for 0.10.1, D258, and 0.10.2, D260), and
+   ADR-040, ADR-041 and ADR-042; none of its own for 0.10.1, D258, and 0.10.2, D260; for 0.11.0
+   ADR-T01), and
    the toolchain of the release build (`rustc --version`) is recorded in the CHANGELOG section and
    the baseline (G.3). Should that toolchain not be the one `tools/third_party_notices.toml` names —
    `scripts/check.sh` warns, the release gate's step 0 fails, `scripts/package.sh` refuses —, the
@@ -212,7 +215,7 @@ without an end and a number too large for `bitShift:` that no longer end the pro
 3. **The archive.** `scripts/package.sh` builds the release binary, a fresh image with sources
    and the archive `manytalk-<version>-macos-arm64.tar.gz` — `manytalk`, `kernel.mtimage`,
    `corpus/`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`, `docs/`, `spec/`,
-   `claude-code/` and this file, the tracked files of a clean checkout, and since 0.7.0
+   `claude-code/`, `CREDITS.md` and this file, the tracked files of a clean checkout, and since 0.7.0
    `THIRD-PARTY-NOTICES.txt`, generated for the binary from the toolchain's copyright records by
    `tools/third_party_notices.py`, which refuses a binary that links a crate the notice would not
    cover (D154), and nothing else, every relative link of its Markdown resolving inside it — with
@@ -222,7 +225,7 @@ without an end and a number too large for `bitShift:` that no longer end the pro
    `docs/development.md`). The binary is built with the flags of `scripts/release-flags.sh`, as the gate
    builds it, and the script refuses a binary or an image that names a directory of the machine that built
    it (G.1's amendment of 2026-12-28). The archive is unsigned and not notarised (D37, question 15): the
-   README's Gatekeeper note tells its user what to do.
+   Gatekeeper note of `docs/installing.md` tells its user what to do.
 4. **The tag.** After the administrator accepts the release's record as built, the integrator tags
    the release commit `v<version>` and attaches the archive and its `.sha256` to it in the
    repository, which stays private past 0.1 (D37, question 7): the release is the tag and the
