@@ -8,10 +8,11 @@ It has no desktop of its own. Each image serves its tools to your browser, and [
 work in the running image beside you.
 
 > **An experiment, and a young one.** One person directs it, and Claude Code has written most of it: the virtual machine in
-> Rust, the library and most of these documents ([how it came about](docs/history.md)). It is tested hard and tells its
-> limits openly, but nobody outside has reviewed it yet. Don't trust it with data you can't lose.
+> Rust, the library and most of these documents. The same goes for [TESSERA](tessera/README.md), its extension for objects that
+> several machines keep together; the picture shows one of its classes. Both are tested hard and tell their limits openly, but
+> nobody outside has reviewed them yet. Don't trust them with data you can't lose.
 
-![The system browser: packages, classes, protocols and methods, with a method's source below](docs/images/web-tools/browser.png)
+![The system browser on a class of TESSERA: packages, classes, protocols and methods, with a method's source below](docs/images/web-tools/browser.png)
 
 ## A look at the language
 
@@ -56,7 +57,8 @@ It is not for you yet if you have a product to ship, or existing Smalltalk code 
 - **No debugger yet.** An error shows a report with the stack; the debugger is on the [roadmap](docs/roadmap.md).
 - **Gaps in the library:** no dates and times, no file streams, no HTTP client, no way to call C.
 - **Classic Smalltalk code doesn't run unchanged.** A temporary is assigned once unless it is declared `var`, and there is
-  no `Semaphore`, no in-place `sort` and no `become:` ([the list](docs/compatibility-plan.md)).
+  no `Semaphore`, no in-place `sort` and no `become:`. A compatibility package for such code is on the
+  [roadmap](docs/roadmap.md), without a date yet; [its plan](docs/compatibility-plan.md) lists the differences.
 - **No download for Linux.** It builds there from source, without the compiler to machine code.
 - **Its own specification isn't met as a whole.** [What is missing](docs/conformance.md#the-staged-conformance-statement-of-manytalk-011)
   is listed and tested.
@@ -87,7 +89,7 @@ Each release's known limits are in the [CHANGELOG](CHANGELOG.md).
 | [RoarVM](https://stefan-marr.de/2010/11/roarvm-the-manycore-squeakvm/) (research, from 2010) | yes | semaphores and mutexes, as in classic Smalltalk |
 | [GemStone/S](https://gemtalksystems.com) | several sessions on one shared, persistent store | transactions on the shared objects; local work stays as it is |
 
-Other languages do single parts of this better. **Erlang** is decades ahead with actors, **Clojure** and Haskell with transactional
+Other languages may do some things better. **Erlang** is decades ahead with actors, **Clojure** and Haskell with transactional
 memory in daily use, and **Java** is getting structured concurrency as a standard (JDK 28). Checking ownership while a program runs is
 current research: [Dala](https://arxiv.org/abs/2109.07541) (2021), and
 [Dynamic Region Ownership](https://pldi25.sigplan.org/details/pldi-2025-papers/64/Dynamic-Region-Ownership-for-Concurrency-Safety)
