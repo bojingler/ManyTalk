@@ -215,9 +215,9 @@ group = "General combinations"
 text = "a process that names itself inside a transaction, and a closed child of a transactional collection that names itself: the name read by another process before the commit, and still in force after the transaction was discarded"
 source = "spec/foundation_specification.md:14785"
 class = "B"
-stage = 0
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-ClosedChildren.ConformanceCallbackIdentityTest>>testTheNameThatACallbackGivesItselfSurvivesItsAbort", "Conformance-Transactions.ConformanceRollbackTest>>testTheNameThatAProcessGivesItselfOutlivesTheAbort"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-869"
@@ -6564,9 +6564,9 @@ text = "a child that has borrowed storage, and whose allocation outside an alloc
 source = "spec/foundation_specification.md:15446"
 class = "I"
 applies_to = "resource-failure injection"
-stage = 0
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAChildThatMemoryRefusesAnAllocationGivesBackWhatItHeld"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-142"
@@ -6576,7 +6576,7 @@ source = "spec/foundation_specification.md:15447"
 class = "I"
 applies_to = "resource-failure injection"
 stage = 8
-tests = ["Conformance-Exhaustion.ConformanceExhaustionTest>>testASendAtExhaustionIsAResourceFailureBeforeAcceptance", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAWaitingSendDoesNotWaitForRuntimeResources", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeARangeIsRegisteredEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeEndpointAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeRegionAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeSharedStorageAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureAfterChildAcceptanceSettlesSafely", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnAdmissionFailureAfterAPublishedEffectPreservesThePrefix", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnApplicationFailureAfterAPublishedEffectIsSignalledAfterIt", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAFailedOperandDeliveryIsAnOperationLevelFailure", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testCollectionAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testHandoffAssemblyFailureClaimsNothingAndDiscardsEveryUnit", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testNestedLeaseReturnCompletesUnderAnInjectedProbe", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testScopeAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testAMembersEncodingExhaustionLeavesAMinimalEntry", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionDeliversTheReservedFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionDeliversTheReservedFailure", "mt-conformance::lease_rows::nested_return_allocates_nothing"]
+tests = ["Conformance-Exhaustion.ConformanceExhaustionTest>>testASendAtExhaustionIsAResourceFailureBeforeAcceptance", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAWaitingSendDoesNotWaitForRuntimeResources", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeARangeIsRegisteredEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeEndpointAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeRegionAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeSharedStorageAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureAfterChildAcceptanceSettlesSafely", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnAdmissionFailureAfterAPublishedEffectPreservesThePrefix", "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnApplicationFailureAfterAPublishedEffectIsSignalledAfterIt", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAChildThatMemoryRefusesAnAllocationGivesBackWhatItHeld", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAFailedOperandDeliveryIsAnOperationLevelFailure", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testCollectionAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testHandoffAssemblyFailureClaimsNothingAndDiscardsEveryUnit", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testNestedLeaseReturnCompletesUnderAnInjectedProbe", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testScopeAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testAMembersEncodingExhaustionLeavesAMinimalEntry", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testEncodingExhaustionDeliversTheReservedFailure", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionAtALayerDeliversItsReservation", "Conformance-Exhaustion.ConformanceTransactionExhaustionTest>>testReconstructionExhaustionDeliversTheReservedFailure", "mt-conformance::lease_rows::nested_return_allocates_nothing"]
 status = "passing"
 notes = "Re-staged 4 -> 8 (ADR-018 review): every scenario of §27.6.10 includes row 3 (stage 5) and row 6 (stage 8). Rows 1 and 2 passed at stage 2; rows 4, 5 and 7 are stage 4 as X-27.6.10-04, -05 and -07. Revision of 2026-12-24: §27.6.10 has two more scenarios (X-27.6.10-09 and X-27.6.10-10) without a test, so the row is planned again until its tests include theirs."
 
@@ -9780,9 +9780,9 @@ id = "X-27.6.10-11"
 group = "exhaustion"
 text = "At an allocation outside an allocation lease, where the implementation ends the process on exhaustion (§27.6.8) → The process ends with the safe resource failure, and its grants, leases, and escrow are returned or disposed of. Its remaining cleanup blocks need not run"
 source = "spec/foundation_specification.md:13107"
-stage = 0
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAChildThatMemoryRefusesAnAllocationGivesBackWhatItHeld"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-01"

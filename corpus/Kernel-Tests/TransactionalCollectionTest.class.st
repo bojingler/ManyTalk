@@ -191,8 +191,7 @@ TransactionalCollectionTest >> waitUntil: aString waitsOn: aKind [
 { #category : #waiting }
 TransactionalCollectionTest >> waitForMemberAt: anInteger in: aState [
 	"Yield until RuntimeDiagnostics attempts lists the family member at position anInteger in the
-	member state aState (ADR-020 N.1) — whatever its process's name, which the rollback of a
-	discarded execution restores to its entry name — and answer its record."
+	member state aState (ADR-020 N.1), whatever its process's name, and answer its record."
 	| var row |
 	1 to: 2000000 do: [ :i |
 		row := RuntimeDiagnostics attempts
@@ -662,7 +661,7 @@ TransactionalCollectionTest >> testACandidateDescribesWhatAPrecedingPositionHold
 TransactionalCollectionTest >> testACandidatesExhaustedWitnessWaitsForItsTurn [
 	"ADR-020 F.6's first bullet, J.3 (slice WS-F4.2): C1, run ahead as a candidate while C0 is held,
 	reads more distinct cells than its witness log can record a datum for: the log is exhausted, so
-	C1 stops — its execution discarded, the name it gave itself with it — and waits for its turn,
+	C1 stops — its execution discarded, not the name it gave itself (§4.9) — and waits for its turn,
 	listed #awaitingTurn as a #candidate without a record (ChildPhase::Restart), instead of handing
 	an exhaustion in. Released, C0 is established, and C1 re-executes as the head, which records
 	no datum, reads every cell and completes: its sum is the cells', it was neither promoted nor
@@ -683,7 +682,7 @@ TransactionalCollectionTest >> testACandidatesExhaustedWitnessWaitsForItsTurn [
 		Checkpoint reach: #lookedTCX.
 		self assert: #done equals: task observation value ].
 	self assert: { #c0. 70000 } equals: { out at: 1. out at: 2 }.
-	self assert: { nil. #candidate. #awaitingTurn } equals: { seen at: 2. seen at: 13. seen at: 14 }.
+	self assert: { 'C1'. #candidate. #awaitingTurn } equals: { seen at: 2. seen at: 13. seen at: 14 }.
 	self assert: 2 equals: (self arrivalsAt: #'started C1').
 	self assert: 0 equals: (self arrivalsAt: #childPromoted).
 	self assert: 0 equals: (self arrivalsAt: #childInvalidated)
@@ -1007,8 +1006,8 @@ TransactionalCollectionTest >> testNestedOperationsFoldIntoTheirMember [
 TransactionalCollectionTest >> testAMemberReexecutesFromItsEntryState [
 	"ADR-020 D.2 item 1, E.1–E.2, K.2 (Companion §2.4): C0 names itself and reads a cell, and is
 	held while the test writes the cell; its establishment finds the read stale, the owner discards
-	its contribution (#childInvalidated) and C0 re-executes with the same Process: its name is back
-	at its entry value, it names itself again, reads the new value and is established."
+	its contribution (#childInvalidated) and C0 re-executes with the same Process, which has kept
+	the name (§4.9); it names itself again, reads the new value and is established."
 	| cell log script |
 	cell := SharedStorage size: 1 initial: 0.
 	log := SharedStorage size: 1 initial: nil.
@@ -1025,7 +1024,7 @@ TransactionalCollectionTest >> testAMemberReexecutesFromItsEntryState [
 		self assert: #done equals: task observation value ].
 	self assert: 1 equals: (log at: 1).
 	self assert: 1 equals: (self arrivalsAt: #childInvalidated).
-	self assert: #(#'entryName C0 nil' #'entryName C0 nil') asArray equals: (self notesBeginningWith: 'entryName ').
+	self assert: #(#'entryName C0 nil' #'entryName C0 ''C0''') asArray equals: (self notesBeginningWith: 'entryName ').
 	self assert: 2 equals: (self arrivalsAt: #c0ReadTC1)
 ]
 

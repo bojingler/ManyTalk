@@ -4052,7 +4052,7 @@ mod tests {
         let mut before = 0;
         p.trace(Visit::Read, &mut |_| before += 1);
         let checkpoint = attempt::EntryCheckpoint {
-            name: int(30),
+            reserved_exhaustion: int(30),
             ..Default::default()
         };
         let mut record = Attempt::new(

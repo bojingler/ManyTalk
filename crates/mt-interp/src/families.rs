@@ -165,7 +165,7 @@ use mt_process::{
 use crate::answer_plans::{self, ChildEntry};
 use crate::placeholders::global_names;
 use crate::primitives::{PrimCall, PrimResult};
-use crate::runtime::{rt_set_slot, rt_slot, small};
+use crate::runtime::{rt_set_slot, small};
 use crate::structured::ResultRule;
 use crate::transactions::Export;
 use crate::{Interpreter, Step, VmError};
@@ -565,11 +565,6 @@ impl Interpreter {
             ));
         };
         let receiver_slot = child.stack.len() - nargs - 1;
-        let name = if child.object.is_reference() {
-            rt_slot(heap, child.object, process_object::NAME)?
-        } else {
-            Oop::NULL
-        };
         child.epoch = id.0;
         let boundary = child.push_native(
             NativeKind::ChildBoundary {
@@ -578,7 +573,7 @@ impl Interpreter {
             Marker::AbortBoundary,
             nargs,
         );
-        let checkpoint = EntryCheckpoint::capture(child, receiver_slot, name);
+        let checkpoint = EntryCheckpoint::capture(child, receiver_slot);
         // ADR-020 C.3, J.2 (slice WS-F4.2): the head when every predecessor is established, a
         // candidate otherwise — decided and published in its slot under the slot lock, so that
         // the owner, which sets the turn flag of the frontier's running candidate under the same
@@ -1028,8 +1023,7 @@ impl Interpreter {
             return Step::Error(VmError::Layout("a member's hand-in without its record"));
         };
         // The entry state back into the process (C.4's checkpoint), the tentative vectors into
-        // the record, which goes with them; the `Process` object's name is restored by whoever
-        // discards the contribution.
+        // the record, which goes with them.
         record.checkpoint.restore_into(process);
         let worker = heap.worker();
         for label in record
@@ -1083,7 +1077,7 @@ impl Interpreter {
             }
         };
         if let Some(contribution) = refused {
-            self.discard_contribution(heap, &contribution.record, process.object);
+            self.discard_contribution(heap, &contribution.record);
             discard_report(heap, contribution.report);
             drop(contribution);
             return self.step_child_settling(process, index);
@@ -1525,16 +1519,8 @@ impl Interpreter {
         process.drop_frames_above(index);
         process.stack.truncate(frame.operand_base());
         process.cancel.forget_acceptance();
-        let name = if process.object.is_reference() {
-            match rt_slot(heap, process.object, process_object::NAME) {
-                Ok(name) => name,
-                Err(e) => return Step::Error(e),
-            }
-        } else {
-            Oop::NULL
-        };
         process.epoch = id.0;
-        let checkpoint = EntryCheckpoint::capture(process, frame.receiver_slot(), name);
+        let checkpoint = EntryCheckpoint::capture(process, frame.receiver_slot());
         let boundary = process.frame_ref(index);
         // ADR-020 E.1, J.2 (slice WS-F4.2): the head once every predecessor is established — an
         // invalidated member, which re-executes at its turn —, a candidate again for one whose own
@@ -1605,7 +1591,7 @@ impl Interpreter {
             && let Some(family) = self.world.family(scope)
             && let Some(contribution) = take_complete(&family, position)
         {
-            self.discard_contribution(heap, &contribution.record, process.object);
+            self.discard_contribution(heap, &contribution.record);
             discard_report(heap, contribution.report);
         }
         self.step_child_settling(process, index)
@@ -1613,13 +1599,12 @@ impl Interpreter {
 
     /// Every contribution handed in and not yet established in `family` (ADR-020 E.3, D.6: its
     /// transaction doomed, or its owner ended), taken from its slot one at a time and discarded
-    /// — its `Process` object's name restored — before its member is woken to settle, its position
+    /// before its member is woken to settle, its position
     /// then `Cancelled` (`Ledger::settle_established`). Allocation-free but for the wakes.
     fn abandon_contributions(&mut self, heap: &mut Heap, scope: ScopeIdx, family: &TxFamily) {
         for position in 0..family.positions {
             if let Some(contribution) = take_complete(family, position) {
-                let member_object = self.member_object(heap, scope, position);
-                self.discard_contribution(heap, &contribution.record, member_object);
+                self.discard_contribution(heap, &contribution.record);
                 discard_report(heap, contribution.report);
                 drop(contribution);
                 if let Some(pid) = self.member_pid(scope, position) {
@@ -2377,7 +2362,6 @@ impl Interpreter {
             );
         }
         let member_pid = self.member_pid(scope, position);
-        let member_object = self.member_object(heap, scope, position);
         let established = if success {
             // A success encoded no failure (F.2).
             discard_report(heap, report);
@@ -2407,7 +2391,7 @@ impl Interpreter {
             }
             Establishment::Succeeded
         } else {
-            self.discard_contribution(heap, &record, member_object);
+            self.discard_contribution(heap, &record);
             match (outcome, report) {
                 // F.2 (slice WS-X2.1): an established failure's description belongs to the
                 // parent transaction (§19.9) — its report label relabelled into the parent's, so a
@@ -2488,11 +2472,10 @@ impl Interpreter {
         position: u32,
         contribution: Contribution,
     ) -> Option<Step> {
-        let member_object = self.member_object(heap, scope, position);
         let Contribution {
             mut record, report, ..
         } = contribution;
-        self.discard_contribution(heap, &record, member_object);
+        self.discard_contribution(heap, &record);
         // F.2: an invalid candidate's report label goes with its contribution.
         discard_report(heap, report);
         drain(&mut record);
@@ -2523,8 +2506,7 @@ impl Interpreter {
         position: u32,
         contribution: Box<Contribution>,
     ) -> Option<Step> {
-        let member_object = self.member_object(heap, scope, position);
-        self.discard_contribution(heap, &contribution.record, member_object);
+        self.discard_contribution(heap, &contribution.record);
         discard_report(heap, contribution.report);
         drop(contribution);
         // F.6, I.6 (slice WS-A10.2): its grants return at its turn, after the discard.
@@ -2553,17 +2535,10 @@ impl Interpreter {
     }
 
     /// The discard of a member's contribution (ADR-020 D.4, E.1, E.3, F.1–F.3): its undo entries
-    /// replayed backwards, its labels' chunks discarded, its quota charges refunded, the name of
-    /// the member's `Process` object `member_object` restored to its value at the member's entry
-    /// — the name is per-process state the checkpoint restores (ADR-019 C.4), and a name the
-    /// member allocated would dangle once its chunks go. Allocation-free, inside a `NoAllocZone`;
-    /// the member's labels are open on no worker (it detached them at its hand-in).
-    pub(crate) fn discard_contribution(
-        &self,
-        heap: &mut Heap,
-        record: &Attempt,
-        member_object: Oop,
-    ) {
+    /// replayed backwards, its labels' chunks discarded, its quota charges refunded. The name that the
+    /// member gave itself stays: a label, copied outside the attempt (§4.9; ADR-019 C.6). Allocation-free,
+    /// inside a `NoAllocZone`; the member's labels are open on no worker (it detached them at its hand-in).
+    pub(crate) fn discard_contribution(&self, heap: &mut Heap, record: &Attempt) {
         let _zone = NoAllocZone::enter();
         crate::transactions::replay_undo(heap, record.undo.entries());
         // A fatal member's stand-in record (`settle_family_member`) has no label: its own was
@@ -2585,25 +2560,11 @@ impl Interpreter {
         }
         // ADR-020 H.5 (F-34.3-135; slice WS-A10.2): its temporary footprints die with it.
         self.invalidate_temporaries(&record.temporaries);
-        let name = record.checkpoint.name;
-        if member_object.is_reference() && !name.is_null() {
-            heap.set_slot(member_object, process_object::NAME, name);
-        }
     }
 
     /// The pid of position `position` of `scope` (its operation's pid block).
     fn member_pid(&self, scope: ScopeIdx, position: u32) -> Option<Pid> {
         self.ledger.invocation_pid(scope, position)
-    }
-
-    /// The `Process` object of position `position` of the transactional operation `scope`, from
-    /// the Array its admission allocated (B.5), or `Oop::NULL`.
-    fn member_object(&self, heap: &Heap, scope: ScopeIdx, position: u32) -> Oop {
-        self.ledger
-            .with_scope(scope, |r| r.processes)
-            .filter(|processes| processes.is_reference())
-            .and_then(|processes| rt_slot(heap, processes, position as usize).ok())
-            .unwrap_or(Oop::NULL)
     }
 
     /// Ends the default allocation lease of the settled or established member `pid` (ADR-018 A9.1,
@@ -2851,10 +2812,7 @@ impl Interpreter {
             } else if let Some(slot) = guard.as_deref_mut()
                 && matches!(slot, Slot::Running { .. } | Slot::Reexecute(_))
             {
-                let checkpoint = EntryCheckpoint {
-                    name: Oop::NULL,
-                    ..EntryCheckpoint::default()
-                };
+                let checkpoint = EntryCheckpoint::default();
                 let mut record = Box::new(Attempt::new(
                     mt_core::AttemptId(0),
                     mt_process::FrameRef {

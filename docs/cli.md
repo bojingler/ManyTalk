@@ -341,7 +341,9 @@ exhaustion is without it: `ResourceExhausted` under an allocation lease; in plai
 fatal error of the main process, exit status 1, and in any other process — a Task, a `future`, a
 scope's fork, an invocation, an actor's turn — a line on the session's reporter (`fatal
 interpreter error in process 7 (a Task): …`) and `ResourceExhausted` where its creator observes it
-(the administrator's decision of 2026-12-17, D199; slice WS-K96). The ceiling counts the heap alone.
+(the administrator's decision of 2026-12-17, D199; slice WS-K96). Such a process ends without running
+its cleanup blocks, `ensure:` and `ifCurtailed:` (§27.6.8). What it had borrowed, its allocation leases and the
+transfers that nobody has claimed are returned or disposed of as at any other end. The ceiling counts the heap alone.
 What the runtime takes beside it is not counted: its tables, the compiler's memory, the buffers of
 files and connections, and the copies that arithmetic makes of long numbers, for a moment up to seven
 times their length. The system is asked for the copies of numbers of a megabyte or more first.

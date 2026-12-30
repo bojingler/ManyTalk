@@ -3032,7 +3032,8 @@ Departures:
 3. **Layout.** `TxFamily.{outer, code_epoch, frontier, arrival}`, `ChildPhase::Abandoning{detector}`
    and `MemberOutcome::Exhausted` are new. `NativeKind` stays at 48 bytes.
 4. The hand-in restores the entry checkpoint into the member's process. Whoever discards the
-   contribution restores the `Process` object's name.
+   contribution restores the `Process` object's name. *(Since 2026-12-30 nobody does: the name is a label and stays,
+   §4.9; ADR-019's amendment.)*
 5. A re-execution builds a fresh record. The abandonment also empties a drained `Slot::Reexecute`,
    whose member link would otherwise leak the family.
 6. The detector drops its frames before it arrives at `#familyDoomed`.

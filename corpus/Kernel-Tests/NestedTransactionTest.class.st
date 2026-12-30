@@ -165,15 +165,14 @@ NestedTransactionTest >> testADiscardedLayerLeavesTheStateAtItsEntry [
 	"ADR-020 G.4, B.2 (§20.14, §20.4, §17.3; F-34.3-219's mechanism): a layer writes owned storage
 	older than the transaction, an Array the enclosing transaction allocated, a shared cell, a
 	lexical cell, a ProcessLocal, a DynamicBinding and the process's name, then signals an Error:
-	the enclosing transaction's handler meets every one at its value at the layer's entry, the
-	transaction commits its own earlier writes, and the handler received a reconstruction of the
+	the enclosing transaction's handler meets every one at its value at the layer's entry but the
+	name, a label that stays (§4.9; restored up to 0.11), the transaction commits its own earlier writes, and the handler received a reconstruction of the
 	Error with its message."
-	| older cell local binding name var lexical var received report |
+	| older cell local binding var lexical var received report |
 	older := Array with: #before with: #before.
 	cell := SharedStorage size: 1 initial: 0.
 	local := ProcessLocal default: #entry.
 	binding := DynamicBinding default: #unbound.
-	name := Processor activeProcess name.
 	lexical := 0.
 	report := Transaction atomic: [ | fresh |
 		fresh := Array with: #outer.
@@ -194,9 +193,9 @@ NestedTransactionTest >> testADiscardedLayerLeavesTheStateAtItsEntry [
 		(Array new: 8)
 			at: 1 put: (older at: 1); at: 2 put: (older at: 2); at: 3 put: (fresh at: 1);
 			at: 4 put: (cell at: 1); at: 5 put: lexical; at: 6 put: local value;
-			at: 7 put: binding isBound; at: 8 put: Processor activeProcess name = name;
+			at: 7 put: binding isBound; at: 8 put: Processor activeProcess name;
 			yourself ].
-	self assert: #(#outer #before #outer 1 1 #outer false true) asArray equals: report.
+	self assert: #(#outer #before #outer 1 1 #outer false 'inside the layer') asArray equals: report.
 	self assert: Error equals: received class.
 	self assert: 'discarded' equals: received messageText.
 	self assert: #outer equals: (older at: 1).
@@ -204,7 +203,7 @@ NestedTransactionTest >> testADiscardedLayerLeavesTheStateAtItsEntry [
 	self assert: 1 equals: lexical.
 	self assert: #outer equals: local value.
 	self deny: binding isBound.
-	self assert: name equals: Processor activeProcess name
+	self assert: 'inside the layer' equals: Processor activeProcess name
 ]
 
 { #category : #'tests - discard' }

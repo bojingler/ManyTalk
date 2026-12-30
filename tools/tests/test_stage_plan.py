@@ -506,9 +506,9 @@ class CommittedStage8PlanTests(unittest.TestCase):
         self.assertTrue(all(t.startswith("Examples-ProgrammingModel.Example20Level0SuffixRecovery>>")
                             for t in tests["E-33.6-20"]))
         # F.3: F-34.3-142's tests are the tests of §27.6.10's rows — ten since the revision of
-        # 2026-12-24 —, its Rust companion row 5's.
+        # 2026-12-24, eleven since 2026-12-30 —, its Rust companion row 5's.
         rows_of_27_6_10 = [r for r in reqs if r.id.startswith("X-27.6.10-")]
-        self.assertEqual(len(rows_of_27_6_10), 10)
+        self.assertEqual(len(rows_of_27_6_10), 11)
         self.assertEqual(sorted(tests["F-34.3-142"]), sorted({t for r in rows_of_27_6_10 for t in r.tests}))
         self.assertEqual(plan["F-34.3-142"]["companions"], ["mt-conformance::lease_rows::nested_return_allocates_nothing"])
         report = stage_plan.render_report(rows, stage8)

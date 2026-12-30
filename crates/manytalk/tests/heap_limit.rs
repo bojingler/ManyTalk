@@ -853,6 +853,61 @@ fn out_of_memory_in_a_process_is_resource_exhausted_where_it_was_created() {
     }
 }
 
+/// §27.6.8 (F-34.3-908 beside its test in the corpus): a child that has borrowed storage and fills the heap
+/// outside a lease ends with `ResourceExhausted` at the scope of its creator, and the storage is its owner's
+/// again. Its cleanup blocks do not run, as `docs/cli.md` says of `--heap-limit`; after an error that the child
+/// signals they do.
+#[test]
+fn a_child_out_of_memory_returns_its_loan_and_runs_no_cleanup() {
+    let Some(image) = kernel() else { return };
+    let program = |last: &str| {
+        format!(
+            "| control cells outcome | control := SharedStorage managedSize: 3 initial: nil. \
+             cells := control readWrite. \
+             outcome := [ TaskScope run: [ :scope | \
+                 scope fork: [ :authority | [ cells at: 1 put: #inside. {last} ] \
+                         ensure: [ cells at: 2 put: #cleanup ] ] \
+                     under: (BorrowRequest exclusive: control footprint). \
+                 scope join. #noFailure ] ] \
+                 on: ScopeFailure do: [ :e | e return: e failures first tag ]. \
+             cells at: 3 put: #after. {{ outcome. cells at: 1. cells at: 2. cells at: 3 }}"
+        )
+    };
+    let cases = [
+        (
+            program("(Array new: 8000000) size"),
+            "#(#ResourceExhausted #inside nil #after)",
+        ),
+        (
+            program(
+                "[ | list | list := OrderedCollection new: 100000. \
+                 [ true ] whileTrue: [ list add: (Array new: 1000) ] ] value",
+            ),
+            "#(#ResourceExhausted #inside nil #after)",
+        ),
+        (
+            program("ZeroDivide signal"),
+            "#(#ZeroDivide #inside #cleanup #after)",
+        ),
+    ];
+    for executor in EVERY_EXECUTOR {
+        for (program, answer) in &cases {
+            let output = limited_within(image, bounds(image)[0], program, executor);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{executor:?}: {}",
+                stderr(&output)
+            );
+            assert_eq!(
+                stdout(&output).lines().last().map(str::trim),
+                Some(*answer),
+                "{executor:?}: {program}"
+            );
+        }
+    }
+}
+
 /// D199 for a transactional operation's member (slice WS-K96; the review RV-K96): inside
 /// `Transaction atomic:` a member of `parallelCollect:`, `parallelDo:` or
 /// `parallelReduceFixed:initial:` that runs out of memory is a typed `ResourceExhausted` entry of

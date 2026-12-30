@@ -363,18 +363,18 @@ fn preempted_attempts_side_by_side_keep_to_their_own_chunks() {
 #[test]
 fn a_rollback_allocates_nothing_and_leaves_nothing_for_the_collector_to_clear() {
     // ADR-019 B.7, C.2–C.6: an abort with a large undo log — two thousand slots of an older Array
-    // set to fresh objects, a process-local value, a dynamic binding, the process's name, a
-    // selection — runs its rollback inside a `NoAllocZone` (a debug build panics on an allocation
-    // there) and restores everything; the next collection clears no reference into the discarded
+    // set to fresh objects, a process-local value, a dynamic binding, a selection — runs its
+    // rollback inside a `NoAllocZone` (a debug build panics on an allocation there) and restores
+    // everything but the name that the process gave itself, a label (§4.9); the next collection clears no reference into the discarded
     // chunks. The same under collector stress.
     for stress in [false, true] {
         let mut s = Session::open(3);
         s.heap.set_gc_stress(stress);
         assert_eq!(
             s.int(
-                "| arr local binding name region | \
+                "| arr local binding region | \
                  arr := Array new: 2000. local := ProcessLocal default: 0. \
-                 binding := DynamicBinding default: 0. name := Processor activeProcess name. \
+                 binding := DynamicBinding default: 0. \
                  region := OwnedRegion create. \
                  [ Transaction atomic: [ \
                     1 to: 2000 do: [ :i | arr at: i put: (Array with: i) ]. \
@@ -383,7 +383,7 @@ fn a_rollback_allocates_nothing_and_leaves_nothing_for_the_collector_to_clear() 
                     region allocateDuring: [ (Array new: 3) at: 1 put: 1 / 0 ] ] ] \
                    on: ZeroDivide do: [ :e | nil ]. \
                  ((arr allSatisfy: [ :x | x isNil ]) and: [ local value = 0 and: [ binding isBound not \
-                   and: [ Processor activeProcess name = name ] ] ]) ifTrue: [ 1 ] ifFalse: [ 0 ]"
+                   and: [ Processor activeProcess name = 'inside' ] ] ]) ifTrue: [ 1 ] ifFalse: [ 0 ]"
             ),
             1,
             "stress {stress}"
@@ -1634,16 +1634,15 @@ fn a_layers_discard_allocates_nothing_and_leaves_nothing_for_the_collector_to_cl
     // shared cells, sets a process-local value, names the process and allocates, then fails; its
     // discard replays its undo segment and truncates its logs inside a `NoAllocZone` (the debug
     // guard panics on an allocation there), the enclosing attempt finds every slot at its value
-    // at the layer's entry and commits, and no collection clears a reference into the layer's
+    // at the layer's entry and the name as the layer gave it (§4.9), and commits, and no collection clears a reference into the layer's
     // discarded chunks. The same, smaller, under collector stress.
     for (stress, n) in [(false, 2000usize), (true, 120)] {
         let mut s = Session::open(3);
         s.heap.set_gc_stress(stress);
         assert_eq!(
             s.int(&format!(
-                "| older cells local name ok | older := Array new: {n}. \
+                "| older cells local ok | older := Array new: {n}. \
                  cells := SharedStorage size: 16 initial: 0. local := ProcessLocal default: 0. \
-                 name := Processor activeProcess name. \
                  ok := Transaction atomic: [ | fresh | fresh := Array new: {n}. \
                    1 to: 16 do: [ :i | cells at: i put: 1 ]. \
                    [ Transaction atomicNested: [ \
@@ -1653,7 +1652,7 @@ fn a_layers_discard_allocates_nothing_and_leaves_nothing_for_the_collector_to_cl
                      on: ZeroDivide do: [ :e | nil ]. \
                    (fresh allSatisfy: [ :x | x isNil ]) and: [ (older allSatisfy: [ :x | x isNil ]) \
                      and: [ ((1 to: 16) allSatisfy: [ :i | (cells at: i) = 1 ]) \
-                     and: [ local value = 0 and: [ Processor activeProcess name = name ] ] ] ] ]. \
+                     and: [ local value = 0 and: [ Processor activeProcess name = 'inside' ] ] ] ] ]. \
                  (ok and: [ (1 to: 16) allSatisfy: [ :i | (cells at: i) = 1 ] ]) ifTrue: [ 1 ] ifFalse: [ 0 ]"
             )),
             1,

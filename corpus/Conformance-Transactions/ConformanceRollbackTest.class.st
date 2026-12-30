@@ -4,7 +4,8 @@ publication, across a commit, an abort and a retry (F-34.3-008), reflection acro
 (F-34.3-010), the allocation domain restored when an exception crosses the boundary, when the
 attempt is cancelled and when it retries (F-34.3-014, the retry scripted: order
 allocationDomainAcrossRetry), and §17.2's example — success leaves 1, a final abort 0, every
-forced retry starts from 0 (R-17.2-01, the retries scripted: order retryRestartsFromZero).
+forced retry starts from 0 (R-17.2-01, the retries scripted: order retryRestartsFromZero). The name that a
+process gives itself is no part of what an abort takes back (§4.9; F-34.3-906).
 Tasks whose attempts a script holds or the test cancels run class-side methods of this class and
 report through notes and logs (ConformanceTransactionCase). Written by WS-D5 in round 1: the
 commit, abort and cancellation legs run since WS-T1.1 (attempts over owner-only state), the
@@ -370,4 +371,36 @@ ConformanceRollbackTest >> testEveryForcedRetryRestartsFromZero [
 	self assert: 2 equals: (self arrivalsAt: #atomicRetrying).
 	self assert: { 1 } equals: (self entriesOf: log).
 	self assert: 21 equals: (counter at: 1)
+]
+
+{ #category : #tests }
+ConformanceRollbackTest >> testTheNameThatAProcessGivesItselfOutlivesTheAbort [
+	<conforms: 'F-34.3-906'>
+	"§4.9: 'The change takes effect at once, is no part of the transactional state, and stays when the attempt is
+	discarded.' The test, another process, reads the name while the transaction is held at #named906. It holds the
+	name when the transaction has ended and a collection has run, and the process has it still. Up to 0.11 it had its
+	old name again."
+	| cells script var read var after |
+	cells := SharedStorage size: 1 initial: nil.
+	script := ScheduleScript named: #nameReadBeforeTheAbort.
+	script checkpoint: #named906.
+	script checkpoint: #read906.
+	script order: #read906 before: #named906.
+	self runSchedule: script during: [ | process |
+		process := [
+			Processor activeProcess name: 'before'.
+			cells at: 1 put: Processor activeProcess.
+			[ Transaction atomic: [
+				Processor activeProcess name: 'ab' , 3 printString.
+				Checkpoint reach: #named906.
+				Error signal: 'abort' ] ] on: Error do: [ :e | e return: nil ].
+			Processor activeProcess name ] future.
+		Checkpoint await: #named906.
+		read := (cells at: 1) name.
+		Checkpoint reach: #read906.
+		after := process value ].
+	RuntimeDiagnostics collectGarbage.
+	self assert: 'ab3' equals: read.
+	self assert: 'ab3' equals: after.
+	self assert: 'ab3' equals: (cells at: 1) name
 ]

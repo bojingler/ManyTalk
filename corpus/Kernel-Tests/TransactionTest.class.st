@@ -243,21 +243,20 @@ TransactionTest >> testReflectiveStoresAreRolledBack [
 ]
 
 { #category : #tests }
-TransactionTest >> testProcessLocalStateNameAndBindingsAreRestored [
+TransactionTest >> testProcessLocalStateAndBindingsAreRestoredAndTheNameStays [
 	"§17.3, ADR-019 C.4 (F-34.3-014's checkpoint): what the attempt stores into process-local
-	state, binds dynamically or names the process is replaced by the entry checkpoint at the
-	rollback; a commit keeps the current values."
-	| local binding name |
+	state or binds dynamically is replaced by the entry checkpoint at the rollback; a commit keeps
+	the current values. The name of the process is a label and stays (§4.9; restored up to 0.11)."
+	| local binding |
 	local := ProcessLocal default: #entry.
 	binding := DynamicBinding default: #unbound.
-	name := Processor activeProcess name.
 	self abort: [
 		local value: #tentative.
 		binding privateBind: #bound.
 		Processor activeProcess name: 'renamed inside' ].
 	self assert: #entry equals: local value.
 	self deny: binding isBound.
-	self assert: name equals: Processor activeProcess name.
+	self assert: 'renamed inside' equals: Processor activeProcess name.
 	Transaction atomic: [ local value: #committed ].
 	self assert: #committed equals: local value
 ]

@@ -10,9 +10,10 @@ a failure while a transfer collection assembles its result claims nothing and di
 escrowed unit (X-27.6.10-04), a nested lease return completes descendant-first under an injected
 probe (X-27.6.10-05), and a failure while the aggregate is built delivers the operation's
 preallocated, explicitly truncated minimal failure, failure still over cancellation
-(X-27.6.10-07).
+(X-27.6.10-07). A child that memory refuses an ordinary allocation ends with the safe resource failure, and
+gives back what it held (F-34.3-908, X-27.6.10-11, §27.6.8).
 
-As in ConformanceExhaustionTest, every test runs its scenario under
+As in ConformanceExhaustionTest, every other test runs its scenario under
 RuntimeFaultInjection failAt:class:operation:nth:during: with the operation discriminators of
 ADR-018 A.3 (#scopeFork, #collectionAdmit, #collectionInvoke, #collectionHandoff, #leaseReturn,
 #aggregateBuild) and asserts that the governor fired, so that no injection passes vacuously; an
@@ -272,6 +273,46 @@ ConformanceStructuredExhaustionTest >> testPostAdmissionFailureDisposesOfEveryTr
 	self assert: (before at: 6) equals: (after at: 6).
 	self assert: (after at: 8) - (before at: 8) <= (((1 to: 4) collect: [ :i | published at: i ]) count: [ :each | each notNil ]).
 	self assert: (self operationRecordsOf: before) equals: (self operationRecordsOf: after)
+]
+
+{ #category : #tests }
+ConformanceStructuredExhaustionTest >> testAChildThatMemoryRefusesAnAllocationGivesBackWhatItHeld [
+	<conforms: 'F-34.3-908'>
+	<conforms: 'X-27.6.10-11'>
+	<conforms: 'F-34.3-142'>
+	| region control cells before var outcome |
+	"§34.3 'a child that has borrowed storage, and whose allocation outside an allocation lease fails because
+	memory is exhausted: its creator receiving the safe resource failure and going on, and the storage that was
+	lent to the child accessible again', and §27.6.10 'its grants, leases, and escrow are returned or disposed of'
+	(§27.6.8). The child holds a loan of cells, an allocation lease into region and a transfer that nobody has
+	claimed, and asks for more words than any heap may have. That is refused as a full heap refuses less, so no
+	fault hook is needed, and the test runs in every build. Whether a cleanup block of the child runs is left open;
+	heap_limit.rs shows that none does."
+	region := OwnedRegion create.
+	control := SharedStorage managedSize: 3 initial: nil.
+	cells := control readWrite.
+	before := self footprint.
+	outcome := [ TaskScope run: [ :scope |
+		scope
+			fork: [ :authority | | endpoint producer |
+				endpoint := TransferReceiver new.
+				producer := [ TransferResult build: [ Array new: 3 ] ] futureTransferTo: endpoint.
+				[ endpoint state == #ready ] whileFalse: [ Processor yield ].
+				(authority allocationNamed: #growth) allocateDuring: [ Array new: 3 ].
+				cells at: 1 put: #inside.
+				(Array new: (1 bitShift: 40)) size ]
+			under: (BorrowRequest exclusive: control footprint) , (AllocationRequest into: region named: #growth).
+		scope join.
+		#noFailure ] ]
+		on: ScopeFailure
+		do: [ :e | e return: { e failures size. e failures first tag } ].
+	self assert: { 1. #ResourceExhausted } equals: outcome.
+	cells at: 2 put: #after.
+	self assert: #(#inside #after) asArray equals: { cells at: 1. cells at: 2 }.
+	self assert: 3 equals: (region allocateDuring: [ Array new: 3 ]) size.
+	self assert: (self operationRecordsOf: before) equals: (self operationRecordsOf: self footprint).
+	self assert: (before at: 6) equals: (self footprint at: 6).
+	self assert: (before at: 8) + 1 equals: (self footprint at: 8)
 ]
 
 { #category : #tests }

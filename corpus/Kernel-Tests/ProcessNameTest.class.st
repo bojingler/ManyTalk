@@ -1,6 +1,7 @@
 "The name of a process (Process >> name and name:). Any process can read it at any time (spec §8.11.7), also while
 the process that gave it runs a transaction, so the process keeps a completed copy of the String, made outside every
-transaction. Only a completed String is a name, and a completed String holds UTF-8 (§1.8)."
+transaction. The name is a label: a transaction gives it at once, and an abort leaves it (§4.9; F-34.3-906, whose
+test is in ConformanceRollbackTest). Only a completed String is a name, and a completed String holds UTF-8 (§1.8)."
 Class {
 	#name : #ProcessNameTest,
 	#superclass : #TestCase,
@@ -34,33 +35,8 @@ ProcessNameTest class >> script: aSymbol [
 ]
 
 { #category : #'tests - transactions' }
-ProcessNameTest >> testANameReadFromATransactionThatAbortsStays [
-	"The reader holds the name when the transaction has ended and a collection has run. The process has its old name
-	again (§17.3)."
-	| cells var read var after |
-	cells := SharedStorage size: 1 initial: nil.
-	self runSchedule: (ProcessNameTest script: #nameReadFromAnAbort) during: [ | process |
-		process := [
-			Processor activeProcess name: 'before'.
-			cells at: 1 put: Processor activeProcess.
-			[ Transaction atomic: [
-				Processor activeProcess name: 'ab' , 3 printString.
-				Checkpoint reach: #named.
-				Error signal: 'abort' ] ] on: Error do: [ :e | e return: nil ].
-			Processor activeProcess name ] future.
-		Checkpoint await: #named.
-		read := (cells at: 1) name.
-		Checkpoint reach: #read.
-		after := process value ].
-	RuntimeDiagnostics collectGarbage.
-	self assert: 'ab3' equals: read.
-	self assert: 'before' equals: after.
-	self assert: 'before' equals: (cells at: 1) name
-]
-
-{ #category : #'tests - transactions' }
-ProcessNameTest >> testANameReadFromANestedTransactionThatAbortsStays [
-	"The outer transaction commits, with the name that it gave."
+ProcessNameTest >> testANameGivenInANestedTransactionThatAbortsStays [
+	"The outer transaction commits, and the process has the name that the inner one gave last (§4.9)."
 	| cells var read |
 	cells := SharedStorage size: 1 initial: nil.
 	self runSchedule: (ProcessNameTest script: #nameReadFromANestedAbort) during: [ | process |
@@ -78,7 +54,30 @@ ProcessNameTest >> testANameReadFromANestedTransactionThatAbortsStays [
 		process value ].
 	RuntimeDiagnostics collectGarbage.
 	self assert: 'inner2' equals: read.
-	self assert: 'outer1' equals: (cells at: 1) name
+	self assert: 'inner2' equals: (cells at: 1) name
+]
+
+{ #category : #'tests - transactions' }
+ProcessNameTest >> testANameGivenInADiscardedAttemptStays [
+	"The attempt that gave the name meets another process's write and is discarded. The next one gives none, and finds
+	the name of the first (§4.9)."
+	| cells var answer |
+	cells := SharedStorage size: 2 initial: 0.
+	self runSchedule: (ProcessNameTest script: #nameOfADiscardedAttempt) during: [ | process |
+		process := [
+			Processor activeProcess name: 'before'.
+			Transaction atomic: [ | seen |
+				seen := Processor activeProcess name.
+				(cells at: 1) = 0 ifTrue: [
+					Processor activeProcess name: 'first'.
+					Checkpoint reach: #named ].
+				cells at: 2 put: 1.
+				seen ] ] future.
+		Checkpoint await: #named.
+		cells at: 1 put: 1.
+		Checkpoint reach: #read.
+		answer := process value ].
+	self assert: 'first' equals: answer
 ]
 
 { #category : #'tests - transactions' }

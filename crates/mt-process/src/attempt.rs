@@ -996,8 +996,6 @@ pub struct EntryCheckpoint {
     pub alloc_stack: Vec<Selection>,
     /// `Process.alloc_authorities`, parallel to [`alloc_stack`](Self::alloc_stack).
     pub alloc_authorities: Vec<Oop>,
-    /// The `NAME` slot of the `Process` object (`mt_core::layout::process_object::NAME`).
-    pub name: Oop,
     /// `Process.reserved_exhaustion` (ADR-018 C.6).
     pub reserved_exhaustion: Oop,
     /// `Process.cancel.mask_depth` (§8.4).
@@ -1010,16 +1008,15 @@ impl EntryCheckpoint {
     /// The checkpoint of `process` at an attempt's entry (ADR-019 B.4 step 2, C.4): copies of its
     /// dynamic bindings, process-local state, allocation selections and their authorities, its
     /// reserved exhaustion, mask depth and handler count; `operand_height` the value-stack height
-    /// below the boundary frame's receiver, `name` the `NAME` slot of its `Process` object (read
-    /// by the caller, which holds the heap). Allocates the copies (an entry is no settlement).
-    pub fn capture(process: &crate::Process, operand_height: usize, name: Oop) -> EntryCheckpoint {
+    /// below the boundary frame's receiver. The name of the process is no part of it: a label, which
+    /// an abort leaves (§4.9). Allocates the copies (an entry is no settlement).
+    pub fn capture(process: &crate::Process, operand_height: usize) -> EntryCheckpoint {
         EntryCheckpoint {
             operand_height,
             dyn_bindings: process.dyn_bindings.clone(),
             proc_local: process.proc_local.clone(),
             alloc_stack: process.authority.alloc_stack.clone(),
             alloc_authorities: process.alloc_authorities.clone(),
-            name,
             reserved_exhaustion: process.reserved_exhaustion,
             mask_depth: process.cancel.mask_depth,
             handlers: process.handlers.len(),
@@ -1030,9 +1027,8 @@ impl EntryCheckpoint {
     /// end), after its frames above the boundary are gone: the vectors are swapped in — the
     /// checkpoint keeps the tentative ones, which go with the record — and the counts assigned,
     /// so the restore allocates nothing (B.7). These are per-process vectors that only their
-    /// process writes, so the restore overwrites nobody's change. The `Process` object's `NAME`
-    /// slot is the caller's to restore from [`name`](Self::name). The cancellation request word
-    /// is not snapshot data (§16.7.2) and is left alone.
+    /// process writes, so the restore overwrites nobody's change. The cancellation request word is not
+    /// snapshot data (§16.7.2) and is left alone, and so is the name of the process (§4.9).
     pub fn restore_into(&mut self, process: &mut crate::Process) {
         std::mem::swap(&mut process.dyn_bindings, &mut self.dyn_bindings);
         std::mem::swap(&mut process.proc_local, &mut self.proc_local);
@@ -1054,10 +1050,8 @@ impl EntryCheckpoint {
             visitor(v);
         }
         self.alloc_authorities.iter_mut().for_each(&mut *visitor);
-        for oop in [&mut self.name, &mut self.reserved_exhaustion] {
-            if !oop.is_null() {
-                visitor(oop);
-            }
+        if !self.reserved_exhaustion.is_null() {
+            visitor(&mut self.reserved_exhaustion);
         }
     }
 }
@@ -2125,8 +2119,7 @@ mod tests {
             proc_local: vec![(int(3), int(4))],
             alloc_stack: Vec::new(),
             alloc_authorities: vec![int(5)],
-            name: int(6),
-            reserved_exhaustion: Oop::NULL,
+            reserved_exhaustion: int(6),
             mask_depth: 0,
             handlers: 1,
         };
@@ -2158,8 +2151,8 @@ mod tests {
             (next.id, next.age, next.retries, next.census().retries),
             (AttemptId(12), AttemptId(9), 2, 2)
         );
-        // The checkpoint's copies are roots (ADR-019 M): two binding pairs, an authority and the
-        // name; the null reservation is not visited.
+        // The checkpoint's copies are roots (ADR-019 M): two binding pairs, an authority and
+        // the reservation.
         attempt.after_commit.push(int(8));
         let mut seen = Vec::new();
         attempt.trace(&mut |o| seen.push(*o));
@@ -2215,7 +2208,7 @@ mod tests {
             chunks: ChunkRanges::new(),
             boundary: boundary(),
             checkpoint: EntryCheckpoint {
-                name: int(20),
+                reserved_exhaustion: int(20),
                 ..Default::default()
             },
             reserved: int(21),
@@ -2858,9 +2851,8 @@ mod tests {
         process.alloc_authorities.push(int(40));
         process.reserved_exhaustion = int(50);
         process.cancel.mask_depth = 0;
-        let mut checkpoint = EntryCheckpoint::capture(&process, 7, int(60));
+        let mut checkpoint = EntryCheckpoint::capture(&process, 7);
         assert_eq!(checkpoint.operand_height, 7);
-        assert_eq!(checkpoint.name, int(60));
         assert_eq!(checkpoint.dyn_bindings, [(int(20), int(21))]);
         // The attempt changes everything the checkpoint covers.
         process.bind(int(20), int(22));

@@ -1796,12 +1796,7 @@ pub fn prim_atomic_run(
     // consistent).
     let rv = tm::read_version();
     let code_epoch = interp.code_epoch();
-    let name = if process.object.is_reference() {
-        rt_slot(heap, process.object, process_object::NAME)?
-    } else {
-        Oop::NULL
-    };
-    let checkpoint = EntryCheckpoint::capture(process, call.base - 1, name);
+    let checkpoint = EntryCheckpoint::capture(process, call.base - 1);
     // A fresh epoch, the attempt's id: the frames above the boundary carry it, every older frame
     // a smaller one (0 outside transactions; C.3).
     process.epoch = id.0;
@@ -1930,12 +1925,7 @@ pub fn prim_atomic_nested_run(
         );
     };
     // 3. Nothing below allocates on the heap: the oops read here stay valid.
-    let name = if process.object.is_reference() {
-        rt_slot(heap, process.object, process_object::NAME)?
-    } else {
-        Oop::NULL
-    };
-    let checkpoint = EntryCheckpoint::capture(process, call.base - 1, name);
+    let checkpoint = EntryCheckpoint::capture(process, call.base - 1);
     // 4. The frame carries the layer's epoch, as an attempt's boundary carries the attempt's.
     process.epoch = label.0;
     let boundary = process.push_native(
@@ -4203,10 +4193,6 @@ impl Interpreter {
         replay_undo(heap, attempt.undo.entries());
         // C.4: the attempt's entry checkpoint; an open layer's, taken later, goes with it.
         attempt.checkpoint.restore_into(process);
-        let name = attempt.checkpoint.name;
-        if process.object.is_reference() && !name.is_null() {
-            heap.set_slot(process.object, process_object::NAME, name);
-        }
         // B.6 step 2 (ADR-019 F.3, slice WS-A9.3): the transaction-local grants return — the
         // executions that used them, the attempt's frames, are gone — waking their waiters,
         // before a reconstruction is signalled or the next attempt begins (§4.11.6, §4.16.5:
@@ -4692,17 +4678,9 @@ impl Interpreter {
         // B.4 step 2. Nothing below allocates on the heap: the oops read here stay valid.
         let rv = tm::read_version();
         let code_epoch = self.code_epoch();
-        let name = if process.object.is_reference() {
-            match rt_slot(heap, process.object, process_object::NAME) {
-                Ok(name) => name,
-                Err(e) => return Step::Error(e),
-            }
-        } else {
-            Oop::NULL
-        };
         let frame = process.frames[index];
         process.stack.truncate(frame.operand_base());
-        let checkpoint = EntryCheckpoint::capture(process, frame.receiver_slot(), name);
+        let checkpoint = EntryCheckpoint::capture(process, frame.receiver_slot());
         process.epoch = id.0;
         // B.4 step 3: the frame is the attempt's boundary again, the record and the one-load test.
         process.frames[index].kind = FrameKind::Native(NativeKind::AtomicBoundary {
@@ -5379,10 +5357,6 @@ impl Interpreter {
         let epoch = attempt.layers.last().map_or(attempt.epoch, |l| l.label.0);
         // ADR-019 C.4 at the layer's entry: the frames above the boundary are gone.
         layer.checkpoint.restore_into(process);
-        let name = layer.checkpoint.name;
-        if process.object.is_reference() && !name.is_null() {
-            heap.set_slot(process.object, process_object::NAME, name);
-        }
         process.epoch = epoch;
         let worker = heap.worker();
         if heap.current_attempt(worker) == Some(layer.label) {

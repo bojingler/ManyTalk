@@ -2,7 +2,8 @@
 §19.9; ADR-020 B.5, E.1, E.3, F.2, R.1): a callback's Process identity preserved across its
 member's re-execution and discarded across its parent's retry (C-6-005, orders
 identityAcrossChildRetry and identityAcrossParentRetry), and the failure export of a callback
-Process across the child's abort and the parent's (C-6-006). A member records its identity as a
+Process across the child's abort and the parent's (C-6-006), and the name that a callback gives
+its Process (F-34.3-906; Foundation §4.9). A member records its identity as a
 note — its Process's identity hash and its pid, read from RuntimeDiagnostics processes, since a
 Process answers no pid of its own — which survives every discard; the transactions run in tasks
 named after their roles, so that the test can write while a member or the parent is held.
@@ -53,6 +54,48 @@ ConformanceCallbackIdentityTest class >> failWithOwnProcess [
 	#survivingReference of a ConformanceChildFailure."
 	ConformanceClosedChildCase note: 'own006 ' , Processor activeProcess identityHash printString.
 	(ConformanceChildFailure payload: 6 reference: Processor activeProcess) signal: 'the member fails with its own process'
+]
+
+{ #category : #callbacks }
+ConformanceCallbackIdentityTest class >> nameOneselfAndFail [
+	"F-34.3-906's callback: give the process a name, wait for the reader, and fail with that process as the
+	#survivingReference of a ConformanceChildFailure."
+	Processor activeProcess name: 'named' , 906 printString.
+	Checkpoint reach: #childNamed906.
+	(ConformanceChildFailure payload: 906 reference: Processor activeProcess) signal: 'the member fails after it has named itself'
+]
+
+{ #category : #tests }
+ConformanceCallbackIdentityTest >> testTheNameThatACallbackGivesItselfSurvivesItsAbort [
+	<conforms: 'F-34.3-906'>
+	| script var seen var after |
+	"Foundation §4.9: 'A process may set its own name inside a transaction too. The change takes effect at once,
+	is no part of the transactional state, and stays when the attempt is discarded.' A member gives itself a name
+	and is held at #childNamed906. The test, another process, reads the name among those of all processes. Then
+	the member fails, and its contribution, a closed child transaction, is discarded. The parent gets the member's
+	Process with the failure (C-6-006) and commits with it as its answer, whose name the test reads. A name of
+	another process is not to be read inside the transaction itself (ADR-019 H.1)."
+	script := ScheduleScript named: #childNameRead906.
+	script checkpoint: #childNamed906.
+	script checkpoint: #childNameSeen906.
+	script order: #childNameSeen906 before: #childNamed906.
+	seen := false.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [
+			Transaction atomic: [
+				[ #(0) parallelCollect: [ :i | ConformanceCallbackIdentityTest nameOneselfAndFail ].
+				#noFailure ]
+					on: CollectionFailure
+					do: [ :aggregate | aggregate return: ((aggregate failures at: 1) fieldAt: #reference ifAbsent: [ nil ]) ] ] ].
+		Checkpoint await: #childNamed906.
+		seen := (1 to: 1000) anySatisfy: [ :look |
+			Processor yield.
+			RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = 'named906' ] ].
+		Checkpoint reach: #childNameSeen906.
+		after := task observation value name ].
+	self assert: seen.
+	self assert: 'named906' equals: after
 ]
 
 { #category : #tests }

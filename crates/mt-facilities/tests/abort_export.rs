@@ -417,7 +417,7 @@ impl Session {
     /// reads through `Process.attempt` (`Encoder::field`), and nothing runs in the process while
     /// the record is there.
     fn open_record(&self, process: &mut Process, id: AttemptId) {
-        let checkpoint = EntryCheckpoint::capture(process, 0, self.interp.nil());
+        let checkpoint = EntryCheckpoint::capture(process, 0);
         process.attempt = Some(Box::new(Attempt::new(
             id,
             FrameRef {

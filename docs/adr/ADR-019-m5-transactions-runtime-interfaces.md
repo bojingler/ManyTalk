@@ -926,10 +926,11 @@ for the attempt: region creation, conversion and transfer are refused inside it 
 **C.4 Dynamic bindings, process-local state, the allocation domain (§17.3; F-34.3-014).**
 
 - The entry checkpoint copies `Process.dyn_bindings`, `proc_local`, `authority.alloc_stack` with
-  `alloc_authorities`, the process's name (the `Process` object's `NAME` slot),
+  `alloc_authorities`,
   `reserved_exhaustion`, `cancel.mask_depth` and the length of `handlers`; a retry and an abort
   restore them wholesale after dropping frames. These are per-process vectors that only their
-  process writes, so the restore overwrites nobody's change.
+  process writes, so the restore overwrites nobody's change. The process's name (the `Process` object's
+  `NAME` slot) is not among them since the amendment of 2026-12-30.
 - A commit keeps the current values ("only to the extent permitted by their ordinary lifetime
   protocols", §17.3); a `value:during:` inside the attempt has restored its binding through its
   `ensure:` already. A retry runs no `ensure:` blocks, so a binding or an `allocateDuring:`
@@ -959,7 +960,7 @@ for the attempt: region creation, conversion and transfer are refused inside it 
   export's description and the reconstruction (L). `AllocRequest` gains `outside_attempt`, which
   allocates in the worker's committed frame. So does the copy that a process keeps of the name it
   gives itself (amendment of 2026-12-27): another process may read the name before the commit and keep
-  it. The abort restores the old name (C.4), and the copy is garbage once nobody holds it.
+  it. An abort leaves the name (amendment of 2026-12-30).
 - Allocation-lease quota charges are refunded at a discard: the record keeps what its allocations
   charged, per lease (`Attempt.quota`), and a retry or an abort credits it back without
   allocating. A quota's exhaustion is application-visible (`ResourceExhausted`), and a discarded
@@ -6470,3 +6471,22 @@ point. In `mt-facilities`,
 `an_access_whose_wait_cannot_be_recorded_is_resource_exhausted_and_leaves_nothing`. In the corpus's
 `AwaitAccessTest`, `testAnAccessToAnotherSlotDoesNotWaitForOneWhoseTurnHasCome`, which ends in a
 deadlock without the change, and `testOneReturnEndsTheWaitsForManySlots`.
+
+## Amendment (a process's name is a label, 2026-12-30)
+
+§4.9 says since 2026-12-30: "The name of a process is a label for diagnosis. Notwithstanding §16.6, a process may set
+its own name inside a transaction too. The change takes effect at once, is no part of the transactional state, and stays
+when the attempt is discarded." Up to 0.11 the entry checkpoint held the name (C.4), so that a retry, an abort
+and the discard of a member's contribution (ADR-020 D.4, F.1) gave the process its old one. Others had seen the
+new one in between, which no rule allowed.
+
+- `EntryCheckpoint` has no `name` any more, and neither the rollback of an attempt or of a layer nor
+  `discard_contribution` writes the `NAME` slot. That one needs no `Process` object of the member then.
+- Nothing dangles: the name is a completed copy that lies outside every attempt (C.6, amendment of 2026-12-27).
+- Only a completed `String` is a name, so no object of an unfinished transaction gets out by it.
+- Refusing the name inside a transaction was the other way. 89 of the image's 4,074 tests give one there, above all
+  members of transactional collections, which a diagnosis tells apart by it.
+
+Tests: `ConformanceRollbackTest>>testTheNameThatAProcessGivesItselfOutlivesTheAbort` (F-34.3-906), `ProcessNameTest`'s
+`testANameGivenInANestedTransactionThatAbortsStays`, `testANameGivenInADiscardedAttemptStays`, and
+`ConformanceCallbackIdentityTest>>testTheNameThatACallbackGivesItselfSurvivesItsAbort` (F-34.3-906).

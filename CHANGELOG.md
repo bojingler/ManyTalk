@@ -16,6 +16,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
    every exception now applies to a `ZeroDivide` too; put the entry for `ZeroDivide` first. *With an error:* if only
    another process waits for the child, the program ends with a deadlock report.
 
+2. **A name that a process gives itself in a transaction stays after an abort.** *Without an error:* it had its old
+   name again. If a program counts on that, set the old name in an `ensure:` block around the transaction.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -70,6 +73,14 @@ them now: rename yours.
   the plan `(AnswerPlan onEveryExceptionChoose: #resume with: { 41 }) , (AnswerPlan on: ZeroDivide choose: #useValue
   with: { 7 })` the first entry never fitted a `ZeroDivide`, and the second gave 7. Now the first applies, and
   `1 / 0 + 1` is 42. Put the entry for `ZeroDivide` first to keep the 7.
+- **The name of a process is a label, and no transaction takes it back** (§4.9; F-34.3-906; ADR-019's amendment). A
+  process may name itself inside a transaction, as before, and others see the name at once. An abort or a retry gave
+  it its old name again; now the new one stays, for a member of a transactional collection too.
+- **The text says what a process does whose memory is exhausted** (§27.6.8, §27.6.10; F-34.3-908, X-27.6.10-11).
+  The program is as before: the process ends without its cleanup blocks, its creator gets `ResourceExhausted`, and
+  what it had borrowed is accessible again. `docs/cli.md` says so too.
+- **The text says how the block of a keyed request treats what it has captured** (§1.12): as an argument, an `Array`
+  included. The program is as before.
 
 ### Fixed
 
