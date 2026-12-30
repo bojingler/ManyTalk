@@ -19,7 +19,7 @@ TesseraRouter class >> answerOf: aResponse [
 TesseraRouter class >> collectReferencesOf: anObject into: aCollection [
 	"A stand-in is tested first, with the selectors it answers itself (ADR-T01 D.3). Only an Array and an array literal may hold others and cross (TesseraValues structureOf:), told by their class."
 	| class |
-	(anObject isKindOf: RemoteObject) ifTrue: [
+	(TesseraValues is: anObject kindOf: RemoteObject) ifTrue: [
 		anObject isRemote ifTrue: [ aCollection add: { anObject oid. anObject class name asSymbol } ].
 		^ aCollection ].
 	class := Behavior classOf: anObject.

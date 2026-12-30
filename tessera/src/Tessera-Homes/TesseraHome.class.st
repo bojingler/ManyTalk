@@ -92,7 +92,7 @@ TesseraHome >> install: someVersions nextSerial: aSerial [
 	holders isEmpty ifFalse: [ codec applyAll: (holders collect: [ :oid | TesseraHomeEntries recordOf: (versionBytes at: oid) ]) ].
 	oids , holders do: [ :oid | | object |
 		object := table objectAt: oid.
-		(object isKindOf: TesseraObject) ifFalse: [ table holdStorage: (codec storageOf: object) of: object ] ].
+		(codec is: object kindOf: TesseraObject) ifFalse: [ table holdStorage: (codec storageOf: object) of: object ] ].
 	table advanceSerialTo: aSerial
 ]
 
@@ -182,7 +182,7 @@ TesseraHome >> open [
 { #category : #evaluating }
 TesseraHome >> outcomeOf: anObject [
 	"The RES of a result (R7): a published remote object of the home or a stand-in as its live reference, a value as itself; the REJ of an application failure for anything else, which cannot leave the home (ADR-T01 B.3). A value past the bounds of the encoding, or longer than a result may be, ends the attempt (bounding:during:)."
-	((anObject isKindOf: TesseraObject) and: [ (codec isStandIn: anObject) not ]) ifTrue: [ ^ self liveOutcomeOf: anObject ].
+	((codec is: anObject kindOf: TesseraObject) and: [ (codec isStandIn: anObject) not ]) ifTrue: [ ^ self liveOutcomeOf: anObject ].
 	^ [ self bounding: 'resultBytes' during: [ TesseraRecords result: anObject ] ] on: TesseraEncodingError do: [ :e | e return: (TesseraRecords applicationFailure: { #resultNotAValue. anObject class name asSymbol }) ]
 ]
 
@@ -241,7 +241,7 @@ TesseraHome >> refusalOfSession: aKey statement: someBytes [
 { #category : #evaluating }
 TesseraHome >> resultRoots: anObject [
 	"A remote object a turn answers is published with it, as a strong root of its result (§1.4, 'Exact recorded results')."
-	^ (anObject isKindOf: TesseraObject) ifTrue: [ { anObject } ] ifFalse: [ #() ]
+	^ (codec is: anObject kindOf: TesseraObject) ifTrue: [ { anObject } ] ifFalse: [ #() ]
 ]
 
 { #category : #accessing }
@@ -387,7 +387,7 @@ TesseraHome >> query: someBytes references: somePairs [
 { #category : #evaluating }
 TesseraHome >> instructionRoots: someInstructions [
 	"The residents an instruction names are published with the turn: an instruction's references stay roots (§1.5, §4.1)."
-	^ (someInstructions select: [ :each | (each isKindOf: TesseraObject) and: [ (codec isStandIn: each) not ] ]) asArray
+	^ (someInstructions select: [ :each | (codec is: each kindOf: TesseraObject) and: [ (codec isStandIn: each) not ] ]) asArray
 ]
 
 { #category : #evaluating }
@@ -401,7 +401,7 @@ TesseraHome >> instructionStructuresOf: someInstructions [
 { #category : #evaluating }
 TesseraHome >> instructionStructureOf: anInstruction within: aBudget [
 	| structure |
-	((anInstruction isKindOf: TesseraObject) and: [ (codec isStandIn: anInstruction) not ]) ifTrue: [
+	((codec is: anInstruction kindOf: TesseraObject) and: [ (codec isStandIn: anInstruction) not ]) ifTrue: [
 		^ { 7. configuration timeline. (table oidOf: anInstruction) ifNil: [ TesseraEncodingError new signal: 'an unpublished resident' ] } ].
 	structure := TesseraValues structureOf: anInstruction within: aBudget.
 	(self isInstruction: structure) ifFalse: [ ^ TesseraEncodingError new signal: 'not an instruction' ].

@@ -1353,20 +1353,26 @@ TesseraShopFixture >> stirredAnswers [
 ]
 
 { #category : #values }
-TesseraShopFixture >> answerOneOf: aClassName [
-	"An instance of a class whose instances cannot leave a home (one:)."
-	^ self one: aClassName
+TesseraShopFixture >> answerOne: aClaim [
+	"An object that cannot leave a home (one:)."
+	^ self class one: aClaim
 ]
 
 { #category : #values }
-TesseraShopFixture >> keepOneOf: aClassName [
-	large := self one: aClassName.
+TesseraShopFixture >> keepOne: aClaim [
+	large := self class one: aClaim.
 	^ true
 ]
 
 { #category : #values }
-TesseraShopFixture >> one: aClassName [
-	^ aClassName = #TesseraRowFixture
+TesseraShopFixture class >> one: aClaim [
+	"An instance of a subclass of Array (#subclass), or a declared value that claims to be what aClaim names."
+	^ aClaim = #subclass
 		ifTrue: [ TesseraRowFixture with: 1 with: 2 ]
-		ifFalse: [ TesseraLabelFixture on: 'widget' ]
+		ifFalse: [ TesseraLabelFixture claiming: aClaim ]
+]
+
+{ #category : #values }
+TesseraShopFixture class >> claims [
+	^ #(#subclass #isNil #isString #isArray #isSymbol #isCharacter #isInteger #isRemote #kindOf #standIn #structure #class)
 ]

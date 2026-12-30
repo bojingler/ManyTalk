@@ -7568,13 +7568,24 @@ modelling.md says "exactly these classes and not their subclasses". A declared v
 crossed as a `String`, and a field kept it as one, so that the object read back was another than the one stored. A
 field refused the subclass of `Array` already, because it is no value and none of the five collections (E.5).
 
-- The class decides now, read without a message to the object (`Behavior classOf:`), as the codec tells what is persistent:
-  `Array`, `LiteralArray`, `String`, `Symbol`, `Character` and `ByteArray` exactly, `Integer` with its subclasses, `Float` as
-  before. Anything else has no form in R2 and is refused as an `OrderedCollection` is.
-- The router's walk for the references among the arguments goes by the class as well, so that it does not ask an object to
-  enumerate itself that is refused in the next step.
+- The class decides now, read without a message to the object (`Behavior classOf:`), as the codec tells what is
+  persistent: `Array`, `LiteralArray`, `String`, `Symbol`, `Character`, `ByteArray`, `SmallInteger`, `LargeInteger` and
+  `Float` exactly, and `nil`, `true` and `false` by identity with the constant as the receiver. Anything else has no
+  form in R2 and is refused as an `OrderedCollection` is.
+- **A second look** found three more of the kind. A declared value that answers
+  true to `isNil`, a null object, crossed as `nil` and stayed in a field as `nil`. One with a method `tesseraStructure`
+  crossed as whatever that answers; the method is asked of the port's own four classes alone now (`structuredClasses`).
+  And one that answers `TesseraStoredReference` to `class` came into a field the same way (`fieldStructureOf:`).
+- The router's walk for the references among the arguments goes by the class as well, so that it does not ask an object
+  to enumerate itself that is refused in the next step. So do the places at which a home and the codec tell a resident
+  (`is:kindOf:` in place of `isKindOf:`): with the step limit paused no method of an application's class may run there
+  (T47).
+- **Left on purpose:** `isRemote`, asked of an instance of a `RemoteObject` subclass. The kernel answers it for a
+  stand-in, and a home refuses a class that defines it (`walkSelectors`). A class that no home has may claim to be a
+  stand-in, and then crosses as the reference that its `timeline` and `oid` name. Anybody can build that reference, and
+  it confers nothing (section D). `isValue` in `fieldStructureOf:` only chooses between two refusals.
 - No byte of an encoding changes, and nothing that a home or a log holds is read differently.
-- `TesseraTce put:on:depth:` still asks `isArray`: it gets the port's own structures and records, never an application's object.
-- **Tested** (`TesseraRequestsTest >> testOnlyTheClassesNamedCross`): both kinds, alone and inside an `Array`, as arguments
-  of a query and of a keyed request, whose id serves another request afterwards, as answers and in a field. Each of five
-  class checks put back to its old question is noticed.
+- `TesseraTce put:on:depth:` still asks: it gets the port's own structures and records, never an application's object.
+- **Tested** (`TesseraRequestsTest >> testOnlyTheClassesNamedCross`): a subclass of `Array` and a declared value with
+  ten claims, one after the other (`TesseraShopFixture claims`), alone and inside an `Array`, as arguments of a query
+  and of a keyed request, whose id serves another request afterwards, as answers and in a field.

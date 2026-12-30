@@ -190,7 +190,7 @@ TesseraObjectCodec >> fieldStructureOf: aValue [
 		aValue timeline = timeline ifFalse: [ ^ TesseraEncodingError new signal: 'a field names no timeline: a home cannot keep a reference to an object of another one' ].
 		^ { 6. aValue oid } ].
 	(self isPersistent: aValue) ifTrue: [ ^ { 6. self oidOfRegistered: aValue } ].
-	aValue class == TesseraStoredReference ifTrue: [ ^ aValue tesseraStructure ].
+	(Behavior classOf: aValue) == TesseraStoredReference ifTrue: [ ^ aValue tesseraStructure ].
 	aValue isValue ifFalse: [ ^ TesseraEncodingError new signal: 'a home cannot persist a ' , aValue class name ].
 	^ budget isNil ifTrue: [ TesseraValues structureOf: aValue ] ifFalse: [ TesseraValues structureOf: aValue within: budget ]
 ]
@@ -204,7 +204,7 @@ TesseraObjectCodec >> within: aBudget do: aBlock [
 
 { #category : #applying }
 TesseraObjectCodec >> fill: anObject from: aVersion [
-	(anObject isKindOf: TesseraObject) ifTrue: [ ^ self fillNamed: anObject from: aVersion ].
+	(self is: anObject kindOf: TesseraObject) ifTrue: [ ^ self fillNamed: anObject from: aVersion ].
 	(anObject isKindOf: ByteBuffer) ifTrue: [ ^ self fillBytes: anObject from: (TesseraObjectVersions indexedOf: aVersion) ].
 	(anObject isKindOf: Array) ifTrue: [ ^ self fillArray: anObject from: (TesseraObjectVersions indexedOf: aVersion) ].
 	^ self fillCollection: anObject from: (TesseraObjectVersions indexedOf: aVersion)
@@ -384,7 +384,7 @@ TesseraObjectCodec >> valueOf: aStructure [
 TesseraObjectCodec >> versionOf: anObject [
 	| oid |
 	oid := self oidOfRegistered: anObject.
-	(anObject isKindOf: TesseraObject) ifTrue: [ ^ self namedVersionOf: anObject oid: oid ].
+	(self is: anObject kindOf: TesseraObject) ifTrue: [ ^ self namedVersionOf: anObject oid: oid ].
 	^ self collectionVersionOf: anObject oid: oid
 ]
 

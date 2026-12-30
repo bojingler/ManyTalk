@@ -81,21 +81,21 @@ TesseraValues class >> structureOf: aValue within: aBudget [
 
 { #category : #encoding }
 TesseraValues class >> structureOf: aValue depth: anInteger within: aBudget [
-	"The R2 structure of aValue, which stands anInteger deep, or TesseraEncodingBoundError past the bounds of R1; so an Array that holds itself, which nests without end, is refused and not followed. aBudget counts what the encoding takes at least and stops a value that holds the same parts over and over (TesseraByteBudget). A stand-in is its live reference [7, timeline, oid] (ADR-T01 D.1); it is tested first, with the selectors it answers itself (D.3), since any other would go to its home. A resident has no R2 form: it never leaves its home (B.3). The rest is told by its class, read without a message to it: an instance of a subclass of Array, or of a class of the application that answers true to isString or isArray, would arrive as the plain Array or String that it is not, and is refused as any other object is."
+	"The R2 structure of aValue, which stands anInteger deep, or TesseraEncodingBoundError past the bounds of R1; so an Array that holds itself, which nests without end, is refused and not followed. aBudget counts what the encoding takes at least and stops a value that holds the same parts over and over (TesseraByteBudget). What aValue is, is told by its class, read without a message to it (Behavior classOf:): an instance of a subclass of Array, or of a class of the application that answers true to isNil, isString or isArray, would arrive as the nil, the String or the plain Array that it is not, and is refused as any other object is; and a stand-in would send most messages to its home. A stand-in is its live reference [7, timeline, oid] (ADR-T01 D.1), by selectors it answers itself (D.3). A resident has no R2 form: it never leaves its home (B.3). Of the port's own classes four have a structure of theirs (structuredClasses)."
 	| class |
-	aValue isNil ifTrue: [ aBudget take: 1. ^ nil ].
-	(aValue isKindOf: RemoteObject) ifTrue: [
+	nil == aValue ifTrue: [ aBudget take: 1. ^ nil ].
+	(true == aValue or: [ false == aValue ]) ifTrue: [ aBudget take: 1. ^ aValue ].
+	class := Behavior classOf: aValue.
+	(class == SmallInteger or: [ class == LargeInteger ]) ifTrue: [
+		aBudget take: 1.
+		aValue abs < (1 bitShift: 4096) ifFalse: [ ^ TesseraTce refuseBound: 'an Integer of magnitude 2^4096 or more' ].
+		^ aValue ].
+	class == Float ifTrue: [ aBudget take: 9. ^ aValue ].
+	(self is: aValue kindOf: RemoteObject) ifTrue: [
 		aValue isRemote ifFalse: [ ^ self refuse: 'a resident of a home, which never leaves it' ].
 		TesseraTce checkDepth: anInteger.
 		aBudget take: 20.
 		^ { 7. aValue timeline. aValue oid } ].
-	(aValue == true or: [ aValue == false ]) ifTrue: [ aBudget take: 1. ^ aValue ].
-	class := Behavior classOf: aValue.
-	(class inheritsFrom: Integer) ifTrue: [
-		aBudget take: 1.
-		aValue abs < (1 bitShift: 4096) ifFalse: [ ^ TesseraTce refuseBound: 'an Integer of magnitude 2^4096 or more' ].
-		^ aValue ].
-	(aValue isKindOf: Float) ifTrue: [ aBudget take: 9. ^ aValue ].
 	TesseraTce checkDepth: anInteger.
 	aBudget take: 3.
 	class == Character ifTrue: [ ^ { 1. aValue asInteger } ].
@@ -108,7 +108,7 @@ TesseraValues class >> structureOf: aValue depth: anInteger within: aBudget [
 	class == Array ifTrue: [
 		TesseraTce checkDepth: anInteger + 1.
 		^ { 5. (aValue collect: [ :each | self structureOf: each depth: anInteger + 2 within: aBudget ]) asArray } ].
-	(aValue respondsTo: #tesseraStructure) ifTrue: [ ^ aValue tesseraStructure ].
+	(self structuredClasses anySatisfy: [ :each | each == class ]) ifTrue: [ ^ aValue tesseraStructure ].
 	^ self refuse: 'no form in R2 for a ' , class name
 ]
 
@@ -158,4 +158,21 @@ TesseraValues class >> valueOfKind: aKind structure: aStructure [
 	inputs isArray ifFalse: [ ^ self refuse: 'a block without an array of inputs' ].
 	inputs do: [ :each | self valueOf: each ].
 	^ TesseraBlockValue codeIdentity: (aStructure at: 2) inputStructures: inputs
+]
+
+{ #category : #testing }
+TesseraValues class >> is: anObject kindOf: aClass [
+	"Whether anObject's class is aClass or inherits from it, read without a message to anObject or to its class, as TesseraObjectCodec is:kindOf: does it for a home."
+	| var class |
+	class := Behavior classOf: anObject.
+	[ nil == class ] whileFalse: [
+		aClass == class ifTrue: [ ^ true ].
+		class := Behavior superclassOf: class ].
+	^ false
+]
+
+{ #category : #values }
+TesseraValues class >> structuredClasses [
+	"The port's own classes whose instances answer their R2 structure themselves (tesseraStructure): an application's class that has a method of that name has none."
+	^ { TesseraQualifiedReference. TesseraVersionReference. TesseraStoredReference. TesseraBlockValue }
 ]

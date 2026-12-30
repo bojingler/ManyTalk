@@ -1,46 +1,92 @@
-"A fixture of Tessera-Homes-Tests: a declared value that answers true to isString, isArray and isInteger and is none of them (TesseraRequestsTest >> testOnlyTheClassesNamedCross). It understands what the encoding would ask of a String, so that nothing but its class gives it away."
+"A fixture of Tessera-Homes-Tests: a declared value that says of itself what one question of the encoding would ask for — with #isNil, #isString and so on, or #kindOf for everything that isKindOf: may be asked, #standIn for that and isRemote, #structure for a structure of its own, #class for a class that is not its own — and is none of it (TesseraRequestsTest >> testOnlyTheClassesNamedCross). It understands what would be asked of it next, so that nothing but its class gives it away."
 Class {
 	#name : #TesseraLabelFixture,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #text ],
-	#equalityKey : [ #text ],
+	#fields : [ #text, #claim ],
+	#equalityKey : [ #text, #claim ],
 	#category : 'Tessera-Homes-Tests'
 }
 
 { #category : #'instance creation' }
-TesseraLabelFixture class >> on: aString [
-	^ self basicNew setText: aString; complete
+TesseraLabelFixture class >> claiming: aSymbol [
+	^ self basicNew setText: 'widget' claim: aSymbol; complete
 ]
 
 { #category : #initialization }
-TesseraLabelFixture >> setText: aString [
-	text := aString
+TesseraLabelFixture >> setText: aString claim: aSymbol [
+	text := aString.
+	claim := aSymbol
+]
+
+{ #category : #testing }
+TesseraLabelFixture >> isNil [
+	^ claim == #isNil
 ]
 
 { #category : #testing }
 TesseraLabelFixture >> isString [
-	^ true
+	^ claim == #isString
 ]
 
 { #category : #testing }
 TesseraLabelFixture >> isArray [
-	^ true
+	^ claim == #isArray
 ]
 
 { #category : #testing }
 TesseraLabelFixture >> isSymbol [
-	^ true
+	^ claim == #isSymbol
 ]
 
 { #category : #testing }
 TesseraLabelFixture >> isCharacter [
-	^ true
+	^ claim == #isCharacter
 ]
 
 { #category : #testing }
 TesseraLabelFixture >> isInteger [
-	^ true
+	^ claim == #isInteger
+]
+
+{ #category : #testing }
+TesseraLabelFixture >> isRemote [
+	^ claim == #isRemote or: [ claim == #standIn ]
+]
+
+{ #category : #testing }
+TesseraLabelFixture >> isKindOf: aClass [
+	^ claim == #kindOf or: [ claim == #standIn ]
+]
+
+{ #category : #testing }
+TesseraLabelFixture >> respondsTo: aSelector [
+	^ claim == #structure
+]
+
+{ #category : #accessing }
+TesseraLabelFixture >> class [
+	^ claim == #class ifTrue: [ TesseraStoredReference ] ifFalse: [ super class ]
+]
+
+{ #category : #accessing }
+TesseraLabelFixture >> tesseraStructure [
+	^ 5
+]
+
+{ #category : #accessing }
+TesseraLabelFixture >> ieeeBytes [
+	^ 1.5 ieeeBytes
+]
+
+{ #category : #accessing }
+TesseraLabelFixture >> timeline [
+	^ 1
+]
+
+{ #category : #accessing }
+TesseraLabelFixture >> oid [
+	^ #[1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16]
 ]
 
 { #category : #accessing }

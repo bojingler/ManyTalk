@@ -43,7 +43,7 @@ TesseraCopier class >> stagedCopyOf: aStandIn in: someCopies [
 			transient: false
 			text: 'a remote object is not copied inside a transaction that is not a TESSERA turn: its home cannot be asked there (ADR-T01 D.11)' ].
 	received := outcome first = #unchanged ifTrue: [ aStandIn ] ifFalse: [ outcome last ].
-	(received == aStandIn or: [ (received isKindOf: RemoteObject) and: [ received isRemote ] ]) ifTrue: [
+	(received == aStandIn or: [ (TesseraValues is: received kindOf: RemoteObject) and: [ received isRemote ] ]) ifTrue: [
 		^ DeepCopyRefused
 			signalReason: #notStaged
 			subject: reference
