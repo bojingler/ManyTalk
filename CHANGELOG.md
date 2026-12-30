@@ -38,6 +38,21 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 3. **A name that a process gives itself in a transaction stays after an abort.** *Without an error:* it had its old
    name again. If a program counts on that, set the old name in an `ensure:` block around the transaction.
 
+4. **A `^` that an exception selector performs leaves a failing task scope.** *Without an error.* This concerns a program
+   only if it writes `on:do:` with an object of its own that evaluates a block in `handles:`, and if that block, created
+   outside `handles:`, has a `^` in it. Here `Deciding >> handles: anException` is `^ block value: anException`:
+
+   ```smalltalk
+   tryIt
+       ^ [ TaskScope run: [ :scope | [ KeyNotFound signal ] ensure: [ Warning signal: 'w' ] ] ]
+           on: (Deciding by: [ :e | (e isKindOf: Warning) ifTrue: [ ^ #left ]. false ])
+           do: [ :e | e return: nil ]
+   ```
+
+   In 0.11.0 this ended with a `ScopeFailure`. Now `tryIt` answers `#left`, as it does with `on: Warning do: [ :e |
+   ^ #left ]`. If the failure is to go on, let the block answer `false` without a `^`. The `^` in `handles:` itself is
+   not meant: it gives the answer to the question, as before.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -102,7 +117,6 @@ them now: rename yours.
   (§1.12). What it has captured crosses as an argument does, an `Array` included. With such an answer nothing that the
   block changed is kept, and the request is recorded as rejected; where the answer passes a bound of the home, for
   instance the one on nesting, nothing is recorded, and its key is free. The program is as before.
-
 - **A cleanup block of a failing task scope body keeps the handlers and restarts that it has set up while the body is
   left by a transfer** (§10.8; F-34.3-904; ADR-003's amendment). When a handler or a restart outside the scope takes
   over within such a cleanup block, a further cleanup block inside it still reaches them, as it did where a further
@@ -111,6 +125,14 @@ them now: rename yours.
   restarts is chosen, that replaces the transfer, and the body goes on failing with its own failure. What the body had
   set up before it failed stays ended, and an `Error` that leaves the cleanup block ends all of it, as before. See
   "What to change in a program of 0.11".
+- **A `^` that an exception selector performs is one of its handler** (§10.8; F-34.3-909; ADR-003's amendment). It
+  matters where a cleanup block of a failing task scope body signals and a handler outside the scope is asked. A `^` in
+  that handler's block leaves the scope there. One in a block that its selector evaluates while it is asked did not, in
+  0.11.0 and before: the cleanup block ended, and the scope failed. Now it leaves the scope too, once the children have
+  settled. Only a non-local return is meant, a `^` in a block that was created outside `handles:`. A `^` in the method
+  `handles:` gives its answer, as before. The selector of a handler that the cleanup block has set up still doesn't
+  leave that block, and nothing changes in the cleanup of a transaction, of a cancellation or of a process that ends.
+  See "What to change in a program of 0.11".
 
 ### Fixed
 

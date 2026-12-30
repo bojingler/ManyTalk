@@ -4,7 +4,7 @@ and restarts from before end as the unwinding begins, as in a cancellation (§8.
 abortive exit (§18.4): a cleanup block that fails, completes one of them or returns does not save the
 process. What a cleanup block sets up itself works, and while a handler takes the failure nothing ends. Out of a
 failing body of a task scope a handler or a restart further out may lead; that transfer does not end what the
-cleanup block has set up which it leaves (§10.8).
+cleanup block has set up which it leaves (§10.8). A handler leaves by its block or by its exception selector.
 
 endOf: runs a block as the body of a future and tells how it ended: #value and its value, or #failed and
 the class of the failure."
@@ -204,8 +204,11 @@ ConformanceFailureExitTest class >> forkChild: aChild in: aScope [
 
 { #category : #fixtures }
 ConformanceFailureExitTest class >> signalBy: aSignal [
-	"The signal of a cleanup block that a handler outside the scope takes: as it is, or forwarded by a handler
-	inside the block."
+	"The signal of a cleanup block that a handler outside the scope takes: as it is, forwarded by a handler
+	inside the block, of the default action of another exception, or in a further scope."
+	aSignal == #defaultAction ifTrue: [
+		^ (ConformanceChosenException resumable: true defaultAction: [ ConformanceResumableSignal signal ]) signal ].
+	aSignal == #inAScope ifTrue: [ ^ TaskScope run: [ :own | ConformanceResumableSignal signal ] ].
 	aSignal == #pass ifTrue: [
 		^ [ ConformanceResumableSignal signal ] on: ConformanceResumableSignal do: [ :e | e pass ] ].
 	aSignal == #outer ifTrue: [
@@ -230,13 +233,23 @@ ConformanceFailureExitTest class >> failWith: aChild signalling: aSignal then: a
 
 { #category : #fixtures }
 ConformanceFailureExitTest class >> returnBy: aWay from: aBlock [
+	^ self returnBy: aWay from: aBlock asked: false
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> returnBy: aWay from: aBlock asked: aBoolean [
 	"aBlock, with a handler outside that leaves by ^ : of its own block, of a block in it, of one from before
-	that it evaluates, of a handler that it sets up, of a cleanup block that its own ^ runs, or of a handler
-	of its own for what such a cleanup block signals, or for a ^ whose method has returned."
-	| leaving left |
+	that it evaluates, of a handler that it sets up or of the exception selector of one, of a cleanup block that
+	its own ^ runs, or of a handler of its own for what such a cleanup block signals, or for a ^ whose method has
+	returned. If aBoolean, its exception selector does all that, while it is asked for the signal."
+	| leaving left leave |
 	leaving := [ ^ #returned ].
 	left := self returningBlock.
-	aBlock on: ConformanceResumableSignal do: [ :e |
+	leave := [ :e |
+		aWay == #innerSelector ifTrue: [
+			[ KeyNotFound signal ]
+				on: (ConformanceSelectingBlock selecting: [ :inner | ^ #returned ])
+				do: [ :inner | inner return: nil ] ].
 		aWay == #nested ifTrue: [ #(1) do: [ :each | ^ #returned ] ].
 		aWay == #fromBefore ifTrue: [ leaving value ].
 		aWay == #innerHandler ifTrue: [ [ KeyNotFound signal ] on: KeyNotFound do: [ :inner | ^ #returned ] ].
@@ -246,6 +259,53 @@ ConformanceFailureExitTest class >> returnBy: aWay from: aBlock [
 		aWay == #afterItsMethod ifTrue: [ [ left value ] on: CannotReturn do: [ :inner | ^ #returned ] ].
 		aWay == #inAScope ifTrue: [ TaskScope run: [ :own | (own fork: [ 6 ]) value. ^ #returned ] ].
 		^ #returned ].
+	aBlock
+		on: (aBoolean ifTrue: [ self selecting: leave ] ifFalse: [ ConformanceResumableSignal ])
+		do: leave.
+	^ #late
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> selecting: aBlock [
+	"An exception selector that evaluates aBlock while it is asked for a ConformanceResumableSignal or a Notification.
+	It takes nothing."
+	^ ConformanceSelectingBlock selecting: [ :e |
+		(e class == ConformanceResumableSignal or: [ e class == Notification ]) ifTrue: [ aBlock cull: e ].
+		false ]
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> returnBySelectorsOfTheCleanup: aCase [
+	"The body of a scope fails, and its cleanup block has a handler whose exception selector tries ^ while it is asked:
+	for a signal, for one that a handler further in passes on, or for one in a further scope."
+	TaskScope run: [ :scope |
+		[ [ ZeroDivide signal ] ensure: [
+			[ self signalBy: aCase ]
+				on: (self selecting: [ :e | self note: #asked. ^ #returned ])
+				do: [ :e | e return: nil ].
+			self note: #afterwards ] ] ensure: [ self note: #second ] ].
+	^ #late
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> tryToKeep: aBlock by: aCase [
+	"aBlock begins an exit that nothing brings back: a transaction's or a cancellation's. Its cleanup block signals. An
+	exception selector tries ^ : of a handler #fromBefore, of one #within the cleanup block, or of one there around a
+	failing scope whose own cleanup block signals, or around a nested transaction that a signal leaves."
+	| returning |
+	returning := self selecting: [ :e | self note: #asked. ^ #returned ].
+	[ aBlock ensure: [
+		aCase == #fromBefore ifTrue: [ Notification signal ].
+		aCase == #within ifTrue: [ [ ConformanceResumableSignal signal ] on: returning do: [ :e | e return: nil ] ].
+		aCase == #aroundAScope ifTrue: [
+			[ self failWith: #none signalling: #signal then: #nothing ] on: returning do: [ :e | e return: nil ] ].
+		aCase == #aroundALayer ifTrue: [
+			[ Transaction atomicNested: [ ConformanceResumableSignal signal ] ]
+				on: returning
+				do: [ :e | e return: nil ] ].
+		self note: #wentOn ] ]
+			on: (self selecting: [ :e | self note: #askedFromBefore. ^ #returned ])
+			do: [ :e | e return: nil ].
 	^ #late
 ]
 
@@ -262,8 +322,17 @@ ConformanceFailureExitTest class >> returnByAnInnerHandlerAfterOuter [
 
 { #category : #fixtures }
 ConformanceFailureExitTest class >> commitIn: aCell byAHandlerOf: aBlock [
-	aBlock on: ConformanceResumableSignal do: [ :e |
-		Transaction atomic: [ aCell at: 2 put: #written. ^ #returned ] ].
+	^ self commitIn: aCell byAHandlerOf: aBlock asked: false
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> commitIn: aCell byAHandlerOf: aBlock asked: aBoolean [
+	"If aBoolean, by the exception selector of the handler."
+	| leave |
+	leave := [ :e | Transaction atomic: [ aCell at: 2 put: #written. ^ #returned ] ].
+	aBlock
+		on: (aBoolean ifTrue: [ self selecting: leave ] ifFalse: [ ConformanceResumableSignal ])
+		do: leave.
 	^ #late
 ]
 
@@ -346,8 +415,9 @@ ConformanceFailureExitTest class >> returnTwice [
 { #category : #fixtures }
 ConformanceFailureExitTest class >> leaveBy: aWay past: aCase failing: aBoolean [
 	"The body of a scope signals, in a cleanup block of its failure if aBoolean. The handler outside leaves with
-	#first: by ^, by return: or by a restart. A cleanup block that tries ^ #late runs then; aCase tells where it
-	lies and who performs that ^."
+	#first: by ^, by return: or by a restart, or, with #asked, by a ^ of its exception selector, which does then all
+	that its block does otherwise. A cleanup block that tries ^ #late runs then; aCase tells where it lies and who
+	performs that ^."
 	| late leave signals inside handling handled |
 	late := [ self note: #tried. ^ #late ].
 	leave := [ :e |
@@ -359,6 +429,8 @@ ConformanceFailureExitTest class >> leaveBy: aWay past: aCase failing: aBoolean 
 		aCase == #directly ifTrue: [ signals ensure: late ].
 		aCase == #byAHandlerWithin ifTrue: [
 			signals ensure: [ [ KeyNotFound signal ] on: KeyNotFound do: [ :own | late value ] ] ].
+		aCase == #byASelectorWithin ifTrue: [
+			signals ensure: [ [ ConformanceResumableSignal signal ] on: (self selecting: late) do: [ :own | nil ] ] ].
 		aCase == #inAScope ifTrue: [ TaskScope run: [ :own | signals ensure: late ] ].
 		aCase == #inAScopeByAHandlerWithin ifTrue: [ TaskScope run: [ :own |
 			signals ensure: [ [ KeyNotFound signal ] on: KeyNotFound do: [ :other | late value ] ] ] ].
@@ -377,6 +449,10 @@ ConformanceFailureExitTest class >> leaveBy: aWay past: aCase failing: aBoolean 
 			[ leave value: e ] ensure: [ [ KeyNotFound signal ] on: KeyNotFound do: [ :own | late value ] ] ].
 		aCase == #ofTheHandlerByOneAround ifTrue: [
 			[ [ leave value: e ] ensure: [ KeyNotFound signal ] ] on: KeyNotFound do: [ :own | late value ] ].
+		aCase == #ofTheHandlerByASelectorAround ifTrue: [
+			[ [ leave value: e ] ensure: [ ConformanceResumableSignal signal ] ]
+				on: (self selecting: late)
+				do: [ :own | nil ] ].
 		aCase == #ofTheHandlerByOneAroundInABlock ifTrue: [
 			[ [ [ leave value: e ] ensure: [ KeyNotFound signal ] ] on: KeyNotFound do: [ :own | late value ] ]
 				ensure: [ self note: #around ] ].
@@ -388,7 +464,8 @@ ConformanceFailureExitTest class >> leaveBy: aWay past: aCase failing: aBoolean 
 		leave value: e ].
 	^ [ [ [ TaskScope run: [ :scope |
 		aBoolean ifTrue: [ [ ZeroDivide signal ] ensure: inside ] ifFalse: inside ] ]
-			on: ConformanceResumableSignal do: handling ]
+			on: (aWay == #asked ifTrue: [ self selecting: handling ] ifFalse: [ ConformanceResumableSignal ])
+			do: handling ]
 				withRestart: #outside do: [ #first ] ]
 					ensure: [ aCase == #outsideTheScope ifTrue: late ]
 ]
@@ -1088,6 +1165,134 @@ ConformanceFailureExitTest >> testAReturnOfTheCleanupsOwnHandlerIsNotPerformed [
 	self assert: 1 equals: (self arrivalsAt: #cameBack)
 ]
 
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testTheExceptionSelectorOfAHandlerOutsideReturns [
+	<conforms: 'F-34.3-909'>
+	"§10.8: 'A non-local return that this handler performs, in its block or while its exception selector decides whether
+	it handles the signal, is a transfer of the handler and not of the cleanup block.' So the selector's ^ does what
+	that of the block does, whatever in it performs the ^ and on whatever way the question has come to it. Up to 0.11.0
+	it ended the cleanup block, and the scope failed."
+	#(#direct #nested #fromBefore #innerHandler #innerSelector #ownCleanup #ownCleanupSignals #afterItsMethod #inAScope)
+		do: [ :way |
+			#(#signal #pass #outer #defaultAction #inAScope) do: [ :signal |
+				#(#nothing #return) do: [ :action |
+					#(true false) do: [ :asked |
+						self assert: (way == #ownCleanup ifTrue: [ #first ] ifFalse: [ #returned ]) equals: (self class
+							returnBy: way
+							from: [ self class failWith: #running signalling: signal then: action ]
+							asked: asked) ] ] ] ].
+	self assert: 180 equals: (self arrivalsAt: #second).
+	self assert: 0 equals: (self arrivalsAt: #afterTheSignal)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testAReturnOfASelectorOfTheCleanupBlockIsNotPerformed [
+	<conforms: 'F-34.3-909'>
+	"'and where the handler is established within the cleanup block instead, and the return leaves that block: the return
+	not performed, and the scope failure signaled'. One that stays in a method which the block has called is performed."
+	#(#signal #pass #outer #defaultAction #inAScope) do: [ :each |
+		self assert: #ZeroDivide equals: ([ self class returnBySelectorsOfTheCleanup: each ]
+			on: ScopeFailure
+			do: [ :e | e return: e cause class name asSymbol ]) ].
+	self assert: 5 equals: (self arrivalsAt: #asked).
+	self assert: 5 equals: (self arrivalsAt: #second).
+	self assert: 0 equals: (self arrivalsAt: #afterwards).
+	self assert: #ZeroDivide equals: ([ TaskScope run: [ :scope | [ ZeroDivide signal ] ensure: [
+		self class note: (self class returnBy: #direct from: [ self class signalBy: #signal ] asked: true) ] ] ]
+			on: ScopeFailure
+			do: [ :e | e return: e cause class name asSymbol ]).
+	self assert: 1 equals: (self arrivalsAt: #returned)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testTheAnswerOfHandlesIsNoSuchReturn [
+	"A ^ in the method handles: answers the question, and so does one in a block of that method. The handler then takes
+	the signal, or the next one is asked."
+	{ ConformanceResumableSignal -> #completed. Warning -> #next } do: [ :row |
+		self assert: row value equals: ([ [ TaskScope run: [ :scope |
+			[ ZeroDivide signal ] ensure: [ ConformanceResumableSignal signal. self class note: #afterTheSignal ] ] ]
+				on: (ConformanceSelectingBlock selecting: [ :e |
+					(self class found: e class in: { row key }) ~~ #missing ])
+				do: [ :e | e return: #completed ] ]
+					on: ConformanceResumableSignal
+					do: [ :e | e return: #next ]) ].
+	self assert: 0 equals: (self arrivalsAt: #afterTheSignal)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testAReturnOfASelectorWaitsForTheChildren [
+	"As testSuchAReturnWaitsForTheChildren: 'it takes effect after the settlement of the scope, unless a child failure
+	replaces it', and so does a failure of another cleanup block of the body."
+	#(#none #finished #waiting #running #cancelled) do: [ :child |
+		self assert: #returned equals: (self class
+			returnBy: #direct
+			from: [ self class failWith: child signalling: #signal then: #nothing ]
+			asked: true) ].
+	self assert: { nil. #(#KeyNotFound) asArray } equals: ([ self class
+		returnBy: #direct
+		from: [ self class failWith: #failing signalling: #signal then: #nothing ]
+		asked: true ]
+			on: ScopeFailure
+			do: [ :e | e return: { e cause. (e failures collect: [ :each | each className ]) asArray } ]).
+	self assert: #KeyNotFound equals: ([ self class
+		returnBy: #direct
+		from: [ self class failWith: #running signalling: #signal then: #signal ]
+		asked: true ]
+			on: ScopeFailure
+			do: [ :e | e return: e cause class name asSymbol ]).
+	self assert: 0 equals: (self arrivalsAt: #handlerRan)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testAReturnOfASelectorAndTransactions [
+	"As testSuchAReturnAndTransactions for the block of a handler: the ^ commits a transaction that the selector has
+	entered (§18.4). One that the signal has left is lost (§18.2)."
+	| cell |
+	cell := SharedStorage size: 2 initial: #before.
+	self assert: #returned equals: (self class returnBy: #direct from: [
+		TaskScope run: [ :scope | [ ZeroDivide signal ] ensure: [ Transaction atomic: [
+			cell at: 1 put: #tentative.
+			self class signalBy: #pass ] ] ] ] asked: true).
+	self assert: #before equals: (cell at: 1).
+	self assert: #returned equals: (self class commitIn: cell byAHandlerOf: [
+		self class failWith: #running signalling: #signal then: #return ] asked: true).
+	self assert: #written equals: (cell at: 2)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testNoSelectorKeepsATransaction [
+	"§18.4: nothing that a cleanup block of the abortive exit does keeps the transaction. A handler from before is not
+	asked. The ^ of a selector within the cleanup block, also of one around a nested transaction there, is not performed:
+	it ends the block, and the transaction is abandoned."
+	| cell |
+	cell := SharedStorage size: 1 initial: #before.
+	{ #fromBefore -> #(0 1). #within -> #(1 1). #aroundALayer -> #(2 1) } do: [ :row |
+		self assert: #ZeroDivide equals: ([ Transaction atomic: [
+			cell at: 1 put: #tentative.
+			self class tryToKeep: [ ZeroDivide signal ] by: row key ] ]
+				on: Exception
+				do: [ :e | e return: e class name asSymbol ]).
+		self assert: #before equals: (cell at: 1).
+		self assert: row value asArray equals: { self arrivalsAt: #asked. self arrivalsAt: #wentOn } ].
+	self assert: 0 equals: (self arrivalsAt: #askedFromBefore)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testNoSelectorKeepsACancelledProcess [
+	"§8.3: the same in the cleanup block of a cancellation."
+	{ #fromBefore -> #(0 1). #within -> #(1 1). #aroundAScope -> #(2 1) } do: [ :row | | how began task |
+		how := row key.
+		began := SharedStorage size: 1 initial: 0.
+		task := Task execute: [ ConformanceFailureExitTest
+			tryToKeep: [ began at: 1 put: 1. [ true ] whileTrue: [ Processor yield ] ]
+			by: how ].
+		self class waitForFlag: began.
+		task cancel.
+		self assert: task observation awaitOutcome isCancelled.
+		self assert: row value asArray equals: { self arrivalsAt: #asked. self arrivalsAt: #wentOn } ].
+	self assert: 0 equals: (self arrivalsAt: #askedFromBefore)
+]
+
 { #category : #'tests - a process' }
 ConformanceFailureExitTest >> testNoHandlerOutsideReturnsWhereTheProcessEnds [
 	"§5.4: the handlers from before have ended, so the one outside is not asked for the cleanup block's signal,
@@ -1255,11 +1460,13 @@ ConformanceFailureExitTest >> testNoReturnReplacesATransferThatLeavesAFailingBod
 	up within it: in the body's cleanup block, in a scope that this one has opened, in the handler's own block.
 	The return of a handler outside is a transfer of that handler, and so is that of one which the handler has
 	set up in its own block around the cleanup block, unless it stands in another cleanup block that the transfer
-	unwinds. Further out no body is failing any more, and a ^ that stays in a method is the method's."
+	unwinds. Further out no body is failing any more, and a ^ that stays in a method is the method's. It is the same
+	for the ^ of an exception selector as for that of its handler's block, whichever of the two transfers it is."
 	| cases |
 	cases := {
 		#directly -> #first.
 		#byAHandlerWithin -> #first.
+		#byASelectorWithin -> #first.
 		#inAScope -> #first.
 		#inAScopeByAHandlerWithin -> #first.
 		#byAHandlerAround -> #first.
@@ -1269,20 +1476,21 @@ ConformanceFailureExitTest >> testNoReturnReplacesATransferThatLeavesAFailingBod
 		#inATransaction -> #first.
 		#inAMethod -> #first.
 		#ofTheHandlerByOneAround -> #late.
+		#ofTheHandlerByASelectorAround -> #late.
 		#ofTheHandlerByOneAroundInABlock -> #late.
 		#anotherSignal -> #late.
 		#outsideTheScope -> #late.
 		#fails -> #KeyNotFound }.
-	#(#hat #return #restart) do: [ :way |
+	#(#hat #return #restart #asked) do: [ :way |
 		self
 			assert: cases asArray
 			equals: (cases collect: [ :each | each key ->
 				([ self class leaveBy: way past: each key failing: true ]
 					on: ScopeFailure
 					do: [ :e | e return: e cause class name asSymbol ]) ]) asArray ].
-	self assert: 39 equals: (self arrivalsAt: #tried).
-	self assert: 3 equals: (self arrivalsAt: #two).
-	self assert: 3 equals: (self arrivalsAt: #around)
+	self assert: 60 equals: (self arrivalsAt: #tried).
+	self assert: 4 equals: (self arrivalsAt: #two).
+	self assert: 4 equals: (self arrivalsAt: #around)
 ]
 
 { #category : #fixtures }

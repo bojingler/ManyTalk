@@ -1545,8 +1545,8 @@ impl Process {
     /// cleanup and is not performed (§8.3, §18.4, §5.4, §10.8). `None` where it is.
     ///
     /// The cleanups of a failing body of a task scope do not hold a return that a handler from
-    /// outside the scope performs, which has taken a signal of the cleanup: that is a transfer of the
-    /// handler, as its `return:` is (§10.8). What such a return leaves further out decides again: a
+    /// outside the scope performs, which has taken a signal of the cleanup, or whose exception selector
+    /// is asked for one: that is a transfer of the handler, as its `return:` is (§10.8). What such a return leaves further out decides again: a
     /// handler that a cleanup of another failing body has set up does not leave that one. The answer
     /// holds for the whole way, so it is asked once, where the return begins.
     ///
@@ -1606,6 +1606,7 @@ impl Process {
     /// takes a signal raised above the frame `cleanup`: the block of that handler, whatever
     /// it evaluates, and the block of a handler that it has set up in turn. The block of a handler
     /// which the cleanup has set up belongs to the cleanup, even if a handler outside runs below it.
+    /// The exception selector of a handler stands for its block while a search asks it (§10.8).
     fn runs_for_a_handler_outside(&self, cleanup: usize, body: usize) -> bool {
         let mut top = self.frames.len();
         loop {
@@ -1615,6 +1616,11 @@ impl Process {
                     FrameKind::Native(NativeKind::HandlerRun { handler, .. }) => {
                         self.live_index(handler)
                     }
+                    FrameKind::Native(NativeKind::HandlerSearch {
+                        cursor,
+                        asking: true,
+                        ..
+                    }) => Some(cursor as usize),
                     _ => None,
                 });
             match handler {
@@ -3492,14 +3498,16 @@ mod tests {
     fn a_return_of_a_handler_outside_a_failing_scope_leaves_its_cleanup() {
         // §10.8: who performs the return decides. `Run(i)` is the frame of a handler that runs, whose
         // `on:do:` is the i-th frame, and `Leaving` that of a cleanup which the completion of the first
-        // handler runs; the return is performed on top, towards the lowest frame.
+        // handler runs; the return is performed on top, towards the lowest frame. `Search(i, asking)` is
+        // the frame of a search that has come to the i-th frame, and that asks its selector if `asking`.
         #[derive(Clone, Copy)]
         enum F {
             On(Marker),
             Run(usize),
+            Search(usize, bool),
             Leaving,
         }
-        use F::{Leaving, On, Run};
+        use F::{Leaving, On, Run, Search};
         let frames = |list: &[F]| {
             let mut p = process();
             let mut at = Vec::new();
@@ -3511,6 +3519,17 @@ mod tests {
                             exception: int(9),
                             handler: p.frame_ref(at[handler]),
                             signal: RunsFor::OwnSignal { resumable: true },
+                        };
+                        p.push_native_fresh(kind, Marker::None, Oop::NULL);
+                        p.frames.len() - 1
+                    }
+                    Search(handler, asking) => {
+                        let kind = NativeKind::HandlerSearch {
+                            exception: int(9),
+                            cursor: at[handler] as u32,
+                            begun_by: SearchBy::Signal,
+                            resumable: Some(true),
+                            asking,
                         };
                         p.push_native_fresh(kind, Marker::None, Oop::NULL);
                         p.frames.len() - 1
@@ -3591,9 +3610,19 @@ mod tests {
             // No body fails.
             (vec![handler, scope, Leaving], None),
         ] {
-            let (p, at) = frames(&list);
-            assert_eq!(p.return_stops_at(0), stops.map(|stop: usize| at[stop]));
+            // The selector of a handler, while it is asked, does as its block. What a search calls
+            // before it asks or when all have answered belongs to the code that signals.
+            let asked = |frame: &F| match *frame {
+                Run(handler) => Search(handler, true),
+                other => other,
+            };
+            for list in [list.iter().map(asked).collect(), list] {
+                let (p, at) = frames(&list);
+                assert_eq!(p.return_stops_at(0), stops.map(|stop: usize| at[stop]));
+            }
         }
+        let (p, at) = frames(&[handler, scope, failing, Search(0, false)]);
+        assert_eq!(p.return_stops_at(0), Some(at[2]));
         // On its way: the cleanups of the handler's own block are not the body's, those of the body are.
         let ensure = On(Marker::Unwind { done: false });
         let (mut p, at) = frames(&[handler, scope, ensure, failing, Run(0), ensure]);

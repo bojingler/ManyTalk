@@ -3,7 +3,8 @@ block sets up, then those that enclose the on:do: of the running handler. The ha
 the signal point have been passed over once and are not asked. The boundary of a task scope or a transaction
 that lies between applies before a handler outside it is asked (§10.8, §18.2), and restarts are seen from the
 signal point as ever (§5.5.3). What a default action signals is searched from the signal whose default action
-it is. What an exception selector signals while it is asked goes the way of a handler block's signal.
+it is. What an exception selector signals while it is asked goes the way of a handler block's signal. The last test
+has the signal that resume: concerns when the exception is in a later one.
 
 A handler that must not be asked answers #between. Of the exceptions, inner is what the handler block takes and
 outer what it signals; both are resumable, and nobody taking one is no error."
@@ -585,4 +586,25 @@ ConformanceHandlerSearchTest >> testIsNestedInASelector [
 	self assert: #nested equals: ([ run value: [ Warning signal ] ]
 		on: Notification
 		do: [ :e | e return: #around ])
+]
+
+{ #category : #'tests - a later signal' }
+ConformanceHandlerSearchTest >> testAResumptionConcernsTheLaterSignal [
+	"§5.5.5, of outer: 'while it lasts, it is the signal of the exception. resume:, invokeRestart: #resume with:, and
+	restart inspection through the exception concern it'. The block of a handler may resume the exception then: the
+	default action of the later signal signals what that handler takes. signal is a signal of its own in the same way.
+	return: is relative to the handler of the exception instead, and ends the first signal."
+	#(#outer #signal) do: [ :again |
+		{ [ :e | e resume: 5 ]. [ :e | e invokeRestart: #resume with: 5 ] } do: [ :resuming |
+			self assert: #(#handler 5) asArray equals: (self class signalAgainBy: again then: resuming) ].
+		self assert: 5 equals: (self class signalAgainBy: again then: [ :e | e return: 5 ]) ]
+]
+
+{ #category : #fixtures }
+ConformanceHandlerSearchTest class >> signalAgainBy: aSelector then: aBlock [
+	"The handler of an exception signals it again, with outer or signal, and answers the value beside #handler. aBlock gets
+	the exception while the default action of the later signal runs, in the block of a handler around that."
+	^ [ (ConformanceChosenException resumable: true defaultAction: [ Notification signal. #default ]) signal ]
+		on: ConformanceChosenException
+		do: [ :e | { #handler. [ e perform: aSelector ] on: Notification do: [ :n | aBlock value: e ] } ]
 ]

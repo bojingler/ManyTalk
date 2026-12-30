@@ -812,6 +812,11 @@ cancellation (§8.3) and in an abortive exit (§18.4).
   the way, and `Interpreter::unwind` asks no more. The transfer needs no flag for it, and no record changes.
   A cleanup block of the handler's own, which its transfer runs above the signal, is not the body's: it gets no
   mark, and the handlers in it are as anywhere. So was the `^` up to 0.10.0.
+  *Since 2026-12-30* the exception selector of such a handler counts as its block does (§10.8, the administrator;
+  F-34.3-909). While a search asks it, a `^` that it performs is that handler's. `NativeKind::HandlerSearch` says
+  where its `on:do:` is and whether it is asking (below), so `Process::runs_for_a_handler_outside` reads both
+  frames alike. Up to 0.11.0 it was a `^` of the code that signals: the cleanup block ended, and the scope failed.
+  A process that ends, a cancellation and an abortive exit are as before, since a handler from before is not asked there.
 - **A `^` that would replace such a transfer** is not performed (0.11.0; §10.8, the administrator, 2026-12-26).
   A handler or a restart has decided how the body is left, by `^`, a completion or a restart. A cleanup block
   that this transfer unwinds within the scope ends with its `^`, and the transfer goes on: in the body, where
