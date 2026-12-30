@@ -38,6 +38,9 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   what the last checkpoint holds. Nothing reads it yet.
   A data directory written before is read as it is. A node that has run with this version does not start with an older
   ManyTalk over the same directory; the identity authority does.
+- **After a leader's checkpoint a voter reports nothing that it did not validate.** One that had led alone, and whose
+  lease ended while the checkpoint took the place of what it had written, reported the entries that came next as
+  eligible, and the leader counted it. Nothing rests on that rule before there are restorations.
 
 ### With ManyTalk 0.11's changes to the kernel (after the merge)
 

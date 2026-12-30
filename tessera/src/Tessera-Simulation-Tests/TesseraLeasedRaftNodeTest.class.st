@@ -309,3 +309,46 @@ TesseraLeasedRaftNodeTest >> testAHeldVoterBehindItsBaseRecordsNoCommit [
 	self assert: second revalidate.
 	self assert: self commitPositions equals: { 3. 3. 3 }
 ]
+
+{ #category : #tests }
+TesseraLeasedRaftNodeTest >> testAnEntryAfterASnapshotCountsOnlyOnceValidated [
+	"§6.4.3, 'A voter reports only what is eligible': voter 2 led alone and holds four entries, eligible and never committed. The leader of a later term sends its checkpoint through entry 2 in place of them, and then entries 3 and 4, while voter 2 can validate nothing. Its answers name no entry after the checkpoint, so that the leader, which hears nobody else, commits none. (Found by the review of TM9's slice 9a1: the voter took 3 and 4 for eligible, as the entries it had lost were.)"
+	| leader second |
+	self elect: 2.
+	down add: 1; add: 3.
+	1 to: 4 do: [ :i |
+		self propose: { i } asByteArray at: 2.
+		self deliverAll ].
+	second := nodes at: 2.
+	self assert: second eligibleIndex equals: 4.
+	self assert: second commitIndex equals: 0.
+	down removeAll: #(1 3).
+	down add: 2.
+	self elect: 1.
+	leader := nodes at: 1.
+	1 to: 2 do: [ :i |
+		self propose: { i + 10 } asByteArray at: 1.
+		self deliverAll ].
+	self assert: leader commitIndex equals: 2.
+	(stores at: 1) homes: #(2); putCheckpoint: #[9] home: 2 cut: 2 by: 1; compactThrough: 2 by: 1.
+	down remove: 2.
+	down add: 3.
+	second deferValidation: true.
+	3 timesRepeat: [
+		self timeout: 1.
+		self deliverAll ].
+	self assert: second store base equals: 2.
+	3 to: 4 do: [ :i |
+		self propose: { i + 10 } asByteArray at: 1.
+		self deliverAll ].
+	self timeout: 1.
+	self deliverAll.
+	self assert: second store lastIndex equals: 4.
+	self assert: second eligibleIndex equals: 2.
+	self assert: leader commitIndex equals: 2.
+	second deferValidation: false.
+	self assert: second revalidate.
+	self timeout: 1.
+	self deliverAll.
+	self assert: leader commitIndex equals: 4
+]

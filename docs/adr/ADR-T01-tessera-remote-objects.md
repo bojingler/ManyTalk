@@ -7645,3 +7645,7 @@ nothing but the last checkpoint would then have shown a commit, and everything a
   store refused the write at rest of a voter whose record lies behind its base (`testAHeldVoterBehindItsBaseRecordsNoCommit`),
   and such a record lowered the position to the base as the file store was opened
   (`testARecordBehindTheBaseKeepsHowFarTheLogIsCommitted`).
+- **Found on the way, and older than this slice:** a voter that took a leader's checkpoint in place of its log kept the old
+  eligible index in memory, while its store lowered the record. With a validation that failed then and at the next
+  entries it reported those as eligible, and the leader committed on it. `install:from:at:random:into:` lowers it now, as a
+  truncation does (`testAnEntryAfterASnapshotCountsOnlyOnceValidated`).

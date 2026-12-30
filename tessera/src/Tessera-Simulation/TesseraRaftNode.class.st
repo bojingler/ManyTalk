@@ -558,7 +558,7 @@ TesseraRaftNode >> noteCheckpoint: aCut to: aPeer [
 
 { #category : #checkpoints }
 TesseraRaftNode >> install: aMessage from: aSender at: aTime random: aRandom into: someActions [
-	"InstallSnapshot (TM4's slice 4b2; a copy per home since TM5's slice 5a1): a leader's checkpoints in place of the entries I lack. Refused for an earlier term; a cut my commit index has reached is answered as held; otherwise my store checks each copy's content against its C and takes them together (installSnapshot:cut:term:by:), I note it ({ #installed. cut }), my commit index reaches the cut, and each home starts from its copy when it next applies. A store that refuses it (withheld, the quota, a failed checksum) leaves me unanswered: the leader sends again with its next heartbeat. Under a fence I validate before I answer, and the answer names no more than is eligible."
+	"InstallSnapshot (TM4's slice 4b2; a copy per home since TM5's slice 5a1): a leader's checkpoints in place of the entries I lack. Refused for an earlier term; a cut my commit index has reached is answered as held; otherwise my store checks each copy's content against its C and takes them together (installSnapshot:cut:term:by:), I note it ({ #installed. cut }), my commit index reaches the cut, and each home starts from its copy when it next applies. A store that refuses it (withheld, the quota, a failed checksum) leaves me unanswered: the leader sends again with its next heartbeat. Under a fence I validate before I answer, and the answer names no more than is eligible: where the checkpoints took the place of entries that were, those are so no longer, in memory as in my store's record."
 	| term cut |
 	term := self term.
 	(aMessage at: 2) < term ifTrue: [ ^ someActions add: { #send. aSender. { #appended. term. id. false. 0. self heldCopies. aMessage at: 4 } } ].
@@ -568,6 +568,7 @@ TesseraRaftNode >> install: aMessage from: aSender at: aTime random: aRandom int
 		([ store installSnapshot: (aMessage at: 6) cut: cut term: (aMessage at: 5) by: incarnation ]
 			on: TesseraStoreRefused
 			do: [ :e | e return: nil ]) ifNil: [ ^ self ].
+		self lowerEligibleTo: store lastIndex.
 		unvalidated := true.
 		someActions add: { #installed. cut }.
 		self advanceCommitTo: cut into: someActions ].
