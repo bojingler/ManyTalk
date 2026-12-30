@@ -240,37 +240,37 @@ TransactionPrecedenceWaitTest class >> olderWritingIn: anExchange [
 ]
 
 { #category : #lendings }
-TransactionPrecedenceWaitTest class >> olderLendingIn: anExchange [
+TransactionPrecedenceWaitTest class >> olderLendingIn: anExchange round: aString [
 	"A transaction of the process 'older' that lends its storage until the process 'holder' waits for it,
 	and then writes the storage of that one."
 	| storage |
-	Processor activeProcess name: 'older'.
+	Processor activeProcess name: 'older' , aString.
 	storage := self storageIn: anExchange at: 1.
 	Transaction atomic: [
-		self note: #olderBegins.
+		self note: 'olderBegins' , aString.
 		#(1)
 			parallelDo: [ :i |
-				self note: #olderLent.
-				self until: 'holder' waitsOn: #access ]
+				self note: 'olderLent' , aString.
+				self until: 'holder' , aString waitsOn: #access ]
 			under: (BorrowRequest exclusive: (storage at: 2)).
 		(anExchange at: 2) at: 1 put: 9 ].
 	^ #published
 ]
 
 { #category : #lendings }
-TransactionPrecedenceWaitTest class >> holderLending: bytes in: anExchange [
+TransactionPrecedenceWaitTest class >> holderLending: bytes in: anExchange round: aString [
 	"A transaction of the process 'holder' that in attempt 17, with the token, lends its storage to a
 	member that reads the storage of 'older'. Answer the number of the attempt that was published, and
 	what it read in its own storage."
 	| storage |
-	Processor activeProcess name: 'holder'.
+	Processor activeProcess name: 'holder' , aString.
 	storage := self storageIn: anExchange at: 2.
-	Checkpoint await: #olderLent.
+	Checkpoint await: ('olderLent' , aString) asSymbol.
 	^ Transaction atomic: [ | k |
-		k := self attempt: 'A' of: bytes lending: [ :n |
+		k := self attempt: aString of: bytes lending: [ :n |
 			#(1)
 				parallelDo: [ :i |
-					self note: #lentOne.
+					self note: 'lentOne' , aString.
 					(anExchange at: 1) at: 1 ]
 				under: (BorrowRequest exclusive: (storage at: 2)) ].
 		{ k. (storage at: 1) at: 1 } asLiteralArray ]
@@ -616,22 +616,39 @@ TransactionPrecedenceWaitTest >> testTheTokensHolderPassesNoOlderTransaction [
 		self assert: #published equals: older observation value ]
 ]
 
+{ #category : #lendings }
+TransactionPrecedenceWaitTest >> roundOfAHolderAndAnOlderOne: aString [
+	"Both transactions are published. Answer the holder's attempt that was, what it read in its own storage,
+	the older one's attempts, and how many of the holder's lent."
+	| bytes exchange older holder discarder published |
+	bytes := self sharedBytes.
+	exchange := SharedStorage size: 2 initial: nil.
+	discarder := self start: [ TransactionPrecedenceWaitTest discard: aString over: bytes ].
+	holder := self start: [ TransactionPrecedenceWaitTest holderLending: bytes in: exchange round: aString ].
+	TransactionPrecedenceWaitTest until: 'holder' , aString waitsOn: #checkpoint.
+	older := self start: [ TransactionPrecedenceWaitTest olderLendingIn: exchange round: aString ].
+	published := holder observation value.
+	self assert: #published equals: older observation value.
+	self assert: #written equals: discarder observation value.
+	^ {
+		published first.
+		published last.
+		self arrivalsAt: ('olderBegins' , aString) asSymbol.
+		self arrivalsAt: ('lentOne' , aString) asSymbol } asLiteralArray
+]
+
 { #category : #'tests - lendings' }
 TransactionPrecedenceWaitTest >> testTheTokensHolderReturnsItsGrantsBeforeItWaits [
 	"§4.14.2, §16.9. In attempt 17, with the token, the transaction has lent its storage and needs one that
 	an older transaction has lent, and that one needs the first storage next. The attempt is discarded
 	and its grant has returned before anybody waits, so both are published: the older one in its first
-	attempt."
-	| bytes exchange older holder discarder |
-	bytes := self sharedBytes.
-	exchange := SharedStorage size: 2 initial: nil.
-	discarder := self start: [ TransactionPrecedenceWaitTest discard: 'A' over: bytes ].
-	holder := self start: [ TransactionPrecedenceWaitTest holderLending: bytes in: exchange ].
-	TransactionPrecedenceWaitTest until: 'holder' waitsOn: #checkpoint.
-	older := self start: [ TransactionPrecedenceWaitTest olderLendingIn: exchange ].
-	self assert: #(18 9) equals: holder observation value.
-	self assert: #published equals: older observation value.
-	self assert: #written equals: discarder observation value.
-	self assert: 1 equals: (self arrivalsAt: #olderBegins).
-	self assert: 2 equals: (self arrivalsAt: #lentOne)
+	attempt. Two places may share an ownership record by coincidence, and either may need an attempt more
+	then (§16.7.1; ADR-019 D.1), so one round of three has to go this way."
+	| var round var found |
+	round := 0.
+	[
+		round := round + 1.
+		found := self roundOfAHolderAndAnOlderOne: round printString.
+		found = #(18 9 1 2) or: [ round = 3 ] ] whileFalse.
+	self assert: #(18 9 1 2) equals: found
 ]
