@@ -78,6 +78,9 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   `#outcomeUnknown` from then on, never "not admitted" and never run again, until something proves what became of it. Until the
   return to service new requests and reads get the reason `Unreconciled`. No group is restored yet.
 
+- **A backup of a group can be made and checked, and a new machine can begin from it,** as objects in the image: no command makes
+  one yet, and no group starts from one.
+
 ### The runs across machines
 
 - **The ports drawn for one machine of an inventory are not drawn for another.** `machines.py` gave each machine's free

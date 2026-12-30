@@ -7894,3 +7894,26 @@ tests put a replica of a log into the next lineage, with the authority of slice 
   backup (slices 9b, 9d and 9e2); lineages in the history format and the oracle, which come with the first simulated restoration.
 - **Tested** by `TesseraHomeUnderAFenceTest`, 15 cases. Of 36 deliberate breaks seven were not noticed at first; five cases
   were added or widened for them, and all 36 are now.
+
+## Implementation notes of slice 9b (a backup of a group; TM9; 2026-12-30)
+
+- **`TesseraBackup`** (`Tessera-Recovery`) is the artifact: its description (`BKUP`, slice 9a2), a copy of each home and the
+  entries of the group's log after the least of their cuts, through a position that the replica making it knows to be
+  committed. It is made from what a voter's store holds verified, and refused while a home of the group has no checkpoint yet.
+- **What the port writes in it,** which the edition leaves to the profile: a copy is a checkpoint's content (CKC), an entry the
+  canonical bytes of its seven fields, its own checksum among them.
+- **Nothing in it is taken on trust.** Each part is compared with the description, by digest and then by what it says of itself:
+  the copies' cuts and revisions, the entries' order, log and terms, and that they end at the position. The description is compared
+  with the authority's registration for the new group (type 15), and its statement of the fences (type 4) has to show the backup's
+  lineage fenced and the new one not in service. The replica's own signature was looked at once, when the authority
+  registered the backup (§6.5.5).
+- **The new group begins with the state at the backup's end, not with the old log.** `copiesAtMyEndFor:` applies the entries to the
+  copies as a replica applies them, over a log that does nothing else (`TesseraBackupLog`). The same bytes come out at each
+  machine, also from the backup of another voter that had dropped more of its log. So no entry of the old lineage stands in a
+  log of the new one, and what the old voters can still show after the backup's position is replayed at the same place (slice 9e2).
+- **A new voter's store** then begins its log after that position, with the position's term as its current term, so that the
+  terms of its log go on rising, and without a vote. It has to hold nothing of a voter. A process that ends within the
+  installation goes on where it is called again.
+- **Not in it:** a file, and an operator's command for either end (slice 9g).
+- **Tested** by `TesseraBackupTest`: two real homes over one log of two terms, the real authority, a process that ends
+  before each change of the installation; 26 deliberate breaks, all noticed.

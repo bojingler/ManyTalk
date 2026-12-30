@@ -83,6 +83,12 @@ TesseraBackupRecord >> digest [
 ]
 
 { #category : #accessing }
+TesseraBackupRecord >> entriesDigest [
+	"H(TCE(entries)), the entries an array of byte strings."
+	^ self record at: 10
+]
+
+{ #category : #accessing }
 TesseraBackupRecord >> group [
 	^ self record at: 6
 ]
