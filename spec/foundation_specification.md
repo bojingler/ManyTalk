@@ -881,7 +881,7 @@ Inside a transaction nothing is sent to a home. A message that the stand-in does
 
 Where `a` or `b` is a stand-in, `a = b` answers `a == b`, and the `hash` of a stand-in is its `identityHash`. No `=` or `hash` method of a class is activated, and nothing is sent. Those methods decide only between objects in their home, so two objects can be `=` there while their stand-ins are not. A class whose objects are to be compared by content from outside offers a selector of its own.
 
-A message that a stand-in passes on is not evaluated in the sender’s process. Its arguments and its answer cross a boundary under §7. Each is a value or a stand-in, and anything else is refused before the message is sent, or in place of the answer. The method runs in a turn of the home, with the handlers, restarts, and dynamic bindings of that turn (§13.3) and with none of the sender’s (§6.5). A failure in it is an outcome of that turn. The sender receives it as a signal at the send, which cannot be resumed.
+A message that a stand-in passes on is not evaluated in the sender’s process. Its arguments and its answer cross a boundary under §7. Each is a value, a stand-in, or an `Array`, of that class itself and not of a subclass, whose elements are such objects in turn, and anything else is refused before the message is sent, or in place of the answer. An `Array` crosses as a copy: it is not `==` to the one that was sent, and an `Array` that stands in several places arrives as a separate copy in each. An argument arrives read-only, with every `Array` in it: a store into it is refused in the turn that receives it. An answer arrives as an ordinary `Array`, which the sender may change without changing anything in the home. An `Array` that holds itself, at any depth, or that nests deeper than the encoding of a home allows, is refused like anything else. The method runs in a turn of the home, with the handlers, restarts, and dynamic bindings of that turn (§13.3) and with none of the sender’s (§6.5). A failure in it is an outcome of that turn. The sender receives it as a signal at the send, which cannot be resumed.
 
 A keyed request is no transaction of its sender. Its block is a clean block, which is evaluated in a turn of the home from copies of the values that it captured. §17.2 does not apply to it, and a failure in it crosses no abort boundary into the sender (§18.2): it is the recorded outcome of the request (TESSERA §1.4).
 
@@ -15683,7 +15683,8 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **F** (remote objects; image save and restore) two systems started from an image that holds a home: neither serving the home or giving out an OID before it has been recovered;
 - **F** (remote objects) a local object whose class answers `true` to every `=`, compared with a stand-in in both directions: `false` both times, the method not activated, and nothing sent;
 - **F** (remote objects) a stand-in that a turn stores in a field being `==` to a new stand-in for the same object, in that turn and in a later one; and a reference that a turn makes to its own object being `==` to `self`;
-- **F** (remote objects) a weak reference to a stand-in being rejected with `InvalidArgument`.
+- **F** (remote objects) a weak reference to a stand-in being rejected with `InvalidArgument`;
+- **F** (remote objects) an `Array` as an argument and as an answer: each arriving as a copy, a store into the argument being refused in the turn, and a store into the answer leaving the home unchanged; and an object of a subclass of `Array`, and an `Array` that holds itself, each being refused.
 
 ### 34.4 Performance validation
 

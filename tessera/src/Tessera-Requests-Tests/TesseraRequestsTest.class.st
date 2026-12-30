@@ -379,6 +379,50 @@ TesseraRequestsTest >> testAValueIsAsImmutableAsWhatItHolds [
 ]
 
 { #category : #tests }
+TesseraRequestsTest >> testAnArrayCrossesAsACopy [
+	"Foundation §1.12, F-34.3-903: an Array arrives as a copy, and one that stands in two places as two. As an argument it is read-only in the turn, with every Array in it: a store is refused there and then. As an answer it is the sender's to change. Neither changes the one that was sent, nor what the home keeps."
+	| sent var answer twice |
+	sent := { 1. { 2 } }.
+	{ [ :selector :arguments | root perform: selector withArguments: arguments ].
+		[ :selector :arguments | self on: root request: 'r' , selector , arguments size printString , arguments first printString send: selector with: arguments ] } do: [ :way |
+			self assert: (way value: #storeInto: value: { sent }) equals: { #refused. 1 }.
+			self assert: (way value: #storeInto: value: { sent at: 2 }) equals: { #refused. 2 }.
+			self deny: (way value: #isOne:and: value: { sent. sent }).
+			answer := way value: #returning: value: { sent }.
+			self deny: answer == sent.
+			self assert: answer equals: sent ].
+	answer := self on: root request: 'k1' send: #keepAndReturn: with: { sent }.
+	answer at: 1 put: 7.
+	(answer at: 2) at: 1 put: 8.
+	self assert: root large equals: { 1. { 2 } }.
+	sent at: 1 put: 6.
+	self assert: root large equals: { 1. { 2 } }.
+	root large at: 1 put: 7.
+	self assert: root large equals: { 1. { 2 } }.
+	self assert: (self on: root request: 'k2' send: #storeIntoLarge with: {  }) equals: { 9. { 2 } }.
+	self assert: { sent. answer } equals: { { 6. { 2 } }. { 7. { 8 } } }.
+	twice := root oneArrayTwice.
+	self deny: twice first == (twice at: 2).
+	self assert: twice equals: { { 1 }. { 1 } }
+]
+
+{ #category : #tests }
+TesseraRequestsTest >> testAnArrayThatHoldsItselfIsRefused [
+	"Foundation §1.12, F-34.3-903: an Array that holds itself, at any depth, is refused as an argument before anything is sent, so the request's id serves another one, and in place of the answer (TesseraHomeTest >> testAnArrayThatHoldsItselfEndsTheAttemptAlone has the home's side)."
+	| direct deeper |
+	direct := Array new: 1.
+	direct at: 1 put: direct.
+	deeper := Array new: 1.
+	deeper at: 1 put: { 1. { deeper } }.
+	{ direct. deeper } withIndexDo: [ :array :i |
+		self should: [ root returning: array ] raise: TesseraEncodingBoundError.
+		self should: [ self on: root request: 'a' , i printString send: #returning: with: { array } ] raise: TesseraEncodingBoundError ].
+	self should: [ root arrayThatHoldsItself ] raise: TesseraUnavailable.
+	self should: [ self on: root request: 'b1' send: #arrayThatHoldsItself with: {  } ] raise: TesseraUnavailable.
+	self assert: (self on: root request: 'a1' send: #returning: with: { 1 }) equals: 1
+]
+
+{ #category : #tests }
 TesseraRequestsTest >> testAReferenceInAnArrayArrivesAsItsObject [
 	"§1.1.4, edition 18 R2 (kinds 5 and 7): a live reference in a tuple is one as it is by itself. In an Array among a request's arguments, however deep, or among the values that its block captures, it is the object of the turn's home, or a stand-in of another home's object; it arrived as a TesseraQualifiedReference, a value that understands none of the object's messages."
 	| widget gadget other pairs |

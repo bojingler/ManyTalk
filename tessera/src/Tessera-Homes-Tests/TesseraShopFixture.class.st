@@ -404,6 +404,31 @@ TesseraShopFixture >> large [
 	^ large
 ]
 
+{ #category : #values }
+TesseraShopFixture >> storeInto: anArray [
+	"Whether a store into anArray, which came as an argument, is refused at once, and its first element afterwards."
+	^ { [ anArray at: 1 put: 9. #stored ] on: ImmutableError do: [ :e | e return: #refused ]. anArray first }
+]
+
+{ #category : #values }
+TesseraShopFixture >> storeIntoLarge [
+	"The home changes the Array that it kept."
+	large at: 1 put: 9.
+	^ large
+]
+
+{ #category : #values }
+TesseraShopFixture >> isOne: anObject and: another [
+	^ anObject == another
+]
+
+{ #category : #values }
+TesseraShopFixture >> oneArrayTwice [
+	| array |
+	array := { 1 }.
+	^ { array. array }
+]
+
 { #category : #identity }
 TesseraShopFixture >> keepNew: aLabel [
 	"A new item kept under aLabel; answers the identityHash that it had before it was kept."

@@ -9305,6 +9305,19 @@ tests = ["Conformance-Execution.WeakReferencesTest>>testAWeakReferenceRefusesASt
 status = "planned"
 
 [[requirement]]
+id = "F-34.3-903"
+group = "Remote objects"
+text = "an `Array` as an argument and as an answer: each arriving as a copy, a store into the argument being refused in the turn, and a store into the answer leaving the home unchanged; and an object of a subclass of `Array`, and an `Array` that holds itself, each being refused"
+source = "spec/foundation_specification.md:15687"
+class = "F"
+applies_to = "remote objects"
+stage = 9
+awaits = "homes of remote objects"
+tests = []
+status = "missing"
+notes = "TESSERA's suite shows it: Tessera-Requests-Tests.TesseraRequestsTest>>testAnArrayCrossesAsACopy, Tessera-Requests-Tests.TesseraRequestsTest>>testAnArrayThatHoldsItselfIsRefused and Tessera-Requests-Tests.TesseraRequestsTest>>testOnlyTheClassesNamedCross."
+
+[[requirement]]
 id = "C-6-001"
 group = "companion"
 text = "retained aliases and control capabilities after process termination"
