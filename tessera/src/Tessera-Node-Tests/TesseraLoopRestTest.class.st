@@ -109,6 +109,10 @@ TesseraLoopRestTest >> testTheRegistrationOfABackupComesToAnEnd [
 	cells := { ask value }.
 	loop authorityAnswered: { #refused. nil. 'no such group' }.
 	self assert: cells first next equals: 'no such group'.
+	self assert: (loop wordOnBackup: backup bytes) notNil.
+	{ { 'another'. 1. 1 }. { 'rest'. 2. 1 }. { 'rest'. 1. 2 } } do: [ :its |
+		self assert: (loop wordOnBackup: (TesseraBackupRecord suite: 0 profile: 'MT' deployment: its first utf8Encoded lineage: (its at: 2) group: its last base: { 0. 0 } position: { 5. 1 } homes: { { 1. 1. 5. 5. digest } } entriesDigest: digest) bytes) isNil ].
+	self assert: (loop wordOnBackup: #[1 2 3]) isNil.
 	connections trust instVarNamed: 'suite' put: (TesseraKeyRingSuite over: Set new).
 	self assert: (loop wordOnBackup: backup bytes) isNil.
 	self assert: ask value next equals: #unreachable

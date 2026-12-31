@@ -801,7 +801,7 @@ impl Places {
 /// (`journal:port:outboxQuota:`, TM6's slice 6k2); with a gate run's bound on the channels of
 /// callers (`callerChannels:`), and saying each event of its loop (`tellsEvents:`; TM7's slice 7z);
 /// and making a backup of its group every so many seconds, of which it keeps so many
-/// (`backsUpEvery:keeping:`; TM9's slice 9g2).
+/// (`backsUpEvery:keeping:testing:`; TM9's slice 9g2).
 #[derive(Clone, Copy, Default)]
 pub struct Start<'a> {
     pub scaled: Option<&'a str>,
@@ -977,7 +977,9 @@ pub fn start_node_as(
         eval.push_str("; tellsEvents: true");
     }
     if let Some((seconds, count)) = how.backups {
-        eval.push_str(&format!("; backsUpEvery: {seconds} keeping: {count}"));
+        eval.push_str(&format!(
+            "; backsUpEvery: {seconds} keeping: {count} testing: true"
+        ));
     }
     eval.push_str("; givesEvidence: true; run");
     start_at(

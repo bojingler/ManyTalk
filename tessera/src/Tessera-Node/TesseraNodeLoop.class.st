@@ -178,12 +178,14 @@ TesseraNodeLoop class >> registeringMillis [
 
 { #category : #backups }
 TesseraNodeLoop >> wordOnBackup: someBytes [
-	"{ what my machine says of the backup that someBytes describe, signed (TesseraBackupRecord wordBy:key:epoch:suite:). the credential it is signed under }, credential and key as my machine holds them now; nil where my voter holds no leases, and so has no authority to tell, and where the key cannot sign now: a backup is no reason to end a voter."
-	| trust |
+	"{ what my machine says of the backup that someBytes describe, signed (TesseraBackupRecord wordBy:key:epoch:suite:). the credential it is signed under }, credential and key as my machine holds them now; nil where they describe none of my group in my lineage, where my voter holds no leases, and so has no authority to tell, and where the key cannot sign now: a backup is no reason to end a voter."
+	| trust backup |
 	holder isNil ifTrue: [ ^ nil ].
 	trust := connections trust.
+	backup := [ TesseraBackupRecord fromBytes: someBytes ] on: TesseraTrustRefused do: [ :e | ^ nil ].
+	(backup deployment = trust deployment and: [ backup lineage = trust lineage and: [ backup group = groupNumber ] ]) ifFalse: [ ^ nil ].
 	^ [ {
-		(TesseraBackupRecord fromBytes: someBytes) wordBy: trust credential key: trust keyName epoch: holder servingEpoch suite: trust suite.
+		backup wordBy: trust credential key: trust keyName epoch: holder servingEpoch suite: trust suite.
 		trust credential signed } asReadOnlyCopy ]
 			on: TesseraTrustUnavailable
 			do: [ :e | e return: nil ]

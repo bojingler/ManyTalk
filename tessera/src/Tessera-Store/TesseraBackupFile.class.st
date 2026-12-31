@@ -6,7 +6,7 @@
 - [4, statement, credential]: what the replica that made me says about me, signed (statement type 11), and the credential it signed under, with which a caller can have me registered where the replica no longer can;
 - [5, digest], added once the identity authority has registered me.
 
-The fourth kind is written last, and synced: a file that has it is whole (isWhole), and any other is what a process left that ended within the writing, or a copy taken too early. I take nothing on trust when I am read: each record has its checksum, and what the records hold has to be what the description names (TesseraBackup with:copies:entries:). That the description is the one that the authority registered is for the reader to ask the authority."
+Each record is synced before the next one is written, and the fourth kind is the last: a file that has it is whole (isWhole), also after a loss of power, and any other is what a process left that ended within the writing, or a copy taken too early. I take nothing on trust when I am read: each record has its checksum, and what the records hold has to be what the description names (TesseraBackup with:copies:entries:). That the description is the one that the authority registered is for the reader to ask the authority."
 Class {
 	#name : #TesseraBackupFile,
 	#superclass : #IdentityObject,
@@ -49,14 +49,17 @@ TesseraBackupFile >> write: aBackup word: signedStatement credential: signedCred
 	parts do: [ :each | records add: { 3. each } ].
 	records add: { 4. signedStatement. signedCredential }.
 	self delete.
-	1 to: records size do: [ :i | self append: (records at: i) sync: (i = 1 or: [ i = records size ]) ]
+	records do: [ :each | self append: each ]
 ]
 
 { #category : #writing }
 TesseraBackupFile >> noteRegistered [
-	"The identity authority registered me."
+	"The identity authority registered me. A note that was cut short before gives way: what stands behind it would never be found."
+	| word |
 	self isRegistered ifTrue: [ ^ self ].
-	self append: { 5. self description digest } sync: true.
+	word := self places at: self wholeSize.
+	disk truncate: path to: word first + word last.
+	self append: { 5. self description digest }.
 	places := nil
 ]
 
@@ -69,8 +72,8 @@ TesseraBackupFile >> delete [
 ]
 
 { #category : #private }
-TesseraBackupFile >> append: aStructure sync: aBoolean [
-	"The record of aStructure in calls of at most partBytes, the last of them synced where aBoolean."
+TesseraBackupFile >> append: aStructure [
+	"The record of aStructure in calls of at most partBytes, the last of them synced."
 	| record size var offset |
 	record := TesseraFileStore recordOf: (TesseraTce encode: aStructure).
 	size := self class partBytes.
@@ -80,7 +83,7 @@ TesseraBackupFile >> append: aStructure sync: aBoolean [
 		disk
 			append: path
 			bytes: (end - offset = record size ifTrue: [ record ] ifFalse: [ record copyFrom: offset + 1 to: end ])
-			sync: (aBoolean and: [ end = record size ]).
+			sync: end = record size.
 		offset := end ]
 ]
 
@@ -147,16 +150,39 @@ TesseraBackupFile >> backup [
 	| rows copies entries |
 	self isWhole ifFalse: [ ^ self refuse: 'it is not whole' ].
 	rows := self description homes.
-	copies := ((1 to: rows size) collect: [ :i | | content |
-		content := (self partAt: 1 + i kind: 2) last.
-		content class == ByteArray ifFalse: [ ^ self refuse: 'a copy in it is none' ].
-		{ (rows at: i) first. (rows at: i) at: 3. content } ]) asArray.
+	copies := ((1 to: rows size) collect: [ :i | { (rows at: i) first. (rows at: i) at: 3. self copyAt: i } ]) asArray.
 	entries := OrderedCollection new.
-	1 to: (head at: 2) do: [ :i | | part |
-		part := (self partAt: 1 + rows size + i kind: 3) last.
-		(part isArray and: [ part allSatisfy: [ :each | each class == ByteArray ] ]) ifFalse: [ ^ self refuse: 'entries in it are none' ].
-		entries addAll: part ].
+	1 to: (head at: 2) do: [ :i | entries addAll: (self entriesAt: i) ].
 	^ TesseraBackup with: self description copies: copies entries: entries asArray
+]
+
+{ #category : #reading }
+TesseraBackupFile >> check [
+	"That every record of mine reads as it was written, each copy is the one described, and as many entries are here as lie between the description's base and its position, with one record in memory at a time, where backup holds them all. That the entries are the very ones described backup alone tells; whoever wrote me took both from one place. TesseraStoreRefused otherwise."
+	| rows var count |
+	self isWhole ifFalse: [ ^ self refuse: 'it is not whole' ].
+	rows := self description homes.
+	1 to: rows size do: [ :i |
+		(TesseraSha384 digestOf: (self copyAt: i)) = ((rows at: i) at: 5) ifFalse: [ ^ self refuse: 'its copy of home ' , (rows at: i) first printString , ' is another' ] ].
+	count := 0.
+	1 to: (head at: 2) do: [ :i | count := count + (self entriesAt: i) size ].
+	count = (self description position first - self description base first) ifFalse: [ ^ self refuse: 'its entries are not as many as described' ]
+]
+
+{ #category : #private }
+TesseraBackupFile >> copyAt: aNumber [
+	| content |
+	content := (self partAt: 1 + aNumber kind: 2) last.
+	^ content class == ByteArray ifTrue: [ content ] ifFalse: [ self refuse: 'a copy in it is none' ]
+]
+
+{ #category : #private }
+TesseraBackupFile >> entriesAt: aNumber [
+	"The canonical bytes of each entry in my record aNumber of entries."
+	| part |
+	part := (self partAt: 1 + head first homes size + aNumber kind: 3) last.
+	(part isArray and: [ part allSatisfy: [ :each | each class == ByteArray ] ]) ifFalse: [ ^ self refuse: 'entries in it are none' ].
+	^ part
 ]
 
 { #category : #private }

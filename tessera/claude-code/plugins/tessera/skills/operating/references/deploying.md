@@ -639,22 +639,30 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
 authority register each, without which none can ever be used.
 
 Tell a node `backsUpEvery: 86400 keeping: 7` before `; run`, and it makes a backup of its group once a day and keeps the last seven.
-One node of the group is enough. A second one that does it too makes up for the loss of the first.
+Ten minutes, 600, are the shortest interval. One node of the group is enough. A second one that does it too makes up for the loss of the first.
 
 - **Copy them to another machine.** Each is one file under `backups` in the node's data directory, on the same disk as what it is a
   backup of. Its name says the group, the node, the recovery lineage and the entry of the log at which it ends: `g1.n2.l1.000000001234`.
   No two nodes give the same name. A file that you copied while the node was writing it is no backup, and is refused when it is
   read; the next copy of it is one.
 - **They hold what the homes hold,** readable by anybody who has the file. Keep them like a node's data directory.
-- **The first one** is made when every home of the group has a checkpoint, half an hour after a home's first request at the latest. The
-  next ones follow the interval by the wall clock, also after the node was started again. Where nothing was committed since, none is made.
-- **A node says when there is none:** `tessera node 2: no backup: ` and why, once for each reason. It tries again after a minute, and
-  after an hour where the memory did not suffice (`… ended on ResourceExhausted`), and goes on serving meanwhile. Watch for that line. `tellsEvents: true` has it say each backup that is registered too.
-- **The node deletes its own old ones:** all but the last so many, and the last one that is registered. A file that is damaged stays,
-  and is told. What you copied elsewhere is yours to delete.
-- **What it takes.** Leave room on the disk for two more files than are kept, each as large as the node's log with its
-  checkpoints. A backup of a log of 48 MiB, nearly all that a node stores, took 6 seconds of one processor core and up to 600 MB
-  of memory beside the node's own, and never held the node's loop up for as long as 0.2 seconds, measured on a Linux machine.
+- **The first one** is made a minute after the node started, once one of its homes was opened. The next ones follow the interval by the
+  wall clock, also after the node was started again. Where nothing was committed since, none is made.
+- **A node says when there is none:** `tessera node 2: no backup: ` and why, once for each reason until the next one is registered, and it tries
+  again after a minute. Watch for that line; a node that hears no leader of its group says it too. `tellsEvents: true` has it say each backup that
+  is registered as well.
+- **What the node registers it has read again** from the disk and compared. It deletes its own old ones, all but the last so many and the last
+  one that is registered, and nothing else: a file that it finds damaged stays, and is told, and so does whatever you put beside
+  them under a name of your own. What you copied elsewhere is yours to delete.
+- **Leave room on the disk** for three more files than are kept, each as large as the node's log with its checkpoints, 64 MiB at most. A
+  disk that is full stops the node: its voter cannot write its log any more. The part of a backup that found no room is deleted
+  at once and tried again after an hour, but a node that wrote in that moment has stopped, and is to be started again.
+- **Give the node memory.** A backup of a log of 48 MiB, nearly all that a node stores, took up to 850 MB beside the 500 to 750 MB of the node
+  itself. ManyTalk takes a quarter of the machine's memory at most, unless `--heap-limit` says otherwise, so a node that makes backups wants
+  a machine of 8 GB. Where the memory does not suffice, the making of the backup ends (`… ended on ResourceExhausted`) and is tried again
+  after an hour, or the node itself ends.
+- **It holds nobody up:** that backup took 6 seconds of one processor core, and the node's loop never waited as long as 0.2 seconds, measured on a
+  Linux machine with a fast disk.
 
 ## Whom TESSERA trusts
 

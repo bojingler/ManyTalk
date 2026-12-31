@@ -8189,7 +8189,7 @@ An independent reader took slices 9g0 and 9g1, asking first who gets a right tha
 - **The files change under the reader.** The voter may compact its log, replace a checkpoint or cut off an uncommitted end between any two reads. What was
   read then does not fit together, and the reader stops as at damage and begins again a minute later. No lock and no pin: a compaction
   follows a checkpoint, and those are half an hour apart. It does not look at the vote and the record of eligibility, which change with every entry.
-- **How far the log is committed is asked before any of it is read.** An entry read earlier may have been cut off since and another committed in its
+- **How far the log is committed is asked before any of it is read,** and only of a voter that hears a leader. An entry read earlier may have been cut off since and another committed in its
   place; the backup would then hold what no majority ever had.
 - **One file for a backup** (`TesseraBackupFile`), as records of the log's form: the description first, then the copies of the homes, the entries in
   parts of about 8 MiB, and last what the replica says of it, signed. A file with that record is whole; one without is what a process left that ended, or
@@ -8197,6 +8197,7 @@ An independent reader took slices 9g0 and 9g1, asking first who gets a right tha
   data directory's operations make directories and remove none.
 - **The disk is the voter's too.** A full one would stop the voter. So the part of a backup that could not be written is deleted at once, and old
   ones are let go whether or not the authority can be reached. The last registered one stays beside those kept, and a damaged file is told and left.
+  What a stop left of the one being written is known by a file that holds its name, and nothing else is deleted.
 - **The authority is not told of a deleted backup.** Its list names every backup that was registered and not destroyed on an operator's word
   (record 121). Only who holds the files knows which are there; a node's word would say no more about the copies that were made of them.
 - **Measured** on a Linux machine, a log of 48 MiB in entries of 8 KiB and a copy of 8 MiB: opening 1.8 s, reading 3.4 s, writing 0.5 s. The longest time in which another
@@ -8204,3 +8205,28 @@ An independent reader took slices 9g0 and 9g1, asking first who gets a right tha
   list of entries was joined in one copy for its digest and read once, not twice. 40,000 entries of 256 bytes take 20 s in all, on the reader's own time.
 - **Tested** over a disk that changes before each of the reader's calls in turn, over one that ends at each point of the writing or is full in its midst, over real loops with the
   authority's process, and with three nodes as processes that back up every two seconds under a caller's load. 52 deliberate breaks, all noticed.
+
+## Implementation notes on a fifth reading (TM9; 2026-12-31)
+
+An independent reader took slice 9g2, asking first what makes a running group worse off and then what makes a backup none. What changed:
+
+- **What is registered was read again, whole.** The parts of a file were synced only with its last record, and the first and the last record were looked at
+  before it was registered. After a loss of power within that sync a file without its entries could have been registered, and the good one before it deleted.
+  Each record is synced now before the next is written, and a file is read again, record by record, before it is registered: the checksums, each copy
+  against the digest in the description, how many entries there are, and the description against the node's group. Read as a whole it would have taken another
+  400 MB. A backup of 48 MiB of log rose the process's memory by 830 MB on one worker and 650 on many, once each, and took 5.2 s.
+- **A home that was opened and never used no longer keeps its group from having a backup.** It gets no checkpoint, since only a completion asks for one. Its entries
+  all lie in the log, and the keeper makes the copy that a checkpoint would have been (`TesseraBackup copyOf:in:through:`). So the first backup waits for no
+  checkpoint either.
+- **A node that hears no leader says so** and makes none. It had taken its own stand for the group's: right after a start, when the voter knows no more
+  committed than its log's base, and for as long as it was cut off, silently.
+- **The looks go by the clock that nobody sets.** A wall clock that was set back while the node ran had ended the backups until it caught up, without a word.
+- **Damage is told, and left where it is.** What a stop left had been told from a damaged file by its place, the last one, and was deleted. A note of the
+  registration that was cut short is written again in its place, and one file that cannot be read no longer keeps the others from anything.
+- **A store whose base names no homes** (a version before TM9 wrote it) is not backed up while the voter has not named them: a home that lost its checkpoint would be missing
+  from the backup.
+- **Ten minutes at least** lie between two backups. The authority's journal takes 82 bytes for each and is never shortened: 818,400 of them fill it.
+- **After a full disk** the next attempt comes an hour later, not at each look. That a voter which writes in that moment stops is so for whatever else fills its
+  disk; the guide says how much room it takes, and how much memory.
+- **The machine signs for its own group and lineage alone,** whatever it is handed.
+- **Tested** by the reader's cases, turned round, among them one that holds the order of the first question and the reading; 83 deliberate breaks, all noticed.

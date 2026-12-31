@@ -161,6 +161,29 @@ TesseraBackupTest >> testNoBackupOfWhatTheVoterDoesNotHold [
 ]
 
 { #category : #tests }
+TesseraBackupTest >> testAHomeWithoutACheckpointGetsItsCopyFromTheLog [
+	"One that was opened and never used gets no checkpoint; its entries all lie in the log. The copy made of them is what a checkpoint would have been at its last entry, and the backup ends in the same state. A home that lost its checkpoint, or whose configuration is not at hand, still keeps its group from having a backup."
+	| var store make var backup copy |
+	store := self voterOn: self newStore with: { copies first }.
+	make := [ :its | TesseraBackup of: store through: self last making: its deployment: 'deployment-1' utf8Encoded lineage: 1 group: 1 timeline: 1 suite: 0 ].
+	self assert: ((self refusalOf: [ make value: { configurations first } ]) beginsWith: 'home 2 has no checkpoint yet').
+	backup := make value: configurations.
+	copy := backup copies last.
+	self assert: copy last = (self stateOf: 2) description: 'home 2 as a replica holds it'.
+	self assert: (backup copiesAtMyEndFor: configurations) last last equals: (self stateOf: 2).
+	self assert: backup copies first last equals: copies first last.
+	self assert: { backup description base first. backup description position } equals: { 0. { self last. self term } }.
+	store := self voterOn: self newStore with: { }.
+	backup := TesseraBackup of: store through: self last making: configurations reverse deployment: 'deployment-1' utf8Encoded lineage: 1 group: 1 timeline: 1 suite: 0.
+	self assert: (backup description homes collect: [ :each | each first ]) asArray equals: { 1. 2 }.
+	self assert: ((backup description homes first at: 3) between: 1 and: self last - 1) description: 'cut at the last entry of home 1, before those of home 2'.
+	self assert: ((backup copiesAtMyEndFor: configurations) collect: [ :each | each last ]) asArray equals: { self stateOf: 1. self stateOf: 2 }.
+	store := self voterOn: self newStore with: copies.
+	store compactThrough: ((copies first at: 2) min: (copies last at: 2)) by: 1.
+	self assert: (TesseraBackup copyOf: configurations last in: store through: self last) isNil
+]
+
+{ #category : #tests }
 TesseraBackupTest >> testNoBackupOfALogThatNobodyCouldRestore [
 	"What a voter's store holds is looked at as what is handed over is: a backup that no new voter would take is found when it is made and not when it is needed. Here the last entry's term is below the one before."
 	| store entry |

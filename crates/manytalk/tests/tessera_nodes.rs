@@ -971,6 +971,9 @@ fn nodes_back_their_group_up_while_it_works() {
             now - first,
             commits.len()
         );
+        let led = |at: &Instant, line: &str| *at >= first && line.contains(" ms: leader ");
+        let elections = run.lines.iter().filter(|(at, _, line)| led(at, line));
+        assert_eq!(elections.count(), 0, "the leader stays:\n{}", run.tail());
         assert!(
             commits.len() > 20 && gap < Duration::from_secs(5),
             "{gap:?} without a commit, {} commits:\n{}",

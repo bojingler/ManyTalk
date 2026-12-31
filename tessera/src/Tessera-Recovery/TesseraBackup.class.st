@@ -15,13 +15,22 @@ Class {
 { #category : #'instance creation' }
 TesseraBackup class >> of: aStore through: anIndex deployment: aDeployment lineage: aLineage group: aGroup timeline: aTimeline suite: aSuiteNumber [
 	"A backup of what aStore, a voter's (TesseraFileStore, TesseraMemoryStore), holds through anIndex, which its replica knows to be committed: every checkpoint and entry verified as it is read. TesseraStoreRefused where a home of the group has no checkpoint yet, or one cut after anIndex, and where the log does not reach anIndex."
-	| homes held base start rows bytes follow var end |
+	^ self of: aStore through: anIndex making: #() deployment: aDeployment lineage: aLineage group: aGroup timeline: aTimeline suite: aSuiteNumber
+]
+
+{ #category : #'instance creation' }
+TesseraBackup class >> of: aStore through: anIndex making: someConfigurations deployment: aDeployment lineage: aLineage group: aGroup timeline: aTimeline suite: aSuiteNumber [
+	"of:through:deployment:lineage:group:timeline:suite:, with a copy made here of each home among someConfigurations of which the store has no checkpoint and all entries (copyOf:in:through:): a home that was opened and never used gets no checkpoint, and must not keep its group from having a backup."
+	| homes var held base start rows bytes follow var end |
 	homes := aStore homes asArray.
 	homes isEmpty ifTrue: [ ^ TesseraStoreRefused new signal: 'the store was not told its group''s homes' ].
 	held := aStore snapshotCopies.
+	someConfigurations do: [ :each |
+		(self copyOf: each in: aStore through: anIndex) ifNotNil: [ :made | held := held asArray copyWith: made ] ].
+	held := held asArray sorted: [ :a :b | a first <= b first ].
 	homes do: [ :home |
 		(held anySatisfy: [ :copy | copy first = home and: [ (copy at: 2) <= anIndex ] ]) ifFalse: [
-			^ TesseraStoreRefused new signal: 'home ' , home printString , ' has no checkpoint yet that a backup through entry ' , anIndex printString , ' can hold' ] ].
+			^ TesseraStoreRefused new signal: 'home ' , home printString , ' has no checkpoint yet that goes no further than the backup' ] ].
 	anIndex <= aStore lastIndex ifFalse: [ ^ TesseraStoreRefused new signal: 'the log does not reach entry ' , anIndex printString ].
 	base := aStore snapshotCut.
 	rows := (held collect: [ :copy | { copy first. aTimeline. copy at: 2. (TesseraTce decode: copy last) at: 5. TesseraSha384 digestOf: copy last } ]) asArray.
@@ -45,6 +54,26 @@ TesseraBackup class >> of: aStore through: anIndex deployment: aDeployment linea
 			entriesDigest: (self digestOfEntries: bytes))
 		copies: (held collect: [ :copy | { copy first. copy at: 2. copy last } ]) asArray
 		entries: bytes
+]
+
+{ #category : #'instance creation' }
+TesseraBackup class >> copyOf: aConfiguration in: aStore through: anIndex [
+	"{ home. cut. C. content } of a home of which aStore holds no checkpoint, made by applying its entries through anIndex as a replica does, from the first on: the bytes that a checkpoint cut at the last of them would have. nil where the store has a checkpoint of the home or does not hold all its entries (TesseraFileStore startOf:), since such a home has lost its state, and where there is none."
+	| home start entries replica content |
+	home := aConfiguration home.
+	start := aStore startOf: home.
+	start isNil ifTrue: [ ^ nil ].
+	entries := OrderedCollection new.
+	start + 1 to: (anIndex min: aStore lastIndex) do: [ :i | | entry |
+		entry := aStore entryAt: i.
+		entry home = home ifTrue: [ entries add: entry ] ].
+	entries isEmpty ifTrue: [ ^ nil ].
+	replica := TesseraHome newActorBehaviour: { aConfiguration. TesseraBackupLog copies: #() entries: entries asArray position: anIndex }.
+	replica applyThrough: anIndex.
+	content := replica checkpointBytes.
+	((TesseraTce decode: content) at: 3) = entries last index ifFalse: [
+		^ TesseraTrustRefused new signal: 'an entry of home ' , home printString , ' does not apply' ].
+	^ { home. entries last index. (TesseraSha384 digestOf: content) copyFrom: 1 to: 16. content } asReadOnlyCopy
 ]
 
 { #category : #'instance creation' }

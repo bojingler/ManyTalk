@@ -72,6 +72,7 @@ TesseraBackupFileTest >> testWhatIsWrittenIsReadAgain [
 	self assert: self file madeAt equals: 1700000000000.
 	self assert: self file word equals: { #[1 2 3]. #[4 5] }.
 	self assert: self file backup description equals: backup description.
+	self assert: (self refusalOf: [ self file check ]) isNil.
 	self assert: self file backup entries equals: backup entries.
 	self assert: (self file backup copies collect: [ :each | each asArray ]) asArray equals: (backup copies collect: [ :each | each asArray ]) asArray.
 	self assert: backup entries size equals: 4
@@ -145,6 +146,22 @@ TesseraBackupFileTest >> testAProcessThatEndsInTheWritingLeavesNone [
 ]
 
 { #category : #tests }
+TesseraBackupFileTest >> testAFileWithFewerEntriesThanDescribedIsFound [
+	"One record of entries is another backup's that has one less, intact."
+	| mine others |
+	self write: self backup.
+	mine := disk bytesOf: 'backups/one'.
+	self write: (self backupOfEntries: 5 size: 3 filling: 5).
+	others := disk bytesOf: 'backups/one'.
+	disk put: 'backups/one' bytes: (TesseraByteWriter join: ((1 to: 5) collect: [ :i | | bytes place |
+		bytes := i = 4 ifTrue: [ others ] ifFalse: [ mine ].
+		place := (self placesOf: bytes) at: i.
+		bytes copyFrom: place first + 1 to: place first + place last ]) asArray).
+	self assert: self file isWhole.
+	self assert: ((self refusalOf: [ self file check ]) endsWith: 'its entries are not as many as described')
+]
+
+{ #category : #tests }
 TesseraBackupFileTest >> testWhatWasAnsweredOutlastsALossOfPower [
 	self write: self backup.
 	disk powerLoss.
@@ -177,7 +194,8 @@ TesseraBackupFileTest >> testDamageInAnyRecordIsFound [
 	places do: [ :each | { each first + 2. each first + 13. each first + each last - 2 } do: [ :offset |
 		disk put: 'backups/one' bytes: bytes.
 		disk damage: 'backups/one' at: offset.
-		self assert: (self refusalOf: [ self file backup ]) notNil description: offset printString ] ]
+		self assert: (self refusalOf: [ self file backup ]) notNil description: offset printString.
+		self assert: (self refusalOf: [ self file check ]) notNil description: offset printString ] ]
 ]
 
 { #category : #tests }
@@ -196,7 +214,8 @@ TesseraBackupFileTest >> testAPartOfAnotherBackupIsFound [
 	1 to: places size - 1 do: [ :number |
 		disk put: 'backups/one' bytes: (joined value: number).
 		self assert: self file isWhole.
-		self assert: ((self refusalOf: [ self file backup ]) beginsWith: 'the backup is not the one described') description: number printString ].
+		self assert: ((self refusalOf: [ self file backup ]) beginsWith: 'the backup is not the one described') description: number printString.
+		self assert: (self refusalOf: [ self file check ]) isNil = (number = 4) description: 'the entries alone are not compared by the check' ].
 	disk put: 'backups/one' bytes: (joined value: 0).
 	self assert: (self refusalOf: [ self file backup ]) isNil
 ]

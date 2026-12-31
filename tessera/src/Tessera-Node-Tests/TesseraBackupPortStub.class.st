@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraBackupPortStub,
 	#superclass : #IdentityObject,
-	#instVars : [ 'committed', 'word', 'answer', 'registered', 'gone' ],
+	#instVars : [ 'committed', 'word', 'answer', 'registered', 'gone', 'leader', 'teller' ],
 	#category : 'Tessera-Node-Tests'
 }
 
@@ -17,7 +17,9 @@ TesseraBackupPortStub >> begin [
 	word := { #[1]. #[2] }.
 	answer := #registered.
 	registered := OrderedCollection new.
-	gone := false
+	gone := false.
+	leader := 1.
+	teller := nil
 ]
 
 { #category : #setting }
@@ -40,8 +42,25 @@ TesseraBackupPortStub >> gone: aBoolean [
 	gone := aBoolean
 ]
 
+{ #category : #setting }
+TesseraBackupPortStub >> leader: aNodeOrNil [
+	leader := aNodeOrNil
+]
+
+{ #category : #setting }
+TesseraBackupPortStub >> telling: aBlock [
+	"aBlock is told of each question about the log."
+	teller := aBlock
+]
+
+{ #category : #asking }
+TesseraBackupPortStub >> leaderHint [
+	^ leader
+]
+
 { #category : #asking }
 TesseraBackupPortStub >> committedIndex [
+	teller isNil ifFalse: [ teller value: #committed ].
 	^ committed
 ]
 

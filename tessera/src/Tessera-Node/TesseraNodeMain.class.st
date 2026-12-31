@@ -233,9 +233,17 @@ TesseraNodeMain >> givesEvidence: aBoolean [
 
 { #category : #'what the node is told' }
 TesseraNodeMain >> backsUpEvery: someSeconds keeping: aCount [
-	"Have a backup of my group made every someSeconds and registered with the identity authority, the last aCount of them kept under backups in the data directory (TesseraBackupKeeper; TM9's slice 9g2). Each is a file that the operator copies to another disk. Not told, a node makes none. That a backup was registered goes on the Transcript of a node that tells its events; why there is none does at every node."
+	"Have a backup of my group made every someSeconds, no more often than every ten minutes (TesseraBackupKeeper leastMillis), and registered with the identity authority, the last aCount of them kept under backups in the data directory (TM9's slice 9g2). Each is a file that the operator copies to another disk. Not told, a node makes none. That a backup was registered goes on the Transcript of a node that tells its events; why there is none does at every node."
+	^ self backsUpEvery: someSeconds keeping: aCount testing: false
+]
+
+{ #category : #'what the node is told' }
+TesseraNodeMain >> backsUpEvery: someSeconds keeping: aCount testing: aBoolean [
+	"backsUpEvery:keeping:, and where aBoolean is true as often as a test wants."
 	((someSeconds isKindOf: SmallInteger) and: [ someSeconds > 0 and: [ (aCount isKindOf: SmallInteger) and: [ aCount > 0 ] ] ])
 		ifFalse: [ ^ self error: 'a backup is made every so many seconds, and one at least is kept' ].
+	(aBoolean or: [ someSeconds * 1000 >= TesseraBackupKeeper leastMillis ])
+		ifFalse: [ ^ self error: 'a backup is made every ' , (TesseraBackupKeeper leastMillis // 1000) printString , ' seconds at most' ].
 	backups := { someSeconds * 1000. aCount } asReadOnlyCopy
 ]
 
@@ -340,7 +348,7 @@ TesseraNodeMain >> runOn: aDisk suite: aSuite [
 		told add: (event at: 2).
 		Transcript show: (self lineOf: event); cr ] ].
 	self startServing: served group: (facts at: 8) trust: shared suite: aSuite.
-	backups isNil ifFalse: [ self startKeepingOn: aDisk asking: base of: { facts first. facts at: 2. facts at: 8. trust lineage. aSuite suiteNumber } ].
+	backups isNil ifFalse: [ self startKeepingOn: aDisk asking: base of: { facts first. facts at: 2. facts at: 8. trust lineage. aSuite suiteNumber } homes: configurations ].
 	Transcript show: 'tessera node ' , id printString , ' ready'; cr.
 	^ TesseraNodeLoop run: { loop }
 ]
@@ -359,18 +367,19 @@ TesseraNodeMain >> setNode: anId peerPorts: somePorts clientPorts: someClientPor
 ]
 
 { #category : #running }
-TesseraNodeMain class >> keepBackupsOn: aDisk asking: anAddress of: someFacts every: someMillis keeping: aCount telling: aBoolean [
+TesseraNodeMain class >> keepBackupsOn: aDisk asking: anAddress of: someFacts homes: someConfigurations every: someMillis keeping: aCount telling: aBoolean [
 	"In the Task that evaluates me, until the node's loop is gone."
 	^ TesseraBackupKeeper
 		run: anAddress newPort
-		rounds: [ :state | Task execute: [ self roundOn: aDisk asking: anAddress of: someFacts every: someMillis keeping: aCount telling: aBoolean from: state ] ]
+		from: (TesseraBackupKeeper begin: (TesseraBackupKeeper lookMillis min: someMillis))
+		rounds: [ :state | Task execute: [ self roundOn: aDisk asking: anAddress of: someFacts homes: someConfigurations every: someMillis keeping: aCount telling: aBoolean from: state ] ]
 		telling: [ :event | self tellBackup: event of: anAddress node all: aBoolean ]
 ]
 
 { #category : #running }
-TesseraNodeMain class >> roundOn: aDisk asking: anAddress of: someFacts every: someMillis keeping: aCount telling: aBoolean from: aState [
+TesseraNodeMain class >> roundOn: aDisk asking: anAddress of: someFacts homes: someConfigurations every: someMillis keeping: aCount telling: aBoolean from: aState [
 	| keeper |
-	keeper := TesseraBackupKeeper disk: aDisk port: anAddress newPort node: anAddress node of: someFacts.
+	keeper := TesseraBackupKeeper disk: aDisk port: anAddress newPort node: anAddress node of: someFacts homes: someConfigurations.
 	keeper every: someMillis keeping: aCount telling: [ :event | self tellBackup: event of: anAddress node all: aBoolean ].
 	keeper state: aState; step.
 	^ keeper state
@@ -386,7 +395,7 @@ TesseraNodeMain class >> tellBackup: anEvent of: aNode all: aBoolean [
 ]
 
 { #category : #running }
-TesseraNodeMain >> startKeepingOn: aDisk asking: anAddress of: someFacts [
+TesseraNodeMain >> startKeepingOn: aDisk asking: anAddress of: someFacts homes: someConfigurations [
 	"The Task that makes the node's backups (backsUpEvery:keeping:). It is not watched as the one that serves callers is: a node without backups serves its group as before."
 	| main facts millis count telling |
 	main := self class.
@@ -394,7 +403,7 @@ TesseraNodeMain >> startKeepingOn: aDisk asking: anAddress of: someFacts [
 	millis := backups first.
 	count := backups last.
 	telling := tells.
-	^ Task execute: [ main keepBackupsOn: aDisk asking: anAddress of: facts every: millis keeping: count telling: telling ]
+	^ Task execute: [ main keepBackupsOn: aDisk asking: anAddress of: facts homes: someConfigurations every: millis keeping: count telling: telling ]
 ]
 
 { #category : #running }
