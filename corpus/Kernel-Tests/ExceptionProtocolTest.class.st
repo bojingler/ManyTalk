@@ -91,6 +91,63 @@ ExceptionProtocolTest >> testResignalAsOfANonResumableError [
 	self should: [ Error new resignalAs: Warning new ] raise: Error
 ]
 
+{ #category : #private }
+ExceptionProtocolTest >> withMethodDefinedAfter: aCount failuresOf: aSelector during: aBlock [
+	"aBlock with a handler that sends the message aSelector again, after it has seen to a method of mine at the failure aCount: { its value. the number of failures. what happened }."
+	| var failures log value |
+	failures := 0.
+	log := OrderedCollection new.
+	value := [ [ aBlock value: log ] on: MessageNotUnderstood do: [ :error |
+		failures := failures + 1.
+		failures = aCount ifTrue: [
+			ExceptionProtocolTest
+				addSelector: aSelector
+				withMethod: (Compiler compile: aSelector asString , ' n ^ n + 1' in: ExceptionProtocolTest classified: #fixtures) ].
+		[ error sendAgain ] ensure: [ log add: #handlerLeft ] ] ]
+		ensure: [ (ExceptionProtocolTest includesSelector: aSelector) ifTrue: [ ExceptionProtocolTest removeSelector: aSelector ] ].
+	^ { value. failures. log asArray }
+]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testSendAgain [
+	"The failed send has the value of the message sent once more. While the method is missing the same handler is asked again; the block around the send goes on where it was, and the handler's own cleanup has run."
+	self assert: { 42. 1. #(#handlerLeft #after) asArray }
+		equals: (self withMethodDefinedAfter: 1 failuresOf: #sendAgainOnce: during: [ :log | | value |
+			value := (self perform: #sendAgainOnce: with: 40) + 1.
+			log add: #after.
+			value ]).
+	self assert: { 3. 3. #(#handlerLeft #handlerLeft #handlerLeft) asArray }
+		equals: (self withMethodDefinedAfter: 3 failuresOf: #sendAgainThrice: during: [ :log | self perform: #sendAgainThrice: with: 2 ])
+]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testSendAgainAfterPassAndOuterAndInACleanup [
+	"The send that failed is the one that is made again, whichever handler asks for it: after pass its value is the send's, after outer that of the outer expression; in a cleanup block the rest of the cleanup runs."
+	self assert: { 11. 1. #(#passed #handlerLeft) asArray }
+		equals: (self withMethodDefinedAfter: 1 failuresOf: #sendAgainPassed: during: [ :log |
+			[ self perform: #sendAgainPassed: with: 10 ] on: MessageNotUnderstood do: [ :error |
+				log add: #passed.
+				error pass ] ]).
+	self assert: { 22. 1. #(#handlerLeft) asArray }
+		equals: (self withMethodDefinedAfter: 1 failuresOf: #sendAgainOuter: during: [ :log |
+			[ self perform: #sendAgainOuter: with: 10 ] on: MessageNotUnderstood do: [ :error | error resume: error outer * 2 ] ]).
+	self assert: { #body. 1. #(#handlerLeft 2) asArray }
+		equals: (self withMethodDefinedAfter: 1 failuresOf: #sendAgainCleanup: during: [ :log |
+			[ #body ] ensure: [ log add: (self perform: #sendAgainCleanup: with: 1) ] ])
+]
+
+{ #category : #tests }
+ExceptionProtocolTest >> testSendAgainIsRefusedWithoutASend [
+	"Outside a handler CannotReturn, as resignalAs: signals; without a message an Error; for a reconstruction, whose send is gone with its transaction, TransactionBoundaryError (section 18.3)."
+	| kept |
+	kept := [ self perform: #sendAgainNever ] on: MessageNotUnderstood do: [ :error | error return: error ].
+	self should: [ kept sendAgain ] raise: CannotReturn.
+	self should: [ MessageNotUnderstood new sendAgain ] raise: Error.
+	self assert: #TransactionBoundaryError
+		equals: ([ Transaction atomic: [ self perform: #sendAgainNever ] ] on: MessageNotUnderstood do: [ :error |
+			error return: ([ error sendAgain ] on: Error do: [ :refusal | refusal return: refusal class name ]) ])
+]
+
 { #category : #tests }
 ExceptionProtocolTest >> testTagIsUndoneByAnAbort [
 	"tag: inside an attempt is a store into the process's table, undone when the attempt aborts."

@@ -167,7 +167,8 @@ walk passes over the signals above the `on:do:` of the handler, or of the predic
 (`Process::signal_from`). A default action that sends `pass`, itself or in a handler that it has set up, is no
 such code. The text does not speak of it. It keeps its own signal, which lasts as long as the action does
 (§5.5.6), and the handlers below the running one are asked; where none runs, it is `CannotReturn`.
-`resignalAs:` is relative to the handler too and goes to the same signal (`Process::signal_handled`). `resume:`
+`resignalAs:` is relative to the handler too and goes to the same signal (`Process::signal_handled`), and so
+does `MessageNotUnderstood >> sendAgain` (D243), the same transfer with a block that sends the message once more. `resume:`
 and the restarts go by the innermost signal, as while an `outer` lasts (§5.5.5).
 
 **The standard restart** is not a frame. It is visible exactly when *e* is resumable and no

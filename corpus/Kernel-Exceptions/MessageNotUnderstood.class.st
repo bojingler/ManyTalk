@@ -4,7 +4,8 @@ reconstruction default nil (§19.11.6). The selector, a Symbol, is a field of my
 sets and the schema declares, so a reconstruction beyond an abort boundary or from a future's
 failure description (§19.11.8), which has no message, still names it: my description reads the
 selector, never the message (slice WS-K39). I am resumable: the value a handler resumes with
-becomes the value of the failed send."
+becomes the value of the failed send. sendAgain gives that value by sending the message once more,
+for a handler that has seen to the missing method meanwhile."
 Class {
 	#name : #MessageNotUnderstood,
 	#superclass : #Error,
@@ -52,6 +53,26 @@ MessageNotUnderstood >> description [
 	^ selector isNil
 		ifTrue: [ 'Message not understood' ]
 		ifFalse: [ 'Message not understood: ' , selector ]
+]
+
+{ #category : #'handler control' }
+MessageNotUnderstood >> sendAgain [
+	"Unwind to the failed send, as resume: does, send its message to its receiver once more there, and
+	make the answer the value of the send. The message is looked up from the receiver's class, so what a
+	send to super did not find is looked for elsewhere now. If the receiver still does not understand
+	it, a new exception is signalled there, and the handlers of the old one, the running one included,
+	are asked again. Sent in a handler of mine; elsewhere CannotReturn, as Exception >> resignalAs:
+	says, and a reconstruction, whose send is gone, is refused as resume: refuses it (§18.3)."
+	self primRefuseIfReconstructed.
+	message isNil ifTrue: [ ^ self error: 'there is no message to send again' ].
+	^ self primSendAgain: [ message sendTo: receiver ]
+]
+
+{ #category : #private }
+MessageNotUnderstood >> primSendAgain: aBlock [
+	"primResumeEvaluating:, with my own word for the refusal."
+	<primitive: #exceptionResumeEvaluating>
+	^ self signalNotActive: #sendAgain
 ]
 
 { #category : #testing }

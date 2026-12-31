@@ -133,7 +133,8 @@ end of the table, so that no row's index moves.
   `Pending::Resume { evaluate: true }`, in three steps: the frames above the `HandlerRun` frame
   are dropped and their cleanups run; the `HandlerRun` frame is popped without a value, its
   handler armed again by `prune_handlers`; the replacement's signal block is invoked over the
-  waiting `signal`, whose value becomes the block's.
+  waiting `signal`, whose value becomes the block's. `MessageNotUnderstood >> sendAgain` uses it with
+  a block that sends the message once more.
 - **`numberAsFloat`**, `Fraction >> asFloat` and `ScaledDecimal >> asFloat`, answers the nearest
   Float to the exact value (`mt_values::Number::to_f64`). The quotient of the two parts' Floats, the
   method before it, is rounded three times, and is no number when both parts are out of range. The

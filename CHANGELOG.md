@@ -103,6 +103,9 @@ them now: rename yours.
   before, and `nextSettled` is a `ScopeStateError`. The first child to settle may have failed: the class
   comment of `TaskScope` has the loop for a first success. The wait is a cancellation point and signals the
   offers of supervised children. In a transaction both are a `TransactionEffectError`.
+- **`MessageNotUnderstood >> sendAgain`** sends the message once more, at the place where it failed, and its answer is
+  the value of the send. A handler that has seen to the missing method uses it in place of `resume:`. After it the
+  handler is asked again if the message is still not understood.
 
 ### Changed
 
