@@ -1617,7 +1617,8 @@ read-only, else null; see [files changed on disk](#files-changed-on-disk-and-a-s
   a takeover) or is a new session's;
 - whether an evaluation of the session runs (a reloaded page shows its workspace busy until
   `eval.completed`);
-- the name of its evaluator actor and the grace period of a detached session in milliseconds.
+- the name of its evaluator actor and the grace period of a detached session in milliseconds;
+- `waiting`, only while an evaluation of the session [waits at its error](#an-evaluation-that-waits-at-its-error).
 
 `eval.completed { result | error, purpose }`: the reply an evaluation started by an earlier
 connection of the session would have had — its `result` or its `error`, with the `purpose` the page
@@ -1678,6 +1679,106 @@ itself; the evaluation's own answer is dropped, and what it did is in the change
 every cancelled evaluation: `cancelled`, with the text of the error when a cleanup failed after the
 cancel. A session that has lost its connection does not wait for such a process: it ends with its
 grace period.
+
+##### An evaluation that waits at its error
+
+*Records: the administrator's decisions D243 and D267; ADR-035's notes on a waiting evaluation; §§5.5, 18.*
+
+With `waitAtError` true, `eval.evaluate` does not end at an error that leaves a choice. Its reply says that it
+waits, and `eval.choose` says how it goes on:
+
+```text
+{ "id": 11, "op": "eval.evaluate",
+  "args": { "source": "[ #(3 0) collect: [ :each | 6 / each ] ] withRestart: #skip report: 'Answer nothing' do: [ #() ]",
+            "waitAtError": true } }
+← { "id": 11, "result": { "waiting": {
+      "number": 1, "text": "division by zero",
+      "stack": [ { "className": "SmallInteger", "selector": "/", "isBlock": false }, … ],
+      "restarts": [ { "name": "skip", "text": "Answer nothing", "parameterCount": 0 } ],
+      "resumable": true, "sendAgain": false, "borrows": 0, "secondsLeft": 600 } } }
+
+{ "id": 12, "op": "eval.choose", "args": { "number": 1, "choice": "value", "sources": [ "7" ] } }
+← { "id": 12, "result": { "printString": "#(2 7)", "className": "Array", "object": 1 } }
+```
+
+The evaluation has not left the place of the error: nothing is unwound, and its own process carries out what is
+chosen. `waitAtError` is off by default, and without it nothing is different.
+
+`waiting` describes the error:
+
+- `number` is what `eval.choose` names. Each wait of a session has its own.
+- `text` and `stack` are those of `evaluationFailed`.
+- `restarts` are the restarts around the error, the innermost first, at most 32; `restartsOmitted` counts the rest,
+  which cannot be chosen.
+- `resumable` says whether a value can take the place of what failed, as for a division by zero or a message that
+  was not understood; an `Error signal:` is not resumable.
+- `sendAgain` says whether the message can be sent again: the receiver's class has no method for it. Define the
+  method first; browsing and saving go on while the evaluation waits. An object keeps the class it has, so a method
+  of a new version of that class does not reach it.
+- `borrows` counts what the evaluation has lent to parallel activities of its own that have not ended. They keep it, and
+  everybody else who uses it meanwhile gets `AccessSuspended`.
+- `secondsLeft` is the time after which the evaluation gives up by itself.
+- `note` is there when the image's limit is no usable number.
+
+`eval.choose { number, choice, restart?, sources?, handles? }` takes one of four choices:
+
+| `choice` | What happens | Arguments |
+|---|---|---|
+| `restart` | the restart named `restart` runs, and its block's value is that of its `withRestart:do:` | as many as its `parameterCount` |
+| `value` | the value takes the place of what failed | one |
+| `sendAgain` | the message is sent once more, to the same receiver | none |
+| `giveUp` | the evaluation ends as it does without `waitAtError` | none |
+
+An argument is typed in or is an object that the workspace holds. `sources` holds literals, each of a number or of a
+String as Smalltalk writes them: `42`, `-1.5`, `'a text'`. They are read and never evaluated, so a name or an expression
+is refused and nobody sees a variable of the program that stands still. `handles` holds handles that `eval.evaluate`
+or the inspector gave. Where both are used, `null` keeps the place of the other:
+`"sources": [ "42", null ], "handles": [ null, 3 ]`.
+
+The reply to `eval.choose` is the evaluation's next one: its value, its failure, or `waiting` again, under a new number,
+when it meets another error. An evaluation waits 20 times at most; at the next error it ends, and `note` in its
+`evaluationFailed` says so.
+
+A choice that does not fit is a `badRequest`, and the evaluation waits as before: an unknown restart, a wrong number of
+arguments, a value for an error that takes none, a handle that names nothing. A choice that comes too late is
+`evaluationNotWaiting`. Only the session that evaluates can choose; another tab has no evaluation under the number.
+
+**What ends a wait.** Exactly one of these does, whichever comes first:
+
+- a choice that fits;
+- the time, 600 seconds. It is a global of the image: evaluate `EvaluationWaitSeconds` in the workspace to read it, and
+  `Smalltalk at: #EvaluationWaitSeconds put: 1800` to set it. An assignment, `EvaluationWaitSeconds := 1800`, is an
+  `ImmutableError`, as for every global. A whole number from 1 to 86,400 counts; with anything else the wait lasts 600
+  seconds, and `note` says so. The global is read when a wait begins, and a running wait keeps its own limit. A new value
+  lives as long as the image runs;
+- a cancel (`server.cancelEvaluation`), also in a cleanup block, and the end of the server;
+- a page that has gone and has not come back within the session's grace period, a minute.
+
+The evaluation then gives up, or is cancelled. Its call has had its reply, so the end arrives as `eval.completed`. An
+evaluation gives up once: a cleanup block that fails on its way out asks nobody any more.
+
+**An error with nothing to choose ends the evaluation at once**, as today: no restart, not resumable, no message to
+send again.
+
+**Inside a transaction** the handlers of the program are asked as always, with the transaction in progress, and what they
+resume keeps its work (§18.1). What none of them takes leaves the transaction, and its work is undone before anybody outside
+is asked, the workspace included (§18.2). So when the question comes the work is gone, the error is not resumable, and
+the restarts outside the transaction are all there is to choose.
+
+**An error in the body of a task scope** has ended the scope when the question comes: its children have settled, and what
+there is to choose are the restarts outside it. Nothing is undone.
+
+**While it waits** the session refuses what needs its evaluator with `evaluationWaiting`: `eval.evaluate`,
+`test.run`, `inspect.*`, `diag.owner` and `lifecycle.regions`, those that were queued behind the evaluation too.
+What was sent before it has run and is answered as always. The session answers everything else. No worker is held.
+After a reload `session.attached` carries `waiting`, and the page can choose. A wait that begins, or goes on, after
+the page that asked has gone reaches the next one as the push `eval.waiting { waiting, purpose }`.
+
+Each choice that is taken is a line of the change journal, of kind `choice`, with what was chosen and the text of the
+error; the evaluation's own line follows when it ends. A version of ManyTalk before this one does not know the kind and
+stops reading the journal at such a line: what follows is not recovered there. Take care before you go back to one.
+
+The page and the MCP tools do not offer `waitAtError` yet.
 
 #### The processes tool's operations
 
@@ -3198,6 +3299,8 @@ Error tags:
   `stillRunning` since slice WS-LIM when it has not ended);
 - `evaluatorBusy` (an operation that needs the evaluator while a cancelled evaluation still runs,
   with `stillRunning`; since slice WS-LIM);
+- `evaluationWaiting` (an operation that needs the evaluator while an evaluation waits at its error) and
+  `evaluationNotWaiting` (an `eval.choose` for no such evaluation, or too late), D243;
 - the editing refusals `compileFailed`, `stale` and `refused` (above, for methods, classes and
   packages; a refused header change carries its `classification`; `refused` also for `inspect.id` of
   a value, and since WS-E9.2 for `lifecycle.closeActor`, with its `reason`);

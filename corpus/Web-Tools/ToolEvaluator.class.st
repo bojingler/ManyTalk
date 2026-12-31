@@ -6,6 +6,8 @@ The actors an evaluation answers (slice WS-E9.2; ADR-021 D.7 as ADR-022 J row 9 
 
 Test runs (test.run; ADR-035 E.3, slice WS-MC2) run in my turns too, their pid recorded as an evaluation's, with the application's package names the front process forwarded with the request (applicationPackagesFor:), since I hold no sources writer; a workspace's run writes its progress and its counts so far into the control cell's fifth to eleventh cells.
 
+An evaluation with waitAtError (D243) waits at its error in its turn, asking through the EvaluationWait that the front process sent me before the first one (waitThrough:); my mailbox waits with it.
+
 An MCP workspace's evaluator (ADR-035 C.4, J.3; slice WS-MC1a) reads its origin, the workspace handle, from the control cell's fourth cell, which the MCP endpoint writes (ToolSession >> origin): its evaluations run with ChangeJournal origin bound to it and their journal entries carry it."
 Class {
 	#name : #ToolEvaluator,
@@ -62,6 +64,12 @@ ToolEvaluator >> shareActor: anActorReference [
 	(actorQueue isNil or: [ actorQueue isFull ]) ifTrue: [ ^ self ].
 	(Behavior classOf: anActorReference) == ActorReference ifFalse: [ ^ self ].
 	actorQueue nextPut: anActorReference
+]
+
+{ #category : #operations }
+ToolEvaluator >> waitThrough: aSharedReference [
+	"The front process's EvaluationWait (D243), its message before the first evaluation with waitAtError."
+	wait := EvaluationWait on: aSharedReference
 ]
 
 { #category : #operations }

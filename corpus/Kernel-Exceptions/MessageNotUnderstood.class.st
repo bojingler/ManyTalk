@@ -61,7 +61,8 @@ MessageNotUnderstood >> sendAgain [
 	make the answer the value of the send. The message is looked up from the receiver's class, so what a
 	send to super did not find is looked for elsewhere now. If the receiver still does not understand
 	it, a new exception is signalled there, and the handlers of the old one, the running one included,
-	are asked again. Sent in a handler of mine; elsewhere CannotReturn, as Exception >> resignalAs:
+	are asked again. That signal lies within the old one, whose send still waits for its value: a handler
+	that repeats this without end nests one signal deeper each time, until the stack is used up. Sent in a handler of mine; elsewhere CannotReturn, as Exception >> resignalAs:
 	says, and a reconstruction, whose send is gone, is refused as resume: refuses it (§18.3)."
 	self primRefuseIfReconstructed.
 	message isNil ifTrue: [ ^ self error: 'there is no message to send again' ].

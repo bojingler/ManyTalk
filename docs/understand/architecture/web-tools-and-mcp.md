@@ -297,6 +297,13 @@ place:
   standard error;
 - `server.cancelConnection` cancels another tab's connection task through the cancellation
   capability the listener holds for it, reading nothing of that process;
+- an evaluation may wait at its error until somebody chooses how it goes on (`waitAtError`, D243, D267): its own
+  process waits in the evaluation's handler, above the signal, and makes the transfer that is chosen, a restart, a value,
+  the message once more or giving up. `EvaluationQuestion` asks in the evaluator's turn, `EvaluationWait` is where the turn
+  and the front process meet and where a choice, the end of the time and a cancel are put in order, and `eval.choose` brings
+  the choice. The request that is answered next is put together with the choice, the front process holds a wait while it tells of
+  it, and an evaluation that has given up waits nowhere again, so that every request has one reply (ADR-035's notes on a
+  waiting evaluation, with a table);
 - `server.cancelEvaluation` cancels an evaluation through the session that started it (WS-E9.0). A
   turn may go on after its cancel, in a cleanup, which nothing cuts off, or because it handled the
   failure of a scope, a collection or a transaction that took the cancellation's place (§8.7, §8.9):
@@ -503,7 +510,7 @@ record passes one seam, `ChangeJournal record:` (ADR-035 J.9; WS-MC1a):
 - `PackageManager`'s turn records each change in apply order, under a sequence number of its own;
 - the session records the files its writer wrote for it under that number (the writer's turns ask
   the manager, so the manager's turn cannot wait on it), and every evaluation with its source and
-  outcome;
+  outcome, after each choice that somebody made while it waited at an error (`#choice`, D243);
 - the endpoint records each change record the tools did not make, and a gap entry for any its feed
   missed;
 - every reply waits for its entries.

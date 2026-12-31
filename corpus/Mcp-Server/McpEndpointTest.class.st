@@ -4811,6 +4811,52 @@ McpEndpointTest >> testAWorkspacesSessionWaitsForItsRequestAndItsEvaluatorsAnswe
 ]
 
 { #category : #'tests - waiting' }
+McpEndpointTest >> testAWorkspacesSessionWaitsForAnEvaluationThatWaits [
+	"D243: a workspace's session, which waits for events, hears of an evaluation that waits at its error and of a refused choice as of an answer, by a signal, with no missed wake; its client's cancel ends the wait; and with its client gone the wait ends with the grace period, none here, and the session retires."
+	| inbox outbox session replies ask |
+	inbox := SharedQueue new: 16.
+	outbox := SharedQueue new: 16.
+	session := ToolSession on: (McpChannel inbox: inbox reference outbox: outbox reference).
+	session beWorkspace: 'wd243test' named: 'd243'.
+	session graceMillis: 0.
+	session
+		serveAs: 992000 + (self identityHash \\ 997)
+		token: SessionToken generate
+		queue: (SharedQueue new: 16)
+		control: (SharedStorage size: 12 initial: nil).
+	session backstopEnds: true.
+	replies := OrderedCollection new.
+	ask := [ :text :id | | var rounds |
+		inbox nextPut: text.
+		rounds := 0.
+		[ (replies anySatisfy: [ :each | (each at: 'id' ifAbsent: [ nil ]) = id ]) or: [ rounds >= 400 ] ] whileFalse: [
+			rounds := rounds + 1.
+			self assert: session serveSlice description: 'retired: ', text.
+			[ outbox isEmpty ] whileFalse: [ replies add: (Json parse: outbox next) ] ].
+		replies detect: [ :each | (each at: 'id' ifAbsent: [ nil ]) = id ] ].
+	[ | var waiting var rounds |
+	waiting := ((ask value: '{"id": 1, "op": "eval.evaluate", "args": {"source": "SystemClock sleepMillis: 50. 1 / 0", "waitAtError": true}}' value: 1) at: 'result') at: 'waiting'.
+	self assert: 'badRequest' equals: (((ask value: '{"id": 2, "op": "eval.choose", "args": {"number": ', (waiting at: 'number') printString, ', "choice": "sendAgain"}}' value: 2) at: 'error') at: 'tag').
+	self assert: '7' equals: (((ask value: '{"id": 3, "op": "eval.choose", "args": {"number": ', (waiting at: 'number') printString, ', "choice": "value", "sources": ["7"]}}' value: 3) at: 'result') at: 'printString').
+	ask value: '{"id": 4, "op": "eval.evaluate", "args": {"source": "[ 1 ] ensure: [ 1 / 0 ]", "waitAtError": true}}' value: 4.
+	self assert: (session take: (SessionRequest cancelEvaluation: nil through: 4)) description: 'the cancel'.
+	rounds := 0.
+	[ session isEvaluating and: [ rounds < 400 ] ] whileTrue: [
+		rounds := rounds + 1.
+		session serveSlice ].
+	[ outbox isEmpty ] whileFalse: [ replies add: (Json parse: outbox next) ].
+	self assert: 'evaluationCancelled' equals: ((((replies detect: [ :each | (each at: 'event' ifAbsent: [ nil ]) = 'eval.completed' ]) at: 'data') at: 'error') at: 'tag').
+	self assert: ((((ask value: '{"id": 5, "op": "eval.evaluate", "args": {"source": "1 / 0", "waitAtError": true}}' value: 5) at: 'result') at: 'waiting') at: 'secondsLeft') > 500 description: 'the time left'.
+	inbox nextPut: McpWorkspace endMark.
+	rounds := 0.
+	[ rounds < 400 and: [ session serveSlice ] ] whileTrue: [ rounds := rounds + 1 ].
+	self assert: session isRetired description: 'not retired after ', rounds printString, ' slices: ', session eventWaits printString.
+	self deny: session isEvaluating ]
+		ensure: [ session finish ].
+	self assert: 0 equals: session missedWakes
+]
+
+{ #category : #'tests - waiting' }
 McpEndpointTest >> testAWorkspacesSessionsBackstopLooksAtEveryQueueItsSliceTakes [
 	"Slice WS-K89 (the review's point 4): the backstop's look (ToolSession >> probe) and the slice take the same inputs — every queue the session's slice takes (the listener's requests, the shared actors) or its pump takes (the transcript's, the code changes', the stream's, each view's, the activity's, the approvals') is one it watches, kept in watchedQueues, the list probe looks at —, so that the two cannot drift apart; a put on a view's queue, which the look once missed, makes it answer true."
 	| inbox outbox session |

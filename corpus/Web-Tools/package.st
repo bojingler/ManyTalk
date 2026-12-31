@@ -37,13 +37,17 @@ its structured operations' members); RecordingConnection is its
 test double, RecordingFiles the writer's, ToolView a view of the page that registered what it shows (since slice WS-MV2; ADR-035 K.2, K.3: changes.watch, the bases of the editors, changes.list, changes.versions, changes.marks and the listener's activity), ToolSessionActorFixture an actor its tests use,
 ToolSessionEditFixture and ToolSessionValueFixture the classes its editing tests change, and
 ToolSessionInspectFixture the holder and the keeper actor of the inspector's checks;
+EvaluationQuestion and EvaluationWait let an evaluation wait at its error until somebody chooses how it
+goes on (D243; ADR-035's notes on it);
 LastingCleanupFixture is a cleanup that goes on until a test releases it (slice WS-LIM),
-CancelledRequestFixture a request whose cancel waits until the evaluator is past its turn, and
+CancelledRequestFixture a request whose cancel waits until the evaluator is past its turn,
+ChosenWaitFixture a wait in which a choice lies already, and
 ToolSessionRegionFixture prints inside a region that admits no allocation (slice WS-RG). Since slice
 WS-MC2 (ADR-035 E.3) test.run runs SUnit tests in the live image, in a turn of the session's
 evaluator, with TestRunner's selection, limit and hygiene; WebTools' serving entries mark the
 image served (TestCase class >> beServed), where runSchedule:during: skips."
 Package {
 	#name : #'Web-Tools',
+	#globals : { #EvaluationWaitSeconds : nil },
 	#requires : [ #'Kernel-Objects', #'Kernel-Collections', #'Kernel-Text', #'Kernel-Exceptions', #'Kernel-Processes', #'Kernel-Shared', #'Kernel-Ownership', #'Kernel-Structured', #'Kernel-Transfer', #'Kernel-Actors', #'System', #'SUnit', #'Web-Server' ]
 }

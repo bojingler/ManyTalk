@@ -3,6 +3,7 @@
 - #codeChange (PackageManager's turn, after each apply that changed something): change, the CodeChange request (a MethodSave, MethodRemoval, ClassSave, ClassUpdate, ClassRemoval, PackageDefinition or PackageRemoval); prior, its target's state before the apply (PackageManager >> priorStateOf: — a method's source or #absent, a class's deciding parts, a package record — nil while no recorder is installed, when it is not read); epoch, the code-modification epoch after the change; sequence, the change's number the manager's turn assigns, one per change, which keys the files entry (a package change advances no epoch); workspace; files, #follow when the requester records the files its sources writer wrote in a #filesWritten entry of the same sequence number, or an empty Array when nothing is written for the change (no sources writer, a direct apply:) — so that a #follow without its files entry is always the crash between the two (the integrator's ruling within D122);
 - #filesWritten (the session, once its sources writer answered): sequence and epoch, the code change's; files, the paths written relative to the sources root, possibly none; workspace;
 - #evaluation (the session's evaluate, ToolSession >> evaluate:id:): source; handles, how many inspector handles were passed as the block's arguments (never their objects); outcome, #succeeded, #failed or #cancelled; printed, the value's print string or the failure's text cut at printStringLimit characters; epoch, the code-modification epoch when it ended; workspace;
+- #choice (an evaluation that waited at its error and goes on as somebody chose; ToolSession >> journalChoice:handles:failure:, D243): source, the choice as text, restart useValue with 7; handles, how many handles came with it; printed, the error's text, cut; workspace; the evaluation's own entry follows when it ends;
 - #testRun (the session's test runs, ToolSession >> journalTestRun:counts:outcome:, called by WS-MC2's test.run): source, the selection as text; counts, a read-only Array of { passed. failed. errors. skipped }; outcome; workspace;
 - #installed (the MCP endpoint, for a change record the tools did not make): change, the SystemChange record itself — whose method gives an installation's source —; epoch, the record's; workspace, the record's origin;
 - #gap (the MCP endpoint, for change records its feed missed): lost, how many; epoch, the code-modification epoch when the gap was read — the records themselves are not known, so a reader treats everything since the last entry before it as unknown;
@@ -93,6 +94,16 @@ ChangeJournalEntry class >> evaluation: aSourceString handles: anInteger outcome
 		setKind: #evaluation workspace: aHandleOrNil epoch: anEpoch;
 		setSource: aSourceString handles: anInteger outcome: anOutcomeSymbol printed: (self cut: aStringOrNil) counts: nil;
 		setNote: nil since: anEpochOrNil;
+		setWriter: aWriterOrNil;
+		complete
+]
+
+{ #category : #'instance creation' }
+ChangeJournalEntry class >> choice: aString handles: anInteger failure: aFailureText epoch: anEpoch workspace: aHandleOrNil writer: aWriterOrNil [
+	"A #choice entry (D243): what somebody chose for an evaluation that waited at its error, the number of handles that came with it and the error's text, cut."
+	^ self basicNew
+		setKind: #choice workspace: aHandleOrNil epoch: anEpoch;
+		setSource: (self cut: aString) handles: anInteger outcome: nil printed: (self cut: aFailureText) counts: nil;
 		setWriter: aWriterOrNil;
 		complete
 ]
@@ -218,7 +229,7 @@ ChangeJournalEntry >> setSource: aString handles: anInteger outcome: anOutcome p
 
 { #category : #accessing }
 ChangeJournalEntry >> kind [
-	"#codeChange, #filesWritten, #evaluation, #testRun, #installed or #gap; the endpoint's #unitClosed, #recovered or #stop."
+	"#codeChange, #filesWritten, #evaluation, #choice, #testRun, #installed or #gap; the endpoint's #unitClosed, #recovered or #stop."
 	^ kind
 ]
 
@@ -278,13 +289,13 @@ ChangeJournalEntry >> filesFollow [
 
 { #category : #accessing }
 ChangeJournalEntry >> source [
-	"An evaluation's source, a test run's selection, or nil."
+	"An evaluation's source, a choice's text, a test run's selection, or nil."
 	^ source
 ]
 
 { #category : #accessing }
 ChangeJournalEntry >> handles [
-	"How many inspector handles an evaluation passed, or nil."
+	"How many inspector handles an evaluation or a choice passed, or nil."
 	^ handles
 ]
 
@@ -296,7 +307,7 @@ ChangeJournalEntry >> outcome [
 
 { #category : #accessing }
 ChangeJournalEntry >> printed [
-	"An evaluation's print string or failure text, cut, or nil."
+	"An evaluation's print string or failure text, or the text of the error a choice answered, cut, or nil."
 	^ printed
 ]
 

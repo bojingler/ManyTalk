@@ -112,6 +112,12 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
   session hands back with an `eval.completed`. The workspace answers no input while an evaluation
   of its session runs (the busy cursor; no Cancel there, the administrator's change to the
   proposal).
+  *Amendment (D243, D267, 2026-12-31):* `eval.evaluate` takes `waitAtError`, with which it answers
+  `{ waiting }` at an error that leaves a choice, and `eval.choose { number, choice, restart?, sources?,
+  handles? }` says how the evaluation goes on. `session.attached` carries `waiting` while one waits, the
+  push `eval.waiting { waiting, purpose }` tells a page that came later, and two error tags are new,
+  `evaluationWaiting` and `evaluationNotWaiting`. Only the session that evaluates can choose, and what
+  it sends is read as a literal or a handle and never evaluated (ADR-035's notes on it).
 - **Assets.** Vanilla HTML, CSS and ES modules; custom elements `<mt-transcript>`,
   `<mt-workspace>`, `<mt-browser>`, `<mt-inspector>`, `<mt-processes>`, `<mt-debugger>`. No
   build step and no external CDN; a strict `Content-Security-Policy` (`default-src 'self';

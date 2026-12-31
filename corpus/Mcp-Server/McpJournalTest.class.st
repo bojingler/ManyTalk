@@ -40,6 +40,27 @@ McpJournalTest >> line: anIndex [
 ]
 
 { #category : #tests }
+McpJournalTest >> testAChoiceIsALineOfTheJournal [
+	"D243: what somebody chose for an evaluation that waited at its error, as the host's reader takes it: the choice, the handles that came with it, the error, the writer."
+	| line |
+	self assert: ((self journalFrom: 5 unit: 1 cap: 1000000) record: (ChangeJournalEntry
+		choice: 'restart use with 7, handle 3'
+		handles: 1
+		failure: 'division by zero'
+		epoch: 12
+		workspace: 'w0123456789abcdef'
+		writer: 'workspace w0123456789abcdef')).
+	line := self line: 1.
+	self assert: 'choice' equals: (line at: 'kind').
+	self assert: 'restart use with 7, handle 3' equals: (line at: 'choice').
+	self assert: 1 equals: (line at: 'handles').
+	self assert: 'division by zero' equals: (line at: 'error').
+	self assert: 'workspace w0123456789abcdef' equals: (line at: 'writer').
+	self assert: #('choice' 'epoch' 'error' 'handles' 'kind' 'seq' 'session' 'time' 'unit' 'workspace' 'writer') asArray
+		equals: line keys asSortedCollection asArray
+]
+
+{ #category : #tests }
 McpJournalTest >> testEveryEntryIsALineOfTheJournalsForm [
 	"Each kind of entry as the host's reader takes it (crates/manytalk/src/journal/read.rs): seq numbered from the record's, a files entry repeating its code change's, the unit going on after a unit's close, the writer named, the prior state as text; a unit's close and a stop synced, nothing else."
 	| journal save change files evaluation installed closed stop |

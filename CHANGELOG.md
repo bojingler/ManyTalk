@@ -103,6 +103,20 @@ them now: rename yours.
   before, and `nextSettled` is a `ScopeStateError`. The first child to settle may have failed: the class
   comment of `TaskScope` has the loop for a first success. The wait is a cancellation point and signals the
   offers of supervised children. In a transaction both are a `TransactionEffectError`.
+- **An evaluation can wait at its error until somebody chooses how it goes on**, in the tools' protocol (the
+  administrator's decisions D243 and D267; ADR-035's notes). `eval.evaluate` with `waitAtError` answers `waiting` at an
+  error that leaves a choice, with the error, its stack and what there is to choose; `eval.choose` goes on with a
+  restart, with a value, with the message sent once more, or gives up. Nothing is unwound before the choice. The value
+  is the literal of a number or a String, or an object that the workspace holds; nothing that is typed in is evaluated.
+  The wait ends by itself after 600 seconds: `Smalltalk at: #EvaluationWaitSeconds put: 1800` sets another limit, from
+  1 to 86,400, and `EvaluationWaitSeconds` reads it. An error with nothing to choose ends the evaluation at once. An
+  error that leaves a transaction has its work undone before the question comes (§18.2), and the program's own
+  handlers inside are asked as always (§18.1). A reload shows the wait again. Without `waitAtError` nothing is
+  different. The page and the MCP tools do not offer it yet: [the web tools'
+  page](docs/use/web-tools.md#an-evaluation-that-waits-at-its-error) describes the operations. The change journal has a
+  new kind of line, `choice`. **An older version stops reading a journal at the first such line** and recovers
+  nothing that follows it, so think of the journal before you go back to 0.11 with a project in which such a choice
+  was made.
 - **`MessageNotUnderstood >> sendAgain`** sends the message once more, at the place where it failed, and its answer is
   the value of the send. A handler that has seen to the missing method uses it in place of `resume:`. After it the
   handler is asked again if the message is still not understood.

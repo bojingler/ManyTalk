@@ -30,6 +30,8 @@ pub enum Kind {
     FilesWritten,
     /// An evaluation, with its source and outcome.
     Evaluation,
+    /// What somebody chose for an evaluation that waited at its error (D243).
+    Choice,
     /// A test run, with its selection and counts.
     TestRun,
     /// A change record the tools did not make: a method an evaluation installed, a global.
@@ -55,6 +57,7 @@ impl Kind {
             "codeChange" => Kind::CodeChange,
             "filesWritten" => Kind::FilesWritten,
             "evaluation" => Kind::Evaluation,
+            "choice" => Kind::Choice,
             "testRun" => Kind::TestRun,
             "installed" => Kind::Installed,
             "gap" => Kind::Gap,
@@ -73,6 +76,7 @@ impl Kind {
             Kind::CodeChange => "codeChange",
             Kind::FilesWritten => "filesWritten",
             Kind::Evaluation => "evaluation",
+            Kind::Choice => "choice",
             Kind::TestRun => "testRun",
             Kind::Installed => "installed",
             Kind::Gap => "gap",
@@ -310,6 +314,7 @@ impl Checker {
             Kind::CodeChange => &["change", "prior", "sequence", "files"],
             Kind::FilesWritten => &["sequence", "files"],
             Kind::Evaluation => &["source", "handles", "outcome", "printed", "since"],
+            Kind::Choice => &["choice", "handles", "error"],
             Kind::TestRun => &["selection", "counts", "outcome"],
             Kind::Installed => &["change"],
             Kind::Gap => &["lost", "sequence", "files", "reason"],
@@ -379,6 +384,11 @@ impl Checker {
                 outcome_field(&value)?;
                 optional_text(&value, "printed", 16 * 1024)?;
                 optional_count(&value, "since")?;
+            }
+            Kind::Choice => {
+                text_field(&value, "choice", 16 * 1024)?;
+                count_field(&value, "handles")?;
+                optional_text(&value, "error", 16 * 1024)?;
             }
             Kind::TestRun => {
                 text_field(&value, "selection", 64 * 1024)?;
@@ -1254,6 +1264,34 @@ pub(crate) mod tests {
         format!(
             r#"{{"seq":{seq},"time":1,"unit":{unit},"kind":"{kind}","workspace":"{H}","epoch":{seq}{rest}}}"#
         )
+    }
+
+    /// D243: the choice for an evaluation that waited at its error is a line like the others: it is
+    /// read, no recovery offers it again, and a field it does not have ends the reading there.
+    #[test]
+    fn a_choice_is_a_line_that_no_recovery_offers() {
+        let choice = r#""choice":"restart use with 7","handles":0,"error":"division by zero""#;
+        let evaluation =
+            r#""source":"1 / 0","handles":0,"outcome":"succeeded","printed":"7","since":1"#;
+        let mut lines = vec![
+            closed(1, 0),
+            line(2, 1, "choice", choice),
+            line(3, 1, "evaluation", evaluation),
+        ];
+        let reading = read(&text(&lines));
+        assert_eq!(
+            reading.lines.iter().map(|l| l.kind).collect::<Vec<_>>(),
+            [Kind::UnitClosed, Kind::Choice, Kind::Evaluation]
+        );
+        let walk = walk(&reading, 0).expect("the unit is closed");
+        assert_eq!(walk.offered, [2], "the evaluation alone");
+        lines.push(line(
+            4,
+            1,
+            "choice",
+            r#""choice":"giveUp","handles":0,"outcome":"failed""#,
+        ));
+        assert_eq!(read(&text(&lines)).lines.len(), 3);
     }
 
     /// Slice WS-RJ2 (WS-CC2's finding): a journal that ends with a recovery's start unit — the

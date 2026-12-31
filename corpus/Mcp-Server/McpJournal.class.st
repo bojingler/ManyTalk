@@ -203,7 +203,7 @@ McpJournal >> lineOf: anEntry [
 		at: 'kind' put: kind asString;
 		at: 'workspace' put: (self handleOf: anEntry workspace);
 		at: 'epoch' put: anEntry epoch.
-	(#(#codeChange #filesWritten #evaluation #testRun #installed) includes: kind) ifTrue: [ | writer |
+	(#(#codeChange #filesWritten #evaluation #choice #testRun #installed) includes: kind) ifTrue: [ | writer |
 		writer := self writerOf: anEntry.
 		line at: 'writer' put: writer.
 		(self clientOfWriter: writer) ifNotNil: [ :client | line at: 'client' put: client ] ].
@@ -229,6 +229,11 @@ McpJournal >> lineOf: anEntry [
 			at: 'outcome' put: anEntry outcome asString;
 			at: 'printed' put: anEntry printed;
 			at: 'since' put: anEntry since ].
+	kind == #choice ifTrue: [
+		line
+			at: 'choice' put: anEntry source;
+			at: 'handles' put: anEntry handles;
+			at: 'error' put: anEntry printed ].
 	kind == #testRun ifTrue: [
 		line
 			at: 'selection' put: anEntry source;

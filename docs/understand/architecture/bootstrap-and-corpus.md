@@ -29,7 +29,9 @@ Each phase hands a heap to the next:
    sends `Smalltalk bootstrap` from a privileged shared-region process, whose allocations carry
    `IMAGE_SHARED_TAG` and are readable by every later process. The corpus method initialises the
    globals (`bootstrapGlobals`), runs the class-side `initialize` methods (`bootstrapClasses`)
-   and checks the image (`bootstrapCheck`). The boot process is dropped and the image is saved
+   and checks the image (`bootstrapCheck`). A global that a manifest declares with `nil` gets its value from such a
+   method, by an assignment, before the globals are sealed: `EvaluationWaitSeconds`, 600, in `EvaluationWait
+   class >> initialize` (D267). The boot process is dropped and the image is saved
    with the `BOOTED` flag.
 3. **Self-hosting** (M7; ADR-021 B.3, B.4), reached as a **mechanism and a fixpoint**. The
    in-image compiler (`Kernel-Compiler`, [part 7](syntax-sources-image.md#the-in-image-compiler))

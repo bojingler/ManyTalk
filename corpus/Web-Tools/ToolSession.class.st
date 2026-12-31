@@ -34,7 +34,7 @@ MCP workspaces and the change journal (ADR-035 C.4, E.2, E.6, J.3, J.9; slice WS
 
 Tests in the running image (ADR-035 E.3; slice WS-MC2). test.run { package?, class?, selector?, kernel?, timeoutMillis? } runs SUnit tests in this live image — a durable session forwards it to its evaluator with the application's package names (forwardedTestRun:id:), so that it runs in a turn the session cancels as an evaluation —, each with TestRunner isolated under a time limit (testLimitMillis, 10 s, by default) and manytalk test's hygiene between tests (TestRunner >> beHygienic): by default the test classes of the application's packages, a package or a class naming others, a selector narrowing them, kernel true adding the kernel's; it answers { passed, failed, errors, skipped, selected, listed, unlisted, limitMillis, millis, tests: [{ name, outcome, message, stack, millis }], stillRunning?, note? }, at most testListLimit tests listed, the failures first, stillRunning the tests cancelled at their limit whose cleanups had not ended when the run left them (slice WS-LIM), and passes the change journal's seam as a #testRun entry; a workspace's evaluator writes its progress and its counts so far into the control cell's fifth to eleventh cells (runTests:id:), and at its end what it left running into the twelfth.
 
-Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:) and its logical stack, an unknown package, class or selector notFound, server.stop and server.cancelConnection without a listener unavailable, a cancel of the session's own connection ownConnection, an evaluation cancelled from a Processes view evaluationCancelled, the editing refusals compileFailed, stale and refused (above), the inspector's notReadable, notFound and refused (above) — inspect.elements' among them —, and lifecycle.closeActor's refused (above).
+Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:) and its logical stack, an unknown package, class or selector notFound, server.stop and server.cancelConnection without a listener unavailable, a cancel of the session's own connection ownConnection, an evaluation cancelled from a Processes view evaluationCancelled, an operation that needs the evaluator while an evaluation waits at its error evaluationWaiting, a choice for none that waits evaluationNotWaiting, the editing refusals compileFailed, stale and refused (above), the inspector's notReadable, notFound and refused (above) — inspect.elements' among them —, and lifecycle.closeActor's refused (above).
 
 The stream of code changes and the dependency registry (ADR-035 K.2, K.3; the administrator's decision D140; slice WS-MV1). changes.subscribe { since?, life? } (life since the review's n3: the stream's run, answered beside seq, a since of another run replayed as a gap) subscribes this session's stream queue (changeQueueCapacity items) with SystemChangeNotifier, counting what it misses — with since, replaying from the notifier's ring in the same turn (subscribeCountingGaps:since:) — and answers { seq }, the seq published last; run pushes each record as changes.changed { kind, class, side, selector, epoch, seq, package, origin, workspace, time } (describeStreamChange:; origin the record's writer, time when it was made) and each gap mark as changes.gap { lost }, flushing the notifier every streamFlushMillis meanwhile so that the backstop's gaps reach the tab (flushStreamIfDue; the review's m1); changes.unsubscribe and the end of the session withdraw it. Until the browser's views register what they show (WS-MV2: CodeAspect >> addDependent: with CodeDependent tab: number view: aViewId notifying: …), a subscribed tab is a dependent of every aspect. My writer — 'workspace w…', 'browser session 3' (an evaluator's its session's, sessionNumber), 'mcp' — is the owner word of my dependent; an evaluation and a test run of mine run under ChangeJournal writer bound to 'evaluation in ' and it (asEvaluationDo:), so that the records they make name them, and the end of the session releases my registrations (releaseRegistrations).
 
@@ -46,12 +46,14 @@ The standing grants (the administrator's decision D145; slice WS-MV7). An overwr
 
 Waiting for events (slice WS-K89; the administrator's decision D189, round GC0's M0; ADR-035's notes of the slice). A durable session made over a connection that signals its input — an MCP workspace's McpChannel (signalsInput) — waits for events rather than polling its connection every pollTimeoutMillis (waitsForEvents, decided at serveAs:token:queue:control:): a slice reads my process's event count first, and with no message waiting waits for an event or my next deadline (awaitEvent, nextDeadline) — the channel's requests, the listener's, the shared actors, my evaluator's answers (each forwarded request's future watched), every queue my pump takes (watched:); detached, the grace's end too. No wait lasts over backstopMillis; a backstop wake looks without allocating (probe) and counts work no signal announced (missedWakes). A browser tab's session polls its socket as before.
 
-Low space (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4). A browser tab's pump compares the heap's count of low-space level changes (lowSpaceChanges, RuntimeDiagnostics lowSpaceChanges, a load) with the one it pushed last and pushes system.lowSpace { state, episodes, criticals, liveWords, boundWords, lowestRoomWords } at each change (pushLowSpaceIfChanged); session.attached carries lowSpace, the present state, when it is not normal (lowSpaceAtAttach), so that a tab that reattaches learns it; the page shows a banner while the state is low or critical. An MCP workspace's session (role mcp) pushes nothing: the endpoint tells its client. diag.system's heap carries the level, the episodes and the least room. stubLowSpace: is the tests' seam."
+Low space (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4). A browser tab's pump compares the heap's count of low-space level changes (lowSpaceChanges, RuntimeDiagnostics lowSpaceChanges, a load) with the one it pushed last and pushes system.lowSpace { state, episodes, criticals, liveWords, boundWords, lowestRoomWords } at each change (pushLowSpaceIfChanged); session.attached carries lowSpace, the present state, when it is not normal (lowSpaceAtAttach), so that a tab that reattaches learns it; the page shows a banner while the state is low or critical. An MCP workspace's session (role mcp) pushes nothing: the endpoint tells its client. diag.system's heap carries the level, the episodes and the least room. stubLowSpace: is the tests' seam.
+
+An evaluation that waits at its error (the administrator's decisions D243 and D267; ADR-035's notes on it). eval.evaluate { waitAtError: true } of a durable session answers { waiting } at an error that leaves a choice — number, text, stack, restarts, resumable, sendAgain, borrows, secondsLeft —, and the evaluation stands at the error, in the handler of evaluate:id:, until eval.choose { number, choice, restart?, sources?, handles? } says how it goes on: restart, value, sendAgain or giveUp. In the evaluator's turn EvaluationQuestion asks and makes the transfer; EvaluationWait is what the turn and I share, where a choice, the end of the time (the image's global EvaluationWaitSeconds, 600) and a cancel are put in order. I take the turn's posts (takeWaitPosts) and, holding the wait, answer what was sent before the evaluation, then its open call, or push eval.waiting to a page that came later (tellOf:refused:), and I give the choice on (choose:id:), whose request the evaluation's next reply answers; ADR-035 has a table of who answers which request, once. Meanwhile the operations that need my evaluator are refused evaluationWaiting; session.attached carries waiting. A cancel, my end and a page that does not come back within the grace period end the wait and let the evaluation wait nowhere again (cancel:, finish, serveDetached), since a wait in a cleanup sees no cancellation. Without waitAtError none of this exists."
 
 Class {
 	#name : #ToolSession,
 	#superclass : #IdentityObject,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord', 'epoch', 'eventWaits', 'missedWakes', 'suspect', 'backstopEnds', 'watchedQueues', 'lowSpacePushed', 'lowSpaceStub', 'cancelGrace', 'lingering', 'cancelledThrough' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions', 'changeQueue', 'changesSubscribed', 'inspected', 'lastHandle', 'sourcesWriter', 'number', 'sessionToken', 'requests', 'control', 'evaluator', 'evaluatorReference', 'answers', 'generation', 'detachedAt', 'completion', 'graceMillis', 'connections', 'retired', 'actors', 'lastActorHandle', 'actorQueue', 'role', 'workspaceName', 'origin', 'expecting', 'stream', 'streamSubscribed', 'streamFlushed', 'views', 'activityQueue', 'writing', 'approvalQueue', 'diskPolled', 'floorWord', 'epoch', 'eventWaits', 'missedWakes', 'suspect', 'backstopEnds', 'watchedQueues', 'lowSpacePushed', 'lowSpaceStub', 'cancelGrace', 'lingering', 'cancelledThrough', 'wait', 'lastWaitKey' ],
 	#category : 'Web-Tools'
 }
 
@@ -677,6 +679,8 @@ ToolSession >> finish [
 	evaluator isNil ifFalse: [
 		[ evaluator close ] on: Error do: [ :error | error return: nil ].
 		evaluator := nil ].
+	"After the close, which cancels the turn: in a cleanup an error would wait on, now or later, and nobody is left to choose (D243)."
+	wait isNil ifFalse: [ wait endAll ].
 	connection isNil ifFalse: [
 		[ connection close ] on: Error do: [ :error | error return: nil ].
 		connection := nil ].
@@ -840,14 +844,14 @@ ToolSession >> serveSlice [
 { #category : #'durable sessions' }
 ToolSession >> serveAttached [
 	"An attached slice (serveSlice). Since slice WS-K89 a slice that delivered an answer of my evaluator does not wait for an event when no message is waiting: the next slice looks at everything first, as the MCP endpoint's round that did something (McpEndpoint >> serveFrom:)."
-	| count |
+	| count told |
 	self pump ifFalse: [ ^ self detach ].
 	count := answers size.
-	self deliverAnswers.
+	told := self deliverAnswers.
 	self takeSharedActors.
 	self takeRequests.
 	connection isNil ifTrue: [ ^ self ].
-	(answers size ~= count and: [ self waitsForEvents and: [ connection hasInput not ] ]) ifTrue: [ ^ self ].
+	((told or: [ answers size ~= count ]) and: [ self waitsForEvents and: [ connection hasInput not ] ]) ifTrue: [ ^ self ].
 	self stepIfInput ifFalse: [ self detach ]
 ]
 
@@ -858,6 +862,8 @@ ToolSession >> serveDetached [
 	self takeSharedActors.
 	self takeRequests.
 	connection isNil ifFalse: [ ^ self ].
+	"Nobody came back to choose (D243): the evaluation gives up, and the grace period starts again at its end."
+	(self isWaitingForChoice and: [ self graceHasPassed ]) ifTrue: [ self endWaitsOf: answers first ].
 	(self isEvaluating not and: [ self isRunningTests not and: [ self graceHasPassed ] ]) ifTrue: [ ^ self retire ].
 	"Slice WS-K89: a session that waits for events waits for its evaluator's answer, the listener's request or the grace's end."
 	self waitsForEvents ifTrue: [ ^ self awaitEvent ].
@@ -919,7 +925,7 @@ ToolSession >> nextDeadline [
 	"The earliest moment on the monotonic clock at which I have something to do without an event, or nil (slice WS-K89): the end of the grace period while detached and nothing I forwarded runs — an evaluation's or a test run's end is an event (forward:), after which the grace counts again —, the stream's next flush while it is subscribed, the end of the grace a cancelled turn has (giveUp:)."
 	| var due |
 	due := nil.
-	(connection isNil and: [ detachedAt notNil and: [ self isEvaluating not and: [ self isRunningTests not ] ] ])
+	(connection isNil and: [ detachedAt notNil and: [ self isWaitingForChoice or: [ self isEvaluating not and: [ self isRunningTests not ] ] ] ])
 		ifTrue: [ due := detachedAt + graceMillis ].
 	streamSubscribed == true ifTrue: [ | flush |
 		flush := streamFlushed isNil ifTrue: [ SystemClock monotonicMillis ] ifFalse: [ streamFlushed + self class streamFlushMillis ].
@@ -985,7 +991,8 @@ ToolSession >> detach [
 { #category : #'durable sessions' }
 ToolSession >> announce: resumed [
 	"The first push on a connection I adopt: session.attached { session, number, resumed, evaluating, evaluator, graceMillis, role, readOnly } — readOnly since slice WS-MV5, the process that writes the project when this one serves it read-only (ADR-035 K6 (b)), else null — role tab, or mcp for an MCP workspace's session (slice WS-MC1a) —, my id, which the page keeps in the tab's sessionStorage and never shows; resumed false for a new session, true for a reattach or a takeover; whether an evaluation runs, which the page's workspace then shows busy until eval.completed."
-	self pushEvent: 'session.attached' data: (Dictionary new
+	| data |
+	data := Dictionary new
 		at: 'session' put: sessionToken text;
 		at: 'number' put: number;
 		at: 'resumed' put: resumed;
@@ -995,7 +1002,9 @@ ToolSession >> announce: resumed [
 		at: 'role' put: self role asString;
 		at: 'readOnly' put: (floorWord := self readOnlyWord);
 		at: 'lowSpace' put: self lowSpaceAtAttach;
-		yourself)
+		yourself.
+	self isWaitingForChoice ifTrue: [ data at: 'waiting' put: answers first waitingNow ].
+	self pushEvent: 'session.attached' data: data
 ]
 
 { #category : #'durable sessions' }
@@ -1077,6 +1086,7 @@ ToolSession >> forward: aRequestText op: op args: args id: id [
 	"Hand a request that reads the session's objects to my evaluator actor (evaluatorOperations): the request's text as it arrived, one actor request, answered in the evaluator's turns in the order of the requests; deliverAnswers sends the answer once it is ready. The request's Task is mine (ADR-011 C.5): its cancel is how my evaluation is cancelled. Refused evaluatorBusy while a cancelled turn I gave up still runs (giveUp:): the evaluator would take the request only after it; and evaluationCancelled when the cancel of its call came before it (cancelRequestsThrough:in:)."
 	| task given purpose |
 	self isLingering ifTrue: [ ^ self sendText: (self refusalText: id) ].
+	self isWaitingForChoice ifTrue: [ ^ self sendText: (self waitingRefusalText: id) ].
 	(cancelledThrough notNil and: [ id isInteger and: [ id <= cancelledThrough ] ])
 		ifTrue: [ ^ self replyError: id tag: 'evaluationCancelled' text: 'the request was cancelled before it ran' ].
 	task := [ evaluatorReference request: #answer: with: aRequestText ]
@@ -1090,13 +1100,181 @@ ToolSession >> forward: aRequestText op: op args: args id: id [
 	(op = 'eval.evaluate' or: [ op = 'test.run' ]) ifTrue: [ self noteActivity: #evaluationStarted ]
 ]
 
+{ #category : #'waiting evaluations' }
+ToolSession >> forwardWaiting: args id: id [
+	"eval.evaluate with waitAtError (D243; ADR-035): forwarded with waitKey, my number for the evaluation, under which it posts what it tells me. The first one makes my EvaluationWait and hands my evaluator its reference, so that a session nobody asks for it is as it was."
+	| forwarded count |
+	wait isNil ifTrue: [ | fresh |
+		fresh := EvaluationWait new.
+		self watched: fresh posts.
+		[ evaluatorReference send: #waitThrough: with: fresh reference ]
+			on: Error
+			do: [ :error | ^ self replyError: id tag: 'unavailable' text: 'the session''s evaluator takes no request: ', (self failureText: error) ].
+		lastWaitKey := 0.
+		wait := fresh ].
+	lastWaitKey := lastWaitKey + 1.
+	forwarded := Dictionary new.
+	args keysAndValuesDo: [ :key :value | forwarded at: key put: value ].
+	forwarded at: 'waitKey' put: lastWaitKey.
+	count := answers size.
+	self
+		forward: (Json render: (Dictionary new at: 'id' put: id; at: 'op' put: 'eval.evaluate'; at: 'args' put: forwarded; yourself))
+		op: 'eval.evaluate'
+		args: forwarded
+		id: id.
+	answers size > count ifTrue: [ answers last waitKey: lastWaitKey ]
+]
+
+{ #category : #'waiting evaluations' }
+ToolSession >> evaluationWait [
+	"The EvaluationWait I share with my evaluator, or nil before the first evaluation with waitAtError."
+	^ wait
+]
+
+{ #category : #'waiting evaluations' }
+ToolSession >> isWaitingForChoice [
+	"Whether the evaluation that runs waits at its error and nobody has chosen yet: my evaluator takes no other request meanwhile."
+	^ answers notNil and: [ answers notEmpty and: [ answers first isWaiting ] ]
+]
+
+{ #category : #'waiting evaluations' }
+ToolSession >> takeWaitPosts [
+	"Take what waiting evaluations posted (EvaluationQuestion), in their order; answers whether there was anything. Looks without allocating."
+	(wait isNil or: [ wait posts looksEmpty ]) ifTrue: [ ^ false ].
+	[ wait posts looksEmpty ] whileFalse: [ self takeWaitPost: wait posts next ].
+	^ true
+]
+
+{ #category : #'waiting evaluations' }
+ToolSession >> takeWaitPost: aText [
+	"One post of an evaluation about its wait: { evaluation, number, waiting } when it has begun, { evaluation, number, refused } when a choice is not taken. Told while I hold the wait (tellOf:refused:); one that is over, by the time, a cancel or the end of the evaluation, is told to nobody, and the evaluation's end answers the open call. A post is read only when it is a String, told by its class, of this form, since a program could reach the queue."
+	| post number waiting refused request |
+	(SystemChange isPlainText: aText) ifFalse: [ ^ self ].
+	post := [ Json parse: aText ] on: Error do: [ :error | error return: nil ].
+	(post isKindOf: Dictionary) ifFalse: [ ^ self ].
+	number := post at: 'number' ifAbsent: [ nil ].
+	waiting := post at: 'waiting' ifAbsent: [ nil ].
+	refused := post at: 'refused' ifAbsent: [ nil ].
+	((refused isKindOf: String) or: [ (waiting isKindOf: Dictionary) and: [ #('number' 'deadline') allSatisfy: [ :key | (waiting at: key ifAbsent: [ nil ]) isInteger ] ] ]) ifFalse: [ ^ self ].
+	request := answers detect: [ :each | each waitKey notNil and: [ each waitKey = (post at: 'evaluation' ifAbsent: [ nil ]) ] ] ifNone: [ ^ self ].
+	(wait hold: number) ifFalse: [ ^ self ].
+	[ (refused isKindOf: String) ifFalse: [ request waiting: waiting ].
+	self tellOf: request refused: ((refused isKindOf: String) ifTrue: [ refused ] ifFalse: [ nil ]) ]
+		ensure: [ wait release ]
+]
+
+{ #category : #'waiting evaluations' }
+ToolSession >> tellOf: anEvaluatorRequest refused: aTextOrNil [
+	"The evaluation stands at its error, and I hold its wait. What was sent before it has run, since my evaluator takes one request after the other, and is answered first. Then its open call: that it waits, or badRequest with why its choice is refused; without an open call, or when the call's connection is gone, the attached page gets eval.waiting. What is queued behind has not begun and is refused rather than kept until somebody chooses."
+	| behind |
+	[ answers first == anEvaluatorRequest ] whileFalse: [ self deliver: answers removeFirst ].
+	(anEvaluatorRequest isCallOpen and: [ anEvaluatorRequest generation = generation and: [ connection notNil ] ])
+		ifTrue: [
+			self sendText: (aTextOrNil isNil
+				ifTrue: [ self waitingText: anEvaluatorRequest ]
+				ifFalse: [ self errorText: anEvaluatorRequest id tag: 'badRequest' text: aTextOrNil, '. The evaluation still waits' ]) ]
+		ifFalse: [
+			connection isNil ifFalse: [
+				self pushEvent: 'eval.waiting' data: (Dictionary new at: 'waiting' put: anEvaluatorRequest waitingNow; at: 'purpose' put: anEvaluatorRequest purpose; yourself) ] ].
+	anEvaluatorRequest closeCall.
+	answers size > 1 ifFalse: [ ^ self ].
+	behind := answers copyFrom: 2 to: answers size.
+	answers := OrderedCollection with: anEvaluatorRequest.
+	self refuse: behind with: [ :each | self waitingRefusalText: each id ]
+]
+
+{ #category : #'waiting evaluations' }
+ToolSession >> waitingText: anEvaluatorRequest [
+	"The reply { id, result: { waiting } }: the evaluation has not ended, and eval.choose says how it goes on."
+	^ Json render: (Dictionary new
+		at: 'id' put: anEvaluatorRequest id;
+		at: 'result' put: (Dictionary new at: 'waiting' put: anEvaluatorRequest waitingNow; yourself);
+		yourself)
+]
+
+{ #category : #'waiting evaluations' }
+ToolSession >> waitingRefusalText: id [
+	"The reply to a request for my evaluator while an evaluation waits at its error: the error evaluationWaiting."
+	^ self
+		errorText: id
+		tag: 'evaluationWaiting'
+		text: 'not run: an evaluation of this session waits at its error, under number ', answers first waitingNumber printString, ', until somebody chooses how it goes on (eval.choose) or its time is up'
+]
+
+{ #category : #'waiting evaluations' }
+ToolSession >> choose: args id: id [
+	"eval.choose { number, choice, restart?, sources?, handles? } (D243, D267; ADR-035): how the evaluation that waits under number goes on. choice is restart, with restart the name of one that waiting listed; value; sendAgain; or giveUp. The arguments of a restart, and the one value, are the literals that sources holds, each of a number or a String, and the objects under the handles that handles holds: at each place one of the two, null standing for the other. The reply is the evaluation's next one: its value, its failure, or the next waiting. badRequest for a choice that does not fit, after which the evaluation waits as before; evaluationNotWaiting when no evaluation of this session waits under number, its time being up, a cancel or another choice having come first."
+	| number choice request problem |
+	(cancelledThrough notNil and: [ id isInteger and: [ id <= cancelledThrough ] ])
+		ifTrue: [ ^ self replyError: id tag: 'evaluationCancelled' text: 'the request was cancelled before it ran' ].
+	number := args at: 'number' ifAbsent: [ nil ].
+	choice := args at: 'choice' ifAbsent: [ nil ].
+	problem := self problemOfChoice: choice number: number args: args.
+	problem isNil ifFalse: [ ^ self replyError: id tag: 'badRequest' text: problem ].
+	requests isNil ifFalse: [ self takeWaitPosts ].
+	request := self isWaitingForChoice ifTrue: [ answers first ] ifFalse: [ nil ].
+	(request notNil and: [
+		request waitingNumber = number and: [
+			request cancelledMillis isNil and: [
+				wait choose: (self textOfChoice: args) in: number answering: id ] ] ])
+		ifFalse: [
+			^ self
+				replyError: id
+				tag: 'evaluationNotWaiting'
+				text: 'no evaluation of this session waits under number ', number printString, ': its time was up, it was cancelled, or somebody chose already' ].
+	request answers: id generation: generation
+]
+
+{ #category : #'waiting evaluations' }
+ToolSession >> problemOfChoice: aChoice number: aNumber args: args [
+	"What is wrong with the form of an eval.choose, or nil. Whether the choice fits the error, the evaluation tells (EvaluationQuestion)."
+	| sources handles |
+	aNumber isInteger ifFalse: [ ^ 'eval.choose needs number, the Integer that waiting gave' ].
+	(#('restart' 'value' 'sendAgain' 'giveUp') includes: aChoice) ifFalse: [ ^ 'choice must be restart, value, sendAgain or giveUp' ].
+	(aChoice = 'restart' and: [ (self stringArgument: 'restart' of: args) isNil ]) ifTrue: [ ^ 'the choice restart needs restart, the name of one' ].
+	sources := (args at: 'sources' ifAbsent: [ nil ]) ifNil: [ #() ].
+	(sources isArray and: [ sources allSatisfy: [ :each | each isNil or: [ each isKindOf: String ] ] ])
+		ifFalse: [ ^ 'sources must be an array of strings, each the literal of a number or of a String, or null' ].
+	handles := (args at: 'handles' ifAbsent: [ nil ]) ifNil: [ #() ].
+	(handles isArray and: [ handles allSatisfy: [ :each | each isNil or: [ each isInteger ] ] ])
+		ifFalse: [ ^ 'handles must be an array of inspector handles, or null' ].
+	^ nil
+]
+
+{ #category : #'waiting evaluations' }
+ToolSession >> textOfChoice: args [
+	"The choice as the evaluation reads it: the arguments of eval.choose that it knows."
+	| choice |
+	choice := Dictionary new.
+	#('choice' 'restart' 'sources' 'handles') do: [ :key | (args includesKey: key) ifTrue: [ choice at: key put: (args at: key) ] ].
+	^ Json render: choice
+]
+
+{ #category : #'waiting evaluations' }
+ToolSession >> cancel: anEvaluatorRequest [
+	"Cancel the request's turn and then end its waits at an error, the one that is open and any later: in a cleanup the turn, whose cancellation is masked there (section 8.3), would wait on. In this order, so that what ends the wait finds the evaluation cancelled."
+	anEvaluatorRequest cancel.
+	self endWaitsOf: anEvaluatorRequest
+]
+
+{ #category : #'waiting evaluations' }
+ToolSession >> endWaitsOf: anEvaluatorRequest [
+	"Nobody will choose for this evaluation any more: it gives up where it waits, and waits nowhere again."
+	anEvaluatorRequest waitKey isNil ifTrue: [ ^ self ].
+	wait endThrough: anEvaluatorRequest waitKey.
+	anEvaluatorRequest endWait
+]
+
 { #category : #'durable sessions' }
 ToolSession >> deliverAnswers [
-	"Deliver every answer of my evaluator that is ready, in the order of the requests; since slice WS-LIM also forget a turn I gave up once it ended (isLingering), and give up the running one when it was cancelled and its grace has passed (giveUp:). The end is looked at first, so that a turn that ended in time is answered as it ended."
+	"Deliver every answer of my evaluator that is ready, in the order of the requests; since slice WS-LIM also forget a turn I gave up once it ended (isLingering), and give up the running one when it was cancelled and its grace has passed (giveUp:). The end is looked at first, so that a turn that ended in time is answered as it ended. Answers whether an evaluation told of its wait meanwhile (takeWaitPosts)."
+	| var told |
 	self isLingering.
+	told := self takeWaitPosts.
 	[ answers notEmpty and: [ answers first isAnswered ] ] whileTrue: [ self deliver: answers removeFirst ].
 	(answers notEmpty and: [ answers first cancelledMillis notNil and: [ SystemClock monotonicMillis - answers first cancelledMillis >= self cancelGraceMillis ] ])
-		ifTrue: [ self giveUp: answers removeFirst ]
+		ifTrue: [ self giveUp: answers removeFirst ].
+	^ told
 ]
 
 { #category : #'durable sessions' }
@@ -1104,6 +1282,7 @@ ToolSession >> giveUp: anEvaluatorRequest [
 	"The running turn, cancelled cancelGraceMillis ago, has not ended (slice WS-LIM; ADR-035 E.4): it may be in a cleanup of ensure:, which nothing may cut off (section 8.3), and may go on for ever. I answer its request myself, once — evaluationCancelled with stillRunning, the process that goes on — and keep it as lingering until it ends (isLingering): its answer is then dropped, while what it did is journaled by the turn itself. The requests queued behind it are cancelled before they run and refused, as every later one is meanwhile (forward:op:args:id:); the listener is told of their end, having been told of their start — not by noteEndOf:, which would wait for the outcome of a turn the evaluator has not reached. A session that lingers evaluates nothing, so that a detached one retires; its evaluator, closed then, ends with the turn (ADR-017 E.2)."
 	| waiting |
 	lingering := anEvaluatorRequest.
+	anEvaluatorRequest endWait.
 	self deliver: anEvaluatorRequest text: (self
 		errorText: anEvaluatorRequest id
 		tag: 'evaluationCancelled'
@@ -1111,10 +1290,16 @@ ToolSession >> giveUp: anEvaluatorRequest [
 		stillRunning: self lingeringProcesses).
 	waiting := answers asArray.
 	answers := OrderedCollection new.
-	waiting do: [ :each |
+	self refuse: waiting with: [ :each | self refusalText: each id ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> refuse: someRequests with: aBlock [
+	"Requests queued behind a turn that keeps my evaluator, taken from answers already: cancelled before they run and answered with aBlock's text; the listener is told of the end of those whose start it was told of."
+	someRequests do: [ :each |
 		each cancel.
 		(each isEvaluation or: [ each isTestRun ]) ifTrue: [ self noteActivity: #evaluationCancelled ].
-		self deliver: each text: (self refusalText: each id) ]
+		self deliver: each text: (aBlock value: each) ]
 ]
 
 { #category : #'durable sessions' }
@@ -1173,7 +1358,7 @@ ToolSession >> wasCancelled: anOutcome [
 { #category : #'durable sessions' }
 ToolSession >> deliver: anEvaluatorRequest text: text [
 	"Send text, the reply to anEvaluatorRequest, as deliver: says."
-	(anEvaluatorRequest generation = generation and: [ connection notNil ]) ifTrue: [ ^ self sendText: text ].
+	(anEvaluatorRequest isCallOpen and: [ anEvaluatorRequest generation = generation and: [ connection notNil ] ]) ifTrue: [ ^ self sendText: text ].
 	anEvaluatorRequest isEvaluation ifFalse: [ ^ self ].
 	completion := self completionOf: text purpose: anEvaluatorRequest purpose.
 	connection isNil ifTrue: [ ^ detachedAt := SystemClock monotonicMillis ].
@@ -1279,14 +1464,14 @@ ToolSession >> cancelEvaluationIn: aPid [
 	(aPid notNil and: [ aPid = self evaluationPid ]) ifFalse: [ ^ false ].
 	"A turn I gave up is asked again (slice WS-LIM): one that handled the failure of a task scope, a parallel collection or a transaction which took the first cancellation's place (sections 8.7, 8.9) ends then; a cleanup is not cut off by the second either."
 	self isLingering ifTrue: [
-		lingering cancel.
+		self cancel: lingering.
 		^ true ].
 	evaluation := answers detect: [ :each | (each isEvaluation or: [ each isTestRun ]) and: [ each isAnswered not ] ] ifNone: [ nil ].
 	"An MCP workspace's evaluator records the pid of every request's turn (ToolEvaluator >> answer:; slice WS-MC1a): its running request — the first unanswered, the turns being in the requests' order — is cancelled, an inspection's as an evaluation's."
 	(evaluation isNil and: [ control notNil and: [ control size >= 4 ] ]) ifTrue: [
 		evaluation := answers detect: [ :each | each isAnswered not ] ifNone: [ nil ] ].
 	evaluation isNil ifTrue: [ ^ false ].
-	evaluation cancel.
+	self cancel: evaluation.
 	^ true
 ]
 
@@ -1295,8 +1480,8 @@ ToolSession >> cancelRequestsThrough: aRequestId in: aPidOrNil [
 	"An MCP workspace's cancel (slice WS-LIM; McpWorkspace >> cancelEvaluationIn:): its endpoint sends the requests of one call at a time — an inspection's four, a release's one for each handle —, so every request up to the id aRequestId is the cancelled call's or has been answered, and one with a higher id is a later call's, which a cancel that comes late, after its own call's answer, leaves alone. They are cancelled from the last to the first: those behind the running one before they run, and that one at the end, since my evaluator takes the next request as soon as it ends. One I have not read yet is refused when it comes (forward:op:args:id:): nothing of the call runs on, and one grace counts for all of it. A turn I gave up is asked again, as cancelEvaluationIn: says. With a pid only while my evaluator's turn runs in it. Answers whether the cancel was for what runs."
 	(aPidOrNil notNil and: [ aPidOrNil ~= self evaluationPid ]) ifTrue: [ ^ false ].
 	cancelledThrough := aRequestId.
-	self isLingering ifTrue: [ lingering cancel ].
-	answers reverseDo: [ :each | (each isAnswered or: [ each id > aRequestId ]) ifFalse: [ each cancel ] ].
+	self isLingering ifTrue: [ self cancel: lingering ].
+	answers reverseDo: [ :each | (each isAnswered or: [ each id > aRequestId ]) ifFalse: [ self cancel: each ] ].
 	^ true
 ]
 
@@ -1343,6 +1528,7 @@ ToolSession >> handleText: aString [
 	(op isKindOf: String) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'op must be a string' ].
 	(args isKindOf: Dictionary) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'args must be an object' ].
 	(requests notNil and: [ op = 'test.run' ]) ifTrue: [ ^ self forward: (self forwardedTestRun: args id: id) op: op args: args id: id ].
+	(requests notNil and: [ op = 'eval.evaluate' and: [ (args at: 'waitAtError' ifAbsent: [ false ]) == true ] ]) ifTrue: [ ^ self forwardWaiting: args id: id ].
 	(requests notNil and: [ self class evaluatorOperations includes: op ]) ifTrue: [ ^ self forward: aString op: op args: args id: id ].
 	self dispatch: op args: args id: id
 ]
@@ -1352,6 +1538,7 @@ ToolSession >> dispatch: op args: args id: id [
 	"Since slice WS-MV5 (ADR-035 K.7, K.8) a code change passes refusesChange:args:id: first."
 	((self class codeChangingOperations includes: op) and: [ self refusesChange: op args: args id: id ]) ifTrue: [ ^ self ].
 	op = 'eval.evaluate' ifTrue: [ ^ self evaluate: args id: id ].
+	op = 'eval.choose' ifTrue: [ ^ self choose: args id: id ].
 	op = 'test.run' ifTrue: [ ^ self runTests: args id: id ].
 	op = 'code.packages' ifTrue: [ ^ self reply: id result: self packages ].
 	op = 'code.package' ifTrue: [ ^ self packageRecord: args id: id ].
@@ -1438,8 +1625,8 @@ ToolSession >> dispatch: op args: args id: id [
 
 { #category : #operations }
 ToolSession >> evaluate: args id: id [
-	"eval.evaluate { source, arguments?, printLimit? }: the result's printString and class name, or the failure's description; either way with the compiler's boundary-capture warnings under 'warnings' when there are any (slice A13). Since slice WS-MC1a (ADR-035 E.2, E.6, J.3): arguments, inspector handles of this session's table, are the arguments of the block the source answers, valued in this evaluation — [:shape | shape area], the standard form (D6), no new syntax —, notFound for a handle the table does not hold, the evaluation failing when the source answers no block of that many arguments; printLimit cuts the print string at that many characters with a mark saying how much was cut (describe:printLimit:), which the MCP endpoint asks for; and every evaluation passes the change journal's one seam (journalEvaluation:handles:outcome:printed:) with its source, the number of handles, its outcome and its print string or failure text — recorded before the reply, and on a cancellation as the turn unwinds; one that was cancelled is #cancelled even when a cleanup of it then fails (slice WS-LIM): an error in a cleanup of the cancellation asks no handler of mine and ends the turn, whose outcome tells it (section 8.3; answerTextOf:), the entry having no text; one in a cleanup that had begun by itself reaches my handler, which only keeps it, so that the entry is written once it is known how the evaluation ended: a cancel that came meanwhile waits until then and is accepted at the explicit point after the evaluation, checkCancellation, the error's text being what the entry printed; the entry is written in a cleanup, so that none is lost or written twice — while it runs under ChangeJournal origin bound to this session's origin, so the change records it makes carry the workspace's handle."
-	| source handles count objects printLimit warnings since var result var failure var ended |
+	"eval.evaluate { source, arguments?, printLimit?, waitAtError? }: the result's printString and class name, or the failure's description; either way with the compiler's boundary-capture warnings under 'warnings' when there are any (slice A13). Since slice WS-MC1a (ADR-035 E.2, E.6, J.3): arguments, inspector handles of this session's table, are the arguments of the block the source answers, valued in this evaluation — [:shape | shape area], the standard form (D6), no new syntax —, notFound for a handle the table does not hold, the evaluation failing when the source answers no block of that many arguments; printLimit cuts the print string at that many characters with a mark saying how much was cut (describe:printLimit:), which the MCP endpoint asks for; and every evaluation passes the change journal's one seam (journalEvaluation:handles:outcome:printed:) with its source, the number of handles, its outcome and its print string or failure text — recorded before the reply, and on a cancellation as the turn unwinds; one that was cancelled is #cancelled even when a cleanup of it then fails (slice WS-LIM): an error in a cleanup of the cancellation asks no handler of mine and ends the turn, whose outcome tells it (section 8.3; answerTextOf:), the entry having no text; one in a cleanup that had begun by itself reaches my handler, which only keeps it, so that the entry is written once it is known how the evaluation ended: a cancel that came meanwhile waits until then and is accepted at the explicit point after the evaluation, checkCancellation, the error's text being what the entry printed; the entry is written in a cleanup, so that none is lost or written twice — while it runs under ChangeJournal origin bound to this session's origin, so the change records it makes carry the workspace's handle. With waitAtError (D243) the handler asks at an error how the evaluation goes on (questionFor:id:ifRefused:, EvaluationQuestion), and only without a choice does it end as failed; the reply then answers the request that brought the last choice."
+	| source handles count objects printLimit warnings since question var result var failure var ended |
 	source := args at: 'source' ifAbsent: [ nil ].
 	(source isKindOf: String) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'eval.evaluate needs a source string' ].
 	handles := args at: 'arguments' ifAbsent: [ nil ].
@@ -1448,6 +1635,7 @@ ToolSession >> evaluate: args id: id [
 	printLimit := args at: 'printLimit' ifAbsent: [ nil ].
 	(printLimit isNil or: [ printLimit isInteger and: [ printLimit >= 1 ] ])
 		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'printLimit must be a positive Integer: the most characters of the print string to answer' ].
+	question := (args includesKey: 'waitAtError') ifTrue: [ self questionFor: args id: id ifRefused: [ ^ self ] ] ifFalse: [ nil ].
 	count := handles isNil ifTrue: [ 0 ] ifFalse: [ handles size ].
 	objects := handles isNil ifTrue: [ nil ] ifFalse: [
 		handles collect: [ :each |
@@ -1463,6 +1651,12 @@ ToolSession >> evaluate: args id: id [
 			on: Error
 			do: [ :ex |
 				failure := self evaluationFailure: ex warnings: warnings.
+				(question isNil ifTrue: [ nil ] ifFalse: [ question transferFor: ex failure: failure ]) ifNotNil: [ :transfer | | kept |
+					"The evaluation goes on: it has not failed, unless the transfer comes back, refused."
+					kept := failure.
+					failure := nil.
+					transfer value.
+					failure := kept ].
 				ex return: nil ] ].
 	  Processor checkCancellation.
 	  ended := true ]
@@ -1475,9 +1669,24 @@ ToolSession >> evaluate: args id: id [
 				outcome: (ended ifFalse: [ #cancelled ] ifTrue: [ failure isNil ifTrue: [ #succeeded ] ifFalse: [ #failed ] ])
 				printed: ((ended and: [ failure isNil ]) ifTrue: [ result at: 'printString' ] ifFalse: [ text ])
 				since: since ].
-	failure isNil ifFalse: [ ^ self replyError: id details: failure ].
+	failure isNil ifFalse: [ ^ self replyError: (question isNil ifTrue: [ id ] ifFalse: [ question id ]) details: failure ].
 	warnings isEmpty ifFalse: [ result at: 'warnings' put: warnings ].
-	self reply: id result: result
+	self reply: (question isNil ifTrue: [ id ] ifFalse: [ question id ]) result: result
+]
+
+{ #category : #operations }
+ToolSession >> questionFor: args id: id ifRefused: aBlock [
+	"What asks how an evaluation with waitAtError goes on at an error (D243; EvaluationQuestion), or nil when it is false. aBlock's value after a refusal: badRequest for no Boolean, unavailable in a session that evaluates in the process that reads its requests, where a choice could not arrive."
+	| wanted |
+	wanted := args at: 'waitAtError'.
+	wanted == false ifTrue: [ ^ nil ].
+	wanted == true ifFalse: [
+		self replyError: id tag: 'badRequest' text: 'waitAtError must be true or false'.
+		^ aBlock value ].
+	wait isNil ifTrue: [
+		self replyError: id tag: 'unavailable' text: 'an evaluation waits at its error only in a session that manytalk serve or manytalk mcp serves'.
+		^ aBlock value ].
+	^ EvaluationQuestion session: self wait: wait key: (args at: 'waitKey' ifAbsent: [ nil ]) id: id
 ]
 
 { #category : #operations }
@@ -1508,6 +1717,18 @@ ToolSession >> journalEvaluation: aSource handles: anInteger outcome: aSymbol pr
 		outcome: aSymbol
 		printString: aStringOrNil
 		since: anEpochOrNil
+		epoch: RuntimeDiagnostics codeModificationEpoch
+		workspace: self origin
+		writer: self writer)
+]
+
+{ #category : #'change journal' }
+ToolSession >> journalChoice: aText handles: anInteger failure: aFailureText [
+	"The change journal's one seam for a choice that a waiting evaluation took (D243; EvaluationQuestion): what was chosen, how many handles came with it, and the text of the error, with this session's origin. Recorded before the evaluation goes on; the evaluation's own entry follows at its end."
+	ChangeJournal record: (ChangeJournalEntry
+		choice: aText
+		handles: anInteger
+		failure: aFailureText
 		epoch: RuntimeDiagnostics codeModificationEpoch
 		workspace: self origin
 		writer: self writer)

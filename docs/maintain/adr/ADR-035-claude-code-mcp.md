@@ -1122,6 +1122,8 @@ The proposal is (d) (question J1). What (a) and (c) recover:
   - the evaluations themselves, marked: workspace, source, the number of handles passed (never their
     objects), the outcome and its print string cut at 1 000 characters; and the test runs, with
     their selection and counts;
+  - since D243, `choice`, what somebody chose for an evaluation that waited at its error: the choice as
+    text, the number of handles that came with it, the text of the error. Recovery does not offer it;
   - `recovered` (J.4, J.7) and `stop` at a clean stop.
 - *Durability*: every entry is appended — handed to the operating system — before the reply of the
   call that made it (a process's crash then loses nothing an agent was told), and the file is synced
@@ -10304,3 +10306,114 @@ reply, a free evaluator and one entry of the journal each time. `crates/manytalk
 `evaluate`, a client's cancel, `run_tests`, `close_workspace`, the return of the workspace and the
 end of the input over real pipes; `serve.rs` a tab's evaluation, a tab's test run, a call of `/mcp`
 and the stop of `serve --mcp`; each with both kinds of cleanup, under both executors.
+
+## Notes on an evaluation that waits at its error (D243, D267; 2026-12-31)
+
+*First slice: the session. The MCP tool with the supervisor's part, and the page, follow and use what is here.
+The protocol, field by field, is in [the web tools' page](../../use/web-tools.md#an-evaluation-that-waits-at-its-error).*
+
+**The decision.** `eval.evaluate { …, waitAtError: true }` waits at an error that leaves a choice until somebody chooses:
+a restart, a value, the message once more, or giving up. It is the evaluation's own process that waits, in the handler that
+`ToolSession >> evaluate:id:` has always had, above the signal and with nothing unwound; and that process makes the
+transfer. So this needs neither a debug authority nor a protocol between processes about frames. It takes nothing from
+the debugger, which stays planned (ADR-021 D.5, D269).
+
+**Why not an offer** (ADR-041). A supervised child would have to run the evaluation, whose turn owns the inspector's
+objects; an actor request has no offer channel (§19.12.12); and an offer lists the restarts that are declared for
+strangers, while a person at the workspace may choose any.
+
+**The call returns.** The reply to `eval.evaluate` is `result { waiting }`; no call stays open for ten minutes. The turn goes
+on, and the front process keeps its `EvaluatorRequest`, whose reply now answers the `eval.choose` that comes. An end that
+nobody's call waits for, by the time or a cancel, is an `eval.completed`, as after a reload.
+
+**The parts.**
+
+- `EvaluationWait` is where the two processes meet: nine cells of a `SharedStorage` and a `SharedQueue`. The front process makes
+  it at the first `waitAtError` of a session and sends the evaluator its reference, so that a session that never asks for a
+  wait has no cell, no message and no watch more than before.
+- `EvaluationQuestion`, in the evaluator's turn, decides whether there is something to choose, describes the error, waits,
+  reads the choice and answers the block that makes the transfer. The handler clears its failure first and makes the transfer
+  last; a failure in between gives up.
+- `EvaluatorRequest` knows the wait and whether a call of a client is open.
+
+**Exactly one end.** A wait has a number and is open while the first cell holds it. A choice is put into the second cell and closes
+nothing: the evaluation reads it, refuses it or closes the wait by it. The time closes the wait only while no choice lies there;
+a cancel closes it whatever lies there. Each step is a transaction over the cells, so the second of any two finds what the first
+left. The front process handles a choice, a cancel and a reload one after another; only the time is the evaluation's.
+
+**Exactly one reply.** The request that the evaluation answers next is a cell as well, written in the transaction that puts the
+choice. So the front process, which learns there whether the choice was put, and the evaluation name the same request, whether
+the choice is then taken, refused or never read. Four rules give the table:
+
+1. A request has one open call at most. The reply closes it, one that tells of a wait too, and `eval.choose` opens the next. What comes
+   while none is open, or for a page that has gone, goes to the attached page as an event, or waits for the next page.
+2. The front process tells of a wait only while it holds it (`hold:`): the time cannot end it meanwhile. A wait that is over by then
+   is told to nobody, and the evaluation's end is the reply.
+3. What was sent before the evaluation has run and is answered first, with what it came to. What is queued behind has not begun, since the
+   held wait keeps the evaluator, and only so may it be refused as not run.
+4. Whoever gives up does so for good. After the time, `giveUp` or an error with nothing to choose, a cleanup block that fails on
+   the way out asks nobody (`hasGivenUp`). After a cancel, the end of the session or of the grace period no wait of the evaluation
+   opens any more (`endThrough:`, `endAll`), wherever it stands; an error in a cleanup block would otherwise wait out the limit.
+
+*E* is the request `eval.evaluate`, answered with `waiting`; *X* the `eval.choose` that is put; *R* another request for the evaluator.
+"The end" is the value, the failure, or the next `waiting`.
+
+| First, then | *X* | *E*'s evaluation, when no call is open | Others |
+|---|---|---|---|
+| choice, time | the evaluation: the end. The time cannot end a wait with a choice in it | | |
+| choice that is refused, time | the front process: `badRequest`; or the end, if the wait is over before it looks | `eval.completed` after a `badRequest` | |
+| time, choice | the front process: `evaluationNotWaiting` | `eval.completed`, the failure | |
+| choice, choice | the evaluation: the end | | the second `eval.choose`: `evaluationNotWaiting` |
+| choice, cancel | the front process: `evaluationCancelled`; the end, if the evaluation had come to it | | |
+| cancel, choice | the front process: `evaluationNotWaiting` | `eval.completed`, `evaluationCancelled` | |
+| time, cancel and cancel, time | | one `eval.completed`: `evaluationCancelled` if the cancel found the turn running, else the failure | |
+| any, cancel, the grace of a cancelled turn over | the front process: `evaluationCancelled` with `stillRunning` | the same as `eval.completed`; the turn's own answer is dropped | |
+| choice, reload or detach | nobody: its page has gone | to the next page: `eval.completed`, or the wait as `eval.waiting` or in `session.attached` | |
+| reload, choice | the evaluation, on the new connection | | |
+| reload or detach, time or cancel | | `eval.completed`, kept for the next page | |
+| detach, the session's grace over | | gives up: `eval.completed`, kept | |
+| *R* sent before *E* | | | *R* first, with its own result; then *E* |
+| *R* behind *E*, or while it waits | | | *R*: `evaluationWaiting` |
+| *R* after a choice | the evaluation: the end | | *R* runs after the evaluation, or gets `evaluationWaiting` if that waits again |
+| time over before the front process looks, *R* behind | | *E* itself gets the end, no `waiting` | *R* runs and is answered |
+| any, finish | nobody: the connection closes | nobody; the turn ends | |
+
+`EvaluationWaitTest` goes through the pairs of choice, choice that is refused, time, cancel, finish, reload, detach and a second request,
+each with 0, 1 and 40 slices of the session between the two, and counts the replies and the ends.
+
+**A cleanup masks a cancellation** (§8.3), so a request to cancel alone does not end a wait in a cleanup block. The front process
+therefore cancels the turn and then ends its waits, in this order: the evaluation finds the wait closed, gives up, and is
+cancelled at the explicit point behind it. The end of the session does the same.
+
+**The wait** is `Processor awaitEventAfter:forMillis:` over a watch of the cells, not a poll; no worker is held. A session that waits
+for events hears of it as of every queue that it watches (`watched:`).
+
+**Sending again.** `MessageNotUnderstood >> sendAgain` unwinds to the failed send and evaluates `message sendTo: receiver` there,
+through `exceptionResumeEvaluating` (`resignalAs:`'s primitive). It works after `pass` and `outer` and in a cleanup block. It is
+offered only while the receiver's class finds no method: a send to `super` that failed isn't recorded as one, and the class's own
+method would run in its place. An object keeps the class that it has: a method of a new version of it reaches no old instance, and the
+evaluation waits again.
+
+**The value** is read by the compiler's scanner, never compiled: the waiting process would show its locals to an expression
+(`thisContext`). A handle names an object of the workspace's table, which is the evaluator's. The question allocates in the
+evaluator's own domain, whichever region the program has selected: there an Array with such an object could not be made.
+
+**What a wait holds.** Nothing of a transaction, which has been discarded, and nothing of a task scope, which has settled. The slot of the
+session. And borrows in one case: a handler that was to answer an offer of a parallel operation fails, while the invocations keep what
+they were lent. `RuntimeDiagnostics leasesIssued`, a count of what the process has lent, tells it. What an invocation lends on lies within
+its own lease and is not counted. This needed a primitive, since the lease records name the holder and not the issuer.
+
+**Bounds.** One wait a session, 20 in one evaluation, 32 restarts, 64 frames; 600 seconds, the global `EvaluationWaitSeconds` from
+1 to 86,400. The global is bound to 600 in the image, so that a person finds it and reads it: the package's manifest declares it,
+and `EvaluationWait class >> initialize` assigns it in the boot phase. `Smalltalk at:put:` there would be a change of code, which
+advances the epoch and makes two builds differ. Like every global it is sealed then (ADR-014): `Smalltalk at:put:` binds another
+value, and an assignment is an `ImmutableError`. A page that does not come back ends the wait with the grace period of 60 seconds,
+so a forgotten one holds nothing for longer, whatever the limit.
+
+**The journal** has a line of kind `choice` for each choice that is taken, written before the evaluation goes on. A version before this
+one ends its reading of a journal at such a line, as at every kind that it doesn't know.
+
+**Tests.** `EvaluationWaitTest`: each choice, the choices that don't fit or come too late, each pair of ends in both orders at the
+cells, and in the session as the table says, the choice and the time at about one moment, a cancel in a cleanup block, two waits in one
+evaluation, the transaction's two sides, and the replies without `waitAtError`. `ExceptionProtocolTest` has `sendAgain`;
+`McpEndpointTest` a workspace's session, which waits for events; `McpJournalTest` and the reader's unit test the line.
