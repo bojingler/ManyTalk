@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraRestorationCase,
 	#superclass : #TesseraGroupCase,
-	#instVars : [ 'worlds', 'configurations', 'targets', 'backup', 'lineage', 'reconciliation', 'installed' ],
+	#instVars : [ 'worlds', 'configurations', 'targets', 'backup', 'lineage', 'reconciliation', 'installed', 'parts', 'acts' ],
 	#category : 'Tessera-Simulation-Tests'
 }
 
@@ -32,14 +32,33 @@ TesseraRestorationCase >> timing [
 ]
 
 { #category : #running }
-TesseraRestorationCase >> isOutsideTheFormat [
-	"The history format knows one lineage so far."
-	^ true
+TesseraRestorationCase >> historyLines [
+	"The runs of all lineages as one history, in the format's version 13, once there are two (TesseraHistoryWriter linesFor:acts:). What the old group had committed and none of its machines that are up knows to be committed is told by what the reconciliation found."
+	(worlds isNil or: [ worlds size = 1 ]) ifTrue: [ ^ super historyLines ].
+	(parts at: lineage) at: 2 put: configurations.
+	^ (TesseraHistoryWriter new linesFor: ((1 to: worlds size) collect: [ :i | | one entries origin |
+		one := worlds at: i.
+		origin := (parts at: i) first.
+		entries := (one request: #committedLog) observation value.
+		{ i. (one request: #history) observation value. (one request: #log) observation value.
+		i = worlds size ifTrue: [ entries ] ifFalse: [ self entries: entries of: i through: (parts at: i + 1) first ].
+		((parts at: i) at: 2) asArray. 3. origin } ]) acts: acts asArray) asReadOnlyCopy
+]
+
+{ #category : #running }
+TesseraRestorationCase >> entries: someEntries of: aGroup through: anOrigin [
+	"someEntries, and those after them that a reconciliation found, where the next group, which began at anOrigin, needs them."
+	| last |
+	anOrigin first = aGroup ifFalse: [ ^ someEntries ].
+	last := someEntries isEmpty ifTrue: [ 0 ] ifFalse: [ someEntries last index ].
+	(last >= (anOrigin at: 2) first or: [ reconciliation isNil ]) ifTrue: [ ^ someEntries ].
+	^ someEntries asArray , ((last + 1 to: (anOrigin at: 2) first) collect: [ :i | reconciliation verdicts committedEntryAt: i ]) asArray
 ]
 
 { #category : #running }
 TesseraRestorationCase >> prepare: anAuthority [
 	lineage := 1.
+	acts := OrderedCollection new.
 	(anAuthority request: #restores: with: true) observation value.
 	(anAuthority request: #restoredBy:bodiesGivenUpBy: withArguments: { #('operator'). #() } asReadOnlyCopy) observation value.
 	^ anAuthority
@@ -61,6 +80,8 @@ TesseraRestorationCase >> setUp [
 	super setUp.
 	worlds := OrderedCollection with: world.
 	configurations := OrderedCollection with: configuration.
+	parts := Dictionary new.
+	parts at: 1 put: { nil. configurations }.
 	targets := OrderedCollection with: target.
 	self homeCount - 1 timesRepeat: [ | further |
 		further := self newHomeConfiguration.
@@ -79,7 +100,13 @@ TesseraRestorationCase >> tearDown [
 
 { #category : #helpers }
 TesseraRestorationCase >> tell: aSelector with: someArguments [
-	^ (authority request: aSelector withArguments: (self shared: someArguments)) observation value
+	| answer |
+	answer := (authority request: aSelector withArguments: (self shared: someArguments)) observation value.
+	aSelector = #fenceLineage:caller:key: ifTrue: [ | fence |
+		fence := (TesseraStatement fromSigned: answer) body first last.
+		acts add: { self now. #fenced. fence first. fence last. fence first + 1 } ].
+	aSelector = #declareBaselineOf:accepting:caller:key: ifTrue: [ acts add: { self now. #inService. someArguments first } ].
+	^ answer
 ]
 
 { #category : #helpers }
@@ -167,7 +194,9 @@ TesseraRestorationCase >> fenceOld [
 TesseraRestorationCase >> beginNew [
 	"Step 3: the backup confirmed to a storage of each new machine, and installed there. The group starts, and waits until no lease of the old lineage can be in force."
 	| begun |
+	(parts at: lineage - 1) at: 2 put: configurations.
 	configurations := configurations collect: [ :each | self configurationOf: each home ].
+	parts at: lineage put: { { backup description group. backup description position. (backup description homes collect: [ :each | each first ]) asArray }. configurations }.
 	configuration := configurations first.
 	1 to: 3 do: [ :each | self tell: #confirmBackupTo:in:storage: with: { self machine: each. lineage. self storageOf: each } ].
 	begun := self now.

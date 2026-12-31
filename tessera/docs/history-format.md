@@ -324,7 +324,8 @@ restoration', and what the administrator decided for the edition after 18):
   lineage `notAdmitted` with `"Unreconciled"`, and a query `unavailable`.
 - `"version": 13`. Everything else is version 12's.
 
-Since TM6's slice 6o every history a simulated run writes is of version 12 (from slice 6m until
+Since TM9 the run of a group that was restored is written in version 13, with the old group's run in the
+same history. Since TM6's slice 6o every other history a simulated run writes is of version 12 (from slice 6m until
 then, version 11; from slice 6j, version 10; from slice 6h, version 9; from slice 6d, version 8;
 from slice 6c, version 7; from slice tessera-checker-gaps, version 6). A node's caller across
 processes writes version 5, and its retirement and drain runs version 10 since slices 6k and 6k2
@@ -959,7 +960,14 @@ again (§1.5). Once its session is closed, a key with no completion is never adm
 
 ## How the histories are made
 
-A simulated world's `historyLines` writes version 12 for every run (TM6's slice 6o): version 11's,
+A group that is restored in a simulated run gets a world of its own, which runs beside the old group's on one
+clock and shares the identity authority with it. The case writes both as one history of version 13
+(`TesseraRestorationCase historyLines`, `TesseraHistoryWriter linesFor:acts:`): events in the order of the clock,
+an old lineage's before a later one's at the same time, then each group's committed log. Two groups run in turns of
+five seconds. An entry that no old machine ever knew to be committed, and that the reconciliation proves to be, stands
+in the old group's log where the new group begins with it.
+
+A simulated world's `historyLines` writes version 12 for its run (TM6's slice 6o): version 11's,
 with the attempt and the time of sending of each call to the recipient, which the world notes as a
 leader's call leaves it (`TesseraWorldDispatch`), with what a resolution of the test as the operator
 rests on, and with `shop-2`'s three further requests. From
@@ -1012,7 +1020,9 @@ purpose (`isCounterexample`, TM6's slice 6d2b): its history is a counterexample 
 to reject, not one of the run's. Four more are left out, which send operations that no operation
 specification has (`isOutsideTheFormat`): one since 2026-12-26, three since 2026-12-28, which show a
 store into a staged `Array` and that no handler of a turn runs past its rejection. The directory is not
-emptied first; empty it before a run.
+emptied first; empty it before a run. `--chance N` adds the first N schedules by chance of a group that is
+restored from its backup (`TesseraRestorationByChanceTest`), whose tests run several groups each and so are not among
+the cases.
 
 TM3's gate across processes (`crates/manytalk/tests/tessera_nodes.rs`) writes its own: its caller,
 `TesseraNodeCaller` in a process of its own, records an `invoke` for each delivery once its

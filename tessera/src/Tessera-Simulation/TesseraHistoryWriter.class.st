@@ -1,8 +1,8 @@
-"I write a simulated run as a history in the format of tessera/docs/history-format.md, the only interface to the checker written apart from the implementation (TESSERA §7.1, §7.2, §7.8; TESSERA's decision T27): a header, then the callers' invocations and the replies they received, the replies and deliveries dropped, the faults injected — in the order of their simulated time, numbered by seq (timedPairsFor:log:) —, then the committed log's entries, each record decoded. linesFor:log:entries:configurations:voters: answers the lines, one JSON object each, for the group's homes in the order they opened (linesFor:log:entries:configuration:voters: for one); linesFor:log:groups: for several groups. Values are written as the format says: Integers as numbers ({""int"": …} past 2^53), Strings as strings, Symbols as {""sym"": …}, ByteArrays as {""hex"": …}, Arrays as arrays, live references as {""ref"": oid hex, ""timeline"": …}; a rejection's detail of reasons 5, 10 and 11, a list of its elements (edition 18 R7), as an array of them (detail:; slice 5q, before which no such detail could be written). I write the format's version 2 (TM4's slice 4g), unless told version: 1 to 12; the simulated world tells me the version it writes (TesseraWorld historyLines: version 12 since TM6's slice 6o), the node caller version 5, or 10 for its retirement and drain runs (TesseraNodeCaller). Version 1 is the version the checker read before version 2. Version 2 adds the home's first reservations and the retirement intervals to the header (profileOf:), the responses closedSession, retiredRequest and sessionRetired, and the records of retirement (each key mapped back from the digest the RET names to the key of the completion it retires, keysByDigest), session control, ticks, checkpoint control and further ranges. Version 3 (TM5's slice 5a4) writes several homes of one group: the header lists the homes, each with its operation specification, initial state and first reservations (homeOf:); each invocation names its home, the event's seventh element; a binding and a query carry their declared dependencies (declared:); and a home's creation is a placementControl entry, homeCreate (§2.1), where versions 1 and 2 write an installation. Version 4 (TM5's follow-up slice 5j) writes several groups: the header lists each group with its voters and its homes as version 3 lists them, and each entry names its group, whose index and term it carries (entry:group:); a version 4 history of one group means what version 3's does. Version 5 (slice 5q; TESSERA v1.6 §1.3 L582, §2.1 L918, L923) writes version 4's layout for every shape, one home included, a completion's dependency set as its dependencies, { oid. version } each, the TRN's expected versions (dependencies:), and an observation of publication as an entry of type publicationObservation. Versions 6 to 8 add the authority's further reservations as events, a certified range's closure (closeRange) and a run's compaction (compactRange). Version 9 (TM6's slice 6h) adds the profile's dispatch and recipient (recipient, the world's test recipient's mode, or nil where the run has none: recipient:), the outbox's control transitions (OBC, outboxControl) and the leaders' calls to the test journal and recipient as journal and recipient events (dispatchPairs:, from the world's log). Version 10 (TM6's slice 6j) adds stock-1's sellOneFor:andOneFor:, two effects in one request, which I write as any request: nothing of my own changes. Version 11 (TM6's slice 6m) adds the test's forget of an effect at the journal, and version 12 (TM6's slice 6o) the attempt and the time of sending of a call to the recipient (dispatchPairs:) and three requests of shop-2, which I write as any request. Versions 1 and 2 write the first home alone. The shop of the simulated cases is the operation specification shop-2 from version 2, shop-1 in version 1 (operationsOf:). Revisions are counted per home (revisions), OIDs published across homes (published: an OID names its home)."
+"I write a simulated run as a history in the format of tessera/docs/history-format.md, the only interface to the checker written apart from the implementation (TESSERA §7.1, §7.2, §7.8; TESSERA's decision T27): a header, then the callers' invocations and the replies they received, the replies and deliveries dropped, the faults injected — in the order of their simulated time, numbered by seq (timedPairsFor:log:) —, then the committed log's entries, each record decoded. linesFor:log:entries:configurations:voters: answers the lines, one JSON object each, for the group's homes in the order they opened (linesFor:log:entries:configuration:voters: for one); linesFor:log:groups: for several groups. Values are written as the format says: Integers as numbers ({""int"": …} past 2^53), Strings as strings, Symbols as {""sym"": …}, ByteArrays as {""hex"": …}, Arrays as arrays, live references as {""ref"": oid hex, ""timeline"": …}; a rejection's detail of reasons 5, 10 and 11, a list of its elements (edition 18 R7), as an array of them (detail:; slice 5q, before which no such detail could be written). I write the format's version 2 (TM4's slice 4g), unless told version: 1 to 12; the simulated world tells me the version it writes (TesseraWorld historyLines: version 12 since TM6's slice 6o; version 13, of several lineages, linesFor: alone, TM9), the node caller version 5, or 10 for its retirement and drain runs (TesseraNodeCaller). Version 1 is the version the checker read before version 2. Version 2 adds the home's first reservations and the retirement intervals to the header (profileOf:), the responses closedSession, retiredRequest and sessionRetired, and the records of retirement (each key mapped back from the digest the RET names to the key of the completion it retires, keysByDigest), session control, ticks, checkpoint control and further ranges. Version 3 (TM5's slice 5a4) writes several homes of one group: the header lists the homes, each with its operation specification, initial state and first reservations (homeOf:); each invocation names its home, the event's seventh element; a binding and a query carry their declared dependencies (declared:); and a home's creation is a placementControl entry, homeCreate (§2.1), where versions 1 and 2 write an installation. Version 4 (TM5's follow-up slice 5j) writes several groups: the header lists each group with its voters and its homes as version 3 lists them, and each entry names its group, whose index and term it carries (entry:group:); a version 4 history of one group means what version 3's does. Version 5 (slice 5q; TESSERA v1.6 §1.3 L582, §2.1 L918, L923) writes version 4's layout for every shape, one home included, a completion's dependency set as its dependencies, { oid. version } each, the TRN's expected versions (dependencies:), and an observation of publication as an entry of type publicationObservation. Versions 6 to 8 add the authority's further reservations as events, a certified range's closure (closeRange) and a run's compaction (compactRange). Version 9 (TM6's slice 6h) adds the profile's dispatch and recipient (recipient, the world's test recipient's mode, or nil where the run has none: recipient:), the outbox's control transitions (OBC, outboxControl) and the leaders' calls to the test journal and recipient as journal and recipient events (dispatchPairs:, from the world's log). Version 10 (TM6's slice 6j) adds stock-1's sellOneFor:andOneFor:, two effects in one request, which I write as any request: nothing of my own changes. Version 11 (TM6's slice 6m) adds the test's forget of an effect at the journal, and version 12 (TM6's slice 6o) the attempt and the time of sending of a call to the recipient (dispatchPairs:) and three requests of shop-2, which I write as any request. Versions 1 and 2 write the first home alone. The shop of the simulated cases is the operation specification shop-2 from version 2, shop-1 in version 1 (operationsOf:). Revisions are counted per home (revisions), OIDs published across homes (published: an OID names its home)."
 Class {
 	#name : #TesseraHistoryWriter,
 	#superclass : #IdentityObject,
-	#instVars : [ 'published', 'revisions', 'version', 'keysByDigest', 'recipient' ],
+	#instVars : [ 'published', 'revisions', 'version', 'keysByDigest', 'recipient', 'lineage', 'fenced', 'inService' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -38,7 +38,7 @@ TesseraHistoryWriter >> entry: anEntry [
 	"A committed entry and its record decoded. A home's creation (its record of code 65) is written as type installation in versions 1 and 2, and as placementControl from version 3 (§2.1: HomeCreate is a PlacementControl transition), whatever type an older log gave it. An observation of publication (its record of code 77) is written as type strictObservation in versions 3 and 4, and as publicationObservation from version 5 (slice 5q), whatever type its log gave it: since slice 5o its log type is publicationObservation (TESSERA v1.6 L918)."
 	| payload revision type |
 	payload := TesseraTce decode: anEntry payload.
-	revision := (revisions at: anEntry home ifAbsent: [ 0 ]) + 1.
+	revision := (revisions at: anEntry home ifAbsent: [ 0 ]) + ((self isRepeated: payload) ifTrue: [ 0 ] ifFalse: [ 1 ]).
 	revisions at: anEntry home put: revision.
 	type := payload first = 65
 		ifTrue: [ version >= 3 ifTrue: [ 'placementControl' ] ifFalse: [ 'installation' ] ]
@@ -58,12 +58,12 @@ TesseraHistoryWriter >> eventPairs: anEvent [
 		pairs := self invocation: anEvent.
 		(pairs isNil or: [ version < 3 ]) ifTrue: [ ^ pairs ].
 		anEvent size >= 7 ifFalse: [ ^ TesseraEncodingError new signal: 'the history format''s version 3 needs the home of every invocation' ].
-		^ pairs , { 'home' -> (anEvent at: 7) } ].
+		^ pairs , { 'home' -> (anEvent at: 7) } , self lineagePairs ].
 	kind = #reply ifTrue: [
 		(anEvent at: 4) class == TesseraResponse ifFalse: [ ^ nil ].
-		^ { 'kind' -> 'reply'. 'connection' -> (anEvent at: 3). 'attempt' -> ('d' , (anEvent at: 3) printString). 'response' -> (self response: (anEvent at: 4)) } ].
-	kind = #dropped ifTrue: [ ^ { 'kind' -> 'dropped'. 'connection' -> (anEvent at: 3). 'attempt' -> ('d' , (anEvent at: 3) printString). 'what' -> 'reply' } ].
-	kind = #undelivered ifTrue: [ ^ { 'kind' -> 'dropped'. 'connection' -> (anEvent at: 3). 'attempt' -> ('d' , (anEvent at: 3) printString). 'what' -> 'delivery' } ].
+		^ { 'kind' -> 'reply'. 'connection' -> (self connection: anEvent). 'attempt' -> ('d' , (self connection: anEvent) printString). 'response' -> (self response: (anEvent at: 4)) } ].
+	kind = #dropped ifTrue: [ ^ { 'kind' -> 'dropped'. 'connection' -> (self connection: anEvent). 'attempt' -> ('d' , (self connection: anEvent) printString). 'what' -> 'reply' } ].
+	kind = #undelivered ifTrue: [ ^ { 'kind' -> 'dropped'. 'connection' -> (self connection: anEvent). 'attempt' -> ('d' , (self connection: anEvent) printString). 'what' -> 'delivery' } ].
 	^ nil
 ]
 
@@ -72,7 +72,7 @@ TesseraHistoryWriter >> faultPairs: aLogLine [
 	"{ time. #fault. what. ... }: a fault, for the reader."
 	| what |
 	what := aLogLine at: 3.
-	^ { 'kind' -> 'fault'. 'what' -> what asString. 'node' -> ((aLogLine size >= 4 and: [ (aLogLine at: 4) isInteger ]) ifTrue: [ aLogLine at: 4 ] ifFalse: [ nil ]). 'detail' -> (aLogLine copyFrom: 3 to: aLogLine size) printString }
+	^ { 'kind' -> 'fault'. 'what' -> what asString. 'node' -> ((aLogLine size >= 4 and: [ (aLogLine at: 4) isInteger ]) ifTrue: [ aLogLine at: 4 ] ifFalse: [ nil ]). 'detail' -> (aLogLine copyFrom: 3 to: aLogLine size) printString } , self lineagePairs
 ]
 
 { #category : #records }
@@ -85,22 +85,22 @@ TesseraHistoryWriter >> invocation: anEvent [
 	op = #closeSession: ifTrue: [
 		^ { 'kind' -> 'invoke'.
 			'caller' -> (request requester ifNil: [ 'authority' ] ifNotNil: [ :bytes | bytes asString ]).
-			'connection' -> (anEvent at: 3).
-			'attempt' -> ('d' , (anEvent at: 3) printString).
+			'connection' -> (self connection: anEvent).
+			'attempt' -> ('d' , (self connection: anEvent) printString).
 			'op' -> 'close'.
 			'node' -> (anEvent at: 4).
 			'session' -> request session.
 			'certified' -> (self isCertification: request statement of: request session) } ].
 	op = #readStale: ifTrue: [ | query |
 		query := TesseraTce decode: request first.
-		^ { 'kind' -> 'invoke'. 'caller' -> 'query'. 'connection' -> (anEvent at: 3). 'attempt' -> ('d' , (anEvent at: 3) printString). 'op' -> 'readStale'. 'node' -> (anEvent at: 4). 'query' -> (self queryBinding: query). 'minimum' -> (request last ifNotNil: [ :position | self object: { 'lineage' -> position first. 'timeline' -> (position at: 2). 'revision' -> (position at: 3) } ]) } ].
+		^ { 'kind' -> 'invoke'. 'caller' -> 'query'. 'connection' -> (self connection: anEvent). 'attempt' -> ('d' , (self connection: anEvent) printString). 'op' -> 'readStale'. 'node' -> (anEvent at: 4). 'query' -> (self queryBinding: query). 'minimum' -> (request last ifNotNil: [ :position | self object: { 'lineage' -> position first. 'timeline' -> (position at: 2). 'revision' -> (position at: 3) } ]) } ].
 	op = #query: ifTrue: [ | query |
 		query := TesseraTce decode: request.
-		^ { 'kind' -> 'invoke'. 'caller' -> 'query'. 'connection' -> (anEvent at: 3). 'attempt' -> ('d' , (anEvent at: 3) printString). 'op' -> 'query'. 'node' -> (anEvent at: 4). 'query' -> (self queryBinding: query) } ].
+		^ { 'kind' -> 'invoke'. 'caller' -> 'query'. 'connection' -> (self connection: anEvent). 'attempt' -> ('d' , (self connection: anEvent) printString). 'op' -> 'query'. 'node' -> (anEvent at: 4). 'query' -> (self queryBinding: query) } ].
 	^ { 'kind' -> 'invoke'.
 		'caller' -> ((TesseraTce decode: request key) at: 4) asString.
-		'connection' -> (anEvent at: 3).
-		'attempt' -> ('d' , (anEvent at: 3) printString).
+		'connection' -> (self connection: anEvent).
+		'attempt' -> ('d' , (self connection: anEvent) printString).
 		'op' -> (op = #lookUp: ifTrue: [ 'lookup' ] ifFalse: [ 'request' ]).
 		'node' -> (anEvent at: 4).
 		'key' -> (self key: (TesseraTce decode: request key)).
@@ -199,16 +199,16 @@ TesseraHistoryWriter >> response: aResponse [
 	"A response the caller received, as the format writes it; a retired request's and a retired session's disposition as the format names it, in both versions (version 1's reader takes them); a rejection's and a query failure's detail as detail: writes it."
 	| kind |
 	kind := aResponse kind.
-	kind = #committed ifTrue: [ ^ self object: { 'kind' -> 'committed'. 'result' -> (self structure: (aResponse outcomeRecord at: 4)). 'revision' -> aResponse revision. 'receipt' -> (self value: aResponse receipt) } ].
-	kind = #rejected ifTrue: [ ^ self object: { 'kind' -> 'rejected'. 'reason' -> aResponse reason. 'detail' -> (self detail: (aResponse outcomeRecord at: 3)). 'revision' -> aResponse revision. 'receipt' -> (self value: aResponse receipt) } ].
+	kind = #committed ifTrue: [ ^ self object: ({ 'kind' -> 'committed'. 'result' -> (self structure: (aResponse outcomeRecord at: 4)). 'revision' -> aResponse revision. 'receipt' -> (self value: aResponse receipt) } , (self lineagesOf: aResponse)) ].
+	kind = #rejected ifTrue: [ ^ self object: ({ 'kind' -> 'rejected'. 'reason' -> aResponse reason. 'detail' -> (self detail: (aResponse outcomeRecord at: 3)). 'revision' -> aResponse revision. 'receipt' -> (self value: aResponse receipt) } , (self lineagesOf: aResponse)) ].
 	kind = #unrecorded ifTrue: [ ^ self object: { 'kind' -> 'unrecorded'. 'revision' -> aResponse revision } ].
 	kind = #redirect ifTrue: [ ^ self object: { 'kind' -> 'redirect'. 'leader' -> aResponse text } ].
 	kind = #notAdmitted ifTrue: [ ^ self object: { 'kind' -> 'notAdmitted'. 'reason' -> aResponse text asString } ].
-	kind = #read ifTrue: [ ^ self object: { 'kind' -> 'read'. 'result' -> (self structure: (aResponse outcomeRecord at: 4)). 'revision' -> aResponse revision } ].
+	kind = #read ifTrue: [ ^ self object: ({ 'kind' -> 'read'. 'result' -> (self structure: (aResponse outcomeRecord at: 4)). 'revision' -> aResponse revision } , (self lineagesOf: aResponse)) ].
 	kind = #stale ifTrue: [ ^ self object: { 'kind' -> 'stale'. 'result' -> (self structure: (aResponse outcomeRecord at: 4)). 'revision' -> aResponse revision. 'timeline' -> aResponse timelineRead. 'lineage' -> aResponse lineageRead } ].
 	kind = #queryFailed ifTrue: [ ^ self object: { 'kind' -> 'queryFailed'. 'reason' -> aResponse reason. 'detail' -> (self detail: (aResponse outcomeRecord at: 3)) } ].
 	(kind = #retiredRequest or: [ kind = #sessionRetired ]) ifTrue: [
-		^ self object: { 'kind' -> kind asString. 'disposition' -> (aResponse disposition ifNotNil: [ :disposition | (disposition asString copyFrom: 1 to: 1) asLowercase , (disposition asString copyFrom: 2 to: disposition size) ]) } ].
+		^ self object: ({ 'kind' -> kind asString. 'disposition' -> (aResponse disposition ifNotNil: [ :disposition | (disposition asString copyFrom: 1 to: 1) asLowercase , (disposition asString copyFrom: 2 to: disposition size) ]) } , (self lineagesOf: aResponse)) ].
 	^ self object: { 'kind' -> kind asString }
 ]
 
@@ -217,7 +217,9 @@ TesseraHistoryWriter >> setUp [
 	published := Set new.
 	revisions := Dictionary new.
 	version := 2.
-	keysByDigest := Dictionary new
+	keysByDigest := Dictionary new.
+	fenced := Set new.
+	inService := Set new
 ]
 
 { #category : #json }
@@ -265,8 +267,8 @@ TesseraHistoryWriter >> value: aValue [
 
 { #category : #initialization }
 TesseraHistoryWriter >> version: anInteger [
-	"Write the format's version anInteger, 1 to 12 (version 2 TM4's slice 4g, version 3 TM5's slice 5a4, version 4 TM5's follow-up slice 5j, version 5 slice 5q, version 6 slice tessera-checker-gaps: the authority's further reservations as events; version 7 TM6's slice 6c: the closure of a certified range, closeRange; version 8 TM6's slice 6d: the compaction of a run to a retired range, compactRange; version 9 TM6's slice 6h: the outbox's control transitions and the calls to the test journal and recipient; version 10 TM6's slice 6j: stock-1's sellOneFor:andOneFor:, two effects in one request, which the writer writes as any request; version 11 TM6's slice 6m: the test's forget of an effect at the journal, a journal event of its own (dispatchPairs:), and an item's UnresolvedDelivery from Registered, which the writer writes as any outbox change; version 12 TM6's slice 6o: the attempt and the time of sending of a call to the recipient (dispatchPairs:), and shop-2's countOf:, enqueueMany: and keepItems:, which the writer writes as any request)."
-	(anInteger isInteger and: [ anInteger between: 1 and: 12 ]) ifFalse: [ ^ TesseraEncodingError new signal: 'no history format version ' , anInteger printString ].
+	"Write the format's version anInteger, 1 to 13 (version 2 TM4's slice 4g, version 3 TM5's slice 5a4, version 4 TM5's follow-up slice 5j, version 5 slice 5q, version 6 slice tessera-checker-gaps: the authority's further reservations as events; version 7 TM6's slice 6c: the closure of a certified range, closeRange; version 8 TM6's slice 6d: the compaction of a run to a retired range, compactRange; version 9 TM6's slice 6h: the outbox's control transitions and the calls to the test journal and recipient; version 10 TM6's slice 6j: stock-1's sellOneFor:andOneFor:, two effects in one request, which the writer writes as any request; version 11 TM6's slice 6m: the test's forget of an effect at the journal, a journal event of its own (dispatchPairs:), and an item's UnresolvedDelivery from Registered, which the writer writes as any outbox change; version 12 TM6's slice 6o: the attempt and the time of sending of a call to the recipient (dispatchPairs:), and shop-2's countOf:, enqueueMany: and keepItems:, which the writer writes as any request)."
+	(anInteger isInteger and: [ anInteger between: 1 and: 13 ]) ifFalse: [ ^ TesseraEncodingError new signal: 'no history format version ' , anInteger printString ].
 	version := anInteger
 ]
 
@@ -299,6 +301,7 @@ TesseraHistoryWriter >> recordOfVersion2: aPayload [
 				'effectId' -> (TesseraTce hexOf: each first).
 				'state' -> (#('registered' 'dispatching' 'resolved' 'unresolvedDelivery' 'compacted') at: (each at: 2)).
 				'attempt' -> (each at: 3) } ]) asArray) } ].
+	version >= 13 ifTrue: [ ^ self recordOfVersion13: aPayload ].
 	^ TesseraEncodingError new signal: 'no record of the history format for code ' , code printString
 ]
 
@@ -373,7 +376,7 @@ TesseraHistoryWriter >> timedPairsFor: aHistory log: aLog [
 		pairs ifNotNil: [ timed add: { each first. i. pairs } ] ].
 	aLog doWithIndex: [ :each :i |
 		(each at: 2) = #fault ifTrue: [ timed add: { each first. aHistory size + i. self faultPairs: each } ].
-		((each at: 2) = #reservation and: [ version >= 6 ]) ifTrue: [ timed add: { each first. aHistory size + i. self reservationPairs: each } ].
+		((each at: 2) = #reservation and: [ version >= 6 ]) ifTrue: [ timed add: { each first. aHistory size + i. (lineage isNil ifTrue: [ #() asArray ] ifFalse: [ { 'group' -> lineage } ]) , (self reservationPairs: each) } ].
 		((each at: 2) = #dispatch and: [ version >= 9 ]) ifTrue: [ timed add: { each first. aHistory size + i. self dispatchPairs: each } ] ].
 	^ timed asArray sorted: [ :a :b | a first < b first or: [ a first = b first and: [ (a at: 2) <= (b at: 2) ] ] ]
 ]
@@ -516,4 +519,130 @@ TesseraHistoryWriter >> dispatchPairs: aLogLine [
 	operation = #forget ifTrue: [
 		^ pairs , { 'op' -> 'forget'. 'effectId' -> (TesseraTce hexOf: arguments first). 'answer' -> what asString } ].
 	^ pairs , { 'op' -> operation asString. 'answer' -> what asString }
+]
+
+{ #category : #lineages }
+TesseraHistoryWriter >> linesFor: someParts acts: someActs [
+	"The history of a deployment that was restored, once or more often, in the format's version 13 (TM9). someParts, a lineage's group each, in the order of the lineages: { lineage, which is its group's number too. what its callers sent and received (TesseraWorld history). its log. its committed entries. the configurations of its homes. voter count. nil, or where it began: { group. { index. term }. the homes that stood there } }. someActs are the identity authority's, { time. #fenced. lineage. S_fence. the next lineage } and { time. #inService. lineage }. All of them run on one clock; the events are in its order, one lineage's before the next one's at one time."
+	| timed entries seen |
+	version := 13.
+	timed := OrderedCollection new.
+	someActs do: [ :each | timed add: { each first. 0. timed size. self actPairs: each } ].
+	entries := OrderedCollection new.
+	seen := Dictionary new.
+	someParts do: [ :part |
+		lineage := part first.
+		(self timedPairsFor: (part at: 2) log: (part at: 3)) do: [ :each | timed add: { each first. lineage. each at: 2. each last } ].
+		revisions := self revisionsWhere: (part at: 7) began: seen.
+		seen at: lineage put: { part at: 7. OrderedCollection new }.
+		(part at: 4) do: [ :entry |
+			entries add: (self entry: entry group: lineage).
+			(seen at: lineage) last add: { entry index. entry home. revisions at: entry home } ] ].
+	^ self
+		lines: {
+			'format' -> 'tessera-history'. 'version' -> 13.
+			'timeline' -> (someParts first at: 5) first timeline. 'maxBatch' -> 1.
+			'profile' -> (self profileOf: (someParts first at: 5) first).
+			'groups' -> (self array: (someParts collect: [ :each | self groupOf: each ])) }
+		timed: ((timed asArray sorted: [ :a :b | self is: a before: b ]) collect: [ :each | { each first. nil. each last } ])
+		entries: entries asArray
+]
+
+{ #category : #lineages }
+TesseraHistoryWriter >> is: aTimed before: another [
+	"By time, then lineage, then the order in which each was recorded."
+	(1 to: 3) do: [ :i | (aTimed at: i) = (another at: i) ifFalse: [ ^ (aTimed at: i) < (another at: i) ] ].
+	^ true
+]
+
+{ #category : #lineages }
+TesseraHistoryWriter >> revisionsWhere: anOriginOrNil began: seenByGroup [
+	"The revision of every home in the group and at the position that anOriginOrNil names (linesFor:acts:), from what I wrote of that group, and where it had written none by then, of the one that it began from."
+	| found origin |
+	found := Dictionary new.
+	anOriginOrNil isNil ifTrue: [ ^ found ].
+	origin := seenByGroup at: anOriginOrNil first.
+	(self revisionsWhere: origin first began: seenByGroup) keysAndValuesDo: [ :home :revision | found at: home put: revision ].
+	origin last do: [ :each | each first <= (anOriginOrNil at: 2) first ifTrue: [ found at: (each at: 2) put: each last ] ].
+	^ found
+]
+
+{ #category : #lineages }
+TesseraHistoryWriter >> groupOf: aPart [
+	"A group of version 13's header."
+	| origin |
+	origin := aPart at: 7.
+	^ self object: {
+		'group' -> aPart first.
+		'lineage' -> aPart first.
+		'voters' -> (aPart at: 6).
+		'homes' -> (self array: ((aPart at: 5) collect: [ :each | | operations |
+			operations := self operationsOf: each rootClass.
+			self object: {
+				'home' -> each home.
+				'operations' -> operations first.
+				'initial' -> ((origin notNil and: [ origin last includes: each home ]) ifTrue: [ nil ] ifFalse: [ operations last ]).
+				'oids' -> (self value: { each lowSerial. each highSerial }).
+				'effectIds' -> (self value: { each lowEffect. each highEffect }) } ])).
+		'from' -> (origin ifNotNil: [ self object: { 'group' -> origin first. 'position' -> (self value: (origin at: 2) asArray) } ]) }
+]
+
+{ #category : #lineages }
+TesseraHistoryWriter >> actPairs: anAct [
+	(anAct at: 2) = #inService ifTrue: [ ^ { 'kind' -> 'lineage'. 'act' -> 'inService'. 'lineage' -> (anAct at: 3) } ].
+	^ { 'kind' -> 'lineage'. 'act' -> 'fenced'. 'lineage' -> (anAct at: 3). 'session' -> (anAct at: 4). 'by' -> (anAct at: 5) }
+]
+
+{ #category : #lineages }
+TesseraHistoryWriter >> lineagePairs [
+	^ lineage isNil ifTrue: [ #() asArray ] ifFalse: [ { 'lineage' -> lineage } ]
+]
+
+{ #category : #lineages }
+TesseraHistoryWriter >> connection: anEvent [
+	"The delivery's number, one of its own across the lineages: every world counts from 1."
+	^ lineage isNil ifTrue: [ anEvent at: 3 ] ifFalse: [ lineage - 1 * 1000000 + (anEvent at: 3) ]
+]
+
+{ #category : #lineages }
+TesseraHistoryWriter >> lineagesOf: aResponse [
+	"What stands beside an answer from a restored home."
+	(version < 13 or: [ aResponse lineages isNil ]) ifTrue: [ ^ #() asArray ].
+	^ { 'lineages' -> (self value: aResponse lineages asArray). 'late' -> (aResponse late ifNotNil: [ :bytes | self value: bytes ]) }
+]
+
+{ #category : #lineages }
+TesseraHistoryWriter >> isRepeated: aPayload [
+	"Whether the home committed this fence or this return to service already, which then changes nothing. Asked once for each entry."
+	| seen key |
+	(aPayload first = 106 or: [ aPayload first = 108 ]) ifFalse: [ ^ false ].
+	seen := aPayload first = 106 ifTrue: [ fenced ] ifFalse: [ inService ].
+	key := { aPayload at: 2. aPayload at: 3 } printString.
+	(seen includes: key) ifTrue: [ ^ true ].
+	seen add: key.
+	^ false
+]
+
+{ #category : #lineages }
+TesseraHistoryWriter >> recordOfVersion13: aPayload [
+	"What a restored home commits of its lineage and of a reconciliation: SFN (106), RCN (107) of its four kinds, and BAS (108)."
+	| code kind content |
+	code := aPayload first.
+	code = 106 ifTrue: [ ^ self object: { 'control' -> 'fence'. 'lineage' -> (aPayload at: 3). 'fences' -> (self value: ((aPayload at: 4) collect: [ :each | { each first. each last } ]) asArray). 'oids' -> (self value: (aPayload at: 5) asArray). 'effectIds' -> (self value: (aPayload at: 6) asArray). 'new' -> (aPayload at: 8) } ].
+	code = 108 ifTrue: [ ^ self object: { 'control' -> 'inService'. 'lineage' -> (aPayload at: 3) } ].
+	code = 107 ifFalse: [ ^ TesseraEncodingError new signal: 'no record of the history format for code ' , code printString ].
+	kind := aPayload at: 4.
+	content := aPayload at: 6.
+	kind = 1 ifTrue: [ ^ self object: { 'control' -> 'notAdmitted'. 'issuer' -> (aPayload at: 5). 'session' -> content first. 'key' -> (self value: (content at: 2)) } ].
+	kind = 2 ifTrue: [ ^ self object: { 'control' -> 'complete'. 'issuer' -> (aPayload at: 5). 'runs' -> (self value: (content collect: [ :each | each asArray ]) asArray) } ].
+	kind = 4 ifTrue: [ ^ self object: { 'control' -> 'decided'. 'key' -> (self value: content) } ].
+	keysByDigest at: (TesseraRecords digestOf: content first) put: content first.
+	^ self object: {
+		'control' -> 'late'.
+		'issuer' -> (aPayload at: 5).
+		'key' -> (self key: content first).
+		'binding' -> (self value: (content at: 2)).
+		'outcome' -> (self outcome: (TesseraTce decode: (content at: 3))).
+		'receipt' -> (self value: (content at: 4)).
+		'effects' -> (self array: ((content at: 5) collect: [ :each | TesseraTce hexOf: each first ])) }
 ]

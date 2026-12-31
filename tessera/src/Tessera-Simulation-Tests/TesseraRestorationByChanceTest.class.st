@@ -33,6 +33,33 @@ TesseraRestorationByChanceTest >> setNumber: aNumber [
 ]
 
 { #category : #running }
+TesseraRestorationByChanceTest >> isOutsideTheFormat [
+	"A test of mine runs several groups, one for each of its seeds; exportSeeds:to: writes their histories."
+	^ true
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest class >> exportSeeds: aStart to: anEnd [
+	"Run the schedule of each seed and write its history to the Transcript, framed as TesseraGroupTest exportHistoryOf:selector: frames it, for the checker written apart (tessera/docs/checker.md); a run that broke something is named so."
+	aStart to: anEnd do: [ :seed | | case lines |
+		case := (self selector: #testSeedsA) setNumber: seed.
+		lines := case linesOfRun.
+		Transcript show: '>>> tessera-history ' , self name asString , '-' , seed printString , (case problems isEmpty ifTrue: [ '' ] ifFalse: [ '-failed' ]); cr.
+		lines do: [ :line | Transcript show: line; cr ].
+		Transcript show: '<<< tessera-history'; cr ]
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> linesOfRun [
+	| lines |
+	[ self setUp.
+	self run ] on: Error, TestFailure do: [ :e | e return: (problems add: e class name asString , ': ' , e messageText printString) ].
+	lines := self historyLines.
+	[ self tearDown ] on: Error, TestFailure do: [ :e | e return: (problems add: 'at the end: ' , e messageText printString) ].
+	^ lines
+]
+
+{ #category : #running }
 TesseraRestorationByChanceTest >> homeCount [
 	^ 2
 ]
@@ -280,4 +307,13 @@ TesseraRestorationByChanceTest >> testSeedsC [
 { #category : #tests }
 TesseraRestorationByChanceTest >> testSeedsD [
 	self assertSeeds: #(7 8)
+]
+
+{ #category : #tests }
+TesseraRestorationByChanceTest >> testAnEntryThatNoVoterKnewCommittedStandsInTheHistory [
+	"In schedule 128 a majority of the old group accepted entry 35, and the leader stopped before it heard so: the reconciliation proves it committed, and the new group begins with it. The history has the old log through that entry, or its reader could not tell what the new group began with."
+	| lines |
+	lines := ((self class selector: #testSeedsA) setNumber: 128) linesOfRun.
+	self assert: (lines first includesSubstring: '"from":{"group":1,"position":[35,1]}').
+	self assert: (lines anySatisfy: [ :each | each includesSubstring: '"group":1,"kind":"entry","index":35,' ])
 ]

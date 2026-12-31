@@ -10,11 +10,12 @@ every test of every simulated group case instead (``printEveryCase``), each in a
 own (``exportHistoryOf:selector:``), as the test runner does: a case leaves its world's actors
 behind, and in one process they would pile up. A case that failed is named with ``-failed``; one
 that ran past ``--limit`` seconds writes nothing and is named at the end, and the script then
-exits with an error.
+exits with an error. With ``--chance N`` it adds the first N schedules by chance of a group
+restored from its backup (``TesseraRestorationByChanceTest exportSeeds:to:``).
 
 Usage, from the repository's root:
     python3 tessera/tools/export_histories.py [--manytalk PATH] [--out DIR]
-                                              [--every [--jobs N] [--limit SECONDS]]
+                                              [--every [--jobs N] [--limit SECONDS]] [--chance N]
 """
 
 import argparse
@@ -46,17 +47,30 @@ def split(text):
 IMAGE = "tessera/build/Tessera.mtimage"
 
 
-def every_case(manytalk, jobs, limit):
-    """Every simulated group case's history, each case run in a process of its own: the
-    histories as (name, lines) pairs, and the cases that ran past the limit."""
+def cases_of(manytalk):
+    """Every simulated group case, as (its name, the expression that writes its history)."""
     listing = subprocess.run([manytalk, "run", "--image", IMAGE, "--eval",
                               "TesseraGroupTest printEveryCase"],
                              check=True, capture_output=True, text=True)
     cases = [line.split()[1:3] for line in listing.stdout.splitlines()
              if line.startswith("case ")]
+    return [("-".join(case),
+             f"TesseraGroupTest exportHistoryOf: '{case[0]}' selector: '{case[1]}'")
+            for case in cases]
 
+
+def chance_of(count):
+    """The first count schedules by chance, as cases_of names them."""
+    return [(f"TesseraRestorationByChanceTest-{seed}",
+             f"TesseraRestorationByChanceTest exportSeeds: {seed} to: {seed}")
+            for seed in range(1, count + 1)]
+
+
+def every_one(cases, manytalk, jobs, limit):
+    """The history of each of the cases, each run in a process of its own: the histories as
+    (name, lines) pairs, and the cases that ran past the limit."""
     def one(case):
-        source = f"TesseraGroupTest exportHistoryOf: '{case[0]}' selector: '{case[1]}'"
+        source = case[1]
         try:
             run = subprocess.run([manytalk, "run", "--image", IMAGE, "--no-step-limit",
                                   "--eval", source],
@@ -69,7 +83,7 @@ def every_case(manytalk, jobs, limit):
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         for case, written in pool.map(one, cases):
             if written is None:
-                late.append("-".join(case))
+                late.append(case[0])
             else:
                 histories.extend(written)
     return histories, late
@@ -81,14 +95,17 @@ def main():
     parser.add_argument("--out", default="tessera/build/histories")
     parser.add_argument("--every", action="store_true",
                         help="every simulated group case, not the six scenarios")
+    parser.add_argument("--chance", type=int, default=0, metavar="N",
+                        help="the first N schedules by chance of a restored group as well")
     parser.add_argument("--jobs", type=int, default=4, help="cases run at once (--every)")
     parser.add_argument("--limit", type=int, default=180, help="seconds a case may take (--every)")
     args = parser.parse_args()
     subprocess.run([args.manytalk, "build", "--project", "tessera", "--kernel", "corpus"],
                    check=True, stdout=subprocess.DEVNULL)
     late = []
-    if args.every:
-        histories, late = every_case(args.manytalk, args.jobs, args.limit)
+    cases = (cases_of(args.manytalk) if args.every else []) + chance_of(args.chance)
+    if cases:
+        histories, late = every_one(cases, args.manytalk, args.jobs, args.limit)
     else:
         run = subprocess.run([args.manytalk, "run", "--image", IMAGE, "--eval",
                               "TesseraGroupTest exportHistories"],

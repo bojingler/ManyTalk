@@ -24,7 +24,7 @@ A group restored from a backup (TM9's slice 9d; §6.4.3): restore:homes:storages
 Class {
 	#name : #TesseraWorld,
 	#superclass : #IdentityObject,
-	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'groupNames', 'perGroup', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'configurations', 'homeOrder', 'directory', 'silent', 'slow', 'signsEach', 'fetches', 'observing', 'observationLog', 'slowAcks', 'deferred', 'heldObservations', 'heldFetches', 'dispatch', 'holds', 'lost', 'paused', 'once', 'restoration' ],
+	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'groupNames', 'perGroup', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'furthest', 'configurations', 'homeOrder', 'directory', 'silent', 'slow', 'signsEach', 'fetches', 'observing', 'observationLog', 'slowAcks', 'deferred', 'heldObservations', 'heldFetches', 'dispatch', 'holds', 'lost', 'paused', 'once', 'restoration' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -260,7 +260,9 @@ TesseraWorld >> perform: someActions from: aNode [
 		each first = #timer ifTrue: [ events add: { #timer. aNode. incarnations at: aNode } at: (each at: 2) ].
 		(#(#leader #follower #committed #stopped #installed #restored) includes: each first) ifTrue: [ log add: { time. aNode } , each ].
 		(#(#follower #stopped) includes: each first) ifTrue: [ log add: { time. aNode. #reading. self readingOf: aNode } ].
-		each first = #committed ifTrue: [ self committed: (each at: 2) on: aNode ].
+		each first = #committed ifTrue: [
+			self noteCommitted: (each at: 2) by: aNode.
+			self committed: (each at: 2) on: aNode ].
 		each first = #leader ifTrue: [
 			(self replicasOf: aNode) do: [ :replica | self schedule: { #led. replica. incarnations at: aNode } after: 0 ].
 			self sendHeldObservations ].
@@ -1313,6 +1315,7 @@ TesseraWorld >> setSeed: aSeed groups: aGroupCount voters: aCount timing: aTimin
 	handled := 0.
 	suspended := Dictionary new.
 	archive := Dictionary new.
+	furthest := Dictionary new.
 	silent := Set new.
 	lost := Set new.
 	slow := Dictionary new.
@@ -1515,7 +1518,7 @@ TesseraWorld >> waitsForProposal: aReplica [
 
 { #category : #inspecting }
 TesseraWorld >> committedLogOfGroup: aGroupNumber [
-	"Group aGroupNumber's committed entries from the first, read-only, so that they cross to the asker: those of its voter that is up, has not stopped and has committed most — of those, the one whose log was compacted least —, verified as they are read, from the entry after its log's base, and before them the entries a compaction dropped, kept in my archive by group (TM4's slice 4g; a compacted prefix is in a checkpoint, not in a log; every group from TM5's follow-up slice 5j)."
+	"Group aGroupNumber's committed entries from the first, read-only, so that they cross to the asker: those of its voter that is up, has not stopped and has committed most — of those, the one whose log was compacted least —, verified as they are read, from the entry after its log's base, and before them the entries a compaction dropped, kept in my archive by group (TM4's slice 4g; a compacted prefix is in a checkpoint, not in a log; every group from TM5's follow-up slice 5j). A voter that started again and hears no leader does not know any more what it knew to be committed: the entries between are those of any voter's store that holds the last one of them (furthest; TM9)."
 	| best base entries kept archived |
 	best := ((self votersOfGroup: aGroupNumber) select: [ :each | (self isUp: each) and: [ (nodes at: each) isStopped not ] ]) inject: nil into: [ :found :each |
 		(found isNil
@@ -1527,7 +1530,30 @@ TesseraWorld >> committedLogOfGroup: aGroupNumber [
 	entries := [ (nodes at: best) committedEntriesFrom: base + 1 ] on: TesseraLogFault do: [ :e | e return: #() ].
 	archived := archive at: aGroupNumber ifAbsent: [ Dictionary new ].
 	kept := ((1 to: base) collect: [ :index | archived at: index ifAbsent: [ nil ] ]) asArray reject: [ :each | each isNil ].
-	^ (kept , entries asArray) asReadOnlyCopy
+	^ (kept , entries asArray , (self committedEntriesOfGroup: aGroupNumber after: base + entries size)) asReadOnlyCopy
+]
+
+{ #category : #inspecting }
+TesseraWorld >> committedEntriesOfGroup: aGroupNumber after: anIndex [
+	"The entries after anIndex through the last one that a voter of the group ever knew to be committed (noteCommitted:by:), from a store that holds that one."
+	| last |
+	last := furthest at: aGroupNumber ifAbsent: [ ^ #() asArray ].
+	last first <= anIndex ifTrue: [ ^ #() asArray ].
+	(self votersOfGroup: aGroupNumber) do: [ :each | | store found |
+		store := stores at: each.
+		found := [ (store base <= anIndex and: [ store lastIndex >= last first and: [ (store termAt: last first) = last last ] ])
+			ifTrue: [ ((anIndex + 1 to: last first) collect: [ :i | store entryAt: i ]) asArray ]
+			ifFalse: [ nil ] ] on: TesseraLogFault do: [ :e | e return: nil ].
+		found notNil ifTrue: [ ^ found ] ].
+	^ #() asArray
+]
+
+{ #category : #events }
+TesseraWorld >> noteCommitted: anIndex by: aNode [
+	"The voter knows its log to be committed through anIndex: kept where no voter of its group knew as much before, as { index. term }."
+	| group |
+	group := self groupOfVoter: aNode.
+	(furthest at: group ifAbsent: [ #(0) ]) first < anIndex ifTrue: [ furthest at: group put: { anIndex. (stores at: aNode) termAt: anIndex } ]
 ]
 
 { #category : #staging }

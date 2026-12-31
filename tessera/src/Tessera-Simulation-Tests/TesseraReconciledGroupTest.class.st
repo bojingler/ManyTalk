@@ -158,7 +158,16 @@ TesseraReconciledGroupTest >> testWhatIsFoundLateIsAnsweredAndChangesNothing [
 	self assert: ((self homeOf: self leader) request: #lateReport) observation value size equals: 1.
 	((self homeOf: self leader) request: #lateReport) observation value do: [ :each | self assert: { (TesseraTce decode: each first) at: 2. each at: 3. (each at: 4) size. each last } equals: { key. receipt. 0. (self attempt: #replenish: with: #(5) token: 'r2' session: alice attempt: 1) binding } ].
 	self runFor: 20000.
-	self assertReplicasAgree
+	self assertReplicasAgree.
+	self assertHistoryTells: { '"version":13'. '"from":{"group":1,"position":['. '"kind":"lineage","act":"fenced","lineage":1,'. '"kind":"lineage","act":"inService","lineage":2'. '"control":"fence","lineage":2,'. '"control":"late","issuer":1,'. '"control":"complete","issuer":1,'. '"control":"inService","lineage":2'. '"lineages":[1,2],"late":{"hex":'. '"lineages":[2,2],"late":null'. '"lineages":[null,2],"late":null' }
+]
+
+{ #category : #helpers }
+TesseraReconciledGroupTest >> assertHistoryTells: someTexts [
+	"The run as one history of both lineages (historyLines), which the checker written apart reads."
+	| lines |
+	lines := self historyLines.
+	someTexts do: [ :each | self assert: (lines anySatisfy: [ :line | line includesSubstring: each ]) description: 'the history does not say ' , each ]
 ]
 
 { #category : #tests }
