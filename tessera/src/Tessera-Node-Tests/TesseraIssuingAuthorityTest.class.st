@@ -114,7 +114,7 @@ TesseraIssuingAuthorityTest >> testARestartIsNotBehindItsEpoch [
 
 { #category : #tests }
 TesseraIssuingAuthorityTest >> testItRegistersABackup [
-	"§6.5.5: the word of a replica about its backup is verified under the issuer's key, the floor and its own key, and registered. Restoring is disabled in the profile (the decision T95): an authority with keys refuses it too, unless told otherwise."
+	"§6.5.5: the word of a replica about its backup is verified under the issuer's key, the floor and its own key, and registered. Restoring is disabled in the profile (the decision T94): an authority with keys refuses it too, unless told otherwise."
 	| authority replica signed digest backup word |
 	authority := self authorityOver: self storeProvisioned.
 	authority ensureGenesisHomes: 1.

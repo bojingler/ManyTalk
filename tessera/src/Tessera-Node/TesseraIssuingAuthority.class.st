@@ -61,8 +61,9 @@ TesseraIssuingAuthority >> apply: aRecord [
 
 { #category : #issuing }
 TesseraIssuingAuthority >> beginWith: signedIssuer [
-	"Begin as the issuer that signedIssuer certifies: under the trust root for which this machine is provisioned, over the issuer's key that it holds. The first floor is signed and recorded, and this machine certified in the role of the identity authority. The same again completes what a stop cut short, and changes nothing else."
+	"Begin as the issuer that signedIssuer certifies: under the trust root for which this machine is provisioned, over the issuer's key that it holds. The first floor is signed and recorded, and this machine certified in the role of the identity authority. The same again completes what a stop cut short, and changes nothing else, in a later lineage too: the step is run again to add homes."
 	self checkAvailable.
+	(store trust lineage ~= 1 and: [ (self issuerOf: 1) signedIssuer = signedIssuer ]) ifTrue: [ ^ self certifyMyself ].
 	(store trust issuerFrom: signedIssuer) publicKey = (suite publicKeyOf: self issuerKeyName)
 		ifFalse: [ ^ TesseraAuthorityRefused new signal: 'the certificate is over another key than the issuer''s here' ].
 	self isBegun ifFalse: [ issuer beginWith: signedIssuer ].
@@ -515,4 +516,16 @@ TesseraIssuingAuthority >> passTo: aLineage fencing: aSession [
 	store := self storeOf: aLineage number.
 	issuer := self issuerOf: aLineage number.
 	issuer scaledAs: before
+]
+
+{ #category : #lineages }
+TesseraIssuingAuthority >> forgetNextStore [
+	"Open what this machine keeps of its trust in the reserved lineage anew when it is next asked for."
+	lineages reserved isNil ifFalse: [ stores removeKey: lineages reserved ifAbsent: [ nil ] ]
+]
+
+{ #category : #journal }
+TesseraIssuingAuthority >> checkJournal [
+	"Signal the fault that stopped my journal's store, where one did: whoever handles the failure of another file asks, since my process does not go on without its journal."
+	journal store isStopped ifTrue: [ TesseraLogFault new signal: 'the journal of the identity authority has stopped' ]
 ]

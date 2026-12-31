@@ -8113,7 +8113,7 @@ What changed:
 
 ## Implementation notes: the issuer of a further lineage (TM9, slice 9g0; 2026-12-31)
 
-An authority with keys can now fence its lineage and serve the next one. Restoring stays disabled in the profile (T95), and no operator can
+An authority with keys can now fence its lineage and serve the next one. Restoring stays disabled in the profile (T94), and no operator can
 order it over the wire yet (slice 9g1).
 
 - **Each lineage has an issuer of its own** (§6.5.3), with its own key pair, enrollment master secret, enrollment records, epochs and floor.
@@ -8143,8 +8143,9 @@ order it over the wire yet (slice 9g1).
 - **Who may ask.** A replica of the group confirms its backup and shows its storage, for its own group, and its machine is the one that the channel
   names. A backup is registered by such a replica, or brought by a caller with the right to restore, since the replicas of a fenced lineage have
   no channel. Every other step is a caller's with that right, giving up a body one with the other right (T92). An administrator has neither.
-- **The switch stays off** (T95). `TesseraAuthorityMain runAuthority:obeying:restoredBy:bodiesGivenUpBy:period:bound:testing:` takes the rights, and
-  the authority refuses every step except in a test's process, which says so on its Transcript. No request leads to the switch.
+- **The switch stays off** (T94). `TesseraAuthorityMain runAuthority:obeying:restoredBy:bodiesGivenUpBy:period:bound:testing:` takes the rights, and
+  the authority refuses every step but one except in a test's process, which says so on its Transcript. No request leads to the switch. The one
+  is a voter's: it registers its backup, since one that was not registered when it was made could never be restored.
 - **The fence names both lineages**, so that an operator never fences for another reservation than the one seen. It ends the operator's own
   channel after the answer. The same step provisions that machine for the new lineage with the roles it had, and the answer names the files to
   carry. Where they cannot be written the fence stands, and the answer says what is left to do at the authority's machine.
@@ -8154,3 +8155,25 @@ order it over the wire yet (slice 9g1).
   they are refused there; a form that tells of the backup comes with the node that reads it (slice 9g3).
 - **Tested** over channels from the backup to the return to service; 19 deliberate breaks, all noticed. An operator's process of its own has not run
   these steps yet: that comes with the backup of a running node, which they start from.
+
+## Implementation notes on a fourth reading (TM9; 2026-12-31)
+
+An independent reader took slices 9g0 and 9g1, asking first who gets a right that is not theirs. What changed:
+
+- **An excluded machine orders no fence.** Its credential stands until the floor passes it, and the fence would have provisioned it for the next
+  lineage, although nothing more may be issued to it (§6.5.3, "Exclusion").
+- **After the fence the authority listens where it did before.** The loop had kept the port's number alone, which is the loopback one, so an authority
+  that was told an address was reached by no other machine. Where somebody took the port meanwhile, it says so and tries again.
+- **The key pairs of a later lineage have names of their own** (`authority.l2`). A pair that a rotation replaced is destroyed by its name at every
+  start; the pair made for lineage 2 had taken such a name, and the next start in lineage 1 destroyed it.
+- **A reservation can be made again** after a home was created, which the fence asks for, and with `reserveAgain:lineage:` where the next issuer's key
+  pair is lost, since the root certifies no second key for one lineage.
+- **`standing` tells of a recovered state**, which no machine made. It had failed for good after the step `recover`.
+- **Giving a body up and showing a storage ask the switch too.** Registering a backup does not, on purpose: see slice 9g1.
+- **A failed write of the next issuer's files** is told, and the step can be asked again: what the machine keeps of that lineage is opened anew. A failure
+  of the authority's own journal ends its process as ever, and is no longer taken for the failure of another file. A store marks itself as
+  stopped only while the failure unwinds, so whoever handles one has to ask afterwards.
+- **A trust journal whose directory is lost stops its machine** in a later lineage as in the first. The machine had started in the lineage before.
+- **Homes are added after a restoration** by the same step as before, with either certificate.
+- **A compaction reads each home's checkpoint once** and not twice; that second pass had come with the repair for nodes of several homes.
+- **Tested** by the reader's cases and three more; 16 deliberate breaks, all noticed, and the earlier ones repeated.

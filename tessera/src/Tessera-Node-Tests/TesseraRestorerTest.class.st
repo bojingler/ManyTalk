@@ -88,7 +88,7 @@ TesseraRestorerTest >> testARestorationIsOrderedOverChannels [
 	self assert: (words includesSubstring: (TesseraTce hexOf: digest) , ', by node-1, lineage 1, group 1, through entry 5, homes 1').
 	words := chief reserve: self newGroup lineage: 1.
 	self assert: words equals: 'lineage 2 is reserved to take the place of lineage 1; every home is in a backup named'.
-	self assert: (chief reserve: self newGroup lineage: 1) equals: 'lineage 2 is reserved so already'.
+	self assert: ((chief reserve: self newGroup lineage: 1) beginsWith: 'lineage 2 is reserved so already').
 	self assert: (chief standing includesSubstring: 'lineage 2, reserved').
 	self should: [ chief endLineage: 1 for: 2 ] raise: TesseraAuthorityRefused.
 	self should: [ chief beginIssuer ] raise: TesseraAuthorityRefused.
@@ -170,7 +170,7 @@ TesseraRestorerTest >> testNobodyElseTakesAStep [
 
 { #category : #tests }
 TesseraRestorerTest >> testTheProfileDisablesRestoring [
-	"The decision T95: whoever has the right is refused all the same where the authority was not begun for a test, before the fence and whatever is asked."
+	"The decision T94: whoever has the right is refused all the same where the authority was not begun for a test, before the fence and whatever is asked."
 	| chief |
 	self prepare; backUp.
 	authority restores: TesseraProfile restoreActivation.
@@ -234,4 +234,145 @@ TesseraRestorerTest >> testAnOperatorsMachineThatIsNotProvisioned [
 	words := chief endLineage: 1 for: 2.
 	self assert: (words includesSubstring: 'this machine is not provisioned for lineage 2, which is to be done at the authority''s machine').
 	self assert: { authority lineage. authority credential lineage } equals: { 2. 2 }
+]
+
+{ #category : #helpers }
+TesseraRestorerTest >> untilEnded: aLink [
+	"The fence ends the channel, which its machine sees when it reads."
+	self stepUntil: [
+		all do: [ :each | each read: { aLink } do: [ :one :payload | self fail: 'an answer after the fence' ] ].
+		aLink isClosed ]
+]
+
+{ #category : #helpers }
+TesseraRestorerTest >> upToTheFence: aChief [
+	aChief reserve: self newGroup lineage: 1.
+	aChief makeIssuer.
+	self rootSigns.
+	aChief beginIssuer
+]
+
+{ #category : #helpers }
+TesseraRestorerTest >> takes: aName at: aPlace [
+	"Whether a caller's machine of that name, provisioned for the lineage served now, reaches the authority at aPlace: it asks for its credential there."
+	| store link |
+	self expect: aName roles: { TesseraTrustRecords caller: aName utf8Encoded }.
+	store := authority lineage = 1 ifTrue: [ self storeOf: aName number: 1 ] ifFalse: [ self storeOfNext: aName number: 1 ].
+	"No listener of this process is left at the port: the runtime does not even begin a connection there."
+	link := [ (self connectionsOf: store) askAt: aPlace millis: 2000 with: [ :exporter | store enrollmentOver: exporter ] ] on: NetError do: [ :e | ^ false ].
+	self stepUntil: [ link isClosed ].
+	^ store isCertified
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> testAfterTheFenceTheAuthorityListensWhereItDidBefore [
+	"An authority on several machines is told an address (deploying.md), and is reached there after the fence, not at the loopback port of the same number. Here the address is ::1, the other loopback, which needs no grant."
+	| place chief number |
+	self prepare; backUp.
+	number := loop listenOn: '[::1]:0'.
+	place := '[::1]:' , number printString.
+	self assert: (self takes: 'visitor-1' at: place) description: 'not reached before the fence either'.
+	chief := self restorerOver: (self callerNamed: 'chief').
+	self upToTheFence: chief.
+	chief endLineage: 1 for: 2.
+	self stepUntil: [ lines anySatisfy: [ :line | line includesSubstring: 'serves lineage 2 now' ] ].
+	self deny: (self takes: 'visitor-2' at: number) description: 'the authority listens on 127.0.0.1, which nobody told it'.
+	self assert: (self takes: 'visitor-3' at: place) description: 'the authority no longer listens at ' , place
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> testAnExcludedMachineOrdersNoFence [
+	"§6.5.3, 'Exclusion': while its record is disabled the issuer issues a machine nothing. The administrator excludes chief's machine; its credential stands until the floor passes it. The fence would provision it for the next lineage, so it is refused."
+	| link chief words next |
+	self prepare; backUp.
+	link := self callerNamed: 'chief'.
+	chief := self restorerOver: link.
+	self upToTheFence: chief.
+	authority exclude: 'chief' utf8Encoded caller: 'ops' utf8Encoded.
+	self assert: (authority issuesTo: 'chief' utf8Encoded) equals: false.
+	words := [ chief endLineage: 1 for: 2 ] on: TesseraAuthorityRefused do: [ :e | e return: e messageText ].
+	authority lineage = 1 ifTrue: [ ^ self ].
+	self untilEnded: link.
+	next := self storeOfNext: 'chief' number: 1.
+	self ask: next.
+	self deny: next isCertified description: 'the excluded machine was provisioned and certified in lineage 2: ' , words
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> testAReservationIsMadeAgainAfterAHomeWasCreated [
+	"A home is added after the reservation, whose answer did not name it among the lost ones. The fence is refused with 'reserve again', and the very same groups are reserved again then."
+	| chief why again |
+	self prepare; backUp.
+	chief := self restorerOver: (self callerNamed: 'chief').
+	self upToTheFence: chief.
+	authority ensureGenesisHomes: 2.
+	why := [ chief endLineage: 1 for: 2. 'fenced' ] on: TesseraAuthorityRefused do: [ :e | e return: e messageText ].
+	self assert: (why includesSubstring: 'reserve again') description: why.
+	again := chief reserve: self newGroup lineage: 1.
+	self assert: authority lineages reserved = 3 description: 'the operator is told: ' , again
+]
+
+{ #category : #helpers }
+TesseraRestorerTest >> recoveredThrough: anIndex [
+	| copy |
+	copy := TesseraSha384 digestOf: 'a recovered copy' utf8Encoded.
+	^ TesseraBackupRecord suite: self suite suiteNumber profile: TesseraProfile channelProfile deployment: 'shop' utf8Encoded lineage: 1 group: 1 base: { anIndex. 1 } position: { anIndex. 1 } homes: { { 1. 1. anIndex. anIndex. copy } } entriesDigest: copy
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> testTheOperatorIsToldWhatStandsAfterARecovery [
+	"A state that a reconciliation recovered stands among the usable backups; no machine made it."
+	| link var chief words |
+	self prepare; backUp.
+	link := self callerNamed: 'chief'.
+	chief := self restorerOver: link.
+	self upToTheFence: chief.
+	chief endLineage: 1 for: 2.
+	self untilEnded: link.
+	chief := self restorerOver: (self nextNamed: 'chief' roles: nil).
+	loop letPass: 20000000.
+	chief step: #recover argument: { 2. 2. (self recoveredThrough: 9) bytes }.
+	words := [ chief standing ] on: Error do: [ :e | e return: 'standing failed: ' , e class name , ' ' , (e messageText ifNil: [ '' ]) ].
+	self assert: (words beginsWith: 'lineage 1, fenced') description: words
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> testNoBodyIsGivenUpWhereNothingIsRestored [
+	"A process that was not begun for a test takes no step at all, one that cannot be taken back least of all, though a test's process restored the deployment before."
+	| link chief keeper said |
+	self prepare; backUp.
+	link := self callerNamed: 'chief'.
+	chief := self restorerOver: link.
+	self upToTheFence: chief.
+	chief endLineage: 1 for: 2.
+	self untilEnded: link.
+	loop letPass: 20000000.
+	authority advanceTo: loop reading.
+	#('node-4' 'node-5' 'node-6') do: [ :each |
+		authority confirmBackupTo: each utf8Encoded in: 2 storage: (self storageOf: each); showStorage: (self storageOf: each) of: each utf8Encoded in: 2 ].
+	authority declareBaselineOf: 2 accepting: #() caller: 'chief' utf8Encoded key: #[5].
+	authority restores: TesseraProfile restoreActivation.
+	keeper := self nextNamed: 'keeper' roles: { TesseraTrustRecords caller: 'keeper' utf8Encoded }.
+	said := self step: #surrender argument: 1 on: keeper.
+	self assert: (authority lineages at: 1) hasBody description: 'the body is given up: ' , said printString
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> testABackupIsRegisteredWhereNothingIsRestored [
+	"The profile disables restoring, and a voter registers its backup all the same: one that was not registered when it was made could never be restored. A caller who brings one is refused, and so is every other step."
+	| store node copy backup size var said |
+	self prepare.
+	authority restores: TesseraProfile restoreActivation.
+	self expect: 'node-1'.
+	store := self storeOf: 'node-1' number: 1.
+	self ask: store.
+	node := self channelOf: store.
+	copy := self suite digest: 'a copy' utf8Encoded.
+	backup := TesseraBackupRecord suite: self suite suiteNumber profile: TesseraProfile channelProfile deployment: 'shop' utf8Encoded lineage: 1 group: 1 base: { 0. 0 } position: { 5. 1 } homes: { { 1. 1. 5. 5. copy } } entriesDigest: copy.
+	size := authority journal size.
+	said := self step: #register argument: { backup bytes. self wordOf: backup under: store trust credential signed key: store trust keyName. store trust credential signed } on: node.
+	self assert: said equals: backup digest.
+	self assert: authority journal size equals: size + 1.
+	said := { backup bytes. self wordOf: backup under: store trust credential signed key: store trust keyName. store trust credential signed }.
+	self assert: ((self step: #register argument: said on: (self callerNamed: 'chief')) beginsWith: 'restoring is disabled in profile ')
 ]

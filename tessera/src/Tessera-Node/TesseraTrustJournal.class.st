@@ -30,16 +30,30 @@ TesseraTrustJournal class >> prefixOf: aLineage [
 
 { #category : #lineages }
 TesseraTrustJournal class >> lineagesOn: aDisk [
-	"The numbers of the lineages of which aDisk holds a journal of mine, ascending."
-	| stem found |
+	"The numbers of the lineages of which aDisk holds a journal of mine, or the file that says that one was begun there (TesseraFileStore begunPath), ascending: a journal whose directory is lost stops the machine that opens it, and is not passed over."
+	| found |
+	found := Set new.
+	(aDisk list: '') do: [ :each | | name |
+		name := each value ifTrue: [ each key ] ifFalse: [ self nameBegunBy: each key ].
+		(name isNil ifTrue: [ nil ] ifFalse: [ self lineageOf: name ]) ifNotNil: [ :number | found add: number ] ].
+	^ found asArray sorted: [ :a :b | a <= b ]
+]
+
+{ #category : #lineages }
+TesseraTrustJournal class >> nameBegunBy: aFileName [
+	"The directory of which the file aFileName says that a store began there, or nil."
+	^ (aFileName endsWith: '-begun') ifTrue: [ aFileName copyFrom: 1 to: aFileName size - 6 ] ifFalse: [ nil ]
+]
+
+{ #category : #lineages }
+TesseraTrustJournal class >> lineageOf: aDirectoryName [
+	"The number of the lineage whose journal has that directory (prefixOf:), or nil."
+	| stem digits number |
+	aDirectoryName = 'trust' ifTrue: [ ^ 1 ].
 	stem := 'trust.l'.
-	found := OrderedCollection new.
-	(aDisk list: '') do: [ :each |
-		(each value and: [ each key = 'trust' ]) ifTrue: [ found add: 1 ].
-		(each value and: [ (each key beginsWith: stem) and: [ each key size > stem size ] ]) ifTrue: [ | digits |
-			digits := (each key copyFrom: stem size + 1 to: each key size) utf8Encoded.
-			(digits allSatisfy: [ :byte | byte between: 48 and: 57 ]) ifTrue: [ | number |
-				number := digits inject: 0 into: [ :sum :byte | sum * 10 + byte - 48 ].
-				(self prefixOf: number) = each key ifTrue: [ found add: number ] ] ] ].
-	^ (found asArray sorted: [ :a :b | a <= b ])
+	((aDirectoryName beginsWith: stem) and: [ aDirectoryName size > stem size ]) ifFalse: [ ^ nil ].
+	digits := (aDirectoryName copyFrom: stem size + 1 to: aDirectoryName size) utf8Encoded.
+	(digits allSatisfy: [ :byte | byte between: 48 and: 57 ]) ifFalse: [ ^ nil ].
+	number := digits inject: 0 into: [ :sum :byte | sum * 10 + byte - 48 ].
+	^ (self prefixOf: number) = aDirectoryName ifTrue: [ number ] ifFalse: [ nil ]
 ]

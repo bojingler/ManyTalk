@@ -166,3 +166,22 @@ TesseraNextIssuerTest >> testTheDoorPassesToTheNextLineage [
 	self assert: { authority lineage. (authority lineages at: 1) fence. (authority lineages at: 1) hasBody } equals: { 2. 1000. false }.
 	(self channelOf: next) isOpen
 ]
+
+{ #category : #tests }
+TesseraNextIssuerTest >> testThePortIsTakenWhileTheDoorPasses [
+	"Between closing its door in lineage 1 and opening it in lineage 2 the authority loses its port to somebody else. Its process goes on and says so once, tries again each second, and says when it listens again."
+	| other said |
+	self backUp; reserve; beginNext; fence.
+	loop connections close.
+	other := TesseraConnections listenerAt: port.
+	loop pass.
+	said := lines select: [ :line | line includesSubstring: 'nobody reaches this machine' ].
+	self assert: said size equals: 1.
+	loop letPass: 1000000; pass; letPass: 1000000; pass.
+	self assert: (lines select: [ :line | line includesSubstring: 'nobody reaches this machine' ]) size equals: 1.
+	other close.
+	loop letPass: 1000000; pass.
+	self assert: lines last equals: 'this machine listens again'.
+	self expect: 'visitor'.
+	self assert: (self ask: (self storeOfNext: 'visitor' number: 1)) isDone
+]

@@ -65,30 +65,46 @@ TesseraRestorationDesk >> carryOut: aName with: anArgument key: aKey by: aCaller
 
 { #category : #private }
 TesseraRestorationDesk >> filesOf: aBlock [
-	"What aBlock answers, given the steps on this process's directories. A file that cannot be written or read does not end the process: the step is refused with the reason, and may be asked again."
+	"What aBlock answers, given the steps on this process's directories. A file that cannot be written or read does not end the process: the step is refused with the reason, and may be asked again. What this machine keeps of the next lineage is opened anew then, since a store in which a write failed serves nothing more. A failure of the authority's own journal ends the process as ever."
+	| var why answer |
 	setup isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'this process writes no files of an issuer' ].
-	^ [ aBlock value: setup ]
-		on: SystemDataError, TesseraTrustUnavailable
-		do: [ :e | ^ TesseraAuthorityRefused new signal: 'the files of the next issuer: ' , (e messageText ifNil: [ e class name ]) ]
+	why := nil.
+	answer := [ aBlock value: setup ]
+		on: SystemDataError, TesseraTrustUnavailable, TesseraLogFault, TesseraStoreRefused
+		do: [ :e |
+			why := e messageText ifNil: [ e class name ].
+			e return: nil ].
+	why isNil ifTrue: [ ^ answer ].
+	"A store stops itself as the failure leaves it, so I ask only now."
+	authority checkJournal; forgetNextStore.
+	^ TesseraAuthorityRefused new signal: 'the files of the next issuer: ' , why
 ]
 
 { #category : #private }
 TesseraRestorationDesk >> fence: aLineage for: aReservedLineage caller: aCaller key: aKey on: aChannel [
-	"Fence aLineage for the one that the operator saw reserved: another reservation since is another decision. { the authority's statement of the fences. what became of the operator's own machine, in words }."
+	"Fence aLineage for the one that the operator saw reserved: another reservation since is another decision. Refused to a machine that was excluded, though its credential still stands: nothing more is issued to it (§6.5.3, 'Exclusion'), and its operator could not go on. { the authority's statement of the fences. what became of the operator's own machine, in words }."
 	| machine record statement |
 	(authority lineage = aLineage and: [ authority lineages reserved ~= aReservedLineage ])
 		ifTrue: [ ^ TesseraAuthorityRefused new signal: 'lineage ' , aReservedLineage printString , ' is not the one reserved to take the place of lineage ' , aLineage printString ].
 	machine := aChannel peer machineId.
 	record := authority issuer enrollmentOf: machine.
+	(record isNil or: [ record isEnabled not ]) ifTrue: [ ^ TesseraAuthorityRefused new signal: 'this machine is excluded, and nothing is issued to it in lineage ' , aReservedLineage printString , ' either: order the fence from another' ].
 	statement := authority fenceLineage: aLineage caller: aCaller key: aKey.
 	^ { statement. (self provision: machine from: record) utf8Encoded }
 ]
 
 { #category : #private }
 TesseraRestorationDesk >> provision: aMachineId from: anEnrollmentRecord [
-	"The fence is made, whatever becomes of this: what fails is said, and is done at the authority's machine then (TesseraTrustSetup expect:roles:)."
+	"The fence is made, whatever becomes of this: what fails is said, and is done at the authority's machine then (TesseraTrustSetup expect:roles:). A failure of the authority's own journal ends its process as ever."
+	| var why words |
 	(authority issuer enrollmentOf: aMachineId) isNil ifFalse: [ ^ 'this machine is provisioned for lineage ' , authority lineage printString , ' already' ].
-	^ [ provisioner value: aMachineId value: anEnrollmentRecord roles ]
+	why := nil.
+	words := [ provisioner value: aMachineId value: anEnrollmentRecord roles ]
 		on: Error
-		do: [ :e | e return: 'this machine is not provisioned for lineage ' , authority lineage printString , ', which is to be done at the authority''s machine: ' , (e messageText ifNil: [ e class name ]) ]
+		do: [ :e |
+			why := e messageText ifNil: [ e class name ].
+			e return: nil ].
+	why isNil ifTrue: [ ^ words ].
+	authority checkJournal.
+	^ 'this machine is not provisioned for lineage ' , authority lineage printString , ', which is to be done at the authority''s machine: ' , why
 ]

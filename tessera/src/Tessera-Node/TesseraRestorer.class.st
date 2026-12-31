@@ -4,7 +4,7 @@ In their order: standing says what there is, the usable backups with their diges
 
 Then, once the machines of the new groups have their backups and run, returnToService:accepting: declares the baseline, with the empty places by name; and at the end giveUpBodyOf:, by a right of its own, says that what the old voters retained is no longer kept.
 
-Each answers lines for the operator, and may be asked again: a request's key is a digest of what it asks, and reserve:lineage: orders nothing where the very same is reserved. What the authority refuses is signalled with its reason (TesseraAuthorityRefused)."
+Each answers lines for the operator, and may be asked again: a request's key is a digest of what it asks, and reserve:lineage: orders nothing where the very same is reserved (reserveAgain:lineage: does). What the authority refuses is signalled with its reason (TesseraAuthorityRefused)."
 Class {
 	#name : #TesseraRestorer,
 	#superclass : #TesseraAdministrator,
@@ -33,7 +33,7 @@ TesseraRestorer >> standing [
 	(what at: 4) do: [ :each |
 		stream
 			nextPutAll: '  '; nextPutAll: (TesseraTce hexOf: each first);
-			nextPutAll: ', by '; nextPutAll: (each at: 2) utf8Decoded;
+			nextPutAll: ((each at: 2) isNil ifTrue: [ ', recovered from what was kept' ] ifFalse: [ ', by ' , (each at: 2) utf8Decoded ]);
 			nextPutAll: ', lineage '; nextPutAll: (each at: 3) printString;
 			nextPutAll: ', group '; nextPutAll: (each at: 4) printString;
 			nextPutAll: ', through entry '; nextPutAll: (each at: 5) printString;
@@ -77,15 +77,28 @@ TesseraRestorer >> listOf: someObjects [
 
 { #category : #steps }
 TesseraRestorer >> reserve: someGroups lineage: aLineage [
-	"Reserve a lineage to take the place of aLineage, the present one: someGroups are its groups, { number. the names of its machines. the digest of its backup, in hexadecimal as standing gives it } each. Nothing changes for the present lineage; a later reservation takes the place of this one, under another number."
-	| groups what same random answer |
-	groups := (someGroups asArray collect: [ :each | {
-		each first.
-		((each at: 2) asArray collect: [ :name | name utf8Encoded ]).
-		TesseraTce bytesFromHex: each last } ]).
+	"Reserve a lineage to take the place of aLineage, the present one: someGroups are its groups, { number. the names of its machines. the digest of its backup, in hexadecimal as standing gives it } each. Nothing changes for the present lineage; a later reservation takes the place of this one, under another number. The very same again orders nothing, unless a home was created since."
+	| groups what same |
+	groups := self groupsFrom: someGroups.
 	what := self step: #standing argument: nil.
 	same := (what at: 3) anySatisfy: [ :each | each first = (what at: 2) and: [ (TesseraTce encode: (each at: 6)) = (TesseraTce encode: groups) ] ].
-	(same and: [ what first = aLineage ]) ifTrue: [ ^ 'lineage ' , (what at: 2) printString , ' is reserved so already' ].
+	(same and: [ what first = aLineage and: [ what at: 9 ] ]) ifTrue: [ ^ 'lineage ' , (what at: 2) printString , ' is reserved so already (reserveAgain:lineage: takes another in its place)' ].
+	^ self reserveAgain: someGroups lineage: aLineage
+]
+
+{ #category : #private }
+TesseraRestorer >> groupsFrom: someGroups [
+	^ someGroups asArray collect: [ :each | {
+		each first.
+		((each at: 2) asArray collect: [ :name | name utf8Encoded ]).
+		TesseraTce bytesFromHex: each last } ]
+]
+
+{ #category : #steps }
+TesseraRestorer >> reserveAgain: someGroups lineage: aLineage [
+	"reserve:lineage: though the very same is reserved: another lineage takes its place, with an issuer of its own, which the trust root certifies anew. For a next issuer whose key pair was lost, since the root certifies no second key for one lineage."
+	| groups random answer |
+	groups := self groupsFrom: someGroups.
 	random := Random new.
 	answer := self step: #reserve argument: { aLineage. groups } key: (ByteArray withAll: ((1 to: 16) collect: [ :each | (random nextInt: 256) - 1 ])).
 	^ 'lineage ' , answer first printString , ' is reserved to take the place of lineage ' , aLineage printString

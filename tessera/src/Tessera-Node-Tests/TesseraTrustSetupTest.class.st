@@ -303,7 +303,7 @@ TesseraTrustSetupTest >> testRotatingWithTrueKeys [
 	| var store var served secrets var loop var keeper var until var order names |
 	(SystemTrust hasKeys and: [ SystemTrust hasSecrets ]) ifFalse: [ ^ self skip: 'no directories of keys and secrets are granted (manytalk test grants scratch ones)' ].
 	suite := TesseraSignedSuite new.
-	names := #('root' 'issuer' 'authority' 'authority.1' 'authority.2' 'node-1' 'node-1.1' 'node-1.2').
+	names := #('root' 'issuer' 'authority' 'authority.1' 'authority.l2' 'node-1' 'node-1.1' 'node-1.2').
 	secrets := { TesseraTrustSuite masterSecretName. 'node-1.p1' }.
 	names do: [ :each | suite destroyKey: each ].
 	secrets do: [ :each | suite destroySecret: each ].
@@ -685,14 +685,14 @@ TesseraTrustSetupTest >> testAFenceNeedsBothKeyPairsOfTheNextLineage [
 	self reserveNext.
 	self beginNextIssuer.
 	self assert: (ring includes: 'issuer.l2').
-	self assert: (ring includes: 'authority.2').
-	#('issuer.l2' 'authority.2') do: [ :each |
+	self assert: (ring includes: 'authority.l2').
+	#('issuer.l2' 'authority.l2') do: [ :each |
 		ring remove: each.
 		self should: [ self fence ] raise: TesseraAuthorityRefused.
 		self assert: self authorityAgain lineage equals: 1.
 		ring add: each ].
 	self fence.
-	self assert: self authorityAgain keyName equals: 'authority.2'
+	self assert: self authorityAgain keyName equals: 'authority.l2'
 ]
 
 { #category : #tests }
@@ -701,7 +701,7 @@ TesseraTrustSetupTest >> testARestorationWithTrueKeys [
 	| names secrets |
 	(SystemTrust hasKeys and: [ SystemTrust hasSecrets ]) ifFalse: [ ^ self skip: 'no directories of keys and secrets are granted (manytalk test grants scratch ones)' ].
 	suite := TesseraSignedSuite new.
-	names := #('root' 'issuer' 'authority' 'node-1.1' 'issuer.l2' 'authority.2' 'node-1' 'node-1.2' 'node-2' 'node-2.1').
+	names := #('root' 'issuer' 'authority' 'node-1.1' 'issuer.l2' 'authority.l2' 'node-1' 'node-1.l2' 'node-2.l2').
 	secrets := #('enrollment' 'enrollment.l2' 'node-1.p1' 'node-1.p1.l2' 'node-2.p1.l2').
 	names do: [ :each | suite destroyKey: each ].
 	secrets do: [ :each | suite destroySecret: each ].
@@ -724,4 +724,281 @@ TesseraTrustSetupTest >> testARestorationWithTrueKeys [
 	self checkEveryPair ] ensure: [
 		names do: [ :each | suite destroyKey: each ].
 		secrets do: [ :each | suite destroySecret: each ] ]
+]
+
+{ #category : #helpers }
+TesseraTrustSetupTest >> whyNoFence [
+	^ [ self fence. nil ] on: TesseraAuthorityRefused do: [ :e | e return: e messageText ]
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testTheNextKeyPairOutlivesAStart [
+	"The authority's machine changed its key once in lineage 1 (rotate:, §6.5.3), so that its first pair is retired, and destroyed by its name at every start. The pair that it makes for lineage 2 has another name, and the fence finds it, each step here being a process of its own."
+	| ring served order |
+	ring := Set with: 'root'.
+	suite := TesseraKeyRingSuite over: ring.
+	self beginAuthority.
+	self enroll: 1.
+	served := self authorityAgain.
+	order := served issuer order: 'authority' utf8Encoded caller: 'ops' utf8Encoded key: #[1].
+	served turn.
+	self assert: served keyWords equals: 'this machine''s key was changed on the order ' , (TesseraTce hexOf: order).
+	self assert: { ring includes: 'authority'. ring includes: 'authority.2' } equals: { false. true }.
+	self reserveNext.
+	self beginNextIssuer.
+	self assert: self whyNoFence isNil description: 'refused: ' , self whyNoFence printString , '; the pairs here: ' , ring asArray printString
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAnotherReservationHasAKeyPairOfItsOwn [
+	"The same where the reservation is replaced by another before the fence."
+	| ring var served |
+	ring := Set with: 'root'.
+	suite := TesseraKeyRingSuite over: ring.
+	self beginAuthority.
+	self enroll: 1.
+	served := self authorityAgain.
+	served issuer order: 'authority' utf8Encoded caller: 'ops' utf8Encoded key: #[1].
+	served turn.
+	self reserveNext.
+	self beginNextIssuer.
+	served := self restoringAuthority.
+	served reserveLineageFor: 1 groups: { { 2. { 'node-8' utf8Encoded }. served lineages usableBackups first first } } caller: 'operator' utf8Encoded key: #[3].
+	(self on: authority) makeNextIssuer.
+	self carry: 'issuer.l3.req' from: authority to: root.
+	(self on: root) certifyIssuer: 'issuer.l3.req'.
+	self carry: 'issuer.l3.cert' from: root to: authority.
+	(self on: authority) beginNextIssuer: 'issuer.l3.cert'.
+	self assert: self whyNoFence isNil description: 'refused: ' , self whyNoFence printString
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAStopAtAnyChangeOfMakingTheNextIssuer [
+	"testAStopAtAnyChangeOfTheFence begins after makeNextIssuer; here the stops are in it."
+	| var stops var done |
+	stops := 0.
+	done := false.
+	[ done ] whileFalse: [
+		self setUp.
+		self beginAuthority.
+		self enroll: 1.
+		self reserveNext.
+		authority changesLeft: stops.
+		done := [ (self on: authority) makeNextIssuer. true ] on: TesseraAuthorityUnavailable, TesseraLogFault, TesseraStoreRefused do: [ :e | e return: false ].
+		authority changesLeft: nil.
+		self assert: self authorityAgain lineage equals: 1.
+		self beginNextIssuer.
+		self fence.
+		self assert: self authorityAgain credential lineage equals: 2.
+		stops := stops + 1 ].
+	self assert: stops > 5 description: stops printString
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testALostTrustOfTheNextLineageStopsTheMachine [
+	"node-1 enrolled in lineage 2, and then the directory trust.l2 is gone. The file beside it says that it was begun, so the machine does not start in lineage 1 instead."
+	| disk answer |
+	self beginAuthority.
+	(self on: authority) makeEnrollmentSecret.
+	self expect: 1; enrollInBand: 1.
+	self reserveNext; beginNextIssuer; fence.
+	self expect: 1; enrollInBand: 1.
+	disk := nodes first.
+	self assert: (TesseraTrustStore newestOn: disk suite: self suite) trust lineage equals: 2.
+	#('trust.l2' 'trust.l2/log') do: [ :directory |
+		(disk list: directory) do: [ :each | each value ifFalse: [ disk delete: directory , '/' , each key ] ] ].
+	answer := [ (TesseraTrustStore newestOn: disk suite: self suite) trust lineage ] on: TesseraLogFault, TesseraTrustRefused do: [ :e | e return: e messageText ].
+	self assert: answer isString description: 'the machine starts in lineage ' , answer printString
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAMachineCertifiedOutOfBandInTheNextLineage [
+	"The three steps of a deployment without an enrollment master secret, after the fence."
+	| disk |
+	self beginAuthority.
+	self enroll: 1.
+	self reserveNext; beginNextIssuer; fence.
+	disk := nodes first.
+	(self on: disk) makeMachine: 'node-1' deployment: 'shop' lineage: 2 issuerMachine: 'authority' root: 'root.pub'.
+	self carry: 'node-1.req' from: disk to: authority.
+	(self on: authority) admit: 'node-1.req' roles: self roles.
+	self carry: 'node-1.cred' from: authority to: disk.
+	(self on: disk) install: 'node-1.cred'.
+	self assert: (TesseraTrustStore newestOn: disk suite: self suite) trust credential lineage equals: 2
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAHomeIsAddedAfterARestoration [
+	"The step that began the authority is run again to add homes (deploying.md), with the certificate of its lineage or with the first one."
+	| said |
+	self beginAuthority.
+	self enroll: 1.
+	self reserveNext; beginNextIssuer; fence.
+	(self on: authority) beginIssuer: 'issuer.l2.cert' voters: 3 leaseMillis: 20000 homes: 2.
+	self assert: (self authorityAgain incarnationOf: 2) equals: 1.
+	said := [ (self on: authority) beginIssuer: 'issuer.cert' voters: 3 leaseMillis: 20000 homes: 3 ] on: TesseraTrustRefused, TesseraAuthorityRefused do: [ :e | e return: 'refused: ' , e messageText ].
+	self deny: (said beginsWith: 'refused') description: said
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAStopAfterTheFenceBeforeTheOperatorIsProvisioned [
+	"The process ends between the fence and what follows it; the operator's machine gets its files by the steps at the authority's machine."
+	self beginAuthority.
+	(self on: authority) makeEnrollmentSecret.
+	self expect: 1; enrollInBand: 1.
+	self reserveNext; beginNextIssuer; fence.
+	self assert: (self authorityAgain issuer enrollmentOf: 'node-1' utf8Encoded) isNil.
+	self expect: 1.
+	self assert: (self enrollInBand: 1) trust credential lineage equals: 2
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testTheNextIssuerIsMadeAgainAfterAWriteThatFailed [
+	"One write of the authority's disk fails with SystemDataError, whichever, the disk is well again, and the operator asks again: the step is refused once and made then, and the process goes on."
+	| var count var done ends |
+	ends := OrderedCollection new.
+	count := 0.
+	done := false.
+	[ done ] whileFalse: [ | served desk ask first second |
+		self setUp.
+		authority failingWith: SystemDataError.
+		self beginAuthority.
+		self enroll: 1.
+		self reserveNext.
+		served := self restoringAuthority.
+		desk := TesseraRestorationDesk authority: served setup: (self on: authority) provisioning: [ :machine :roles | self fail: 'no machine is provisioned here' ].
+		ask := [ [ desk answer: { #makeIssuer. nil. #[7] } on: (TesseraStatedChannel callerNamed: 'operator'). 'made' ]
+			on: Error
+			do: [ :e | e return: (e class == TesseraAuthorityRefused ifTrue: [ 'refused' ] ifFalse: [ e class name , ': ' , (e messageText ifNil: [ '' ]) ]) ] ].
+		authority changesLeft: count.
+		first := ask value.
+		authority changesLeft: nil.
+		second := ask value.
+		done := first = 'made'.
+		second = 'made' ifFalse: [ ends add: { count. first. second } ].
+		count := count + 1 ].
+	self assert: ends isEmpty description: ends size printString , ' of ' , count printString , ' changes; the first: ' , (ends isEmpty ifTrue: [ '' ] ifFalse: [ ends first printString ])
+]
+
+{ #category : #helpers }
+TesseraTrustSetupTest >> fenceStoppedFrom: aStart [
+	"The fence as the desk carries it out, node-1 being the operator's machine. The process ends before any change of the disk that the fence or the provisioning after it makes. The next start serves one lineage, and the operator's machine enrolls in the one that began, by the steps at the authority's machine."
+	| var stops var done |
+	stops := aStart.
+	done := false.
+	[ done ] whileFalse: [ | served desk |
+		self setUp.
+		self beginAuthority.
+		(self on: authority) makeEnrollmentSecret.
+		self expect: 1; enrollInBand: 1.
+		self reserveNext; beginNextIssuer.
+		served := self restoringAuthority.
+		desk := TesseraRestorationDesk
+			authority: served
+			setup: (self on: authority)
+			provisioning: [ :machine :roles | (self on: authority) handOver: machine utf8Decoded number: (served expect: machine roles: roles) by: served ].
+		authority changesLeft: stops.
+		done := [ | answer |
+			answer := TesseraAuthorityWire answerFrom: (desk answer: { #fence. { 1. 2 }. #[2] } on: (TesseraStatedChannel new setMachine: 'node-1' utf8Encoded role: (TesseraTrustRecords caller: 'operator' utf8Encoded))).
+			((answer at: 3) at: 2) utf8Decoded beginsWith: 'provisioned node-1' ] on: Error do: [ :e | e return: false ].
+		authority changesLeft: nil.
+		self authorityAgain lineage = 1 ifTrue: [ self fence ].
+		self assert: self authorityAgain credential lineage equals: 2.
+		self expect: 1.
+		self assert: (self enrollInBand: 1) trust credential lineage equals: 2.
+		stops := stops + 5 ].
+	self assert: stops > 8 description: stops printString
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAStopInTheFenceAndTheOperatorsProvisioning1 [
+	self fenceStoppedFrom: 0
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAStopInTheFenceAndTheOperatorsProvisioning2 [
+	self fenceStoppedFrom: 1
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAStopInTheFenceAndTheOperatorsProvisioning3 [
+	self fenceStoppedFrom: 2
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAStopInTheFenceAndTheOperatorsProvisioning4 [
+	self fenceStoppedFrom: 3
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAStopInTheFenceAndTheOperatorsProvisioning5 [
+	self fenceStoppedFrom: 4
+]
+
+{ #category : #restoring }
+TesseraTrustSetupTest >> deskOf: anAuthority [
+	"The steps of a restoration in the process of anAuthority, node-1 being the machine that asks."
+	^ TesseraRestorationDesk
+		authority: anAuthority
+		setup: (self on: authority)
+		provisioning: [ :machine :roles | (self on: authority) handOver: machine utf8Decoded number: (anAuthority expect: machine roles: roles) by: anAuthority ]
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAFailureOfTheJournalIsNoRefusal [
+	"One write of the authority's disk fails, whichever, while the next issuer begins or the lineage is fenced. Where it was the journal's, no answer goes out as if the process could go on: the step signals what ends it. A failure of another file is told to the operator."
+	#(#beginIssuer #fence) do: [ :step | | var count var done var refused var ended |
+		count := 0.
+		done := false.
+		refused := 0.
+		ended := 0.
+		[ done ] whileFalse: [ | served said |
+			self setUp.
+			authority failingWith: SystemDataError.
+			self beginAuthority.
+			(self on: authority) makeEnrollmentSecret.
+			self expect: 1; enrollInBand: 1.
+			self reserveNext.
+			(self on: authority) makeNextIssuer.
+			self carry: 'issuer.l2.req' from: authority to: root.
+			(self on: root) certifyIssuer: 'issuer.l2.req'.
+			self carry: 'issuer.l2.cert' from: root to: authority.
+			step == #fence ifTrue: [ (self on: authority) beginNextIssuer: 'issuer.l2.cert' ].
+			served := self restoringAuthority.
+			authority changesLeft: count.
+			said := [ | answer |
+				answer := TesseraAuthorityWire answerFrom: ((self deskOf: served)
+					answer: { step. (step == #fence ifTrue: [ { 1. 2 } ] ifFalse: [ nil ]). #[2] }
+					on: (TesseraStatedChannel new setMachine: 'node-1' utf8Encoded role: (TesseraTrustRecords caller: 'operator' utf8Encoded))).
+				step == #fence ifTrue: [ ((answer at: 3) at: 2) utf8Decoded ] ifFalse: [ 'begun' ] ]
+					on: Error
+					do: [ :e | e return: e class name ].
+			authority changesLeft: nil.
+			done := said = 'begun' or: [ said beginsWith: 'provisioned node-1' ].
+			served journal store isStopped
+				ifTrue: [
+					ended := ended + 1.
+					self assert: (#('TesseraLogFault' 'SystemDataError') includes: said asString) description: step , ' ' , count printString , ': ' , said ]
+				ifFalse: [ done ifFalse: [ refused := refused + 1 ] ].
+			count := count + 1 ].
+		self assert: ended > 0.
+		step == #fence ifTrue: [ self assert: refused > 0 ] ]
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testADamagedTrustOfTheNextLineageIsToldToTheOperator [
+	"What this machine keeps of the lineage to come is damaged before the fence: the step is refused with the reason, and the process goes on serving the present lineage."
+	| served path said |
+	self beginAuthority.
+	self enroll: 1.
+	self reserveNext.
+	(self on: authority) makeNextIssuer.
+	path := 'trust.l2/log/' , (authority list: 'trust.l2/log') first key.
+	authority damage: path at: 40.
+	served := self restoringAuthority.
+	said := [ (self deskOf: served) answer: { #makeIssuer. nil. #[2] } on: (TesseraStatedChannel callerNamed: 'operator'). 'made' ]
+		on: TesseraAuthorityRefused
+		do: [ :e | e return: e messageText ].
+	self assert: (said beginsWith: 'the files of the next issuer: ') description: said.
+	self assert: { served isStopped. served lineage } equals: { false. 1 }
 ]

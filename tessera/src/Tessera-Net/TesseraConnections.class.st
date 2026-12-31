@@ -431,3 +431,13 @@ TesseraConnections >> holdsBack: aLink [
 	"Whether the peer of aLink is to take what waits for it before it is heard again (§6.5.4, 'A peer that does not read'; the unsent bound, TesseraChannelLink crowdedBytes): whoever asks and does not read takes this machine's memory no further. It holds on either side of a channel; of the side that made one TesseraChannelLink lookAt: then counts no silence."
 	^ aLink isCrowded
 ]
+
+{ #category : #places }
+TesseraConnections class >> place: aPlace withPort: aNumber [
+	"aPlace with the port aNumber, which a listener there answered, in place of the one it names, which may have been 0."
+	| var colon |
+	aPlace isString ifFalse: [ ^ aNumber ].
+	colon := aPlace size.
+	[ (aPlace at: colon) ~= $: ] whileTrue: [ colon := colon - 1 ].
+	^ (aPlace copyFrom: 1 to: colon) , aNumber printString
+]

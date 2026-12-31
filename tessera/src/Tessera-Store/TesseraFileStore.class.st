@@ -763,11 +763,19 @@ TesseraFileStore >> writeCheckpoint: someBytes home: aHome cut: anIndex sum: aSu
 { #category : #checkpoints }
 TesseraFileStore >> compactThrough: aCut by: anIncarnation [
 	"Drop the entries through aCut, a qualifying checkpoint's cut (§2.4, §5.1), when the copy of every home of my group covers it — each one's cut at aCut or later, its content read back and verified now (coveredCut) — and never further (L1015), so that the group's log keeps whatever one of its homes still needs: the base and its entry's term written first, then the segments wholly at or below it deleted, so that a crash between the two leaves segments open deletes. The bytes the entries took are free again (L2562). A cut I cannot drop through changes nothing. Answers my base."
-	| covered cutTerm |
+	| covered |
 	self checkWriter: anIncarnation.
 	(aCut > base and: [ aCut <= self lastIndex ]) ifFalse: [ ^ base ].
 	covered := self coveredCut.
 	(covered notNil and: [ covered >= aCut ]) ifFalse: [ ^ base ].
+	^ self dropThrough: aCut
+]
+
+{ #category : #checkpoints }
+TesseraFileStore >> dropThrough: aCut [
+	"Drop the entries through aCut, which every home's copy was found to cover just now."
+	| cutTerm |
+	(aCut > base and: [ aCut <= self lastIndex ]) ifFalse: [ ^ base ].
 	cutTerm := (self entryAt: aCut) term.
 	baseHomes := self checkpointHomes.
 	self writeBase: aCut term: cutTerm.
@@ -1154,7 +1162,7 @@ TesseraFileStore >> compactThrough: aCut home: aHome by: anIncarnation [
 	(own notNil and: [ (own at: 2) >= aCut ]) ifFalse: [ ^ base ].
 	covered := self coveredCut.
 	covered isNil ifTrue: [ ^ base ].
-	^ self compactThrough: (aCut min: covered) by: anIncarnation
+	^ self dropThrough: (aCut min: covered)
 ]
 
 { #category : #checkpoints }

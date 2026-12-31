@@ -56,9 +56,9 @@ TesseraTrustStore >> applyProvisioning: aRecord [
 
 { #category : #'key pairs' }
 TesseraTrustStore >> freeKeyName [
-	"The machine's own name for its first key pair, then the name with a number. A pair that this machine holds and I have no record of was made just before a stop: nothing was asked for over it, and its name is passed over."
+	"The machine's own name for its first key pair, in a later lineage with the lineage's suffix, then that name with a number: a pair that a rotation replaced is destroyed at every start by its name (destroyRetiredKeys), so no store may use a name that another lineage's has retired. A pair that this machine holds and I have no record of was made just before a stop: nothing was asked for over it, and its name is passed over."
 	| var count var name first |
-	first := TesseraTrustSuite keyNameOfMachine: trust machineId.
+	first := (TesseraTrustSuite keyNameOfMachine: trust machineId) , (TesseraTrustSuite suffixOf: trust lineage).
 	name := first.
 	count := 1.
 	[ (self publicKeyOf: name) notNil or: [ suite holdsKey: name ] ] whileTrue: [

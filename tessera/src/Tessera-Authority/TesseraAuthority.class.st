@@ -859,7 +859,7 @@ TesseraAuthority >> checkRestores [
 
 { #category : #restoring }
 TesseraAuthority >> registerBackup: someBytes statement: signedStatement credential: signedCredential [
-	"Register the backup that someBytes describe (BKUP, TesseraBackupRecord) when it is made (§6.5.5, 'Artifacts that outlive their group'), recorded before I answer its digest; a repeat is answered so too. signedStatement is the word of a replica of its group about it, of type 11: subject [null, null, group], fence [7, servingEpoch], body the digest, all in the lineage backed up. It is verified now, against the credential that the replica shows and the floor of that lineage, and never again. Refused where the two do not speak of one deployment, lineage and group, for homes I never issued, and as TesseraLineages registrationOf:by:at: says."
+	"Register the backup that someBytes describe (BKUP, TesseraBackupRecord) when it is made (§6.5.5, 'Artifacts that outlive their group'), recorded before I answer its digest, whether I restore or not, since one that was not registered can never be restored; a repeat is answered so too. signedStatement is the word of a replica of its group about it, of type 11: subject [null, null, group], fence [7, servingEpoch], body the digest, all in the lineage backed up. It is verified now, against the credential that the replica shows and the floor of that lineage, and never again. Refused where the two do not speak of one deployment, lineage and group, for homes I never issued, and as TesseraLineages registrationOf:by:at: says."
 	| backup statement signer its record |
 	self checkAvailable.
 	backup := TesseraBackupRecord fromBytes: someBytes.
@@ -915,7 +915,7 @@ TesseraAuthority >> fenceLineage: aLineage caller: aCallerIdentity key: aKey [
 	"End aLineage, the present one, for good, and begin the one reserved in its place (§6.4.3, step 2), an act that cannot be taken back (§6.3). It is one record: from it on I issue no session and give no lease in aLineage, every session it issued is closed against new execution, and the highest session ID it issued is its fence S_fence. Refused where a home was created, or registered in a backup, since the reservation, whose answer did not name it among the lost ones. Answers my statement of the fences (fenceStatement)."
 	self checkRestorer: aCallerIdentity.
 	(lineages fenceOf: aLineage at: nextSession - 1 caller: aCallerIdentity key: aKey at: clock) ifNotNil: [ :record |
-		nextHome > reservedAt ifTrue: [ ^ TesseraAuthorityRefused new signal: 'home ' , reservedAt printString , ' was created since the reservation, which does not say what becomes of it: reserve again' ].
+		self reservationIsCurrent ifFalse: [ ^ TesseraAuthorityRefused new signal: 'home ' , reservedAt printString , ' was created since the reservation, which does not say what becomes of it: reserve again' ].
 		self checkSuccessor.
 		self record: record.
 		self lineageBegan ].
@@ -966,6 +966,7 @@ TesseraAuthority >> showStorage: aStorage of: aMachineId in: aGroup [
 	"The machine says that it runs on aStorage, as it does while its lineage waits for its baseline (the approved formats, 7), and is answered with my statement of the fences, from which it learns that the lineage is in service. Nothing is recorded. Refused for another storage than the one confirmed for its place."
 	| place |
 	self checkAvailable.
+	self checkRestores.
 	place := { aGroup. aMachineId }.
 	(aStorage notNil and: [ (lineages storageOf: place) = aStorage ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'that storage is not the one confirmed for the place' ].
 	lineages show: place at: clock.
@@ -991,6 +992,7 @@ TesseraAuthority >> declareBaselineOf: aLineage accepting: somePlaces caller: aC
 TesseraAuthority >> giveUpBodyOf: aLineage caller: aCallerIdentity key: aKey [
 	"What the voters of the fenced lineage aLineage retained is given up (§6.4.3, 'Giving the body up'), an act that cannot be taken back, by a right of its own (restoredBy:bodiesGivenUpBy:): from now on every one of them counts as not retained, and what they could still have settled stays open for good. The fence stays. Answers aLineage."
 	self checkAvailable.
+	self checkRestores.
 	((relinquishers ifNil: [ #() ]) includes: aCallerIdentity) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'this caller is not authorized to give up a lineage''s body' ].
 	(lineages surrenderOf: aLineage caller: aCallerIdentity key: aKey at: clock) ifNotNil: [ :record | self record: record ].
 	^ aLineage
@@ -1056,7 +1058,7 @@ TesseraAuthority >> lineageBegan [
 
 { #category : #restoring }
 TesseraAuthority >> standingOfLineages [
-	"What an operator is told before and between the steps of a restoration: { my lineage. the one reserved, or nil. every lineage { number. serving epoch. fence or nil. whether its baseline is declared. whether its body is kept. its groups { number. machines. digest of the backup it starts from, or nil } each }. the usable backups, the newest at most that number (TesseraLineages usableBackups). how many there are. the empty places of my lineage, { group. machine } each. the homes that no usable backup holds. how many microseconds it takes until nothing of a fenced lineage can hold a lease }."
+	"What an operator is told before and between the steps of a restoration: { my lineage. the one reserved, or nil. every lineage { number. serving epoch. fence or nil. whether its baseline is declared. whether its body is kept. its groups { number. machines. digest of the backup it starts from, or nil } each }. the usable backups, the newest at most that number (TesseraLineages usableBackups). how many there are. the empty places of my lineage, { group. machine } each. the homes that no usable backup holds. how many microseconds it takes until nothing of a fenced lineage can hold a lease. whether a fence for the reserved lineage would not be refused for a home created since the reservation }."
 	| usable held |
 	self checkAvailable.
 	usable := lineages usableBackups.
@@ -1076,5 +1078,12 @@ TesseraAuthority >> standingOfLineages [
 		usable size.
 		(lineages emptyPlacesAt: clock) asArray.
 		(incarnations keys reject: [ :each | held includes: each ]) asArray sorted: [ :a :b | a <= b ].
-		0 max: lineages activationAt - clock }
+		0 max: lineages activationAt - clock.
+		lineages reserved notNil and: [ self reservationIsCurrent ] }
+]
+
+{ #category : #restoring }
+TesseraAuthority >> reservationIsCurrent [
+	"Whether no home was created since the last reservation, whose answer named the homes that would be lost."
+	^ nextHome <= reservedAt
 ]

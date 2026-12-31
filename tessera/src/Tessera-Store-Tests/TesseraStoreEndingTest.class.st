@@ -602,3 +602,19 @@ TesseraStoreEndingTest >> testNoCheckpointsGoWhereOneFailsItsChecksum [
 	[ node sendSnapshotTo: 2 into: actions ] on: TesseraLogFault do: [ :e | e return: nil ].
 	self assert: actions isEmpty
 ]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testACompactionReadsEachCheckpointOnce [
+	"Four homes, each with a copy of the same cut: every one is read whole and verified before the log's prefix goes, once."
+	| disk store reads |
+	disk := TesseraCountingDisk empty.
+	store := TesseraFileStore node: 1 disk: disk quota: 10000000.
+	store homes: #(2 3 4 5).
+	store attach: 1.
+	1 to: 8 do: [ :i | store append: (TesseraLogEntry group: 'g' utf8Encoded term: 1 index: i home: i - 1 \\ 4 + 2 type: #noOp payload: #[1 2 3]) by: 1 ].
+	#(2 3 4 5) do: [ :home | store putCheckpoint: #[1 2 3] home: home cut: 8 by: 1 ].
+	reads := disk checkpointReads.
+	store compactThrough: 7 home: 2 by: 1.
+	self assert: store base equals: 7.
+	self assert: disk checkpointReads - reads <= 4 description: (disk checkpointReads - reads) printString , ' reads for four homes'
+]

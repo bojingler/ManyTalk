@@ -12,7 +12,7 @@ My clock (reading) is the authority's clock as its journal's replay left it plus
 Class {
 	#name : #TesseraAuthorityLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'authority', 'home', 'inbox', 'connections', 'port', 'asked', 'origin', 'base', 'stopped', 'events', 'sweptAt', 'desk', 'told', 'announcer', 'staying', 'toldNow', 'heldActs', 'setup', 'reachMicros', 'riseBy', 'coming', 'keyWords' ],
+	#instVars : [ 'authority', 'home', 'inbox', 'connections', 'port', 'asked', 'origin', 'base', 'stopped', 'events', 'sweptAt', 'desk', 'told', 'announcer', 'staying', 'toldNow', 'heldActs', 'setup', 'reachMicros', 'riseBy', 'coming', 'keyWords', 'place', 'awaitsDoor' ],
 	#category : 'Tessera-Node'
 }
 
@@ -120,13 +120,14 @@ TesseraAuthorityLoop >> lease: aRequest from: aLink [
 
 { #category : #connections }
 TesseraAuthorityLoop >> listenOn: aPort [
-	"Listen on the loopback port aPort, 0 for one the system chooses, for the machines of the deployment, each in its role, and for those that ask for a key to be certified; answer the port."
+	"Listen at the place aPort (TesseraConnections), whose port may be 0 for one the system chooses, for the machines of the deployment, each in its role, and for those that ask for a key to be certified; answer the port."
 	connections endIdleAfter: TesseraConnections idleMicros.
 	port := connections
 		listenOn: aPort
 		admitting: [ :context | TesseraWireRoles admitsAtAuthority: context group: self group ]
 		whenOpen: nil
 		desk: self.
+	place := TesseraConnections place: aPort withPort: port.
 	^ port
 ]
 
@@ -197,7 +198,7 @@ TesseraAuthorityLoop >> restart [
 	"The authority's process starts again (tests): the authority over the same journal (TesseraAuthority restart), my clock from the reading it replays, listening on the same port."
 	authority restart.
 	self startClock.
-	self listenOn: port.
+	self listenOn: place.
 	self note: #(#restarted)
 ]
 
@@ -245,6 +246,7 @@ TesseraAuthorityLoop >> sweep [
 	now := self reading.
 	now - sweptAt < 1000000 ifTrue: [ ^ self ].
 	sweptAt := now.
+	awaitsDoor == true ifTrue: [ self listenAgain ].
 	authority closeExpiredAt: now.
 	authority turn.
 	self tellKeyWords
@@ -493,7 +495,7 @@ TesseraAuthorityLoop >> isInItsLineage [
 
 { #category : #lineages }
 TesseraAuthorityLoop >> followLineage [
-	"Where the authority serves another lineage than my connections speak in, close them all and listen on the same port as this machine is certified in the lineage it serves now: an opening, a request for a credential and every channel names its lineage (R9.4, R9.5), so no machine of the fenced one comes in again, whatever it still holds. What waited for an answer there gets none. Credentials are asked for under the new issuer's own enrollment master secret, where this machine holds one."
+	"Where the authority serves another lineage than my connections speak in, close them all and listen at the same place as this machine is certified in the lineage it serves now: an opening, a request for a credential and every channel names its lineage (R9.4, R9.5), so no machine of the fenced one comes in again, whatever it still holds. What waited for an answer there gets none. Credentials are asked for under the new issuer's own enrollment master secret, where this machine holds one."
 	| waited |
 	self isInItsLineage ifTrue: [ ^ self ].
 	waited := heldActs size + asked size.
@@ -510,7 +512,7 @@ TesseraAuthorityLoop >> followLineage [
 		desk := (authority trust suite holdsSecret: authority masterSecretName) ifTrue: [ authority deskWith: authority masterSecretName ] ifFalse: [ nil ] ].
 	announcer isNil ifFalse: [
 		announcer value: 'this machine serves lineage ' , authority lineage printString , ' now' , (desk isNil ifTrue: [ ', and certifies no machine over a connection: it holds no enrollment master secret of it' ] ifFalse: [ '' ]) ].
-	port = 0 ifFalse: [ self listenOn: port ].
+	port = 0 ifFalse: [ self listenAgain ].
 	self note: { #lineage. authority lineage. waited }
 ]
 
@@ -544,4 +546,15 @@ TesseraAuthorityLoop >> facts [
 TesseraAuthorityLoop >> announcing: aBlock [
 	"aBlock is given each line for the deployment's operator, where I certify no machine over a connection too (enrollingWith:announcing:)."
 	announcer := aBlock
+]
+
+{ #category : #lineages }
+TesseraAuthorityLoop >> listenAgain [
+	"Listen where I did, after the fence. Somebody else may have taken the port since I closed it: that does not end my process, which is said, and tried again once a second (sweep)."
+	| failed |
+	failed := [ self listenOn: place. false ] on: NetError do: [ :e |
+		(awaitsDoor == true or: [ announcer isNil ]) ifFalse: [ announcer value: 'nobody reaches this machine: ' , (e messageText ifNil: [ e class name ]) ].
+		e return: true ].
+	(awaitsDoor == true and: [ failed not and: [ announcer notNil ] ]) ifTrue: [ announcer value: 'this machine listens again' ].
+	awaitsDoor := failed
 ]
