@@ -1293,23 +1293,35 @@ fn a_listener_listens_on_its_one_address() {
         if address == other {
             continue;
         }
-        let port = TcpListener::bind((address, 0))
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let place = SocketAddr::new(address, port);
-        let eval = format!(
-            "| l | l := NetListener onAddress: '{address}' port: {port}. \
-             (l acceptTimeout: 60000) close. (l acceptTimeout: 60000) isNil"
-        );
-        let child = started(&image, &[], "--listen", place, &eval);
-        drop(arrive(place));
-        let refused = TcpStream::connect((other, port)).expect_err("nobody listens there");
-        assert_eq!(refused.kind(), ErrorKind::ConnectionRefused, "{address}");
-        drop(arrive(place));
-        let output = child.wait_with_output().expect("the image's end");
-        assert_eq!(stdout(&output), "false\n", "{address}: {}", stderr(&output));
+        for attempt in 1.. {
+            let port = TcpListener::bind((address, 0))
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            let place = SocketAddr::new(address, port);
+            let eval = format!(
+                "| l | l := NetListener onAddress: '{address}' port: {port}. \
+                 (l acceptTimeout: 60000) close. (l acceptTimeout: 60000) isNil"
+            );
+            let child = started(&image, &[], "--listen", place, &eval);
+            drop(arrive(place));
+            let refused = TcpStream::connect((other, port));
+            drop(arrive(place));
+            let output = child.wait_with_output().expect("the image's end");
+            // Somebody else may take the port before the image listens on it, another test of this
+            // binary for one (a full check of 2026-12-31): then it was theirs that was reached.
+            if attempt < 5 && stderr(&output).contains("cannot listen on") {
+                println!(
+                    "port {port} was taken before the image listened on it: again with another"
+                );
+                continue;
+            }
+            assert_eq!(stdout(&output), "false\n", "{address}: {}", stderr(&output));
+            let refused = refused.expect_err("nobody listens there");
+            assert_eq!(refused.kind(), ErrorKind::ConnectionRefused, "{address}");
+            break;
+        }
     }
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
