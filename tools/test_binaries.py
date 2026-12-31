@@ -35,11 +35,15 @@ This tool runs **the same executables with the same arguments**, several at once
   synchronous network's under 2 s, the heap's best of runs under 2 s and its collections under 10 s,
   the scheduler's limits, the count-up's 100 ms budget that ``run.rs`` reads the reason of (it read
   ``#budget`` for ``#memory`` beside the others in this slice's second check), the server's waits,
-  the Windows timer's under 5 s, TESSERA's groups of real processes, which wait with a patience (each of three
-  checks beside the lanes failed in another one of them), and its gate's (one of them passed alone and failed beside
-  three other binaries on four hardware threads) — run one at a time with nothing else beside them, as ``cargo test``
+  the Windows timer's under 5 s, the supervisor's, which sizes its work by the machine's speed (it changed twice
+  beside TESSERA's groups) — run one at a time with nothing else beside them, as ``cargo test``
   ran every binary: ``--select solo`` (check.sh's quiet tail, after its lanes), ``--select shared``
   every other (lane T), ``all`` (the default) the shared first, then the solo ones alone.
+- **Alone on a small machine** (``SOLO_BELOW``): TESSERA's groups of real processes and its gate run beside the
+  others on a machine of 16 hardware threads or more, and alone on a smaller one: one of the gate's tests passed alone
+  and failed beside three other binaries on four hardware threads. Three whole checks beside the lanes passed on 32
+  (124 to 135 s and 90 to 115 s, alone 104 and 90). They had failed there in one test each before, for a fault of
+  TESSERA's that load brought out: a leader that stood against itself.
 - **At once** (``AT_ONCE``): a binary whose tests each start processes of their own runs at most so many of them
   at a time, and at most half as many as the machine has hardware threads, below cargo's default threads:
   TESSERA's node tests, twenty with about five processes each, take 104 s alone at 8, 12 and 32 at once, and on
@@ -103,8 +107,11 @@ DEFAULT_JOBS = 4
 SOLO = frozenset({
     "manytalk/test/run", "manytalk/test/serve", "mt-interp/test/executor", "mt-net/test/pool",
     "mt-net/test/sync_net", "mt-heap/test/properties", "mt-heap/lib/mt_heap", "mt-sched/lib/mt_sched",
-    "mt-platform/lib/mt_platform", "manytalk/test/tessera_nodes", "manytalk/test/tessera_gate",
+    "mt-platform/lib/mt_platform", "manytalk/test/supervisor",
 })
+# The binaries run alone on a machine with fewer hardware threads than this (module documentation, "Alone on a
+# small machine"), by key.
+SOLO_BELOW = {"manytalk/test/tessera_nodes": 16, "manytalk/test/tessera_gate": 16}
 # The most tests of a binary that run at once, on however large a machine (module documentation, "At
 # once"), by key.
 AT_ONCE = {"manytalk/test/tessera_nodes": 8}
@@ -158,7 +165,10 @@ class Binary:
 
     @property
     def solo(self) -> bool:
-        """Whether it runs alone: a binary in ``SOLO``, unless its shared part."""
+        """Whether it runs alone: a binary in ``SOLO``, unless its shared part, and one in ``SOLO_BELOW`` on a
+        machine with fewer hardware threads."""
+        if self.whole_key in SOLO_BELOW:
+            return machine.facts().parallelism < SOLO_BELOW[self.whole_key]
         return self.whole_key in SOLO and self.part != "shared"
 
     def part_args(self) -> list[str]:

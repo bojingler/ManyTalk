@@ -223,9 +223,10 @@ and pass criteria as when they ran one after another.
   answered, and the failing ones are named again with the cargo line that reruns each alone. The
   binaries whose tests time themselves against an upper bound (`SOLO`: the executor's windows, the
   pool's and the network's 2 s, the heap's property and collection bounds, the scheduler's limits,
-  the count-up's 100 ms budget in `run.rs`, the server's waits, the Windows timer, TESSERA's groups of
-  real processes, at most eight of whose tests run at once and at most half as many as the machine has
-  hardware threads: `AT_ONCE`, and its gate's) run one at a
+  the count-up's 100 ms budget in `run.rs`, the server's waits, the Windows timer, the
+  supervisor's work sized by the machine's speed; on a machine of fewer than 16 hardware threads also TESSERA's
+  groups of real processes and its gate, `SOLO_BELOW`; at most eight of the groups' tests run at once and at most
+  half as many as there are hardware threads, `AT_ONCE`) run one at a
   time with nothing beside them, after the lanes (`--select solo`), as `cargo test` ran every
   binary: beside the others, `run.rs` read its count-up's budget spent where it expects the
   memory's reason (this slice's second check). Since slice WS-K85 the executor's six

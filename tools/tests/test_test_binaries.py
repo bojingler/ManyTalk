@@ -256,13 +256,12 @@ class AtOnceTests(unittest.TestCase):
     """A binary of AT_ONCE runs so many of its tests at a time, or fewer where cargo's default or half the
     machine's hardware threads are fewer."""
 
-    def test_the_node_tests_run_alone_and_eight_at_a_time_at_most(self):
+    def test_the_node_tests_run_eight_at_a_time_at_most_and_alone_on_a_small_machine(self):
         nodes, other = tb.binaries_of("\n".join([
             message("manytalk", "test", "tessera_nodes", "tests/tessera_nodes.rs", "/w/target/debug/deps/tessera_nodes-1"),
             message("mt-a", "test", "alpha", "tests/alpha.rs", "/w/target/debug/deps/alpha-2")]))
         if nodes.name != "tessera_nodes":
             nodes, other = other, nodes
-        self.assertTrue(nodes.solo)
         for hardware, given, at_once in ((128, "", "8"), (16, "", "8"), (16, "32", "8"), (16, "2", "2"),
                                          (12, "", "6"), (4, "", "2"), (4, "16", "2"), (3, "", "1"), (1, "", "1")):
             facts = tb.replace(tb.machine.facts(), parallelism=hardware)
@@ -271,7 +270,11 @@ class AtOnceTests(unittest.TestCase):
                 environ = {"RUST_TEST_THREADS": given} if given else {}
                 self.assertEqual(tb.child_env(nodes, environ)["RUST_TEST_THREADS"], at_once)
                 self.assertNotIn("RUST_TEST_THREADS", tb.child_env(other, {}))
-        self.assertLessEqual(set(tb.AT_ONCE), tb.SOLO)
+                self.assertEqual((nodes.solo, other.solo), (hardware < 16, False))
+                self.assertEqual([b.name for b in tb.selected([nodes, other], "solo")],
+                                 ["tessera_nodes"] if hardware < 16 else [])
+        self.assertLessEqual(set(tb.AT_ONCE), set(tb.SOLO_BELOW))
+        self.assertFalse(tb.SOLO & set(tb.SOLO_BELOW))
 
 
 class SplitTests(unittest.TestCase):
