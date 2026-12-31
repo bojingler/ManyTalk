@@ -58,7 +58,7 @@ says so — explicit sequential lending of the slot (ExampleTwoSlotStorage >> se
 BorrowRequest sequential:): each callback holds it in turn, C1 only once C0's grant has returned at
 C0's establishment (§4.16.5), so C0 reads the slot and C1 then writes it
 (testSequentialLendingGivesEachChildTheSlotInTurn). See
-docs/programming-model/26-transaction-order-is-not-authority.md."
+docs/understand/programming-model/26-transaction-order-is-not-authority.md."
 Class {
 	#name : #Example26TransactionOrderIsNotAuthority,
 	#superclass : #TestCase,

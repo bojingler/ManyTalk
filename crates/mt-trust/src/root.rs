@@ -2,7 +2,7 @@
 //! Appendix A.2; edition 18's R9.1).
 //!
 //! The scheme has no second half and rests on SHA-2 alone. Its signing is slow — it is measured in
-//! `docs/adr/ADR-T01-tessera-remote-objects.md`, slice tessera-hood-trust — and a root signs an
+//! `docs/maintain/adr/ADR-T01-tessera-remote-objects.md`, slice tessera-hood-trust — and a root signs an
 //! issuer or a change of suite, rarely (§6.5.3); its verification is a machine's work at every
 //! opening. Signing is hedged with 24 fresh bytes (`opt_rand`).
 

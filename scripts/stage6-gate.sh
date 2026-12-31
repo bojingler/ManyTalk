@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The stage-6 gate of milestone M6 (ADR-020 R.6; docs/conformance.md "The stage-6 gate") as one
+# The stage-6 gate of milestone M6 (ADR-020 R.6; docs/maintain/conformance.md "The stage-6 gate") as one
 # command, derived from scripts/stage5-gate.sh:
 #
 #   scripts/stage6-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--test-threads N]
@@ -8,7 +8,7 @@
 #   --seeds N         the soaks' seeds, 1..N (default 1000, the gate and M6's exit; WS-D6.2 ran 100)
 #   --out DIR         where the image, the results files and one log per step go
 #                     (default build/stage6-gate; an earlier run's results files there are removed)
-#   --dry-run         step 4 reports without writing conformance/matrix.toml and docs/coverage.md
+#   --dry-run         step 4 reports without writing conformance/matrix.toml and docs/maintain/coverage.md
 #   --no-build        use the binaries in target/release and target/fi/release as they are
 #   --test-threads N  the test threads of the Rust rows and the exit tests, which take about 4 GB
 #                     each (cargo test -- --test-threads N; ADR-024 G.3, the owner's decision D52):
@@ -50,7 +50,7 @@
 #   4. both executors, every row of stages 1 to 6 over N seeds (277 rows at M6's close, 286 with
 #      M7's hand-selected stage-1 rows R-1-01 and R-21.1-01..08, ADR-021 F.7 and A.2; the stage-5
 #      count, 227 then 236, checked first as a dry run), which records the rows in
-#      conformance/matrix.toml and docs/coverage.md only when every earlier step passed.
+#      conformance/matrix.toml and docs/maintain/coverage.md only when every earlier step passed.
 # Every step runs whatever an earlier one answered; the exit status is 1 when any step failed.
 # Every run takes the default speculation window (16, ADR-020 J.2): the M6b rows' tests skip under
 # a window too small for their orders, and a skipped test never turns a row passing.

@@ -30,7 +30,7 @@ collection's member's, whose aggregate entry is a minimal record while its contr
 discarded and its grants return — is stage 6's, the legs M6 added (ADR-020 F.5, F.6, R.3).
 Without the cargo feature the test skips before its scope opens, so nothing is admitted in an
 image that cannot inject. See
-docs/programming-model/29-minimal-failure-under-exhaustion.md."
+docs/understand/programming-model/29-minimal-failure-under-exhaustion.md."
 Class {
 	#name : #Example29MinimalFailureUnderExhaustion,
 	#superclass : #TestCase,

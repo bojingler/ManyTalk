@@ -1,5 +1,5 @@
 "Conformance tests of transactions (spec §16–18, §17.2, §2.5, §3.4.1; ADR-019 B, C, D, H, L, Q.1;
-docs/conformance.md 'Stage 5 plan'): the 13 stage-5 rows of attempts, rollback coverage,
+docs/maintain/conformance.md 'Stage 5 plan'): the 13 stage-5 rows of attempts, rollback coverage,
 cancellation, effects and the shared-memory protocol. ConformanceRollbackTest covers
 transactional lexical and owned mutation followed by abort (F-34.3-002), hashes observed before
 publication (F-34.3-008), reflection across rollback (F-34.3-010), the allocation domain
@@ -45,7 +45,7 @@ WS-T2.1 (TL2 over SharedStorage cells inside attempts and the retry) and of WS-X
 export and reconstruction) run, and since WS-T1.3 (the effect gate, the boundary's rule for
 Warning and Notification with the Transcript's deferral, and the forwarding) all of them do.
 
-Stage 6 adds one leg (ADR-020 R.3; docs/conformance.md 'Stage 6 plan'): F-34.3-090's silent
+Stage 6 adds one leg (ADR-020 R.3; docs/maintain/conformance.md 'Stage 6 plan'): F-34.3-090's silent
 recovery of a second transaction that meets a closed child's transaction-local grant
 (ConformanceRetryTest, order conflictRecoveryAcrossALocalGrant), which WS-D6 wrote in M6's round
 1 and which runs since WS-A10.2 (the plans' grants inside attempts) joined WS-F4.1.

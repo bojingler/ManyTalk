@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Ingest test-run results into the conformance matrix.
 
-Reads one or more results files (the JSON schema is documented in ``docs/conformance.md``;
+Reads one or more results files (the JSON schema is documented in ``docs/maintain/conformance.md``;
 ``manytalk test --coverage`` emits it) and sets ``passing``/``failing`` on the rows of
 ``conformance/matrix.toml`` whose ``tests`` were run::
 
@@ -34,7 +34,7 @@ Usage:
                                                                   the worst-outcome rule makes a
                                                                   row pass only when both executors
                                                                   pass it (the stage-2 gate of
-                                                                  docs/conformance.md: reference,
+                                                                  docs/maintain/conformance.md: reference,
                                                                   parallel); exit 1 otherwise
     tools/conformance_results.py RESULTS.json --require-soak N    require every test listed by a
                                                                   row of the gated stages (1..N of
@@ -272,7 +272,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="conformance_results.py",
         description="Set passing/failing on conformance/matrix.toml rows from test-run results "
-                    "(JSON schema: docs/conformance.md).")
+                    "(JSON schema: docs/maintain/conformance.md).")
     parser.add_argument("results", nargs="+", type=Path, metavar="RESULTS.json",
                         help="results file(s); several files are merged, worst outcome per test wins")
     parser.add_argument("--stage", type=int, metavar="N",
@@ -288,7 +288,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--matrix", type=Path, default=MATRIX, metavar="FILE",
                         help="matrix file (default: conformance/matrix.toml)")
     parser.add_argument("--coverage", type=Path, default=COVERAGE, metavar="FILE",
-                        help="coverage page to regenerate (default: docs/coverage.md)")
+                        help="coverage page to regenerate (default: docs/maintain/coverage.md)")
     args = parser.parse_args(argv)
     if args.stage is not None and not 1 <= args.stage <= 9:
         parser.error("--stage must be between 1 and 9")

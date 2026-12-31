@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The size sweep of the size-sensitivity audit (slice WS-K70; docs/size-sensitivity-audit.md).
+"""The size sweep of the size-sensitivity audit (slice WS-K70; docs/maintain/archive/size-sensitivity-audit.md).
 
 A cross-check, not the proof: the audit's forcing tests force each size-sensitive condition
 directly; this tool looks for any outcome that moves with the corpus's size or layout, as WS-K69's

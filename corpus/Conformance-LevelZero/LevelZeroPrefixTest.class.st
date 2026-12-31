@@ -1,5 +1,5 @@
 "The tests of broader Level 0's irrevocable-prefix rows (spec §34.3, §23.6, §23.7.1–23.7.6;
-ADR-028 D, E, N.2; docs/conformance.md 'Stage 8 plan'): F-34.3-127 to F-34.3-130 and R-23.7.5-01,
+ADR-028 D, E, N.2; docs/maintain/conformance.md 'Stage 8 plan'): F-34.3-127 to F-34.3-130 and R-23.7.5-01,
 each running only under manytalk --level0=broad (the plan's flags level0 and broad; without it —
 under --level0 as without the flag — every test skips, saying so) and under both executors, the
 reference executor with the value being the deterministic form (A.3, K.4).

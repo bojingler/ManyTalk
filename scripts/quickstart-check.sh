@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The README quickstart verified on a clean machine (ADR-021 G.5 as amended at WS-H1.1's merge; J.1
-# step 6; docs/conformance.md "The quickstart check"; slice WS-D7.2):
+# step 6; docs/maintain/conformance.md "The quickstart check"; slice WS-D7.2):
 #
 #   scripts/quickstart-check.sh [--warm] [--repo PATH|URL] [--commit REV] [--fresh-cargo-home] [--keep]
 #

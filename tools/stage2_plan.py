@@ -2,7 +2,7 @@
 """Validate the stage-2 conformance plan against the conformance matrix.
 
 This is ``tools/stage_plan.py --stage 2`` under the name the stage-2 records and commands use
-(docs/conformance.md, "Stage 2 plan"); ``tools/stage_plan.py`` documents the plan format and its
+(docs/maintain/conformance.md, "Stage 2 plan"); ``tools/stage_plan.py`` documents the plan format and its
 rules::
 
     tools/stage2_plan.py            report counts per form, package, facility and stream

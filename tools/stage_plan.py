@@ -4,7 +4,7 @@
 ``conformance/stage<N>-plan.toml`` has one ``[[row]]`` per stage-N requirement of
 ``conformance/matrix.toml``: the facility the row exercises, the test form, the corpus package,
 what blocks it, the streams that unblock it (primary first) and a sketch of the assertion
-(docs/conformance.md, "Stage 2 plan" and "Stage 3 plan"; stage 4's from ADR-018 M, stage 5's from
+(docs/maintain/conformance.md, "Stage 2 plan" and "Stage 3 plan"; stage 4's from ADR-018 M, stage 5's from
 ADR-019 Q, stage 6's from ADR-020 R, stage 7's from ADR-022 K, stage 8's from ADR-028 N). This tool
 checks that the two files agree and that every entry is well formed against the stage's
 vocabulary (``STAGES``)::

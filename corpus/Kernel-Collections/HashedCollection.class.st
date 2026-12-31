@@ -9,7 +9,7 @@ One walk. Every enumeration of mine, my subclasses', the weak collections' and S
 takes its order from my class side's slotsOf:do: and none reads a table on its own: the slots
 ascending up to 64 of them, in seven lanes above (1, 8, 15 …, then 2, 9, 16 …), so that a
 collection filled from another, by addAll: or by a program's own loop, takes the entries spread
-over its own table instead of in one run (docs/size-sensitivity-audit.md, F25). The order follows
+over its own table instead of in one run (docs/maintain/archive/size-sensitivity-audit.md, F25). The order follows
 from the entries' hashes, the number of slots and the collection's history, never from an address
 or the time; no program may rely on it: §11.2, 'For unordered collections, the chosen enumeration
 order need not be reproducible.' The parallel and transactional operations establish their input
@@ -52,7 +52,7 @@ HashedCollection class >> slotsOf: anArray do: aBlock [
 	15 and so on, then 2, 9, 16 and so on, up to 7, 14, 21. The slots' order is the order of the
 	hashes' remainders, which place an entry in every other table too: a table that took the
 	entries in ascending order would fill from its start, in one run that every probe walks
-	(docs/size-sensitivity-audit.md, F25, which also says why seven). The number of slots is read
+	(docs/maintain/archive/size-sensitivity-audit.md, F25, which also says why seven). The number of slots is read
 	once and each lane ends at it, so the walk ends whatever aBlock does to the table."
 	| size var index |
 	size := anArray size.

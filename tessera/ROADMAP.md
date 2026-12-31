@@ -7,7 +7,7 @@ Where TESSERA on ManyTalk is going. The sections below are:
 - the pages and the plugin, milestone by milestone.
 
 This page looks forward; what is done is in [CHANGELOG.md](CHANGELOG.md). The reasons and the
-decisions (T1 onward) are in [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md). The
+decisions (T1 onward) are in [ADR-T01](../docs/maintain/adr/ADR-T01-tessera-remote-objects.md). The
 specification is
 [`spec/TESSERA_foundation_specification.md`](../spec/TESSERA_foundation_specification.md). Its
 Phases 1 to 3 (an authority home, moves, distributed GC, retained history, forks) and its

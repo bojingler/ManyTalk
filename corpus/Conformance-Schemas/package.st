@@ -1,5 +1,5 @@
 "Conformance tests for escape schemas and the trusted failure encoder (spec §19.2–19.11, §33.3;
-ADR-011 F; docs/conformance.md 'Stage 2 plan', rows F-34.3-173 to F-34.3-179, F-34.3-182,
+ADR-011 F; docs/maintain/conformance.md 'Stage 2 plan', rows F-34.3-173 to F-34.3-179, F-34.3-182,
 F-34.3-183, F-34.3-185, F-34.3-186, F-34.3-188): tag identity, schemaless subclasses, extraction without running methods
 of the exception, reconstruction without constructors, typed delivery caught by class, omissions,
 complete value payloads, descriptive delivery, bounded causal chains and non-resumable
@@ -8,7 +8,7 @@ same encoder a child's settlement runs — and, for F-34.3-188, through a future
 value (ADR-011 F.3). The fixture exception classes declare their schemas in #escapeSchema headers
 and keep their counters in SharedStorage created at boot (ADR-009 P1).
 
-Stage 5 (ADR-019 L, Q.1; docs/conformance.md 'Stage 5 plan'): ConformanceTransactionExportTest
+Stage 5 (ADR-019 L, Q.1; docs/maintain/conformance.md 'Stage 5 plan'): ConformanceTransactionExportTest
 exercises the schemas across a transaction's abort boundary — a value payload keeping its non-key
 fields (F-34.3-055), a value embedding a discarded identity delivered descriptively (F-34.3-056,
 F-34.3-180), reconstruction running no constructor, accessor or printer (F-34.3-057, with the
@@ -18,7 +18,7 @@ establishment refused inside a transaction (F-34.3-187). Written by WS-D5 in M5'
 run since WS-X1.1 (export and reconstruction), F-34.3-187 since WS-T1.3's effect gate refuses the
 establishment.
 
-Stage 6 (ADR-020 R.3; docs/conformance.md 'Stage 6 plan'): F-34.3-181's child-abort leg — an
+Stage 6 (ADR-020 R.3; docs/maintain/conformance.md 'Stage 6 plan'): F-34.3-181's child-abort leg — an
 allocation of the parent attempt surviving an atomicNested: layer's abort with its identity, one
 of the layer refused (ConformanceTransactionExportTest >> testAParentAllocationSurvivesALayersAbort)
 —, written by WS-D6 in M6's round 1, running since WS-T3.1 and WS-X2.1 have merged.

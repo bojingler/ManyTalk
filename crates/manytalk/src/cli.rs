@@ -441,7 +441,7 @@ Options:
                              among them (ADR-035 B); not with --image
   --filter <substring>       run only the tests whose Package.Class>>selector contains it;
                              repeatable, a test runs when it matches any of them
-  --coverage -o <file>       write the version-1 results file of docs/conformance.md (with
+  --coverage -o <file>       write the version-1 results file of docs/maintain/conformance.md (with
                              run.mode, run.seed or run.seeds, and per test seed or
                              seeds_run/failed_seeds, orders and checkpoints); each needs the
                              other (-o alone is a usage error)
@@ -1924,7 +1924,7 @@ pub fn run(command: Command) -> ExitCode {
                 ExitCode::SUCCESS
             }
             other if COMMANDS.contains(&other) => {
-                outln!("manytalk {other}: not implemented yet; see docs/roadmap.md");
+                outln!("manytalk {other}: not implemented yet; see docs/maintain/roadmap.md");
                 ExitCode::SUCCESS
             }
             other => {
@@ -1964,7 +1964,7 @@ pub fn run(command: Command) -> ExitCode {
         Command::Lint(args) => crate::lint::run(&args),
         Command::NotImplemented { name, reference } => {
             let mode = if reference { " (reference mode)" } else { "" };
-            errln!("manytalk {name}{mode}: not implemented yet; see docs/roadmap.md");
+            errln!("manytalk {name}{mode}: not implemented yet; see docs/maintain/roadmap.md");
             ExitCode::from(2)
         }
     }

@@ -1960,7 +1960,7 @@ fn output_nobody_reads_holds_up_no_process_queued_behind_it() {
 }
 
 /// `DeepCopies` offers `defersCopyOf:` and `afterWalk` to a class extension of an application
-/// (`docs/architecture/transactions.md`). Every deep copy walks with `RemoteDeepCopies`, which
+/// (`docs/understand/architecture/transactions.md`). Every deep copy walks with `RemoteDeepCopies`, which
 /// overrides both (ADR-T01 D.11): it asks the extension's for what is no stand-in and runs its
 /// `afterWalk` last.
 #[test]

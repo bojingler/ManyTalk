@@ -30,8 +30,8 @@ class RenderCopyTest(unittest.TestCase):
 
     def test_a_link_whose_text_is_part_of_the_file_name_becomes_its_path(self):
         page = "ADR-T01-tessera-remote-objects.md"
-        self.assertEqual(self.render(f"([ADR-T01](../../docs/adr/{page}))"),
-                         f"(`docs/adr/{page}`)")
+        self.assertEqual(self.render(f"([ADR-T01](../../docs/maintain/adr/{page}))"),
+                         f"(`docs/maintain/adr/{page}`)")
 
     def test_another_text_is_kept_beside_the_path(self):
         self.assertEqual(self.render("the [record](checker.md#format)"),

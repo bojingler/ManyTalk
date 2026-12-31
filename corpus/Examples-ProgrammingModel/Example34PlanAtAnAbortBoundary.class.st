@@ -15,7 +15,7 @@ next one, and the transaction commits what it took.
 Example 36 has the handler inside the transaction, which is code of the one who posts the order. Here
 the caller decides, with data. How often is part of the decision: an entry applies once unless times:
 says otherwise. The next missing item finds the entry used up, and the order is discarded as without a
-plan. See docs/programming-model/34-plan-at-an-abort-boundary.md."
+plan. See docs/understand/programming-model/34-plan-at-an-abort-boundary.md."
 Class {
 	#name : #Example34PlanAtAnAbortBoundary,
 	#superclass : #TestCase,

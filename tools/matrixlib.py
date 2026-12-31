@@ -4,7 +4,7 @@
 byte: ``spec_matrix.py`` (extracts requirements from the specification), ``conformance_sync.py``
 (fills the ``tests`` fields from corpus pragmas) and ``conformance_results.py`` (sets
 ``passing``/``failing`` from a test run). This module holds the one ``Requirement`` model, the
-loader and the two renderers (matrix and ``docs/coverage.md``) they share.
+loader and the two renderers (matrix and ``docs/maintain/coverage.md``) they share.
 
 Standard library only (Python 3.11+ for ``tomllib``).
 """
@@ -17,13 +17,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MATRIX = ROOT / "conformance" / "matrix.toml"
-COVERAGE = ROOT / "docs" / "coverage.md"
+COVERAGE = ROOT / "docs" / "maintain" / "coverage.md"
 CORPUS = ROOT / "corpus"
 
 STATUSES = ("missing", "planned", "passing", "failing", "withdrawn")
 GENERATED_PREFIXES = ("F-34.3-", "C-6-", "X-27.6.10-", "E-33.6-")
 
-# (prefix key, coverage title) in the order docs/coverage.md lists them.
+# (prefix key, coverage title) in the order docs/maintain/coverage.md lists them.
 COVERAGE_SECTIONS = [
     ("F-34.3", "Foundation §34.3 required interaction tests"),
     ("C-6", "Companion §6 required tests"),
@@ -46,7 +46,7 @@ MATRIX_HEADER = [
 # The classes of §34.3's tests: baseline-observable, implementation-path, feature-conditional.
 CLASSES = ("B", "I", "F")
 # Stage 9 holds the optional facilities ManyTalk leaves out, stage 10 what the specification
-# requires and ManyTalk does not meet yet (docs/conformance.md, "Stages"). A row of either says in
+# requires and ManyTalk does not meet yet (docs/maintain/conformance.md, "Stages"). A row of either says in
 # ``awaits`` which facility or rule it waits for.
 OPTIONAL_STAGE = 9
 DEVIATION_STAGE = 10

@@ -1,6 +1,6 @@
 //! `manytalk test`: run the image's SUnit tests, one fresh process per test method under the
 //! reference executor, once per seed, and optionally write the version-1 results file of
-//! `docs/conformance.md` with the M2 additions (ADR-011 A.1 "Seeds").
+//! `docs/maintain/conformance.md` with the M2 additions (ADR-011 A.1 "Seeds").
 //!
 //! Test classes are the class objects of the `CLASS_TABLE` whose superclass chain contains
 //! `TestCase` (not `TestCase` itself) and which answer `false` to `isAbstract`; their tests are the
@@ -192,7 +192,7 @@ pub struct TestArgs {
     pub image: Option<PathBuf>,
     /// `--filter SUBSTRING`, repeatable: run only the tests whose `Package.Class>>selector`
     /// contains one of them (all tests when there is none), and the error entry of a class asked
-    /// for its selection (slice WS-K64). The parallel soak of `docs/conformance.md` selects its
+    /// for its selection (slice WS-K64). The parallel soak of `docs/maintain/conformance.md` selects its
     /// packages this way.
     pub filters: Vec<String>,
     /// `--coverage`: write the results file.
@@ -1110,7 +1110,7 @@ fn run_test(
 ) -> SeedResult {
     reset_level0_predictor(&session.interp.world);
     // `MANYTALK_LEDGER_WATCH`: name the test after which an endpoint record stays live (a
-    // diagnostic for leak hunts; docs/development.md).
+    // diagnostic for leak hunts; docs/maintain/development.md).
     let watched = std::env::var_os("MANYTALK_LEDGER_WATCH")
         .is_some()
         .then(|| session.interp.ledger.counts().endpoints);
@@ -2049,7 +2049,7 @@ fn json_strings(items: &[String]) -> String {
     format!("[{}]", inner.join(", "))
 }
 
-/// The version-1 results document of `docs/conformance.md` with the M2 additions.
+/// The version-1 results document of `docs/maintain/conformance.md` with the M2 additions.
 fn results_json(
     image: &str,
     started: &str,

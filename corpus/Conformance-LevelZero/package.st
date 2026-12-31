@@ -1,5 +1,5 @@
 "Conformance tests of restricted Level 0, specification stage 7 (spec §21–26, §2.2–2.5, §4.15.6,
-§4.16.1, §34.3; ADR-022 F, K.2, K.3; docs/conformance.md 'Stage 7 plan'): the two stage-7 rows of
+§4.16.1, §34.3; ADR-022 F, K.2, K.3; docs/maintain/conformance.md 'Stage 7 plan'): the two stage-7 rows of
 §34.3 and the stage-7 gate's checks beside the matrix, every test run only under the session flag
 manytalk --level0 — without it each skips, saying so, as a test the plan flags level0 may in the
 oracle's run (K.4) — and under both executors, the reference executor with the flag being the
@@ -58,7 +58,7 @@ their pragmas <conforms:
 'F-34.3-191'> and <conforms: 'F-34.3-192'>; the other classes carry none, being no rows.
 
 Since M9 the package holds broader Level 0's tests too, specification stage 8 (spec §23, §24.4,
-§26, §34.3; ADR-028 K.5, N.2, N.3; docs/conformance.md 'Stage 8 plan'), every one run only under
+§26, §34.3; ADR-028 K.5, N.2, N.3; docs/maintain/conformance.md 'Stage 8 plan'), every one run only under
 manytalk --level0=broad (Level0Case >> requireBroadLevelZero) and under both executors:
 LevelZeroPrefixTest, the rows of the irrevocable prefix and of segment-wide coordination
 (F-34.3-127 to F-34.3-130 and R-23.7.5-01, §23.7.5's normative transition example), and the

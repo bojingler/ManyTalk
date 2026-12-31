@@ -19,7 +19,7 @@ notices nothing.
 
 Without an answer, or when the handler sends decline, the child fails with its first error, as an
 unsupervised one does at once: its siblings are cancelled and the join signals ScopeFailure. See
-docs/programming-model/33-supervised-child.md."
+docs/understand/programming-model/33-supervised-child.md."
 Class {
 	#name : #Example33SupervisedChild,
 	#superclass : #TestCase,

@@ -6,7 +6,7 @@ interned it first. The subclass lists and the class table: a value class declare
 published as a code modification — larger arrays allocated first, then the world stopped,
 the current arrays re-read and extended, the code-modification epoch advanced — so no definition
 loses another's entry. Under the parallel executor (manytalk test --parallel, the soak of
-docs/conformance.md) the processes run on several workers at once; under the reference executor
+docs/maintain/conformance.md) the processes run on several workers at once; under the reference executor
 they interleave by the seed. Every run uses fresh names (an identity hash in the prefix), so a
 soak inserts new entries at every seed. The patterns live on the class side so that the spawned
 blocks reach them without capturing the test case, which is process-owned.

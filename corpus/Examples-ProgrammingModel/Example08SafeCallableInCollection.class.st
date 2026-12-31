@@ -21,7 +21,7 @@ a callable that increments a snapshotted counter answers the same value in every
 twice in one callback, since no invocation sees another's assignment. The results come back in
 input-position order whatever the execution order (§11.4). An ordinary block captured the same
 way is refused at the collection's admission with BoundaryViolation, before any callback runs: a
-block is not data (§6.8.11, example 9). See docs/programming-model/08-safe-callable-in-collection.md."
+block is not data (§6.8.11, example 9). See docs/understand/programming-model/08-safe-callable-in-collection.md."
 Class {
 	#name : #Example08SafeCallableInCollection,
 	#superclass : #TestCase,

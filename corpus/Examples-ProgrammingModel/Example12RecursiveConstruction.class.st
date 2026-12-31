@@ -25,7 +25,7 @@ the region like the nodes.
 
 The second test builds the same tree into another region through an explicit root lease and
 explicit descendant requests (TreeBuilder >> build:allocating:), with the same outcome. See
-docs/programming-model/12-recursive-construction.md."
+docs/understand/programming-model/12-recursive-construction.md."
 Class {
 	#name : #Example12RecursiveConstruction,
 	#superclass : #TestCase,

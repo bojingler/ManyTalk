@@ -12,12 +12,12 @@ workspace = true
 
 [features]
 # A development binary whose `RuntimeFaultInjection failAt:class:operation:nth:during:` installs
-# a governor (ADR-011 G; `docs/development.md`); production binaries answer `#notAvailable`.
+# a governor (ADR-011 G; `docs/maintain/development.md`); production binaries answer `#notAvailable`.
 fault-injection = ["mt-interp/fault-injection"]
 # A measuring binary (ADR-021 E.4 a, slice WS-P1.2; never shipped): the access barrier counts its
 # protected accesses and slow-path entries by cause, and `main` reports them as the command
 # returns when `MANYTALK_BARRIER_STATS` is set (`1` or `stderr`: standard error; else a file to
-# append to; `docs/development.md`).
+# append to; `docs/maintain/development.md`).
 barrier-stats = ["mt-authority/barrier-stats"]
 # A measuring binary (slice WS-L1.5, for WS-C9.1; never shipped): restricted Level 0's per-method
 # attribution (`mt_interp::level0_stats`), reported as the command returns when

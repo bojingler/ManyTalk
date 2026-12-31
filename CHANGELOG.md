@@ -288,7 +288,7 @@ of calls (`ResourceExhausted`, in 0.10.2 already; write a loop with a collection
   Code plugin of its own, `tessera`, stands beside `manytalk`.
 
 What it needed under the hood is part of ManyTalk (the design record
-[ADR-T01](docs/adr/ADR-T01-tessera-remote-objects.md), whose table F names each item). It brings new classes
+[ADR-T01](docs/maintain/adr/ADR-T01-tessera-remote-objects.md), whose table F names each item). It brings new classes
 into the kernel: `RemoteObject`, `RemoteStandIn`, `RemoteRouteMissing`, `DeepCopyRefused`, `CleanBlockError`,
 `LocalDeepCopies`, `RemoteDeepCopies`, `RemoteLevel1Copies`, `RemoteCopyPlaceholder`, `Sha384`, `SystemData`,
 `SystemDataError`, `SystemTrust` and `SystemTrustError`, and the classes of their tests. An application's class
@@ -327,7 +327,7 @@ with one of these names is refused when its image is built: give it another name
 - **Bytes.** `Float >> ieeeBytes` and `Float class >> fromIeeeBytes:` (H9); `Sha384 class >> digest:` and
   `hexDigest:` (H6); `ByteBuffer >> replaceFrom:to:with:startingAt:` and `ByteArray >> copyFrom:to:` in one
   step: a mebibyte takes less than a millisecond, where the loops took 0.5 and 2.2 seconds (H11).
-- **`manytalk run` for programs that stay up** (H12; [docs/cli.md](docs/cli.md#a-long-running-process)).
+- **`manytalk run` for programs that stay up** (H12; [docs/cli.md](docs/use/cli.md#a-long-running-process)).
   `--no-step-limit` lets an evaluation run until it answers or is stopped, and `--build-dir` gives each
   process an image file of its own.
 - **Files of its own for a process** (H5): `run --data-dir <dir>` grants one directory, and `SystemData`
@@ -468,7 +468,7 @@ as fast (at least 2.5; D263). 0.10.2 read 10.08, 8.66 and 3.70 in the same night
   So "idle actors" is no known deviation any more. `StagedConformance current paths` names the path
   `collection timing: actor collection`.
 - **A programming-model example** (E-33.6-61): [an actor that is let go after one request, beside one that a
-  global binding keeps](docs/programming-model/61-actor-nobody-holds.md).
+  global binding keeps](docs/understand/programming-model/61-actor-nobody-holds.md).
 
 ### Changed
 
@@ -608,12 +608,12 @@ as fast (at least 2.5; D263). 0.10.2 read 10.08, 8.66 and 3.70 in the same night
 ### Fixed
 
 - **The pages for readers say what 0.11 does.** They were read whole against the program (D264).
-  [What is different](docs/what-is-different.md) and the glossary name the third kind of object, `RemoteObject`. The
+  [What is different](docs/understand/what-is-different.md) and the glossary name the third kind of object, `RemoteObject`. The
   guides from which Claude learns ManyTalk know restarts, answer plans, supervised children, the parts of a shared storage that
   can be lent, and what becomes of a transaction that a handler leaves; until now Claude was told that a future takes
   no answer plan. Numbers, lists and "not built yet" are put right in
-  [Getting started](docs/getting-started.md), [Security](SECURITY.md), [Web tools](docs/web-tools.md),
-  [Claude Code](docs/claude-code.md) and the overviews.
+  [Getting started](docs/learn/getting-started.md), [Security](SECURITY.md), [Web tools](docs/use/web-tools.md),
+  [Claude Code](docs/use/claude-code.md) and the overviews.
 - **With `--level0`, a program could end with "unexpected object layout: oop without a class"** (ADR-022's
   amendment), very rarely and only on several workers. A send that ran ahead on another worker, and that was no longer
   wanted just as it ended, could clear the result of the next such send, and the program went on with no object at all
@@ -952,7 +952,7 @@ as fast (at least 2.5; D263). 0.10.2 read 10.08, 8.66 and 3.70 in the same night
   in a Dictionary or a member of a Set is found once it has changed only if the collection placed it again: take it out,
   change it and put it back, or send the collection `rehash` (`tessera/docs/modelling.md`).
 - **The new specification is not met as a whole**: the 95 known deviations and the facilities left out are in
-  [the staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-011).
+  [the staged-conformance statement](docs/maintain/conformance.md#the-staged-conformance-statement-of-manytalk-011).
 - **While a shared region is selected, `parallelCollect:` answers a collection in that region, but the objects that
   its block creates still belong to the calling process**: another process that takes one out of the collection gets
   `OwnershipError` when it uses it. Let the block select the region itself: `shared allocateDuring: [ items
@@ -1481,12 +1481,12 @@ bytecode 2 and runtime layout 10; built with rustc 1.99.1; the archives replaced
 ### Added
 
 - **The everyday protocol of round L** (D168, D174; WS-L0 to WS-L1c; [the library
-  audit](docs/library-audit.md)): objects, reflection, exceptions, numbers and printing, `assert:`,
+  audit](docs/maintain/archive/library-audit.md)): objects, reflection, exceptions, numbers and printing, `assert:`,
   then collections, strings and streams; `Random`, `Point`, `Bag`, `SortedCollection` and `Stack`;
   text write streams over strings answer a `StringBuilder`.
 - **`ScaledDecimal` and its literal** `1.50s2` (D175, D176; WS-L1a2): an exact fraction whose scale
   governs printing alone.
-- [The size-sensitivity audit](docs/size-sensitivity-audit.md) (WS-K70), and the JIT-on column of
+- [The size-sensitivity audit](docs/maintain/archive/size-sensitivity-audit.md) (WS-K70), and the JIT-on column of
   the §34.4 checks on main (WS-P15).
 
 ### Changed
@@ -1644,7 +1644,7 @@ which add `THIRD-PARTY-NOTICES.txt` (D154), replaced 0.6.0's (D45).
 - **The MCP commands are no longer a preview** (ADR-035; D136, question 4): `manytalk mcp`,
   `serve --mcp`, their tools (toolset 2), the plugin `manytalk`, recovery, supervision and the
   several writers as 0.6.0 brought them, with the additions above; the guide [Developing
-  applications with Claude Code](docs/claude-code.md) is the release's.
+  applications with Claude Code](docs/use/claude-code.md) is the release's.
 - **The method cache: 1 024 sets of two ways, chosen by the selector's identity hash** (ADR-026 B.5
   as amended for 0.7.0; D153, D159), where 1 024 entries were direct-mapped by a hash of the
   receiver's class and the selector's address: on 0.6.0's image the reference suite's misses fall
@@ -1698,7 +1698,7 @@ live image. The language and Level 0's two forms as in 0.5; for macOS on Apple S
 - **The MCP commands, a preview** (ADR-035; D119, D122 and D136, question 4), released in 0.7.0:
   `manytalk mcp` over standard input and output (D127), `serve --mcp` on `POST /mcp`, 37 tools, the
   Claude Code plugin `manytalk` in `claude-code/` with its guide [Developing applications with
-  Claude Code](docs/claude-code.md), recovery from the change journal and supervision (J, J.6).
+  Claude Code](docs/use/claude-code.md), recovery from the change journal and supervision (J, J.6).
 - **Several writers on one image** (ADR-035 K; D139, D140 and D142 to D146): every code change is
   named after its writer, a write over another writer's version asks the user (D145), and the
   browser's views follow the image's code, a conflict opening a compare view (K.3; D147).
@@ -1759,7 +1759,7 @@ The archives `manytalk-0.5.0-macos-arm64.tar.gz` and `manytalk-0.5.0-windows-x86
   build over the kernel's corpus (`--project <dir>`, `--kernel <dir>`); an extension of a kernel
   class adds only selectors the class does not understand (D121). The example is `examples/shapes`.
 - **The System reporter** (slice WS-E10.2), **the browser's pane menus** (slice WS-E10.1) and
-  **[the command line](docs/cli.md)**, a page of its own that `tools/cli_doc_check.py` checks.
+  **[the command line](docs/use/cli.md)**, a page of its own that `tools/cli_doc_check.py` checks.
 - **The store site** (ADR-033 B; D101; slice WS-Z0): every store of an oop slot passes
   `SharedHeap::store_site`, shipped as a no-op, which the test build `barrier-verify` checks.
 - The §34.4 baseline of 0.5.0 (slice WS-P11), the release gate's three checks 9.90×, 8.87× and

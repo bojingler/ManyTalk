@@ -16,7 +16,7 @@ terminated. A program that needs an actor later, or needs its end at a definite 
 and terminates it.
 
 The tests look at the ledger through a weak reference, which holds nothing, and force the collections.
-See docs/programming-model/61-actor-nobody-holds.md."
+See docs/understand/programming-model/61-actor-nobody-holds.md."
 Class {
 	#name : #Example61AnActorNobodyHolds,
 	#superclass : #TestCase,

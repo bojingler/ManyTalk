@@ -91,7 +91,7 @@
 //! - [`WaitList::drain`] allocates nothing: the vector keeps its capacity; only `push` at park
 //!   may grow it.
 //! - This crate depends on `mt-core` alone: scheduler and heap effects are closures the caller
-//!   (the executor) supplies, which keeps the layering of `docs/development.md`.
+//!   (the executor) supplies, which keeps the layering of `docs/maintain/development.md`.
 
 mod actors;
 mod leases;

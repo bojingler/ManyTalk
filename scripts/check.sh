@@ -462,7 +462,7 @@ lane_p() {
     step "documentation (every relative link in *.md resolves, no line begins with >>; ADR-021 H)"
     python3 tools/docs_check.py
 
-    step "the command line's page names every command, option, variable and feature (docs/cli.md)"
+    step "the command line's page names every command, option, variable and feature (docs/use/cli.md)"
     python3 -I tools/cli_doc_check.py
 
     # D194 (slice WS-D4): every tracked file in a part's map or an exemption, every part's entry
@@ -512,7 +512,7 @@ lane_i() {
     ./target/debug/manytalk lint corpus
 
     # Slice WS-CC1 (ADR-035 H.5): the Claude Code plugin against this build — its manifests at the
-    # workspace's version, every tool its skills and docs/claude-code.md name in the image's table
+    # workspace's version, every tool its skills and docs/use/claude-code.md name in the image's table
     # (manytalk mcp --list-tools over the fresh image), references/tools.md that table's
     # rendering, every example a skill marks evaluated, the server's instructions within E.9's
     # bound. claude plugin validate runs only under MT_PLUGIN_VALIDATE=1, the administrator's

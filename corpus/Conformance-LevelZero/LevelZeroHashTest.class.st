@@ -1,5 +1,5 @@
 "The tests of F-34.3-191, 'identity hash observed inside a speculative attempt, then validated at
-acceptance' (spec §34.3, §2.2–2.5, §28.3; ADR-022 F.5, K.2; docs/conformance.md 'Stage 7 plan'),
+acceptance' (spec §34.3, §2.2–2.5, §28.3; ADR-022 F.5, K.2; docs/maintain/conformance.md 'Stage 7 plan'),
 four legs, each a test (F.5's (a) to (d)):
 
 - (a) sunit, both executors, over seeds — testTheHashObservedInsideAnAttemptIsTheHashAfterAcceptance:

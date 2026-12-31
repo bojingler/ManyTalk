@@ -23,7 +23,7 @@ claude plugin install tessera@tessera --scope project
 ```
 
 `<checkout>` is a checkout of ManyTalk's repository.
-[`docs/claude-code.md`](../../docs/claude-code.md) explains the `manytalk` plugin's setup and
+[`docs/use/claude-code.md`](../../docs/use/claude-code.md) explains the `manytalk` plugin's setup and
 options.
 
 ## What it holds

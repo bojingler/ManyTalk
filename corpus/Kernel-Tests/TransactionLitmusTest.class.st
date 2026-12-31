@@ -3,7 +3,7 @@ ADR-019 Q.4, D.2–D.6, B.9; slice WS-T1.2, after WS-T2.1's Rust forms in
 crates/mt-conformance/tests/tx_stress.rs and shared_cells.rs). Futures run Transaction atomic:
 through the executor, the facilities and the attempt's mode, so the attempts are preempted by the
 executor itself, conflict through sharedAt and sharedAtPut, retry with their backoff, and — under
-the parallel executor (manytalk test --parallel; the soak of docs/conformance.md) — commit on
+the parallel executor (manytalk test --parallel; the soak of docs/maintain/conformance.md) — commit on
 different workers at the same time.
 
 - Strong isolation (§3.4): ordinary readers never see a commit in part. Writers publish one

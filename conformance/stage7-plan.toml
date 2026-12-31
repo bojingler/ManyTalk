@@ -1,5 +1,5 @@
 # Stage-7 conformance plan: one [[row]] per stage-7 requirement of conformance/matrix.toml.
-# Hand-maintained by work stream D (WS-D8, ADR-022 K, L); the narrative is docs/conformance.md
+# Hand-maintained by work stream D (WS-D8, ADR-022 K, L); the narrative is docs/maintain/conformance.md
 # "Stage 7 plan". Slice M8.0 committed it empty (ADR-022 K.1, K.2, L.3); WS-D8.1 planned both rows
 # in M8's round 1 — F-34.3-191 and F-34.3-192, restricted Level 0's, each running only under the
 # session flag --level0 (level0) with interleaving legs in the deterministic form (deterministic) —

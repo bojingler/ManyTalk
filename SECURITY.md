@@ -4,7 +4,7 @@
 
 ManyTalk images are headless and expose their development tools through an HTTP/WebSocket
 server the image itself runs (`corpus/Web-Server`, `corpus/Web-Tools`; ADR-008,
-`docs/web-tools.md`). Those tools evaluate arbitrary Smalltalk code in the image **by design**
+`docs/use/web-tools.md`). Those tools evaluate arbitrary Smalltalk code in the image **by design**
 (`eval.evaluate`): anyone who can reach the server and present a valid session token has full
 control of the image and of everything the VM process can do on the host.
 
@@ -252,7 +252,7 @@ The baseline protections, as implemented in milestones M1 to M9:
   that never sees the page's token (D.5). Neither is a sandbox for an agent with a shell or file
   access under the user's account, which could read the page's token where it lies, start its own
   server on the project with every tool, or edit the sources: the guide's section on security
-  ([Developing applications with Claude Code](docs/claude-code.md#8-security-and-permissions))
+  ([Developing applications with Claude Code](docs/use/claude-code.md#8-security-and-permissions))
   gives Claude Code's allow rules for the read-only tools, by name, and deny rules for the shells
   (`Bash` and, on Windows, `PowerShell`), for writes, for reads of the token files and for the
   plugin's own server, which serves every tool. Those rules hold back what they name, no more:
@@ -693,7 +693,7 @@ SSH) and treat the tunnel as granting shell-equivalent access.
 
 - **An image is code.** `manytalk run`, `test` and `serve` load the image named by `--image`, else
   by `$MANYTALK_IMAGE`, else `build/kernel.mtimage` **in the working directory**, else
-  `kernel.mtimage` next to the executable (ADR-021 G.1; `docs/development.md`). The working
+  `kernel.mtimage` next to the executable (ADR-021 G.1; `docs/maintain/development.md`). The working
   directory comes before the executable's own image, as it always did: do not run these commands
   in a directory you do not trust, or name the image with `--image`. Whoever can replace
   `kernel.mtimage` or `corpus/` next to `manytalk` runs code in your image — the same trust as
@@ -723,12 +723,12 @@ SSH) and treat the tunnel as granting shell-equivalent access.
 - **The release archive** `manytalk-<version>-macos-arm64.tar.gz` (`scripts/package.sh`) is
   unsigned and not notarised (the administrator's decision D37, question 15); its SHA-256 is
   published beside it (`<archive>.sha256`). Check the digest before you remove the quarantine
-  attribute that the [Gatekeeper note](docs/installing.md#gatekeeper) describes. The archive carries the program, the image, the
+  attribute that the [Gatekeeper note](docs/use/installing.md#gatekeeper) describes. The archive carries the program, the image, the
   generated third-party notice and otherwise only tracked files of the release commit; `manytalk verify corpus kernel.mtimage` proves that the image in
   it was built from the sources in it. The Windows archive, `manytalk-<version>-windows-x86_64.zip`
   (ADR-024 E.1, E.2), is unsigned too (the administrator's decision D52), with its SHA-256 beside
   it: check the digest (`Get-FileHash`) before you `Unblock-File` the zip, as the
-  [SmartScreen note](docs/installing.md#smartscreen) describes. Under Smart App Control Windows refuses it outright; turning that off
+  [SmartScreen note](docs/use/installing.md#smartscreen) describes. Under Smart App Control Windows refuses it outright; turning that off
   is the user's decision about the whole machine, not one this archive should make for them.
 
 ## Supported versions

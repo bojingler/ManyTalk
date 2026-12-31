@@ -12,7 +12,7 @@ producers: #many consumers: #one (or #one and #many, or #many and #many; M5, ADR
 answers an AtomicSharedQueue: the same cells and protocol, with the operations of a side declared
 #many run inside Transaction atomic:, and the choice recorded in a cell after the counters, so
 that on: builds the matching facade in every process. A queue of one producer and one consumer
-keeps this class and its cost: no transaction, no mode test (docs/compatibility-plan.md row 24,
+keeps this class and its cost: no transaction, no mode test (docs/use/compatibility-plan.md row 24,
 the classic multi-producer, multi-consumer SharedQueue).
 
 Only the SharedReference crosses a boundary: I am a process-owned facade, an owned identity

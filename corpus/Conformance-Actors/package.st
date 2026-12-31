@@ -1,5 +1,5 @@
 "Conformance tests for actors: the stage-3 rows of milestone M3 (spec §13–15, §15.9, §31.1,
-§34.1; Companion §3 and §6; ADR-017 L; docs/conformance.md 'Stage 3 plan'). ActorExclusionTest
+§34.1; Companion §3 and §6; ADR-017 L; docs/maintain/conformance.md 'Stage 3 plan'). ActorExclusionTest
 covers non-reentrant isolation — a turn waiting on a future (F-34.3-007) or parked on a request
 to another actor (F-34.3-113) keeps its actor's exclusion until it ended, and neither helping nor
 inlining starts a queued message or runs it on a waiting process, also in the request cycle of

@@ -15,7 +15,7 @@ it; the creator observes the task's outcome as data — awaitOutcome answers a C
 second request against the terminal target is a no-op (§8.11.4). The observation handle could not
 have done any of it: it has no cancel and cannot issue a capability (§8.11.5). Written against
 Task >> cancellation, CancellationCapability >> cancel and isActive and Future >> awaitOutcome
-(ADR-011 C.4; WS-F2). See docs/programming-model/22-cancellation-delegation.md."
+(ADR-011 C.4; WS-F2). See docs/understand/programming-model/22-cancellation-delegation.md."
 Class {
 	#name : #Example22CancellationDelegation,
 	#superclass : #TestCase,

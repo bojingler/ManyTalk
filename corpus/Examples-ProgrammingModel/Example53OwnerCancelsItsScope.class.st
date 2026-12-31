@@ -24,7 +24,7 @@ The far child waits at a checkpoint that nothing reaches, so it settles in neith
 cancelled.
 
 Where the first result of any child will do, the owner sends keepSettled before the first fork and
-asks for nextSettled: testTheFirstResultOfAnyChild, where the child that was forked last is first. See docs/programming-model/53-owner-cancels-its-scope.md."
+asks for nextSettled: testTheFirstResultOfAnyChild, where the child that was forked last is first. See docs/understand/programming-model/53-owner-cancels-its-scope.md."
 Class {
 	#name : #Example53OwnerCancelsItsScope,
 	#superclass : #TestCase,

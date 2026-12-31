@@ -50,7 +50,7 @@ orders need record 4's check run ahead of record 2's establishment, two position
 tests skip under a speculation window below 2 (ExampleCandidateCase). They sit beside
 F-34.3-139's conformance tests (ConformanceOrderedEstablishmentTest), not in place of them.
 
-See docs/programming-model/25-schedule-dependent-failures.md."
+See docs/understand/programming-model/25-schedule-dependent-failures.md."
 Class {
 	#name : #Example25ScheduleDependentFailures,
 	#superclass : #ExampleCandidateCase,

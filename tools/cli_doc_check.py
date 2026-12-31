@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Check that ``docs/cli.md``, the ``manytalk`` command line's page, names everything the binary's
+"""Check that ``docs/use/cli.md``, the ``manytalk`` command line's page, names everything the binary's
 command line has, and nothing it no longer has (the administrator, 2026-11-19; slice WS-D2).
 
-The rule (``docs/development.md``, "Conventions"): a change that adds, removes or changes a
+The rule (``docs/maintain/development.md``, "Conventions"): a change that adds, removes or changes a
 ``manytalk`` command, an option, an environment variable the binary reads, or a measuring feature's
-command-line effect updates ``docs/cli.md`` in the same change. This check is the half of it a
+command-line effect updates ``docs/use/cli.md`` in the same change. This check is the half of it a
 tool can see. From the sources it reads:
 
 - **options**: every string literal beginning with ``-`` in the pattern of a ``match`` arm
@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PAGE = Path("docs") / "cli.md"
+PAGE = Path("docs") / "use" / "cli.md"
 CLI_SRC = Path("crates") / "manytalk" / "src"
 CARGO_TOML = Path("crates") / "manytalk" / "Cargo.toml"
 

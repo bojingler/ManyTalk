@@ -60,8 +60,8 @@ class DocsCheckTreeTests(ToolCase):
         self.assertFalse(report.ok)
 
     def test_skipped_directories_and_the_allow_list(self):
-        self.write("README.md", "See [history](docs/history.md) and [dev](docs/development.md).\n")
-        self.write("docs/development.md", "# Dev\n")
+        self.write("README.md", "See [history](docs/understand/history.md) and [dev](docs/maintain/development.md).\n")
+        self.write("docs/maintain/development.md", "# Dev\n")
         self.write("target/notes.md", "[broken](nowhere.md)\n")
         self.write("build/notes.md", "[broken](nowhere.md)\n")
         self.write(".claude/notes.md", "[broken](nowhere.md)\n")
@@ -70,17 +70,17 @@ class DocsCheckTreeTests(ToolCase):
         self.write("spikes/x/README.md", "[ok](../../README.md)\n")
         report = self.check()
         self.assertEqual(report.files, 3)
-        self.assertEqual([str(link) for link in report.unresolved], ["README.md -> docs/history.md"])
-        allowed = self.check(("README.md", "docs/history.md"), ("docs/development.md", "missing.md"))
+        self.assertEqual([str(link) for link in report.unresolved], ["README.md -> docs/understand/history.md"])
+        allowed = self.check(("README.md", "docs/understand/history.md"), ("docs/maintain/development.md", "missing.md"))
         self.assertTrue(allowed.ok)
-        self.assertEqual([str(link) for link in allowed.allowed_unresolved], ["README.md -> docs/history.md"])
-        self.assertEqual([str(link) for link in allowed.unused_allowed], ["docs/development.md -> missing.md"])
+        self.assertEqual([str(link) for link in allowed.allowed_unresolved], ["README.md -> docs/understand/history.md"])
+        self.assertEqual([str(link) for link in allowed.unused_allowed], ["docs/maintain/development.md -> missing.md"])
         self.assertEqual(allowed.allowed_resolved, [])
         # Once the owner adds the document, the entry is reported as one to remove.
-        self.write("docs/history.md", "# History\n")
-        resolved = self.check(("README.md", "docs/history.md"))
+        self.write("docs/understand/history.md", "# History\n")
+        resolved = self.check(("README.md", "docs/understand/history.md"))
         self.assertTrue(resolved.ok)
-        self.assertEqual([str(link) for link in resolved.allowed_resolved], ["README.md -> docs/history.md"])
+        self.assertEqual([str(link) for link in resolved.allowed_resolved], ["README.md -> docs/understand/history.md"])
         self.assertEqual(resolved.allowed_unresolved, [])
 
     def test_main_reports_and_exits(self):
@@ -200,9 +200,9 @@ class DocsCheckTreeTests(ToolCase):
         path = self.write("allow.txt", """
             # a comment
 
-            README.md docs/history.md   # trailing comment
+            README.md docs/understand/history.md   # trailing comment
             """)
-        self.assertEqual(docs_check.load_allow_list(path), [docs_check.Link("README.md", "docs/history.md")])
+        self.assertEqual(docs_check.load_allow_list(path), [docs_check.Link("README.md", "docs/understand/history.md")])
         self.assertEqual(docs_check.load_allow_list(None), [])
         self.assertEqual(docs_check.load_allow_list(self.root / "absent.txt"), [])
 
@@ -214,7 +214,7 @@ class DocsCheckRepositoryTests(unittest.TestCase):
         entries = docs_check.load_allow_list(allow)
         report = docs_check.check(REPO, entries)
         self.assertTrue(report.ok, [str(link) for link in report.unresolved])
-        # An entry goes once its link resolves: the README's link to docs/history.md did when the
+        # An entry goes once its link resolves: the README's link to docs/understand/history.md did when the
         # owner released the document (2026-10-29; D37, question 11).
         self.assertEqual([str(link) for link in report.allowed_resolved], [])
         self.assertGreater(report.files, 50)

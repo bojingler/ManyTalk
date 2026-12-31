@@ -17,7 +17,7 @@ which never ends keeps the process from ending: no request reaches it. A cleanup
 that is certain to settle.
 
 The worker says when it is in its cleanup. The example then requests the cancellation, and only
-after the request does the gateway answer. See docs/programming-model/40-cleanup-that-waits.md."
+after the request does the gateway answer. See docs/understand/programming-model/40-cleanup-that-waits.md."
 Class {
 	#name : #Example40CleanupWaits,
 	#superclass : #TestCase,

@@ -1,5 +1,5 @@
 "The common harness of the stage-6 conformance tests of closed child transactions (ADR-020 R.5;
-docs/conformance.md 'Stage 6 plan'); it declares no test of its own. It keeps the habits of the
+docs/maintain/conformance.md 'Stage 6 plan'); it declares no test of its own. It keeps the habits of the
 stage-5 harness (ConformanceTransactionCase) — SharedStorage logs written outside attempts, notes
 that survive every rollback, one test method per scripted order, processes that name themselves
 for their roles, class-side bodies so that no block sent to a boundary operation captures the

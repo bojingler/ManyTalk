@@ -34,7 +34,7 @@ reference, not the graph behind it. The repair is in the callback, in one of thr
 - it carries data only: answer a completed value.
 
 The same lateness holds wherever a child's result passes: a fork's value, a reduction's operands and
-its answer. See docs/programming-model/39-wrapped-private-result.md."
+its answer. See docs/understand/programming-model/39-wrapped-private-result.md."
 Class {
 	#name : #Example39WrappedPrivateResult,
 	#superclass : #TestCase,

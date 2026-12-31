@@ -1,4 +1,4 @@
-"The common harness of the Conformance-Actors tests (ADR-017 L; docs/conformance.md 'Stage 3
+"The common harness of the Conformance-Actors tests (ADR-017 L; docs/maintain/conformance.md 'Stage 3
 plan'); it declares no test of its own. Behaviours are ConformanceActorProbe actors (or the
 correlation fixtures) logging into SharedStorage cells, the observation channel of the harness:
 a test reads the order of turns from the log, the lifecycle and the queues from

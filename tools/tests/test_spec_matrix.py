@@ -1,6 +1,6 @@
 """Tests for tools/spec_matrix.py: the class marks of §34.3, the reworded bullets, the fields the merge
 keeps; and the staged-conformance statement's check (ADR-021 A.2; WS-D7.1; ADR-022 A.3, slice M8.0;
-ADR-028 A.4, slice M9.0; the Foundation revision of 2026-12-24): the section of docs/conformance.md
+ADR-028 A.4, slice M9.0; the Foundation revision of 2026-12-24): the section of docs/maintain/conformance.md
 lists exactly the rows of stages 7 and 8 — Level 0's, behind the flag (restricted's and broader's):
 missing, planned or passing —, exactly what the rows of stages 9 and 10 await, none of them passing,
 and exactly the withdrawn rows, and names the statement's own rows; the seeded rows include the
@@ -382,7 +382,7 @@ class SeededRowsTests(unittest.TestCase):
 
     def test_the_images_record_names_what_the_matrix_awaits(self):
         # R-21.1-10: StagedConformance's leftOut and deviations are the names the rows of stages 9 and
-        # 10 await, in the order of docs/conformance.md's two lists.
+        # 10 await, in the order of docs/maintain/conformance.md's two lists.
         source = (REPO / "corpus" / "System" / "StagedConformance.class.st").read_text(encoding="utf-8")
         section_ = spec_matrix.statement_section(spec_matrix.CONFORMANCE_DOC.read_text(encoding="utf-8"))
         for field, heading in (("leftOut", spec_matrix.LEFT_OUT_HEADING),

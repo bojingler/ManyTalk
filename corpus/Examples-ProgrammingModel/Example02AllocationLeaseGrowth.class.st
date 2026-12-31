@@ -29,7 +29,7 @@ under ordinary ownership. Since the child here also asks for private allocation
 (AllocationRequest private, §4.21.2), what it allocates outside allocateDuring: is its own
 (§4.21.4: the binding applies only during the block), and a fresh node may not keep it; without
 that request it would allocate under its default allocation lease (example 30). See
-docs/programming-model/02-allocation-lease-growth.md."
+docs/understand/programming-model/02-allocation-lease-growth.md."
 Class {
 	#name : #Example02AllocationLeaseGrowth,
 	#superclass : #TestCase,

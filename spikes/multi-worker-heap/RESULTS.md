@@ -1,6 +1,6 @@
 # Spike `multi-worker-heap` — shared heap across 16 workers, quiescence handshake, work stealing, checkpoint scheduler, allocation-class ledger
 
-Evidence for the two pre-M2 rows of the risk register (`docs/roadmap.md`): **"Quiescence handshake
+Evidence for the two pre-M2 rows of the risk register (`docs/maintain/roadmap.md`): **"Quiescence handshake
 latency and correctness"** (target: round trip across 16 busy workers under 50 µs) and **"Race and
 exhaustion bullets untestable"** (checkpoint scheduler plus `AllocationClass` ledger on a two-process
 toy). Feeds ADR-011, the M2 parallel executor (WS-A2), the `--reference` executor (WS-A) and the

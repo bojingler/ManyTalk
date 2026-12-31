@@ -346,7 +346,7 @@ class SoakGateTests(ResultsCase):
 
 
 class RustAdapterTests(ResultsCase):
-    """The results the `cargo test` adapter of mt-conformance writes (docs/conformance.md,
+    """The results the `cargo test` adapter of mt-conformance writes (docs/maintain/conformance.md,
     "VM-internal tests") are ingested like corpus results."""
 
     RUST = "mt-conformance::ledger_rows::claim_racing_abandonment_accepts_exactly_one"

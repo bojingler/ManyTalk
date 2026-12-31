@@ -1,5 +1,5 @@
 "I am the corpus face of the fault hook of ADR-011 G (spec §27.6.10, the required exhaustion
-tests; docs/conformance.md 'Fault injection'). failAt:class:operation:nth:during: installs a
+tests; docs/maintain/conformance.md 'Fault injection'). failAt:class:operation:nth:during: installs a
 counting governor runtime-wide for the dynamic extent of the block — fail the nth allocation (or
 admission step) of the given class (#application, #admission, #settlement, #reporting) at the
 given injection point (#beforeCompoundAcceptance, #afterChildAcceptance, #duringFailureEncoding,

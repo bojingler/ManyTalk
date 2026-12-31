@@ -1,4 +1,4 @@
-"I am the Smalltalk form of mt_sched::schedule::ScheduleScript (ADR-011 A.1; docs/conformance.md
+"I am the Smalltalk form of mt_sched::schedule::ScheduleScript (ADR-011 A.1; docs/maintain/conformance.md
 'Scripted-interleaving harness'): the checkpoints a scenario passes through and the
 happens-before constraints a test wants between them, installed runtime-wide for the dynamic
 extent of the scenario. Build me with named:, declare checkpoints with checkpoint:, checkpoint:in:

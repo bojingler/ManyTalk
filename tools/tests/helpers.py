@@ -159,7 +159,7 @@ class ToolCase(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.matrix_path = self.root / "conformance" / "matrix.toml"
-        self.coverage_path = self.root / "docs" / "coverage.md"
+        self.coverage_path = self.root / "docs" / "maintain" / "coverage.md"
         self.corpus_path = self.root / "corpus"
 
     def write(self, rel: str, content: str) -> Path:

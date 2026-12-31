@@ -18,7 +18,7 @@ unsafe_code = "deny"
 # unoptimised debug build for the intermediate tests). Level 1 keeps every debug assertion and
 # overflow check, written out here, and runs the debug binary's tests about five times faster
 # (WS-PF1: every test binary 585 → 105 s); a clean build takes about twice as long (8 → 16 s) and
-# an incremental one after an interpreter edit 1.4 → 4.3 s (`docs/development.md`, "The build
+# an incremental one after an interpreter edit 1.4 → 4.3 s (`docs/maintain/development.md`, "The build
 # profiles").
 [profile.dev]
 opt-level = 1

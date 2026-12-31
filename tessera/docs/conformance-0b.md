@@ -314,7 +314,7 @@ All are repaired, and none lost a committed result; the checker had accepted the
 
 35 findings against the specification's section 6.5 and what belongs to it were sent to the
 administrator, who agreed with all of them; the drafts of 2026-12-24 and 25 and edition 17 hold the
-changes ([ADR-T01](../../docs/adr/ADR-T01-tessera-remote-objects.md)). None is open.
+changes ([ADR-T01](../../docs/maintain/adr/ADR-T01-tessera-remote-objects.md)). None is open.
 
 ### Since version 7 of the profile (2026-12-26)
 

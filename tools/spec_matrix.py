@@ -2,7 +2,7 @@
 """Turn the specification's required tests into the conformance matrix.
 
 Reads ``spec/foundation_specification.md`` and ``spec/companion.md`` and extracts every
-normative test bullet into a stable requirement identifier (see ``docs/conformance.md``):
+normative test bullet into a stable requirement identifier (see ``docs/maintain/conformance.md``):
 
 * ``F-34.3-nnn``    Foundation §34.3 "Required interaction tests", the bullets with a class mark, in
                     document order
@@ -17,9 +17,9 @@ stay stable as the documents change.
 
 Usage:
     tools/spec_matrix.py            regenerate conformance/matrix.toml (preserving the hand-maintained
-                                    fields stage, tests, status, notes) and docs/coverage.md
+                                    fields stage, tests, status, notes) and docs/maintain/coverage.md
     tools/spec_matrix.py --check    verify matrix and coverage against the specification, and the
-                                    staged-conformance statement of docs/conformance.md against the
+                                    staged-conformance statement of docs/maintain/conformance.md against the
                                     matrix (ADR-021 A.2 and its amendment of 2026-12-24: its list of
                                     the rows of stages 7 and 8 names exactly those rows, each missing,
                                     planned or passing behind the flag; its lists of the facilities
@@ -231,7 +231,7 @@ SEEDED = [
      r"^#+ 28\.4 "),
 ]
 
-# The staged-conformance statement in docs/conformance.md (ADR-021 A.2): its section, the three
+# The staged-conformance statement in docs/maintain/conformance.md (ADR-021 A.2): its section, the three
 # lists `--check` compares with the matrix, and the rows it carries. Since slice M8.0 (ADR-022
 # A.3) the rows of stage 7 — restricted Level 0, behind the session flag `--level0` — have a list
 # of their own, and the statement leaves out stage 8 and higher; since slice WS-H2.2 the section
@@ -246,7 +246,7 @@ SEEDED = [
 # administrator's decision D198), since D241 of ManyTalk 0.10, and since D262 of ManyTalk 0.11. Since the Foundation revision of 2026-12-24 the list of stage 9's
 # rows is a list of facilities, each with its number of rows, and the known deviations (stage 10)
 # have a list of their own (ADR-021 A.2's amendment).
-CONFORMANCE_DOC = ROOT / "docs" / "conformance.md"
+CONFORMANCE_DOC = ROOT / "docs" / "maintain" / "conformance.md"
 STATEMENT_HEADING = "## The staged-conformance statement of ManyTalk 0.11"
 FLAG_ROWS_HEADING = "### The rows of stages 7 and 8, passing behind the flag"
 LEFT_OUT_HEADING = "### The facilities left out (stage 9)"
@@ -524,7 +524,7 @@ REWORDED = {
 
 
 def stabilize(generated: list[Requirement], existing: dict[str, dict]) -> list[Requirement]:
-    """Identifiers never change meaning (docs/conformance.md): a generated bullet keeps the ID of
+    """Identifiers never change meaning (docs/maintain/conformance.md): a generated bullet keeps the ID of
     the matrix row of its family that carries its text, and a bullet the matrix does not know yet
     gets its family's next free number, in document order. The extractors number by position, so
     a revision that inserts a bullet would otherwise renumber every bullet after it. A row of
@@ -579,7 +579,7 @@ def merge(generated: list[Requirement], existing: dict[str, dict]) -> list[Requi
 
 
 def statement_section(text: str) -> str | None:
-    """The statement's section of ``docs/conformance.md``: from ``STATEMENT_HEADING`` to the next
+    """The statement's section of ``docs/maintain/conformance.md``: from ``STATEMENT_HEADING`` to the next
     top-level (``## ``) heading; ``None`` when the document has no such section."""
     lines = text.splitlines()
     start = next((i for i, line in enumerate(lines) if line.strip() == STATEMENT_HEADING), None)
@@ -690,7 +690,7 @@ def check_statement(existing: dict[str, dict], text: str) -> list[str]:
     ``scripts/check.sh``."""
     section = statement_section(text)
     if section is None:
-        return [f"docs/conformance.md has no section {STATEMENT_HEADING!r} (ADR-021 A.2)"]
+        return [f"docs/maintain/conformance.md has no section {STATEMENT_HEADING!r} (ADR-021 A.2)"]
     problems: list[str] = []
     flag_rows = {id_ for id_, e in existing.items() if int(e.get("stage", 0)) in FLAG_STAGES}
     withdrawn_rows = {id_ for id_, e in existing.items() if e.get("status") == "withdrawn"}
@@ -755,7 +755,7 @@ def check(generated: list[Requirement], existing: dict[str, dict],
     problems += check_conditions(existing)
     merged = merge(generated, existing)
     if not COVERAGE.exists() or COVERAGE.read_text(encoding="utf-8") != render_coverage(merged):
-        problems.append("docs/coverage.md is stale; run tools/spec_matrix.py")
+        problems.append("docs/maintain/coverage.md is stale; run tools/spec_matrix.py")
     if conformance_text is None:
         conformance_text = CONFORMANCE_DOC.read_text(encoding="utf-8") if CONFORMANCE_DOC.exists() else ""
     problems += check_statement(existing, conformance_text)

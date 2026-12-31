@@ -28,7 +28,7 @@ available for reflection and reconstruction while anything refers to it (§28.6.
 
 The example migrates a money value from ExampleMoney (amount, currency) to a version with a
 scale field, inside an account record, and shows at each step what did not change. See
-docs/programming-model/07-value-versions.md for the narrative."
+docs/understand/programming-model/07-value-versions.md for the narrative."
 Class {
 	#name : #Example07ValueVersions,
 	#superclass : #TestCase,

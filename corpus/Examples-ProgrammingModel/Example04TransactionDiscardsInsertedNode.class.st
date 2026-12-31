@@ -45,7 +45,7 @@ the child's grants return before the outcome is delivered.
 The failing callback is the last one: its established failure triggers the cancellation of the
 unfinished siblings (§20.7), and every earlier one is established before it, so there is none to
 cancel and the outcome is the same in every permitted schedule. See
-docs/programming-model/04-transaction-discards-inserted-node.md."
+docs/understand/programming-model/04-transaction-discards-inserted-node.md."
 Class {
 	#name : #Example04TransactionDiscardsInsertedNode,
 	#superclass : #TestCase,

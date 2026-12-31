@@ -576,7 +576,7 @@ fn env_gc_frozen_code() -> Option<bool> {
     })
 }
 
-/// `MANYTALK_GC_STRESS`'s value (a debugging aid, docs/development.md): collect at every N-th
+/// `MANYTALK_GC_STRESS`'s value (a debugging aid, docs/maintain/development.md): collect at every N-th
 /// allocation of each worker, N a whole number (0 never). Since slice WS-J1c (the re-review of
 /// ae6551b6) a value that is none is refused here, so that the session reports it as the other
 /// settings are reported, rather than dropping it unseen.
@@ -812,7 +812,7 @@ pub struct CopySetting {
     pub scratch: Option<mt_heap::count_up::HeldScratch>,
 }
 
-/// What the runtime flags configure (`docs/development.md`).
+/// What the runtime flags configure (`docs/maintain/development.md`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeOptions {
     /// `--reference` or `--parallel`/`--workers N`.
@@ -1343,7 +1343,7 @@ impl RuntimeOptions {
         matches!(self.executor, ExecutorMode::Parallel { .. })
     }
 
-    /// The `run.mode` of the results schema (`docs/conformance.md`).
+    /// The `run.mode` of the results schema (`docs/maintain/conformance.md`).
     pub fn mode_name(&self) -> &'static str {
         if self.is_parallel() {
             "parallel"
@@ -1914,7 +1914,7 @@ impl Session {
         // thread, not on the system's tick (ADR-026 B.4); elsewhere `Arc::new`.
         let sched = scheduler.shared();
         let ledger = Arc::new(Ledger::new(options.capacities));
-        // A debugging aid (docs/development.md): `MANYTALK_GC_STRESS=N` collects at every N-th
+        // A debugging aid (docs/maintain/development.md): `MANYTALK_GC_STRESS=N` collects at every N-th
         // allocation of each worker, which turns a missed root into a prompt failure.
         if let Some(every) = env_gc_stress() {
             heap.set_gc_stress_every(every);

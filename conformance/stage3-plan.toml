@@ -1,5 +1,5 @@
 # Stage-3 conformance plan: one [[row]] per stage-3 requirement of conformance/matrix.toml.
-# Hand-maintained by work stream D (WS-D3, ADR-017 L); the narrative is docs/conformance.md
+# Hand-maintained by work stream D (WS-D3, ADR-017 L); the narrative is docs/maintain/conformance.md
 # "Stage 3 plan". tools/stage_plan.py --stage 3 --check keeps this file and the matrix in step
 # (gate through tools/tests).
 #

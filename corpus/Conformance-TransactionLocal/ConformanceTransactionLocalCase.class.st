@@ -1,5 +1,5 @@
 "The common harness of the stage-6 conformance tests of transaction-local grants (ADR-020 I, R.5;
-docs/conformance.md 'Stage 6 plan'); it declares no test of its own. Its patterns:
+docs/maintain/conformance.md 'Stage 6 plan'); it declares no test of its own. Its patterns:
 
 - The test process is the transaction's parent and the lent storage's manager, named for its
   role: only the manager of a SharedStorage or the managing principal of a shared region lends it

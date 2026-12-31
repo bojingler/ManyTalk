@@ -1,4 +1,4 @@
-//! Commands in messages, for the reader to paste (docs/cli.md, "Where the image comes from"). A path stands in them in a form that the shell passes on as it is: `sh` on macOS, and on
+//! Commands in messages, for the reader to paste (docs/use/cli.md, "Where the image comes from"). A path stands in them in a form that the shell passes on as it is: `sh` on macOS, and on
 //! Windows both `cmd` and PowerShell. Where a path has no such form, the message names the command's
 //! words and says that they are not one to paste.
 

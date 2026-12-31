@@ -1,5 +1,5 @@
 "The tests of F-34.3-192, 'borrow revocation racing an in-flight speculative access' (spec §34.3,
-§4.15.5–4.15.6, §4.16.1–4.16.2, §10.5; ADR-022 F.5, K.2; docs/conformance.md 'Stage 7 plan'),
+§4.15.5–4.15.6, §4.16.1–4.16.2, §10.5; ADR-022 F.5, K.2; docs/maintain/conformance.md 'Stage 7 plan'),
 three legs, each a test (F.5's (a) to (c)), with the stance of the plan's ambiguity entry: the
 restricted form reads no borrowed storage (B.2; ADR-015 §4), so a revocation can meet a
 speculative access only as a send with a lent operand or as an attempt of the holder in flight

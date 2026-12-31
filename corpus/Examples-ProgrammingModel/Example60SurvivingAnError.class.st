@@ -12,7 +12,7 @@ block, the cleanup blocks that remain run, and the process ends with its error. 
 otherwise, and the error would be gone.
 
 The body of a task scope is under the same rule as far as the scope. The owner is not ending, so a handler
-around the scope takes its ScopeFailure and goes on. See docs/programming-model/60-surviving-an-error.md."
+around the scope takes its ScopeFailure and goes on. See docs/understand/programming-model/60-surviving-an-error.md."
 Class {
 	#name : #Example60SurvivingAnError,
 	#superclass : #TestCase,

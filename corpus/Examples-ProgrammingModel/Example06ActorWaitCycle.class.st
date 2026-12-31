@@ -32,7 +32,7 @@ notification — the warehouse's quote:completedAt: (or quoteIsStale:) to the cl
 
 The example uses the application rules of the corpus: messages carry values and actor
 references only, never blocks; the client's log is a SharedStorage. See
-docs/programming-model/06-actor-wait-cycle.md."
+docs/understand/programming-model/06-actor-wait-cycle.md."
 Class {
 	#name : #Example06ActorWaitCycle,
 	#superclass : #TestCase,

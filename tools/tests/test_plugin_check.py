@@ -150,7 +150,7 @@ class Fixture:
             self.write(f"{plugin_check.SKILLS_DIR.as_posix()}/{name}/SKILL.md", text)
             self.write(f"{plugin_check.SKILLS_DIR.as_posix()}/{name}/references/details.md",
                        f"# Details\n\nThe `export_tonel` tool.\n")
-        self.write("docs/claude-code.md", "# The plugin\n\nCall `image_info` first.\n\n"
+        self.write("docs/use/claude-code.md", "# The plugin\n\nCall `image_info` first.\n\n"
                    f"{plugin_check.TOOLS_BEGIN}\n{plugin_check.TOOLS_END}\n\nThe end.\n")
         evals = plugin_check.EVALS_DIR.as_posix()
         self.write(f"{evals}/first-case/prompt.md", "---\ntags: [mock]\nmax_turns: 10\n---\n\n"
@@ -387,12 +387,12 @@ class PluginCheckTest(unittest.TestCase):
         self.fixture.write(f"{plugin_check.SKILLS_DIR.as_posix()}/testing/references/details.md",
                            "# Details\n\nCall `run_all_tests`, then `mcp__plugin_manytalk_image__"
                            "load_sources`.\n\n```text\nnot_a_tool inside a block\n```\n")
-        self.fixture.write("docs/claude-code.md", "# The plugin\n\nNo `user_config` here, "
+        self.fixture.write("docs/use/claude-code.md", "# The plugin\n\nNo `user_config` here, "
                                                   "but `old_tool` is gone.\n")
         self.fixture.write(f"{plugin_check.EVALS_DIR.as_posix()}/mocks/image/load_sources.md", "x\n")
         out = self.assertFails("names the tool 'run_all_tests'")
         self.assertIn("names the tool 'load_sources'", out)
-        self.assertIn("docs/claude-code.md:3: names the tool 'old_tool'", out)
+        self.assertIn("docs/use/claude-code.md:3: names the tool 'old_tool'", out)
         self.assertIn("mocks 'load_sources'", out)
         self.assertNotIn("not_a_tool", out)
         self.assertNotIn("'user_config'", out)
@@ -440,19 +440,19 @@ class PluginCheckTest(unittest.TestCase):
         self.fixture.save_config()
         out = self.assertFails("tools.md: not the rendering of the image's table")
         self.assertIn("_tools.json: not the rendering", out)
-        self.assertIn("docs/claude-code.md: its tools region is not the rendering", out)
+        self.assertIn("docs/use/claude-code.md: its tools region is not the rendering", out)
         self.fixture.generate()
         status, out = self.fixture.check()
         self.assertEqual(status, 0, out)
 
     def test_a_guide_without_its_tools_region_fails(self):
         self.fixture.generate()
-        self.fixture.write("docs/claude-code.md", "# The plugin\n\nCall `image_info` first.\n")
-        self.assertFails("docs/claude-code.md: the comments of its tools region are missing")
+        self.fixture.write("docs/use/claude-code.md", "# The plugin\n\nCall `image_info` first.\n")
+        self.assertFails("docs/use/claude-code.md: the comments of its tools region are missing")
         status, out = self.fixture.check("--write")
         self.assertEqual(status, 1, out)
         (self.tmp / plugin_check.GUIDE).unlink()
-        out = self.assertFails("docs/claude-code.md: missing: the guide holds the generated table")
+        out = self.assertFails("docs/use/claude-code.md: missing: the guide holds the generated table")
         self.assertNotIn("generated: ok", out)
 
     def test_a_tool_removed_from_the_image_fails_the_skills_that_name_it(self):

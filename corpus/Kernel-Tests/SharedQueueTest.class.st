@@ -198,7 +198,7 @@ SharedQueueTest >> testManyConsumersTakeEveryElementOnce [
 { #category : #tests }
 SharedQueueTest >> testManyProducersAndManyConsumers [
 	"ADR-019 H.3: AtomicSharedQueue new: — the classic multi-producer, multi-consumer queue
-	(docs/compatibility-plan.md row 24): two producers put twenty elements each while two
+	(docs/use/compatibility-plan.md row 24): two producers put twenty elements each while two
 	consumers take twenty each and mark them; every element is taken once."
 	| queue log producers consumers |
 	queue := AtomicSharedQueue new: 2.

@@ -1391,7 +1391,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 235365 bytes, in 29 literals of at most 8192 bytes."
+	"web/mt-browser.js, 235369 bytes, in 29 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
@@ -1474,7 +1474,7 @@ WebAssets class >> mtBrowserJs [
 //
 // The lists refresh on code.changed events — another tab''s change; this tab''s own class and package
 // changes refresh what they changed themselves —, refreshPlan deciding what; an editor with unsaved
-// text is never overwritten, only marked "changed elsewhere". Operations (docs/web-tools.md):
+// text is never overwritten, only marked "changed elsewhere". Operations (docs/use/web-tools.md):
 //   code.packages     {}                                      → [{ name, classes }]
 //   code.classes      { package }                             → [{ name, superclass, superclassPackage, kind, category, retired, version, identityHash? }]
 //   code.class        { name, identityHash? }                 → { definition, comment, retired, version, ... }
@@ -6606,7 +6606,7 @@ customElements.define(''mt-browser'', MtBrowser);
 
 { #category : #assets }
 WebAssets class >> mtChangesJs [
-	"web/mt-changes.js, 24783 bytes, in 4 literals of at most 8192 bytes."
+	"web/mt-changes.js, 24787 bytes, in 4 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-changes>: the Changes view (ADR-035 K.3; the administrator''s decision D140; slice WS-MV2) and
 // the page''s log of the image''s one ordered stream of code changes, which the browser reads too.
@@ -6629,7 +6629,7 @@ WebAssets class >> mtChangesJs [
 // change replaced and the one it made (changes.versions: the two sources, lineDiff), and Browse opens
 // it in the Browser. Follow a workspace hands the Browser that writer: each method the workspace
 // saves is opened there as it saves it (MtBrowser >> follow), while the browser holds no unsaved
-// text. Operations (docs/web-tools.md):
+// text. Operations (docs/use/web-tools.md):
 //   changes.subscribe   { since? }  → { seq, life? }; events changes.changed { kind, class, side,
 //                                     selector, epoch, seq, package, origin, workspace, time? },
 //                                     changes.gap { lost }
@@ -7248,7 +7248,7 @@ customElements.define(''mt-changes'', MtChanges);
 
 { #category : #assets }
 WebAssets class >> mtApprovalsJs [
-	"web/mt-approvals.js, 16920 bytes, in 3 literals of at most 8192 bytes."
+	"web/mt-approvals.js, 16924 bytes, in 3 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-approvals>: the Approvals view and the banner over the tools (ADR-035 K.4 item 6 as
 // amended; the administrator''s decision D142; slice WS-MV3b).
@@ -7275,7 +7275,7 @@ WebAssets class >> mtApprovalsJs [
 // each with Revoke, which ends it; a grant also ends with the session''s last workspace and with a
 // restart of the image. Since slice WS-MV8 (D146), where the image was given one writer name for
 // all of one''s Claude Code sessions, the grant is that writer''s, every session under the name, and
-// its words and the grant''s line name it ("Claude Code ClaudeMCP"). Operations (docs/web-tools.md):
+// its words and the grant''s line name it ("Claude Code ClaudeMCP"). Operations (docs/use/web-tools.md):
 //   approvals.subscribe {}                       → { approvals, grants }; events approval { kind:
 //                                                  asked, approval } | { kind: answered, approval,
 //                                                  decision, session } | { kind: settled, approval,
@@ -7668,10 +7668,10 @@ customElements.define(''mt-approvals'', MtApprovals);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 92284 bytes, in 12 literals of at most 8192 bytes."
+	"web/mt-processes.js, 92288 bytes, in 12 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
-// docs/web-tools.md). Two kinds of facts, labelled as such in the page:
+// docs/use/web-tools.md). Two kinds of facts, labelled as such in the page:
 //   lifecycle.self   {}  → { name, priority }            the session''s own task: logical lifecycle
 //                                                        state it holds authority for (§8.11.7)
 //   diag.processes   {}  → { processes: [{ pid, name, band, pool, state, waitKind, steps,
@@ -9531,10 +9531,10 @@ customElements.define(''mt-processes'', MtProcesses);
 
 { #category : #assets }
 WebAssets class >> mtRegionsJs [
-	"web/mt-regions.js, 35959 bytes, in 5 literals of at most 8192 bytes."
+	"web/mt-regions.js, 35963 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-regions>: the region and lease inspector (ADR-018 K, ADR-019 J.9, ADR-008;
-// docs/web-tools.md). Two kinds of facts, labelled apart in the page:
+// docs/use/web-tools.md). Two kinds of facts, labelled apart in the page:
 //   lifecycle.self     {}  → { name, priority }          this connection''s task (marks its rows)
 //   lifecycle.regions  {}  → { kept, limit, regions: [
 //                                { id, kind: ''owned'', sealed, owner, registrations, grants },
@@ -10344,9 +10344,9 @@ customElements.define(''mt-regions'', MtRegions);
 
 { #category : #assets }
 WebAssets class >> mtInspectorJs [
-	"web/mt-inspector.js, 39099 bytes, in 5 literals of at most 8192 bytes."
+	"web/mt-inspector.js, 39103 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
-		'// <mt-inspector>: the object inspector (ADR-021 D.3, ADR-008; docs/web-tools.md). It shows one
+		'// <mt-inspector>: the object inspector (ADR-021 D.3, ADR-008; docs/use/web-tools.md). It shows one
 // object at a time, reached through the handles the image''s session hands out:
 //   eval.evaluate    { source }  → { printString, className, object? }   object: the handle of the
 //                                                                          value, when it has state
@@ -11271,9 +11271,9 @@ customElements.define(''mt-inspector'', MtInspector);
 
 { #category : #assets }
 WebAssets class >> mtSystemJs [
-	"web/mt-system.js, 61267 bytes, in 8 literals of at most 8192 bytes."
+	"web/mt-system.js, 61279 bytes, in 8 literals of at most 8192 bytes."
 	^ (self join: {
-		'// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/web-tools.md "The System
+		'// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/use/web-tools.md "The System
 // reporter"). What the session runs with and what its heap does now, every number an
 // implementation observation (§31), labelled as such in the page — never a fact to decide on:
 //   diag.system {} → { wordBytes,
@@ -11325,7 +11325,7 @@ WebAssets class >> mtSystemJs [
 //                                  text } where the runtime refuses it (ADR-032 B, D.4 and ADR-034
 //                                  B.1 as amended by slice WS-E10.2)
 // Ten sections, each under the diagnostics badge: Options in effect (the session''s runtime options,
-// docs/cli.md: the executor and its workers, the secondary pool, the seed, Level 0''s mode, the
+// docs/use/cli.md: the executor and its workers, the secondary pool, the seed, Level 0''s mode, the
 // speculation window, the ledger''s capacities, the mailbox capacity, the heap''s ceiling or fixed
 // size, the copy threads in force with the start''s knee, V₀, the placement, --gc-compact''s
 // setting in force and the method cache''s sets), The heap now (live words, threshold, carved and touched words, the side
@@ -12361,7 +12361,7 @@ class MtSystem extends HTMLElement {
 
     const options = this.#section(''options'', ''Options in effect'',
       ''diag.system (RuntimeDiagnostics workers, seed, levelZeroMode, speculationWindow, ledgerCounts, actorCounts, heap, copyThreads, compactions, methodCache; Actor defaultMailboxCapacity)'',
-      ''Diagnostics (§31): what the session runs with — its runtime options as docs/cli.md lists them, read back from inside the image. The copy threads and the compaction setting are the ones in force now: --gc-threads\'' and --gc-compact\''s, or what Tunables set at run time.'');
+      ''Diagnostics (§31): what the session runs with — its runtime options as docs/use/cli.md lists them, read back from inside the image. The copy threads and the compaction setting are the ones in force now: --gc-threads\'' and --gc-compact\''s, or what Tunables set at run time.'');
     options.append(this.#list(''options''));
 
     const heap = this.#section(''heap'', ''The heap now'',

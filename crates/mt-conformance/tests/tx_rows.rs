@@ -3,7 +3,7 @@
 //! rollback state and no read-validation or conflict-detection entry, while an access to shared
 //! storage records both. It reports through the `cargo test` adapter (`mt_conformance::results`)
 //! as `mt-conformance::tx_rows::owner_only_access_records_rollback_state_only` when `MT_RESULTS`
-//! names a results file; the matrix lists that name by hand (`docs/conformance.md`).
+//! names a results file; the matrix lists that name by hand (`docs/maintain/conformance.md`).
 //!
 //! The scenario is C.10's. The harness boots the kernel image built from `corpus/`, as
 //! `mt-interp/tests/image.rs` does, and runs `ConformanceInstrumentationProbe runScenario`
@@ -47,7 +47,7 @@
 //! wrote it against slice M6.0's vocabulary; it recorded itself skipped
 //! ([`MIXED_VERSIONS_NEEDS`]) until WS-T4.1 (the family's view and the members' extensions) and
 //! WS-F4.1 (members) had merged — since WS-F4.1 it runs —, and the matrix links it beside the
-//! corpus test (`docs/conformance.md` "Stage 6 plan").
+//! corpus test (`docs/maintain/conformance.md` "Stage 6 plan").
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};

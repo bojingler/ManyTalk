@@ -4,7 +4,7 @@
 objects in one image. To make that safe it changes the language: every object that can change has an owner, and the runtime checks
 who may use it. Futures, task scopes, actors and transactions are part of the language, not libraries.
 
-It has no desktop of its own. Each image serves its tools to your browser, and [Claude Code](docs/claude-code.md) can
+It has no desktop of its own. Each image serves its tools to your browser, and [Claude Code](docs/use/claude-code.md) can
 work in the running image beside you.
 
 > **An experiment, and a young one.** One person directs it, and Claude Code has written most of it: the virtual machine in
@@ -12,7 +12,7 @@ work in the running image beside you.
 > several machines keep together; the picture shows one of its classes. Both are tested hard and tell their limits openly, but
 > nobody outside has reviewed them yet. Don't trust them with data you can't lose.
 
-![The system browser on a class of TESSERA: packages, classes, protocols and methods, with a method's source below](docs/images/web-tools/browser.png)
+![The system browser on a class of TESSERA: packages, classes, protocols and methods, with a method's source below](docs/use/images/web-tools/browser.png)
 
 ## A look at the language
 
@@ -54,13 +54,13 @@ It is not for you yet if you have a product to ship, or existing Smalltalk code 
 
 ## What it can't do yet
 
-- **No debugger yet.** An error shows a report with the stack; the debugger is on the [roadmap](docs/roadmap.md).
+- **No debugger yet.** An error shows a report with the stack; the debugger is on the [roadmap](docs/maintain/roadmap.md).
 - **Gaps in the library:** no dates and times, no file streams, no HTTP client, no way to call C.
 - **Classic Smalltalk code doesn't run unchanged.** A temporary is assigned once unless it is declared `var`, and there is
   no `Semaphore`, no in-place `sort` and no `become:`. A compatibility package for such code is on the
-  [roadmap](docs/roadmap.md), without a date yet; [its plan](docs/compatibility-plan.md) lists the differences.
+  [roadmap](docs/maintain/roadmap.md), without a date yet; [its plan](docs/use/compatibility-plan.md) lists the differences.
 - **No download for Linux.** It builds there from source, without the compiler to machine code.
-- **Its own specification isn't met as a whole.** [What is missing](docs/conformance.md#the-staged-conformance-statement-of-manytalk-011)
+- **Its own specification isn't met as a whole.** [What is missing](docs/maintain/conformance.md#the-staged-conformance-statement-of-manytalk-011)
   is listed and tested.
 
 Each release's known limits are in the [CHANGELOG](CHANGELOG.md).
@@ -77,7 +77,7 @@ Each release's known limits are in the [CHANGELOG](CHANGELOG.md).
 - **More than one image:** [TESSERA](tessera/README.md), an experiment in this repository, keeps objects on three machines at once, so that
   one of them may fail. It isn't in the download.
 
-[What is different, in full](docs/what-is-different.md) has the four levels of parallelism and the design record behind each point.
+[What is different, in full](docs/understand/what-is-different.md) has the four levels of parallelism and the design record behind each point.
 
 ## How it compares
 
@@ -107,7 +107,7 @@ yet, and expect to be slower.
 
 **From the download,** for macOS on Apple Silicon and Windows 11 on x86-64: take it from the
 [latest release](https://github.com/bojingler/ManyTalk/releases/latest), unpack it, and run
-`./manytalk run --eval '3 + 4'`. The files aren't signed: [Installing](docs/installing.md) has the steps.
+`./manytalk run --eval '3 + 4'`. The files aren't signed: [Installing](docs/use/installing.md) has the steps.
 
 **From a checkout,** with `rustup` and Python 3 (on Windows with Visual Studio's C++ build tools too, in PowerShell or Git Bash):
 
@@ -123,7 +123,7 @@ target/release/manytalk test --parallel                         # runs them on a
 target/release/manytalk serve                                   # serves the browser tools and prints their URL; type stop to stop
 ```
 
-Open the printed URL, or let `manytalk serve --open` do it. Then go on with [Getting started](docs/getting-started.md).
+Open the printed URL, or let `manytalk serve --open` do it. Then go on with [Getting started](docs/learn/getting-started.md).
 
 ## Why
 
@@ -132,14 +132,14 @@ Open the printed URL, or let `manytalk serve --open` do it. Then go on with [Get
 
 The idea is from the early 1990s, when its author first met Smalltalk: a language of great elegance whose makers had given it processes and a scheduler,
 and for whom the question "who needs more than one processor?" probably never came up. For one person it was out of reach until AI could write
-the code. [Background and Technical Overview](docs/history.md) tells the story, and why a language still matters when
+the code. [Background and Technical Overview](docs/understand/history.md) tells the story, and why a language still matters when
 a machine writes the programs.
 
 ## More
 
-- **Use it:** [Getting started](docs/getting-started.md) · [the command line](docs/cli.md) · [the browser tools](docs/web-tools.md) ·
-  [with Claude Code](docs/claude-code.md) · [examples](docs/programming-model/README.md)
-- **Know it:** [all documents](docs/README.md) · [releases](docs/releases.md) · [CHANGELOG](CHANGELOG.md) · [roadmap](docs/roadmap.md) ·
+- **Use it:** [Getting started](docs/learn/getting-started.md) · [the command line](docs/use/cli.md) · [the browser tools](docs/use/web-tools.md) ·
+  [with Claude Code](docs/use/claude-code.md) · [examples](docs/understand/programming-model/README.md)
+- **Know it:** [all documents](docs/README.md) · [releases](docs/use/releases.md) · [CHANGELOG](CHANGELOG.md) · [roadmap](docs/maintain/roadmap.md) ·
   [security](SECURITY.md)
 - **Whose work it stands on:** [Credits](CREDITS.md)
 - **Take part:** questions and suggestions are welcome; [Contributing](CONTRIBUTING.md) says how

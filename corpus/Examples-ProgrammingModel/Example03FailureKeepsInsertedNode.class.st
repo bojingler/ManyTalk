@@ -11,7 +11,7 @@ failed computation; there is no implicit adoption decision, no success-only publ
 automatic removal of inserted nodes. Cleanup still runs: the child's ensure: block logs before
 the failure is delivered. Rolling the insertion back is what a transaction does (example 4,
 Example04TransactionDiscardsInsertedNode: the same insertion inside Transaction atomic:); a
-program that wants it here removes the node itself, which the owner may do after the join. See docs/programming-model/03-failure-keeps-inserted-node.md."
+program that wants it here removes the node itself, which the owner may do after the join. See docs/understand/programming-model/03-failure-keeps-inserted-node.md."
 Class {
 	#name : #Example03FailureKeepsInsertedNode,
 	#superclass : #TestCase,

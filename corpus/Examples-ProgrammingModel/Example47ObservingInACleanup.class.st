@@ -22,7 +22,7 @@ delivered at the next cancellation point after it, here an explicit check; an ob
 none completes first (§8.5).
 
 A cleanup block that has more to do after an observation uses awaitOutcome, or handles the failure
-itself. See docs/programming-model/47-observing-in-a-cleanup.md."
+itself. See docs/understand/programming-model/47-observing-in-a-cleanup.md."
 Class {
 	#name : #Example47ObservingInACleanup,
 	#superclass : #TestCase,

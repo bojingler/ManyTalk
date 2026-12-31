@@ -1,7 +1,7 @@
 "The shared-cell litmus tests of ADR-015 §6 (§3.3–3.4: accesses to shared storage are
 sequentially consistent). Futures write and read the cells of a SharedStorage; each spins on a
 start cell the test process sets last, so that under the parallel executor (manytalk test
---parallel; the 1000-seed soak of docs/conformance.md) they run on different workers at the same
+--parallel; the 1000-seed soak of docs/maintain/conformance.md) they run on different workers at the same
 time. Store buffering, message passing and independent reads of independent writes must never
 show an outcome that no interleaving of the accesses explains. The Rust tests of
 crates/mt-conformance/tests/shared_cells.rs run the same shapes on raw worker threads; these run

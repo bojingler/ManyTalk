@@ -18,7 +18,7 @@ transaction, so the plan has nothing to answer. The transaction is discarded, an
 receive the exception; it carries no offer.
 
 Example 50 has the same two words without a transaction. See
-docs/programming-model/56-outer-and-pass-under-a-plan.md."
+docs/understand/programming-model/56-outer-and-pass-under-a-plan.md."
 Class {
 	#name : #Example56OuterAndPassUnderAPlan,
 	#superclass : #TestCase,

@@ -11,7 +11,7 @@ or an inline code span are not links. A fragment or query after the path is drop
 is that the file exists, not that the heading does.
 
 An **allow-list** names the links the owner owns and whose targets are not in the repository
-yet — none today: the first, the README's link to ``docs/history.md`` (ADR-021 H; D37, question
+yet — none today: the first, the README's link to ``docs/understand/history.md`` (ADR-021 H; D37, question
 11), went when the owner released the document on 2026-10-29. Its form: one line per link,
 ``<markdown file> <destination as written>`` (both relative to the root; ``#`` starts a comment).
 An allowed link that does not resolve is reported

@@ -19,7 +19,7 @@ apart (abandonsTransaction).
 
 A ^ out of the transaction would commit what was taken so far. return: of a handler that stands
 outside comes after the failure has discarded the transaction already, and cannot skip one item. See
-docs/programming-model/36-restart-out-of-a-transaction.md."
+docs/understand/programming-model/36-restart-out-of-a-transaction.md."
 Class {
 	#name : #Example36RestartOutOfATransaction,
 	#superclass : #TestCase,

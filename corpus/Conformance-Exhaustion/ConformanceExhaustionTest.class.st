@@ -1,5 +1,5 @@
 "Conformance tests of the required exhaustion rows of stage 2 (spec §27.6.10 rows 1 and 2, §34.3
-'resource failure before escrow publication'; ADR-011 G, C.3; docs/conformance.md 'Fault
+'resource failure before escrow publication'; ADR-011 G, C.3; docs/maintain/conformance.md 'Fault
 injection'): an admission or application allocation failing immediately before compound
 acceptance establishes nothing (X-27.6.10-01), an application allocation failing after child
 acceptance settles the accepted child with a safe minimal failure and returns its authority

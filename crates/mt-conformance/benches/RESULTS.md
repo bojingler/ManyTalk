@@ -1274,7 +1274,7 @@ duplicate 13.8 (16.0), a datum 3.4 (3.3), dropped 2.5 (2.5), D.2's items 3 and 2
 ### Fallback progress
 
 Not applicable: Level 0 is disabled in 0.1 (ADR-021 A.2), and the staged-conformance statement says
-so (`docs/conformance.md`); nothing to measure.
+so (`docs/maintain/conformance.md`); nothing to measure.
 
 ### Result and failure publication (ADR-019 L.3–L.7: `tx_costs`' failures; children: `sched_costs`)
 
@@ -1655,7 +1655,7 @@ quiet reading and its sections' readings before and after; **bold** marks 5 % or
 feature's counters, nothing else —, `cargo build --release --features barrier-stats -p manytalk`;
 2026-10-27 15:58–16:05). Counts do not depend on the machine's load, so these runs needed no quiet
 reading. Each report is the line `manytalk` writes as its command returns under
-`MANYTALK_BARRIER_STATS` (`docs/development.md`). The workloads: the whole suite under each
+`MANYTALK_BARRIER_STATS` (`docs/maintain/development.md`). The workloads: the whole suite under each
 executor (`manytalk test`, 1597 tests: 1553 passing, 44 skipped under both, as on main); ADR-018
 G.5's program (10 µs bodies, K = 100 000) outside a transaction on 15 workers and on one, and inside
 one transaction on 15 (window 16); the stage-6 soak's selection over 20 seeds (`manytalk test
@@ -2184,7 +2184,7 @@ ADR-021 E.1 to E.6, slice WS-P1.3 (K's round-3 slice of WS-P1): every §34.4 cat
 measured on the release candidate of ManyTalk 0.1, the section E.3 asks for and the release gate's
 step 5 reads (`tools/baseline_check.py`, J.1). It reruns on the candidate what pass 1 and slice P1.2
 ran — `tx_costs`, `tm_costs`, `commit_clock`, `family_costs`, `sched_costs` and `gc_costs`, their
-sections as `docs/development.md` lists them —, and records E.4's decisions with their experiments
+sections as `docs/maintain/development.md` lists them —, and records E.4's decisions with their experiments
 and outcomes, the three checks, the tag budget's horizon and the machine (E.6). **Nothing here
 decides**: E.4's rules were applied by slices P1.2, A11.2, A11.3, A11.4 and A11.5, D38 set the
 third check, and §34.4 asks for a baseline, not targets (E.3).
@@ -2591,7 +2591,7 @@ of the counter is contradicted, so the window never beats serial readiness there
 ### Fallback progress
 
 Not applicable: Level 0 is disabled in 0.1 (ADR-021 A.2), and the staged-conformance statement says
-so (`docs/conformance.md`); nothing to measure.
+so (`docs/maintain/conformance.md`); nothing to measure.
 
 ### Result and failure publication (ADR-019 L.3–L.7: `tx_costs`' failures; children: `sched_costs`)
 
@@ -2874,7 +2874,7 @@ tags are its children's first allocations, one each, which neither A11.3 nor A11
 (A11.5 changed where a record comes from, not whether one is spent), and its horizon is four orders
 of magnitude from the others.
 
-**The known limits' sentence** (for the statement's known limits in `docs/conformance.md` and the
+**The known limits' sentence** (for the statement's known limits in `docs/maintain/conformance.md` and the
 CHANGELOG's 0.1.0 section), this pass's: *an image lineage issues at most 2³² − 3 region tags and
 reissues none before M8 (D37, question 10); every child process that allocates spends one, so
 parallel callbacks that each allocate exhaust a lineage in about an hour and a quarter on 15 workers
@@ -3116,7 +3116,7 @@ gate's 1 000 seeds still spend 8.4 million, 0.2 % of the budget.
 
 **A browser session** is pass 1's (the candidate's section says why): 2.2 tags a second, decades.
 
-**The known limits' sentence** (the statement's in `docs/conformance.md`, the CHANGELOG's 0.1.0
+**The known limits' sentence** (the statement's in `docs/maintain/conformance.md`, the CHANGELOG's 0.1.0
 section), the release tree's: *an image lineage issues at most 2³² − 3 region tags and reissues none
 before M8 (D37, question 10); every child process that allocates spends one, so parallel callbacks
 that each allocate exhaust a lineage in about an hour and a quarter on 15 workers (thirteen hours on
@@ -44740,7 +44740,7 @@ larger at `on` (the heap rule's floor counts the region, G.2; on the Linux machi
 heap's threshold after its setup's request reads 88.2 M words at `on` against 41.8 at `off`, hold
 k10). **Under `--zeroed-semispaces`** the commit is the ceiling's 2 GiB from the start and about
 168 MiB beside it at `off`, and the region adds 19.5 MiB above it in every doit, as H.5 and
-`docs/cli.md` state (the region's words above the ceiling's commit, as D126's side tables are once
+`docs/use/cli.md` state (the region's words above the ceiling's commit, as D126's side tables are once
 the heap has compacted); the two requested compactions add nothing over `nil` at either setting on
 this small heap.
 
@@ -49121,7 +49121,7 @@ of the object and a header's decode), 14.3 % of `Plain`'s time by inline frame �
 `Opcode::from_byte` and the operand layout's match, 27.9 %. Threaded dispatch and
 superinstructions are not part of T0.
 
-**What changed** ([ADR-005](../../../docs/adr/ADR-005-bytecode-and-image-format.md)'s amendment
+**What changed** ([ADR-005](../../../docs/maintain/adr/ADR-005-bytecode-and-image-format.md)'s amendment
 of slice WS-T0; the bytecode, the image format, the runtime layout and the frame record are
 unchanged):
 
@@ -49728,7 +49728,7 @@ toolchain the repository names (`stable`, rustc 1.99.1 `58cf8f9c3`, the Mac's).
   `MANYTALK_JIT=on` and with the options before the command, `--parallel --jit on` on 63 workers,
   `verify --fixpoint --package Kernel-Objects --parallel --jit on` (no difference), the suite's two
   runs —, and none with `--jit off`, without the flag, or under the reference executor with
-  `MANYTALK_JIT=on`, which it ignores (`docs/cli.md`). The exit status is the JIT off's: 0 with the
+  `MANYTALK_JIT=on`, which it ignores (`docs/use/cli.md`). The exit status is the JIT off's: 0 with the
   answer `7`, 1 for an unhandled `Error`, 1 for a syntax error, 0 for the fixpoint. `--jit on`
   under the reference executor is the usage error, exit status 2 ("`--jit on` needs the parallel
   executor …"), as on the Mac.

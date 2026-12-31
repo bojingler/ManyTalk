@@ -74,7 +74,7 @@ What a tool needs (ADR-035 E.3; slice WS-MC2, for ToolSession's test.run):
 
 manytalk test keeps its host-side driver — one process per test under the reference or the
 parallel executor, crates/manytalk/src/test.rs — which isolates tests the same way and writes the
-results schema of docs/conformance.md; the isolated in-image runner is the corpus-side API with
+results schema of docs/maintain/conformance.md; the isolated in-image runner is the corpus-side API with
 the same isolation, for a workspace or a tool (TestRunner isolated runAll)."
 Class {
 	#name : #TestRunner,

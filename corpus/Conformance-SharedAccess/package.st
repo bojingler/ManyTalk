@@ -1,6 +1,6 @@
 "Conformance tests of suspended and waiting shared-storage access (D23) and of shared regions of
 ordinary objects (D25) (spec §4.11.4, §4.14.2, §4.14.5, §4.15.6, §4.5, §3.3–3.4; ADR-019 I, J,
-Q.1; docs/conformance.md 'Stage 5 plan'): the nine stage-5 rows of the closing bullets of §34.3.
+Q.1; docs/maintain/conformance.md 'Stage 5 plan'): the nine stage-5 rows of the closing bullets of §34.3.
 ConformanceSuspendedAccessTest covers AccessSuspended told apart from missing authority and
 received by an OwnershipError handler (F-34.3-215), waiting writes proceeding in the order they
 began waiting and revalidating when woken (F-34.3-216, two scripted orders), a waiter whose own

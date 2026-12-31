@@ -21,7 +21,7 @@ with the invoker's authority — and the safe callable is admissible for every b
 [ callable value: 3 ] future answers 6 (callable is an assign-once binding, imported by copy
 without a plan, ADR-012). The preliminary assessment
 (Companion §5) agrees before any attempt: #inadmissible for the block, #admissible for the
-callable. See docs/programming-model/09-captured-block-rejected.md."
+callable. See docs/understand/programming-model/09-captured-block-rejected.md."
 Class {
 	#name : #Example09CapturedBlockRejected,
 	#superclass : #TestCase,

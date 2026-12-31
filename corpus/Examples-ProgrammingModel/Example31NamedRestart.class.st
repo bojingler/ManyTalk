@@ -16,7 +16,7 @@ The handler runs while the signal point is still there. Its choice then unwinds 
 withRestart:do: expression, no further: the table is closed on the way, the restart's block answers
 the value of the expression, and the invoice goes on with the next line. return: could only give the
 whole invoice a value, and an Error cannot be resumed. A program that wants no such recovery writes
-another handler, or none; the lookup stays as it is. See docs/programming-model/31-named-restart.md."
+another handler, or none; the lookup stays as it is. See docs/understand/programming-model/31-named-restart.md."
 Class {
 	#name : #Example31NamedRestart,
 	#superclass : #TestCase,

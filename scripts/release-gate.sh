@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The release gate (ADR-021 J.1, ADR-022 K.4 and M; docs/conformance.md "The release gate") as one
+# The release gate (ADR-021 J.1, ADR-022 K.4 and M; docs/maintain/conformance.md "The release gate") as one
 # command — M7's exit for ManyTalk 0.1, extended by slice WS-D8.2 for M8's release, 0.2.0 (D47),
 # the gate of the platform levers' release, 0.2.1 (ADR-026 D (a), D62), of the levers' follow-ups'
 # release, 0.2.2 (ADR-027 E (a), D69), extended by slice WS-D9.3, of M9's release, 0.3.0 (ADR-028
@@ -71,7 +71,7 @@
 #      build/kernel.mtimage;
 #   1. the conformance gate: scripts/stage6-gate.sh --seeds N --out DIR/stage6 --no-build — every
 #      row of stages 1 to 6 over N seeds under both executors, the exit tests, the model check —;
-#      it records conformance/matrix.toml and docs/coverage.md only in a run over at least 1000
+#      it records conformance/matrix.toml and docs/maintain/coverage.md only in a run over at least 1000
 #      seeds, the gate's count, and runs with --dry-run below that; its runs (--part runs
 #      --memory-token DIR/memory-token) in phase B, its judging (--part judge) in phase C; since
 #      slice WS-J5a beside it, in a lane of its own, the stage-6 soak's selection under the

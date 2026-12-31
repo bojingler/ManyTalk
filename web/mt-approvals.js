@@ -23,7 +23,7 @@
 // each with Revoke, which ends it; a grant also ends with the session's last workspace and with a
 // restart of the image. Since slice WS-MV8 (D146), where the image was given one writer name for
 // all of one's Claude Code sessions, the grant is that writer's, every session under the name, and
-// its words and the grant's line name it ("Claude Code ClaudeMCP"). Operations (docs/web-tools.md):
+// its words and the grant's line name it ("Claude Code ClaudeMCP"). Operations (docs/use/web-tools.md):
 //   approvals.subscribe {}                       → { approvals, grants }; events approval { kind:
 //                                                  asked, approval } | { kind: answered, approval,
 //                                                  decision, session } | { kind: settled, approval,

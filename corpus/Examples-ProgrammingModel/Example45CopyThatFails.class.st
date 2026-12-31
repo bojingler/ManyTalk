@@ -16,7 +16,7 @@ The example copies an ExampleDraft, whose hook enters the copy in an archive bef
   the original, its own identity and state its owner may write.
 
 So a failed shallowCopy needs no repair. A hook that can fail does its checks first and tells others
-about the copy last. See docs/programming-model/45-copy-that-fails.md."
+about the copy last. See docs/understand/programming-model/45-copy-that-fails.md."
 Class {
 	#name : #Example45CopyThatFails,
 	#superclass : #TestCase,

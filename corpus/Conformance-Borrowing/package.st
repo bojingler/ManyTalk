@@ -1,5 +1,5 @@
 "Conformance tests for ordinary borrowing (spec §4.11, §4.13.4, §4.14, §4.15–4.16, §6.8.7;
-ADR-018 B, M.1; docs/conformance.md 'Stage 4 plan'): the stage-4 borrow bullets of §34.3.
+ADR-018 B, M.1; docs/maintain/conformance.md 'Stage 4 plan'): the stage-4 borrow bullets of §34.3.
 ConformanceBorrowTest covers read-only shared capabilities against read-only borrows of shared
 storage (F-34.3-018), the owner's retained alias faulting while an exclusive borrow lives
 (F-34.3-019), every alias refused a write while a read-only borrow lives (F-34.3-020),

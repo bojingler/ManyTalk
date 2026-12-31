@@ -21,7 +21,7 @@ protected block finds the ledger without the note, or with it. So do retryUsing:
 
 A result that the transaction computes leaves with its value: busy return: (Transaction atomic:
 [ ... ]). A ^ is no completion of an exception. It leaves a transaction as a normal exit does, which
-commits. See docs/programming-model/51-handler-leaves-its-transaction.md."
+commits. See docs/understand/programming-model/51-handler-leaves-its-transaction.md."
 Class {
 	#name : #Example51HandlerLeavesItsTransaction,
 	#superclass : #TestCase,

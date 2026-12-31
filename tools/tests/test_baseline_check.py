@@ -947,7 +947,7 @@ class BenchOutputTests(unittest.TestCase):
 
 class ContractTests(unittest.TestCase):
     def test_the_categories_are_e1s(self):
-        text = (REPO / "docs" / "adr" / "ADR-021-m7-first-outcome.md").read_text(encoding="utf-8")
+        text = (REPO / "docs" / "maintain" / "adr" / "ADR-021-m7-first-outcome.md").read_text(encoding="utf-8")
         start = text.index("**E.1 The categories and their programs.**")
         rows = re.findall(r"^\| ([^|]+?) \|", text[start:text.index("**E.2", start)], re.MULTILINE)
         names = [baseline_check.normalise(r) for r in rows if not r.startswith(("§34.4 category", "---"))]

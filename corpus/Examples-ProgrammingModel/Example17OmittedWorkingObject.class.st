@@ -22,7 +22,7 @@ transaction — one the receiving domain could hold — the rollback empties it 
 reconstruction does not point at it either: an omitted field is not a surviving reference. This
 is how a failure describes itself without exporting a working object, a closure or a mutable
 diagnostic graph, and without an unseen path back to it. See
-docs/programming-model/17-omitted-working-object.md."
+docs/understand/programming-model/17-omitted-working-object.md."
 Class {
 	#name : #Example17OmittedWorkingObject,
 	#superclass : #TestCase,

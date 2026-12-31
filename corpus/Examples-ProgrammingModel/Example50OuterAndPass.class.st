@@ -17,7 +17,7 @@ where the 12 arrives:
   Nothing of the forwarding handler after the pass runs.
 
 So a handler that only adds something on the way, a note or a tag, does it before a pass. A handler
-that needs the enclosing decision asks with outer. See docs/programming-model/50-outer-and-pass.md."
+that needs the enclosing decision asks with outer. See docs/understand/programming-model/50-outer-and-pass.md."
 Class {
 	#name : #Example50OuterAndPass,
 	#superclass : #TestCase,

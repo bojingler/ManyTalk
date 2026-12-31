@@ -55,7 +55,7 @@ The failing builder is the last of its collection, and its parent the last of th
 established failure triggers the cancellation of the unfinished siblings (§20.7), and every
 earlier one is established before it, so none is cancelled and the seven builders build their
 nodes in every permitted schedule. See
-docs/programming-model/15-transactional-rollback.md."
+docs/understand/programming-model/15-transactional-rollback.md."
 Class {
 	#name : #Example15TransactionalRollback,
 	#superclass : #TestCase,

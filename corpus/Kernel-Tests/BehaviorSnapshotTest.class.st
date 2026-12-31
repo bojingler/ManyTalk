@@ -11,7 +11,7 @@ writers appending to one superclass at once link every class once, each writer's
 Since slice WS-M1 (ADR-039) writers of one hashed method dictionary at once, beside readers that send
 its methods, lose no method and find every one, and a class update beside them installs its generated
 method with them.
-Under the parallel executor (manytalk test --parallel, the soak of docs/conformance.md) the writer
+Under the parallel executor (manytalk test --parallel, the soak of docs/maintain/conformance.md) the writer
 and the readers run on several workers at once; under the reference executor they interleave by the
 seed. Every run defines fresh classes (an identity hash in their names), so a soak exercises new
 ones at every seed. The patterns live on the class side so that the spawned blocks capture a class

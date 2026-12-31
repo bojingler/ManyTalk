@@ -36,7 +36,7 @@ builder resumes access to the complete buffer. copy:in:allocating:intruder: is t
 callback writing one index beyond its partition: that write is refused with OwnershipError —
 the slot is lent to another callback — while the others complete (§4.23.5, §4.23.9: 'The corpus
 must also demonstrate rejection of an out-of-range access by one callback'). See
-docs/programming-model/23-partitioned-initialization.md."
+docs/understand/programming-model/23-partitioned-initialization.md."
 Class {
 	#name : #Example23PartitionedInitialization,
 	#superclass : #TestCase,

@@ -1,4 +1,4 @@
-"The common harness of the Conformance-SharedAccess tests (ADR-019 I, J, Q.5; docs/conformance.md
+"The common harness of the Conformance-SharedAccess tests (ADR-019 I, J, Q.5; docs/maintain/conformance.md
 'Stage 5 plan'); it declares no test of its own. A test builds the storage it lends — a
 SharedStorage it manages (SharedStorage managedSize:initial:), an OwnedRegion, a SharedRegion —
 and lends its footprint in the one under: plan of a fork (ADR-013). Children, waiting tasks and

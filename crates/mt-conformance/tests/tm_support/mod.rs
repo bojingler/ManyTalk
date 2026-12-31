@@ -541,7 +541,7 @@ impl ExecSession {
         if boot {
             bootstrap(&mut heap, &mut interp);
         }
-        // A debugging aid, read as `manytalk` reads it (docs/development.md):
+        // A debugging aid, read as `manytalk` reads it (docs/maintain/development.md):
         // `MANYTALK_GC_STRESS=N` collects at every N-th allocation of each worker, which turns a
         // missed root into a prompt failure — the session's own objects included, so a test reads
         // the oops it checks afresh after every evaluation. Set after the boot phase.

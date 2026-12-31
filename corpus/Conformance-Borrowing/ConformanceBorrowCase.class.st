@@ -1,4 +1,4 @@
-"The common harness of the Conformance-Borrowing tests (ADR-018 B, M.1; docs/conformance.md
+"The common harness of the Conformance-Borrowing tests (ADR-018 B, M.1; docs/maintain/conformance.md
 'Stage 4 plan'); it declares no test of its own. A test builds the storage it lends in an
 explicit OwnedRegion (newRegion, arrayOf:in:) — a process's default region has no control, so
 nothing in it can be registered or lent (ADR-018 open question 13) — and lends a registered

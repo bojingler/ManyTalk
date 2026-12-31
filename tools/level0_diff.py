@@ -376,7 +376,7 @@ def display(path: Path) -> str:
 
 def load_results(paths: list[Path]) -> Results:
     """The worst outcome of every test over ``paths``, results files of ``manytalk test
-    --coverage`` (``docs/conformance.md``, "Results schema"); at equal severity the entry that ran
+    --coverage`` (``docs/maintain/conformance.md``, "Results schema"); at equal severity the entry that ran
     the most seeds wins, and a trace is kept from the entry chosen."""
     results = Results(paths=list(paths), runs=[])
     for path in paths:
@@ -581,7 +581,7 @@ def compare_completeness(oracle: Results, flagged: Results, selection: list[str]
 
 def jit_counts(text: str) -> list[dict[str, int]]:
     """The counts of each ``jit-stats:`` line of a MANYTALK_JIT_STATS file, by name (``compiled``,
-    ``entries``, ``flushes``, ``exit_stress`` …; docs/cli.md, "The JIT")."""
+    ``entries``, ``flushes``, ``exit_stress`` …; docs/use/cli.md, "The JIT")."""
     return [{name: int(value) for name, value in JIT_STATS_COUNT.findall(line.rpartition(": ")[2])}
             for line in text.splitlines() if line.startswith("jit-stats:")]
 

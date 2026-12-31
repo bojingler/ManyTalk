@@ -1,6 +1,6 @@
 "Example 20 of spec §33.6: nontransactional Level 0 suffix recovery after an ordinary effect has
 become irreversible (§23.6, §23.7.1–23.7.5, §21.4, §34.3; ADR-028 D, K.5; E-33.6-20, the one §33.6
-example M9 adds). See docs/programming-model/20-level0-suffix-recovery.md.
+example M9 adds). See docs/understand/programming-model/20-level0-suffix-recovery.md.
 
 A bookkeeper closes the month on a ledger whose entries — the balance, the deposits and the closing
 statement — are shared cells, one per entry, which a teller process writes too. It computes the

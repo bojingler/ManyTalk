@@ -79,7 +79,7 @@
 //
 // The lists refresh on code.changed events — another tab's change; this tab's own class and package
 // changes refresh what they changed themselves —, refreshPlan deciding what; an editor with unsaved
-// text is never overwritten, only marked "changed elsewhere". Operations (docs/web-tools.md):
+// text is never overwritten, only marked "changed elsewhere". Operations (docs/use/web-tools.md):
 //   code.packages     {}                                      → [{ name, classes }]
 //   code.classes      { package }                             → [{ name, superclass, superclassPackage, kind, category, retired, version, identityHash? }]
 //   code.class        { name, identityHash? }                 → { definition, comment, retired, version, ... }

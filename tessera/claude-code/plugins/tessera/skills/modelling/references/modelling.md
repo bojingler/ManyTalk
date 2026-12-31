@@ -6,7 +6,7 @@
 This page is for whoever designs an application's objects: what a home may hold, what crosses
 its boundary, how deep immutability and the kernel's collections behave there, and what a turn
 costs. Read `tessera/docs/guide.md` first; the bounds are `tessera/docs/profile.md`'s, and the
-design record is `docs/adr/ADR-T01-tessera-remote-objects.md` (its sections B, D
+design record is `docs/maintain/adr/ADR-T01-tessera-remote-objects.md` (its sections B, D
 and E).
 
 ## What a home holds
@@ -105,7 +105,7 @@ replicas keep it (§1.2, §2.2).
 A request's arguments, its result and its outbox instructions are values or live references
 (§1.1.4, edition 18 R2, decision T16). An `Array` of them crosses as a tuple, which arrives
 read-only, a reference in it as its object in the turn, or as a stand-in, as an argument by itself. An array literal crosses as itself; the two are never equal, whatever they hold
-(array literals (`docs/programming-model/array-literals.md`)), so compare an answer that is an
+(array literals (`docs/understand/programming-model/array-literals.md`)), so compare an answer that is an
 `Array` with `{ 1. 2 }` or `#(1 2) asArray`. A `Dictionary`, an `OrderedCollection` or a `Set` does not cross: a turn that answers
 one is recorded as rejected (`#resultNotAValue`). Answer an `Array` instead, sorted where order
 matters, or a tuple of pairs. What crosses is of exactly the classes named: an instance of a subclass of

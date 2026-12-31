@@ -39,7 +39,7 @@ class PackageZipTests(unittest.TestCase):
         for rel, text in {"manytalk.exe": "MZ stand-in\n", "kernel.mtimage": "image\n", "README.md": "# ManyTalk\n",
                           "corpus/Kernel-Objects/Object.class.st": "Class { #name : #Object }\n",
                           "corpus/Kernel-Objects/package.st": "Package { #name : #'Kernel-Objects' }\n",
-                          "docs/adr/README.md": "# ADRs\n"}.items():
+                          "docs/maintain/adr/README.md": "# ADRs\n"}.items():
             path = top / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8", newline="\n")

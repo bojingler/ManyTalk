@@ -6,7 +6,7 @@ any other exception is an error. skip: abandons the test as skipped (TestSkipped
 reason as its message): a test that cannot run in this image — a cargo feature the binary lacks,
 a facility of a later milestone — says so instead of passing vacuously; TestResult counts skips
 apart from passes and failures, and manytalk test reports the status skipped with the reason
-(docs/conformance.md). runSchedule:during: runs a scripted interleaving (ADR-011 A.1): it
+(docs/maintain/conformance.md). runSchedule:during: runs a scripted interleaving (ADR-011 A.1): it
 installs a ScheduleScript for the block, fails unless the script completed and uninstalls it on
 every exit. An assertion that fails, or a skip, inside the body of a TaskScope the test opens
 leaves the scope as the cause of a ScopeFailure (§10.8); runCase reports it as the failure or
@@ -183,7 +183,7 @@ TestCase >> performTest [
 TestCase >> runSchedule: aScript during: aBlock [
 	"Install aScript (validating it: InvalidSchedule before anything runs), evaluate aBlock,
 	fail unless every checkpoint of the script was arrived at, and uninstall the script on every
-	exit (ADR-011 A.1; docs/conformance.md 'Scripted-interleaving harness'). One test method per
+	exit (ADR-011 A.1; docs/maintain/conformance.md 'Scripted-interleaving harness'). One test method per
 	scripted order. In a served image the test is skipped before anything is installed (ADR-035
 	E.3): a script would steer every process of the image."
 	| remaining |
@@ -305,7 +305,7 @@ TestCase >> skip: aString [
 	"Abandon the running test as skipped, for aString's reason (an image without the cargo
 	feature fault-injection, a facility of a later milestone): signals TestSkipped, which
 	TestResult records as a skip and manytalk test reports as the status skipped with aString as
-	its message (docs/conformance.md 'Results schema'). Never returns; a skipped test is neither
+	its message (docs/maintain/conformance.md 'Results schema'). Never returns; a skipped test is neither
 	a pass nor a failure, and tools/conformance_results.py never lets it turn a row passing."
 	TestSkipped new signal: aString
 ]

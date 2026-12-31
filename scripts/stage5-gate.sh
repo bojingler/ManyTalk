@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The stage-5 gate of milestone M5 (ADR-019 Q.6; docs/conformance.md "The stage-5 gate") as one
+# The stage-5 gate of milestone M5 (ADR-019 Q.6; docs/maintain/conformance.md "The stage-5 gate") as one
 # command:
 #
 #   scripts/stage5-gate.sh [--seeds N] [--out DIR] [--dry-run] [--no-build] [--test-threads N]
@@ -7,7 +7,7 @@
 #   --seeds N         the soaks' seeds, 1..N (default 1000, the gate; WS-D5's round 2 ran 100)
 #   --out DIR         where the image, the results files and one log per step go
 #                     (default build/stage5-gate; an earlier run's results files there are removed)
-#   --dry-run         step 4 reports without writing conformance/matrix.toml and docs/coverage.md
+#   --dry-run         step 4 reports without writing conformance/matrix.toml and docs/maintain/coverage.md
 #   --no-build        use the binaries in target/release and target/fi/release as they are
 #   --test-threads N  the test threads of the Rust rows and the exit tests, which take about 4 GB
 #                     each (cargo test -- --test-threads N; ADR-024 G.3, the owner's decision D52):
@@ -31,10 +31,10 @@
 #   the corpus; and last
 #   4. both executors, every row of stages 1 to 5 over N seeds (227 rows; the stage-4 count, 188,
 #      checked first as a dry run), which records the rows in conformance/matrix.toml and
-#      docs/coverage.md only when every earlier step passed.
+#      docs/maintain/coverage.md only when every earlier step passed.
 # Every step runs whatever an earlier one answered; the exit status is 1 when any step failed.
 # The soak's region table grows with every seed, since shared regions never retire in M5
-# (ADR-019 notes "WS-A9.4"); docs/conformance.md records what that costs at 100, 300 and 1000
+# (ADR-019 notes "WS-A9.4"); docs/maintain/conformance.md records what that costs at 100, 300 and 1000
 # seeds.
 # The JIT (since slice WS-J5a; ADR-036 F, D164 (2)): the soaks of step 3 run the parallel executor,
 # the JIT on by default there, so they run compiled code where the JIT compiles, as the release

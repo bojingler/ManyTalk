@@ -61,7 +61,7 @@ positions, and cancels C0 halfway and C2 at work at once (§20.12.2's first para
 response is early; C0's work is lost, and nothing is rolled back — an ordinary invocation's effects
 stay (example 3).
 
-See docs/programming-model/24-failure-awaits-predecessor.md."
+See docs/understand/programming-model/24-failure-awaits-predecessor.md."
 Class {
 	#name : #Example24FailureAwaitsPredecessor,
 	#superclass : #ExampleCandidateCase,

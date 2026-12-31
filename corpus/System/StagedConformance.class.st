@@ -2,7 +2,7 @@
 §21.6, §34.1, §34.2): the read-only record StagedConformance current, a value built at boot and
 sealed with the class side (ADR-014), so that a program — and StagedConformanceTest, the tests of
 Conformance-Statement — can ask the image what it is. The normative text is the section 'The
-staged-conformance statement of ManyTalk 0.11' of docs/conformance.md; README.md carries a pointer.
+staged-conformance statement of ManyTalk 0.11' of docs/maintain/conformance.md; README.md carries a pointer.
 
 ManyTalk 0.11 is a staged implementation of the reference language: ManyTalk with Level 0
 disabled (§21.1), which retains explicit concurrency, transactions, ownership, cancellation, logical
@@ -67,7 +67,7 @@ the revision requires and the image does not meet yet is in deviations.
   paths and variants of §34.3 that ManyTalk uses; the optional facilities it does not provide and
   the variants it does not use; the requirements it does not meet yet. The last two are the names
   that the matrix's rows of stages 9 and 10 wait for (tools/tests/test_spec_matrix.py compares
-  them); docs/conformance.md says for each what a program finds instead, and which idle actors the
+  them); docs/maintain/conformance.md says for each what a program finds instead, and which idle actors the
   path 'collection timing: actor collection' takes: single ones and groups that refer only to one another
   (§4.12.4). Condition waits have an entry
   form to refuse: Transaction atomicWaiting: signals CapabilityUnavailable (R-21.1-09; §16.9.1). So
@@ -75,7 +75,7 @@ the revision requires and the image does not meet yet is in deviations.
 
 Four things the statement also says: of §27.6.10's exhaustion scenarios, row 6 (X-27.6.10-06) is
 broader Level 0's, behind --level0=broad, so F-34.3-142 stays at stage 8; the withdrawn rows are
-listed in docs/conformance.md by identifier with the revision that withdrew them; a class defined in
+listed in docs/maintain/conformance.md by identifier with the revision that withdrew them; a class defined in
 the image gets its local, dynamic and once bindings from facilities the declaration path allocates,
 while a class-side initialize that stores a fresh identity object at run time is refused with
 BoundaryViolation (ADR-021 C.3, C.8; ADR-011 E.3); and weak references (§28.4) are part of the

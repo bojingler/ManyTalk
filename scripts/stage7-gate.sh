@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The stage-7 gate of milestone M8 (ADR-022 K.4; docs/conformance.md "The stage-7 gate") as one
+# The stage-7 gate of milestone M8 (ADR-022 K.4; docs/maintain/conformance.md "The stage-7 gate") as one
 # command, derived from scripts/stage6-gate.sh: restricted Level 0 behind --level0, its two rows
 # and the checks beside the matrix, against the flag off as the oracle.
 #
@@ -9,7 +9,7 @@
 #   --seeds N         the soaks' seeds, 1..N (default 1000, the gate; WS-D8.2's rehearsal ran 100)
 #   --out DIR         where the image, the results files and one log per step go (default
 #                     build/stage7-gate; an earlier run's results files there are removed)
-#   --dry-run         step 6 reports without writing conformance/matrix.toml and docs/coverage.md,
+#   --dry-run         step 6 reports without writing conformance/matrix.toml and docs/maintain/coverage.md,
 #                     as it does anyway below 1000 seeds (K.4) and after a failed step
 #   --no-build        use the binaries in target/release and target/fi/release as they are
 #   --skip-stage6     run no step 1: the release gate passes it, its own step 1 having run the
@@ -68,7 +68,7 @@
 #      spec_matrix.py --check with the statement's two lists), then
 #      conformance_results.py --stage 7 --require-mode reference,parallel --require-soak N over the
 #      files of steps 1 to 3 (the stage-6 count first as a dry run), which records the rows in
-#      conformance/matrix.toml and docs/coverage.md only over 1000 seeds or more and when every
+#      conformance/matrix.toml and docs/maintain/coverage.md only over 1000 seeds or more and when every
 #      earlier step passed.
 # Every step runs whatever an earlier one answered; the exit status is 1 when any step failed.
 # Should ADR-022 G.5's rule remove the flag, this gate and the release gate's step 1b go with it

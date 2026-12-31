@@ -592,7 +592,7 @@ ConformanceHandlerSearchTest >> testIsNestedInASelector [
 { #category : #'tests - the exception selector' }
 ConformanceHandlerSearchTest >> testTheErrorOfASelectorThatIsNestedAsks [
 	<conforms: 'R-5.5.5-01'>
-	"A KNOWN DEVIATION (docs/conformance.md, stage 10). §5.5.5 sends the error of handles: to the handlers around the
+	"A KNOWN DEVIATION (docs/maintain/conformance.md, stage 10). §5.5.5 sends the error of handles: to the handlers around the
 	on:do:, whoever asks. Where isNested asks, ManyTalk offers it to the handler of that very on:do: first, for the send
 	leaves no trace of the question on the stack (ADR-040 C). While that is so I am skipped, and I fail as soon as it is
 	no longer: the row then goes to stage 1, and the last three statements become one assertion."
@@ -607,7 +607,7 @@ ConformanceHandlerSearchTest >> testTheErrorOfASelectorThatIsNestedAsks [
 	ended == #own ifTrue: [
 		self skip: 'R-5.5.5-01, a known deviation: the error of a selector that isNested asks went to its own handler' ].
 	self assert: #around equals: ended.
-	self fail: 'R-5.5.5-01 is met: give it stage 1 in conformance/matrix.toml, take the deviation out of docs/conformance.md, StagedConformance and the CHANGELOG, and let me assert #around alone'
+	self fail: 'R-5.5.5-01 is met: give it stage 1 in conformance/matrix.toml, take the deviation out of docs/maintain/conformance.md, StagedConformance and the CHANGELOG, and let me assert #around alone'
 ]
 
 { #category : #'tests - a later signal' }

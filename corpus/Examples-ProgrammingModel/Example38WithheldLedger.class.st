@@ -11,7 +11,7 @@ One failure is described twice. The handler belongs to the process that owns the
 that it gets has the ledger itself. The offer is for every process, and so is the summary in it: it says
 which exception it was, its text and how much was missing, and that a ledger was withheld. The offer goes
 to another process; the failure does not, for it has the ledger. See
-docs/programming-model/38-withheld-ledger.md."
+docs/understand/programming-model/38-withheld-ledger.md."
 Class {
 	#name : #Example38WithheldLedger,
 	#superclass : #TestCase,

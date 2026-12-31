@@ -17,7 +17,7 @@ class RenderTests(ToolCase):
         reqs = matrixlib.load_matrix(path)
         self.assertGreaterEqual(len(reqs), 249)
         self.assertEqual(matrixlib.render_matrix(reqs), text)
-        self.assertEqual(matrixlib.render_coverage(reqs), (REPO / "docs" / "coverage.md").read_text(encoding="utf-8"))
+        self.assertEqual(matrixlib.render_coverage(reqs), (REPO / "docs" / "maintain" / "coverage.md").read_text(encoding="utf-8"))
 
     def test_load_preserves_order_notes_and_tests(self):
         reqs = [req("F-34.3-002", stage=2, tests=["P.C>>testB", "P.C>>testA"], status="planned", notes='say "hi"'),

@@ -19,7 +19,7 @@ legs with tasks: a dependency cancelled through its control handle, observed as 
 creator; and an observer task cancelled while parked in awaitOutcome on a producer that never
 completes, whose cleanup leaves a checkpoint in the trace and whose producer is still pending
 afterwards. Written against Future >> awaitOutcome and Outcome (ADR-011 C.4; WS-F2). See
-docs/programming-model/05-await-outcome.md."
+docs/understand/programming-model/05-await-outcome.md."
 Class {
 	#name : #Example05AwaitOutcome,
 	#superclass : #TestCase,

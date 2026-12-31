@@ -1,4 +1,4 @@
-// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/web-tools.md "The System
+// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/use/web-tools.md "The System
 // reporter"). What the session runs with and what its heap does now, every number an
 // implementation observation (§31), labelled as such in the page — never a fact to decide on:
 //   diag.system {} → { wordBytes,
@@ -50,7 +50,7 @@
 //                                  text } where the runtime refuses it (ADR-032 B, D.4 and ADR-034
 //                                  B.1 as amended by slice WS-E10.2)
 // Ten sections, each under the diagnostics badge: Options in effect (the session's runtime options,
-// docs/cli.md: the executor and its workers, the secondary pool, the seed, Level 0's mode, the
+// docs/use/cli.md: the executor and its workers, the secondary pool, the seed, Level 0's mode, the
 // speculation window, the ledger's capacities, the mailbox capacity, the heap's ceiling or fixed
 // size, the copy threads in force with the start's knee, V₀, the placement, --gc-compact's
 // setting in force and the method cache's sets), The heap now (live words, threshold, carved and touched words, the side
@@ -1080,7 +1080,7 @@ class MtSystem extends HTMLElement {
 
     const options = this.#section('options', 'Options in effect',
       'diag.system (RuntimeDiagnostics workers, seed, levelZeroMode, speculationWindow, ledgerCounts, actorCounts, heap, copyThreads, compactions, methodCache; Actor defaultMailboxCapacity)',
-      'Diagnostics (§31): what the session runs with — its runtime options as docs/cli.md lists them, read back from inside the image. The copy threads and the compaction setting are the ones in force now: --gc-threads\' and --gc-compact\'s, or what Tunables set at run time.');
+      'Diagnostics (§31): what the session runs with — its runtime options as docs/use/cli.md lists them, read back from inside the image. The copy threads and the compaction setting are the ones in force now: --gc-threads\' and --gc-compact\'s, or what Tunables set at run time.');
     options.append(this.#list('options'));
 
     const heap = this.#section('heap', 'The heap now',

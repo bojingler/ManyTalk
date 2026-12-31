@@ -64,7 +64,7 @@ stateright = "0.31"
 
 # The measurements of ADR-019 D.8 and D.9 (slice WS-T2.3; §34.4): std only, run with `cargo bench
 # -p mt-conformance --bench <name>`, never by `cargo test` or `scripts/check.sh` (which only checks
-# that they compile); `benches/RESULTS.md` has the numbers and docs/development.md the commands.
+# that they compile); `benches/RESULTS.md` has the numbers and docs/maintain/development.md the commands.
 [[bench]]
 name = "commit_clock"
 harness = false

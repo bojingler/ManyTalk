@@ -855,7 +855,7 @@ fn out_of_memory_in_a_process_is_resource_exhausted_where_it_was_created() {
 
 /// §27.6.8 (F-34.3-908 beside its test in the corpus): a child that has borrowed storage and fills the heap
 /// outside a lease ends with `ResourceExhausted` at the scope of its creator, and the storage is its owner's
-/// again. Its cleanup blocks do not run, as `docs/cli.md` says of `--heap-limit`; after an error that the child
+/// again. Its cleanup blocks do not run, as `docs/use/cli.md` says of `--heap-limit`; after an error that the child
 /// signals they do.
 #[test]
 fn a_child_out_of_memory_returns_its_loan_and_runs_no_cleanup() {

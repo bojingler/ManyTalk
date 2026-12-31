@@ -18,7 +18,7 @@ cannot be constructed without a plan (§6.9.3), and with a snapshot plan the inv
 private cells, so the creator's counter stays 0. The read-only attenuation (§4.14.3) shows the
 capability discipline: a callable over the read-only reference reads, and its write fails in the
 invoking process with OwnershipError before the cell is inspected. The mode of the reference
-crosses with it. See docs/programming-model/11-shared-callable-state.md."
+crosses with it. See docs/understand/programming-model/11-shared-callable-state.md."
 Class {
 	#name : #Example11SharedCallableState,
 	#superclass : #TestCase,

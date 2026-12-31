@@ -2,7 +2,7 @@
 is a TestCase whose class comment is the documentation and whose test method is the executable
 example, carrying the <conforms: 'E-33.6-nn'> pragma of its matrix row. The examples use the same
 capture, ownership, cancellation and reflection rules as application code. Narrative versions
-live in docs/programming-model/. Stage 1 delivered examples 7 (Example07ValueVersions) and 10
+live in docs/understand/programming-model/. Stage 1 delivered examples 7 (Example07ValueVersions) and 10
 (Example10InvocationPrivateCells) with the fixtures ExampleMoney and ExampleAccount; stage 2
 (ADR-011 H.9) adds 9 (Example09CapturedBlockRejected), 11 (Example11SharedCallableState) and 21
 (Example21ObservationHandle), which run on the slice-1 facilities, and 5 (Example05AwaitOutcome)
@@ -58,7 +58,7 @@ that the specification's revision of 2026-12-24 requires, those whose facilities
 Children never capture the test
 case: they report through SharedStorage cells and class-side helpers (ADR-018 B.4), and lendable
 data lives in an explicit OwnedRegion. The remaining examples arrive with the milestones that
-bring their facilities (docs/roadmap.md). Beside the numbered examples, ExampleWorkOverAReceiver
+bring their facilities (docs/maintain/roadmap.md). Beside the numbered examples, ExampleWorkOverAReceiver
 (slice A13, with the fixture ExampleSavings) documents a corpus idiom: why [ self compute ] future
 is refused, the compile-time warning and run-time message that say so, and the forms to write
 instead — bind the values first, ask an actor, lend the receiver to structured work. And

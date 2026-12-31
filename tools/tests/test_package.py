@@ -51,13 +51,13 @@ WINDOWS_CONTENTS = CONTENTS - {"manytalk"} | {"manytalk.exe"}
 DOCS_CHECK = REPO / "tools" / "docs_check.py"
 DOCS_CHECK_ALLOW = REPO / "tools" / "docs_check_allow.txt"
 # The stub's README links as the real one does: the specification, CONTRIBUTING.md and the owner's
-# docs/history.md, tracked since the owner released it on 2026-10-29 (D37, question 11).
+# docs/understand/history.md, tracked since the owner released it on 2026-10-29 (D37, question 11).
 README = textwrap.dedent('''
     # ManyTalk
 
     The [Foundation](spec/foundation_specification.md), the [Companion](spec/companion.md),
-    [CONTRIBUTING.md](CONTRIBUTING.md), [the history](docs/history.md) and
-    [the guide](docs/development.md#commands).
+    [CONTRIBUTING.md](CONTRIBUTING.md), [the history](docs/understand/history.md) and
+    [the guide](docs/maintain/development.md#commands).
 ''').lstrip("\n")
 VERSION_LINE = "manytalk 0.11.0 (image format 2, bytecode 2, runtime layout 12)"
 
@@ -148,9 +148,9 @@ class StubRepository:
         self.write("corpus/Kernel-Objects/package.st", "Package { #name : #'Kernel-Objects' }\n")
         self.write("corpus/Kernel-Objects/Object.class.st", "Class { #name : #Object }\n")
         self.write("corpus/Web-Assets/WebAssets.class.st", "Class { #name : #WebAssets }\n")
-        self.write("docs/development.md", "# Development guide\n\n## Commands\n")
-        self.write("docs/history.md", "# Background and Technical Overview\n")
-        self.write("docs/adr/README.md", "# ADRs\n\nSee [the guide](../development.md).\n")
+        self.write("docs/maintain/development.md", "# Development guide\n\n## Commands\n")
+        self.write("docs/understand/history.md", "# Background and Technical Overview\n")
+        self.write("docs/maintain/adr/README.md", "# ADRs\n\nSee [the guide](../development.md).\n")
         self.write("spec/foundation_specification.md", "# Foundation\n")
         self.write("spec/companion.md", "# Companion\n\nRead with [the Foundation](foundation_specification.md).\n")
         self.write("README.md", readme)
@@ -255,11 +255,11 @@ class PackageScriptTests(unittest.TestCase):
         top_level = {n.split("/")[1] for n in names if "/" in n}
         self.assertEqual(top_level, CONTENTS)
         self.assertIn(f"{name}/corpus/Kernel-Objects/Object.class.st", names)
-        self.assertIn(f"{name}/docs/adr/README.md", names)
+        self.assertIn(f"{name}/docs/maintain/adr/README.md", names)
         self.assertIn(f"{name}/spec/foundation_specification.md", names)
         self.assertIn(f"{name}/spec/companion.md", names)
         self.assertIn(f"{name}/CONTRIBUTING.md", names)
-        self.assertIn(f"{name}/docs/history.md", names)
+        self.assertIn(f"{name}/docs/understand/history.md", names)
         self.assertIn(f"{name}/claude-code/.claude-plugin/marketplace.json", names)
         self.assertIn(f"{name}/claude-code/plugins/manytalk/skills/workflow/SKILL.md", names)
         self.assertIn(f"{name}/THIRD-PARTY-NOTICES.txt", names)
@@ -270,7 +270,7 @@ class PackageScriptTests(unittest.TestCase):
         binary = next(m for m in members if m.name == f"{name}/manytalk")
         self.assertTrue(binary.mode & stat.S_IXUSR, "the binary stays executable")
         out = result.stdout
-        # Slice WS-K7: the staged Markdown's links resolve inside it, the owner's docs/history.md
+        # Slice WS-K7: the staged Markdown's links resolve inside it, the owner's docs/understand/history.md
         # among them since its release (2026-10-29); the untracked draft does not travel.
         self.assertIn("docs_check: 9 relative link(s) in 12 Markdown file(s), 0 unresolved, "
                       "0 allowed failure(s)", out)

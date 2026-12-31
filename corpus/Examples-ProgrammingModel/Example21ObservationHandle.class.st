@@ -17,7 +17,7 @@ task completes. The creator's attempt to send the control handle itself into a c
 before acceptance, and no reflective or protocol path upgrades the observation handle into a
 control handle or a cancellation capability (§8.11.5, §8.11.8, F-34.3-131): reflection on the
 runtime-protected handle sees no slot to read. Cancellation authority travels only as an explicit
-capability — example 22. See docs/programming-model/21-observation-handle.md."
+capability — example 22. See docs/understand/programming-model/21-observation-handle.md."
 Class {
 	#name : #Example21ObservationHandle,
 	#superclass : #TestCase,

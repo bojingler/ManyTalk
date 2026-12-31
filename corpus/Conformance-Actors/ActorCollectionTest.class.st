@@ -14,7 +14,7 @@ it is while the actor is a root, and clears it afterwards.
 - F-34.3-861: a weak read that yields an object with the only reference to an idle actor has reached
   the actor again: it accepts a request and has its state. Several processes read, each its own object,
   while another one forces collections without a pause.
-- The arrangements that docs/conformance.md states: an actor alone, one that holds its own reference, a
+- The arrangements that docs/maintain/conformance.md states: an actor alone, one that holds its own reference, a
   chain and a ring of three.
 
 F-34.3-844, an actor created by transfer, waits for that form of creation.
@@ -231,7 +231,7 @@ ActorCollectionTest >> testATerminatedActorHoldsNothing [
 
 { #category : #tests }
 ActorCollectionTest >> testTheArrangementsThatTheStatementNames [
-	"The arrangements of idle actors that ManyTalk states its collection covers (docs/conformance.md, the
+	"The arrangements of idle actors that ManyTalk states its collection covers (docs/maintain/conformance.md, the
 	implementation paths; §4.12.4's table), beside the two of F-34.3-847: one actor alone, one that holds
 	its own reference, a chain of three, of which each of the last two is held by the one before, and a
 	ring of three."

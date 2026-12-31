@@ -8900,7 +8900,7 @@ mod tests {
         assert_eq!(candidate.witness.datums().len(), 1);
     }
 
-    // WS-K70, the size-sensitivity audit's finding F1 (`docs/size-sensitivity-audit.md`): the
+    // WS-K70, the size-sensitivity audit's finding F1 (`docs/maintain/archive/size-sensitivity-audit.md`): the
     // read set's dedup filter is direct-mapped, `READ_FILTER_WAYS` ways chosen by
     // `mix(identity hash, unit) % 64`, and `mix` adds the unit to the hash's product, so units 64
     // apart of one object share a way whatever its hash, and two objects' locations share one when

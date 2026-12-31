@@ -2256,7 +2256,7 @@ pub fn bytes_trusted(heap: &Heap, oop: Oop, _: Trusted) -> Result<&[u8], AccessF
 /// [`report_from_env`], which `manytalk`'s `main` calls as its command returns, writes one line
 /// `barrier-stats: <the command line> key=value …` — to standard error when
 /// `MANYTALK_BARRIER_STATS` is `1` or `stderr`, appended to the file it names otherwise, nothing
-/// when it is unset (`docs/development.md`).
+/// when it is unset (`docs/maintain/development.md`).
 #[cfg(feature = "barrier-stats")]
 pub mod stats {
     use std::io::Write as _;

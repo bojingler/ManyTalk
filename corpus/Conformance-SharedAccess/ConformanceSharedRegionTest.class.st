@@ -10,7 +10,7 @@ boundary-shareable references and report through logs of their own. Written by W
 round 1 as skeletons that skipped until WS-A9.4 (shared regions, which follow WS-T2.2's striped
 orecs) — F-34.3-227 named WS-T1.2 and WS-T2.2 as well, as ADR-019 R's slice table does —; every
 test runs since WS-A9.4. Each test creates a region of its own, and shared regions never retire
-in M5, so a soak's region table grows by one per test and seed (docs/conformance.md 'The
+in M5, so a soak's region table grows by one per test and seed (docs/maintain/conformance.md 'The
 stage-5 gate')."
 Class {
 	#name : #ConformanceSharedRegionTest,

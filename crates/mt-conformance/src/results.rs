@@ -1,5 +1,5 @@
 //! The `cargo test` adapter of the conformance matrix (ADR-011 I, harness requirement 13;
-//! `docs/conformance.md` "VM-internal tests").
+//! `docs/maintain/conformance.md` "VM-internal tests").
 //!
 //! A Rust test that covers a matrix row (a `rust-harness` row of the stage-2 plan) names the
 //! row in a `// conforms: ID` comment and runs its body through [`RowTest::run`]. When the
@@ -134,7 +134,7 @@ pub fn test_name(module: &str, test: &str) -> String {
 /// The results file named by `MT_RESULTS`, if any. A relative path is taken from the repository
 /// root — `cargo test` runs a test binary from its package directory, so
 /// `MT_RESULTS=build/rust.json cargo test -p mt-conformance` from the root lands in the root's
-/// `build/`, next to the corpus run's file, as the gate of `docs/conformance.md` expects.
+/// `build/`, next to the corpus run's file, as the gate of `docs/maintain/conformance.md` expects.
 pub fn results_path() -> Option<PathBuf> {
     let path = env::var_os(RESULTS_ENV)
         .filter(|v| !v.is_empty())

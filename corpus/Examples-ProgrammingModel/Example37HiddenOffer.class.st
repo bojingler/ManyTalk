@@ -18,7 +18,7 @@ the reading: it scales what it is given. A handler in the transaction that names
 is read reaches the inner one, so the outside is not offered the name: it would mean the outer restart
 and get neither. Once the reading is done, the name is the outer restart's again. A program that wants
 its restart on offer all the time gives it a name of its own. See
-docs/programming-model/37-hidden-offer.md."
+docs/understand/programming-model/37-hidden-offer.md."
 Class {
 	#name : #Example37HiddenOffer,
 	#superclass : #TestCase,

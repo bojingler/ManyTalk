@@ -23,7 +23,7 @@ The tag identity is not its name: ExampleLegacyDeclined, another module's failur
 tag name #PaymentDeclined too, and its TransactionFailure answers the same tag Symbol, but its
 description carries its own schema, so isDeclined: tells the two apart (§19.11.2: 'Two
 independently established schemas do not acquire the same tag merely because their declared names
-match'). See docs/programming-model/19-descriptive-domain-tag.md."
+match'). See docs/understand/programming-model/19-descriptive-domain-tag.md."
 Class {
 	#name : #Example19DescriptiveDomainTag,
 	#superclass : #TestCase,

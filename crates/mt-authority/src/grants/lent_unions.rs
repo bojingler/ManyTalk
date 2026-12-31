@@ -10,7 +10,7 @@
 //!
 //! A run takes its choices from a seed, which a failure names. `MT_LENT_UNIONS_SEEDS=first..end` runs
 //! these seeds instead of the first 3,000: one to look at a failure, or many. The review ran 10000..60000,
-//! in the optimised profile (`docs/development.md`).
+//! in the optimised profile (`docs/maintain/development.md`).
 
 use std::ops::Range;
 

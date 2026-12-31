@@ -16,7 +16,7 @@ Without the plan the first bad line fails the whole operation and cancels what s
 The restart says what its block takes, #replacement -> #scalar. That is its consent to be chosen from
 outside; a restart established with withRestart:do: is not on offer. An entry applies once in each
 callback, so one entry serves any number of bad lines. See
-docs/programming-model/32-planned-callbacks.md."
+docs/understand/programming-model/32-planned-callbacks.md."
 Class {
 	#name : #Example32PlannedCallbacks,
 	#superclass : #TestCase,

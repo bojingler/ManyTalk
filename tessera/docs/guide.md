@@ -5,7 +5,7 @@ replicated by a group of voters. A request changes a home's objects **at most on
 however often it is sent, and every answer says honestly what is known. The specification is
 [`spec/TESSERA_foundation_specification.md`](../../spec/TESSERA_foundation_specification.md);
 this page is how to use it on ManyTalk. The design record is
-[ADR-T01](../../docs/adr/ADR-T01-tessera-remote-objects.md). How to read each answer is
+[ADR-T01](../../docs/maintain/adr/ADR-T01-tessera-remote-objects.md). How to read each answer is
 [answers.md](answers.md).
 
 ## The model

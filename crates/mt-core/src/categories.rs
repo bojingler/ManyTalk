@@ -284,7 +284,7 @@ impl FromStr for InjectionPoint {
 /// The runtime operation on whose behalf an allocation or admission step is attempted
 /// (ADR-011 G): the operation discriminator of the fault hook, which lets a test target the
 /// compound acceptance of a publication rather than that of the creation before it
-/// (F-34.3-027; harness requirement 9 of `docs/conformance.md`). M4.0 adds the operations of
+/// (F-34.3-027; harness requirement 9 of `docs/maintain/conformance.md`). M4.0 adds the operations of
 /// structured execution (ADR-018 A.3), whose call sites are D.4's: scopes, collections and
 /// reductions, sequential-lending grants, lease returns, temporary footprints and aggregates.
 /// M5.0 adds the three of transactions (ADR-019 A.3): the reporting reservation at an attempt's

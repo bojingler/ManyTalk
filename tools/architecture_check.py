@@ -2,18 +2,18 @@
 """Check that the architecture's parts follow the modules (the administrator's decision D194; slice
 WS-D4).
 
-The rule (``docs/development.md``, "Conventions"): a change to a module — a crate, a source file of
+The rule (``docs/maintain/development.md``, "Conventions"): a change to a module — a crate, a source file of
 one, a corpus package, a tool a part describes — updates, in the same change, the part of
-``docs/architecture/`` that describes it, or says in its commit message that the architecture it
+``docs/understand/architecture/`` that describes it, or says in its commit message that the architecture it
 describes is unchanged, with a line ``Architecture: unchanged (reason)`` (one line, never wrapped);
 a bug fix changes the CHANGELOG and no other document. Tests, benchmarks and fixtures alone need
 neither.
 
-**The map.** Each part, ``docs/architecture/<part>.md``, names under its title, before its first
+**The map.** Each part, ``docs/understand/architecture/<part>.md``, names under its title, before its first
 section, the modules it covers: a paragraph that begins with ``**Modules:**`` and holds one code
 span per entry — a directory (``crates/mt-heap``), a file (``crates/mt-interp/src/jit.rs``) or a
 pattern whose components may hold ``*``, ``?`` and ``[…]``, and a component ``**`` for any number of
-directories (``crates/mt-interp/src/level0*.rs``). ``docs/architecture.md``'s section "What no part
+directories (``crates/mt-interp/src/level0*.rs``). ``docs/understand/architecture.md``'s section "What no part
 describes" lists, in tables, the entries no part covers, each with its reason: under its heading
 "Tests" the tests, benchmarks and fixtures, under "Other paths" the rest (generated files, the
 documents, the development's tools). A file belongs to:
@@ -78,8 +78,8 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-INDEX = Path("docs") / "architecture.md"
-PARTS = Path("docs") / "architecture"
+INDEX = Path("docs") / "understand" / "architecture.md"
+PARTS = Path("docs") / "understand" / "architecture"
 DEFAULT_BASE = "origin/main"
 # D194's commit (the administrator's decision of 2026-12-15, "Make sure that the new architecture
 # document files are updated whenever the respective modules commit a change"): the rule holds for

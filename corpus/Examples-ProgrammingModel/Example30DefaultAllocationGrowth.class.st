@@ -23,7 +23,7 @@ region, the domain the owner had selected, and the node installs all the same â€
 owner's domain â€” but it is not a member of the explicit region, so a range of it does not register
 there. Example 1 shows what private allocation (AllocationRequest private) changes, example 2 the
 explicit allocation lease for a region of the owner's choosing. See
-docs/programming-model/30-default-allocation-growth.md."
+docs/understand/programming-model/30-default-allocation-growth.md."
 Class {
 	#name : #Example30DefaultAllocationGrowth,
 	#superclass : #TestCase,

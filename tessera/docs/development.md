@@ -30,7 +30,7 @@ What comes next is in [ROADMAP.md](../ROADMAP.md), and what each step brought in
 
 ## What it consists of
 
-The design record is [ADR-T01](../../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Each package
+The design record is [ADR-T01](../../docs/maintain/adr/ADR-T01-tessera-remote-objects.md), Accepted. Each package
 has its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 
 | Package | What it holds |
@@ -75,7 +75,7 @@ interleaving. `--timeout 30` leaves the real-time loop cases room: by their sche
 8 to 9 s a test, close to the parallel runner's 10 s default ([docs/testing.md](testing.md)).
 
 Code is changed in the running image through the endpoint's code tools, which write it back to
-the Tonel files under `src/` ([docs/claude-code.md](../../docs/claude-code.md)); the files are the
+the Tonel files under `src/` ([docs/use/claude-code.md](../../docs/use/claude-code.md)); the files are the
 truth, and every start rebuilds the image from them. Changes to the kernel, the crates or the
 specifications are made apart from the project, each with its ADR amendment.
 

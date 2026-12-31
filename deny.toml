@@ -1,5 +1,5 @@
 # cargo-deny's configuration for the shipped program (ADR-007's amendment of 2026-12-24; the branch
-# TESSERA's decisions T67 and T68). Run it as docs/development.md says:
+# TESSERA's decisions T67 and T68). Run it as docs/maintain/development.md says:
 #
 #     cargo deny --manifest-path crates/manytalk/Cargo.toml check
 #

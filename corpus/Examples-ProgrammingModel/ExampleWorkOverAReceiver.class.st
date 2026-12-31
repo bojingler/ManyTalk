@@ -24,7 +24,7 @@ parallel collection an under: plan that borrows the region; then the callbacks m
 (ExampleSavings >> interestsFor:under:).
 
 Transferring owned inputs into an independent future needs an input-transfer facility (§6.8.7),
-which ManyTalk does not have yet. Narrative: docs/programming-model/work-over-a-receiver.md."
+which ManyTalk does not have yet. Narrative: docs/understand/programming-model/work-over-a-receiver.md."
 Class {
 	#name : #ExampleWorkOverAReceiver,
 	#superclass : #TestCase,

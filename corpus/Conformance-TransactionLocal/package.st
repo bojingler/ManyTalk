@@ -1,5 +1,5 @@
 "Conformance tests of transaction-local grants (spec §4.11.5–4.11.6, §4.14.2, §4.15.6, §4.16.5–
-4.16.7, §16.1, §20.13; ADR-020 H.2, I, R.1; docs/conformance.md 'Stage 6 plan'): the 14 stage-6
+4.16.7, §16.1, §20.13; ADR-020 H.2, I, R.1; docs/maintain/conformance.md 'Stage 6 plan'): the 14 stage-6
 rows the owner re-staged from stage 5 (D32) and the counterexample of §20.13 — a grant that a
 closed child's plan establishes inside a transaction, which excludes conflicting access for its
 lifetime without being an ordinary, externally published authority operation.

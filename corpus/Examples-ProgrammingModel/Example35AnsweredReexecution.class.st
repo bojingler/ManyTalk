@@ -16,7 +16,7 @@ point, the plan chooses the restart that this execution has established, and the
 It is a new execution in every respect. It reads the accounts as they are now. If it does not come to
 that failure, the plan is not needed; if it comes to one of another class, the plan does not answer it,
 because it names exactly the class of the failure it was made from. See
-docs/programming-model/35-answered-reexecution.md."
+docs/understand/programming-model/35-answered-reexecution.md."
 Class {
 	#name : #Example35AnsweredReexecution,
 	#superclass : #TestCase,

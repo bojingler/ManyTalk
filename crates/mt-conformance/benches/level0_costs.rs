@@ -3063,7 +3063,7 @@ fn command(manytalk: &Path, arguments: &[String], form: Form) -> (f64, i32, Stri
     (ms, out.status.code().unwrap_or(-1), summary.join("; "))
 }
 
-/// The passing tests of a results file of `manytalk test --coverage` (docs/conformance.md's
+/// The passing tests of a results file of `manytalk test --coverage` (docs/maintain/conformance.md's
 /// version 1, one entry a line) with their `duration_ms`, by name.
 fn passed_durations(file: &Path) -> Vec<(String, f64)> {
     let text = std::fs::read_to_string(file).unwrap_or_default();

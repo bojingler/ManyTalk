@@ -1,5 +1,5 @@
 "Conformance tests of closed child transactions (spec §20, §16.3–16.7, §17, §18.3, §19.9,
-Companion §2.3–2.6; ADR-020 B–G, R.1; docs/conformance.md 'Stage 6 plan'): the 24 stage-6 rows
+Companion §2.3–2.6; ADR-020 B–G, R.1; docs/maintain/conformance.md 'Stage 6 plan'): the 24 stage-6 rows
 of nested transactions, closed children and their witnesses, ordered establishment, recovery,
 derived cancellation, structured outcomes and callback identity.
 

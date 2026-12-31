@@ -46,7 +46,7 @@ ManyTalk yourself.
 For macOS on Apple Silicon and Windows 11 on x86-64. You need no Rust.
 
 1. Unpack the [download](https://github.com/bojingler/ManyTalk/releases) and go into its folder
-   ([Installing](../docs/installing.md)).
+   ([Installing](../docs/use/installing.md)).
 2. Get the sources of the same version, here 0.11.0, and put their directory `tessera` into that folder:
 
    ```sh
@@ -196,5 +196,5 @@ and how to give them their keys.
 - [claude-code/](claude-code/README.md): a plugin that teaches Claude Code to develop with TESSERA
 
 For people who work on TESSERA itself: [docs/development.md](docs/development.md) with its packages, its claims and
-its tests, the [design record](../docs/adr/ADR-T01-tessera-remote-objects.md), and the
+its tests, the [design record](../docs/maintain/adr/ADR-T01-tessera-remote-objects.md), and the
 [changelog](CHANGELOG.md).

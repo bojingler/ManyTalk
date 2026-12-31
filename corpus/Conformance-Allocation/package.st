@@ -1,5 +1,5 @@
 "Conformance tests for delegated allocation (spec §4.3, §4.21–4.23, §27.6.3; ADR-018 C, A9, M.1;
-docs/conformance.md 'Stage 4 plan'): the stage-4 rows of the §34.3 bullets 'Delegated
+docs/maintain/conformance.md 'Stage 4 plan'): the stage-4 rows of the §34.3 bullets 'Delegated
 allocation', 'Required illustrative outcome' and 'Recursive allocation delegation'.
 
 - ConformanceAllocationLeaseTest: F-34.3-092 to F-34.3-101, F-34.3-104, F-34.3-202,

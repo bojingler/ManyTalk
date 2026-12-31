@@ -1,5 +1,5 @@
 "Conformance tests for shared storage and transfer (spec §4.14, §4.17–4.20, §33.5; Companion §1,
-§5; ADR-011 C, E; docs/conformance.md 'Stage 2 plan'): shared writes rejected before mutation
+§5; ADR-011 C, E; docs/maintain/conformance.md 'Stage 2 plan'): shared writes rejected before mutation
 (F-34.3-017; since M5 also into a shared region's object and into a var class variable of region
 0, ordinary and inside a transaction — ADR-019 Q.3, two skeletons of WS-D5 that run since WS-A9.4
 and WS-T2.2, the second over the fixture ConformanceSharedBinding), the owner-bound storage control, globals as shared storage (ADR-011 E.3), shared

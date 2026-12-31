@@ -6,9 +6,9 @@
 # A third word, "archive", marks a link that resolves in the repository and not in the release
 # archive, whose text beside it says so.
 #
-# The first entry, the README's link to docs/history.md (ADR-021 H; D37, question 11), went when the
+# The first entry, the README's link to docs/understand/history.md (ADR-021 H; D37, question 11), went when the
 # owner released the document on 2026-10-29.
 
 README.md tessera/README.md archive   # no archive holds tessera/ yet (T82)
 docs/README.md ../tessera/README.md archive
-docs/releases.md ../tessera/README.md archive
+docs/use/releases.md ../../tessera/README.md archive

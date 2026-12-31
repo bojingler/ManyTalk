@@ -1,5 +1,5 @@
 "The common harness of the stage-5 conformance tests of transactions (ADR-019 Q.5;
-docs/conformance.md 'Stage 5 plan'); it declares no test of its own. Its patterns:
+docs/maintain/conformance.md 'Stage 5 plan'); it declares no test of its own. Its patterns:
 
 - Logs are written outside attempts. A SharedStorage log (newLog, logEntry:in:, entriesOf:) is
   written by a process after its transaction, or by an ensure: block that runs below the

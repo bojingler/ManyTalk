@@ -1,4 +1,4 @@
-"The common harness of the Conformance-Allocation tests (ADR-018 C, M.1; docs/conformance.md
+"The common harness of the Conformance-Allocation tests (ADR-018 C, M.1; docs/maintain/conformance.md
 'Stage 4 plan'); it declares no test of its own. A test builds the owner's graph in an explicit
 OwnedRegion — a process's default region has no control, so nothing in it can be registered or
 lent (ADR-018 open question 13) — registers the slots a child may write, and forks children

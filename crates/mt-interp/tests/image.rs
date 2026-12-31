@@ -2238,7 +2238,7 @@ fn select_from_a_set_or_a_dictionary_takes_linear_steps() {
 /// depends on the capacity would not cure, and the forcing case for the number of lanes: in one
 /// lane each pair costs thousands of steps an element, in two the second pair 2 942 — half of the
 /// second collection, taken into every second slot, overfills the half of the table it has
-/// reached —, in seven at most 341 (docs/size-sensitivity-audit.md, F25). The steps bound the
+/// reached —, in seven at most 341 (docs/maintain/archive/size-sensitivity-audit.md, F25). The steps bound the
 /// number of lanes from below only: that there are seven the image's `HashedWalkTest` holds.
 #[test]
 fn a_set_takes_a_set_of_its_capacity_in_linear_steps() {

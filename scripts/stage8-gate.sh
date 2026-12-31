@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The stage-8 gate of milestone M9 (ADR-028 N.4; docs/conformance.md "The stage-8 gate") as one
+# The stage-8 gate of milestone M9 (ADR-028 N.4; docs/maintain/conformance.md "The stage-8 gate") as one
 # command, derived from scripts/stage7-gate.sh: broader Level 0 behind --level0=broad, its eight
 # rows and the checks beside the matrix, against the flag off as the oracle.
 #
@@ -10,7 +10,7 @@
 #   --seeds N         the soaks' seeds, 1..N (default 1000, the gate; WS-D9.3's rehearsal ran 100)
 #   --out DIR         where the image, the results files and one log per step go (default
 #                     build/stage8-gate; an earlier run's results files there are removed)
-#   --dry-run         step 6 reports without writing conformance/matrix.toml and docs/coverage.md,
+#   --dry-run         step 6 reports without writing conformance/matrix.toml and docs/maintain/coverage.md,
 #                     as it does anyway below 1000 seeds (N.4) and after a failed step
 #   --no-build        use the binaries in target/release, target/fi/release and target/l0t/release
 #                     as they are
@@ -85,7 +85,7 @@
 #      conformance_sync.py, spec_matrix.py --check with the statement's lists), then
 #      conformance_results.py --stage 8 --require-mode reference,parallel --require-soak N over
 #      the files of steps 1 to 3 (the stage-7 count first as a dry run), which records the rows in
-#      conformance/matrix.toml and docs/coverage.md only over 1000 seeds or more and when every
+#      conformance/matrix.toml and docs/maintain/coverage.md only over 1000 seeds or more and when every
 #      earlier step passed.
 # Every step runs whatever an earlier one answered; the exit status is 1 when any step failed.
 # Should ADR-028 L.5's rule remove broad, this gate and the release gate's step 1c go with it

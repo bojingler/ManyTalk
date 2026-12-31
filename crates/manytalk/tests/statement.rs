@@ -1,6 +1,6 @@
 //! The staged-conformance statement's refusals at the command line and the image's own copy of
 //! the statement (ADR-021 A.2, J.2; slice WS-D7.1): the rows `R-21.1-01`, `R-21.1-02` and
-//! `R-21.1-04` of `docs/conformance.md` name these tests beside the corpus tests of
+//! `R-21.1-04` of `docs/maintain/conformance.md` name these tests beside the corpus tests of
 //! `Conformance-Statement`. `manytalk pack`'s refusal (`R-21.1-07`) and a build's refusal to save
 //! an image while a shared region is live (`R-21.1-06`) are in `cli.rs`. Since slices M8.0 and
 //! WS-D8.1 (ADR-022 A.1, A.3) `R-21.1-01` is "Level 0 off by default, behind `--level0`": the

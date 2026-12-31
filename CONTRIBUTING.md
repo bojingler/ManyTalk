@@ -20,30 +20,30 @@ disagreement is raised explicitly: either the code changes, or a specification r
 proposed, recorded in `CHANGELOG.md` under "Specification" and in an ADR.
 
 Every normative requirement has a stable identifier in `conformance/matrix.toml`
-(see [docs/conformance.md](docs/conformance.md)). A change that implements a requirement adds or
+(see [docs/maintain/conformance.md](docs/maintain/conformance.md)). A change that implements a requirement adds or
 updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix row.
 
 ## How work is organised
 
 - **Milestones and rounds** follow the specification's own implementation sequence (§34) and
-  [the engine plan](docs/engine-plan.md); what comes next, in order, is in
-  [docs/roadmap.md](docs/roadmap.md), each one's scope and exit criteria in its ADR, and the
-  administrator's decisions, cited by number (D45), in [docs/decisions.md](docs/decisions.md).
+  [the engine plan](docs/maintain/archive/engine-plan.md); what comes next, in order, is in
+  [docs/maintain/roadmap.md](docs/maintain/roadmap.md), each one's scope and exit criteria in its ADR, and the
+  administrator's decisions, cited by number (D45), in [docs/maintain/decisions.md](docs/maintain/decisions.md).
 - **Work streams** own crates and corpus packages; see
-  [docs/development.md](docs/development.md). Cross-stream interfaces are fixed by ADRs first.
-- **Architecture decision records** in `docs/adr/` record every load-bearing decision with
+  [docs/maintain/development.md](docs/maintain/development.md). Cross-stream interfaces are fixed by ADRs first.
+- **Architecture decision records** in `docs/maintain/adr/` record every load-bearing decision with
   status Proposed, Accepted or Superseded. Changing a layout described in the architecture
-  ([docs/architecture.md](docs/architecture.md), an index of its ten parts in
-  `docs/architecture/`) requires a new or amended ADR.
+  ([docs/understand/architecture.md](docs/understand/architecture.md), an index of its ten parts in
+  `docs/understand/architecture/`) requires a new or amended ADR.
 - **Documentation is part of done.** A change that adds, changes or removes behaviour updates the
-  relevant documents in the same change: `CHANGELOG.md`, `docs/roadmap.md`,
-  `docs/decisions.md` for an administrator's decision, the architecture part that describes it
-  (`docs/architecture/`), rustdoc, corpus class comments, and `docs/cli.md` for a command, an
+  relevant documents in the same change: `CHANGELOG.md`, `docs/maintain/roadmap.md`,
+  `docs/maintain/decisions.md` for an administrator's decision, the architecture part that describes it
+  (`docs/understand/architecture/`), rustdoc, corpus class comments, and `docs/use/cli.md` for a command, an
   option, an environment variable or a measuring feature's command-line effect. Generated documents
-  (`docs/coverage.md`) are never hand-edited.
-- **So are the pages for readers:** `README.md`, `SECURITY.md`, `docs/what-is-different.md`,
-  `docs/getting-started.md`, `docs/installing.md`, `docs/glossary.md`, `docs/web-tools.md`,
-  `docs/claude-code.md`, `docs/compatibility-plan.md`, `docs/programming-model/`, `corpus/README.md` and the
+  (`docs/maintain/coverage.md`) are never hand-edited.
+- **So are the pages for readers:** `README.md`, `SECURITY.md`, `docs/understand/what-is-different.md`,
+  `docs/learn/getting-started.md`, `docs/use/installing.md`, `docs/use/glossary.md`, `docs/use/web-tools.md`,
+  `docs/use/claude-code.md`, `docs/use/compatibility-plan.md`, `docs/understand/programming-model/`, `corpus/README.md` and the
   skills in `claude-code/`. A check runs the skills' examples; nothing reads what the pages say. Whoever writes an entry under the CHANGELOG's
   Added, Changed or Removed therefore searches these pages for the names, numbers and defaults that the
   entry changes, and for the overview that would now lack it, and repairs them in the same change.
@@ -89,9 +89,9 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 - `tools/docs_check.py` (every relative link in a `*.md` file resolves, but for the administrator's
   links that `tools/docs_check_allow.txt` names, none today, and no line outside a fenced code block
   begins with `>>`)
-- `tools/cli_doc_check.py` (`docs/cli.md` names every command, option, environment variable and
+- `tools/cli_doc_check.py` (`docs/use/cli.md` names every command, option, environment variable and
   feature of the `manytalk` command line, and none it no longer has)
-- `tools/architecture_check.py` (every tracked file is in a part of `docs/architecture/` or in
+- `tools/architecture_check.py` (every tracked file is in a part of `docs/understand/architecture/` or in
   the index's exemptions, every entry names a file, and each commit since `origin/main` that
   changes a part's module changes that part or carries `Architecture: unchanged (reason)`; D194)
 - `web/embed.py --check` (the image's embedded copy of `web/` is current)
@@ -170,12 +170,12 @@ with TESSERA in the repository, loans of parts, image format 4 and a full baseli
    with the JIT on, the arm the checks bind, as the release ships (`MANYTALK_JIT=on`; D206; in the
    0.8 series the JIT off, D172); a rehearsal
    runs `--seeds 100`, and `--dry-run` lists the thirteen steps with their commands and limits
-   (`docs/conformance.md`, "The release gate"). Since slice WS-K22 the gate runs the same steps in
+   (`docs/maintain/conformance.md`, "The release gate"). Since slice WS-K22 the gate runs the same steps in
    phases — the short ones first, then the three stage gates' runs and step 1d side by side (one
    step that runs cargo at a time), their judging in order, `scripts/check.sh` and the archive, and
    last the baseline's rerun —, and `scripts/check.sh` runs its test binaries side by side within
    three quarters of the memory, beside the clippy runs, the Python checks and the reference legs
-   (`docs/development.md`, "How the checks run side by side"). Between releases `scripts/check.sh`
+   (`docs/maintain/development.md`, "How the checks run side by side"). Between releases `scripts/check.sh`
    and the stage gates are what every merge keeps green.
 
    **Measuring** (ADR-021 E.2, ADR-022 G.2). A number the release states is measured on a quiet
@@ -205,15 +205,15 @@ with TESSERA in the repository, loans of parts, image format 4 and a full baseli
    security holes of every third-party package in `Cargo.lock`: `cargo deny check advisories`, or GitHub's advisory
    list with each package and its version (`gh api /advisories`, `ecosystem=rust`, `affects=NAME@VERSION,…`), beside
    a version that is known to be affected, so that an empty answer means something. The date and the result go into
-   the release's entry in `docs/decisions.md`. A package that is affected is updated first. Read on 2026-12-27 for
+   the release's entry in `docs/maintain/decisions.md`. A package that is affected is updated first. Read on 2026-12-27 for
    `main` with TESSERA: 116 packages, none affected.
 2. **The documents.** `CHANGELOG.md` cuts `## [x.y.z] - <date>` from `[Unreleased]` — Added,
    Changed, Removed, Fixed, since 0.6.0 Security, Specification, a *Known limits* subsection, and
    an empty `[Unreleased]` above it (ADR-021 G.6) —, `SECURITY.md`'s "Supported versions" names the
-   series, `docs/releases.md` gets the release's line and `docs/roadmap.md` closes the milestone,
+   series, `docs/use/releases.md` gets the release's line and `docs/maintain/roadmap.md` closes the milestone,
    somebody who did not write them reads the pages for readers whole against the CHANGELOG's sections since
    the last such reading ("How work is organised"),
-   `docs/adr/README.md` records the milestone's or the round's ADR as accepted (ADR-021 for 0.1,
+   `docs/maintain/adr/README.md` records the milestone's or the round's ADR as accepted (ADR-021 for 0.1,
    ADR-022 for 0.2, ADR-026 for 0.2.1, ADR-027 for 0.2.2, ADR-028 for 0.3.0, ADR-032 for 0.4.0,
    ADR-034 for 0.5.0, ADR-033 and ADR-035 for 0.7.0 at the administrator's acceptance, D157;
    ADR-036 for 0.8.0 at J0's go, before its build, D167; none of its own for 0.8.1, D181; for 0.8.2
@@ -244,10 +244,10 @@ with TESSERA in the repository, loans of parts, image format 4 and a full baseli
    its SHA-256 beside it, and smoke-tests it in a scratch directory (unpack, `./manytalk
    --version`, `./manytalk run --eval '3 + 4'` with the image found next to the executable,
    `./manytalk verify corpus kernel.mtimage`, the notice beside `LICENSE`; G.1, J.1 step 9;
-   `docs/development.md`). The binary is built with the flags of `scripts/release-flags.sh`, as the gate
+   `docs/maintain/development.md`). The binary is built with the flags of `scripts/release-flags.sh`, as the gate
    builds it, and the script refuses a binary or an image that names a directory of the machine that built
    it (G.1's amendment of 2026-12-28). The archive is unsigned and not notarised (D37, question 15): the
-   Gatekeeper note of `docs/installing.md` tells its user what to do.
+   Gatekeeper note of `docs/use/installing.md` tells its user what to do.
 4. **The tag.** After the administrator accepts the release's record as built, the integrator tags
    the release commit `v<version>` and publishes the release on GitHub under that tag, with the archives
    for macOS and Windows and their `.sha256` files. The repository is public (D162). `SECURITY.md` names
@@ -274,8 +274,8 @@ with TESSERA in the repository, loans of parts, image format 4 and a full baseli
   and the invariants it maintains.
 - Every corpus class has a class comment; every package a package comment (`manytalk lint`
   checks both since slice WS-C8.2). Kernel code is Level 0-friendly and uses ManyTalk's facilities
-  (ADR-009 Decision 3); a compatibility question becomes a row in `docs/compatibility-plan.md`,
-  not a kernel feature. Corpus code follows the language conventions of `docs/development.md`:
+  (ADR-009 Decision 3); a compatibility question becomes a row in `docs/use/compatibility-plan.md`,
+  not a kernel feature. Corpus code follows the language conventions of `docs/maintain/development.md`:
   immutable temporaries with `var` for cells (ADR-012), one `under:` plan per operation (ADR-013),
   sealed class-side state — constants, or one of the forms `var`, `local`, `dynamic` and `once`
   (ADR-021 F.1) — and system services (ADR-014).

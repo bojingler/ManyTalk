@@ -1,4 +1,4 @@
-//! The `rust-harness` rows of the stage-2 plan (`docs/conformance.md` "Stage 2 plan"; ADR-011 I
+//! The `rust-harness` rows of the stage-2 plan (`docs/maintain/conformance.md` "Stage 2 plan"; ADR-011 I
 //! "Rows the plan found ambiguous — decisions"): properties the image cannot observe in M2,
 //! asserted against the admission ledger (`mt_ledger`) and the authority tables
 //! (`mt_authority`) and reported through the `cargo test` adapter (`mt_conformance::results`)

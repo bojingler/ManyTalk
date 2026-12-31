@@ -16,7 +16,7 @@ run at the read. Random new asks the operating system for entropy, which is an e
 Whether a program works must not depend on where the first read happens to be. Either read such a
 binding once before the transaction, or give it a rule without an external effect. (The rule of a
 write-once binding is restricted wherever it is read, §4.9.5, so there the mistake shows at once.)
-See docs/programming-model/55-rule-with-an-effect.md."
+See docs/understand/programming-model/55-rule-with-an-effect.md."
 Class {
 	#name : #Example55RuleWithAnEffect,
 	#superclass : #TestCase,

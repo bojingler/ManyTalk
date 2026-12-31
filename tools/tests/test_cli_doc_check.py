@@ -120,10 +120,10 @@ class CliDocCheckTreeTests(ToolCase):
         self.write("crates/manytalk/src/session.rs", SESSION_RS)
         self.write("crates/mt-heap/src/nursery.rs", HEAP_RS)
         self.write("crates/manytalk/Cargo.toml", CARGO_TOML)
-        self.write("docs/cli.md", PAGE)
+        self.write("docs/use/cli.md", PAGE)
 
     def edit_page(self, old: str, new: str) -> None:
-        path = self.root / "docs" / "cli.md"
+        path = self.root / "docs" / "use" / "cli.md"
         text = path.read_text(encoding="utf-8")
         self.assertIn(old, text)
         path.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
@@ -181,8 +181,8 @@ class CliDocCheckTreeTests(ToolCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(cli_doc_check.main(["--root", str(self.root)]), 1)
-        self.assertIn("docs/cli.md does not name the option --seed", out.getvalue())
-        (self.root / "docs" / "cli.md").unlink()
+        self.assertIn("docs/use/cli.md does not name the option --seed", out.getvalue())
+        (self.root / "docs" / "use" / "cli.md").unlink()
         err = io.StringIO()
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli_doc_check.main(["--root", str(self.root)]), 2)

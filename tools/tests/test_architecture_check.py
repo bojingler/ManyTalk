@@ -72,9 +72,9 @@ The crates.
 '''
 
 FILES = {
-    "docs/architecture.md": INDEX,
-    "docs/architecture/heap.md": HEAP,
-    "docs/architecture/layers.md": LAYERS,
+    "docs/understand/architecture.md": INDEX,
+    "docs/understand/architecture/heap.md": HEAP,
+    "docs/understand/architecture/layers.md": LAYERS,
     "crates/mt-heap/src/lib.rs": "// the heap\n",
     "crates/mt-heap/src/copy_tests.rs": "// tests\n",
     "crates/mt-heap/tests/gc.rs": "// tests\n",
@@ -172,14 +172,14 @@ class MapTests(TreeCase):
         the_map = architecture_check.read_map(self.root)
         self.assertEqual(the_map.errors, [])
         self.assertEqual(the_map.parts,
-                         ["docs/architecture/heap.md", "docs/architecture/layers.md"])
+                         ["docs/understand/architecture/heap.md", "docs/understand/architecture/layers.md"])
         self.assertEqual([(e.pattern, e.part) for e in the_map.part_entries], [
-            ("crates/mt-heap", "docs/architecture/heap.md"),
-            ("crates/mt-interp/src/gc*.rs", "docs/architecture/heap.md"),
-            ("crates/mt-core", "docs/architecture/heap.md"),
-            ("crates/mt-interp", "docs/architecture/layers.md"),
-            ("crates/mt-core", "docs/architecture/layers.md"),
-            ("tools/level0_diff.py", "docs/architecture/layers.md"),
+            ("crates/mt-heap", "docs/understand/architecture/heap.md"),
+            ("crates/mt-interp/src/gc*.rs", "docs/understand/architecture/heap.md"),
+            ("crates/mt-core", "docs/understand/architecture/heap.md"),
+            ("crates/mt-interp", "docs/understand/architecture/layers.md"),
+            ("crates/mt-core", "docs/understand/architecture/layers.md"),
+            ("tools/level0_diff.py", "docs/understand/architecture/layers.md"),
         ])
         # The paragraph ends at its blank line: a code span of a section is no entry.
         self.assertNotIn("crates/elsewhere", [e.pattern for e in the_map.entries])
@@ -213,7 +213,7 @@ class MapTests(TreeCase):
         self.assertFalse(architecture_check.place(entries, "crates/mt-new/src/lib.rs").mapped)
         # A pattern's component never spans a directory.
         self.assertFalse(architecture_check.place(
-            entries, "crates/mt-interp/src/gc/inner.rs").parts - {"docs/architecture/layers.md"})
+            entries, "crates/mt-interp/src/gc/inner.rs").parts - {"docs/understand/architecture/layers.md"})
 
     def test_an_exact_part_entry_beats_a_test_row_and_a_long_pattern_beats_documents(self):
         entries = [Entry("crates/x/src/a_tests.rs", "p.md"),
@@ -234,34 +234,34 @@ class MapTests(TreeCase):
         report = architecture_check.check_map(the_map, files)
         self.assertEqual((report.unmapped, report.stale), ([], []))
         # A new crate no part names; an entry whose module went.
-        self.edit("docs/architecture/layers.md", "`tools/level0_diff.py`",
+        self.edit("docs/understand/architecture/layers.md", "`tools/level0_diff.py`",
                   "`tools/level0_diff.py` · `crates/mt-gone`")
         the_map = architecture_check.read_map(self.root)
         report = architecture_check.check_map(the_map, files + ["crates/mt-new/src/lib.rs"])
         self.assertEqual(report.unmapped, ["crates/mt-new/src/lib.rs"])
         self.assertEqual([e.pattern for e in report.stale], ["crates/mt-gone"])
         # An exemption may name a path the tree does not hold yet (a project a merge brings).
-        self.edit("docs/architecture.md", "| `tools` |", "| `tools` · `tessera` |")
+        self.edit("docs/understand/architecture.md", "| `tools` |", "| `tools` · `tessera` |")
         report = architecture_check.check_map(architecture_check.read_map(self.root), files)
         self.assertEqual([e.pattern for e in report.stale], ["crates/mt-gone"])
 
     def test_a_part_without_its_paragraph_and_an_exemption_without_a_reason_fail(self):
-        self.edit("docs/architecture/layers.md", "**Modules:**", "Modules:")
-        self.edit("docs/architecture.md", "| `tools` | The development's tools |", "| `tools` | |")
-        self.write("docs/architecture/empty.md", "# 11. Empty\n\n**Modules:** none yet\n")
-        self.write("docs/architecture/late.md", "# 12. Late\n\n## A section\n\n**Modules:** `x`\n")
-        self.edit("docs/architecture/heap.md", "`crates/mt-core`", "`crates/../mt-core`")
+        self.edit("docs/understand/architecture/layers.md", "**Modules:**", "Modules:")
+        self.edit("docs/understand/architecture.md", "| `tools` | The development's tools |", "| `tools` | |")
+        self.write("docs/understand/architecture/empty.md", "# 11. Empty\n\n**Modules:** none yet\n")
+        self.write("docs/understand/architecture/late.md", "# 12. Late\n\n## A section\n\n**Modules:** `x`\n")
+        self.edit("docs/understand/architecture/heap.md", "`crates/mt-core`", "`crates/../mt-core`")
         errors = architecture_check.read_map(self.root).errors
         self.assertEqual(errors, [
-            "docs/architecture/empty.md's **Modules:** paragraph names no module",
-            "docs/architecture/heap.md names `crates/../mt-core`, which has an empty, . or .. "
+            "docs/understand/architecture/empty.md's **Modules:** paragraph names no module",
+            "docs/understand/architecture/heap.md names `crates/../mt-core`, which has an empty, . or .. "
             "component",
-            "docs/architecture/late.md has no **Modules:** paragraph under its title",
-            "docs/architecture/layers.md has no **Modules:** paragraph under its title",
-            "docs/architecture.md: the exemption `tools` gives no reason",
+            "docs/understand/architecture/late.md has no **Modules:** paragraph under its title",
+            "docs/understand/architecture/layers.md has no **Modules:** paragraph under its title",
+            "docs/understand/architecture.md: the exemption `tools` gives no reason",
         ])
-        self.edit("docs/architecture.md", "## What no part describes", "## Elsewhere")
-        self.assertIn('docs/architecture.md has no section "What no part describes"',
+        self.edit("docs/understand/architecture.md", "## What no part describes", "## Elsewhere")
+        self.assertIn('docs/understand/architecture.md has no section "What no part describes"',
                       architecture_check.read_map(self.root).errors)
 
     def test_the_main_entry_reports_the_map(self):
@@ -274,7 +274,7 @@ class MapTests(TreeCase):
         status, out = self.run_main("--map-only")
         self.assertEqual(status, 1, out)
         self.assertIn("crates/mt-new/src/lib.rs is in no part and no exemption", out)
-        (self.root / "docs" / "architecture.md").unlink()
+        (self.root / "docs" / "understand" / "architecture.md").unlink()
         status, out = self.run_main("--map-only")
         self.assertEqual(status, 2)
         self.assertIn("is missing", out)
@@ -337,7 +337,7 @@ class CommitTests(TreeCase):
         (finding,) = self.findings()
         self.assertIn(f"commit {sha[:10]} (\"the heap changes\")", finding)
         self.assertIn("crates/mt-heap/src/lib.rs (`crates/mt-heap`) but not "
-                      "docs/architecture/heap.md", finding)
+                      "docs/understand/architecture/heap.md", finding)
         self.assertIn("carries no line `Architecture: unchanged (reason)`", finding)
         status, out = self.run_main("--range", f"{self.base}..HEAD")
         self.assertEqual(status, 1)
@@ -346,7 +346,7 @@ class CommitTests(TreeCase):
 
     def test_the_part_or_the_line_keeps_the_rule(self):
         self.write("crates/mt-heap/src/lib.rs", "// one\n")
-        self.edit("docs/architecture/heap.md", "The heap.", "The heap, described anew.")
+        self.edit("docs/understand/architecture/heap.md", "The heap.", "The heap, described anew.")
         self.commit("the heap and its part")
         self.write("crates/mt-heap/src/lib.rs", "// two\n")
         self.commit("a fix\n\nThe body.\n\n"
@@ -358,14 +358,14 @@ class CommitTests(TreeCase):
         self.commit("tests")
         # A file two parts name alike: either part keeps it.
         self.write("crates/mt-core/src/lib.rs", "// the core, changed\n")
-        self.edit("docs/architecture/layers.md", "The crates.", "The crates, again.")
+        self.edit("docs/understand/architecture/layers.md", "The crates.", "The crates, again.")
         self.commit("the core and the layers")
         self.assertEqual(self.findings(), [])
         self.assertEqual(self.run_main("--range", f"{self.base}..HEAD")[0], 0)
 
     def test_a_change_inside_a_test_module_needs_no_part(self):
         self.write("crates/mt-heap/src/lib.rs", RUST)
-        self.edit("docs/architecture/heap.md", "The heap.", "The heap, with f.")
+        self.edit("docs/understand/architecture/heap.md", "The heap.", "The heap, with f.")
         start = self.commit("the heap's f and its tests")
         self.write("crates/mt-heap/src/lib.rs", RUST.replace("let d = '}';", "let d = '}'; // x"))
         self.commit("a test changes")
@@ -382,7 +382,7 @@ class CommitTests(TreeCase):
 
     def test_the_wrong_part_and_a_line_without_reason_fail(self):
         self.write("crates/mt-interp/src/gc_roots.rs", "// roots, changed\n")
-        self.edit("docs/architecture/layers.md", "The crates.", "The crates, again.")
+        self.edit("docs/understand/architecture/layers.md", "The crates.", "The crates, again.")
         self.commit("roots, the wrong part")
         self.write("crates/mt-heap/src/lib.rs", "// three\n")
         self.commit("empty reason\n\nArchitecture: unchanged ()")
@@ -392,7 +392,7 @@ class CommitTests(TreeCase):
         self.commit("wrapped\n\nArchitecture: unchanged (a reason that goes on\nto a second line)")
         first, second, third, fourth = self.findings()
         self.assertIn("crates/mt-interp/src/gc_roots.rs (`crates/mt-interp/src/gc*.rs`) but not "
-                      "docs/architecture/heap.md", first)
+                      "docs/understand/architecture/heap.md", first)
         self.assertIn('its line "Architecture: unchanged ()" is not the form', second)
         self.assertIn('its line "Architecture: unchanged" is not the form', third)
         self.assertIn('its line "Architecture: unchanged (a reason that goes on" is not the form',
@@ -401,15 +401,15 @@ class CommitTests(TreeCase):
     def test_each_commit_is_judged_against_its_own_map_and_its_parents(self):
         # Its own map: the layers keep lib.rs, which a later commit gives to the heap.
         self.write("crates/mt-interp/src/lib.rs", "// the interpreter, changed\n")
-        self.edit("docs/architecture/layers.md", "The crates.", "The crates, again.")
+        self.edit("docs/understand/architecture/layers.md", "The crates.", "The crates, again.")
         self.commit("the interpreter and the layers")
-        self.edit("docs/architecture/heap.md", "`crates/mt-core`",
+        self.edit("docs/understand/architecture/heap.md", "`crates/mt-core`",
                   "`crates/mt-core` · `crates/mt-interp/src/lib.rs`")
         self.commit("the heap describes the interpreter's lib.rs from now on")
         # Its parent's map: the roots move to mt-heap, and the heap drops its pattern for them;
         # the path that went is the heap's in the parent's map.
         self.git("mv", "crates/mt-interp/src/gc_roots.rs", "crates/mt-heap/src/roots.rs")
-        self.edit("docs/architecture/heap.md", " · `crates/mt-interp/src/gc*.rs`", "")
+        self.edit("docs/understand/architecture/heap.md", " · `crates/mt-interp/src/gc*.rs`", "")
         self.commit("the roots move into the heap")
         self.assertEqual(self.findings(), [])
         # With the checked tree's map alone, both would fail.
@@ -426,17 +426,17 @@ class CommitTests(TreeCase):
 
     def test_a_tree_whose_parts_name_no_module_takes_the_checked_trees_map(self):
         # The trees between the split into parts and the map: the parts without paragraphs.
-        self.edit("docs/architecture/heap.md", "**Modules:**", "Modules:")
-        self.edit("docs/architecture/layers.md", "**Modules:**", "Modules:")
+        self.edit("docs/understand/architecture/heap.md", "**Modules:**", "Modules:")
+        self.edit("docs/understand/architecture/layers.md", "**Modules:**", "Modules:")
         self.rule_base = self.commit("the parts before their map")
         self.write("crates/mt-heap/src/lib.rs", "// a heap change, no line\n")
         heap = self.commit("the heap changes")
-        self.edit("docs/architecture/heap.md", "Modules:", "**Modules:**")
-        self.edit("docs/architecture/layers.md", "Modules:", "**Modules:**")
+        self.edit("docs/understand/architecture/heap.md", "Modules:", "**Modules:**")
+        self.edit("docs/understand/architecture/layers.md", "Modules:", "**Modules:**")
         self.commit("the map")
         (finding,) = self.findings()
         self.assertIn(f"commit {heap[:10]}", finding)
-        self.assertIn("but not docs/architecture/heap.md", finding)
+        self.assertIn("but not docs/understand/architecture/heap.md", finding)
 
     def test_commits_before_the_rule_are_left_out(self):
         self.write("crates/mt-heap/src/lib.rs", "// before the rule\n")
@@ -444,7 +444,7 @@ class CommitTests(TreeCase):
         self.write("README.md", "# D194\n")
         self.rule_base = self.commit("the rule")
         self.write("crates/mt-heap/src/lib.rs", "// after the rule\n")
-        self.edit("docs/architecture/heap.md", "The heap.", "The heap, after the rule.")
+        self.edit("docs/understand/architecture/heap.md", "The heap.", "The heap, after the rule.")
         self.commit("a slice keeps the rule")
         self.assertEqual(self.findings(), [])
         status, out = self.run_main("--range", f"{self.base}..HEAD")
@@ -565,7 +565,7 @@ class NoGitTests(TreeCase):
         status, out = self.run_main()
         self.assertEqual(status, 0, out)
         self.assertIn("is no git work tree", out)
-        self.edit("docs/architecture/layers.md", "**Modules:**", "Modules:")
+        self.edit("docs/understand/architecture/layers.md", "**Modules:**", "Modules:")
         self.assertEqual(self.run_main()[0], 1)
 
 

@@ -1,4 +1,4 @@
-"The common harness of the Conformance-Structured tests (ADR-018 E, F, M.1; docs/conformance.md
+"The common harness of the Conformance-Structured tests (ADR-018 E, F, M.1; docs/maintain/conformance.md
 'Stage 4 plan'); it declares no test of its own.
 
 Observation channel. A fork block or a callback is a structured child: what it captures crosses

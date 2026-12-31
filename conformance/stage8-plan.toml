@@ -1,5 +1,5 @@
 # Stage-8 conformance plan: one [[row]] per stage-8 requirement of conformance/matrix.toml.
-# Hand-maintained by work stream D (WS-D9, ADR-028 O.2); the narrative is docs/conformance.md
+# Hand-maintained by work stream D (WS-D9, ADR-028 O.2); the narrative is docs/maintain/conformance.md
 # "Stage 8 plan". Slice M9.0 committed it empty (ADR-028 N.1, N.2, O.3); WS-D9.1 planned the eight
 # rows in M9's round 1 — F-34.3-127 to F-34.3-130 and R-23.7.5-01 (the irrevocable prefix and
 # segment-wide coordination, Conformance-LevelZero.LevelZeroPrefixTest), X-27.6.10-06 and the row
@@ -142,7 +142,7 @@ id = "E-33.6-20"
 facility = "level0-recovery"
 form = "interleaving"
 package = "Examples-ProgrammingModel"
-blocked_by = ["WS-L2.1: the chain, its release and the recovery of the segment whose read an interfering write invalidated (ADR-028 D)", "WS-D9.2: the example filled against the mechanism as built, its narrative's counters and trace (docs/programming-model/20-level0-suffix-recovery.md), the lines removed (N.2)"]
+blocked_by = ["WS-L2.1: the chain, its release and the recovery of the segment whose read an interfering write invalidated (ADR-028 D)", "WS-D9.2: the example filled against the mechanism as built, its narrative's counters and trace (docs/understand/programming-model/20-level0-suffix-recovery.md), the lines removed (N.2)"]
 streams = ["WS-L", "WS-D9"]
 orders = ["depositAfterPublishedBalance"]
 checkpoints = ["level0Published", "level0Recovered"]

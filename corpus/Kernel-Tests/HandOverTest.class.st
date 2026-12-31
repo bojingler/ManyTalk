@@ -8,7 +8,7 @@ round led by another worker moves an owner's objects while the owner is parked a
 H4: a transfer unit built by a producer task is claimed by the recipient. H6 through H1: values
 completed by a child arrive whole. Under the reference executor the hand-overs are sequential
 and these are plain functional checks; under the parallel executor (manytalk test --parallel,
-the 1000-seed soak of docs/conformance.md) they cross workers. H5 (M3): successive turns of an
+the 1000-seed soak of docs/maintain/conformance.md) they cross workers. H5 (M3): successive turns of an
 actor, fresh processes on any worker, hand its behaviour's words over through the actor's lock
 (HandOverActorFixture). H3 (borrows) waits for stage 4. H1 with a transaction's chunks (M5,
 ADR-019 B.8): a process inside a transaction is preempted and yields round after round — any

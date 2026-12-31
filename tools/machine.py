@@ -93,7 +93,7 @@ DARWIN = sys.platform == "darwin"
 GIB = 2 ** 30
 SAMPLE_SECONDS = 2.0  # top -l 2 -s 2: the second sample covers two seconds
 # The gates' test threads (D.2; D52): about 4 GB a test thread for the Rust rows and the exit tests
-# (docs/conformance.md: 64.4 GB on the release machine's 16 test threads), three quarters of the
+# (docs/maintain/conformance.md: 64.4 GB on the release machine's 16 test threads), three quarters of the
 # memory for them — the rest the system's and the desktop's, the owner's machine being a workstation.
 PER_TEST_THREAD_GIB = 4.0
 MEMORY_SHARE = 0.75

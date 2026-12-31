@@ -149,7 +149,7 @@ pub(super) struct Timings {
 }
 
 impl Timings {
-    /// The estimates of the results document `text` (`docs/conformance.md`'s version 1): `Err`
+    /// The estimates of the results document `text` (`docs/maintain/conformance.md`'s version 1): `Err`
     /// when it is no JSON, has no `results`, or names no test with a duration.
     pub(super) fn parse(text: &[u8]) -> Result<Timings, String> {
         let document = json::parse_message(text).map_err(|error| format!("no JSON: {error}"))?;

@@ -6,7 +6,7 @@ own. It was developed on the branch `TESSERA` until it was merged into `main` af
 project `tessera/` gained and, apart, what changed **under the hood** — ManyTalk's kernel, crates
 and commands, the hood items H1 to H17 —, which ManyTalk's own
 [CHANGELOG.md](../CHANGELOG.md) tells by subject. The reasons are in the design record
-[ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
+[ADR-T01](../docs/maintain/adr/ADR-T01-tessera-remote-objects.md): its notes of each milestone and of each
 hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP.md).
 
 ## Since the slice 6o
@@ -326,7 +326,7 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 The thirteenth draft answers the two findings of the review before the merge, with edition 18 of the reproducibility
 part and `P0-default-24`; the fourteenth answers the three that taking it in had brought (38 to 40), in the text alone
-([ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), 'TESSERA v1.6, its thirteenth draft').
+([ADR-T01](../docs/maintain/adr/ADR-T01-tessera-remote-objects.md), 'TESSERA v1.6, its thirteenth draft').
 The port's profile is at **version 7**, with its edition MT-4 ([docs/profile.md](docs/profile.md),
 [docs/edition.md](docs/edition.md)). A machine under version 6 and one under version 7 open no channel.
 
@@ -349,7 +349,7 @@ The port's profile is at **version 7**, with its edition MT-4 ([docs/profile.md]
 ### After the review of the Foundation's new features (2026-12-26)
 
 A review asked which of ManyTalk 0.10.0's new features TESSERA should use (few: see
-[ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md)'s last notes), and found faults on the way.
+[ADR-T01](../docs/maintain/adr/ADR-T01-tessera-remote-objects.md)'s last notes), and found faults on the way.
 
 - **A `Dictionary` and a `Set` keep every key that is equal by what it holds**, and find it. A home, a turn that
   reads another home's objects, a copy of a remote object and `deeplyImmutableCopy` filled a collection before
@@ -1369,7 +1369,7 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   forms, which send their selector again: `perform: #==` is the runtime's answer, as for every
   receiver, and any other selector is forwarded as itself, no longer as `perform:with:` (ADR-T01
   D.3 and D.4 amended; `RemoteStandInTest >> testPerformSendsTheSelectorAgain`). Main's
-  `docs/architecture.md` is split into `docs/architecture/`; the branch's header row, bits-6-7
+  `docs/understand/architecture.md` is split into `docs/understand/architecture/`; the branch's header row, bits-6-7
   bullet and stand-ins paragraph moved to `object-header.md`. Main's copy-timing hold measured
   `RemoteDeepCopies` (D180's hood) against `DeepCopies` on the branch's binary: 0.7 % to 4.7 %
   more per copied object, most under the JIT and on the Dictionary graph.
@@ -1428,7 +1428,7 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
 
 - **Main's batch AO merged** (24d6badc; WS-J6, WS-L0): under the JIT the parallel executor's
   quantum outside an attempt is 8 × 1 024 steps; the steps a process counts and every step
-  budget are unchanged. Round L's audit (`docs/library-audit.md`) reads the branch at 008bc3f5
+  budget are unchanged. Round L's audit (`docs/maintain/archive/library-audit.md`) reads the branch at 008bc3f5
   and lists what it brings to slices L3 to L6.
 
 - **Main's batch AI merged** (d485d39d; WS-J3b2): x86-64 compiles `InAttempt` code too, and
@@ -2658,14 +2658,14 @@ in the conformance report [docs/conformance-0a.md](docs/conformance-0a.md).
   together on one project each write and load their own and nothing lands in the project's
   `build/`. `run` installs no signal handler: `SIGTERM` or `SIGINT` stops such a process with its
   default action, and nothing is left to clean up
-  ([docs/cli.md](../docs/cli.md#a-long-running-process)).
+  ([docs/use/cli.md](../docs/use/cli.md#a-long-running-process)).
 - **`netConnect` needs a grant: `manytalk run --connect <port>`** (the branch's decision T32;
   slice tessera-hood-grant): a process connects to the ports its own open listeners are bound to
   — whichever of its processes bound them; a listener closed since no longer counts — and to the
   ports `--connect` names, repeatable, 1 to 65535 (a node's peers, a caller's server). Every other
   port, another local service's included, signals `NetError` naming the rule before any attempt,
   never `nil`; `test`, `serve`, `mcp` and the other commands grant none. TM3's caller is started
-  with `--connect <the node's port>` ([docs/cli.md](../docs/cli.md#connecting-out); ADR-008's
+  with `--connect <the node's port>` ([docs/use/cli.md](../docs/use/cli.md#connecting-out); ADR-008's
   amendment, SECURITY.md).
 - **A data directory for a process: `manytalk run --data-dir <dir>`** (ADR-T01 F row H5; slice
   tessera-hood-data), for TESSERA's file store. The directory is made when it is missing and its
@@ -2678,7 +2678,7 @@ in the conformance report [docs/conformance-0a.md](docs/conformance-0a.md).
   directory synced) and `truncate:to:` (a torn tail, §7.3). A path is relative, at most four names
   of ASCII letters, digits, `.`, `_` and `-`, never `.` or `..`, refused with `SystemDataError`
   before any I/O, and no symbolic link on it is followed
-  ([docs/cli.md](../docs/cli.md#a-data-directory); SECURITY.md, ADR-021 D.6's amendment).
+  ([docs/use/cli.md](../docs/use/cli.md#a-data-directory); SECURITY.md, ADR-021 D.6's amendment).
 
 ## TM2 — three replicas, simulated (2026-12-01)
 

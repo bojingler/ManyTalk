@@ -1,5 +1,5 @@
 "Conformance tests for structured execution (spec §8.6–8.10, §10–12, §11.9, §27.6.6; Companion
-§2, §4; ADR-018 E, F, M.1; docs/conformance.md 'Stage 4 plan'): the seventeen stage-4 rows of
+§2, §4; ADR-018 E, F, M.1; docs/maintain/conformance.md 'Stage 4 plan'): the seventeen stage-4 rows of
 the §34.3 structured-outcome and transfer-collection bullets, and two the specification's revision
 of 2026-10-19 added. ConformanceScopeTest covers task scopes — mandatory settlement when the owner is cancelled while its children run or while it
 joins (F-34.3-012), failure over an enclosing cancellation (F-34.3-071), a failure arising in a

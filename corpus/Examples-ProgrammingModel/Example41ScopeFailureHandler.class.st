@@ -18,7 +18,7 @@ exception. What differs is why the child came to its cleanup:
 
 If the handler ran in the second case, it would end a cancellation that no handler can suppress, and
 only because a cleanup had failed. What has to happen in both cases belongs in an ensure: block,
-which runs both times. See docs/programming-model/41-scope-failure-handler.md."
+which runs both times. See docs/understand/programming-model/41-scope-failure-handler.md."
 Class {
 	#name : #Example41ScopeFailureHandler,
 	#superclass : #TestCase,

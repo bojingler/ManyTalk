@@ -20,9 +20,9 @@ discarded attempt afterwards: after a collection the failure is unchanged.
 Read-only content does not change it: a read-only Array the attempt copied the picks into is
 still an identity object (§19.11.4: 'immutable-content identity objects are still identity
 objects'), rejected the same way. The fix is to describe at signal time
-(docs/compatibility-plan.md row 33): with the picks recorded as a String, the reservation is
+(docs/use/compatibility-plan.md row 33): with the picks recorded as a String, the reservation is
 reference-free and crosses typed, its non-key field included (§19.3, F-34.3-055). See
-docs/programming-model/18-discarded-identity-in-value.md."
+docs/understand/programming-model/18-discarded-identity-in-value.md."
 Class {
 	#name : #Example18DiscardedIdentityInValue,
 	#superclass : #TestCase,

@@ -26,7 +26,7 @@ no signal point to return to, and resume: signals TransactionBoundaryError (§18
 context is the atomic: send in the receiving domain, never the discarded signal point. A handler
 can recover from the payload: the second test retries the transfer with the available amount,
 from the account the failure names. See
-docs/programming-model/16-domain-exception-typed-reconstruction.md."
+docs/understand/programming-model/16-domain-exception-typed-reconstruction.md."
 Class {
 	#name : #Example16DomainExceptionKeepsItsClass,
 	#superclass : #TestCase,

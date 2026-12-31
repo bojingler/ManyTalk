@@ -1,7 +1,7 @@
 # An entry of the project's own: more workers, the JIT
 
 What section 11 of the skill writes when the user asks for more workers or the JIT: the server
-entry and the copied hooks. The guide's section 5.2 (`docs/claude-code.md` in the ManyTalk
+entry and the copied hooks. The guide's section 5.2 (`docs/use/claude-code.md` in the ManyTalk
 release) is the whole procedure, with the user's steps.
 
 ## The values, read before the plugin's server is turned off

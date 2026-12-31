@@ -1,5 +1,5 @@
 "Conformance tests of the required exhaustion rows (spec §27.6.10; ADR-011 G; ADR-018 D.4;
-docs/conformance.md 'Fault injection', 'Stage 2 plan' and 'Stage 4 plan'). ConformanceExhaustionTest
+docs/maintain/conformance.md 'Fault injection', 'Stage 2 plan' and 'Stage 4 plan'). ConformanceExhaustionTest
 covers the stage-2 rows: rows 1 and 2 of §27.6.10 and §34.3 'resource failure before escrow
 publication' (X-27.6.10-01, X-27.6.10-02, F-34.3-027). ConformanceStructuredExhaustionTest covers
 the stage-4 rows of structured execution: Companion §6's structured-admission bullets (C-6-011

@@ -187,7 +187,7 @@ Collection >> sorted: sortBlock [
 	"A new Array of my elements ordered by the two-argument sortBlock, which answers true when
 	its first argument may precede its second; a stable merge sort. Pure with respect to the
 	receiver: nothing is sorted in place (in-place sort: is a compatibility-parcel candidate,
-	docs/compatibility-plan.md row 19; SortedCollection keeps its elements in order)."
+	docs/use/compatibility-plan.md row 19; SortedCollection keeps its elements in order)."
 	^ self asArray sorted: sortBlock
 ]
 

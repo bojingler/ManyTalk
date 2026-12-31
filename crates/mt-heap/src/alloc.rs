@@ -1125,7 +1125,7 @@ mod tests {
     const W1: WorkerId = WorkerId(1);
 
     /// A heap of `workers` slots; `MANYTALK_GC_STRESS=N` in the environment collects at every
-    /// N-th allocation of each worker, as `manytalk` does (docs/development.md).
+    /// N-th allocation of each worker, as `manytalk` does (docs/maintain/development.md).
     fn heap(workers: u32) -> Heap {
         let heap = Heap::new(HeapConfig {
             initial_words: 1 << 16,

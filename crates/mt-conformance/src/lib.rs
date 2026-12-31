@@ -27,7 +27,7 @@
 //!   `tools/conformance_results.py` gates Rust and corpus results alike. The `rust-harness` rows
 //!   of the stage-2 plan (F-34.3-030, F-34.3-033, C-6-004) live in `tests/ledger_rows.rs`.
 //!
-//! Requirement IDs follow `docs/conformance.md`. A Rust test that covers a matrix row names the
+//! Requirement IDs follow `docs/maintain/conformance.md`. A Rust test that covers a matrix row names the
 //! row in a `// conforms: X-27.6.10-01` comment; the corpus side uses the `<conforms: 'ID'>`
 //! pragma that `tools/conformance_sync.py` collects, and the matrix lists the Rust names by hand.
 

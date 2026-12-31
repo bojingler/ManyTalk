@@ -20,7 +20,7 @@ child's storage would leak out of the child's lifetime. The slot is unchanged â€
 before the store â€” and the child's own outcome is whatever it makes of the BoundaryViolation:
 here it reports it and succeeds. Example 2 shows the same insertion under an explicit allocation
 lease, which makes the new node destination-owned. See
-docs/programming-model/01-private-node-in-borrowed-slot.md."
+docs/understand/programming-model/01-private-node-in-borrowed-slot.md."
 Class {
 	#name : #Example01PrivateNodeInBorrowedSlot,
 	#superclass : #TestCase,

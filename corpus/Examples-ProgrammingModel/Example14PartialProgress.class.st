@@ -25,7 +25,7 @@ The failing builder waits until its siblings have installed their nodes before i
 the example shows partial progress of both kinds whatever the schedule: a failure requests
 cancellation of the unfinished siblings (§11.6), and a sibling cancelled before it installs
 anything would leave its slot empty — ordinary too, but not what this example is about. See
-docs/programming-model/14-partial-progress.md.
+docs/understand/programming-model/14-partial-progress.md.
 
 The test is also the ordinary partial-progress leg of §4.22.11's required pattern (R-4.22.11-02,
 linked by slice M6.0, ADR-020 R.2), whose transactional rollback is Example15TransactionalRollback."

@@ -1,5 +1,5 @@
 # Stage-5 conformance plan: one [[row]] per stage-5 requirement of conformance/matrix.toml.
-# Hand-maintained by work stream D (WS-D5, ADR-019 Q, R); the narrative is docs/conformance.md
+# Hand-maintained by work stream D (WS-D5, ADR-019 Q, R); the narrative is docs/maintain/conformance.md
 # "Stage 5 plan". Slice M5.0 committed it empty (ADR-019 A.7, Q.5); WS-D5's round 1 planned every
 # row and wrote the tests of the conformance packages and the Rust row, each of which skipped with
 # 'needs <slices> (ADR-019 R)' until the slices it named merged; the streams removed the skips,
@@ -416,7 +416,7 @@ form = "sunit"
 package = "Examples-ProgrammingModel"
 blocked_by = ["failure export and typed reconstruction across Transaction atomic: (ADR-019 L.3, L.4)", "surviving references validated against the receiving domain (L.3; X1.1 - the example reads no projection, so it does not wait for X1.2)"]
 streams = ["WS-C6", "WS-X1"]
-assertion = "Example16DomainExceptionKeepsItsClass, narrative docs/programming-model/16-domain-exception-typed-reconstruction.md (WS-C6.1): a transfer's withdrawal signals ExampleInsufficientFunds after its deposit inside Transaction atomic:; the outside on: ExampleInsufficientFunds do: receives a typed reconstruction with the message text, the requested and available ExampleMoney values, its shortfall, and the account as the same surviving object, the deposit undone and the reconstruction not resumable (TransactionBoundaryError); a handler retries with the available amount from that account."
+assertion = "Example16DomainExceptionKeepsItsClass, narrative docs/understand/programming-model/16-domain-exception-typed-reconstruction.md (WS-C6.1): a transfer's withdrawal signals ExampleInsufficientFunds after its deposit inside Transaction atomic:; the outside on: ExampleInsufficientFunds do: receives a typed reconstruction with the message text, the requested and available ExampleMoney values, its shortfall, and the account as the same surviving object, the deposit undone and the reconstruction not resumable (TransactionBoundaryError); a handler retries with the available amount from that account."
 
 [[row]]
 id = "E-33.6-17"

@@ -11,17 +11,17 @@ Something is missing or wrong? Please [open an issue](https://github.com/bojingl
 
 | Work | What ManyTalk does with it |
 |---|---|
-| Dave Dice, Ori Shalev, Nir Shavit: "Transactional Locking II". DISC 2006, pp. 194–208. [doi](https://doi.org/10.1007/11864219_14) | Transactions: one version clock for all, versioned records beside the data, the check when a transaction ends. ManyTalk moves a transaction's view forward where it can, and lets it wait ([ADR-006](docs/adr/ADR-006-transactions-and-level0-hooks.md), [ADR-019](docs/adr/ADR-019-m5-transactions-runtime-interfaces.md)) |
-| Haim Kermany, Erez Petrank: "The Compressor: Concurrent, Incremental, and Parallel Compaction". PLDI 2006, pp. 354–363. [doi](https://doi.org/10.1145/1133981.1134023) | Compacting the heap in place: new addresses follow from mark bits and a table of offsets. The count kept for each region is as in the parallel old-generation collector of HotSpot, OpenJDK's virtual machine ([ADR-034](docs/adr/ADR-034-sliding-compaction.md)) |
-| C. J. Cheney: "A Nonrecursive List Compacting Algorithm". Communications of the ACM 13(11), 1970, pp. 677–678. [doi](https://doi.org/10.1145/362790.362798) | The copying collector finds what is left to do by a scan pointer in the copied objects themselves, here one in each chunk ([ADR-032](docs/adr/ADR-032-parallel-copying.md)) |
-| Barry Hayes: "Ephemerons: A New Finalization Mechanism". OOPSLA 1997, pp. 176–183. [doi](https://doi.org/10.1145/263698.263733) The paper credits George Bosworth with the invention | Weak dictionaries whose values may refer to their own keys ([ADR-023](docs/adr/ADR-023-weak-references.md)) |
-| L. Peter Deutsch, Allan M. Schiffman: "Efficient Implementation of the Smalltalk-80 System". POPL 1984, pp. 297–302. [doi](https://doi.org/10.1145/800017.800542) | Machine code made for a method when it is first needed, and a send that remembers the class it met last ([ADR-036](docs/adr/ADR-036-jit.md)) |
+| Dave Dice, Ori Shalev, Nir Shavit: "Transactional Locking II". DISC 2006, pp. 194–208. [doi](https://doi.org/10.1007/11864219_14) | Transactions: one version clock for all, versioned records beside the data, the check when a transaction ends. ManyTalk moves a transaction's view forward where it can, and lets it wait ([ADR-006](docs/maintain/adr/ADR-006-transactions-and-level0-hooks.md), [ADR-019](docs/maintain/adr/ADR-019-m5-transactions-runtime-interfaces.md)) |
+| Haim Kermany, Erez Petrank: "The Compressor: Concurrent, Incremental, and Parallel Compaction". PLDI 2006, pp. 354–363. [doi](https://doi.org/10.1145/1133981.1134023) | Compacting the heap in place: new addresses follow from mark bits and a table of offsets. The count kept for each region is as in the parallel old-generation collector of HotSpot, OpenJDK's virtual machine ([ADR-034](docs/maintain/adr/ADR-034-sliding-compaction.md)) |
+| C. J. Cheney: "A Nonrecursive List Compacting Algorithm". Communications of the ACM 13(11), 1970, pp. 677–678. [doi](https://doi.org/10.1145/362790.362798) | The copying collector finds what is left to do by a scan pointer in the copied objects themselves, here one in each chunk ([ADR-032](docs/maintain/adr/ADR-032-parallel-copying.md)) |
+| Barry Hayes: "Ephemerons: A New Finalization Mechanism". OOPSLA 1997, pp. 176–183. [doi](https://doi.org/10.1145/263698.263733) The paper credits George Bosworth with the invention | Weak dictionaries whose values may refer to their own keys ([ADR-023](docs/maintain/adr/ADR-023-weak-references.md)) |
+| L. Peter Deutsch, Allan M. Schiffman: "Efficient Implementation of the Smalltalk-80 System". POPL 1984, pp. 297–302. [doi](https://doi.org/10.1145/800017.800542) | Machine code made for a method when it is first needed, and a send that remembers the class it met last ([ADR-036](docs/maintain/adr/ADR-036-jit.md)) |
 | Raimund Seidel, Cecilia R. Aragon: "Randomized Search Trees". Algorithmica 16, 1996, pp. 464–497. [doi](https://doi.org/10.1007/BF01940876) | The index of lent ranges is such a tree, a treap |
 | David Blackman, Sebastiano Vigna: "Scrambled Linear Pseudorandom Number Generators". ACM Transactions on Mathematical Software 47(4), 2021. [doi](https://doi.org/10.1145/3460772) | `Random` is xoshiro128** |
 | Guy L. Steele Jr., Doug Lea, Christine H. Flood: "Fast Splittable Pseudorandom Number Generators". OOPSLA 2014, pp. 453–472. [doi](https://doi.org/10.1145/2660193.2660195) | SplitMix64 makes seeds and priorities, in TESSERA's simulation too |
 | George Marsaglia: "Xorshift RNGs". Journal of Statistical Software 8(14), 2003. [doi](https://doi.org/10.18637/jss.v008.i14) Sebastiano Vigna: "An Experimental Exploration of Marsaglia's xorshift Generators, Scrambled". ACM Transactions on Mathematical Software 42(4), 2016. [doi](https://doi.org/10.1145/2845077) | xorshift64* chooses in the tests |
 | Austin Appleby's MurmurHash3; Donald E. Knuth: The Art of Computer Programming, volume 3, section 6.4 (multiplicative hashing); the FNV hash of Glenn Fowler, Landon Curt Noll and Kiem-Phong Vo | Mixing hash values |
-| Diego Ongaro, John Ousterhout: "In Search of an Understandable Consensus Algorithm". USENIX ATC 2014, pp. 305–319. [Page](https://www.usenix.org/conference/atc14/technical-sessions/presentation/ongaro) Diego Ongaro: "Consensus: Bridging Theory and Practice". Dissertation, Stanford University, 2014. [Page](http://purl.stanford.edu/qr033xr6097) | Raft keeps the three copies of a [TESSERA](https://github.com/bojingler/ManyTalk/tree/main/tessera) home the same; the vote before the vote is from the dissertation ([ADR-T01](docs/adr/ADR-T01-tessera-remote-objects.md)) |
+| Diego Ongaro, John Ousterhout: "In Search of an Understandable Consensus Algorithm". USENIX ATC 2014, pp. 305–319. [Page](https://www.usenix.org/conference/atc14/technical-sessions/presentation/ongaro) Diego Ongaro: "Consensus: Bridging Theory and Practice". Dissertation, Stanford University, 2014. [Page](http://purl.stanford.edu/qr033xr6097) | Raft keeps the three copies of a [TESSERA](https://github.com/bojingler/ManyTalk/tree/main/tessera) home the same; the vote before the vote is from the dissertation ([ADR-T01](docs/maintain/adr/ADR-T01-tessera-remote-objects.md)) |
 | Robert Tarjan: "Depth-First Search and Linear Graph Algorithms". SIAM Journal on Computing 1(2), 1972, pp. 146–160. [doi](https://doi.org/10.1137/0201010) | Models of TESSERA find runs that never end |
 
 ### Cryptography, for TESSERA and secured connections
@@ -60,24 +60,24 @@ behind it stands this work:
 - **Smalltalk-80** and the people who made it at Xerox PARC, Alan Kay, Dan Ingalls, Adele Goldberg and their colleagues: the
   language, the image, and the browser in it. Its processes and its scheduler raised the question from which ManyTalk came.
 - **Pharo** and **VisualWorks:** the library, the tools and the names that Smalltalkers expect
-  ([library audit](docs/library-audit.md)).
+  ([library audit](docs/maintain/archive/library-audit.md)).
 - **The ANSI Smalltalk standard,** NCITS 319-1998, read in its public draft 1.9: the library's protocols and how exceptions
-  behave ([ADR-040](docs/adr/ADR-040-restarts-and-their-transfers.md)).
+  behave ([ADR-040](docs/maintain/adr/ADR-040-restarts-and-their-transfers.md)).
 - **Squeak and its Spur virtual machine:** the signal for low memory, the marks that tell a small number from an object. **GNU
   Smalltalk:** `Iterable`.
 - **V8's Sparkplug** compiler and **CPython's** PEP 744: read before ManyTalk's own compiler was designed
-  ([ADR-036](docs/adr/ADR-036-jit.md)).
+  ([ADR-036](docs/maintain/adr/ADR-036-jit.md)).
 - **Java's virtual machine:** memory pools and the limit on time spent collecting, as models for the low-memory signal.
 - **Common Lisp's condition system** and the people behind it, for the restarts: code around an error names ways to go on, and
   whoever handles the error chooses one before anything is given up. Kent M. Pitman: "Condition Handling in the Lisp Language
   Family", in Advances in Exception Handling Techniques, Springer 2001, pp. 39–59, [doi](https://doi.org/10.1007/3-540-45407-1_3). Guy L. Steele Jr.:
   Common Lisp the Language, second edition, 1990, chapter 29. Restarts that cross a process or a transaction are ManyTalk's own
-  ([ADR-040](docs/adr/ADR-040-restarts-and-their-transfers.md), [ADR-041](docs/adr/ADR-041-restart-offers.md)).
+  ([ADR-040](docs/maintain/adr/ADR-040-restarts-and-their-transfers.md), [ADR-041](docs/maintain/adr/ADR-041-restart-offers.md)).
 - **CORBA,** for TESSERA: objects on other machines, called through references. Object Management Group: "Common Object Request
   Broker Architecture", first version 1991, [page](https://www.omg.org/spec/CORBA).
 - **The Analyst** of Xerox PARC, which showed early what a Smalltalk application can be: windows, pictures, links and the network in one.
 - **Research on parallel programs:** ownership regions, transactions with closed children, structured borrowing, isolated actors and
-  speculation are the ideas that [Background and Technical Overview](docs/history.md) names as what a parallel Smalltalk needs. The works
+  speculation are the ideas that [Background and Technical Overview](docs/understand/history.md) names as what a parallel Smalltalk needs. The works
   that ManyTalk follows in detail stand above, comparable ones below.
 
 ## Earlier work
@@ -90,8 +90,8 @@ Comparable work that came before. ManyTalk took nothing from it directly, as far
 - **Collectors.** Diab Abuaiadh, Yoav Ossia, Erez Petrank, Uri Silbershtein: "An Efficient Parallel Heap Compaction Algorithm",
   OOPSLA 2004, pp. 224–236, [doi](https://doi.org/10.1145/1028976.1028995). For a young space of each process's own: Damien Doligez, Xavier
   Leroy, POPL 1993, pp. 113–123, [doi](https://doi.org/10.1145/158511.158611); Tamar Domani and others, "Thread-Local Heaps for Java", ISMM
-  2002, pp. 76–87, [doi](https://doi.org/10.1145/512429.512439). Compared in [ADR-034](docs/adr/ADR-034-sliding-compaction.md) and
-  [ADR-037](docs/adr/ADR-037-process-local-young-space.md).
+  2002, pp. 76–87, [doi](https://doi.org/10.1145/512429.512439). Compared in [ADR-034](docs/maintain/adr/ADR-034-sliding-compaction.md) and
+  [ADR-037](docs/maintain/adr/ADR-037-process-local-young-space.md).
 - **Exceptions that leave a transaction.** Tim Harris: "Exceptions and Side-Effects in Atomic Blocks", Workshop on Concurrency and
   Synchronization in Java Programs, 2004.
 - **A transaction that keeps losing gets through.** William N. Scherer III, Michael L. Scott: "Advanced Contention Management for Dynamic

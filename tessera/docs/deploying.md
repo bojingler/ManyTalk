@@ -5,7 +5,7 @@ A home's history is kept by a group of voters (§2.1). In one image a group is s
 to start and stop a group of nodes, how a caller reaches it, and what survives a node's end. How
 to test an application on a group is [testing.md](testing.md); what each answer means is
 [answers.md](answers.md). The design is ADR-T01's notes of TM3
-([ADR-T01](../../docs/adr/ADR-T01-tessera-remote-objects.md)).
+([ADR-T01](../../docs/maintain/adr/ADR-T01-tessera-remote-objects.md)).
 
 ## A node
 

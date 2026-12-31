@@ -5,7 +5,7 @@ so a test's own handlers for Error do not intercept me, and TestResult records m
 (skipped, skippedCount): neither a pass nor a failure. My typed escape schema carries the reason
 (messageText) across a boundary, so TestRunner isolated reads it from the task's Outcome, and
 manytalk test maps an unhandled TestSkipped to the results status skipped with the reason as the
-message (docs/conformance.md 'Results schema'); tools/conformance_results.py never counts a
+message (docs/maintain/conformance.md 'Results schema'); tools/conformance_results.py never counts a
 skipped test as passing — a row whose only tests are skipped keeps its status — which is how the
 fault-injection rows become passing only from the results of the fault-injection build. I am not
 resumable; unhandled, I behave like an Error."

@@ -1,6 +1,6 @@
 //! The ManyTalk command-line interface.
 //!
-//! Subcommands (see `docs/development.md`):
+//! Subcommands (see `docs/maintain/development.md`):
 //!
 //! | Command | Milestone |
 //! |---|---|
