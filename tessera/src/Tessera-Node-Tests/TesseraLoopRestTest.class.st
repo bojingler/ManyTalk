@@ -145,7 +145,9 @@ TesseraLoopRestTest >> testAStoppedVoterDoesNotSayThatItRuns [
 	self assert: loop raft role equals: #stopped.
 	loop instVarNamed: 'leaseDueAt' put: 0.
 	loop showStorage; serviceLease.
-	self assert: link written isNil
+	self assert: link written isNil.
+	self quieten.
+	self assert: loop restMillis > 0 description: 'the lease that it asks for no more keeps the loop from no rest'
 ]
 
 { #category : #tests }
@@ -175,6 +177,9 @@ TesseraLoopRestTest >> testTheLeaderAsksForOrders [
 	address newPort settled: { 1. digest. #[9] } asReadOnlyCopy.
 	loop pass.
 	self assert: (TesseraAuthorityWire requestFrom: link written) equals: (request value: { 1. digest. #[9] }).
+	address newPort settled: { 1. digest. ByteArray new: 9000000 } asReadOnlyCopy.
+	loop pass.
+	self assert: ((((TesseraAuthorityWire requestFrom: link written) at: 2) first at: 2) last) last = (TesseraTce encode: { 2. 'its result fits no frame' utf8Encoded }) description: 'one that fits no frame would end the node, and the next that leads'.
 	link write: nil.
 	loop instVarNamed: 'ordersDueAt' put: 0.
 	loop raft store stopWith: 'the disk is full'.

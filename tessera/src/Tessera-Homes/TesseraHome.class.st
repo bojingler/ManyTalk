@@ -4387,18 +4387,30 @@ TesseraHome >> proveNotAdmitted: someKeyBytes issuedIn: aLineage evidence: aDige
 
 { #category : #restoration }
 TesseraHome >> reconcileBy: aReport [
-	"Commit what a reconciliation settles about this home (TesseraReconciliation), aReport { the lineage that issued the sessions. the settled runs. the KEYs proved never admitted. the digest of the evidence. the completions found that the state lacks. the keys of the settled sessions, { session. tableDigestOf: them } each }: nothing for what the home holds already. The completions first, since only with them the table is complete for their sessions. A session is settled only where this home holds the keys that the report calls complete, no fewer and no others: the report may be about another state than the one that the group began with. Answers the runs that it leaves open for that reason, which the deployment has to be told, or nil where this replica does not lead."
-	| fresh doubtful |
+	"Commit what a reconciliation settles about this home (TesseraReconciliation), aReport { the lineage that issued the sessions. the settled runs. the KEYs proved never admitted. the digest of the evidence. the completions found that the state lacks. the keys of the settled sessions, { session. tableDigestOf: them } each }: nothing for what the home holds already. The completions first, since only with them the table is complete for their sessions. A session is settled only where this home holds the keys that the report calls complete, no fewer and no others: the report may be about another state than the one that the group began with. What is refused of it holds up nothing else.
+
+	Answers { the runs that it leaves open for that reason. why something of it was refused, in words, as bytes }, both of which the deployment has to be told; or nil where this replica does not lead."
+	| fresh doubtful refusals |
 	self checkReconciling ifNotNil: [ :response | ^ nil ].
-	(aReport at: 5) do: [ :each | self recordLate: each issuedIn: aReport first evidence: (aReport at: 4) ].
+	refusals := OrderedCollection new.
+	(aReport at: 5) do: [ :each | self noting: refusals do: [ self recordLate: each issuedIn: aReport first evidence: (aReport at: 4) ] ].
 	fresh := (TesseraIdRuns fromRuns: (aReport at: 2)) intersection: recovery incompleteRuns.
 	doubtful := self sessionsIn: fresh thatDifferFrom: (aReport at: 6).
-	(fresh difference: doubtful) isEmpty ifFalse: [ self settle: (fresh difference: doubtful) runs issuedIn: aReport first evidence: (aReport at: 4) ].
+	(fresh difference: doubtful) isEmpty ifFalse: [ self noting: refusals do: [ self settle: (fresh difference: doubtful) runs issuedIn: aReport first evidence: (aReport at: 4) ] ].
 	(aReport at: 3) do: [ :each | | key |
 		key := self keyFrom: each.
 		(key notNil and: [ recovery hasProofOf: (TesseraRecords digestOf: key) session: (key at: 5) ]) ifFalse: [
-			self proveNotAdmitted: each issuedIn: aReport first evidence: (aReport at: 4) ] ].
-	^ doubtful tce
+			self noting: refusals do: [ self proveNotAdmitted: each issuedIn: aReport first evidence: (aReport at: 4) ] ] ].
+	^ { doubtful tce. refusals asArray asReadOnlyCopy } asReadOnlyCopy
+]
+
+{ #category : #restoration }
+TesseraHome >> noting: someRefusals do: aBlock [
+	"Carry out one part of a report; why it was refused goes into someRefusals, each reason once."
+	aBlock on: TesseraTrustRefused do: [ :e | | why |
+		why := (e messageText ifNil: [ 'refused' ]) utf8Encoded.
+		(someRefusals includes: why) ifFalse: [ someRefusals add: why ].
+		e return: nil ]
 ]
 
 { #category : #restoration }
@@ -4424,10 +4436,10 @@ TesseraHome class >> tableDigestOf: someKeyDigests [
 TesseraHome >> worldOrdered: someBytes [
 	"An operator's order about what a restoration left open, as my node's loop brings it from the identity authority, which saw to the right (carryOut:; TM9's slice 9g5); my result goes back the same way. A replica that does not lead, or stops leading meanwhile, says nothing: the next leader is given the order again, and what stands is not committed twice."
 	[ | result |
-		result := [ self carryOut: someBytes ] on: TesseraLeadershipLost do: [ :e |
+		result := [ self carryOut: someBytes ] on: TesseraLeadershipLost, TesseraLogExhausted do: [ :e |
 			leaderTerm := nil.
 			waiting := false.
-			e return: nil ].
+			e return: ((e isKindOf: TesseraLogExhausted) ifTrue: [ TesseraTce encode: { 2. 'the storage of its group has no room for another entry' utf8Encoded } ] ifFalse: [ nil ]) ].
 		result isNil ifFalse: [ log settled: { configuration home. TesseraSha384 digestOf: someBytes. result } asReadOnlyCopy ].
 		log yieldServing: self hasWork ]
 		on: TesseraCrash
@@ -4436,16 +4448,48 @@ TesseraHome >> worldOrdered: someBytes [
 
 { #category : #restoration }
 TesseraHome >> carryOut: someBytes [
-	"Carry out an order, a TCE-1 item: { 0. any bytes }, tell what is open; { 1. a report }, commit what it settles (reconcileBy:); { 2. a KEY's bytes. a digest }, a person has decided about that late finding (decideLate:evidence:). Answers the bytes of { 1. the runs that a report leaves open because this home holds other keys. lateReport }, or of { 2. why it is refused }; nil where I do not lead."
-	| order |
-	self ensureReady isNil ifTrue: [ ^ nil ].
+	"Carry out an order, a TCE-1 item: { 0. any bytes. n }, tell the late findings from the n-th on; { 1. a report }, commit what it settles (reconcileBy:); { 2. a KEY's bytes. a digest }, a person has decided about that finding (decideLate:evidence:). Answers the bytes of { 1. the runs that a report leaves open because this home holds other keys. why findings of it were refused, in words. findings. how many there are }, or of { 2. why the order is refused }; nil where I do not lead, or stopped leading before it was done.
+
+	The findings are told on demand alone, and a page at a time (lateFrom:): a result has to fit a frame, or the node that brings it could not go on."
+	| order term |
+	term := self ensureReady.
+	term isNil ifTrue: [ ^ nil ].
 	order := TesseraTce decode: someBytes.
-	^ [ | doubtful |
-		doubtful := order first = 1 ifTrue: [ (self reconcileBy: (order at: 2)) ifNil: [ ^ nil ] ] ifFalse: [ #() ].
-		order first = 2 ifTrue: [ self decideLate: (order at: 2) evidence: (order at: 3) ].
-		TesseraTce encode: { 1. doubtful. self lateReport } ]
+	^ [ | var outcome var page |
+		outcome := { #(). #() }.
+		page := #().
+		order first = 0 ifTrue: [ page := self lateFrom: order last ].
+		order first = 1 ifTrue: [ outcome := (self reconcileBy: (order at: 2)) ifNil: [ ^ nil ] ].
+		order first = 2 ifTrue: [
+			(self decisionAbout: (order at: 2)) ifNotNil: [ :at | ^ TesseraTce encode: { 2. ('a person decided about that finding already, at revision ' , at printString , ': what was said now stands nowhere') utf8Encoded } ].
+			self decideLate: (order at: 2) evidence: (order at: 3) ].
+		self ensureReady = term ifFalse: [ ^ nil ].
+		TesseraTce encode: { 1. outcome first. outcome last. page. self lateReport size } ]
 		on: TesseraTrustRefused
 		do: [ :e | e return: (TesseraTce encode: { 2. (e messageText ifNil: [ 'refused' ]) utf8Encoded }) ]
+]
+
+{ #category : #restoration }
+TesseraHome >> decisionAbout: someKeyBytes [
+	"The revision at which a person's decision about the finding of that key was recorded, or nil."
+	| key |
+	recovery isNil ifTrue: [ ^ nil ].
+	key := self keyFrom: someKeyBytes.
+	^ key ifNotNil: [ (recovery lateOf: (TesseraRecords digestOf: key)) ifNotNil: [ :found | found at: 5 ] ]
+]
+
+{ #category : #restoration }
+TesseraHome >> lateFrom: aNumber [
+	"The findings of lateReport from the aNumber-th on, as many as together stay below 4 MiB, and one at least. One alone is no larger than the entry that recorded it."
+	| all found var size |
+	all := self lateReport.
+	found := OrderedCollection new.
+	size := 0.
+	aNumber to: all size do: [ :i |
+		size := size + (TesseraTce encode: (all at: i)) size.
+		(found notEmpty and: [ size > 4194304 ]) ifTrue: [ ^ found asArray ].
+		found add: (all at: i) ].
+	^ found asArray
 ]
 
 { #category : #restoration }

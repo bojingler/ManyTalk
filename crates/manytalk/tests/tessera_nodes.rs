@@ -1067,8 +1067,8 @@ fn a_group_is_brought_back_from_a_backup() {
 /// TM9's slice 9g5: [`a_group_is_brought_back_from_a_backup`], and two of the three old machines'
 /// directories were found (§6.4.3, step 5). The operator says what became of each, and has the
 /// group begin from what those two show beyond the backup: the later request too is answered with
-/// the receipt that it had, and a new one commits on top of it. A node that was started before
-/// that, without a file, ended and said so, and starts with the recovered state then. Once in
+/// the receipt that it had, and a new one commits on top of it. A node that was started with the
+/// backup before that ended and said why, and starts with the recovered state then. Once in
 /// service, the home is told what the old logs show (§6.4.4), and a request that was never sent is
 /// no longer answered as unknown.
 #[test]
@@ -1246,14 +1246,18 @@ fn a_restoration(name: &str, reading: bool) {
             let places = Places::direct(new);
             start_node_as(&deployed, &dir, (&machine, id), id, &places, how, &lines)
         };
+        // A machine that comes with the backup's file before the old ones were looked at would shut
+        // out what they show, so its node ends and says why.
+        let too_early = |why: &str| {
+            let to = directories(&dir, "next-1").0;
+            std::fs::create_dir_all(to.join("backups")).expect("a directory for the backup");
+            std::fs::copy(&backup, to.join(&name)).expect("the backup carried");
+            let ended = start_new(1, Some(&name)).wait().expect("the node ends");
+            let told = errors(&dir);
+            assert!(!ended.success() && told.contains(why), "{told}");
+        };
         let (name, backup) = if reading {
-            let mut early = start_new(1, None);
-            let ended = early.wait().expect("the node ends");
-            let why = errors(&dir);
-            assert!(
-                !ended.success() && why.contains("was not told where its file is"),
-                "{why}"
-            );
+            too_early("nobody said yet what became of node-1 of lineage 1");
             // The old machines may commit until their last lease has run out, by the authority's
             // clock; what they held is read after that.
             let began = Instant::now();
@@ -1271,6 +1275,7 @@ fn a_restoration(name: &str, reading: bool) {
                 assert!(told.contains(" is kept as a copy: its log from"), "{told}");
             }
             restore("lost: 'node-3' of: 1 lineage: 1");
+            too_early("what the old voters hold beyond the backup was not brought back yet");
             let told = restore(&format!("recover: {found}"));
             let recovered = told
                 .split_once("group 2 begins from ")
@@ -1280,6 +1285,9 @@ fn a_restoration(name: &str, reading: bool) {
             let file = operator.join(&recovered);
             (recovered, file)
         } else {
+            for old in ["node-1", "node-2", "node-3"] {
+                restore(&format!("lost: '{old}' of: 1 lineage: 1"));
+            }
             (name, backup)
         };
         for id in 1..=3 {
@@ -1342,8 +1350,7 @@ fn a_restoration(name: &str, reading: bool) {
             assert_eq!(never(5), "outcomeUnknown");
             let told = restore(&format!("settle: {found}"));
             assert!(
-                told.starts_with("home 1 holds what the old machines show")
-                    && !told.contains("BUT"),
+                told.contains("every request of before is answered as what became of it"),
                 "{told}"
             );
             assert_eq!(never(5), "closedSession");

@@ -23,7 +23,13 @@ TesseraRestoredStoreTest >> setUp [
 	self goOn.
 	self tell: #reserveLineageFor:groups:caller:key: with: { 1. { { 2. { 'node-4' utf8Encoded }. made description digest } }. 'operator' utf8Encoded. #[1] }.
 	self tell: #fenceLineage:caller:key: with: { 1. 'operator' utf8Encoded. #[2] }.
-	self tell: #ensureGenesisHomes: with: { 2 }
+	self tell: #ensureGenesisHomes: with: { 2 }.
+	self sayWhatBecameOfThem
+]
+
+{ #category : #running }
+TesseraRestoredStoreTest >> sayWhatBecameOfThem [
+	self sayWhatIsLost
 ]
 
 { #category : #running }

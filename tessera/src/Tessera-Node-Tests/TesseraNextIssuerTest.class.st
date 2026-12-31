@@ -34,6 +34,7 @@ TesseraNextIssuerTest >> returnToService [
 	storage := [ :name | (self suite digest: name) copyFrom: 1 to: 16 ].
 	loop letPass: 20000000.
 	authority advanceTo: loop reading.
+	#('node-1' 'node-2' 'node-3') do: [ :each | authority keep: each utf8Encoded of: 1 in: 1 as: 0 digest: nil caller: 'operator' utf8Encoded key: each utf8Encoded ].
 	names do: [ :each | authority confirmBackupTo: each in: 2 storage: (storage value: each) ].
 	names do: [ :each | authority showStorage: (storage value: each) of: each in: 2 ].
 	authority declareBaselineOf: 2 accepting: #() caller: 'operator' utf8Encoded key: #[5]

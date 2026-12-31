@@ -248,6 +248,25 @@ TesseraReconciliation >> bindingOf: aKeyDigest in: someKeys [
 ]
 
 { #category : #late }
+TesseraReconciliation >> endedOf: aHome since: aBackup from: low through: high [
+	"What a group that began from aBackup lacks of aHome and no finding can tell it, for the deployment to hear: { the requests that ended after aBackup and whose results the old group had discarded since (T_retire), { session. KEY as bytes or nil. the binding's bytes or nil } each, those that some log still has the entry of with both. the runs of sessions compacted since, whose keys nobody has any more }. Whether each was carried out or refused, their results alone said."
+	| content before known keys session |
+	content := self contentOf: aHome in: recovered.
+	content isNil ifTrue: [ ^ { #() asArray. #() asArray } ].
+	before := self contentOf: aHome in: aBackup.
+	known := self keysIn: before.
+	keys := verdicts keysOf: aHome.
+	session := Dictionary new.
+	(content at: 20) do: [ :each | each last do: [ :digest | session at: digest put: each first ] ].
+	^ {
+		(((content at: 17) collect: [ :each | each first ]) select: [ :digest | (known includes: digest) not and: [ (session at: digest ifAbsent: [ 0 ]) between: low and: high ] ]) collect: [ :digest |
+			(keys carries: digest)
+				ifTrue: [ { session at: digest. keys keyBytesOf: digest. self bindingOf: digest in: keys } ]
+				ifFalse: [ { session at: digest. nil. nil } ] ].
+		(((self retiredIn: content) difference: (self retiredIn: before)) intersection: (TesseraIdRuns from: low to: high)) runs }
+]
+
+{ #category : #late }
 TesseraReconciliation >> runs: someRuns of: aHome since: aBackup [
 	"someRuns, settled in the state that I recovered, without the sessions of which it shows something that no finding can tell a group that began from aBackup: a key whose result was discarded since, or a compaction."
 	| content before discarded var left |

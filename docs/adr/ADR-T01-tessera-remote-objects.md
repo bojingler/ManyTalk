@@ -8316,3 +8316,24 @@ An independent reader took slice 9g3. What changed:
   missing (`TesseraRestorer settle:from:reading:like:`, `late:home:`, `decided:of:home:because:`).
 - **Tested** on simulated groups, whose reports all go this way now, over the authority's loop, and with processes: a request that was never sent is unknown before the
   order, and answered as one that never ran after it. 32 deliberate breaks, all noticed.
+
+## Implementation notes on a seventh reading (TM9; 2026-12-31)
+
+An independent reader took slices 9g4 and 9g5. No home gave a false answer; what the operator was told, and in which order things could be done, was at fault. What changed:
+
+- **No machine of the new group begins before the old voters were looked at.** The first one that begins settles what its group begins from, so one that was started early with the
+  backup's file shut out for good what the old machines hold. The authority confirms a backup only once somebody said of every voter of a fenced lineage what became of it, and
+  where one of the lineage that ended last is kept, only after record 127, which is written now also where the backup is all there is (`TesseraLineages obstacleFor:`). That a
+  voter is lost may be said at once; only that one is kept has to wait for the old leases. `standing` and the node's own words name what is missing.
+- **A request that was refused is told as refused,** with nothing missing. It had been listed as carried out, and whoever did the work again would have done what was refused. The list
+  has what each asked for, its result and receipt, and the effects held.
+- **What ended after the backup and whose result was discarded since** cannot be recorded at a home, and nobody was told. The operator is told now, with what it asked for as long as a
+  log has the entry, and of sessions that were compacted since (`TesseraReconciliation endedOf:since:from:through:`).
+- **The voters of any fenced lineage can be read later** (`settle:lineage:from:reading:like:`). The state on which the present group rests is found by going back from what each group began
+  from (`TesseraGroupRecovery baseOf:`).
+- **The operator reads what stays unknown and why,** what a home refused, and that a home did not answer, and no success beside it. Entries that are in a log and that nobody can judge are
+  named, since another old voter could settle them.
+- **A home's findings are told on demand, a page at a time.** With every result they could have passed the bound of a frame, which ends the node, and the next one that leads.
+- **One finding that is refused keeps back no other,** and a home that gives no result holds up no other home.
+- **A node whose voter has stopped rests again.** Since the reading before, its loop had gone by a lease that it no longer asks for. Facts that stand are not written anew at a start.
+- **Tested** by the reader's cases, turned round, the process test, whose machines begin too early twice, and 38 deliberate breaks, all noticed.

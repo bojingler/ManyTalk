@@ -147,11 +147,19 @@ TesseraHomeUnderAFenceTest >> restoreGroup: aGroup into: aLineage [
 ]
 
 { #category : #fixtures }
+TesseraHomeUnderAFenceTest >> sayWhatIsLost [
+	"No old voter of any lineage is kept, without which no new machine begins."
+	((self tell: #standingOfLineages with: #()) at: 10) do: [ :each |
+		(each at: 2) do: [ :row | self tell: #keep:of:in:as:digest:caller:key: with: { row at: 2. row first. each first. 0. nil. 'operator' utf8Encoded. { 5. each first. row at: 2 } } ] ]
+]
+
+{ #category : #fixtures }
 TesseraHomeUnderAFenceTest >> inService [
 	"The authority's statement that the present lineage is in service: its one machine confirms its storage first."
 	| machine storage |
 	machine := 'r' utf8Encoded , lineage printString utf8Encoded.
 	storage := ByteArray withAll: ((1 to: 16) collect: [ :i | lineage ]) asArray.
+	self sayWhatIsLost.
 	self tell: #confirmBackupTo:in:storage: with: { machine. lineage. storage }.
 	self tell: #showStorage:of:in: with: { storage. machine. lineage }.
 	^ self tell: #declareBaselineOf:accepting:caller:key: with: { lineage. #(). 'operator' utf8Encoded. { 3. lineage } }
@@ -789,7 +797,7 @@ TesseraHomeUnderAFenceTest >> testASessionWithAFindingIsCompactedAsOneThatRan [
 	| findings |
 	self serve.
 	findings := #('lost' 'lost too') collect: [ :token | self findingOf: #stock:count: with: { 'widget'. 5 } token: token as: carol ].
-	self assert: (self ask: #reconcileBy: with: { { 1. { { carol last. carol last } }. #(). self evidence. findings asArray. { self tableOf: carol tokens: #('lost' 'lost too') } } }) isEmpty.
+	self assert: (self ask: #reconcileBy: with: { { 1. { { carol last. carol last } }. #(). self evidence. findings asArray. { self tableOf: carol tokens: #('lost' 'lost too') } } }) first isEmpty.
 	self passADay: true.
 	self ask: #retireDue.
 	self ask: #decideLate:evidence: with: { findings first first. self evidence }.
@@ -842,13 +850,13 @@ TesseraHomeUnderAFenceTest >> testAReportAboutAnotherStateLeavesTheSessionsOpen 
 	| var runs |
 	runs := { { alice last. alice last }. { carol last. carol last } }.
 	self serve.
-	self assert: (self ask: #reconcileBy: with: { { 1. runs. #(). self evidence. #(). { self tableOf: alice tokens: #('t1'). self tableOf: carol tokens: #('lost') } } }) equals: { { carol last. carol last } }.
+	self assert: (self ask: #reconcileBy: with: { { 1. runs. #(). self evidence. #(). { self tableOf: alice tokens: #('t1'). self tableOf: carol tokens: #('lost') } } }) first equals: { { carol last. carol last } }.
 	self assert: (self lookUp: 'new' as: alice) kind equals: #closedSession.
 	self assert: (self lookUp: 'lost' as: carol) kind equals: #outcomeUnknown.
 	self setUp.
 	runs := { { alice last. alice last }. { carol last. carol last } }.
 	self serve.
-	self assert: (self ask: #reconcileBy: with: { { 1. runs. #(). self evidence. #(). #() } }) equals: { { alice last. alice last } }.
+	self assert: (self ask: #reconcileBy: with: { { 1. runs. #(). self evidence. #(). #() } }) first equals: { { alice last. alice last } }.
 	self assert: (self lookUp: 'new' as: alice) kind equals: #outcomeUnknown.
 	self assert: (self lookUp: 'lost' as: carol) kind equals: #closedSession
 ]

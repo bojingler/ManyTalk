@@ -11,9 +11,14 @@ TesseraOldVotersTest >> goOn [
 	"Two more requests are committed: each old voter has the log on its own storage, on which the authority gave it a lease, and shows committed what it has. Voter 1 stopped one entry earlier than the others."
 	self stock: 1 at: 1 token: 'x'.
 	self stock: 2 at: 2 token: 'y'.
-	stores := (1 to: 3) collect: [ :i | self oldVoter: i through: (i = 1 ifTrue: [ self last - 1 ] ifFalse: [ self last ]) ].
+	stores := (1 to: 3) collect: [ :i | self oldVoter: i through: (self lastOf: i) ].
 	1 to: 3 do: [ :i | self tell: #requestLease:at: with: { { self machine: i. 1. self request: i. (stores at: i) storageId }. 1000000 } ].
 	self tell: #commitGrants:at: with: { self tell: #proposeGrantsAt: with: { 1000000 }. 1000000 }
+]
+
+{ #category : #running }
+TesseraOldVotersTest >> sayWhatBecameOfThem [
+	"Each case does (keep:)."
 ]
 
 { #category : #running }
@@ -43,8 +48,20 @@ TesseraOldVotersTest >> oldVoter: aNumber through: anIndex [
 	entries do: [ :each | store append: each acceptedIn: each term by: 1 ].
 	last := entries last.
 	store setTerm: last term vote: aNumber by: 1.
-	store recordEligibility: { last index. last term. last term. aNumber } committed: last index by: 1.
+	store recordEligibility: { last index. last term. last term. aNumber } committed: (self knownThrough: last index) by: 1.
 	^ store
+]
+
+{ #category : #fixtures }
+TesseraOldVotersTest >> knownThrough: anIndex [
+	"How far a voter whose log ends at anIndex knew it committed."
+	^ anIndex
+]
+
+{ #category : #fixtures }
+TesseraOldVotersTest >> lastOf: aNumber [
+	"Where that voter's log ends."
+	^ aNumber = 1 ifTrue: [ self last - 1 ] ifFalse: [ self last ]
 ]
 
 { #category : #fixtures }
@@ -87,7 +104,7 @@ TesseraOldVotersTest >> read: someNumbers from: aPath [
 
 { #category : #fixtures }
 TesseraOldVotersTest >> order: aRecovery [
-	^ self tell: #recoverGroup:in:from:caller:key: with: { 2. 2. aRecovery recovered description bytes. 'operator' utf8Encoded. self newKey }
+	^ self tell: #recoverGroup:in:from:caller:key: with: { 2. 2. aRecovery state description bytes. 'operator' utf8Encoded. self newKey }
 ]
 
 { #category : #fixtures }
@@ -127,7 +144,7 @@ TesseraOldVotersTest >> testAVoterFoundLaterTakesTheStateFurther [
 	self deny: (self read: #(1)) isNews.
 	self assert: ((TesseraBackupFile on: disk at: first path) backup description digest) equals: first recovered description digest.
 	self keep: #(1 2).
-	self assert: ((self refusalOf: [ self read: #(1 2) ]) beginsWith: 'group 2 begins neither from what backups/mine holds nor from what these voters show beyond it, but from ').
+	self assert: ((self refusalOf: [ self read: #(1 2) ]) beginsWith: 'group 2 rests neither on what backups/mine holds nor on what these voters show beyond it, but on ').
 	second := self read: #(1 2) from: first path.
 	self assert: second gain equals: 1.
 	self order: second.
@@ -136,7 +153,7 @@ TesseraOldVotersTest >> testAVoterFoundLaterTakesTheStateFurther [
 	third := self read: #(1 2 3) from: second path.
 	self deny: third goesFurther.
 	self assert: third path isNil.
-	self assert: (third account beginsWith: 'the old voters show nothing beyond the file given, which goes through entry ' , self last printString , ': group 2 begins from it').
+	self assert: (third account beginsWith: 'the old voters read show nothing committed beyond the file given, which goes through entry ' , self last printString , ': group 2 begins from it').
 	self assert: (disk list: '') size equals: size.
 	self assert: (self begin: self storeOnDisk from: second path)
 ]
@@ -171,9 +188,10 @@ TesseraOldVotersTest >> testWhatTheReportIsAskedAbout [
 	"The sessions that the old lineage issued, those above the fence of the lineage before it; and what stands for all that was read, which is another for another directory. Each kind of finding comes in an order of its own, the completions first."
 	| standing var recovery stub ask first |
 	standing := [ :kept | {
-		3. nil. { { 1. 1. 9. true. true. { { 1. #(). nil } } }. { 2. 2. 77. true. true. { { 2. #(). nil } } }. { 3. 3. nil. false. true. { { 3. #(). made description digest } } } }.
+		3. nil. { { 1. 1. 9. true. true. #() }. { 2. 2. 77. true. true. #() }. { 3. 3. nil. false. true. #() } }.
 		#(). 0. #(). #(). 0. false.
-		{ { 2. { { 2. 'node-1' utf8Encoded. nil. 1. kept } }. { { 2. 0 } } } } } ].
+		{ { 2. { { 2. 'node-1' utf8Encoded. nil. 1. kept } }. { { 2. 0. nil } } } }.
+		{ { 3. { 2. 2. made description digest }. nil } } } ].
 	stub := TesseraStatedReport report: { 2. { { 10. 77 } }. { #[1]. #[2] }. #[7]. { #[3] }. { { 11. #[4] } } } recovered: made.
 	ask := [ :kept |
 		recovery := TesseraGroupRecovery of: 3 standing: (standing value: kept) disk: disk.
@@ -214,7 +232,7 @@ TesseraOldVotersTest >> testWhatTheOperatorHasToSettleFirst [
 	self assert: (refusal value: #()) equals: 'none of the old voters is kept: the backup is all there is'.
 	self keep: #(1).
 	self write: self backup at: 'backups/other'.
-	self assert: ((self refusalOf: [ self read: #(1) from: 'backups/other' ]) beginsWith: 'group 2 begins neither from what backups/other holds nor').
+	self assert: ((self refusalOf: [ self read: #(1) from: 'backups/other' ]) beginsWith: 'group 2 rests neither on what backups/other holds nor').
 	self assert: (self refusalOf: [ TesseraGroupRecovery pathIn: 'a/b' lineage: 1 ]) equals: 'a node''s directory is named by one name, directly under this process''s data directory'.
 	standing := self tell: #standingOfLineages with: #().
 	standing := (standing copyFrom: 1 to: 7) asArray , { 2000001 } , (standing copyFrom: 9 to: standing size) asArray.
@@ -250,28 +268,100 @@ TesseraOldVotersTest >> testEntriesThatNobodyHoldsAreSaid [
 ]
 
 { #category : #tests }
-TesseraOldVotersTest >> testTheOldGroupOfASecondRestoration [
-	"Lineage 2 was given up before it made a backup of its own: lineage 3 begins from what lineage 2 began from, and the voters to read are those of lineage 2, whose logs begin where that ends. With a backup that lineage 2 made they are the same. With one of lineage 1 from which none of lineage 2 began nobody can say."
-	| digest other standing var recovery |
-	digest := made description digest.
-	other := TesseraSha384 digestOf: #[1].
-	standing := [ :began | {
-		3. nil. { { 1. 1. 9. true. true. { { 1. #(). nil } } }. { 2. 2. 9. false. true. { { 5. #(). other }. { 2. #(). began } } }. { 3. 3. nil. false. true. { { 3. #(). digest } } } }.
+TesseraOldVotersTest >> testTheOldGroupOfALaterRestoration [
+	"Which voters go on from which state, back through the lineages. Lineage 4 began from a backup of lineage 3, that from lineage 1's, since lineage 2 was given up before it made one: so lineage 2's voters go on from where lineage 1's backup ends, too."
+	| one three digest standing base recovery |
+	digest := TesseraSha384 digestOf: #[9].
+	one := TesseraSha384 digestOf: #[1].
+	three := TesseraSha384 digestOf: #[3].
+	standing := {
+		4. nil. { { 1. 1. 9. true. false. #() }. { 2. 2. 9. false. true. #() }. { 3. 3. 20. true. true. #() }. { 4. 4. nil. false. true. #() } }.
 		#(). 0. #(). #(). 0. false.
-		{ { 1. #(). { { 1. 0 } } }. { 2. #(). { { 5. 77 }. { 2. 41 } } } } } ].
-	recovery := TesseraGroupRecovery of: 3 standing: (standing value: digest) disk: disk.
-	recovery instVarNamed: 'backup' put: made.
-	self assert: recovery origin equals: digest.
-	self assert: recovery oldGroup equals: { 2. 2 }.
-	recovery instVarNamed: 'old' put: recovery oldGroup.
-	self assert: recovery beganAt equals: 41.
-	recovery := TesseraGroupRecovery of: 3 standing: (standing value: other) disk: disk.
-	recovery instVarNamed: 'backup' put: made.
-	self assert: ((self refusalOf: [ recovery oldGroup ]) beginsWith: 'the backup is of lineage 1, and no group of lineage 2').
-	recovery instVarNamed: 'backup' put: (TesseraBackup of: (self voterOn: self newStore with: copies) through: self last deployment: 'deployment-1' utf8Encoded lineage: 2 group: 2 timeline: 1 suite: 0).
-	self assert: recovery oldGroup equals: { 2. 2 }.
-	self assert: ((self refusalOf: [ (TesseraGroupRecovery of: 7 standing: (standing value: digest) disk: disk) origin ]) beginsWith: 'lineage 3 has no group 7').
-	self assert: ((self refusalOf: [ (TesseraGroupRecovery of: 1 standing: { 1. nil. { { 1. 1. nil. true. true. { { 1. #(). nil } } } } } disk: disk) origin ]) beginsWith: 'group 1 begins from no backup')
+		{ { 1. #(). { { 5. 0. nil } } }. { 2. #(). { { 6. 77. { 1. 5. digest } }. { 7. 41. { 1. 5. one } } } }. { 3. #(). { { 8. 41. { 1. 5. one } } } } }.
+		{ { 9. { 3. 8. three }. nil }. { 10. nil. nil }. { 11. { 1. 5. three }. nil } } }.
+	base := [ :lineage | (TesseraGroupRecovery of: 9 standing: standing disk: disk) baseOf: lineage ].
+	self assert: (base value: 3) equals: { 8. three }.
+	self assert: (base value: 2) equals: { 7. one }.
+	self assert: (base value: 1) equals: { 5. one }.
+	self assert: (self refusalOf: [ base value: 7 ]) equals: 'lineage 7 is not fenced'.
+	self assert: ((self refusalOf: [ (TesseraGroupRecovery of: 11 standing: standing disk: disk) baseOf: 2 ]) beginsWith: 'group 11 rests on ').
+	self assert: ((self refusalOf: [ (TesseraGroupRecovery of: 8 standing: standing disk: disk) baseOf: 3 ]) beginsWith: 'lineage 4 has no group 8').
+	self assert: ((self refusalOf: [ (TesseraGroupRecovery of: 10 standing: standing disk: disk) baseOf: 3 ]) beginsWith: 'group 10 begins from no backup').
+	recovery := TesseraGroupRecovery of: 9 standing: standing disk: disk.
+	self assert: recovery issuer equals: 3.
+	recovery issuedIn: 2; instVarNamed: 'old' put: { 2. 7 }.
+	self assert: { recovery issuer. recovery beganAt. recovery firstSession. recovery lastSession } equals: { 2. 41. 10. 9 }
+]
+
+{ #category : #fixtures }
+TesseraOldVotersTest >> settleReading: someNumbers lineage: aLineageOrNil answering: aBlock [
+	"What the operator is told when those voters are read and each home answers what aBlock says."
+	^ self lineOf: ((TesseraToldRestorer new standing: (self tell: #standingOfLineages with: #()) homes: (self configurationsFrom: self facts) answering: aBlock; yourself)
+		settle: 2 lineage: aLineageOrNil from: 'backups/mine' reading: (someNumbers collect: [ :i | ('node-' , i printString) -> ('node-' , i printString) ]) like: nil on: disk trust: nil)
+]
+
+{ #category : #tests }
+TesseraOldVotersTest >> testTheOperatorIsToldWhatStaysOpen [
+	"One of three is read: it shows what ran, and not of one session that nothing else did. With two of them everything is settled, but where a home holds other requests than they show."
+	| var settled var words |
+	self keep: #(2).
+	self order: (self read: #(2)).
+	settled := 0.
+	words := self settleReading: #(2) lineage: nil answering: [ :home :order |
+		settled := settled + ((order at: 2) at: 2) size.
+		{ 1. #(). #(). #(). 0 } ].
+	self assert: settled equals: 0.
+	self assert: (words includesSubstring: 'home 1   STILL UNKNOWN, since the old voters read do not show which of them ran: requests of before under the sessions 1 to ') description: words.
+	self deny: (words includesSubstring: 'every request of before is answered') description: words.
+	self keep: #(2 3).
+	words := self settleReading: #(2 3) lineage: nil answering: [ :home :order | { 1. home = 1 ifTrue: [ #() ] ifFalse: [ { { 5. 7 }. { 9. 9 } } ]. #(). #(). home - 1 } ].
+	self assert: words equals: 'home 1   every request of before is answered as what became of it home 2   STILL UNKNOWN, since this home holds other requests under them than the old voters show: those under the sessions 5 to 7, 9   requests that ended after the state that this group began from, and about which nobody has decided: 1 (late:home:) '
+]
+
+{ #category : #tests }
+TesseraOldVotersTest >> testARefusalIsNoSuccess [
+	"What a home refuses is said, and one that does not answer; the next home is asked all the same."
+	| words |
+	self keep: #(2 3).
+	self order: (self read: #(2 3)).
+	words := self settleReading: #(2 3) lineage: nil answering: [ :home :order |
+		home = 1
+			ifTrue: [ TesseraAuthorityRefused new signal: 'home 1 did not answer' ]
+			ifFalse: [ (order at: 2) last isEmpty ifTrue: [ { 1. #(). { 'the finding fits no entry' utf8Encoded }. #(). 0 } ] ifFalse: [ { 2. 'no room' utf8Encoded } ] ] ].
+	self assert: words equals: 'home 1   NOT ALL OF IT WAS TAKEN: home 1 did not answer home 2   NOT ALL OF IT WAS TAKEN: no room '
+]
+
+{ #category : #tests }
+TesseraOldVotersTest >> testNoMachineBeginsBeforeTheOldVotersWereRead [
+	"The first that begins shuts out the recovery. So a machine that comes with the backup's file is refused while two old voters are kept and nobody has read them; and where they show nothing more, somebody has looked, and it begins with the backup."
+	| recovery |
+	self keep: #(1 2).
+	self assert: ((self refusalOf: [ self begin: self storeOnDisk from: 'backups/mine' ]) beginsWith: 'what the old voters hold beyond the backup was not brought back yet').
+	recovery := self read: #(1 2).
+	self assert: recovery goesFurther.
+	self order: recovery.
+	self assert: (self begin: self storeOnDisk from: recovery path)
+]
+
+{ #category : #tests }
+TesseraOldVotersTest >> testTheFirstLineagesVotersAreFoundInTheThird [
+	"§7.6, 'restoring twice': lineage 2 began from the backup of lineage 1 and was given up; so did lineage 3. Then the voters of lineage 1 are found."
+	| var recovery standing |
+	self keep: #().
+	self begin: self storeOnDisk from: 'backups/mine'.
+	self tell: #reserveLineageFor:groups:caller:key: with: { 2. { { 3. { 'node-5' utf8Encoded }. made description digest } }. 'operator' utf8Encoded. self newKey }.
+	self tell: #fenceLineage:caller:key: with: { 2. 'operator' utf8Encoded. self newKey }.
+	self tell: #ensureGenesisHomes: with: { 2 }.
+	self tell: #advanceTo: with: { 72000000000 }.
+	self keep: #(1 2 3).
+	standing := self tell: #standingOfLineages with: #().
+	recovery := TesseraGroupRecovery of: 3 standing: standing disk: disk.
+	self assert: ((self refusalOf: [ recovery from: 'backups/mine' reading: { 'node-1' -> 'node-1' } homes: (self configurationsFrom: self facts) ]) beginsWith: 'node-1 is no voter of group 2 of lineage 2').
+	recovery := TesseraGroupRecovery of: 3 standing: standing disk: disk.
+	recovery issuedIn: 1; from: 'backups/mine' reading: ((1 to: 3) collect: [ :i | ('node-' , i printString) -> ('node-' , i printString) ]) homes: (self configurationsFrom: self facts).
+	self assert: recovery gain equals: 2.
+	self assert: ((TesseraTce decode: (recovery ordersFor: 1) first) last at: 5) size equals: 1.
+	self assert: { recovery firstSession. recovery lastSession } equals: { 1. ((standing at: 3) first at: 3) }
 ]
 
 { #category : #tests }

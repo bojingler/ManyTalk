@@ -185,12 +185,14 @@ TesseraRestorationCase >> backUp [
 
 { #category : #helpers }
 TesseraRestorationCase >> fenceOld [
-	"Steps 1 and 2 of §6.4.3: the next lineage reserved, with the backup its one group begins from, and the present one fenced."
-	| next |
+	"Steps 1 and 2 of §6.4.3: the next lineage reserved, with the backup its one group begins from, and the present one fenced. The operator says at once that no old voter is kept, without which no new machine begins: what a case reads of them all the same it has from the world."
+	| next old |
 	next := lineage + 1.
+	old := (1 to: 3) collect: [ :each | self machine: each ].
 	lineage := next.
 	self tell: #reserveLineageFor:groups:caller:key: with: { next - 1. { { next. (1 to: 3) collect: [ :each | self machine: each ]. backup description digest } }. 'operator' utf8Encoded. { 1. next } }.
 	self tell: #fenceLineage:caller:key: with: { next - 1. 'operator' utf8Encoded. { 2. next } }.
+	old do: [ :each | self tell: #keep:of:in:as:digest:caller:key: with: { each. next - 1. next - 1. 0. nil. 'operator' utf8Encoded. { 5. next. each } } ].
 	self tell: #ensureGenesisHomes: with: { configurations size }
 ]
 

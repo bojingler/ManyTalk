@@ -8,7 +8,7 @@ The acts of an operator are keyed requests of a caller (§6.3): the repeat of on
 Class {
 	#name : #TesseraLineages,
 	#superclass : #IdentityObject,
-	#instVars : [ 'lineages', 'current', 'reserved', 'nextNumber', 'backups', 'storages', 'shown', 'acts', 'replaced', 'kept' ],
+	#instVars : [ 'lineages', 'current', 'reserved', 'nextNumber', 'backups', 'storages', 'shown', 'acts', 'replaced', 'kept', 'examined' ],
 	#category : 'Tessera-Authority'
 }
 
@@ -30,7 +30,8 @@ TesseraLineages >> setFirst: aLineage [
 	shown := Dictionary new.
 	acts := Dictionary new.
 	replaced := Dictionary new.
-	kept := Dictionary new
+	kept := Dictionary new.
+	examined := Set new
 ]
 
 { #category : #accessing }
@@ -235,14 +236,16 @@ TesseraLineages >> applyRecovery: aRecord [
 	| its |
 	its := lineages at: (aRecord at: 5).
 	((its groupNumbered: (aRecord at: 6)) at: 3) last = (aRecord at: 7) ifFalse: [ replaced at: (aRecord at: 7) put: ((its groupNumbered: (aRecord at: 6)) at: 3) last ].
-	backups at: (aRecord at: 7) put: { nil. aRecord at: 10. aRecord at: 11. aRecord at: 8. (aRecord at: 9) collect: [ :each | each asReadOnlyCopy ]. false } asReadOnlyCopy.
+	(backups includesKey: (aRecord at: 7)) ifFalse: [
+		backups at: (aRecord at: 7) put: { nil. aRecord at: 10. aRecord at: 11. aRecord at: 8. (aRecord at: 9) collect: [ :each | each asReadOnlyCopy ]. false } asReadOnlyCopy ].
 	lineages at: (aRecord at: 5) put: (its withGroup: (aRecord at: 6) from: { aRecord at: 10. aRecord at: 11. aRecord at: 7 } asReadOnlyCopy).
+	examined add: { aRecord at: 5. aRecord at: 6 } asReadOnlyCopy.
 	self noteAct: { 127. aRecord at: 5. aRecord at: 6. aRecord at: 7 } of: aRecord
 ]
 
 { #category : #restoring }
 TesseraLineages >> confirmationFor: aPlace on: aStorage at: aReading [
-	"The record that confirms the backup of aPlace's group to its machine on aStorage, or nil where that storage has it already (the approved formats, 3): the lineage's group and machine, before the lineage is in service, and to one storage once. A machine that lost its disk after that does not install the backup again: what it confirmed meanwhile would be forgotten. Refused also for a storage that holds a voter of another place or of an old lineage, which must not be written over."
+	"The record that confirms the backup of aPlace's group to its machine on aStorage, or nil where that storage has it already (the approved formats, 3): the lineage's group and machine, before the lineage is in service, and to one storage once. A machine that lost its disk after that does not install the backup again: what it confirmed meanwhile would be forgotten. Refused also for a storage that holds a voter of another place or of an old lineage, which must not be written over, and before the old voters were looked at (obstacleFor:)."
 	| lineage group its |
 	lineage := self current.
 	(aStorage class == ByteArray and: [ aStorage size = 16 ]) ifFalse: [ ^ self refuse: 'a storage is named by 16 bytes' ].
@@ -253,6 +256,7 @@ TesseraLineages >> confirmationFor: aPlace on: aStorage at: aReading [
 	its := self storageOf: aPlace.
 	its = aStorage ifTrue: [ ^ nil ].
 	its notNil ifTrue: [ ^ self refuse: 'that place has its backup on another storage' ].
+	(self obstacleFor: aPlace first) ifNotNil: [ :why | ^ self refuse: why ].
 	(storages includes: aStorage) ifTrue: [ ^ self refuse: 'that storage holds another voter' ].
 	^ { 126. aReading. aPlace at: 2. aStorage. lineage number. aPlace first. (group at: 3) at: 3 }
 ]
@@ -309,14 +313,14 @@ TesseraLineages >> baselineOf: aNumber accepting: somePlaces caller: aCallerIden
 TesseraLineages >> keepingOf: aPlace in: aNumber as: aKind digest: aDigestOrNil caller: aCallerIdentity key: aKey at: aReading [
 	"The record that says whether the state of the voter aPlace, { group. machine }, of the fenced lineage aNumber is retained (§6.4.3, 'A record of what was kept'): aKind 1 in place, 2 as a copy, 0 not; aDigestOrNil is its directory's (TesseraKeptDirectory digest), by which it is known again. nil for a repeat, and where the same is recorded. A later record takes the place of an earlier one: a copy that was made first stands in for a voter that somebody started again.
 
-	Refused before the last lease of that lineage has surely run out, since what the voter still wrote would be missing from it; for a voter that never had a lease, which acknowledged nothing; and once the body is given up."
+	That one is kept is refused before the last lease of that lineage has surely run out, since what the voter still wrote would be missing from it; that a voter is lost may be said at once. Refused also for a voter that never had a lease, which acknowledged nothing; and once the body is given up."
 	| its group row storage |
 	row := { aKind. aDigestOrNil }.
 	(self isDone: { 128. aNumber. aPlace first. aPlace last. row } caller: aCallerIdentity key: aKey) ifTrue: [ ^ nil ].
 	its := self at: aNumber.
 	its isFenced ifFalse: [ ^ self refuse: 'lineage ' , aNumber printString , ' is not fenced' ].
 	its hasBody ifFalse: [ ^ self refuse: 'the body of lineage ' , aNumber printString , ' is given up' ].
-	(its guardEndsAt notNil and: [ aReading < its guardEndsAt ]) ifTrue: [ ^ self refuse: 'a lease of lineage ' , aNumber printString , ' may still be in force, and its voter still write' ].
+	(aKind ~= 0 and: [ its guardEndsAt notNil and: [ aReading < its guardEndsAt ] ]) ifTrue: [ ^ self refuse: 'a lease of lineage ' , aNumber printString , ' may still be in force, and its voter still write' ].
 	group := its groupNumbered: aPlace first.
 	(group notNil and: [ (group at: 2) includes: aPlace last ]) ifFalse: [ ^ self refuse: 'no such place in lineage ' , aNumber printString ].
 	(aKind = 0 ifTrue: [ aDigestOrNil isNil ] ifFalse: [ (aKind = 1 or: [ aKind = 2 ]) and: [ aDigestOrNil class == ByteArray and: [ aDigestOrNil size = 48 ] ] ])
@@ -337,6 +341,19 @@ TesseraLineages >> keptOf: aNumber [
 			ifTrue: [ kept at: { aNumber. place first. place last } ifAbsent: [ { nil. nil } ] ]
 			ifFalse: [ { 0. nil } ].
 		{ place first. place last. storages at: { aNumber. place first. place last } ifAbsent: [ nil ]. row first. row last } asReadOnlyCopy ]) asArray
+]
+
+{ #category : #restoring }
+TesseraLineages >> obstacleFor: aGroupNumber [
+	"Why no machine of that group of the current lineage may begin yet, in words, or nil. The first that begins settles what the group begins from (recoveryOf:in:from:caller:key:at:), and what the old voters show beyond the backup could then only be told of its requests, and not be brought back. So the deployment says first of every voter of a fenced lineage what became of it (keepingOf:in:as:digest:caller:key:at:), and where a voter of the lineage that ended last is kept, somebody has had the state recovered, even where that is the backup's."
+	| ended unsaid |
+	ended := self fenced select: [ :each | each hasBody ].
+	unsaid := OrderedCollection new.
+	ended do: [ :each | (self keptOf: each number) do: [ :row | (row at: 4) isNil ifTrue: [ unsaid add: (row at: 2) utf8Decoded , ' of lineage ' , each number printString ] ] ].
+	unsaid isEmpty ifFalse: [ ^ 'nobody said yet what became of ' , (unsaid inject: '' into: [ :words :each | words isEmpty ifTrue: [ each ] ifFalse: [ words , ', ' , each ] ]) , ': what it holds may go beyond the backup' ].
+	(ended notEmpty and: [ ((self keptOf: ended last number) anySatisfy: [ :row | (row at: 4) > 0 ]) and: [ (examined includes: { current. aGroupNumber }) not ] ])
+		ifTrue: [ ^ 'what the old voters hold beyond the backup was not brought back yet, and a machine that begins now would shut it out' ].
+	^ nil
 ]
 
 { #category : #restoring }

@@ -29,6 +29,12 @@ TesseraRetainedKeys >> sessionOf: aKeyDigest [
 	^ sessions at: aKeyDigest
 ]
 
+{ #category : #testing }
+TesseraRetainedKeys >> carries: aKeyDigest [
+	"Whether an entry of some voter's log carries that key."
+	^ positions includesKey: aKeyDigest
+]
+
 { #category : #accessing }
 TesseraRetainedKeys >> keyBytesOf: aKeyDigest [
 	"The KEY that some log's entry carries, as bytes."

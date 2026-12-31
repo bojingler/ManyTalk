@@ -27,7 +27,7 @@ TesseraRestorationDesk >> setAuthority: anAuthority setup: aSetupOrNil provision
 
 { #category : #initialization }
 TesseraRestorationDesk >> orders: aDictionary [
-	"The orders for homes, kept by whoever makes me for each step: { lineage. group. home } -> { the order's digest. its bytes. the home's result, or nil while there is none }. They live as long as this process: an operator asks again."
+	"The orders for homes, kept by whoever makes me for each step: { lineage. group. home } -> { the order's digest. its bytes. the home's result, or nil while there is none. how many orders had been handed out when it was handed out last }. They live as long as this process: an operator asks again."
 	orders := aDictionary
 ]
 
@@ -80,23 +80,29 @@ TesseraRestorationDesk >> settle: someBytes home: aHome group: aGroup by: aCalle
 	place := { authority lineage. aGroup. aHome } asReadOnlyCopy.
 	digest := TesseraSha384 digestOf: someBytes.
 	held := orders at: place ifAbsent: [ nil ].
-	(held notNil and: [ held first = digest ]) ifTrue: [ ^ held last ].
-	orders at: place put: { digest. someBytes. nil }.
+	(held notNil and: [ held first = digest ]) ifTrue: [ ^ held at: 3 ].
+	orders at: place put: { digest. someBytes. nil. 0 }.
 	^ nil
 ]
 
 { #category : #private }
 TesseraRestorationDesk >> takeResult: aResultOrNil andOrderFor: aGroup [
-	"aResultOrNil, { home. an order's digest. the result's bytes }, comes from a machine of the group, and is kept for the operator where that order still stands. Answers { home. its bytes } of an order that has no result yet, or nil."
-	| var waiting |
-	aResultOrNil isNil ifFalse: [ | place held |
-		place := { authority lineage. aGroup. aResultOrNil first } asReadOnlyCopy.
-		held := orders at: place ifAbsent: [ nil ].
-		(held notNil and: [ held first = (aResultOrNil at: 2) ]) ifTrue: [ orders at: place put: { held first. nil. aResultOrNil last } ] ].
-	waiting := orders keys asArray select: [ :each | each first = authority lineage and: [ (each at: 2) = aGroup and: [ (orders at: each) last isNil ] ] ].
+	"aResultOrNil, { home. an order's digest. the result's bytes }, comes from a machine of the group, and is kept for the operator where that order still stands. Answers { home. its bytes } of an order that has no result yet, the one that was handed out longest ago, so that a home that cannot answer holds up no other; or nil."
+	| var waiting place order |
+	aResultOrNil isNil ifFalse: [ | its held |
+		its := { authority lineage. aGroup. aResultOrNil first } asReadOnlyCopy.
+		held := orders at: its ifAbsent: [ nil ].
+		(held notNil and: [ held first = (aResultOrNil at: 2) ]) ifTrue: [ orders at: its put: { held first. nil. aResultOrNil last. 0 } ] ].
+	waiting := orders keys asArray select: [ :each | each first = authority lineage and: [ (each at: 2) = aGroup and: [ ((orders at: each) at: 3) isNil ] ] ].
 	waiting isEmpty ifTrue: [ ^ nil ].
-	waiting := waiting sorted: [ :a :b | a last <= b last ].
-	^ { waiting first last. (orders at: waiting first) at: 2 }
+	waiting := waiting sorted: [ :a :b | | one other |
+		one := (orders at: a) last.
+		other := (orders at: b) last.
+		one < other or: [ one = other and: [ a last <= b last ] ] ].
+	place := waiting first.
+	order := orders at: place.
+	orders at: place put: { order first. order at: 2. nil. 1 + (orders values inject: 0 into: [ :high :each | high max: each last ]) }.
+	^ { place last. order at: 2 }
 ]
 
 { #category : #private }

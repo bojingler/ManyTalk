@@ -148,6 +148,12 @@ TesseraNodeMain class >> deploymentFactsAt: aPort machine: aMachineId role: aRol
 ]
 
 { #category : #'deployment facts' }
+TesseraNodeMain class >> homesKeptIn: aDisk standingFor: aTrust [
+	"How many homes the facts cached in aDisk name; 0 where there are none that stand. Those that do are not written anew at a start, which a full disk would end."
+	^ (self cachedFactsIn: aDisk standingFor: aTrust) ifNil: [ 0 ] ifNotNil: [ :cached | self homesNamedIn: cached ]
+]
+
+{ #category : #'deployment facts' }
 TesseraNodeMain class >> homesNamedIn: someFacts [
 	^ someFacts size > 11 ifTrue: [ 1 + (someFacts at: 12) size ] ifFalse: [ 1 ]
 ]
@@ -391,7 +397,7 @@ TesseraNodeMain >> runOn: aDisk suite: aSuite [
 		beginFrom: (origin ifNotNil: [ :path | TesseraBackupFile on: aDisk at: path ])
 		homes: configurations
 		asking: [ :step :argument | self class ask: step argument: argument at: authorityPort machine: keeper store issuerMachine role: (self class replicaRoleOf: trust) over: connections ].
-	self class keep: facts on: aDisk.
+	(self class homesKeptIn: aDisk standingFor: trust) < homes size ifTrue: [ self class keep: facts on: aDisk ].
 	loop := TesseraNodeLoop
 		address: base
 		peers: ((1 to: peerPorts size) reject: [ :each | each = id ])

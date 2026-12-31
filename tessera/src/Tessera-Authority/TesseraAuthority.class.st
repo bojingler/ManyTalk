@@ -1093,7 +1093,7 @@ TesseraAuthority >> lineageBegan [
 
 { #category : #restoring }
 TesseraAuthority >> standingOfLineages [
-	"What an operator is told before and between the steps of a restoration: { my lineage. the one reserved, or nil. every lineage { number. serving epoch. fence or nil. whether its baseline is declared. whether its body is kept. its groups { number. machines. digest of the backup it starts from, or nil } each }. the usable backups, the newest at most that number (TesseraLineages usableBackups). how many there are. the empty places of my lineage, { group. machine } each. the homes that no usable backup holds. how many microseconds it takes until nothing of a fenced lineage can hold a lease. whether a fence for the reserved lineage would not be refused for a home created since the reservation. of each fenced lineage, ascending, { number. what is kept of its voters (TesseraLineages keptOf:). { group. the index after which its log began } each } }."
+	"What an operator is told before and between the steps of a restoration: { my lineage. the one reserved, or nil. every lineage { number. serving epoch. fence or nil. whether its baseline is declared. whether its body is kept. its groups { number. machines. digest of the backup it starts from, or nil } each }. the usable backups, the newest at most that number (TesseraLineages usableBackups). how many there are. the empty places of my lineage, { group. machine } each. the homes that no usable backup holds. how many microseconds it takes until nothing of a fenced lineage can hold a lease. whether a fence for the reserved lineage would not be refused for a home created since the reservation. of each fenced lineage, ascending, { number. what is kept of its voters (TesseraLineages keptOf:). { group. the index after which its log began. what it began from, { lineage. group. digest }, or nil } each }. of each group of my lineage { number. what it began from, or nil. why no machine of it may begin yet, in words, or nil } }."
 	| usable held |
 	self checkAvailable.
 	usable := lineages usableBackups.
@@ -1115,7 +1115,8 @@ TesseraAuthority >> standingOfLineages [
 		(incarnations keys reject: [ :each | held includes: each ]) asArray sorted: [ :a :b | a <= b ].
 		0 max: lineages activationAt - clock.
 		lineages reserved notNil and: [ self reservationIsCurrent ].
-		(lineages fenced collect: [ :each | { each number. lineages keptOf: each number. (each groups collect: [ :group | { group first. lineages beginningOf: group } ]) asArray } ]) asArray }
+		(lineages fenced collect: [ :each | { each number. lineages keptOf: each number. (each groups collect: [ :group | { group first. lineages beginningOf: group. group at: 3 } ]) asArray } ]) asArray.
+		(lineages current groups collect: [ :each | { each first. each at: 3. ((each at: 3) isNil or: [ lineages current isDeclared ]) ifTrue: [ nil ] ifFalse: [ (lineages obstacleFor: each first) ifNotNil: [ :why | why utf8Encoded ] ] } ]) asArray }
 ]
 
 { #category : #private }

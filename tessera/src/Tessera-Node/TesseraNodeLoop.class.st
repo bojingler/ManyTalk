@@ -292,7 +292,7 @@ TesseraNodeLoop >> restMillis [
 	raft dueAt ifNotNil: [ :at | due add: at - now ].
 	wakes do: [ :each | due add: each first - now ].
 	outgoing do: [ :each | each dueAt ifNotNil: [ :at | due add: at - now ] ].
-	holder isNil ifFalse: [
+	(holder isNil or: [ raft role == #stopped ]) ifFalse: [
 		authority isOpen
 			ifTrue: [ due add: (leaseDueAt - holder readTimer) // 1000 ]
 			ifFalse: [ authority dueAt ifNotNil: [ :at | due add: at - now ] ] ].
@@ -611,8 +611,12 @@ TesseraNodeLoop >> askForOrders [
 { #category : #restoration }
 TesseraNodeLoop >> fetchOrders: aResultOrNil [
 	"Bring a home's result, { home. the order's digest. its bytes }, to the identity authority, if there is one, and take the next order. One whose result is lost with my channel comes again."
+	| result |
+	result := (aResultOrNil notNil and: [ aResultOrNil last size > (TesseraFrames maximumPayload // 2) ])
+		ifTrue: [ { aResultOrNil first. aResultOrNil at: 2. TesseraTce encode: { 2. 'its result fits no frame' utf8Encoded } } ]
+		ifFalse: [ aResultOrNil ].
 	ordersDueAt := self now + self class showingMillis.
-	self toAuthority: (TesseraAuthorityWire stepRequest: #orders argument: { groupNumber. aResultOrNil } key: ByteArray new)
+	self toAuthority: (TesseraAuthorityWire stepRequest: #orders argument: { groupNumber. result } key: ByteArray new)
 ]
 
 { #category : #restoration }

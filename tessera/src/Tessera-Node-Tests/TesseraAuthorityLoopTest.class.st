@@ -241,7 +241,9 @@ TesseraAuthorityLoopTest >> testFactsOlderThanAHomeAreAskedForAgain [
 	TesseraNodeMain keep: older on: disk.
 	self assert: ((self factsOver: connections disk: disk homes: 1) at: 11) equals: 77.
 	self assert: ((self factsOver: connections disk: disk homes: 2) at: 11) equals: (facts at: 11).
-	self assert: ((self factsOver: connections disk: disk homes: 1) at: 11) equals: (facts at: 11)
+	self assert: ((self factsOver: connections disk: disk homes: 1) at: 11) equals: (facts at: 11).
+	self assert: (TesseraNodeMain homesKeptIn: disk standingFor: connections trust) equals: 1.
+	self assert: (TesseraNodeMain homesKeptIn: TesseraMemoryDisk empty standingFor: connections trust) equals: 0
 ]
 
 { #category : #tests }

@@ -159,10 +159,14 @@ TesseraReconciledGroupTest >> testWhatIsFoundLateIsAnsweredAndChangesNothing [
 	((self homeOf: self leader) request: #lateReport) observation value do: [ :each | self assert: { (TesseraTce decode: each first) at: 2. each at: 3. (each at: 4) size. each last } equals: { key. receipt. 0. (self attempt: #replenish: with: #(5) token: 'r2' session: alice attempt: 1) binding } ].
 	self assert: self lastResult first equals: 1.
 	self assert: (self lastResult at: 2) isEmpty.
-	self assert: (self lastResult at: 3) size equals: 1.
+	self assert: (self lastResult at: 3) isEmpty.
+	self assert: (self lastResult at: 4) isEmpty description: 'the findings are told on demand'.
+	self assert: self lastResult last equals: 1.
 	self assert: (self order: { 2. TesseraTce encode: { 10. 1. 1. 'alice' utf8Encoded. 1. #[9] }. TesseraSha384 digestOf: #[1] }) equals: { 2. 'no finding about that key' utf8Encoded }.
-	self assert: ((self order: { 0. #[1] }) at: 3) size equals: 1.
-	self assert: ((self order: { 2. TesseraTce encode: key. TesseraSha384 digestOf: 'done again by hand' utf8Encoded }) at: 3) isEmpty.
+	self assert: ((self order: { 0. #[1]. 1 }) at: 4) size equals: 1.
+	self assert: ((self order: { 0. #[1]. 2 }) at: 4) isEmpty.
+	self assert: (self order: { 2. TesseraTce encode: key. TesseraSha384 digestOf: 'done again by hand' utf8Encoded }) last equals: 0.
+	self assert: (((self order: { 2. TesseraTce encode: key. TesseraSha384 digestOf: 'by nobody' utf8Encoded }) at: 2) utf8Decoded beginsWith: 'a person decided about that finding already, at revision ').
 	self assert: ((self homeOf: self leader) request: #lateReport) observation value isEmpty.
 	self runFor: 20000.
 	self assertReplicasAgree.
@@ -190,6 +194,55 @@ TesseraReconciledGroupTest >> testAReportAboutMoreThanTheGroupBeganWithIsNotBeli
 	self reconcile.
 	self assert: (((self lastResult at: 2) collect: [ :run | run first ]) includes: alice session) description: 'the operator is told whose requests differ'.
 	self assert: (self lookUp: 'r2' as: alice) kind equals: #outcomeUnknown
+]
+
+{ #category : #helpers }
+TesseraReconciledGroupTest >> toldOf: aBlock [
+	"What a restorer writes, with spaces for the ends of lines."
+	| stream |
+	stream := WriteStream on: String new.
+	aBlock value: TesseraRestorer new value: stream.
+	^ stream contents collect: [ :each | each isSeparator ifTrue: [ Character space ] ifFalse: [ each ] ]
+]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testARefusedRequestIsToldAsOne [
+	"r2 was rejected, since nothing was in stock, and is found late with r3, which was carried out: whoever did r2 again would do what was refused."
+	| found words |
+	self backUp.
+	self assert: (self submit: (self attempt: #sellOneFor: with: { 'o1' } token: 'r2' session: alice attempt: 1) at: self leader) isRejected.
+	self assert: (self replenish: 5 token: 'r3' as: alice) isCommitted.
+	self restoreReading: #().
+	self activate.
+	self readLater: #(1 2 3).
+	self reconcile.
+	found := self submit: (self attempt: #sellOneFor: with: { 'o1' } token: 'r2' session: alice attempt: 1) at: self leader.
+	self assert: { found isRejected. found isLate } equals: { true. true }.
+	self assert: self lastResult last equals: 2.
+	words := self toldOf: [ :restorer :stream | restorer putLate: ((self order: { 0. #[1]. 1 }) at: 4) on: stream ].
+	self assert: (words includesSubstring: 'refused, and nothing is missing: a request of alice, session ' , alice session printString , ', token r2') description: words.
+	self assert: (words includesSubstring: 'CARRIED OUT, AND ITS CHANGE IS MISSING: a request of alice, session ' , alice session printString , ', token r3, in lineage 1     it asked for (1 replenish:) with (5)') description: words
+]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testARefusedFindingHoldsUpNoOther [
+	"r2 and r3 are found late; that of r2 fits no entry. r3 is recorded, and why r2 is not is told."
+	| report bad result |
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	self assert: (self replenish: 5 token: 'r2' as: alice) isCommitted.
+	self assert: (self replenish: 5 token: 'r3' as: alice) isCommitted.
+	self restoreReading: #().
+	self activate.
+	self readLater: #(1 2 3).
+	report := self reportOn: configuration home.
+	self assert: (report at: 5) size equals: 2.
+	bad := ((report at: 5) first copyFrom: 1 to: 5) asArray copyWith: (ByteArray new: TesseraProfile entryBound).
+	result := self order: { 1. { report first. #(). #(). report at: 4. { bad. (report at: 5) last }. #() } }.
+	self assert: result first equals: 1.
+	self assert: (result at: 3) size equals: 1.
+	self assert: ((result at: 3) first utf8Decoded beginsWith: 'the finding fits no entry').
+	self assert: result last equals: 1
 ]
 
 { #category : #helpers }

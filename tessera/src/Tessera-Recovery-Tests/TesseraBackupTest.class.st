@@ -43,6 +43,12 @@ TesseraBackupTest >> tell: aSelector with: someArguments [
 ]
 
 { #category : #fixtures }
+TesseraBackupTest >> sayWhatIsLost [
+	"No old voter of lineage 1 is kept, without which no new machine begins."
+	#('node-1' 'node-2' 'node-3') do: [ :each | self tell: #keep:of:in:as:digest:caller:key: with: { each utf8Encoded. 1. 1. 0. nil. 'operator' utf8Encoded. each utf8Encoded } ]
+]
+
+{ #category : #fixtures }
 TesseraBackupTest >> shared: aStructure [
 	"aStructure read-only at every level, as it has to be to cross to an actor."
 	^ aStructure isArray ifTrue: [ (aStructure collect: [ :each | self shared: each ]) asArray asReadOnlyCopy ] ifFalse: [ aStructure ]
@@ -271,6 +277,7 @@ TesseraBackupTest >> testTheAuthoritysWordAloneAdmitsABackup [
 		equals: backup description digest.
 	self tell: #reserveLineageFor:groups:caller:key: with: { 1. { { 2. { 'node-4' utf8Encoded }. backup description digest } }. 'operator' utf8Encoded. #[1] }.
 	self tell: #fenceLineage:caller:key: with: { 1. 'operator' utf8Encoded. #[2] }.
+	self sayWhatIsLost.
 	answer := self tell: #confirmBackupTo:in:storage: with: { 'node-4' utf8Encoded. 2. ByteArray new: 16 }.
 	signer := TesseraCredential fromSigned: (self tell: #credentialBytes with: #()).
 	floor := TesseraFloor fromSigned: (self tell: #floorBytes with: #()).
