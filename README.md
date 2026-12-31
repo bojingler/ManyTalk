@@ -142,7 +142,7 @@ a machine writes the programs.
 - **Know it:** [all documents](docs/README.md) · [releases](docs/releases.md) · [CHANGELOG](CHANGELOG.md) · [roadmap](docs/roadmap.md) ·
   [security](SECURITY.md)
 - **Whose work it stands on:** [Credits](CREDITS.md)
-- **Take part:** [Contributing](CONTRIBUTING.md)
+- **Take part:** questions and suggestions are welcome; [Contributing](CONTRIBUTING.md) says how
 
 MIT licence ([LICENSE](LICENSE)). The licences of the Rust libraries in the program are in
 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

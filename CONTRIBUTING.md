@@ -1,5 +1,17 @@
 # Contributing to ManyTalk
 
+## Taking part
+
+Questions, reports and suggestions are welcome from everybody: open an
+[issue](https://github.com/bojingler/ManyTalk/issues) or start a
+[discussion](https://github.com/bojingler/ManyTalk/discussions). A weakness of security goes to the address in
+[SECURITY.md](SECURITY.md) instead.
+
+The code itself is changed by the project's own people only: at GitHub, a pull request can be opened by collaborators alone. That
+does not rule out that you become one. If you would like to contribute, say so in a discussion, and what you have in mind.
+
+What follows is for whoever changes ManyTalk.
+
 ## The specification is the contract
 
 `spec/foundation_specification.md` and `spec/companion.md` define the language. Code implements

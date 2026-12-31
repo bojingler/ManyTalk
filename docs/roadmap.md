@@ -123,15 +123,31 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 What is released from `main` from now on is **0.12**. The 0.11 series is repaired from a branch at its last tag, now
 `v0.11.0`.
 
-`main` carries since 0.11.0: `#resume` on offer for a `ZeroDivide` outside its process, to answer plans and supervised children
-(D244), and a wait for the next settled child of a task scope (§10.3, D246).
+`main` carries since 0.11.0:
+- `#resume` on offer for a `ZeroDivide` outside its process, to answer plans and supervised children (D244), and a wait for the
+  next settled child of a task scope (§10.3, D246);
+- a process that names itself inside a transaction keeps the name (§4.9), and it is settled who is asked for an error in a
+  cleanup block of a failing scope or in the exception selector of a handler (§§5.5.5, 10.8);
+- TESSERA: a request without an answer sent again under its key by the restart `#sendAgain`, backups of a running group, and
+  the repair of the six faults that 0.11's release page names. A group is not brought back from a backup yet: that works in tests alone and is switched off.
 
-What follows, in this order (D258, D262): two more features that the administrator had decided for 0.11, D243 and D245; the rest of
-what 0.10.0 leaves; and the extensions last.
+What follows, in this order (D258, D262, D269): two more features that the administrator had decided for 0.11, D243 and D245; the rest
+of what 0.10.0 leaves; the extensions; then one version with repairs alone, and after it the debugger.
+- **what the independent assessment suggested** (D269):
+  - in 0.12, `run` and `serve` on all cores and with compiled code by default, where today both are asked for; `test` keeps the
+    reference executor, whose order repeats. The CHANGELOG says what a program sees of it;
+  - in 0.12, well-known benchmarks (Richards, DeltaBlue, those of "Are We Fast Yet"), against Pharo on the same machine, with the
+    results published whatever they are;
+  - early, checks that run at GitHub, where everybody sees them, on Linux too, for which three tools and the package are not
+    ready yet;
+  - after the features that are decided, **one version with repairs alone**; then **the debugger** (§31; it was part of M10),
+    before any new feature of the language; then dates and times, files, and a client for HTTP;
+  - later, a page that compares ManyTalk with its relatives, once there are numbers to compare;
+  - open: a review of the memory, the compiler and the transactions by somebody from outside: it needs a person whom we don't have yet;
 - the record of a region that a process has released goes while the process lives on: today it stays until the process
   has ended, 1.2 KB each;
 - an evaluation, in the workspace or over MCP, that waits at its error on request until somebody chooses how it goes
-  on: a restart, a value, the message sent again after its method is defined, or giving up (D243);
+  on: a restart, a value, the message sent again after its method is defined, or giving up (D243, D267);
 - a failed assertion in a child counted as a failure of the test, a real error beside it as an error (D245), and results
   that name the child and its error;
 - **the known deviations of stage 10** ([the statement](conformance.md#the-known-deviations-stage-10) has their 96 rows), what
@@ -144,12 +160,12 @@ what 0.10.0 leaves; and the extensions last.
      makes a second time (§28.2; 4), before the debugger, which needs both;
   4. shared regions: a structured child that allocates there itself (§4.21.2; 8), and an extent in which accesses wait
      for a grant (§4.14.5; 15);
-- **the documents in four layers** (D264), so that each page either describes the present or is history:
+- **the documents in four layers** (D264, D268), so that each page either describes the present or is history:
   - *Learn*, short tutorials that build on each other; *Use*, the references of the language, the library, the command line
     and the tools; *Understand*, the architecture and, in its own directory, the specification; *Maintain*, the design
     records, the decisions, the measurements and the history;
-  - in this order: the structure with one sample page for each layer, shown to the administrator; the layers and the moves,
-    with the mentions in code and tools; the long pages that mix the layers (`getting-started.md`, `web-tools.md`,
+  - the skills of the plugins are no layer of it: they are made for a coding agent and keep their form;
+  - in this order: the layers and the moves, with the mentions in code and tools; the long pages that mix the layers (`getting-started.md`, `web-tools.md`,
     `cli.md`, `claude-code.md`) divided; a language reference, and a library reference generated from the class
     comments; the examples of the first two layers run by `scripts/check.sh`;
 - the consolidation of the specification into its nine layers, with its one renumbering (D227, D253);
@@ -160,8 +176,8 @@ what 0.10.0 leaves; and the extensions last.
   nobody meanwhile, and which the supervisor still ends after 120 s;
 - **a stop of the world with many processes:** `flush_parked_caches` costs about 400 instructions for every live
   process, 4 million at 10,000;
-- **TESSERA after its merge:** a loop that turns without a rest while something stands unread on a connection, a
-  restart that sends a request again under its key, and a bound on what one request allocates;
+- **TESSERA after its merge:** a loop that turns without a rest while something stands unread on a connection, a bound on what
+  one request allocates, and a group brought back from its backup;
 - a faster multiplication of large Integers, quadratic today, and one long product or quotient in short steps, as their
   reading and printing have them: until then it holds its worker;
 - **text is written byte by byte,** each through the barrier: some 6 ns a byte, so that an append of 200 bytes takes
@@ -279,9 +295,11 @@ what 0.10.0 leaves; and the extensions last.
   - parcels loaded as transfer units (§4.17–4.20), with the compatibility parcel
     ([compatibility-plan.md](compatibility-plan.md));
   - persisted non-quiescent images;
-  - a Linux VM;
+  - a Linux VM as a platform that releases are made for; the runtime and its tests run there today, and the checks at GitHub (D269)
+    need no more than that;
   - Unicode text: character properties, case mapping and normalisation (D168);
-  - the debugger, with edit and restart (§31; the error-report viewer stands in for it until then, D37, D243).
+  - no longer the debugger, with edit and restart: it comes before M10, after the version with repairs alone (§31; D269). The
+    error-report viewer stands in for it until then (D37, D243).
 
   Its parcels supply the larger corpus the levers want.
 
