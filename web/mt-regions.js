@@ -110,17 +110,17 @@ const REGION_KINDS = [
   {
     kind: 'owned',
     title: 'Owned regions',
-    note: 'An OwnedRegion (§4.12) is owned storage of this connection\'s task, which created it: the'
+    note: 'An OwnedRegion is owned storage of this connection\'s task, which created it: the'
       + ' owner allocates into it (allocateDuring:), reads and writes its objects, registers subregions'
-      + ' and ranges of them (§4.13) and lends them to structured children through an operation\'s'
-      + ' plan (§4.15); no other execution accesses it but under such a borrow. Shown as its owner'
+      + ' and ranges of them and lends them to structured children through an operation\'s'
+      + ' plan; no other execution accesses it but under such a borrow. Shown as its owner'
       + ' inspects it.',
     empty: 'None kept: evaluate OwnedRegion create, or a doit whose last statement is an OwnedRegion.',
   },
   {
     kind: 'shared',
     title: 'Shared regions',
-    note: 'A SharedRegion (§4.14.5) is a region of ordinary objects shared by every execution: whoever'
+    note: 'A SharedRegion is a region of ordinary objects shared by every execution: whoever'
       + ' holds the SharedRegion may allocate into it (allocateDuring:), and every execution holding a'
       + ' reference to one of its objects may read and write its slots through the objects\' methods —'
       + ' each read and each write one shared access, linearizable on its own and atomic with others'
@@ -710,8 +710,8 @@ class MtRegions extends HTMLElement {
     badge.dataset.kind = kind;
     badge.textContent = kind;
     badge.title = kind === 'lifecycle'
-      ? `Ordinary authority state this connection's task holds (§4.16.7): ${operations}`
-      : `Implementation observations outside the logical lifecycle APIs (§31): ${operations}`;
+      ? `Ordinary authority state this connection's task holds: ${operations}`
+      : `Implementation observations outside the logical lifecycle APIs: ${operations}`;
     heading.append(' ', badge);
     const paragraph = document.createElement('p');
     paragraph.className = 'mt-processes-note';
@@ -755,7 +755,7 @@ class MtRegions extends HTMLElement {
     body.className = 'mt-processes-body mt-regions-body';
 
     const regionsSection = this.#section('lifecycle', 'This connection\'s regions', 'lifecycle.regions',
-      'Ordinary authority state (§4.16.7): the regions this connection\'s evaluations answered, kept by its session — the owned regions as their owner inspects them, the shared regions as their manager, or any holder, may — with their registrations (subregions and ranges, §4.13) and the ordinary grants lent from them now, reported without claiming that an access is available; a transaction in progress is never shown here. A grant lives while the operation lending it runs, which is the lending tab\'s own evaluation: watch it from another tab, under Leases.');
+      'Ordinary authority state: the regions this connection\'s evaluations answered, kept by its session — the owned regions as their owner inspects them, the shared regions as their manager, or any holder, may — with their registrations (subregions and ranges) and the ordinary grants lent from them now, reported without claiming that an access is available; a transaction in progress is never shown here. A grant lives while the operation lending it runs, which is the lending tab\'s own evaluation: watch it from another tab, under Leases.');
     this.#regionsCount = this.#line('mt-regions-count');
     this.#regionsList = document.createElement('div');
     this.#regionsList.className = 'mt-regions-list';
@@ -765,7 +765,7 @@ class MtRegions extends HTMLElement {
     regionsSection.append(this.#regionsCount, this.#regionsList, this.#regionsProblem);
 
     const leasesSection = this.#section('diagnostics', 'Leases', 'diag.grants',
-      'Diagnostics (§31, §4.16.7): what RuntimeDiagnostics leases answers for the whole image — every live lease, borrowed or allocating, with its grant class, state, holder, depth in its lease tree and coverage; counts and pids, never contents. A lease over a shared region\'s subregion or range is listed among the rest; every lease names the region it covers by its domain\'s kind and its diagnostic id (Region: shared, process, actor, image …, with the id the lifecycle part shows; never an address). A grant a plan makes inside a transaction is of the class transactionLocal, with the age of its transaction (ADR-020 I.8): it is shown only here and in Provisional attempts, never under lifecycle (§4.16.7).');
+      'Diagnostics: what RuntimeDiagnostics leases answers for the whole image — every live lease, borrowed or allocating, with its grant class, state, holder, depth in its lease tree and coverage; counts and pids, never contents. A lease over a shared region\'s subregion or range is listed among the rest; every lease names the region it covers by its domain\'s kind and its diagnostic id (Region: shared, process, actor, image …, with the id the lifecycle part shows; never an address). A grant a plan makes inside a transaction is of the class transactionLocal, with the age of its transaction: it is shown only here and in Provisional attempts, never under lifecycle.');
     leasesSection.classList.add('mt-leases');
     this.#leasesCount = this.#line('mt-leases-count');
     this.#leasesHost = document.createElement('div');
@@ -773,7 +773,7 @@ class MtRegions extends HTMLElement {
     leasesSection.append(this.#leasesCount, this.#leasesHost);
 
     const scopesSection = this.#section('diagnostics', 'Structured operations', 'diag.grants',
-      'Diagnostics (§31): what RuntimeDiagnostics scopes answers — the live task scopes, parallel collections and reductions by kind and state, with their owners and the members not settled yet.');
+      'Diagnostics: what RuntimeDiagnostics scopes answers — the live task scopes, parallel collections and reductions by kind and state, with their owners and the members not settled yet.');
     scopesSection.classList.add('mt-scopes');
     this.#scopesCount = this.#line('mt-scopes-count');
     this.#scopesHost = document.createElement('div');

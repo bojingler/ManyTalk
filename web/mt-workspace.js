@@ -333,7 +333,7 @@ class MtWorkspace extends HTMLElement {
     this.#stack = document.createElement('ol');
     this.#stack.className = 'mt-workspace-stack';
     this.#stack.setAttribute('aria-label', 'Logical stack of the failed evaluation, innermost first');
-    this.#stack.title = 'The logical stack at the signal (§31): the class of each activation\'s receiver and its method\'s selector, innermost first — no values';
+    this.#stack.title = 'The logical stack at the signal: the class of each activation\'s receiver and its method\'s selector, innermost first — no values';
     this.#stack.hidden = true;
 
     this.append(bar, this.#textarea, this.#status, this.#stack, this.#warnings);

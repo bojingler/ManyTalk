@@ -411,7 +411,16 @@ fn usage_and_unimplemented_commands() {
 
     let none = manytalk(&[]);
     assert_eq!(none.status.code(), Some(2));
-    assert!(stderr(&none).contains("a command is required"));
+    // Where to begin, in a line of its own, and nothing that pushes it off the screen.
+    let begin =
+        "\nTo begin: manytalk serve --open, and the page docs/learn/01-the-first-expression.md\n";
+    let said = stderr(&none);
+    assert!(
+        said.contains("a command is required") && said.contains(begin),
+        "{said}"
+    );
+    assert!(said.lines().count() < 6, "{said}");
+    assert!(stdout(&help).contains(begin), "{}", stdout(&help));
     let unknown = manytalk(&["frobnicate"]);
     assert_eq!(unknown.status.code(), Some(2));
     assert!(stderr(&unknown).contains("unknown command"));

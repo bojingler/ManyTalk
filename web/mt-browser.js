@@ -134,6 +134,11 @@ function writtenNote(result) {
   return written.length === 0 ? '' : ` — wrote ${written.join(', ')}`;
 }
 
+/** What the kind of a class's change says about the class, for a status line. */
+function changeWord(kind) {
+  return { classVersioned: 'got a new version', classDeclared: 'was defined', classDefined: 'was defined' }[kind] ?? 'was changed';
+}
+
 const LISTS = ['packages', 'classes', 'protocols', 'selectors'];
 const SIDES = ['instance', 'class'];
 const UNCLASSIFIED = 'as yet unclassified';
@@ -147,7 +152,7 @@ const DISK_KINDS = ['methodOnDisk', 'classOnDisk', 'packageOnDisk'];
 const DISK_DELAY_MS = 300;
 const NEW_METHOD_TEMPLATE = 'selector\n\t"comment"\n\t^ self';
 const NEW_CLASS_NAME = 'MyClass';
-const NEW_CLASS_COMMENT = 'I am MyClass: say what I am for, what I hold and who uses me.';
+const CLASS_COMMENT_HINT = 'What the class is for, what it holds, who uses it';
 // An Implementors, Senders or Class references list's page and its largest request (ToolSession
 // methodListLimit and methodListLimitMaximum).
 const REFERENCES_PAGE = 100;
@@ -506,15 +511,15 @@ export function classificationView(classification, commentChanged = false) {
       label: `An ordinary change (${changed.join(', ')}): applied in place.` };
   }
   if (kind === 'descriptorChanging') {
-    const head = `A descriptor-changing change (${properties.join(', ')}): never applied to the existing class (§28.6.1)`;
+    const head = `The existing class can't take this change (${properties.join(', ')})`;
     if (possible) {
       return { kind, apply: false, offer: true, properties,
-        label: `${head}. Create new version defines a new class under the name with this header (§28.6.2); the old class is retired, and its instances keep it.` };
+        label: `${head}. Create new version makes a new class of this name with this header; the old one is retired, and its objects keep it.` };
     }
     const why = subclasses.length > 0
       ? `a new version of a class with subclasses is refused — ${subclasses.join(', ')} would stay under the retired class`
       : (text.includes('; ') ? text.slice(text.lastIndexOf('; ') + 2) : text);
-    return { kind, apply: false, offer: false, properties, label: `${head}, and no new version: ${why}.` };
+    return { kind, apply: false, offer: false, properties, label: `${head}, and there is no new version: ${why}.` };
   }
   if (kind === 'refused') {
     return { kind, apply: false, offer: false, properties, label: `Refused (${properties.join(', ')}): ${text}` };
@@ -674,7 +679,7 @@ export function menuReason(action, state) {
   if (state.package === UNPACKAGED) {
     return `${UNPACKAGED} holds the classes declared at run time: it has no record to edit`;
   }
-  return `${state.package} is a package of the kernel: under a project its record is the release's and is never changed (ADR-035 B.5)`;
+  return `${state.package} is a package of the kernel: under a project its record is the release's and is never changed`;
 }
 
 /**
@@ -799,6 +804,9 @@ class MtBrowser extends HTMLElement {
   #classPane = null;
   #headerEditor = null;
   #commentEditor = null;
+  #packageCount = 0;
+  // Whether the pane shows the line on where to begin.
+  #starting = false;
   #divider = null;
   #dividerDrag = null;
   #dividerRestore = null;
@@ -925,6 +933,11 @@ class MtBrowser extends HTMLElement {
       // The project's floor changed (ADR-035 K.7; slice WS-MV10): what the writer before changed is
       // listed in the bar of Load from disk…, read again.
       client.events.on('session.floor', () => this.#scheduleDisk()),
+      client.events.on('client.worked', () => {
+        if (this.#starting) {
+          this.#showStart();
+        }
+      }),
       // A file changed on disk (ADR-035 K.8; slice WS-MV5): the bar of Load from disk… is read again.
       changeLog.events.on('change', (data) => {
         if (data && DISK_KINDS.includes(String(data.kind ?? ''))) {
@@ -1232,12 +1245,24 @@ class MtBrowser extends HTMLElement {
         this.#fillList('classes', [], null);
         this.#fillList('protocols', [], null);
         this.#fillList('selectors', [], null);
-        this.#showText(`${names.length} packages. Select a package to browse its classes, or define one with New package….`, 'Browser');
+        this.#packageCount = names.length;
+        this.#showStart();
       }
     } catch (error) {
       this.#showError(error);
     }
     this.#updateTools();
+  }
+
+  /**
+   * The pane before anything is selected: what to do here, and until somebody has worked in a tool of
+   * this page a line on where to begin (`client.hasWorked`).
+   */
+  #showStart() {
+    const here = `${this.#packageCount} packages. Select a package to browse its classes, or define one with New package….`;
+    const begin = 'New here? Press Workspace at the top, type  3 + 4  and press Print it.';
+    this.#showText(client.hasWorked ? here : `${here}\n\n${begin}`, 'Browser');
+    this.#starting = !client.hasWorked;
   }
 
   /** Selects a package and loads its classes; `restore` re-applies a deeper selection. */
@@ -1423,7 +1448,7 @@ class MtBrowser extends HTMLElement {
         this.closeCompare();
       }
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
-      this.#setStatus(`Saved ${editing.klass}${editing.side === 'class' ? ' class' : ''} >> ${selector} (epoch ${result.epoch})${writtenNote(result)}`, 'result');
+      this.#setStatus(`Saved ${editing.klass}${editing.side === 'class' ? ' class' : ''} >> ${selector}${writtenNote(result)}`, 'result');
       await this.#reloadMethod(editing.klass, editing.side, selector, result.category ?? UNCLASSIFIED);
       return true;
     } catch (error) {
@@ -1465,7 +1490,7 @@ class MtBrowser extends HTMLElement {
     try {
       const result = await client.request('code.removeMethod', { class: klass, side, selector });
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
-      this.#setStatus(`Removed ${name} (epoch ${result.epoch})${writtenNote(result)}`, 'result');
+      this.#setStatus(`Removed ${name}${writtenNote(result)}`, 'result');
       this.#selection = { ...this.#selection, selector: null };
       await this.#reloadProtocols(protocol, null);
     } catch (error) {
@@ -1488,13 +1513,13 @@ class MtBrowser extends HTMLElement {
     this.#heading.textContent = `${pkg}  ·  (new class)`;
     delete this.#heading.dataset.changed;
     this.#editing = null;
-    this.#classEditing = { mode: 'new', klass: null, package: pkg, definition: template, comment: NEW_CLASS_COMMENT };
-    this.#showClassEditor(template, NEW_CLASS_COMMENT, '');
+    this.#classEditing = { mode: 'new', klass: null, package: pkg, definition: template, comment: '' };
+    this.#showClassEditor(template, '', '');
     const start = template.indexOf(NEW_CLASS_NAME);
     this.#headerEditor.setSelectionRange(start, start + NEW_CLASS_NAME.length);
     this.#headerEditor.focus();
     this.#updateTools();
-    this.#setStatus(`Write the class's header and comment, then Save (Ctrl/Cmd-S): code.defineClass defines it in ${pkg}.`, 'idle');
+    this.#setStatus(`Write the class's header and comment, then Save (Ctrl/Cmd-S). The class goes into the package ${pkg}.`, 'idle');
   }
 
   /**
@@ -1611,9 +1636,9 @@ class MtBrowser extends HTMLElement {
       this.#classEditing = null;
       await this.refresh();
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
-      this.#setStatus(`Removed ${klass} (epoch ${result.epoch}): it stays listed as retired while anything holds it${writtenNote(result)}`, 'result');
+      this.#setStatus(`Removed ${klass}: it stays listed as retired while anything holds it${writtenNote(result)}`, 'result');
     } catch (error) {
-      this.#setStatus(refusalText('Not removed', error), 'error');
+      this.#setStatus(refusalText('Not removed', error), 'error', tagOf(error));
     }
   }
 
@@ -1665,9 +1690,9 @@ class MtBrowser extends HTMLElement {
       this.#selection = { package: result.name, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
       await this.refresh();
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
-      this.#setStatus(`Defined package ${result.name} (epoch ${result.epoch})${writtenNote(result)}`, 'result');
+      this.#setStatus(`Defined package ${result.name}${writtenNote(result)}`, 'result');
     } catch (error) {
-      this.#setStatus(refusalText('Not defined', error), 'error');
+      this.#setStatus(refusalText('Not defined', error), 'error', tagOf(error));
     }
   }
 
@@ -1699,7 +1724,7 @@ class MtBrowser extends HTMLElement {
     try {
       record = await client.request('code.package', { name });
     } catch (error) {
-      this.#setStatus(refusalText('Not opened', error), 'error');
+      this.#setStatus(refusalText('Not opened', error), 'error', tagOf(error));
       return;
     }
     if (this.#selection.package !== name) {
@@ -1813,11 +1838,11 @@ class MtBrowser extends HTMLElement {
         // the compare view shows theirs absent — Keep mine defines the package anew —, as a class
         // pane's stale save of a removed class does.
         this.#heading.dataset.changed = 'elsewhere';
-        this.#setStatus(`Not saved: ${error.message} [stale]`, 'error');
+        this.#setStatus(`Not saved: ${error.message}`, 'error', 'stale');
         await this.#openPackageConflict(details.removed === true ? null : Array.isArray(details.requires) ? details : undefined);
         return false;
       }
-      this.#setStatus(refusalText('Not saved', error), 'error');
+      this.#setStatus(refusalText('Not saved', error), 'error', tagOf(error));
       return false;
     }
     if (this.#packageForm !== form) {
@@ -1868,7 +1893,7 @@ class MtBrowser extends HTMLElement {
         record = await client.request('code.package', { name: form.name });
       } catch (error) {
         if (!error || error.tag !== 'notFound') {
-          this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''}`, 'error');
+          this.#setStatus(`${error.message || error}`, 'error', tagOf(error));
           return;
         }
         record = null;
@@ -1904,9 +1929,9 @@ class MtBrowser extends HTMLElement {
       this.#classEditing = null;
       await this.refresh();
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
-      this.#setStatus(`Removed package ${pkg} (epoch ${result.epoch})${writtenNote(result)}`, 'result');
+      this.#setStatus(`Removed package ${pkg}${writtenNote(result)}`, 'result');
     } catch (error) {
-      this.#setStatus(refusalText('Not removed', error), 'error');
+      this.#setStatus(refusalText('Not removed', error), 'error', tagOf(error));
     }
   }
 
@@ -1927,7 +1952,9 @@ class MtBrowser extends HTMLElement {
       const files = Array.isArray(result.files) ? result.files : [{ path: subject, tonel: result.tonel }];
       this.#exporting = { subject, files, all: typeof result.tonel === 'string' ? result.tonel : files.map((f) => f.tonel).join('\n') };
       this.#showExport();
-      this.#setStatus(`${files.length} Tonel file${files.length === 1 ? '' : 's'}: paste into corpus/ — the sources stay the truth.`, 'result');
+      this.#setStatus(files.length === 1
+        ? `The text of the file ${files[0].path}. Copy takes it to the clipboard.`
+        : `The texts of ${files.length} files. Copy takes the one shown to the clipboard.`, 'result');
     } catch (error) {
       this.#showError(error);
     }
@@ -2065,7 +2092,7 @@ class MtBrowser extends HTMLElement {
       this.#showReferences();
       this.#setStatus(referencesHeading(operation, answer, answer.methods.length), 'idle');
     } catch (error) {
-      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''}`, 'error');
+      this.#setStatus(`${error.message || error}`, 'error', tagOf(error));
     }
   }
 
@@ -2089,7 +2116,7 @@ class MtBrowser extends HTMLElement {
       shown.answer = answer;
       this.#showReferences();
     } catch (error) {
-      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''}`, 'error');
+      this.#setStatus(`${error.message || error}`, 'error', tagOf(error));
     }
   }
 
@@ -2225,18 +2252,18 @@ class MtBrowser extends HTMLElement {
       this.#selection = { ...this.#selection, protocol: null, selector: null };
       await this.#reloadProtocols(null, null);
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
-      this.#setStatus(`Removed the protocol ${protocol} of ${where} and its ${removed.length} method${removed.length === 1 ? '' : 's'} (epoch ${result.epoch})${writtenNote(result)}`, 'result');
+      this.#setStatus(`Removed the protocol ${protocol} of ${where} and its ${removed.length} method${removed.length === 1 ? '' : 's'}${writtenNote(result)}`, 'result');
     } catch (error) {
       const details = error && error.details ? error.details : {};
       if (error && error.tag === 'stale' && Array.isArray(details.selectors)) {
         await this.#reloadProtocols(protocol, null);
-        this.#setStatus(`Not removed: the protocol ${protocol} holds ${details.selectors.length} method${details.selectors.length === 1 ? '' : 's'} now — another change came between; Remove protocol… asks again. [stale]`, 'error');
+        this.#setStatus(`Not removed: the protocol ${protocol} holds ${details.selectors.length} method${details.selectors.length === 1 ? '' : 's'} now — another change came between; Remove protocol… asks again.`, 'error', 'stale');
         return;
       }
       if (Array.isArray(details.removed) && details.removed.length > 0) {
         await this.#reloadProtocols(protocol, null);
       }
-      this.#setStatus(refusalText('Not removed', error), 'error');
+      this.#setStatus(refusalText('Not removed', error), 'error', tagOf(error));
     }
   }
 
@@ -2306,7 +2333,7 @@ class MtBrowser extends HTMLElement {
     client.request('changes.watch', { view: VIEW_NAME, items }).catch((error) => {
       if (error && error.tag === 'unknownOperation') {
         this.#watchFailed = true;
-        this.#setStatus('This image registers no views (changes.watch): the browser hears of no change made elsewhere.', 'error');
+        this.#setStatus('This image is older than the page: changes made elsewhere don\'t show up here by themselves.', 'error');
       } else if (error && error.tag !== 'disconnected') {
         this.#watched = null;
       }
@@ -2500,7 +2527,7 @@ class MtBrowser extends HTMLElement {
       this.#setStatus(`${form.name} changed — changed by ${who}: reloaded.`, 'changed');
       this.#heading.dataset.changed = 'elsewhere';
     } catch (error) {
-      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''}`, 'error');
+      this.#setStatus(`${error.message || error}`, 'error', tagOf(error));
     }
   }
 
@@ -2568,7 +2595,7 @@ class MtBrowser extends HTMLElement {
     const removed = data.kind === 'classRemoved';
     if (editing !== null && editing.klass === data.class && !editing.readOnly && editing.selector !== null && this.#selection.classHash === null) {
       if (this.isDirty) {
-        this.#setStatus(`${data.class} ${removed ? 'was removed' : `changed (${data.kind})`} by ${who} while you edited ${methodName(editing)}: compare the two below.`, 'changed');
+        this.#setStatus(`${data.class} ${removed ? 'was removed' : changeWord(data.kind)} by ${who} while you edited ${methodName(editing)}: compare the two below.`, 'changed');
         this.#heading.dataset.changed = 'elsewhere';
         await this.#openMethodConflict(data);
         return;
@@ -2579,13 +2606,13 @@ class MtBrowser extends HTMLElement {
       }
       const changed = await this.#checkOpenEditor();
       if (!changed) {
-        this.#setStatus(`${data.class} changed by ${who} (${data.kind}); ${methodName(editing)} reads as before.`, 'changed');
+        this.#setStatus(`${data.class} ${changeWord(data.kind)} by ${who}; ${methodName(editing)} reads as before.`, 'changed');
       }
       return;
     }
     const classEditing = this.#classEditing;
     if (classEditing !== null && classEditing.klass === data.class && this.isClassDirty) {
-      this.#setStatus(`${data.class} ${removed ? 'was removed' : `changed (${data.kind})`} by ${who} while you edited it: compare the two below.`, 'changed');
+      this.#setStatus(`${data.class} ${removed ? 'was removed' : changeWord(data.kind)} by ${who} while you edited it: compare the two below.`, 'changed');
       this.#heading.dataset.changed = 'elsewhere';
       await this.#openClassConflict(data);
       return;
@@ -2596,7 +2623,7 @@ class MtBrowser extends HTMLElement {
     }
     if (this.#selection.klass === data.class && this.#selection.classHash === null) {
       await this.#reloadClassInfo();
-      this.#setStatus(`${data.class} changed by ${who} (${data.kind}): reloaded.`, 'changed');
+      this.#setStatus(`${data.class} ${changeWord(data.kind)} by ${who}: reloaded.`, 'changed');
       this.#heading.dataset.changed = 'elsewhere';
     }
   }
@@ -2912,7 +2939,7 @@ class MtBrowser extends HTMLElement {
 
   /** The shown class was removed in another tab: a pane with unsaved text keeps it — Save then defines the class anew —, any other pane is cleared. */
   #onShownClassRemoved(data) {
-    this.#setStatus(`${data.class} was removed elsewhere (epoch ${data.epoch}): it stays listed as retired while anything holds it.`, 'changed');
+    this.#setStatus(`${data.class} was removed elsewhere: it stays listed as retired while anything holds it.`, 'changed');
     if (this.isClassDirty) {
       this.#classEditing = { ...this.#classEditing, mode: 'new', klass: null };
       this.#heading.dataset.changed = 'elsewhere';
@@ -2928,8 +2955,8 @@ class MtBrowser extends HTMLElement {
     this.#editing = null;
     this.#fillList('protocols', [], null);
     this.#fillList('selectors', [], null);
-    this.#showText(`${data.class} was removed elsewhere (epoch ${data.epoch}).`, this.#selection.package ?? 'Browser');
-    this.#setStatus(`${data.class} was removed elsewhere (epoch ${data.epoch}): it stays listed as retired while anything holds it.`, 'changed');
+    this.#showText(`${data.class} was removed elsewhere.`, this.#selection.package ?? 'Browser');
+    this.#setStatus(`${data.class} was removed elsewhere: it stays listed as retired while anything holds it.`, 'changed');
   }
 
   /**
@@ -2971,7 +2998,7 @@ class MtBrowser extends HTMLElement {
         await this.#reloadProtocols(this.#selection.protocol, this.#selection.selector, true);
       }
     } catch (error) {
-      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''}`, 'error');
+      this.#setStatus(`${error.message || error}`, 'error', tagOf(error));
     } finally {
       this.#updateTools();
     }
@@ -3063,7 +3090,9 @@ class MtBrowser extends HTMLElement {
 
   /** code.defineClass of the class pane's header: a new class, a header change in place, or with `newVersion` a new version; the tree refreshed and the class selected. */
   async #defineClass(editing, definition, comment, newVersion, view = null) {
-    const args = { package: editing.package, definition, comment };
+    // A comment that was never written is none, not an empty one.
+    const blank = comment.trim() === '' && String(editing.comment ?? '').trim() === '';
+    const args = { package: editing.package, definition, comment: blank ? null : comment };
     if (newVersion) {
       args.newVersion = true;
     }
@@ -3112,15 +3141,15 @@ class MtBrowser extends HTMLElement {
       // The second save that overwrote unseen is retired (ADR-035 K.3): a stale save opens the
       // compare view, whose Keep mine saves on theirs as the new base.
       this.#heading.dataset.changed = 'elsewhere';
-      this.#setStatus(`Not saved: ${error.message} [stale]`, 'error');
+      this.#setStatus(`Not saved: ${error.message}`, 'error', 'stale');
       await this.#openMethodConflict(null);
       return;
     }
     if (tag === 'refused') {
-      this.#setStatus(refusalText('Refused before effect', error), 'error');
+      this.#setStatus(refusalText('Not created', error), 'error', tagOf(error));
       return;
     }
-    this.#setStatus(`Not saved: ${error.message || error} [${tag}]`, 'error');
+    this.#setStatus(`Not saved: ${error.message || error}`, 'error', tag);
     this.#setWarnings(Array.isArray(error.warnings) ? error.warnings : []);
   }
 
@@ -3130,7 +3159,7 @@ class MtBrowser extends HTMLElement {
     const tag = error && error.tag ? error.tag : 'error';
     if (tag === 'stale') {
       this.#heading.dataset.changed = 'elsewhere';
-      this.#setStatus(`Not saved: ${error.message} [stale]`, 'error');
+      this.#setStatus(`Not saved: ${error.message}`, 'error', 'stale');
       const theirs = details.removed === true ? null
         : typeof details.definition === 'string' ? { definition: details.definition, comment: details.comment ?? '', state: details.state ?? null, package: this.#classEditing?.package } : undefined;
       await this.#openClassConflict(null, theirs);
@@ -3145,14 +3174,14 @@ class MtBrowser extends HTMLElement {
       this.#setStatus(classificationStatus(view), view.offer ? 'changed' : 'error');
       return;
     }
-    this.#setStatus(refusalText('Not saved', error), 'error');
+    this.#setStatus(refusalText('Not saved', error), 'error', tagOf(error));
   }
 
   /** The compile error's marker under the pane and its position selected in `textarea`. */
   #markCompileError(textarea, source, details, message) {
     this.#marker.textContent = compileErrorMarker(source, details.line, details.column, message);
     this.#marker.hidden = false;
-    this.#setStatus(`Not saved: ${message} [compileFailed]`, 'error');
+    this.#setStatus(`Not saved: ${message}`, 'error', 'compileFailed');
     if (Number.isInteger(details.line)) {
       const offset = offsetOf(source, details.line, details.column);
       textarea.focus();
@@ -3212,7 +3241,7 @@ class MtBrowser extends HTMLElement {
         theirs = await client.request('code.source', { class: editing.klass, side: editing.side, selector });
       } catch (error) {
         if (!error || error.tag !== 'notFound') {
-          this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''}`, 'error');
+          this.#setStatus(`${error.message || error}`, 'error', tagOf(error));
           return;
         }
         theirs = null;
@@ -3261,7 +3290,7 @@ class MtBrowser extends HTMLElement {
         theirs = await client.request('code.class', classArgs(name, null));
       } catch (error) {
         if (!error || error.tag !== 'notFound') {
-          this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''}`, 'error');
+          this.#setStatus(`${error.message || error}`, 'error', tagOf(error));
           return;
         }
         theirs = null;
@@ -3851,7 +3880,7 @@ class MtBrowser extends HTMLElement {
       detail: classDetail(entry),
       depth,
       title: entry.retired
-        ? `${entry.name} version ${entry.version ?? 1}, retired: its name no longer finds it — a new version or a removal unbound it (§28.6.6)`
+        ? `${entry.name} version ${entry.version ?? 1}, retired: its name no longer finds it — a new version or a removal unbound it`
         : entry.superclass ? `${entry.name} inherits from ${entry.superclass}` : entry.name,
       data: entry.retired
         ? { name: entry.name, retired: 'true', version: String(entry.version ?? 1), classHash: String(entry.identityHash) }
@@ -3901,7 +3930,7 @@ class MtBrowser extends HTMLElement {
       value: entry.name,
       label: entry.name,
       detail: String(entry.selectors.length),
-      title: entry.empty ? `${entry.name}: an empty protocol this tab keeps until a method is saved into it (a protocol exists through its methods' categories, ADR-005)` : undefined,
+      title: entry.empty ? `${entry.name}: an empty protocol this tab keeps until a method is saved into it (a protocol exists through its methods' categories)` : undefined,
       data: entry.empty ? { selectors: '[]', empty: 'true' } : { selectors: JSON.stringify(entry.selectors) },
     })), this.#selection.protocol);
     return shown;
@@ -3939,7 +3968,7 @@ class MtBrowser extends HTMLElement {
     if (info.retired) {
       this.#classEditing = null;
       const lines = [
-        `${info.name} version ${info.version ?? 1} is retired: its name no longer finds it — a new version took the name, or the class was removed (ADR-021 C.5, §28.6.6). Its instances and the code that names it keep it; it is shown read-only.`,
+        `${info.name} version ${info.version ?? 1} is retired: its name no longer finds it — a new version took the name, or the class was removed. Its instances and the code that names it keep it; it is shown read-only.`,
         '',
         info.definition,
       ];
@@ -3977,7 +4006,7 @@ class MtBrowser extends HTMLElement {
     delete this.#heading.dataset.changed;
     const source = typeof method.source === 'string' ? method.source : '';
     const note = method.generated === true
-      ? 'Derived: generated from the class header\'s class-side declarations (ADR-021 F.1) — edit the header instead.'
+      ? 'Derived: generated from the class header\'s class-side declarations — edit the header instead.'
       : retired ? 'A method of a retired version: read-only.' : null;
     this.#editing = {
       klass, side, selector,
@@ -4094,6 +4123,7 @@ class MtBrowser extends HTMLElement {
   }
 
   #showText(text, heading) {
+    this.#starting = false;
     this.#heading.textContent = heading;
     delete this.#heading.dataset.changed;
     this.#editing = null;
@@ -4103,13 +4133,12 @@ class MtBrowser extends HTMLElement {
 
   #showError(error) {
     const message = error && error.message ? error.message : String(error);
-    const tag = error && error.tag ? ` [${error.tag}]` : '';
-    this.#setStatus(`${message}${tag}`, 'error');
+    this.#setStatus(message, 'error', tagOf(error));
     this.#heading.textContent = 'Request failed';
     delete this.#heading.dataset.changed;
     this.#editing = null;
     this.#classEditing = null;
-    this.#showPre(`${message}${tag}`, 'error');
+    this.#showPre(message, 'error');
   }
 
   #clearMarker() {
@@ -4126,9 +4155,11 @@ class MtBrowser extends HTMLElement {
     this.#warnings.hidden = warnings.length === 0;
   }
 
-  #setStatus(text, kind) {
+  /** The status line: a sentence for people; an error's tag, for a program that reads the page, stays off it (`data-tag`). */
+  #setStatus(text, kind, tag = '') {
     this.#status.textContent = text;
     this.#status.dataset.kind = kind;
+    this.#status.dataset.tag = tag;
   }
 
   /** Keeps the selection (and the classes' view) for a reload, and every menu's entries enabled as the selection allows (menuEnabled). */
@@ -4630,7 +4661,7 @@ class MtBrowser extends HTMLElement {
     this.#dialogTitle.textContent = find ? 'Find class' : `New protocol of ${klass}${side === 'class' ? ' class' : ''}`;
     this.#dialogHint.textContent = find
       ? 'Type part of a class name: its beginning, its capitals (OC for OrderedCollection) or any part of it, in any case. Up and Down choose, Enter browses the class in its package.'
-      : 'A protocol exists through its methods\' categories (ADR-005), and Tonel stores no empty protocol: this tab keeps the new protocol, empty, until a method is saved into it.';
+      : 'A protocol exists through its methods\' categories, and Tonel stores no empty protocol: this tab keeps the new protocol, empty, until a method is saved into it.';
     this.#dialogInput.placeholder = find ? 'OrderedCollection, OC, collection…' : 'accessing';
     this.#dialogInput.setAttribute('aria-label', find ? 'Class name or part of it' : 'Name of the protocol');
     if (find) {
@@ -4698,7 +4729,7 @@ class MtBrowser extends HTMLElement {
           : `${answer.total} class${answer.total === 1 ? '' : 'es'}.`;
     } catch (error) {
       if (generation === this.#dialogGeneration) {
-        this.#dialogStatus.textContent = `${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''}`;
+        this.#dialogStatus.textContent = `${error.message || error}`;
       }
     }
   }
@@ -4790,6 +4821,7 @@ class MtBrowser extends HTMLElement {
     this.#headerEditor.id = 'browser-class-definition';
     this.#headerEditor.hidden = false;
     this.#commentEditor = this.#textarea('mt-browser-comment', 'Class comment', 4);
+    this.#commentEditor.placeholder = CLASS_COMMENT_HINT;
     this.#commentEditor.hidden = false;
     for (const textarea of [this.#headerEditor, this.#commentEditor]) {
       textarea.addEventListener('keydown', (event) => this.#onClassKeyDown(textarea, event));
@@ -4798,7 +4830,7 @@ class MtBrowser extends HTMLElement {
     this.#divider = this.#buildDivider();
     this.#classBar = document.createElement('div');
     this.#classBar.className = 'mt-toolbar mt-browser-classbar';
-    this.#newVersionButton = this.#button('Create new version', 'Define a new class under the name with this header (§28.6.2): the old one is retired, its instances keep it', () => this.createNewVersion());
+    this.#newVersionButton = this.#button('Create new version', 'Define a new class under the name with this header: the old one is retired, its instances keep it', () => this.createNewVersion());
     this.#newVersionButton.hidden = true;
     const classUndo = this.#button('Put mine back', 'Put back the header and comment Take theirs set aside, unsaved, over the image\'s version', () => this.putMineBack());
     classUndo.hidden = true;
@@ -5125,16 +5157,15 @@ function classNotes(info) {
 
 /** The status line of a class change: defined, changed in place, versioned or unchanged, with the classification's sentence and the files written. */
 function defineStatus(result, view) {
-  const kind = `${result.kind ?? 'identity'}, version ${result.version ?? 1}, epoch ${result.epoch}`;
   const written = writtenNote(result);
   if (result.change === 'classDefined') {
-    return `Defined ${result.name} in ${result.package} (${kind})${written}`;
+    return `Defined ${result.name} in ${result.package}${written}`;
   }
   if (result.change === 'classVersioned') {
-    return `Created version ${result.version} of ${result.name} (${kind}): the old version is retired, its instances keep it${written}`;
+    return `Created version ${result.version} of ${result.name}: the old version is retired, its objects keep it${written}`;
   }
   if (result.change === 'classChanged') {
-    return `Saved ${result.name}: ${view ? view.label : 'an ordinary change, applied in place.'} (epoch ${result.epoch})${written}`;
+    return `Saved ${result.name}: ${view ? view.label : 'an ordinary change, applied in place.'}${written}`;
   }
   return `Nothing changed in ${result.name}: the image already had this header and comment.`;
 }
@@ -5147,18 +5178,22 @@ function classificationStatus(view) {
   }
   if (view.kind === 'descriptorChanging') {
     return view.offer
-      ? `Not saved: descriptor-changing (${properties}) — Create new version applies it as a new class.`
-      : `Not saved: descriptor-changing (${properties}), and no new version — the reason is below.`;
+      ? `Not saved: the existing class can't take this change (${properties}). Create new version makes a new class with it.`
+      : `Not saved: the existing class can't take this change (${properties}), and there is no new version. The reason is below.`;
   }
-  return `Not saved: ${view.kind === 'refused' ? 'refused' : view.kind} (${properties}) — the reason is below.`;
+  return `Not saved (${properties}). The reason is below.`;
 }
 
-/** A refusal's status line: the error's text, the properties it concerns and its reason or tag. */
+/** A refusal's status line: what did not happen, the error's text and the properties it concerns. */
 function refusalText(prefix, error) {
   const details = error && error.details ? error.details : {};
   const properties = Array.isArray(details.properties) && details.properties.length ? ` (${details.properties.join(', ')})` : '';
-  const tag = error && error.tag ? error.tag : 'error';
-  return `${prefix}: ${error && error.message ? error.message : String(error)}${properties} [${details.reason ?? tag}]`;
+  return `${prefix}: ${error && error.message ? error.message : String(error)}${properties}`;
+}
+
+/** What kind of refusal `error` is, for the status line's `data-tag`: its reason, else its tag. */
+function tagOf(error) {
+  return String(error?.details?.reason ?? error?.tag ?? '');
 }
 
 /** `<conforms: 'F-34.3-047'>` from { selector, arguments }; keyword parts interleave the arguments. */

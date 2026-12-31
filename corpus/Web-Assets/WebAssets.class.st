@@ -77,7 +77,7 @@ WebAssets class >> join: pieces [
 
 { #category : #assets }
 WebAssets class >> indexHtml [
-	"web/index.html, 9839 bytes, in 2 literals of at most 8192 bytes."
+	"web/index.html, 9832 bytes, in 2 literals of at most 8192 bytes."
 	^ (self join: {
 		'<!doctype html>
 <html lang="en">
@@ -103,7 +103,7 @@ WebAssets class >> indexHtml [
               title="Changes: the image''s code changes as they happen, newest first, by who made them — Claude''s workspaces, the other tabs, this one —, each with its difference to the version before; Follow a workspace opens what it saves in the Browser">Changes</button>
       <button type="button" class="mt-menu-item" role="tab" id="menu-approvals" data-view="approvals"
               aria-controls="view-approvals" aria-selected="false" tabindex="-1"
-              title="Approvals: what Claude asks your approval for — a change over code another writer changed last, or closing a unit over files that differ — with the difference; your answer here reaches the image, never the model (D142)">Approvals</button>
+              title="Approvals: what Claude asks your approval for — a change over code another writer changed last, or closing a unit over files that differ — with the difference; your answer here reaches the image, never the model">Approvals</button>
       <button type="button" class="mt-menu-item" role="tab" id="menu-workspace" data-view="workspace"
               aria-controls="view-workspace" aria-selected="false" tabindex="-1"
               title="Workspace next to the transcript">Workspace</button>
@@ -226,7 +226,7 @@ WebAssets class >> indexHtml [
 
 { #category : #assets }
 WebAssets class >> appJs [
-	"web/app.js, 25683 bytes, in 4 literals of at most 8192 bytes."
+	"web/app.js, 26709 bytes, in 4 literals of at most 8192 bytes."
 	^ (self join: {
 		'// ManyTalk web tools: the WebSocket client and the page glue (ADR-008).
 //
@@ -368,12 +368,25 @@ function rememberSession(id) {
   }
 }
 
+const WORKED_KEY = ''manytalk.worked'';
+/** The requests by which somebody works in the image, rather than looks at it. */
+const WORK = [''eval.evaluate'', ''code.save'', ''code.defineClass'', ''code.definePackage''];
+
+function rememberedWork() {
+  try {
+    return localStorage.getItem(WORKED_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The connection to the image. States: ''disconnected'' (will reconnect), ''connecting'',
  * ''connected'', ''unauthorized'' (no token, or the token was refused: waits for a new one),
  * ''takenOver'' (a newer tab took this tab''s session over: waits for reconnectHere or newSession).
  * Local events on `events`: ''client.state'' with the new state, ''client.evaluating'' with whether
- * an evaluation of the session runs, ''session.attached'' with the session (its id left out).
+ * an evaluation of the session runs, ''client.worked'' as somebody first evaluates or saves
+ * something, ''session.attached'' with the session (its id left out).
  * Server push events are emitted under their own names (''transcript.output'', ...);
  * ''eval.completed'' only when no request of this page waits for it (a reloaded page).
  */
@@ -394,6 +407,7 @@ export class MtClient {
   #session = null;
   #evaluation = null;
   #resumed = false;
+  #hasWorked = rememberedWork();
 
   constructor(url) {
     this.#url = url;
@@ -413,7 +427,8 @@ export class MtClient {
    * resumed, evaluating, evaluator, graceMillis }, never its id —, or null before the first.
    */
   get session() {
-    return this.#session === null ? null : { ...this.#session };
+'.
+		'    return this.#session === null ? null : { ...this.#session };
   }
 
   /** Whether an evaluation of this tab''s session runs: one this page asked for, or after a reload one an earlier page did. */
@@ -421,12 +436,32 @@ export class MtClient {
     return this.#evaluation !== null || this.#resumed;
   }
 
+  /**
+   * Whether somebody has worked in a page of this address: evaluated or saved something. The browser''s
+   * line on where to begin goes by it. Kept beyond the tab (localStorage), a yes and nothing else.
+   */
+  get hasWorked() {
+    return this.#hasWorked;
+  }
+
+  #worked() {
+    if (this.#hasWorked) {
+      return;
+    }
+    this.#hasWorked = true;
+    try {
+      localStorage.setItem(WORKED_KEY, ''yes'');
+    } catch {
+      // Storage unavailable: known for this page only.
+    }
+    this.events.emit(''client.worked'', true);
+  }
+
   /** Connects with `token` (or, without an argument, with the token used before). */
   connect(token) {
     if (token !== undefined) {
       this.#token = token;
-'.
-		'      this.#authorized = false;
+      this.#authorized = false;
     }
     clearTimeout(this.#retryTimer);
     this.#dropSocket();
@@ -517,6 +552,9 @@ export class MtClient {
       if (op === ''eval.evaluate'' && this.evaluating) {
         reject(new MtError(''evaluating'', ''an evaluation of this session runs: wait for its answer, or cancel it in the Processes view''));
         return;
+      }
+      if (WORK.includes(op)) {
+        this.#worked();
       }
       const id = this.#nextId;
       this.#nextId += 1;
@@ -625,7 +663,8 @@ export class MtClient {
     }
     this.#resumed = false;
     this.events.emit(''client.evaluating'', false);
-    this.events.emit(''eval.completed'', data);
+'.
+		'    this.events.emit(''eval.completed'', data);
   }
 
   #settleEvaluation(error, result) {
@@ -671,8 +710,7 @@ function webSocketUrl() {
 }
 
 /** The one client of this tab. */
-'.
-		'export const client = new MtClient(webSocketUrl());
+export const client = new MtClient(webSocketUrl());
 
 // ---------------------------------------------------------------------------------------------
 // Token handling and page glue.
@@ -777,7 +815,7 @@ function showLowSpace(reading) {
   text.textContent = state === ''critical''
     ? `Critical: collections in a row freed almost nothing — the image is at its memory bound (${share}). A larger --heap-limit at the next start, or less held in the image, would help.`
     : state === ''low''
-      ? `Low space: ${share} after a collection (episode ${reading?.episodes ?? ''?''}; ADR-032 E.11).`
+      ? `Low space: ${share} after a collection (episode ${reading?.episodes ?? ''?''}).`
       : '''';
 }
 
@@ -862,7 +900,8 @@ export function selectView(name, focusItem = false) {
   }
   const items = [...menu.querySelectorAll(''[role="tab"]'')];
   const names = items.map((item) => item.dataset.view);
-  const chosen = names.includes(name) ? name : names[0];
+'.
+		'  const chosen = names.includes(name) ? name : names[0];
   for (const item of items) {
     const selected = item.dataset.view === chosen;
     item.setAttribute(''aria-selected'', String(selected));
@@ -891,8 +930,7 @@ export function selectView(name, focusItem = false) {
 /** The view selected now, or null without a menu. */
 export function selectedView() {
   const item = menu ? menu.querySelector(''[role="tab"][aria-selected="true"]'') : null;
-'.
-		'  return item ? item.dataset.view : null;
+  return item ? item.dataset.view : null;
 }
 
 if (menu) {
@@ -1030,7 +1068,7 @@ customElements.define(''mt-transcript'', MtTranscript);
 
 { #category : #assets }
 WebAssets class >> mtWorkspaceJs [
-	"web/mt-workspace.js, 14423 bytes, in 2 literals of at most 8192 bytes."
+	"web/mt-workspace.js, 14416 bytes, in 2 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-workspace>: a textarea whose selection (or current line) is evaluated by the image.
 // "Do it" (Ctrl/Cmd-D) shows the result''s printString in the status line; "Print it"
@@ -1368,7 +1406,7 @@ class MtWorkspace extends HTMLElement {
     this.#stack = document.createElement(''ol'');
     this.#stack.className = ''mt-workspace-stack'';
     this.#stack.setAttribute(''aria-label'', ''Logical stack of the failed evaluation, innermost first'');
-    this.#stack.title = ''The logical stack at the signal (§31): the class of each activation\''s receiver and its method\''s selector, innermost first — no values'';
+    this.#stack.title = ''The logical stack at the signal: the class of each activation\''s receiver and its method\''s selector, innermost first — no values'';
     this.#stack.hidden = true;
 
     this.append(bar, this.#textarea, this.#status, this.#stack, this.#warnings);
@@ -1391,7 +1429,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 235369 bytes, in 29 literals of at most 8192 bytes."
+	"web/mt-browser.js, 236150 bytes, in 29 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
@@ -1530,6 +1568,11 @@ function writtenNote(result) {
   return written.length === 0 ? '''' : ` — wrote ${written.join('', '')}`;
 }
 
+/** What the kind of a class''s change says about the class, for a status line. */
+function changeWord(kind) {
+  return { classVersioned: ''got a new version'', classDeclared: ''was defined'', classDefined: ''was defined'' }[kind] ?? ''was changed'';
+}
+
 const LISTS = [''packages'', ''classes'', ''protocols'', ''selectors''];
 const SIDES = [''instance'', ''class''];
 const UNCLASSIFIED = ''as yet unclassified'';
@@ -1543,7 +1586,7 @@ const DISK_KINDS = [''methodOnDisk'', ''classOnDisk'', ''packageOnDisk''];
 const DISK_DELAY_MS = 300;
 const NEW_METHOD_TEMPLATE = ''selector\n\t"comment"\n\t^ self'';
 const NEW_CLASS_NAME = ''MyClass'';
-const NEW_CLASS_COMMENT = ''I am MyClass: say what I am for, what I hold and who uses me.'';
+const CLASS_COMMENT_HINT = ''What the class is for, what it holds, who uses it'';
 // An Implementors, Senders or Class references list''s page and its largest request (ToolSession
 // methodListLimit and methodListLimitMaximum).
 const REFERENCES_PAGE = 100;
@@ -1620,11 +1663,11 @@ export function rememberedHierarchy() {
   }
 }
 
-/** Keeps the selection — and the classes'' Flat/Hierarchy choice — in the tab''s sessionStorage, so that a reload restores it. */
+'.
+		'/** Keeps the selection — and the classes'' Flat/Hierarchy choice — in the tab''s sessionStorage, so that a reload restores it. */
 function rememberSelection(selection, hierarchy = false) {
   try {
-'.
-		'    sessionStorage.setItem(SELECTION_KEY, JSON.stringify({ ...selection, hierarchy }));
+    sessionStorage.setItem(SELECTION_KEY, JSON.stringify({ ...selection, hierarchy }));
   } catch {
     // Storage unavailable: the selection lives for this page only.
   }
@@ -1822,11 +1865,11 @@ function forgetUndo() {
  * package change; null otherwise) and the source pane (''reload'' when the shown method changed under
  * an unmodified editor, ''mark'' when the editor holds unsaved text, ''removed'' when the shown method
  * was removed; for the shown class, ''class'' when it changed or got a new version under an
- * unmodified pane, ''classMark'' when the pane holds unsaved text, ''classRemoved'' when it was
+'.
+		' * unmodified pane, ''classMark'' when the pane holds unsaved text, ''classRemoved'' when it was
  * removed; null otherwise). A method change this tab made itself (`own`) refreshes the lists only,
  * a class or package change it made nothing — the operation that made it refreshes. A retired
-'.
-		' * version shown (selection.classHash) takes no event: an event names a class by its name, which
+ * version shown (selection.classHash) takes no event: an event names a class by its name, which
  * finds the class bound to it. Pure: the browser check tests it on synthetic events
  * (tools/tests/test_browser_check.py).
  */
@@ -1904,15 +1947,15 @@ export function classificationView(classification, commentChanged = false) {
       label: `An ordinary change (${changed.join('', '')}): applied in place.` };
   }
   if (kind === ''descriptorChanging'') {
-    const head = `A descriptor-changing change (${properties.join('', '')}): never applied to the existing class (§28.6.1)`;
+    const head = `The existing class can''t take this change (${properties.join('', '')})`;
     if (possible) {
       return { kind, apply: false, offer: true, properties,
-        label: `${head}. Create new version defines a new class under the name with this header (§28.6.2); the old class is retired, and its instances keep it.` };
+        label: `${head}. Create new version makes a new class of this name with this header; the old one is retired, and its objects keep it.` };
     }
     const why = subclasses.length > 0
       ? `a new version of a class with subclasses is refused — ${subclasses.join('', '')} would stay under the retired class`
       : (text.includes(''; '') ? text.slice(text.lastIndexOf(''; '') + 2) : text);
-    return { kind, apply: false, offer: false, properties, label: `${head}, and no new version: ${why}.` };
+    return { kind, apply: false, offer: false, properties, label: `${head}, and there is no new version: ${why}.` };
   }
   if (kind === ''refused'') {
     return { kind, apply: false, offer: false, properties, label: `Refused (${properties.join('', '')}): ${text}` };
@@ -1985,15 +2028,15 @@ export function dividerSplit(wanted, total, header, comment) {
 /**
  * One method of an Implementors or Senders list (code.implementors, code.senders; ADR-022 J row 7,
  * slice WS-E9.1): its label `Class >> selector` (`Class class >> selector` on the class side) and
- * its detail `package · protocol` — what the browser navigates by. Pure: mirrored and tested by
+'.
+		' * its detail `package · protocol` — what the browser navigates by. Pure: mirrored and tested by
  * tools/tests/test_browser_check.py.
  */
 export function referenceLabel(row) {
   const side = row.side === ''class'' ? '' class'' : '''';
   return {
     label: `${row.class}${side} >> ${row.selector}`,
-'.
-		'    detail: [row.package, row.protocol].filter((part) => typeof part === ''string'' && part !== '''').join('' · ''),
+    detail: [row.package, row.protocol].filter((part) => typeof part === ''string'' && part !== '''').join('' · ''),
   };
 }
 
@@ -2073,7 +2116,7 @@ export function menuReason(action, state) {
   if (state.package === UNPACKAGED) {
     return `${UNPACKAGED} holds the classes declared at run time: it has no record to edit`;
   }
-  return `${state.package} is a package of the kernel: under a project its record is the release''s and is never changed (ADR-035 B.5)`;
+  return `${state.package} is a package of the kernel: under a project its record is the release''s and is never changed`;
 }
 
 /**
@@ -2175,15 +2218,15 @@ function classArgs(name, classHash, extra = {}) {
   return classHash === null || classHash === undefined ? { ...extra, name } : { ...extra, name, identityHash: classHash };
 }
 
-/** The arguments that address one side of a class (code.protocols, code.source). */
+'.
+		'/** The arguments that address one side of a class (code.protocols, code.source). */
 function sideArgs(klass, side, classHash, extra = {}) {
   const args = { ...extra, class: klass, side };
   if (classHash !== null && classHash !== undefined) {
     args.identityHash = classHash;
   }
   return args;
-'.
-		'}
+}
 
 class MtBrowser extends HTMLElement {
   #lists = {};
@@ -2199,6 +2242,9 @@ class MtBrowser extends HTMLElement {
   #classPane = null;
   #headerEditor = null;
   #commentEditor = null;
+  #packageCount = 0;
+  // Whether the pane shows the line on where to begin.
+  #starting = false;
   #divider = null;
   #dividerDrag = null;
   #dividerRestore = null;
@@ -2325,6 +2371,11 @@ class MtBrowser extends HTMLElement {
       // The project''s floor changed (ADR-035 K.7; slice WS-MV10): what the writer before changed is
       // listed in the bar of Load from disk…, read again.
       client.events.on(''session.floor'', () => this.#scheduleDisk()),
+      client.events.on(''client.worked'', () => {
+        if (this.#starting) {
+          this.#showStart();
+        }
+      }),
       // A file changed on disk (ADR-035 K.8; slice WS-MV5): the bar of Load from disk… is read again.
       changeLog.events.on(''change'', (data) => {
         if (data && DISK_KINDS.includes(String(data.kind ?? ''''))) {
@@ -2415,7 +2466,8 @@ class MtBrowser extends HTMLElement {
    * files: [{ path, targets: [{ key, state, keep }] }], status } }. For the browser check.
    */
   get disk() {
-    const files = this.#diskFiles.map((file) => ({ path: file.path, hash: file.hash,
+'.
+		'    const files = this.#diskFiles.map((file) => ({ path: file.path, hash: file.hash,
       targets: (file.targets ?? []).map((target) => ({ key: target.key, state: target.state })) }));
     const open = this.#loadDialog !== null && this.#loadDialog.open;
     const keeps = open ? [...this.#loadList.querySelectorAll(''input[type="checkbox"]'')] : [];
@@ -2423,8 +2475,7 @@ class MtBrowser extends HTMLElement {
       shown: this.#diskBar !== null && !this.#diskBar.hidden,
       text: this.#diskText === null ? '''' : this.#diskText.textContent,
       files,
-'.
-		'      dialog: { open, status: this.#loadStatus === null ? '''' : this.#loadStatus.textContent,
+      dialog: { open, status: this.#loadStatus === null ? '''' : this.#loadStatus.textContent,
         files: this.#loadFiles.map((file) => ({ path: file.path, targets: (file.targets ?? []).map((target) => ({
           key: target.key, state: target.state,
           keep: keeps.some((box) => box.dataset.path === file.path && box.dataset.key === target.key && box.checked) })) })) },
@@ -2579,15 +2630,15 @@ class MtBrowser extends HTMLElement {
     this.#diskBar.append(this.#diskText, this.#button(''Load from disk…'', ''Show what changed on disk and take it into the image'', () => this.loadFromDisk()));
     const dialog = document.createElement(''dialog'');
     dialog.className = ''mt-browser-dialog mt-browser-load'';
-    dialog.setAttribute(''aria-labelledby'', ''browser-load-title'');
+'.
+		'    dialog.setAttribute(''aria-labelledby'', ''browser-load-title'');
     const title = document.createElement(''h3'');
     title.className = ''mt-browser-dialog-title'';
     title.id = ''browser-load-title'';
     title.textContent = ''Load from disk'';
     const hint = document.createElement(''p'');
     hint.className = ''mt-browser-dialog-hint'';
-'.
-		'    hint.textContent = ''What changed in the files since the image read or wrote them, each with its difference from the image\''s version to the disk\''s. Load takes the disk\''s versions into the image; a target changed in both keeps the image\''s version when you tick it.'';
+    hint.textContent = ''What changed in the files since the image read or wrote them, each with its difference from the image\''s version to the disk\''s. Load takes the disk\''s versions into the image; a target changed in both keeps the image\''s version when you tick it.'';
     this.#loadList = document.createElement(''ul'');
     this.#loadList.className = ''mt-browser-load-list'';
     this.#loadStatus = document.createElement(''p'');
@@ -2634,12 +2685,24 @@ class MtBrowser extends HTMLElement {
         this.#fillList(''classes'', [], null);
         this.#fillList(''protocols'', [], null);
         this.#fillList(''selectors'', [], null);
-        this.#showText(`${names.length} packages. Select a package to browse its classes, or define one with New package….`, ''Browser'');
+        this.#packageCount = names.length;
+        this.#showStart();
       }
     } catch (error) {
       this.#showError(error);
     }
     this.#updateTools();
+  }
+
+  /**
+   * The pane before anything is selected: what to do here, and until somebody has worked in a tool of
+   * this page a line on where to begin (`client.hasWorked`).
+   */
+  #showStart() {
+    const here = `${this.#packageCount} packages. Select a package to browse its classes, or define one with New package….`;
+    const begin = ''New here? Press Workspace at the top, type  3 + 4  and press Print it.'';
+    this.#showText(client.hasWorked ? here : `${here}\n\n${begin}`, ''Browser'');
+    this.#starting = !client.hasWorked;
   }
 
   /** Selects a package and loads its classes; `restore` re-applies a deeper selection. */
@@ -2751,7 +2814,8 @@ class MtBrowser extends HTMLElement {
     const selectors = JSON.parse(item.dataset.selectors);
     this.#fillList(''selectors'', selectors.map((selector) => ({ value: selector, label: selector })), null);
     this.#returnToClass();
-    this.#updateTools();
+'.
+		'    this.#updateTools();
   }
 
   /** Selects a selector and shows the method source in the editor (read-only for a derived method or a retired version''s). */
@@ -2769,8 +2833,7 @@ class MtBrowser extends HTMLElement {
       if (this.#selection.klass !== klass || this.#selection.side !== side || this.#selection.selector !== selector) {
         return;
       }
-'.
-		'      this.#showMethod(klass, side, selector, method);
+      this.#showMethod(klass, side, selector, method);
       this.#setStatus('''', ''idle'');
     } catch (error) {
       this.#showError(error);
@@ -2826,7 +2889,7 @@ class MtBrowser extends HTMLElement {
         this.closeCompare();
       }
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
-      this.#setStatus(`Saved ${editing.klass}${editing.side === ''class'' ? '' class'' : ''''} >> ${selector} (epoch ${result.epoch})${writtenNote(result)}`, ''result'');
+      this.#setStatus(`Saved ${editing.klass}${editing.side === ''class'' ? '' class'' : ''''} >> ${selector}${writtenNote(result)}`, ''result'');
       await this.#reloadMethod(editing.klass, editing.side, selector, result.category ?? UNCLASSIFIED);
       return true;
     } catch (error) {
@@ -2868,7 +2931,7 @@ class MtBrowser extends HTMLElement {
     try {
       const result = await client.request(''code.removeMethod'', { class: klass, side, selector });
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
-      this.#setStatus(`Removed ${name} (epoch ${result.epoch})${writtenNote(result)}`, ''result'');
+      this.#setStatus(`Removed ${name}${writtenNote(result)}`, ''result'');
       this.#selection = { ...this.#selection, selector: null };
       await this.#reloadProtocols(protocol, null);
     } catch (error) {
@@ -2891,13 +2954,13 @@ class MtBrowser extends HTMLElement {
     this.#heading.textContent = `${pkg}  ·  (new class)`;
     delete this.#heading.dataset.changed;
     this.#editing = null;
-    this.#classEditing = { mode: ''new'', klass: null, package: pkg, definition: template, comment: NEW_CLASS_COMMENT };
-    this.#showClassEditor(template, NEW_CLASS_COMMENT, '''');
+    this.#classEditing = { mode: ''new'', klass: null, package: pkg, definition: template, comment: '''' };
+    this.#showClassEditor(template, '''', '''');
     const start = template.indexOf(NEW_CLASS_NAME);
     this.#headerEditor.setSelectionRange(start, start + NEW_CLASS_NAME.length);
     this.#headerEditor.focus();
     this.#updateTools();
-    this.#setStatus(`Write the class''s header and comment, then Save (Ctrl/Cmd-S): code.defineClass defines it in ${pkg}.`, ''idle'');
+    this.#setStatus(`Write the class''s header and comment, then Save (Ctrl/Cmd-S). The class goes into the package ${pkg}.`, ''idle'');
   }
 
   /**
@@ -2948,7 +3011,8 @@ class MtBrowser extends HTMLElement {
     if (editing === null || editing.mode !== ''edit'') {
       return;
     }
-    this.#clearMarker();
+'.
+		'    this.#clearMarker();
     await this.#defineClass(editing, this.#headerEditor.value, this.#commentEditor.value, true);
   }
 
@@ -2970,8 +3034,7 @@ class MtBrowser extends HTMLElement {
       return;
     }
     try {
-'.
-		'      const info = await client.request(''code.class'', classArgs(editing.klass, null));
+      const info = await client.request(''code.class'', classArgs(editing.klass, null));
       if (this.#classEditing !== editing) {
         return;
       }
@@ -3015,9 +3078,9 @@ class MtBrowser extends HTMLElement {
       this.#classEditing = null;
       await this.refresh();
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
-      this.#setStatus(`Removed ${klass} (epoch ${result.epoch}): it stays listed as retired while anything holds it${writtenNote(result)}`, ''result'');
+      this.#setStatus(`Removed ${klass}: it stays listed as retired while anything holds it${writtenNote(result)}`, ''result'');
     } catch (error) {
-      this.#setStatus(refusalText(''Not removed'', error), ''error'');
+      this.#setStatus(refusalText(''Not removed'', error), ''error'', tagOf(error));
     }
   }
 
@@ -3069,9 +3132,9 @@ class MtBrowser extends HTMLElement {
       this.#selection = { package: result.name, klass: null, side: this.#selection.side, protocol: null, selector: null, classHash: null };
       await this.refresh();
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
-      this.#setStatus(`Defined package ${result.name} (epoch ${result.epoch})${writtenNote(result)}`, ''result'');
+      this.#setStatus(`Defined package ${result.name}${writtenNote(result)}`, ''result'');
     } catch (error) {
-      this.#setStatus(refusalText(''Not defined'', error), ''error'');
+      this.#setStatus(refusalText(''Not defined'', error), ''error'', tagOf(error));
     }
   }
 
@@ -3103,7 +3166,7 @@ class MtBrowser extends HTMLElement {
     try {
       record = await client.request(''code.package'', { name });
     } catch (error) {
-      this.#setStatus(refusalText(''Not opened'', error), ''error'');
+      this.#setStatus(refusalText(''Not opened'', error), ''error'', tagOf(error));
       return;
     }
     if (this.#selection.package !== name) {
@@ -3150,7 +3213,8 @@ class MtBrowser extends HTMLElement {
   /** Keeps the package form''s unsaved text for the tab (or forgets it when there is none), at each keystroke. */
   #noteUnsavedPackage() {
     if (this.isPackageDirty) {
-      const { name, base } = this.#packageForm;
+'.
+		'      const { name, base } = this.#packageForm;
       storeObject(UNSAVED_PACKAGE_KEY, { name, base, requires: this.#packageRequires.value, comment: this.#packageComment.value });
     } else if (this.#packageEditing && this.#packageForm !== null) {
       forgetUnsavedPackage();
@@ -3164,8 +3228,7 @@ class MtBrowser extends HTMLElement {
   #fillPackageForm(name, record) {
     const requires = Array.isArray(record.requires) ? record.requires : [];
     const comment = typeof record.comment === ''string'' ? record.comment : '''';
-'.
-		'    this.#packageForm = { name, base: { requires, comment, state: typeof record.state === ''string'' ? record.state : null } };
+    this.#packageForm = { name, base: { requires, comment, state: typeof record.state === ''string'' ? record.state : null } };
     this.#heading.textContent = `${name}  ·  package`;
     delete this.#heading.dataset.changed;
     this.#showPackageMode();
@@ -3218,11 +3281,11 @@ class MtBrowser extends HTMLElement {
         // the compare view shows theirs absent — Keep mine defines the package anew —, as a class
         // pane''s stale save of a removed class does.
         this.#heading.dataset.changed = ''elsewhere'';
-        this.#setStatus(`Not saved: ${error.message} [stale]`, ''error'');
+        this.#setStatus(`Not saved: ${error.message}`, ''error'', ''stale'');
         await this.#openPackageConflict(details.removed === true ? null : Array.isArray(details.requires) ? details : undefined);
         return false;
       }
-      this.#setStatus(refusalText(''Not saved'', error), ''error'');
+      this.#setStatus(refusalText(''Not saved'', error), ''error'', tagOf(error));
       return false;
     }
     if (this.#packageForm !== form) {
@@ -3273,7 +3336,7 @@ class MtBrowser extends HTMLElement {
         record = await client.request(''code.package'', { name: form.name });
       } catch (error) {
         if (!error || error.tag !== ''notFound'') {
-          this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
+          this.#setStatus(`${error.message || error}`, ''error'', tagOf(error));
           return;
         }
         record = null;
@@ -3309,9 +3372,9 @@ class MtBrowser extends HTMLElement {
       this.#classEditing = null;
       await this.refresh();
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
-      this.#setStatus(`Removed package ${pkg} (epoch ${result.epoch})${writtenNote(result)}`, ''result'');
+      this.#setStatus(`Removed package ${pkg}${writtenNote(result)}`, ''result'');
     } catch (error) {
-      this.#setStatus(refusalText(''Not removed'', error), ''error'');
+      this.#setStatus(refusalText(''Not removed'', error), ''error'', tagOf(error));
     }
   }
 
@@ -3328,11 +3391,14 @@ class MtBrowser extends HTMLElement {
     }
     this.#setStatus(`Exporting ${subject}`, ''busy'');
     try {
-      const result = await client.request(''code.export'', args);
+'.
+		'      const result = await client.request(''code.export'', args);
       const files = Array.isArray(result.files) ? result.files : [{ path: subject, tonel: result.tonel }];
       this.#exporting = { subject, files, all: typeof result.tonel === ''string'' ? result.tonel : files.map((f) => f.tonel).join(''\n'') };
       this.#showExport();
-      this.#setStatus(`${files.length} Tonel file${files.length === 1 ? '''' : ''s''}: paste into corpus/ — the sources stay the truth.`, ''result'');
+      this.#setStatus(files.length === 1
+        ? `The text of the file ${files[0].path}. Copy takes it to the clipboard.`
+        : `The texts of ${files.length} files. Copy takes the one shown to the clipboard.`, ''result'');
     } catch (error) {
       this.#showError(error);
     }
@@ -3341,8 +3407,7 @@ class MtBrowser extends HTMLElement {
   /** Closes the export pane and shows the selected class or method again. */
   closeExport() {
     this.#exporting = null;
-'.
-		'    this.#exportPane.hidden = true;
+    this.#exportPane.hidden = true;
     if (this.#editing !== null) {
       this.#editor.hidden = false;
       this.#editBar.hidden = false;
@@ -3471,7 +3536,7 @@ class MtBrowser extends HTMLElement {
       this.#showReferences();
       this.#setStatus(referencesHeading(operation, answer, answer.methods.length), ''idle'');
     } catch (error) {
-      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
+      this.#setStatus(`${error.message || error}`, ''error'', tagOf(error));
     }
   }
 
@@ -3495,7 +3560,7 @@ class MtBrowser extends HTMLElement {
       shown.answer = answer;
       this.#showReferences();
     } catch (error) {
-      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
+      this.#setStatus(`${error.message || error}`, ''error'', tagOf(error));
     }
   }
 
@@ -3521,7 +3586,8 @@ class MtBrowser extends HTMLElement {
     shown.selected = index;
     this.#markReference(index);
     if (row.package === null || row.protocol === null) {
-      this.#setStatus(`${referenceLabel(row).label} is no longer in the image: reopen the list.`, ''error'');
+'.
+		'      this.#setStatus(`${referenceLabel(row).label} is no longer in the image: reopen the list.`, ''error'');
       return;
     }
     const side = row.side === ''class'' ? ''class'' : ''instance'';
@@ -3534,8 +3600,7 @@ class MtBrowser extends HTMLElement {
 
   /**
    * Find class… (slice WS-E10.1): the dialog in the page that matches class names as one types
-'.
-		'   * (code.findClass: case-insensitive, by prefix, by capitals — OC for OrderedCollection — and by
+   * (code.findClass: case-insensitive, by prefix, by capitals — OC for OrderedCollection — and by
    * substring), each listed with its package; choosing one browses it (browseClass).
    */
   findClass() {
@@ -3632,18 +3697,18 @@ class MtBrowser extends HTMLElement {
       this.#selection = { ...this.#selection, protocol: null, selector: null };
       await this.#reloadProtocols(null, null);
       this.#setWarnings(Array.isArray(result.warnings) ? result.warnings : []);
-      this.#setStatus(`Removed the protocol ${protocol} of ${where} and its ${removed.length} method${removed.length === 1 ? '''' : ''s''} (epoch ${result.epoch})${writtenNote(result)}`, ''result'');
+      this.#setStatus(`Removed the protocol ${protocol} of ${where} and its ${removed.length} method${removed.length === 1 ? '''' : ''s''}${writtenNote(result)}`, ''result'');
     } catch (error) {
       const details = error && error.details ? error.details : {};
       if (error && error.tag === ''stale'' && Array.isArray(details.selectors)) {
         await this.#reloadProtocols(protocol, null);
-        this.#setStatus(`Not removed: the protocol ${protocol} holds ${details.selectors.length} method${details.selectors.length === 1 ? '''' : ''s''} now — another change came between; Remove protocol… asks again. [stale]`, ''error'');
+        this.#setStatus(`Not removed: the protocol ${protocol} holds ${details.selectors.length} method${details.selectors.length === 1 ? '''' : ''s''} now — another change came between; Remove protocol… asks again.`, ''error'', ''stale'');
         return;
       }
       if (Array.isArray(details.removed) && details.removed.length > 0) {
         await this.#reloadProtocols(protocol, null);
       }
-      this.#setStatus(refusalText(''Not removed'', error), ''error'');
+      this.#setStatus(refusalText(''Not removed'', error), ''error'', tagOf(error));
     }
   }
 
@@ -3690,7 +3755,8 @@ class MtBrowser extends HTMLElement {
     }
     const references = this.#referencesWanted ?? this.#references;
     if (references !== null) {
-      if (references.operation === ''code.references'') {
+'.
+		'      if (references.operation === ''code.references'') {
         items.push({ kind: ''references'', class: references.name });
       } else {
         items.push({ kind: references.operation === ''code.senders'' ? ''senders'' : ''implementors'', selector: references.selector });
@@ -3705,8 +3771,7 @@ class MtBrowser extends HTMLElement {
       return;
     }
     const items = this.#watchItems();
-'.
-		'    const key = JSON.stringify(items);
+    const key = JSON.stringify(items);
     if (!force && key === this.#watched) {
       return;
     }
@@ -3714,7 +3779,7 @@ class MtBrowser extends HTMLElement {
     client.request(''changes.watch'', { view: VIEW_NAME, items }).catch((error) => {
       if (error && error.tag === ''unknownOperation'') {
         this.#watchFailed = true;
-        this.#setStatus(''This image registers no views (changes.watch): the browser hears of no change made elsewhere.'', ''error'');
+        this.#setStatus(''This image is older than the page: changes made elsewhere don\''t show up here by themselves.'', ''error'');
       } else if (error && error.tag !== ''disconnected'') {
         this.#watched = null;
       }
@@ -3891,7 +3956,8 @@ class MtBrowser extends HTMLElement {
       await this.#openPackageConflict(data.kind === ''packageRemoved'' ? null : undefined);
       return;
     }
-    if (data.kind === ''packageRemoved'') {
+'.
+		'    if (data.kind === ''packageRemoved'') {
       this.#packageEditing = false;
       this.#packageForm = null;
       this.#packagePane.hidden = true;
@@ -3906,10 +3972,9 @@ class MtBrowser extends HTMLElement {
       }
       this.#fillPackageForm(form.name, record);
       this.#setStatus(`${form.name} changed — changed by ${who}: reloaded.`, ''changed'');
-'.
-		'      this.#heading.dataset.changed = ''elsewhere'';
+      this.#heading.dataset.changed = ''elsewhere'';
     } catch (error) {
-      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
+      this.#setStatus(`${error.message || error}`, ''error'', tagOf(error));
     }
   }
 
@@ -3977,7 +4042,7 @@ class MtBrowser extends HTMLElement {
     const removed = data.kind === ''classRemoved'';
     if (editing !== null && editing.klass === data.class && !editing.readOnly && editing.selector !== null && this.#selection.classHash === null) {
       if (this.isDirty) {
-        this.#setStatus(`${data.class} ${removed ? ''was removed'' : `changed (${data.kind})`} by ${who} while you edited ${methodName(editing)}: compare the two below.`, ''changed'');
+        this.#setStatus(`${data.class} ${removed ? ''was removed'' : changeWord(data.kind)} by ${who} while you edited ${methodName(editing)}: compare the two below.`, ''changed'');
         this.#heading.dataset.changed = ''elsewhere'';
         await this.#openMethodConflict(data);
         return;
@@ -3988,13 +4053,13 @@ class MtBrowser extends HTMLElement {
       }
       const changed = await this.#checkOpenEditor();
       if (!changed) {
-        this.#setStatus(`${data.class} changed by ${who} (${data.kind}); ${methodName(editing)} reads as before.`, ''changed'');
+        this.#setStatus(`${data.class} ${changeWord(data.kind)} by ${who}; ${methodName(editing)} reads as before.`, ''changed'');
       }
       return;
     }
     const classEditing = this.#classEditing;
     if (classEditing !== null && classEditing.klass === data.class && this.isClassDirty) {
-      this.#setStatus(`${data.class} ${removed ? ''was removed'' : `changed (${data.kind})`} by ${who} while you edited it: compare the two below.`, ''changed'');
+      this.#setStatus(`${data.class} ${removed ? ''was removed'' : changeWord(data.kind)} by ${who} while you edited it: compare the two below.`, ''changed'');
       this.#heading.dataset.changed = ''elsewhere'';
       await this.#openClassConflict(data);
       return;
@@ -4005,7 +4070,7 @@ class MtBrowser extends HTMLElement {
     }
     if (this.#selection.klass === data.class && this.#selection.classHash === null) {
       await this.#reloadClassInfo();
-      this.#setStatus(`${data.class} changed by ${who} (${data.kind}): reloaded.`, ''changed'');
+      this.#setStatus(`${data.class} ${changeWord(data.kind)} by ${who}: reloaded.`, ''changed'');
       this.#heading.dataset.changed = ''elsewhere'';
     }
   }
@@ -4060,7 +4125,8 @@ class MtBrowser extends HTMLElement {
 
   /**
    * Shows the open Implementors or Senders list: its heading, the note on a special or inlined selector, its methods, More while
-   * some are not shown. Class references shows after its methods those still bound to a removed class of the name, marked
+'.
+		'   * some are not shown. Class references shows after its methods those still bound to a removed class of the name, marked
    * retired, with the answer''s retiredText as the note (slice WS-K43): saving one again with its source rebinds it.
    */
   #showReferences() {
@@ -4068,8 +4134,7 @@ class MtBrowser extends HTMLElement {
     const note = typeof answer.note === ''string'' ? answer.note : (typeof answer.retiredText === ''string'' ? answer.retiredText : null);
     this.#referencesHeading.textContent = referencesHeading(operation, answer, rows.length);
     this.#referencesNote.textContent = note ?? '''';
-'.
-		'    this.#referencesNote.hidden = note === null;
+    this.#referencesNote.hidden = note === null;
     this.#referencesList.replaceChildren(...[...rows, ...retired].map((row, index) => {
       const isRetired = index >= rows.length;
       const { label, detail: plain } = referenceLabel(row);
@@ -4248,7 +4313,8 @@ class MtBrowser extends HTMLElement {
       }
     } else if (event.key === ''Escape'') {
       event.preventDefault();
-      this.#closeMenu(true);
+'.
+		'      this.#closeMenu(true);
     } else if (event.key === ''Tab'') {
       this.#closeMenu(false);
     } else if (event.key.length === 1 && /\S/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -4264,8 +4330,7 @@ class MtBrowser extends HTMLElement {
 
   /**
    * A list''s context menu: the right button on an item selects it (a greyed superclass of another
-'.
-		'   * package is not selected) and opens the pane''s menu at the pointer; on the list itself — Shift+F10
+   * package is not selected) and opens the pane''s menu at the pointer; on the list itself — Shift+F10
    * or the context-menu key where the browser makes a contextmenu event of them, or the right button
    * below the items — at the selected item.
    */
@@ -4323,7 +4388,7 @@ class MtBrowser extends HTMLElement {
 
   /** The shown class was removed in another tab: a pane with unsaved text keeps it — Save then defines the class anew —, any other pane is cleared. */
   #onShownClassRemoved(data) {
-    this.#setStatus(`${data.class} was removed elsewhere (epoch ${data.epoch}): it stays listed as retired while anything holds it.`, ''changed'');
+    this.#setStatus(`${data.class} was removed elsewhere: it stays listed as retired while anything holds it.`, ''changed'');
     if (this.isClassDirty) {
       this.#classEditing = { ...this.#classEditing, mode: ''new'', klass: null };
       this.#heading.dataset.changed = ''elsewhere'';
@@ -4339,8 +4404,8 @@ class MtBrowser extends HTMLElement {
     this.#editing = null;
     this.#fillList(''protocols'', [], null);
     this.#fillList(''selectors'', [], null);
-    this.#showText(`${data.class} was removed elsewhere (epoch ${data.epoch}).`, this.#selection.package ?? ''Browser'');
-    this.#setStatus(`${data.class} was removed elsewhere (epoch ${data.epoch}): it stays listed as retired while anything holds it.`, ''changed'');
+    this.#showText(`${data.class} was removed elsewhere.`, this.#selection.package ?? ''Browser'');
+    this.#setStatus(`${data.class} was removed elsewhere: it stays listed as retired while anything holds it.`, ''changed'');
   }
 
   /**
@@ -4382,7 +4447,7 @@ class MtBrowser extends HTMLElement {
         await this.#reloadProtocols(this.#selection.protocol, this.#selection.selector, true);
       }
     } catch (error) {
-      this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
+      this.#setStatus(`${error.message || error}`, ''error'', tagOf(error));
     } finally {
       this.#updateTools();
     }
@@ -4428,7 +4493,8 @@ class MtBrowser extends HTMLElement {
         selector = this.#selection.selector;
       }
       const shown = this.#fillProtocols(protocols);
-      const found = shown.find((entry) => entry.name === protocol);
+'.
+		'      const found = shown.find((entry) => entry.name === protocol);
       if (found) {
         this.#selection = { ...this.#selection, protocol, selector: null };
         this.#markSelected(''protocols'', protocol);
@@ -4437,8 +4503,7 @@ class MtBrowser extends HTMLElement {
           this.#selection = { ...this.#selection, selector };
           this.#markSelected(''selectors'', selector);
         } else if (!keepEditor && !this.isDirty) {
-'.
-		'          // An editor with unsaved text — a New method pane''s too — is never closed under the user.
+          // An editor with unsaved text — a New method pane''s too — is never closed under the user.
           this.#returnToClass();
         }
       } else {
@@ -4475,7 +4540,9 @@ class MtBrowser extends HTMLElement {
 
   /** code.defineClass of the class pane''s header: a new class, a header change in place, or with `newVersion` a new version; the tree refreshed and the class selected. */
   async #defineClass(editing, definition, comment, newVersion, view = null) {
-    const args = { package: editing.package, definition, comment };
+    // A comment that was never written is none, not an empty one.
+    const blank = comment.trim() === '''' && String(editing.comment ?? '''').trim() === '''';
+    const args = { package: editing.package, definition, comment: blank ? null : comment };
     if (newVersion) {
       args.newVersion = true;
     }
@@ -4524,15 +4591,15 @@ class MtBrowser extends HTMLElement {
       // The second save that overwrote unseen is retired (ADR-035 K.3): a stale save opens the
       // compare view, whose Keep mine saves on theirs as the new base.
       this.#heading.dataset.changed = ''elsewhere'';
-      this.#setStatus(`Not saved: ${error.message} [stale]`, ''error'');
+      this.#setStatus(`Not saved: ${error.message}`, ''error'', ''stale'');
       await this.#openMethodConflict(null);
       return;
     }
     if (tag === ''refused'') {
-      this.#setStatus(refusalText(''Refused before effect'', error), ''error'');
+      this.#setStatus(refusalText(''Not created'', error), ''error'', tagOf(error));
       return;
     }
-    this.#setStatus(`Not saved: ${error.message || error} [${tag}]`, ''error'');
+    this.#setStatus(`Not saved: ${error.message || error}`, ''error'', tag);
     this.#setWarnings(Array.isArray(error.warnings) ? error.warnings : []);
   }
 
@@ -4542,7 +4609,7 @@ class MtBrowser extends HTMLElement {
     const tag = error && error.tag ? error.tag : ''error'';
     if (tag === ''stale'') {
       this.#heading.dataset.changed = ''elsewhere'';
-      this.#setStatus(`Not saved: ${error.message} [stale]`, ''error'');
+      this.#setStatus(`Not saved: ${error.message}`, ''error'', ''stale'');
       const theirs = details.removed === true ? null
         : typeof details.definition === ''string'' ? { definition: details.definition, comment: details.comment ?? '''', state: details.state ?? null, package: this.#classEditing?.package } : undefined;
       await this.#openClassConflict(null, theirs);
@@ -4557,14 +4624,14 @@ class MtBrowser extends HTMLElement {
       this.#setStatus(classificationStatus(view), view.offer ? ''changed'' : ''error'');
       return;
     }
-    this.#setStatus(refusalText(''Not saved'', error), ''error'');
+    this.#setStatus(refusalText(''Not saved'', error), ''error'', tagOf(error));
   }
 
   /** The compile error''s marker under the pane and its position selected in `textarea`. */
   #markCompileError(textarea, source, details, message) {
     this.#marker.textContent = compileErrorMarker(source, details.line, details.column, message);
     this.#marker.hidden = false;
-    this.#setStatus(`Not saved: ${message} [compileFailed]`, ''error'');
+    this.#setStatus(`Not saved: ${message}`, ''error'', ''compileFailed'');
     if (Number.isInteger(details.line)) {
       const offset = offsetOf(source, details.line, details.column);
       textarea.focus();
@@ -4603,7 +4670,8 @@ class MtBrowser extends HTMLElement {
 
   /**
    * The open method editor''s conflict: its method changed — or was made, for a New method pane — by
-   * another writer under unsaved text, or its save was refused stale. Theirs is read again (code.source;
+'.
+		'   * another writer under unsaved text, or its save was refused stale. Theirs is read again (code.source;
    * `theirsMethod` when the caller has it, null for a method that is gone) and the compare view shows
    * the base the editor started from, theirs and yours side by side, with who changed it and when
    * (`data`, the notice or the log''s latest record of the method). Nothing is overwritten: Keep mine,
@@ -4621,11 +4689,10 @@ class MtBrowser extends HTMLElement {
     let theirs = theirsMethod;
     if (theirs === undefined) {
       try {
-'.
-		'        theirs = await client.request(''code.source'', { class: editing.klass, side: editing.side, selector });
+        theirs = await client.request(''code.source'', { class: editing.klass, side: editing.side, selector });
       } catch (error) {
         if (!error || error.tag !== ''notFound'') {
-          this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
+          this.#setStatus(`${error.message || error}`, ''error'', tagOf(error));
           return;
         }
         theirs = null;
@@ -4674,7 +4741,7 @@ class MtBrowser extends HTMLElement {
         theirs = await client.request(''code.class'', classArgs(name, null));
       } catch (error) {
         if (!error || error.tag !== ''notFound'') {
-          this.#setStatus(`${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`, ''error'');
+          this.#setStatus(`${error.message || error}`, ''error'', tagOf(error));
           return;
         }
         theirs = null;
@@ -4777,7 +4844,8 @@ class MtBrowser extends HTMLElement {
 
   /** The open conflict, as plain data: { kind, mode, klass, side, selector, who, base, theirs, yours }, or null. */
   get conflict() {
-    const conflict = this.#conflict;
+'.
+		'    const conflict = this.#conflict;
     if (conflict === null) {
       return null;
     }
@@ -4791,8 +4859,7 @@ class MtBrowser extends HTMLElement {
   /**
    * Keep mine: yours saved over theirs on theirs as the base — the epoch theirs was read at, or
    * absent when theirs is gone —, the replaced text left in view (the compare view''s ''kept'' mode); a
-'.
-		'   * change in the meantime is refused stale again and compared again.
+   * change in the meantime is refused stale again and compared again.
    */
   async keepMine() {
     const conflict = this.#conflict;
@@ -4939,7 +5006,8 @@ class MtBrowser extends HTMLElement {
     } else if (undo.kind === ''class'' && this.#classEditing !== null && this.#classEditing.klass === undo.klass) {
       this.#headerEditor.value = undo.definition;
       this.#commentEditor.value = undo.comment;
-    } else if (undo.kind === ''package'' && this.#packageEditing && this.#packageForm !== null && this.#packageForm.name === undo.name) {
+'.
+		'    } else if (undo.kind === ''package'' && this.#packageEditing && this.#packageForm !== null && this.#packageForm.name === undo.name) {
       this.#packageRequires.value = undo.requires;
       this.#packageComment.value = undo.comment;
     } else {
@@ -4957,8 +5025,7 @@ class MtBrowser extends HTMLElement {
     const applies = undo !== null && (undo.kind === ''method''
       ? this.#editing !== null && this.#editing.klass === undo.klass && this.#editing.side === undo.side && this.#editing.selector === undo.selector
       : undo.kind === ''package''
-'.
-		'        ? this.#packageEditing && this.#packageForm !== null && this.#packageForm.name === undo.name
+        ? this.#packageEditing && this.#packageForm !== null && this.#packageForm.name === undo.name
         : this.#classEditing !== null && this.#classEditing.klass === undo.klass);
     for (const button of this.#undoButtons) {
       button.hidden = !applies;
@@ -5099,7 +5166,8 @@ class MtBrowser extends HTMLElement {
     try {
       while (this.#followPending !== null) {
         const next = this.#followPending;
-        this.#followPending = null;
+'.
+		'        this.#followPending = null;
         const still = () => this.#following !== null && writerOf(next.origin) === this.#following && !this.isDirty && !this.isClassDirty;
         if (!still()) {
           if (this.#following !== null && (this.isDirty || this.isClassDirty)) {
@@ -5113,8 +5181,7 @@ class MtBrowser extends HTMLElement {
         }
       }
     } finally {
-'.
-		'      this.#followRunning = false;
+      this.#followRunning = false;
     }
   }
 
@@ -5267,7 +5334,7 @@ class MtBrowser extends HTMLElement {
       detail: classDetail(entry),
       depth,
       title: entry.retired
-        ? `${entry.name} version ${entry.version ?? 1}, retired: its name no longer finds it — a new version or a removal unbound it (§28.6.6)`
+        ? `${entry.name} version ${entry.version ?? 1}, retired: its name no longer finds it — a new version or a removal unbound it`
         : entry.superclass ? `${entry.name} inherits from ${entry.superclass}` : entry.name,
       data: entry.retired
         ? { name: entry.name, retired: ''true'', version: String(entry.version ?? 1), classHash: String(entry.identityHash) }
@@ -5302,7 +5369,8 @@ class MtBrowser extends HTMLElement {
    */
   #fillProtocols(protocols) {
     this.#protocolEntries = protocols;
-    const { klass, side, classHash } = this.#selection;
+'.
+		'    const { klass, side, classHash } = this.#selection;
     let shown = protocols;
     if (klass !== null && classHash === null) {
       const key = protocolKey(klass, side);
@@ -5317,9 +5385,8 @@ class MtBrowser extends HTMLElement {
       value: entry.name,
       label: entry.name,
       detail: String(entry.selectors.length),
-      title: entry.empty ? `${entry.name}: an empty protocol this tab keeps until a method is saved into it (a protocol exists through its methods'' categories, ADR-005)` : undefined,
-'.
-		'      data: entry.empty ? { selectors: ''[]'', empty: ''true'' } : { selectors: JSON.stringify(entry.selectors) },
+      title: entry.empty ? `${entry.name}: an empty protocol this tab keeps until a method is saved into it (a protocol exists through its methods'' categories)` : undefined,
+      data: entry.empty ? { selectors: ''[]'', empty: ''true'' } : { selectors: JSON.stringify(entry.selectors) },
     })), this.#selection.protocol);
     return shown;
   }
@@ -5356,7 +5423,7 @@ class MtBrowser extends HTMLElement {
     if (info.retired) {
       this.#classEditing = null;
       const lines = [
-        `${info.name} version ${info.version ?? 1} is retired: its name no longer finds it — a new version took the name, or the class was removed (ADR-021 C.5, §28.6.6). Its instances and the code that names it keep it; it is shown read-only.`,
+        `${info.name} version ${info.version ?? 1} is retired: its name no longer finds it — a new version took the name, or the class was removed. Its instances and the code that names it keep it; it is shown read-only.`,
         '''',
         info.definition,
       ];
@@ -5394,7 +5461,7 @@ class MtBrowser extends HTMLElement {
     delete this.#heading.dataset.changed;
     const source = typeof method.source === ''string'' ? method.source : '''';
     const note = method.generated === true
-      ? ''Derived: generated from the class header\''s class-side declarations (ADR-021 F.1) — edit the header instead.''
+      ? ''Derived: generated from the class header\''s class-side declarations — edit the header instead.''
       : retired ? ''A method of a retired version: read-only.'' : null;
     this.#editing = {
       klass, side, selector,
@@ -5505,12 +5572,14 @@ class MtBrowser extends HTMLElement {
     }));
     this.#exportFiles.hidden = files.length < 2;
     this.#exportFiles.value = ''0'';
-    this.#exportText.value = files[0]?.tonel ?? '''';
+'.
+		'    this.#exportText.value = files[0]?.tonel ?? '''';
     this.#exportPane.dataset.files = String(files.length);
     this.#exportPane.hidden = false;
   }
 
   #showText(text, heading) {
+    this.#starting = false;
     this.#heading.textContent = heading;
     delete this.#heading.dataset.changed;
     this.#editing = null;
@@ -5520,18 +5589,16 @@ class MtBrowser extends HTMLElement {
 
   #showError(error) {
     const message = error && error.message ? error.message : String(error);
-    const tag = error && error.tag ? ` [${error.tag}]` : '''';
-    this.#setStatus(`${message}${tag}`, ''error'');
+    this.#setStatus(message, ''error'', tagOf(error));
     this.#heading.textContent = ''Request failed'';
     delete this.#heading.dataset.changed;
     this.#editing = null;
     this.#classEditing = null;
-    this.#showPre(`${message}${tag}`, ''error'');
+    this.#showPre(message, ''error'');
   }
 
   #clearMarker() {
-'.
-		'    this.#marker.textContent = '''';
+    this.#marker.textContent = '''';
     this.#marker.hidden = true;
   }
 
@@ -5544,9 +5611,11 @@ class MtBrowser extends HTMLElement {
     this.#warnings.hidden = warnings.length === 0;
   }
 
-  #setStatus(text, kind) {
+  /** The status line: a sentence for people; an error''s tag, for a program that reads the page, stays off it (`data-tag`). */
+  #setStatus(text, kind, tag = '''') {
     this.#status.textContent = text;
     this.#status.dataset.kind = kind;
+    this.#status.dataset.tag = tag;
   }
 
   /** Keeps the selection (and the classes'' view) for a reload, and every menu''s entries enabled as the selection allows (menuEnabled). */
@@ -5736,7 +5805,8 @@ class MtBrowser extends HTMLElement {
       };
     };
     const header = measure(this.#headerEditor);
-    const comment = measure(this.#commentEditor);
+'.
+		'    const comment = measure(this.#commentEditor);
     return header.height > 0 && comment.height > 0 ? { header, comment, total: header.height + comment.height } : null;
   }
 
@@ -5755,8 +5825,7 @@ class MtBrowser extends HTMLElement {
     this.#updateDivider();
   }
 
-'.
-		'  /** The divider''s ARIA values (the window splitter): the class definition''s per cent of the two panes'' height, now and at either pane''s minimum. */
+  /** The divider''s ARIA values (the window splitter): the class definition''s per cent of the two panes'' height, now and at either pane''s minimum. */
   #updateDivider() {
     const panes = this.#dividerPanes();
     if (panes === null) {
@@ -5925,7 +5994,8 @@ class MtBrowser extends HTMLElement {
     this.#warnings.hidden = true;
 
     this.#exportPane = document.createElement(''div'');
-    this.#exportPane.className = ''mt-browser-export'';
+'.
+		'    this.#exportPane.className = ''mt-browser-export'';
     this.#exportPane.hidden = true;
     const exportBar = document.createElement(''div'');
     exportBar.className = ''mt-toolbar'';
@@ -5942,8 +6012,7 @@ class MtBrowser extends HTMLElement {
       this.#button(''Copy all'', ''Copy every file to the clipboard'', () => this.copyExport(true)),
       this.#button(''Close'', ''Back to the class or method'', () => this.closeExport()),
     );
-'.
-		'    this.#exportText = this.#textarea(''mt-browser-export-text'', ''Tonel text'', 14);
+    this.#exportText = this.#textarea(''mt-browser-export-text'', ''Tonel text'', 14);
     this.#exportText.readOnly = true;
     this.#exportText.hidden = false;
     this.#exportPane.append(exportBar, this.#exportText);
@@ -6050,7 +6119,7 @@ class MtBrowser extends HTMLElement {
     this.#dialogTitle.textContent = find ? ''Find class'' : `New protocol of ${klass}${side === ''class'' ? '' class'' : ''''}`;
     this.#dialogHint.textContent = find
       ? ''Type part of a class name: its beginning, its capitals (OC for OrderedCollection) or any part of it, in any case. Up and Down choose, Enter browses the class in its package.''
-      : ''A protocol exists through its methods\'' categories (ADR-005), and Tonel stores no empty protocol: this tab keeps the new protocol, empty, until a method is saved into it.'';
+      : ''A protocol exists through its methods\'' categories, and Tonel stores no empty protocol: this tab keeps the new protocol, empty, until a method is saved into it.'';
     this.#dialogInput.placeholder = find ? ''OrderedCollection, OC, collection…'' : ''accessing'';
     this.#dialogInput.setAttribute(''aria-label'', find ? ''Class name or part of it'' : ''Name of the protocol'');
     if (find) {
@@ -6092,7 +6161,8 @@ class MtBrowser extends HTMLElement {
     }, FIND_DELAY_MS);
   }
 
-  /** Asks code.findClass for the field''s pattern and lists the classes found, the first chosen; a later search''s answer wins. */
+'.
+		'  /** Asks code.findClass for the field''s pattern and lists the classes found, the first chosen; a later search''s answer wins. */
   async #searchClasses() {
     const pattern = this.#dialogInput.value;
     const generation = ++this.#dialogGeneration;
@@ -6113,13 +6183,12 @@ class MtBrowser extends HTMLElement {
       this.#dialogActive = this.#dialogRows.length > 0 ? 0 : -1;
       this.#renderDialogRows();
       const shown = this.#dialogRows.length;
-'.
-		'      this.#dialogStatus.textContent = answer.total === 0 ? `No class matches ${answer.pattern}.`
+      this.#dialogStatus.textContent = answer.total === 0 ? `No class matches ${answer.pattern}.`
         : shown < answer.total ? `${shown} of ${answer.total} classes — type more to narrow them.`
           : `${answer.total} class${answer.total === 1 ? '''' : ''es''}.`;
     } catch (error) {
       if (generation === this.#dialogGeneration) {
-        this.#dialogStatus.textContent = `${error.message || error}${error && error.tag ? ` [${error.tag}]` : ''''}`;
+        this.#dialogStatus.textContent = `${error.message || error}`;
       }
     }
   }
@@ -6211,6 +6280,7 @@ class MtBrowser extends HTMLElement {
     this.#headerEditor.id = ''browser-class-definition'';
     this.#headerEditor.hidden = false;
     this.#commentEditor = this.#textarea(''mt-browser-comment'', ''Class comment'', 4);
+    this.#commentEditor.placeholder = CLASS_COMMENT_HINT;
     this.#commentEditor.hidden = false;
     for (const textarea of [this.#headerEditor, this.#commentEditor]) {
       textarea.addEventListener(''keydown'', (event) => this.#onClassKeyDown(textarea, event));
@@ -6219,7 +6289,7 @@ class MtBrowser extends HTMLElement {
     this.#divider = this.#buildDivider();
     this.#classBar = document.createElement(''div'');
     this.#classBar.className = ''mt-toolbar mt-browser-classbar'';
-    this.#newVersionButton = this.#button(''Create new version'', ''Define a new class under the name with this header (§28.6.2): the old one is retired, its instances keep it'', () => this.createNewVersion());
+    this.#newVersionButton = this.#button(''Create new version'', ''Define a new class under the name with this header: the old one is retired, its instances keep it'', () => this.createNewVersion());
     this.#newVersionButton.hidden = true;
     const classUndo = this.#button(''Put mine back'', ''Put back the header and comment Take theirs set aside, unsaved, over the image\''s version'', () => this.putMineBack());
     classUndo.hidden = true;
@@ -6260,7 +6330,8 @@ class MtBrowser extends HTMLElement {
     this.#compareButtons = {
       keep: this.#button(''Keep mine'', ''Save yours over theirs, theirs as the base: their text stays in view here'', () => this.keepMine()),
       theirs: this.#button(''Take theirs'', ''Show theirs in the editor; yours is kept in this tab, and Put mine back restores it'', () => this.takeTheirs()),
-      merge: this.#button(''Merge'', ''Edit yours against theirs, theirs as the base; Save saves the merge over theirs'', () => this.merge()),
+'.
+		'      merge: this.#button(''Merge'', ''Edit yours against theirs, theirs as the base; Save saves the merge over theirs'', () => this.merge()),
       close: this.#button(''Close'', ''Close the compare view'', () => this.closeCompare()),
     };
     bar.append(this.#compareHeading, ...Object.values(this.#compareButtons));
@@ -6278,8 +6349,7 @@ class MtBrowser extends HTMLElement {
    * definition. The pointer drags it under pointer capture, and pressing it leaves the focus where
    * it was; with the focus, Up and Down move it by a line of the definition, Home and End to either
    * pane''s minimum, and Enter to the definition''s minimum and back. Its ARIA values are the
-'.
-		'   * definition''s per cent of the two panes'' height, kept current by a ResizeObserver.
+   * definition''s per cent of the two panes'' height, kept current by a ResizeObserver.
    */
   #buildDivider() {
     const divider = document.createElement(''div'');
@@ -6422,7 +6492,8 @@ class MtBrowser extends HTMLElement {
    * The Implementors or Senders list above the source pane (slice WS-E9.1): a heading with what it
    * lists and how many, More while methods are not shown, Close, the note of a special or inlined
    * selector, and the methods as a list box that browses the one chosen; it stays open while its
-   * methods are browsed.
+'.
+		'   * methods are browsed.
    */
   #buildReferencesPane() {
     const pane = document.createElement(''div'');
@@ -6441,8 +6512,7 @@ class MtBrowser extends HTMLElement {
     this.#referencesList = document.createElement(''ul'');
     this.#referencesList.className = ''mt-list mt-browser-references-list'';
     this.#referencesList.setAttribute(''role'', ''listbox'');
-'.
-		'    this.#referencesList.setAttribute(''aria-labelledby'', this.#referencesHeading.id);
+    this.#referencesList.setAttribute(''aria-labelledby'', this.#referencesHeading.id);
     this.#referencesList.tabIndex = 0;
     this.#referencesList.addEventListener(''click'', (event) => {
       const item = event.target.closest(''.mt-list-item'');
@@ -6548,16 +6618,15 @@ function classNotes(info) {
 
 /** The status line of a class change: defined, changed in place, versioned or unchanged, with the classification''s sentence and the files written. */
 function defineStatus(result, view) {
-  const kind = `${result.kind ?? ''identity''}, version ${result.version ?? 1}, epoch ${result.epoch}`;
   const written = writtenNote(result);
   if (result.change === ''classDefined'') {
-    return `Defined ${result.name} in ${result.package} (${kind})${written}`;
+    return `Defined ${result.name} in ${result.package}${written}`;
   }
   if (result.change === ''classVersioned'') {
-    return `Created version ${result.version} of ${result.name} (${kind}): the old version is retired, its instances keep it${written}`;
+    return `Created version ${result.version} of ${result.name}: the old version is retired, its objects keep it${written}`;
   }
   if (result.change === ''classChanged'') {
-    return `Saved ${result.name}: ${view ? view.label : ''an ordinary change, applied in place.''} (epoch ${result.epoch})${written}`;
+    return `Saved ${result.name}: ${view ? view.label : ''an ordinary change, applied in place.''}${written}`;
   }
   return `Nothing changed in ${result.name}: the image already had this header and comment.`;
 }
@@ -6570,18 +6639,22 @@ function classificationStatus(view) {
   }
   if (view.kind === ''descriptorChanging'') {
     return view.offer
-      ? `Not saved: descriptor-changing (${properties}) — Create new version applies it as a new class.`
-      : `Not saved: descriptor-changing (${properties}), and no new version — the reason is below.`;
+      ? `Not saved: the existing class can''t take this change (${properties}). Create new version makes a new class with it.`
+      : `Not saved: the existing class can''t take this change (${properties}), and there is no new version. The reason is below.`;
   }
-  return `Not saved: ${view.kind === ''refused'' ? ''refused'' : view.kind} (${properties}) — the reason is below.`;
+  return `Not saved (${properties}). The reason is below.`;
 }
 
-/** A refusal''s status line: the error''s text, the properties it concerns and its reason or tag. */
+/** A refusal''s status line: what did not happen, the error''s text and the properties it concerns. */
 function refusalText(prefix, error) {
   const details = error && error.details ? error.details : {};
   const properties = Array.isArray(details.properties) && details.properties.length ? ` (${details.properties.join('', '')})` : '''';
-  const tag = error && error.tag ? error.tag : ''error'';
-  return `${prefix}: ${error && error.message ? error.message : String(error)}${properties} [${details.reason ?? tag}]`;
+  return `${prefix}: ${error && error.message ? error.message : String(error)}${properties}`;
+}
+
+/** What kind of refusal `error` is, for the status line''s `data-tag`: its reason, else its tag. */
+function tagOf(error) {
+  return String(error?.details?.reason ?? error?.tag ?? '''');
 }
 
 /** `<conforms: ''F-34.3-047''>` from { selector, arguments }; keyword parts interleave the arguments. */
@@ -7668,7 +7741,7 @@ customElements.define(''mt-approvals'', MtApprovals);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 92288 bytes, in 12 literals of at most 8192 bytes."
+	"web/mt-processes.js, 91918 bytes, in 12 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J, ADR-019 N;
 // docs/use/web-tools.md). Two kinds of facts, labelled as such in the page:
@@ -7982,7 +8055,7 @@ export function describeLevelZero(record) {
     }
     return text;
   });
-  return `${form}: ${parts.join('', '')} — the session''s counts, implementation observations outside the refinement guarantee (§21.6).`;
+  return `${form}: ${parts.join('', '')} — the session''s counts, implementation observations outside the refinement guarantee.`;
 }
 
 /**
@@ -8076,7 +8149,7 @@ export function describeWorkerParts(parts) {
   if (number(''members'') > 0) {
     sentences.push(`${counted(number(''members''), ''worker runs'', ''workers run'')} members of its structured operations`);
   }
-  return sentences.length === 0 ? ''No worker runs it, its attempts or its operations\'' members now'' : `${sentences.join(''; '')} (diagnostics, §31)`;
+  return sentences.length === 0 ? ''No worker runs it, its attempts or its operations\'' members now'' : `${sentences.join(''; '')} (diagnostics)`;
 }
 
 /**
@@ -8545,7 +8618,7 @@ class MtProcesses extends HTMLElement {
         if (key === ''inTransaction'') {
           td.textContent = value === true ? IN_TRANSACTION_TEXT : '''';
           if (value === true) {
-            td.title = ''Runs a transaction — inside an attempt, at its retry point or as a member of a closed-child family —, provisional until it commits: see Provisional attempts (diagnostics, §4.16.7)'';
+            td.title = ''Runs a transaction — inside an attempt, at its retry point or as a member of a closed-child family —, provisional until it commits: see Provisional attempts (diagnostics)'';
           }
         } else if (key === ''workers'') {
           // The owner''s decision D43 (slice WS-E9.2): the workers active for the process — the one
@@ -8557,8 +8630,8 @@ class MtProcesses extends HTMLElement {
           // ADR-037 (slice WS-Y4): the process''s local domain under --low-latency, blank without it.
           td.textContent = Number.isInteger(value) ? value.toLocaleString(''en-US'') : '''';
           td.title = key === ''localWords''
-            ? ''The words of the chunks the process\''s local domain holds now (--low-latency; ADR-037), as its last refill, collection or freeze published them''
-            : ''The freezes of the process\''s local domain so far: by marking (an attempt\''s entry, an unaudited primitive, a native step, the live bound) and whole (the footprint bound) (--low-latency; ADR-037)'';
+            ? ''The words of the chunks the process\''s local domain holds now (--low-latency), as its last refill, collection or freeze published them''
+            : ''The freezes of the process\''s local domain so far: by marking (an attempt\''s entry, an unaudited primitive, a native step, the live bound) and whole (the footprint bound) (--low-latency)'';
         } else {
           td.textContent = value === null || value === undefined ? (key === ''name'' ? ''(unnamed)'' : '''') : String(value);
         }
@@ -8702,7 +8775,7 @@ class MtProcesses extends HTMLElement {
    */
   async closeActor(ref, name = null, confirmed = false) {
     const label = typeof name === ''string'' ? `the actor ''${name}''` : `the actor ${ref}`;
-    if (!confirmed && !window.confirm(`Close ${label}? New messages fail, queued ones never start, and a running turn is cancelled (§15.7).`)) {
+    if (!confirmed && !window.confirm(`Close ${label}? New messages fail, queued ones never start, and a running turn is cancelled.`)) {
       return false;
     }
     this.#setStatus(`Closing ${label}`, ''busy'');
@@ -8764,7 +8837,7 @@ class MtProcesses extends HTMLElement {
           td.textContent = ACTOR_ROLES[value] ?? String(value ?? '''');
         } else if (key === ''turn'') {
           td.textContent = Number.isInteger(value) ? `process ${value}` : ''idle'';
-          td.title = ''The pid of the turn the actor runs now (each turn a fresh process, listed under the actor\''s name above): §31.1\''s pid'';
+          td.title = ''The pid of the turn the actor runs now (each turn a fresh process, listed under the actor\''s name above)'';
         } else {
           td.textContent = value === null || value === undefined ? (key === ''name'' ? ''(unnamed)'' : '''') : String(value);
         }
@@ -8777,7 +8850,7 @@ class MtProcesses extends HTMLElement {
         button.type = ''button'';
         button.className = ''mt-button mt-button-small mt-close-actor'';
         button.textContent = ''Close…'';
-        button.title = ''Close this actor (lifecycle.closeActor): §15.7\''s authorized termination request, through the control this session holds as its principal'';
+        button.title = ''Close this actor (lifecycle.closeActor): a request to end it, through the control this session holds as its principal'';
         button.dataset.ref = String(row.ref);
         button.addEventListener(''click'', () => this.closeActor(row.ref, row.name));
         control.append(button);
@@ -8854,10 +8927,10 @@ class MtProcesses extends HTMLElement {
     // transactions; an image before slice WS-E9.2 answers no level0, and lists none.
     const level0 = Number.isInteger(attempts.level0) ? attempts.level0 : records.filter(isLevelZeroAttempt).length;
     const transactions = Math.max(total - level0, 0);
-'.
-		'    this.#attemptTotals = {
+    this.#attemptTotals = {
       total,
-      byState: { ...(attempts.byState ?? {}) },
+'.
+		'      byState: { ...(attempts.byState ?? {}) },
       retries,
       families,
       members,
@@ -8946,7 +9019,7 @@ class MtProcesses extends HTMLElement {
     tr.dataset.methodClass = typeof row.class === ''string'' ? row.class : '''';
     tr.dataset.slot = Number.isInteger(row.slot) ? String(row.slot) : '''';
     const method = describeAttemptKind(row);
-    tr.title = `A speculative attempt of restricted Level 0 (ADR-022): the send of ${method}, issued ahead of its first observation and run under its owner''s pid — provisional until the owner accepts its result at that observation, or drops it and executes the send itself (§21.6)`;
+    tr.title = `A speculative attempt of restricted Level 0: the send of ${method}, issued ahead of its first observation and run under its owner''s pid — provisional until the owner accepts its result at that observation, or drops it and executes the send itself`;
     const cell = tr.querySelector(''.mt-table-kind'');
     if (cell !== null) {
       const badge = document.createElement(''span'');
@@ -8980,14 +9053,14 @@ class MtProcesses extends HTMLElement {
       mode.dataset.mode = String(row.mode ?? '''');
       mode.textContent = String(row.mode ?? ''member'');
       mode.title = row.mode === ''candidate''
-        ? ''A candidate: started ahead of its predecessors\'' establishment (ADR-020 C.3); validated at its turn''
-        : ''The head: every predecessor was established when it started (ADR-020 C.3)'';
+        ? ''A candidate: started ahead of its predecessors\'' establishment; validated at its turn''
+        : ''The head: every predecessor was established when it started'';
       cell.append('' '', mode);
       if (provisional) {
         const badge = document.createElement(''span'');
         badge.className = ''mt-kind mt-provisional'';
         badge.textContent = ''provisional'';
-        badge.title = ''A candidate outcome, detected when the member completed: provisional until its family\''s owner establishes it in logical order (§20.12.1), when the member leaves this list and its family counts it'';
+        badge.title = ''A candidate outcome, detected when the member completed: provisional until its family\''s owner establishes it in logical order, when the member leaves this list and its family counts it'';
         cell.append('' '', badge);
       }
     }
@@ -9010,7 +9083,7 @@ class MtProcesses extends HTMLElement {
     const badge = document.createElement(''span'');
     badge.className = ''mt-kind mt-family-kind'';
     badge.textContent = ''family'';
-    badge.title = ''A closed-child family (ADR-020): the members of a parallel collection or reduction inside this transaction, established by its owner in logical order'';
+    badge.title = ''A closed-child family: the members of a parallel collection or reduction inside this transaction, established by its owner in logical order'';
     td.append(badge, '' '', text);
     tr.append(td);
     return tr;
@@ -9027,8 +9100,7 @@ class MtProcesses extends HTMLElement {
         if (edge.actor) {
           names.add(edge.actor);
         }
-'.
-		'        if (edge.target) {
+        if (edge.target) {
           names.add(edge.target);
         }
       }
@@ -9036,7 +9108,8 @@ class MtProcesses extends HTMLElement {
     return names;
   }
 
-  /** The pids of the processes on a chain that is a cycle: the waiting ones and their targets. */
+'.
+		'  /** The pids of the processes on a chain that is a cycle: the waiting ones and their targets. */
   #cyclePids() {
     const pids = new Set();
     for (const chain of this.#chainData) {
@@ -9062,7 +9135,7 @@ class MtProcesses extends HTMLElement {
       const cycle = onCycle.has(Number(tr.dataset.pid));
       tr.dataset.cycle = String(cycle);
       if (cycle) {
-        tr.title = ''On a wait cycle: a logical deadlock (§15.9.1)'';
+        tr.title = ''On a wait cycle: a logical deadlock'';
       }
     };
     for (const tr of this.#rows.children) {
@@ -9140,7 +9213,7 @@ class MtProcesses extends HTMLElement {
       tr.dataset.state = row.state ?? '''';
       tr.dataset.cycle = String(row.name !== null && row.name !== undefined && inCycle.has(row.name));
       if (tr.dataset.cycle === ''true'') {
-        tr.title = ''On a wait cycle: a logical deadlock (§15.9.1)'';
+        tr.title = ''On a wait cycle: a logical deadlock'';
       }
       for (const [key] of ACTOR_COLUMNS) {
         const td = document.createElement(''td'');
@@ -9172,7 +9245,7 @@ class MtProcesses extends HTMLElement {
         const badge = document.createElement(''span'');
         badge.className = ''mt-kind mt-cycle'';
         badge.textContent = ''cycle'';
-        badge.title = ''The chain returns to a process or actor already on it: a logical deadlock the runtime does not resolve (§15.9.1)'';
+        badge.title = ''The chain returns to a process or actor already on it: a logical deadlock the runtime does not resolve'';
         head.append(`Chain ${index + 1} `, badge);
       } else {
         head.textContent = `Chain ${index + 1}`;
@@ -9253,14 +9326,14 @@ class MtProcesses extends HTMLElement {
     box.type = ''checkbox'';
     box.addEventListener(''change'', onChange);
     wrapper.append(box, document.createTextNode(` ${label}`));
-'.
-		'    return [wrapper, box];
+    return [wrapper, box];
   }
 
   #build() {
     this.classList.add(''mt-tool'', ''mt-processes'');
     const bar = document.createElement(''div'');
-    bar.className = ''mt-toolbar'';
+'.
+		'    bar.className = ''mt-toolbar'';
     const refreshButton = document.createElement(''button'');
     refreshButton.type = ''button'';
     refreshButton.className = ''mt-button'';
@@ -9295,7 +9368,7 @@ class MtProcesses extends HTMLElement {
     selfKind.className = ''mt-kind'';
     selfKind.dataset.kind = ''lifecycle'';
     selfKind.textContent = ''lifecycle'';
-    selfKind.title = ''Logical lifecycle state the session holds authority for (§8.11.7): lifecycle.self'';
+    selfKind.title = ''Logical lifecycle state the session holds authority for: lifecycle.self'';
     selfHeading.append('' '', selfKind);
     this.#self = document.createElement(''p'');
     this.#self.className = ''mt-processes-self'';
@@ -9317,7 +9390,7 @@ class MtProcesses extends HTMLElement {
     actorsOwnHeading.append('' '', actorsOwnKind);
     const actorsOwnNote = document.createElement(''p'');
     actorsOwnNote.className = ''mt-processes-note'';
-    actorsOwnNote.textContent = ''The session\''s evaluator actor, the server\''s listener and the actors this session\''s evaluations answered (Actor spawn: answers the control), each one row: an actor\''s turns are fresh processes, so its current turn\''s pid changes from turn to turn — the processes table lists that turn under the actor\''s name. Close… is §15.7\''s authorized termination request, offered where this session may make it: only the process that spawned an actor, or the actor itself, may close it (ADR-017 E.2), and an evaluation runs in a turn of its own.'';
+    actorsOwnNote.textContent = ''The session\''s evaluator actor, the server\''s listener and the actors this session\''s evaluations answered (Actor spawn: answers the control), each one row: an actor\''s turns are fresh processes, so its current turn\''s pid changes from turn to turn — the processes table lists that turn under the actor\''s name. Close… asks the actor to end, offered where this session may make it: only the process that spawned an actor, or the actor itself, may close it, and an evaluation runs in a turn of its own.'';
     this.#sessionActorsNote = document.createElement(''p'');
     this.#sessionActorsNote.className = ''mt-processes-note mt-session-actors-count'';
     const actorsOwnTable = document.createElement(''table'');
@@ -9352,7 +9425,7 @@ class MtProcesses extends HTMLElement {
     tableHeading.append('' '', this.#kindBadge());
     const note = document.createElement(''p'');
     note.className = ''mt-processes-note'';
-    note.textContent = ''Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every tab\''s session runs in a task named session <n>, which serves its connection and every tool, and its evaluations in the turns of an actor named session <n> evaluations, which holds its inspector\''s objects (a connection runs in a task named connection <handle> until its session takes it). Cancel… on an evaluation\''s row — this tab\''s too — cancels that evaluation alone (server.cancelEvaluation): its session and its objects go on. Cancel… on another session\''s row cancels that task (server.cancelConnection): the session ends, and its tab reconnects to a new one. Workers counts the workers active for a process now — the one running it, those running its speculative attempts and those running the members of its structured operations, at any depth, so an evaluation running a parallelCollect: over fifteen workers shows 15 —, and the line above the table the busy workers of the total; a process another worker runs is listed with its name and steps. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.'';
+    note.textContent = ''Diagnostics: what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every tab\''s session runs in a task named session <n>, which serves its connection and every tool, and its evaluations in the turns of an actor named session <n> evaluations, which holds its inspector\''s objects (a connection runs in a task named connection <handle> until its session takes it). Cancel… on an evaluation\''s row — this tab\''s too — cancels that evaluation alone (server.cancelEvaluation): its session and its objects go on. Cancel… on another session\''s row cancels that task (server.cancelConnection): the session ends, and its tab reconnects to a new one. Workers counts the workers active for a process now — the one running it, those running its speculative attempts and those running the members of its structured operations, at any depth, so an evaluation running a parallelCollect: over fifteen workers shows 15 —, and the line above the table the busy workers of the total; a process another worker runs is listed with its name and steps. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.'';
     const table = document.createElement(''table'');
     table.className = ''mt-table'';
     table.dataset.local = ''off'';
@@ -9375,18 +9448,18 @@ class MtProcesses extends HTMLElement {
     controlHead.scope = ''col'';
     controlHead.className = ''mt-table-head mt-table-control'';
     controlHead.textContent = ''Server control'';
-'.
-		'    controlHead.title = ''server.cancelEvaluation: cancel a session\''s evaluation alone (slice WS-E9.0); server.cancelConnection: cancel another session\''s task (ADR-021 D.5) — controls of the server, not lifecycle or debug operations'';
+    controlHead.title = ''server.cancelEvaluation: cancel a session\''s evaluation alone; server.cancelConnection: cancel another session\''s task — controls of the server, not lifecycle or debug operations'';
     headRow.append(controlHead);
     thead.append(headRow);
     this.#rows = document.createElement(''tbody'');
     this.#rows.className = ''mt-table-rows'';
-    this.#rows.dataset.count = ''0'';
+'.
+		'    this.#rows.dataset.count = ''0'';
     table.append(thead, this.#rows);
     // The busy workers of the total (diag.workers; the owner''s decision D43, slice WS-E9.2).
     this.#workersLine = document.createElement(''p'');
     this.#workersLine.className = ''mt-processes-note mt-workers-line'';
-    this.#workersLine.title = ''diag.workers: the executor\''s workers by number — busy, polling for work, asleep — never which worker runs what (§31)'';
+    this.#workersLine.title = ''diag.workers: the executor\''s workers by number — busy, polling for work, asleep — never which worker runs what'';
     tableSection.append(tableHeading, note, this.#workersLine, tableScroll);
 
     const attemptsSection = document.createElement(''section'');
@@ -9406,7 +9479,7 @@ class MtProcesses extends HTMLElement {
     attemptsHeading.append('' '', this.#kindBadge(''diag.attempts, diag.levelZero''), '' '', this.#level0Badge);
     const attemptsNote = document.createElement(''p'');
     attemptsNote.className = ''mt-processes-note'';
-    attemptsNote.textContent = ''Diagnostics (§31, §4.16.7): what RuntimeDiagnostics attempts answers — the transactions in progress, whose reads and writes stay provisional until they commit: each with its process, the attempts it discarded so far, its state (running, parked, committing, or retrying at its retry point between two attempts), the wait kind of a parked one, the sizes of its read set, redo buffer and undo log, its open atomicNested: layers and the transaction-local grants it holds; counts and pids, never contents, locations or versions. Inside a transaction a parallel collection or reduction runs its invocations as a family of closed children (§20.1): each family is shown under its parent\''s attempt with its counts, its members below it — head or candidate, running, complete, awaiting their turn or re-executing —, a complete member\''s candidate outcome provisional until the family\''s owner establishes it in logical order (§20.12.1). Under manytalk serve --level0 (restricted Level 0, badge Level 0) the speculative attempts are listed beside the transactions — the owner\''s pid and name, the state (issued, running, done or dropped), the method and its slot — with the session\''s counts above the table: an attempt runs a send ahead of its first observation, which accepts its result or drops it and executes the send itself; counts and names, never a value (§21.6). No logical lifecycle operation shows an attempt, a member or a transaction-local grant.'';
+    attemptsNote.textContent = ''Diagnostics: what RuntimeDiagnostics attempts answers — the transactions in progress, whose reads and writes stay provisional until they commit: each with its process, the attempts it discarded so far, its state (running, parked, committing, or retrying at its retry point between two attempts), the wait kind of a parked one, the sizes of its read set, redo buffer and undo log, its open atomicNested: layers and the transaction-local grants it holds; counts and pids, never contents, locations or versions. Inside a transaction a parallel collection or reduction runs its invocations as a family of closed children: each family is shown under its parent\''s attempt with its counts, its members below it — head or candidate, running, complete, awaiting their turn or re-executing —, a complete member\''s candidate outcome provisional until the family\''s owner establishes it in logical order. Under manytalk serve --level0 (restricted Level 0, badge Level 0) the speculative attempts are listed beside the transactions — the owner\''s pid and name, the state (issued, running, done or dropped), the method and its slot — with the session\''s counts above the table: an attempt runs a send ahead of its first observation, which accepts its result or drops it and executes the send itself; counts and names, never a value. No logical lifecycle operation shows an attempt, a member or a transaction-local grant.'';
     this.#attemptsCount = document.createElement(''p'');
     this.#attemptsCount.className = ''mt-processes-note mt-attempts-count'';
     this.#level0Line = document.createElement(''p'');
@@ -9439,7 +9512,7 @@ class MtProcesses extends HTMLElement {
     actorsHeading.append('' '', this.#kindBadge(''diag.actors, diag.waitChains''));
     const actorsNote = document.createElement(''p'');
     actorsNote.className = ''mt-processes-note'';
-    actorsNote.textContent = ''Diagnostics (§31.1): what RuntimeDiagnostics actors and waitChains answer — counts and pids, never actor contents. A wait chain follows each waiting process through the dependencies the runtime knows (a request to an actor, a future, a mailbox, a structured operation\''s member, and a waiting shared-storage access to a holder of a grant that suspends it); a chain that returns to a process or actor already on it is a cycle, a logical deadlock that the runtime names but does not resolve (§15.9.1), highlighted with the actors, processes and attempts on it.'';
+    actorsNote.textContent = ''Diagnostics: what RuntimeDiagnostics actors and waitChains answer — counts and pids, never actor contents. A wait chain follows each waiting process through the dependencies the runtime knows (a request to an actor, a future, a mailbox, a structured operation\''s member, and a waiting shared-storage access to a holder of a grant that suspends it); a chain that returns to a process or actor already on it is a cycle, a logical deadlock that the runtime names but does not resolve, highlighted with the actors, processes and attempts on it.'';
     const actorsTable = document.createElement(''table'');
     actorsTable.className = ''mt-table mt-actors-table'';
     const actorsHead = document.createElement(''thead'');
@@ -9480,14 +9553,14 @@ class MtProcesses extends HTMLElement {
     collectionsHeading.append('' '', this.#kindBadge(''diag.collections''));
     const collectionsNote = document.createElement(''p'');
     collectionsNote.className = ''mt-processes-note'';
-'.
-		'    collectionsNote.textContent = ''Diagnostics (§29.1, §31): the stop-the-world collector\''s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited, and what asked for them and their pauses in buckets (the System view groups them); counts only.'';
+    collectionsNote.textContent = ''Diagnostics: the stop-the-world collector\''s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited, and what asked for them and their pauses in buckets (the System view groups them); counts only.'';
     this.#collections = document.createElement(''dl'');
     this.#collections.className = ''mt-collections-counters'';
     collectionsSection.append(collectionsHeading, collectionsNote, this.#collections);
 
     // The server''s activity (ADR-035 K.3; slice WS-MV2): what happens to the sessions, as it happens.
-    const activitySection = document.createElement(''section'');
+'.
+		'    const activitySection = document.createElement(''section'');
     activitySection.className = ''mt-processes-section mt-activity'';
     activitySection.dataset.kind = ''diagnostics'';
     const activityHeading = document.createElement(''h3'');
@@ -9520,7 +9593,7 @@ class MtProcesses extends HTMLElement {
     badge.className = ''mt-kind'';
     badge.dataset.kind = ''diagnostics'';
     badge.textContent = ''diagnostics'';
-    badge.title = `Implementation observations outside the logical lifecycle APIs (§31): ${operations}`;
+    badge.title = `Implementation observations outside the logical lifecycle APIs: ${operations}`;
     return badge;
   }
 }
@@ -9531,7 +9604,7 @@ customElements.define(''mt-processes'', MtProcesses);
 
 { #category : #assets }
 WebAssets class >> mtRegionsJs [
-	"web/mt-regions.js, 35963 bytes, in 5 literals of at most 8192 bytes."
+	"web/mt-regions.js, 35839 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-regions>: the region and lease inspector (ADR-018 K, ADR-019 J.9, ADR-008;
 // docs/use/web-tools.md). Two kinds of facts, labelled apart in the page:
@@ -9645,17 +9718,17 @@ const REGION_KINDS = [
   {
     kind: ''owned'',
     title: ''Owned regions'',
-    note: ''An OwnedRegion (§4.12) is owned storage of this connection\''s task, which created it: the''
+    note: ''An OwnedRegion is owned storage of this connection\''s task, which created it: the''
       + '' owner allocates into it (allocateDuring:), reads and writes its objects, registers subregions''
-      + '' and ranges of them (§4.13) and lends them to structured children through an operation\''s''
-      + '' plan (§4.15); no other execution accesses it but under such a borrow. Shown as its owner''
+      + '' and ranges of them and lends them to structured children through an operation\''s''
+      + '' plan; no other execution accesses it but under such a borrow. Shown as its owner''
       + '' inspects it.'',
     empty: ''None kept: evaluate OwnedRegion create, or a doit whose last statement is an OwnedRegion.'',
   },
   {
     kind: ''shared'',
     title: ''Shared regions'',
-    note: ''A SharedRegion (§4.14.5) is a region of ordinary objects shared by every execution: whoever''
+    note: ''A SharedRegion is a region of ordinary objects shared by every execution: whoever''
       + '' holds the SharedRegion may allocate into it (allocateDuring:), and every execution holding a''
       + '' reference to one of its objects may read and write its slots through the objects\'' methods —''
       + '' each read and each write one shared access, linearizable on its own and atomic with others''
@@ -10248,8 +10321,8 @@ class MtRegions extends HTMLElement {
     badge.dataset.kind = kind;
     badge.textContent = kind;
     badge.title = kind === ''lifecycle''
-      ? `Ordinary authority state this connection''s task holds (§4.16.7): ${operations}`
-      : `Implementation observations outside the logical lifecycle APIs (§31): ${operations}`;
+      ? `Ordinary authority state this connection''s task holds: ${operations}`
+      : `Implementation observations outside the logical lifecycle APIs: ${operations}`;
     heading.append('' '', badge);
     const paragraph = document.createElement(''p'');
     paragraph.className = ''mt-processes-note'';
@@ -10294,7 +10367,7 @@ class MtRegions extends HTMLElement {
 
     const regionsSection = this.#section(''lifecycle'', ''This connection\''s regions'', ''lifecycle.regions'',
 '.
-		'      ''Ordinary authority state (§4.16.7): the regions this connection\''s evaluations answered, kept by its session — the owned regions as their owner inspects them, the shared regions as their manager, or any holder, may — with their registrations (subregions and ranges, §4.13) and the ordinary grants lent from them now, reported without claiming that an access is available; a transaction in progress is never shown here. A grant lives while the operation lending it runs, which is the lending tab\''s own evaluation: watch it from another tab, under Leases.'');
+		'      ''Ordinary authority state: the regions this connection\''s evaluations answered, kept by its session — the owned regions as their owner inspects them, the shared regions as their manager, or any holder, may — with their registrations (subregions and ranges) and the ordinary grants lent from them now, reported without claiming that an access is available; a transaction in progress is never shown here. A grant lives while the operation lending it runs, which is the lending tab\''s own evaluation: watch it from another tab, under Leases.'');
     this.#regionsCount = this.#line(''mt-regions-count'');
     this.#regionsList = document.createElement(''div'');
     this.#regionsList.className = ''mt-regions-list'';
@@ -10304,7 +10377,7 @@ class MtRegions extends HTMLElement {
     regionsSection.append(this.#regionsCount, this.#regionsList, this.#regionsProblem);
 
     const leasesSection = this.#section(''diagnostics'', ''Leases'', ''diag.grants'',
-      ''Diagnostics (§31, §4.16.7): what RuntimeDiagnostics leases answers for the whole image — every live lease, borrowed or allocating, with its grant class, state, holder, depth in its lease tree and coverage; counts and pids, never contents. A lease over a shared region\''s subregion or range is listed among the rest; every lease names the region it covers by its domain\''s kind and its diagnostic id (Region: shared, process, actor, image …, with the id the lifecycle part shows; never an address). A grant a plan makes inside a transaction is of the class transactionLocal, with the age of its transaction (ADR-020 I.8): it is shown only here and in Provisional attempts, never under lifecycle (§4.16.7).'');
+      ''Diagnostics: what RuntimeDiagnostics leases answers for the whole image — every live lease, borrowed or allocating, with its grant class, state, holder, depth in its lease tree and coverage; counts and pids, never contents. A lease over a shared region\''s subregion or range is listed among the rest; every lease names the region it covers by its domain\''s kind and its diagnostic id (Region: shared, process, actor, image …, with the id the lifecycle part shows; never an address). A grant a plan makes inside a transaction is of the class transactionLocal, with the age of its transaction: it is shown only here and in Provisional attempts, never under lifecycle.'');
     leasesSection.classList.add(''mt-leases'');
     this.#leasesCount = this.#line(''mt-leases-count'');
     this.#leasesHost = document.createElement(''div'');
@@ -10312,7 +10385,7 @@ class MtRegions extends HTMLElement {
     leasesSection.append(this.#leasesCount, this.#leasesHost);
 
     const scopesSection = this.#section(''diagnostics'', ''Structured operations'', ''diag.grants'',
-      ''Diagnostics (§31): what RuntimeDiagnostics scopes answers — the live task scopes, parallel collections and reductions by kind and state, with their owners and the members not settled yet.'');
+      ''Diagnostics: what RuntimeDiagnostics scopes answers — the live task scopes, parallel collections and reductions by kind and state, with their owners and the members not settled yet.'');
     scopesSection.classList.add(''mt-scopes'');
     this.#scopesCount = this.#line(''mt-scopes-count'');
     this.#scopesHost = document.createElement(''div'');
@@ -10344,7 +10417,7 @@ customElements.define(''mt-regions'', MtRegions);
 
 { #category : #assets }
 WebAssets class >> mtInspectorJs [
-	"web/mt-inspector.js, 39103 bytes, in 5 literals of at most 8192 bytes."
+	"web/mt-inspector.js, 38943 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-inspector>: the object inspector (ADR-021 D.3, ADR-008; docs/use/web-tools.md). It shows one
 // object at a time, reached through the handles the image''s session hands out:
@@ -10404,7 +10477,7 @@ const OBJECT_ROWS = [
   { key: ''identityHash'', title: ''Identity hash'' },
   { key: ''hash'', title: ''Hash'', show: (object) => (object.hash === null || object.hash === undefined ? ''not computable here'' : String(object.hash)) },
   { key: ''isValue'', title: ''Value'', show: (object) => formatValue(object.isValue) },
-  { key: ''retired'', title: ''Retired version'', show: (object) => (object.retired ? ''yes: its name is bound to another class now (§28.6.6)'' : ''no'') },
+  { key: ''retired'', title: ''Retired version'', show: (object) => (object.retired ? ''yes: its name is bound to another class now'' : ''no'') },
   { key: ''descriptor'', title: ''Descriptor'', show: (object) => describeDescriptor(object.descriptor) },
 ];
 const OWNER_KEYS = [''domain'', ''pid'', ''actor'', ''referenceFree''];
@@ -10448,13 +10521,13 @@ export function ownerSentence(owner) {
         : `Owned by the actor whose reference hash is ${owner.actor} (the referenceHash of the Processes view''s Actors).`;
       break;
     case ''shared'':
-      sentence = ''In a shared region of ordinary objects: every execution holding a reference may read and write it (§4.14.5).'';
+      sentence = ''In a shared region of ordinary objects: every execution holding a reference may read and write it.'';
       break;
     case ''image'':
       sentence = ''In region 0, the boot\''s shared storage: the globals, the class-side bindings and their facilities.'';
       break;
     case ''value'':
-      sentence = ''A value: no owner (§4.3).'';
+      sentence = ''A value: no owner.'';
       break;
     case ''runtime'':
       sentence = ''Runtime-protected metadata: a class, a method or another object the runtime keeps.'';
@@ -10499,9 +10572,9 @@ class MtInspector extends HTMLElement {
   #generation = 0;
   #trail = [];
   #ref = null;
+  #state = ''empty'';
 '.
-		'  #state = ''empty'';
-  #object = null;
+		'  #object = null;
   #fields = null;
   #elements = null;
   #owner = null;
@@ -10879,7 +10952,7 @@ class MtInspector extends HTMLElement {
       const refusal = this.#refusal ?? {};
       const className = refusal.className ? `${article(refusal.className) === ''an'' ? ''An'' : ''A''} ${refusal.className}` : ''An object'';
       this.#heading.textContent = `${refusal.className ?? ''Object''} (handle ${this.#ref}), not readable`;
-      this.#lead.textContent = `${className}, not readable from this session${refusal.reason ? ` (${refusal.reason})` : ''''}: its contents belong to another principal or a live grant suspends the access, and every read of the inspector runs under this connection''s task''s authority (§28.2) — nothing of its state is shown.`;
+      this.#lead.textContent = `${className}, not readable from this session${refusal.reason ? ` (${refusal.reason})` : ''''}: its contents belong to another principal or a live grant suspends the access, and every read of the inspector runs under this connection''s task''s authority — nothing of its state is shown.`;
       this.#lead.dataset.kind = ''notReadable'';
       this.#fieldsNote.textContent = '''';
       this.#renderOwner();
@@ -10905,8 +10978,8 @@ class MtInspector extends HTMLElement {
     badge.textContent = kindLabel(object.kind);
     this.#heading.append('' '', badge);
     this.#lead.textContent = object.retired
-      ? ''A retired version: its class\''s name is bound to another class now; the object keeps its class, descriptor and equality (§28.6.6).''
-      : ''Read under this connection\''s task\''s authority through logical reflection (§28.1): no transaction in progress, no address, no other principal\''s contents.'';
+      ? ''A retired version: its class\''s name is bound to another class now; the object keeps its class, descriptor and equality.''
+      : ''Read under this connection\''s task\''s authority through logical reflection: no transaction in progress, no address, no other principal\''s contents.'';
     this.#lead.dataset.kind = object.retired ? ''retired'' : '''';
     this.#renderSummary(object);
     this.#renderId();
@@ -10956,7 +11029,7 @@ class MtInspector extends HTMLElement {
     }
     const observed = this.#observed;
     if (observed === null) {
-      this.#idLine.textContent = ''Object ID: not observed — Observe ID asks for it, and observing an ID reserves it for good (§2.5).'';
+      this.#idLine.textContent = ''Object ID: not observed — Observe ID asks for it, and observing an ID reserves it for good.'';
       this.#idLine.dataset.kind = ''unobserved'';
     } else if (Number.isInteger(observed.id)) {
       this.#idLine.textContent = `Object ID: ${observed.id}`;
@@ -10964,15 +11037,15 @@ class MtInspector extends HTMLElement {
     } else {
       this.#idLine.textContent = `Object ID: none — ${observed.text}`;
       this.#idLine.dataset.kind = ''refused'';
-'.
-		'    }
+    }
   }
 
   #renderFields() {
-    const fields = this.#fields ?? [];
+'.
+		'    const fields = this.#fields ?? [];
     if (fields.length === 0) {
       this.#fieldsNote.textContent = this.#object && this.#object.kind === ''protocol''
-        ? ''No named instance variables: a protocol object keeps its state behind its protocol (§28.2).''
+        ? ''No named instance variables: a protocol object keeps its state behind its protocol.''
         : ''No named instance variables.'';
       return;
     }
@@ -11047,14 +11120,14 @@ class MtInspector extends HTMLElement {
     this.dataset.elementsFrom = String(from);
     if (answer.size === 0) {
       this.#elementsNote.textContent = this.#object && this.#object.kind === ''protocol''
-        ? ''No indexed elements shown: a protocol object keeps its state behind its protocol (§28.2).''
+        ? ''No indexed elements shown: a protocol object keeps its state behind its protocol.''
         : ''No indexed elements.'';
       return;
     }
     const plural = answer.size === 1 ? '''' : ''s'';
     this.#elementsNote.textContent = elements.length === 0
       ? `${answer.size} indexed element${plural}; none from ${from} on.`
-      : `${answer.size} indexed element${plural}; showing ${from}–${last}, ${ELEMENTS_PAGE} a page, read through basicAt: (§28.1); Inspect opens an element with state.`;
+      : `${answer.size} indexed element${plural}; showing ${from}–${last}, ${ELEMENTS_PAGE} a page, read through basicAt:; Inspect opens an element with state.`;
     const table = document.createElement(''table'');
     table.className = ''mt-table mt-inspector-elements'';
     const head = document.createElement(''thead'');
@@ -11145,13 +11218,13 @@ class MtInspector extends HTMLElement {
     badge.dataset.kind = kind;
     badge.textContent = kind;
     badge.title = kind === ''lifecycle''
-      ? `What this connection''s task reads of the objects it holds, under its own authority (§28.1): ${operations}`
-      : `Implementation observations outside the logical lifecycle APIs (§31): ${operations}`;
+      ? `What this connection''s task reads of the objects it holds, under its own authority: ${operations}`
+      : `Implementation observations outside the logical lifecycle APIs: ${operations}`;
     heading.append('' '', badge);
-'.
-		'    const paragraph = document.createElement(''p'');
+    const paragraph = document.createElement(''p'');
     paragraph.className = ''mt-processes-note'';
-    paragraph.textContent = note;
+'.
+		'    paragraph.textContent = note;
     section.append(heading, paragraph);
     return section;
   }
@@ -11172,7 +11245,7 @@ class MtInspector extends HTMLElement {
     bar.className = ''mt-toolbar'';
     this.#backButton = this.#button(''Back'', ''Return to the object shown before this one'', () => this.back());
     this.#refreshButton = this.#button(''Refresh'', ''Ask the image for this object again'', () => this.refresh());
-    this.#idButton = this.#button(''Observe ID'', ''Ask for the numeric object ID: observing it reserves it for good (§2.5), so it is never shown unasked'', () => this.observeId());
+    this.#idButton = this.#button(''Observe ID'', ''Ask for the numeric object ID: observing it reserves it for good, so it is never shown unasked'', () => this.observeId());
     this.#releaseButton = this.#button(''Release'', ''Give the handle back: this session keeps the object no longer'', () => this.releaseObject());
     bar.append(this.#backButton, this.#refreshButton, this.#idButton, this.#releaseButton);
 
@@ -11180,7 +11253,7 @@ class MtInspector extends HTMLElement {
     body.className = ''mt-processes-body mt-inspector-body'';
 
     const objectSection = this.#section(''lifecycle'', ''Object'', ''inspect.object, inspect.id, inspect.release'',
-      ''What this connection\''s task may read of an object it holds — its class, print string, kind, identity hash and hash, whether it is a value and its descriptor, whether its class is a retired version —, never bypassing an authority rule (§28.2): an object another principal owns, or one a live grant suspends, is shown as not readable from this session.'');
+      ''What this connection\''s task may read of an object it holds — its class, print string, kind, identity hash and hash, whether it is a value and its descriptor, whether its class is a retired version —, never bypassing an authority rule: an object another principal owns, or one a live grant suspends, is shown as not readable from this session.'');
     objectSection.classList.add(''mt-inspector-object'');
     this.#heading = document.createElement(''h4'');
     this.#heading.className = ''mt-inspector-heading'';
@@ -11193,7 +11266,7 @@ class MtInspector extends HTMLElement {
     objectSection.append(this.#heading, this.#lead, this.#summary, this.#idLine);
 
     const fieldsSection = this.#section(''lifecycle'', ''Fields'', ''inspect.fields'',
-      ''The named instance variables in slot order, read through instVarAt: (§28.1); a field with state has a handle of its own.'');
+      ''The named instance variables in slot order, read through instVarAt:; a field with state has a handle of its own.'');
     fieldsSection.classList.add(''mt-inspector-fields-section'');
     this.#fieldsNote = document.createElement(''p'');
     this.#fieldsNote.className = ''mt-processes-note mt-inspector-fields-note'';
@@ -11202,7 +11275,7 @@ class MtInspector extends HTMLElement {
     fieldsSection.append(this.#fieldsNote, this.#fieldsHost);
 
     const elementsSection = this.#section(''lifecycle'', ''Elements'', ''inspect.elements'',
-      ''The indexed elements, a page at a time, read through basicSize and basicAt: under this connection\''s task\''s authority (§28.1, §28.2); an element with state has a handle of its own.'');
+      ''The indexed elements, a page at a time, read through basicSize and basicAt: under this connection\''s task\''s authority; an element with state has a handle of its own.'');
     elementsSection.classList.add(''mt-inspector-elements-section'');
     this.#elementsNote = document.createElement(''p'');
     this.#elementsNote.className = ''mt-processes-note mt-inspector-elements-note'';
@@ -11219,7 +11292,7 @@ class MtInspector extends HTMLElement {
     elementsSection.append(this.#elementsNote, pager, this.#elementsHost);
 
     const ownerSection = this.#section(''diagnostics'', ''Owner'', ''diag.owner'',
-      ''Diagnostics (§31): the domain that owns the object as RuntimeDiagnostics ownerOf: answers it — a process with its pid, an actor with its reference hash, a shared region, region 0, a value without owner, runtime metadata — and whether it is reference-free; never a worker, a tag or an address. An implementation observation, not a lifecycle fact: shown for an object this session may not read as well, since it reads none of its contents.'');
+      ''Diagnostics: the domain that owns the object as RuntimeDiagnostics ownerOf: answers it — a process with its pid, an actor with its reference hash, a shared region, region 0, a value without owner, runtime metadata — and whether it is reference-free; never a worker, a tag or an address. An implementation observation, not a lifecycle fact: shown for an object this session may not read as well, since it reads none of its contents.'');
     ownerSection.classList.add(''mt-inspector-owner'');
     this.#ownerText = document.createElement(''p'');
     this.#ownerText.className = ''mt-processes-self mt-inspector-owner-text'';
@@ -11271,7 +11344,7 @@ customElements.define(''mt-inspector'', MtInspector);
 
 { #category : #assets }
 WebAssets class >> mtSystemJs [
-	"web/mt-system.js, 61279 bytes, in 8 literals of at most 8192 bytes."
+	"web/mt-system.js, 60866 bytes, in 8 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/use/web-tools.md "The System
 // reporter"). What the session runs with and what its heap does now, every number an
@@ -11554,7 +11627,7 @@ const HEAP_ROWS = [
   [''carvedWords'', ''Carved in the active semispace'', (v, r, w) => formatWords(v, w)],
   [''touchedWords'', ''Touched or planned, both semispaces'', (v, r, w) => formatWords(v, w)],
   [''sideTableWords'', ''Side tables'', (v, r, w) => formatWords(v, w)],
-  [''switched'', ''Auto\''s switch'', (v) => (v ? ''switched: a compacting heap\''s pages until a full collection returns to the copy (ADR-034 B.2)'' : ''not switched'')],
+  [''switched'', ''Auto\''s switch'', (v) => (v ? ''switched: a compacting heap\''s pages until a full collection returns to the copy'' : ''not switched'')],
   [''collections'', ''Collections'', (v) => formatGeneric(v)],
   [''lastMillis'', ''Last pause'', (v) => formatMillis(v)],
   [''maxMillis'', ''Longest pause'', (v) => formatMillis(v)],
@@ -11566,7 +11639,7 @@ const HEAP_ROWS = [
   [''compactionMaxMillis'', ''Longest compaction\''s pause'', (v) => formatMillis(v)],
   [''switches'', ''Auto\''s switches'', (v) => formatGeneric(v)],
   // ADR-032 E.11.4 part 1 (slice WS-LS2): the low-space level, its episodes and the least room.
-  [''lowSpace'', ''Low space (ADR-032 E.11)'', (v) => (LOW_SPACE_STATES[v] || formatGeneric(v))],
+  [''lowSpace'', ''Low space'', (v) => (LOW_SPACE_STATES[v] || formatGeneric(v))],
   [''lowSpaceEpisodes'', ''Low-space episodes (entries into critical)'', (v, r) => `${formatGeneric(v)} (${formatGeneric(r.lowSpaceCriticals)})`],
   [''lowestRoomWords'', ''Least room of the last episode'', (v, r, w) => (r.lowSpaceEpisodes ? formatWords(v, w) : ''—'')],
 ];
@@ -11608,7 +11681,7 @@ const LOCAL_WORDS_ROWS = [
     : formatGeneric(v))],
 ];
 const LOCAL_FREEZE_ROWS = [
-  [''footprint'', ''Footprint bound — fragmentation pressure (D193 (6))'', (v) => formatGeneric(v)],
+  [''footprint'', ''Footprint bound — fragmentation pressure'', (v) => formatGeneric(v)],
   [''bound'', ''Live bound'', (v) => formatGeneric(v)],
   [''attempt'', ''An attempt\''s entry'', (v) => formatGeneric(v)],
   [''primitive'', ''An unaudited primitive (Freeze row)'', (v) => formatGeneric(v)],
@@ -11675,9 +11748,9 @@ const PAUSE_ROWS = [
   [''hiccups'', ''Hiccups (50 ms and more)'', (v) => formatGeneric(v)],
 ];
 const IDLE_ROWS = [
+  [''on'', ''On (--gc-idle)'', (v) => formatGeneric(v)],
 '.
-		'  [''on'', ''On (--gc-idle)'', (v) => formatGeneric(v)],
-  [''collections'', ''Idle collections'', (v) => formatGeneric(v)],
+		'  [''collections'', ''Idle collections'', (v) => formatGeneric(v)],
   [''waits'', ''Of them, a process waited for'', (v) => formatGeneric(v)],
   [''backstops'', ''The memory backstop\''s compactions'', (v) => formatGeneric(v)],
   [''backstopWaits'', ''Of them, a process waited for'', (v) => formatGeneric(v)],
@@ -11896,9 +11969,9 @@ class MtSystem extends HTMLElement {
       const reply = await client.request(''system.collectGarbage'', { compacting: Boolean(compacting) });
       this.#lastCollection = reply;
       this.#collectLine.textContent = describeCollection(reply, this.#wordBytes());
+      this.#collectLine.dataset.kind = ''result'';
 '.
-		'      this.#collectLine.dataset.kind = ''result'';
-      this.#collectLine.dataset.compacting = String(Boolean(compacting));
+		'      this.#collectLine.dataset.compacting = String(Boolean(compacting));
       await this.refresh();
       return reply;
     } catch (error) {
@@ -12093,9 +12166,9 @@ class MtSystem extends HTMLElement {
         [''millis'', nanos === null ? ''—'' : formatMillis(nanos / 1e6)],
       ]) {
         const td = document.createElement(''td'');
+        td.className = `mt-table-cell mt-system-step-${cls}`;
 '.
-		'        td.className = `mt-table-cell mt-system-step-${cls}`;
-        td.textContent = text;
+		'        td.textContent = text;
         tr.append(td);
       }
       return tr;
@@ -12219,8 +12292,8 @@ class MtSystem extends HTMLElement {
     const never = setting === ''never'';
     this.#compactButton.disabled = never;
     this.#compactButton.title = never
-      ? ''Disabled under --gc-compact never: there a requested compaction copies (ADR-034 B.4); Collect garbage runs the same copy''
-      : ''Run one collection that compacts the heap in place and gives memory back (RuntimeDiagnostics collectGarbageCompacting, ADR-034 B.4): the pause and the heap before and after'';
+      ? ''Disabled under --gc-compact never: there a requested compaction copies; Collect garbage runs the same copy''
+      : ''Run one collection that compacts the heap in place and gives memory back (RuntimeDiagnostics collectGarbageCompacting): the pause and the heap before and after'';
   }
 
   #applySections() {
@@ -12260,7 +12333,7 @@ class MtSystem extends HTMLElement {
     badge.className = ''mt-kind'';
     badge.dataset.kind = ''diagnostics'';
     badge.textContent = ''diagnostics'';
-    badge.title = `Implementation observations outside the logical lifecycle APIs (§31): ${operations} — never facts to decide on`;
+    badge.title = `Implementation observations outside the logical lifecycle APIs: ${operations} — never facts to decide on`;
     return badge;
   }
 
@@ -12308,10 +12381,10 @@ class MtSystem extends HTMLElement {
       ''Ask the image for diag.system now: the options in effect, the heap, the count-up, the counts and the tunables'',
       () => this.refresh());
     const [autoLabel, autoBox] = this.#checkbox(''Auto-refresh every'',
-'.
-		'      ''Ask again at the interval while this view is shown (kept for this tab)'',
+      ''Ask again at the interval while this view is shown (kept for this tab)'',
       () => this.#changeSettings((s) => {
-        s.auto = autoBox.checked;
+'.
+		'        s.auto = autoBox.checked;
       }));
     this.#autoBox = autoBox;
     const intervalSelect = document.createElement(''select'');
@@ -12361,17 +12434,17 @@ class MtSystem extends HTMLElement {
 
     const options = this.#section(''options'', ''Options in effect'',
       ''diag.system (RuntimeDiagnostics workers, seed, levelZeroMode, speculationWindow, ledgerCounts, actorCounts, heap, copyThreads, compactions, methodCache; Actor defaultMailboxCapacity)'',
-      ''Diagnostics (§31): what the session runs with — its runtime options as docs/use/cli.md lists them, read back from inside the image. The copy threads and the compaction setting are the ones in force now: --gc-threads\'' and --gc-compact\''s, or what Tunables set at run time.'');
+      ''Diagnostics: what the session runs with — its runtime options as docs/use/cli.md lists them, read back from inside the image. The copy threads and the compaction setting are the ones in force now: --gc-threads\'' and --gc-compact\''s, or what Tunables set at run time.'');
     options.append(this.#list(''options''));
 
     const heap = this.#section(''heap'', ''The heap now'',
       ''diag.system (RuntimeDiagnostics heap, collections, compactions)'',
-      ''Diagnostics (§29.1, §31): the live words the last collection left, the threshold (the live words and the budget the heap rule placed above them), the words carved and the pages touched or planned as the heap\''s marks hold them, the collections with their pauses and the share of the session\''s wall time spent in them, the compactions and auto\''s switches (ADR-032 E, ADR-034 B), and the heap\''s low-space level with its episodes and least room (ADR-032 E.11). Counts only, never an address.'');
+      ''Diagnostics: the live words the last collection left, the threshold (the live words and the budget the heap rule placed above them), the words carved and the pages touched or planned as the heap\''s marks hold them, the collections with their pauses and the share of the session\''s wall time spent in them, the compactions and auto\''s switches, and the heap\''s low-space level with its episodes and least room. Counts only, never an address.'');
     heap.append(this.#list(''heap''));
 
     const collector = this.#section(''collector'', ''Collections by trigger and pause'',
       ''diag.system (RuntimeDiagnostics collections)'',
-      ''Diagnostics (ADR-032 E, E.10, §29.1, §31): every global collection counted once by what asked for it and once by its pause, at its end — the heap rule\''s threshold, a request, the idle trigger, an image\''s save, the idle trigger\''s memory backstop and, under --low-latency, the young space\''s space 3 full; the pauses in five buckets, 50 ms and more the hiccups. Each column sums to the collections. Counts only.'');
+      ''Diagnostics: every global collection counted once by what asked for it and once by its pause, at its end — the heap rule\''s threshold, a request, the idle trigger, an image\''s save, the idle trigger\''s memory backstop and, under --low-latency, the young space\''s space 3 full; the pauses in five buckets, 50 ms and more the hiccups. Each column sums to the collections. Counts only.'');
     const collectorParts = document.createElement(''div'');
     collectorParts.className = ''mt-system-parts'';
     collectorParts.append(
@@ -12382,12 +12455,12 @@ class MtSystem extends HTMLElement {
 
     const idle = this.#section(''idleTrigger'', ''The idle trigger'',
       ''diag.system (RuntimeDiagnostics idleTrigger)'',
-      ''Diagnostics (ADR-032 E.10, §31): the collections a quiet image ran (on by default under serve and mcp) and those a process waited for, the memory backstop\''s compactions, the quiet gaps it declined by reason, the decisions a timer put off, and the last and the longest idle collection\''s predicted pause against the actual one. Counts only.'');
+      ''Diagnostics: the collections a quiet image ran (on by default under serve and mcp) and those a process waited for, the memory backstop\''s compactions, the quiet gaps it declined by reason, the decisions a timer put off, and the last and the longest idle collection\''s predicted pause against the actual one. Counts only.'');
     idle.append(this.#list(''idleTrigger''));
 
     const local = this.#section(''localSpace'', ''The process-local young space'',
       ''diag.system (RuntimeDiagnostics localSpace)'',
-      ''Diagnostics (ADR-037, §29.1, §31): under --low-latency what is in force, the share of the words allocated locally and those the route left global by reason, the freezes by cause — the footprint bound\''s first, the fragmentation pressure (the administrator\''s decision D193 (6)) —, the local collections, the escapes, the space now, what the global stops took, the Freeze rows that froze the most (B.2\''s audit\''s next candidates) and the checks. Counts only, never an object or an address.'');
+      ''Diagnostics: under --low-latency what is in force, the share of the words allocated locally and those the route left global by reason, the freezes by cause — the footprint bound\''s first, the fragmentation pressure —, the local collections, the escapes, the space now, what the global stops took, the Freeze rows that froze the most and the checks. Counts only, never an object or an address.'');
     this.#localNote = document.createElement(''p'');
     this.#localNote.className = ''mt-processes-note mt-system-local-note'';
     this.#localNote.setAttribute(''role'', ''status'');
@@ -12409,7 +12482,7 @@ class MtSystem extends HTMLElement {
 
     const copy = this.#section(''copyThreads'', ''The copy threads\'' count-up'',
       ''diag.system (RuntimeDiagnostics copyThreads)'',
-      ''Diagnostics (ADR-032 D.3 to D.5, §31): the count-up at the session\''s start — its knee, the break-even volume V₀, the placement, its time and why it ended, its steps — and the threads the last collection copied with, with the observer\''s comparison. The start\''s knee stays reported when Tunables sets the count.'');
+      ''Diagnostics: the count-up at the session\''s start — its knee, the break-even volume V₀, the placement, its time and why it ended, its steps — and the threads the last collection copied with, with the observer\''s comparison. The start\''s knee stays reported when Tunables sets the count.'');
     const stepsTable = document.createElement(''table'');
     stepsTable.className = ''mt-table mt-system-steps'';
     const stepsHead = document.createElement(''thead'');
@@ -12432,14 +12505,14 @@ class MtSystem extends HTMLElement {
     copy.append(this.#list(''copyThreads''), stepsHeading, stepsTable);
 
     const transactions = this.#section(''transactions'', ''Transactions over the session'',
+      ''diag.system (RuntimeDiagnostics transactions)'',
+      ''Diagnostics (attempts and retries, conflict metadata): the session\''s transactions committed, retried — a conflict, or a wait for a grant or a pending state — and aborted by cause, counted where an attempt ends; the Processes view lists the live attempts. Counts only.'');
 '.
-		'      ''diag.system (RuntimeDiagnostics transactions)'',
-      ''Diagnostics (ADR-019 N, §31: attempts and retries, conflict metadata): the session\''s transactions committed, retried — a conflict, or a wait for a grant or a pending state — and aborted by cause, counted where an attempt ends; the Processes view lists the live attempts. Counts only.'');
-    transactions.append(this.#list(''transactions''));
+		'    transactions.append(this.#list(''transactions''));
 
     const jit = this.#section(''jit'', ''The JIT'',
       ''diag.system (RuntimeDiagnostics jit)'',
-      ''Diagnostics (ADR-036, §31): the JIT\''s setting, the code table\''s entries and those compiled, the code\''s bytes against the region\''s size and its limit, the flushes and growths, and the exits from compiled code to the interpreter by cause — counted on each worker, shown only while MANYTALK_JIT_STATS merges them. Counts only, never a method or an address.'');
+      ''Diagnostics: the JIT\''s setting, the code table\''s entries and those compiled, the code\''s bytes against the region\''s size and its limit, the flushes and growths, and the exits from compiled code to the interpreter by cause — counted on each worker, shown only while MANYTALK_JIT_STATS merges them. Counts only, never a method or an address.'');
     const jitParts = document.createElement(''div'');
     jitParts.className = ''mt-system-parts'';
     jitParts.append(
@@ -12450,7 +12523,7 @@ class MtSystem extends HTMLElement {
 
     const counts = this.#section(''counts'', ''Counts'',
       ''diag.system (RuntimeDiagnostics ledgerCounts, actorCounts, weakReferences, levelZero)'',
-      ''Diagnostics (§31, §31.1, §21.6): the admission ledger\''s counts with their capacities, the actors that exist, were reclaimed and may exist, the weak references the collections cleared and, under a Level 0 form, Level 0\''s counts — implementation observations outside the refinement guarantee.'');
+      ''Diagnostics: the admission ledger\''s counts with their capacities, the actors that exist, were reclaimed and may exist, the weak references the collections cleared and, under a Level 0 form, Level 0\''s counts — implementation observations outside the refinement guarantee.'');
     this.#levelZeroPart = this.#part(''Level 0'', this.#list(''levelZero''));
     this.#levelZeroPart.hidden = true;
     const other = this.#part(''Other readings'', this.#list(''other''));
@@ -12468,7 +12541,7 @@ class MtSystem extends HTMLElement {
 
     const tunables = this.#section(''tunables'', ''Tunables'',
       ''diag.system tunables; system.set (RuntimeDiagnostics copyThreads:, compactionSetting:)'',
-      ''Parameters the session may change while it runs, each with its value in force and its allowed range: a new value applies from the next collection, never inside one (ADR-032 B, D.4 and ADR-034 B.1 as amended). Where the runtime refuses a value — copy threads above the processors less one or where a seed must repeat, never while auto has switched or where the heap holds more than never from the start would — the row says why. Diagnostics: no decision of an application may depend on them.'');
+      ''Parameters the session may change while it runs, each with its value in force and its allowed range: a new value applies from the next collection, never inside one. Where the runtime refuses a value — copy threads above the processors less one or where a seed must repeat, never while auto has switched or where the heap holds more than never from the start would — the row says why. Diagnostics: no decision of an application may depend on them.'');
     const tunablesTable = document.createElement(''table'');
     tunablesTable.className = ''mt-table mt-system-tunables'';
     const tunablesHead = document.createElement(''thead'');

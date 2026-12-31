@@ -138,12 +138,25 @@ function rememberSession(id) {
   }
 }
 
+const WORKED_KEY = 'manytalk.worked';
+/** The requests by which somebody works in the image, rather than looks at it. */
+const WORK = ['eval.evaluate', 'code.save', 'code.defineClass', 'code.definePackage'];
+
+function rememberedWork() {
+  try {
+    return localStorage.getItem(WORKED_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The connection to the image. States: 'disconnected' (will reconnect), 'connecting',
  * 'connected', 'unauthorized' (no token, or the token was refused: waits for a new one),
  * 'takenOver' (a newer tab took this tab's session over: waits for reconnectHere or newSession).
  * Local events on `events`: 'client.state' with the new state, 'client.evaluating' with whether
- * an evaluation of the session runs, 'session.attached' with the session (its id left out).
+ * an evaluation of the session runs, 'client.worked' as somebody first evaluates or saves
+ * something, 'session.attached' with the session (its id left out).
  * Server push events are emitted under their own names ('transcript.output', ...);
  * 'eval.completed' only when no request of this page waits for it (a reloaded page).
  */
@@ -164,6 +177,7 @@ export class MtClient {
   #session = null;
   #evaluation = null;
   #resumed = false;
+  #hasWorked = rememberedWork();
 
   constructor(url) {
     this.#url = url;
@@ -189,6 +203,27 @@ export class MtClient {
   /** Whether an evaluation of this tab's session runs: one this page asked for, or after a reload one an earlier page did. */
   get evaluating() {
     return this.#evaluation !== null || this.#resumed;
+  }
+
+  /**
+   * Whether somebody has worked in a page of this address: evaluated or saved something. The browser's
+   * line on where to begin goes by it. Kept beyond the tab (localStorage), a yes and nothing else.
+   */
+  get hasWorked() {
+    return this.#hasWorked;
+  }
+
+  #worked() {
+    if (this.#hasWorked) {
+      return;
+    }
+    this.#hasWorked = true;
+    try {
+      localStorage.setItem(WORKED_KEY, 'yes');
+    } catch {
+      // Storage unavailable: known for this page only.
+    }
+    this.events.emit('client.worked', true);
   }
 
   /** Connects with `token` (or, without an argument, with the token used before). */
@@ -286,6 +321,9 @@ export class MtClient {
       if (op === 'eval.evaluate' && this.evaluating) {
         reject(new MtError('evaluating', 'an evaluation of this session runs: wait for its answer, or cancel it in the Processes view'));
         return;
+      }
+      if (WORK.includes(op)) {
+        this.#worked();
       }
       const id = this.#nextId;
       this.#nextId += 1;
@@ -545,7 +583,7 @@ function showLowSpace(reading) {
   text.textContent = state === 'critical'
     ? `Critical: collections in a row freed almost nothing — the image is at its memory bound (${share}). A larger --heap-limit at the next start, or less held in the image, would help.`
     : state === 'low'
-      ? `Low space: ${share} after a collection (episode ${reading?.episodes ?? '?'}; ADR-032 E.11).`
+      ? `Low space: ${share} after a collection (episode ${reading?.episodes ?? '?'}).`
       : '';
 }
 

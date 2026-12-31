@@ -1795,6 +1795,7 @@ fn serve_body(
     *session.settings.channel_owner.borrow_mut() = Some(pid.0);
     // The setup in slices, the channel's end read between them (the review's m4).
     let setup_started = Instant::now();
+    session.settings.report_to_transcript.set(true);
     let pair = loop {
         if let Some(ended) = channel.input.ended() {
             session.stop_workers();
@@ -1804,8 +1805,15 @@ fn serve_body(
         progress.slice_ended(session.heap.collections());
         match outcome {
             Outcome::Timeout if setup_started.elapsed() < SETUP_LIMIT => {}
-            Outcome::Step(Step::Done(pair)) => break pair,
+            Outcome::Step(Step::Done(pair)) => {
+                crate::serve::port_refused_in_setup(&session, None);
+                break pair;
+            }
             other => {
+                if crate::serve::port_refused_in_setup(&session, config.web_port) {
+                    let port = config.web_port.unwrap_or_default();
+                    return Err(crate::serve::port_refusal(port, "--web-port"));
+                }
                 return Err(format!(
                     "the endpoint could not start: {}",
                     describe(&other)

@@ -1931,12 +1931,142 @@ fn output_nobody_reads_holds_up_no_collection() {
         assert!(out.ends_with("number 5000\n5000\n"), "{flags:?}");
         let err = read_only_after(&image, flags, reports, "collected beside", false);
         assert_eq!(
-            err.matches("Unhandled Error: a report that nobody reads yet\n")
+            err.matches("A future ended with Error: a report that nobody reads yet\n")
                 .count(),
             1500,
             "{flags:?}"
         );
     }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+#[test]
+fn an_error_is_reported_with_its_text_and_who_receives_it() {
+    // §8.3: the report's first line has the text, also the one that four classes of the kernel make
+    // themselves: the same words that `messageText` answers.
+    let Some(image) = kernel("report") else {
+        return;
+    };
+    let reported = |expression: &str| -> Vec<String> {
+        let output = eval(&image, expression);
+        stderr(&output).lines().map(str::to_string).collect()
+    };
+    for (expression, class, text) in [
+        (
+            "nil foo",
+            "MessageNotUnderstood",
+            "Message not understood: foo",
+        ),
+        (
+            "nil at: 1 bar: 2",
+            "MessageNotUnderstood",
+            "Message not understood: at:bar:",
+        ),
+        ("1 / 0", "ZeroDivide", "division by zero"),
+        (
+            "#(1 2) at: 5",
+            "SubscriptOutOfBounds",
+            "subscript out of bounds: 5",
+        ),
+        (
+            "#(1 2) at: 'x'",
+            "SubscriptOutOfBounds",
+            "subscript out of bounds: 'x'",
+        ),
+        ("Dictionary new at: #x", "KeyNotFound", "key not found: #x"),
+        (
+            "Dictionary new at: #at:put:",
+            "KeyNotFound",
+            "key not found: #at:put:",
+        ),
+        (
+            "Dictionary new at: #+",
+            "KeyNotFound",
+            "key not found: #'+'",
+        ),
+        (
+            "Dictionary new at: 'it''s'",
+            "KeyNotFound",
+            "key not found: 'it''s'",
+        ),
+        ("Dictionary new at: $a", "KeyNotFound", "key not found: $a"),
+        (
+            "Dictionary new at: nil",
+            "KeyNotFound",
+            "key not found: nil",
+        ),
+        ("Error signal: 'boom'", "Error", "boom"),
+    ] {
+        let said = reported(expression);
+        assert_eq!(
+            said[0],
+            format!("Unhandled {class}: {text}"),
+            "{expression}"
+        );
+        assert!(
+            said[1].starts_with(&format!("  {class}>>signal")),
+            "{said:?}"
+        );
+        let quoted = text.replace('\'', "''");
+        expect(
+            &image,
+            &format!(
+                "[ {expression} ] on: Error do: [ :e | e return: e messageText = '{quoted}' ]"
+            ),
+            "true",
+        );
+    }
+    assert_eq!(reported("Error signal")[0], "Unhandled Error");
+    // What is no Integer, text or constant is named by its class: no method runs for the report.
+    assert_eq!(
+        reported("Dictionary new at: 3 / 4")[0],
+        "Unhandled KeyNotFound: key not found: a Fraction"
+    );
+    // The class side of a class has its name in the stack.
+    assert_eq!(reported("Error signal")[2], "  Error class>>signal");
+
+    // How a process ends whose error goes on to somebody, who may handle it.
+    let handled = "on: Error do: [ :e | e return: 7 ]";
+    for (expression, first, second) in [
+        (
+            "[ [ 1 / 0 ] future value ]",
+            "A future ended with ZeroDivide: division by zero",
+            "  (the error arrives where its value is asked for)",
+        ),
+        (
+            "[ (Task execute: [ nil foo ]) value ]",
+            "A Task ended with MessageNotUnderstood: Message not understood: foo",
+            "  (the error arrives where its value is asked for)",
+        ),
+        (
+            "[ TaskScope run: [ :scope | scope fork: [ 1 / 0 ]. scope join ] ]",
+            "A child of a task scope ended with ZeroDivide: division by zero",
+            "  (the scope receives the error)",
+        ),
+        (
+            "[ #(0) parallelCollect: [ :n | 1 / n ] ]",
+            "A call of a parallel operation's block ended with ZeroDivide: division by zero",
+            "  (the operation receives the error)",
+        ),
+        (
+            "[ ((Actor spawn: OrderedCollection) reference request: #removeFirst) value ]",
+            "A request to an actor ended with Error: Collection is empty",
+            "  (the error arrives where the reply is asked for)",
+        ),
+    ] {
+        let output = eval(&image, &format!("{expression} {handled}"));
+        assert_eq!(stdout(&output), "7\n", "{expression}");
+        let said = stderr(&output);
+        let lines: Vec<&str> = said.lines().collect();
+        assert_eq!(lines[..2], [first, second], "{expression}");
+        assert!(!said.contains("Unhandled"), "{said}");
+    }
+    // Nobody else learns of the error of a one-way message.
+    let said = reported(
+        "| list | list := (Actor spawn: OrderedCollection) reference. list send: #removeFirst. \
+         (list request: #size) value",
+    );
+    assert_eq!(said[0], "Unhandled Error: Collection is empty");
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 

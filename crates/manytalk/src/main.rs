@@ -99,6 +99,10 @@ fn main() -> ExitCode {
         Ok(command) => cli::run(command),
         Err(message) => {
             errln!("manytalk: {message}\n");
+            if args.is_empty() {
+                err!("{}", cli::BEGIN);
+                return ExitCode::from(2);
+            }
             err!("{}", cli::USAGE);
             #[cfg(windows)]
             err!("{}", cli::ZEROED_SEMISPACES_USAGE);

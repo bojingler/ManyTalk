@@ -38,7 +38,7 @@
 mod common;
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, TcpStream};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -2221,7 +2221,7 @@ fn an_unhandled_callback_error_reaches_the_transcript_not_standard_error() {
         });
         if frame.contains("\"id\":2") {
             reply = Some(frame);
-        } else if frame.contains("Unhandled ZeroDivide") {
+        } else if frame.contains("block ended with ZeroDivide: division by zero") {
             report = Some(frame);
         }
     }
@@ -2236,9 +2236,95 @@ fn an_unhandled_callback_error_reaches_the_transcript_not_standard_error() {
     let (rest, err) = server.finish();
     assert_eq!(rest, "", "unexpected standard output: {rest}");
     assert!(
-        !err.contains("Unhandled"),
+        !err.contains("Unhandled") && !err.contains("ended with"),
         "the report reached standard error: {err}"
     );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// A port that somebody has: `serve` and `mcp --web-port` end with 1 and one line that names the port and
+/// what to do, without the image's report and its stack; a ManyTalk that has it is told from another
+/// program. The port is free again for whoever has it: the question to it leaves its server serving.
+#[test]
+fn a_taken_port_is_said_in_one_line() {
+    let Some(image) = kernel("taken-port") else {
+        return;
+    };
+    let i = image.to_str().unwrap();
+    let refused = |args: &[&str]| -> String {
+        // Standard input stays open: its end would stop `mcp` before it serves.
+        let mut child = manytalk()
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take();
+        let mut said = String::new();
+        (child.stderr.take().unwrap())
+            .read_to_string(&mut said)
+            .unwrap();
+        drop(input);
+        assert_eq!(child.wait().unwrap().code(), Some(1), "{args:?}: {said}");
+        assert!(
+            !said.contains("Unhandled") && !said.contains(">>"),
+            "{said}"
+        );
+        let about: Vec<&str> = said
+            .lines()
+            .filter(|l| l.contains("cannot listen"))
+            .collect();
+        assert_eq!(about.len(), 1, "{said}");
+        about[0].to_string()
+    };
+    // Another program, which accepts nothing and answers nothing.
+    let other = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = other.local_addr().unwrap().port().to_string();
+    assert_eq!(
+        refused(&["serve", "--image", i, "--port", &port]),
+        format!(
+            "manytalk serve: cannot listen on port {port}: another program has it. Add `--port 0` to take a free port"
+        )
+    );
+    let said = refused(&["mcp", "--image", i, "--web-port", &port, "--browser", "on"]);
+    assert!(
+        said.contains(&format!(
+            "cannot listen on port {port}: another program has it"
+        )),
+        "{said}"
+    );
+    assert!(said.contains("Add `--web-port 0`"), "{said}");
+    drop(other);
+
+    let server = Server::start(&image, &[]);
+    let port = server.port.to_string();
+    let said = refused(&["serve", "--image", i, "--port", &port]);
+    assert!(
+        said.contains("another ManyTalk has it already") && said.contains("`--port 0`"),
+        "{said}"
+    );
+    // The supervised form binds the port itself.
+    let project = image.with_file_name("project");
+    copy_tree(&repo_root().join("examples/shapes"), &project);
+    let (p, corpus) = (project.to_str().unwrap(), repo_root().join("corpus"));
+    let k = corpus.to_str().unwrap();
+    let said = refused(&[
+        "serve",
+        "--mcp",
+        "--project",
+        p,
+        "--kernel",
+        k,
+        "--port",
+        &port,
+    ]);
+    assert!(said.contains("another ManyTalk has it already"), "{said}");
+    assert_eq!(
+        status_of(server.port, &format!("/?token={}", server.token)),
+        Some(200)
+    );
+    server.finish();
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 

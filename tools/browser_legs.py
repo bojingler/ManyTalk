@@ -105,6 +105,7 @@ def verdict(flag: str, summary: dict) -> list[str]:
             "connected": summary.get("connection_state") == "connected"
                          and summary.get("connection_state_after") == "connected",
             "the Browser first": summary.get("initial_view") == "browser",
+            "the line on where to begin, until the first evaluation (begin.ok)": bool((summary.get("begin") or {}).get("ok")),
             "3 + 4 answered 7": (summary.get("doIt") or {}).get("kind") == "result"
                                 and (summary.get("doIt") or {}).get("result") == "7",
             "the transcript shows the output": "hi from the browser" in str((summary.get("doIt") or {}).get("transcript")),

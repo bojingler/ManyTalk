@@ -705,6 +705,9 @@ def run_actor_steps(cdp, summary):
 def run_steps(cdp, summary):
     # 0. the page opens on the Browser; switch to the Workspace view through a real menu click
     summary["initial_view"] = cdp.evaluate("(document.querySelector('.mt-menu [aria-selected=\"true\"]') || {}).dataset?.view ?? null")
+    first_pane = "document.querySelector('mt-browser .mt-browser-text').textContent"
+    wait_until(cdp, first_pane + ".includes('packages.')", 10.0)
+    begin = cdp.evaluate(first_pane)
     click_element(cdp, "document.querySelector('.mt-menu [data-view=\"workspace\"]')")
     wait_until(cdp, "!document.getElementById('view-workspace').hidden")
     summary["workspace_view"] = cdp.evaluate("document.querySelector('.mt-menu [aria-selected=\"true\"]').dataset.view")
@@ -723,6 +726,10 @@ def run_steps(cdp, summary):
     # the transcript output arrives after the reply: Transcript service turn -> session queue
     wait_until(cdp, "document.querySelector('mt-transcript pre').textContent.includes('hi from the browser')", 5.0)
     summary["doIt"]["transcript"] = cdp.evaluate("document.querySelector('mt-transcript pre').textContent")
+    # the browser's line on where to begin is there until somebody has worked
+    after = cdp.evaluate(first_pane)
+    summary["begin"] = {"before": begin, "after": after,
+                        "ok": "New here? Press Workspace" in begin and "packages." in after and "New here?" not in after}
     # 2. a real click on the "Do it" button through input events
     rect = json.loads(cdp.evaluate("""
       (() => { const ws = document.querySelector('mt-workspace');
@@ -1862,7 +1869,7 @@ SYNTHETIC_TRANSACTION_ONLY = {
 LEVEL0_LINE = ("Restricted Level 0 (serve --level0): 12 candidate sends, 10 attempts issued, 7 accepted, 1 dropped "
                "(1 by a guard), 3 observations helped, 2 observations waited, 1 rewind, 2 suppressed by the "
                "predictor, 2 live — the session's counts, implementation observations outside the refinement "
-               "guarantee (§21.6).")
+               "guarantee.")
 # How the line names each form of the flag (mt-processes.js's LEVEL0_FORMS; ADR-028 A.2): since
 # slice WS-K12 (O.4) the page shows the line under `serve --level0=broad` too.
 LEVEL0_LINE_PREFIXES = {"restricted": "Restricted Level 0 (serve --level0): ",
@@ -2655,7 +2662,7 @@ METHOD_KINDS = ("methodAdded", "methodChanged", "methodRemoved")
 CLASS_KINDS = ("classDeclared", "classDefined", "classChanged", "classRemoved", "classVersioned", "packageDefined", "packageChanged", "packageRemoved")
 PACKAGE_KINDS = ("packageDefined", "packageChanged", "packageRemoved")
 NEW_CLASS_NAME = "MyClass"
-NEW_CLASS_COMMENT = "I am MyClass: say what I am for, what I hold and who uses me."
+CLASS_COMMENT_HINT = "What the class is for, what it holds, who uses it"
 EDIT_PROTOCOL = "accessing"
 EDIT_REQUIRES = "Kernel-Objects"
 DERIVED_PACKAGE, DERIVED_CLASS, DERIVED_PROTOCOL = "Kernel-Tests", "ClassSideFormsFixture", "class initialization"
@@ -2758,17 +2765,17 @@ def classification_view(classification, comment_changed=False):
         return {"kind": "ordinary", "apply": True, "offer": False, "properties": changed,
                 "label": f"An ordinary change ({', '.join(changed)}): applied in place."}
     if kind == "descriptorChanging":
-        head = f"A descriptor-changing change ({', '.join(properties)}): never applied to the existing class (§28.6.1)"
+        head = f"The existing class can't take this change ({', '.join(properties)})"
         if possible:
             return {"kind": kind, "apply": False, "offer": True, "properties": properties,
-                    "label": f"{head}. Create new version defines a new class under the name with this header (§28.6.2); "
-                             "the old class is retired, and its instances keep it."}
+                    "label": f"{head}. Create new version makes a new class of this name with this header; "
+                             "the old one is retired, and its objects keep it."}
         if subclasses:
             why = (f"a new version of a class with subclasses is refused — {', '.join(subclasses)} "
                    "would stay under the retired class")
         else:
             why = text[text.rindex("; ") + 2:] if "; " in text else text
-        return {"kind": kind, "apply": False, "offer": False, "properties": properties, "label": f"{head}, and no new version: {why}."}
+        return {"kind": kind, "apply": False, "offer": False, "properties": properties, "label": f"{head}, and there is no new version: {why}."}
     if kind == "refused":
         return {"kind": kind, "apply": False, "offer": False, "properties": properties,
                 "label": f"Refused ({', '.join(properties)}): {text}"}
@@ -2830,6 +2837,7 @@ def class_state(cdp):
                return JSON.stringify({ selection: b.selection, classEditing: b.classEditing, classDirty: b.isClassDirty,
                                        paneShown: !pane.hidden, header: b.querySelector('.mt-browser-header').value,
                                        comment: b.querySelector('.mt-browser-comment').value,
+                                       commentHint: b.querySelector('.mt-browser-comment').placeholder,
                                        classification: box.hidden ? null : box.textContent, classificationKind: box.dataset.kind ?? null,
                                        newVersionShown: !newVersion.hidden,
                                        text: pre.hidden ? null : pre.textContent,
@@ -2862,6 +2870,7 @@ def editor_state(cdp):
                                        warnings: [...b.querySelectorAll('.mt-browser-warnings li')].map((li) => li.textContent),
                                        status: b.querySelector('.mt-browser-status').textContent,
                                        statusKind: b.querySelector('.mt-browser-status').dataset.kind,
+                                       statusTag: b.querySelector('.mt-browser-status').dataset.tag,
                                        packages: values('packages'), classes: values('classes'),
                                        protocols: values('protocols'), selectors: values('selectors'),
                                        exportShown: !b.querySelector('.mt-browser-export').hidden,
@@ -3725,7 +3734,7 @@ def writers_steps(first, second, package, klass, selector, suffix, shot_path, ou
     save_through_client(second, klass, theirs3, EDIT_PROTOCOL)
     click_element(first, browser_button("Save"))
     refused = wait_until(first, f"document.querySelector('mt-browser').conflict?.theirs === {json.dumps(theirs3)}", 10.0)
-    status = editor_state(first)["status"]
+    status, tag = (editor_state(first)[key] for key in ("status", "statusTag"))
     image_after_refusal = method_source_of(first, klass, selector).get("source")
     click_element(first, compare_button("Merge"))
     merging = wait_until(first, "document.querySelector('mt-browser').conflict?.mode === 'merge'", 5.0)
@@ -3737,7 +3746,7 @@ def writers_steps(first, second, package, klass, selector, suffix, shot_path, ou
     regained = wait_until(first, f"document.querySelector('mt-browser').gapsHeard > {int(gaps or 0)}", 5.0)
     browser_idle(first)
     out["stale"] = {"status": status, "image_after_refusal": image_after_refusal, "image": image,
-                    "ok": bool(refused) and "[stale]" in status and image_after_refusal == theirs3 and bool(merging)
+                    "ok": bool(refused) and tag == "stale" and status.startswith("Not saved") and "[" not in status and image_after_refusal == theirs3 and bool(merging)
                           and bool(merged) and image == mine2 and bool(regained)}
 
     # (e) the protocol field counts as unsaved text
@@ -4117,7 +4126,7 @@ def edit(page_url, shot_path):
         wait_until(first, "document.querySelector('mt-browser').classEditing?.mode === 'new'")
         state = class_state(first)
         template = {"header": state["header"], "comment": state["comment"],
-                    "ok": state["header"] == new_class_template(package) and state["comment"] == NEW_CLASS_COMMENT
+                    "ok": state["header"] == new_class_template(package) and state["comment"] == "" and state["commentHint"] == CLASS_COMMENT_HINT
                           and state["paneShown"] and "(new class)" in state["heading"]}
         set_class_pane(first, value_class_header(klass, package, ["x"]), "A point the browser check defines.")
         hear_gaps(first)
@@ -4128,7 +4137,7 @@ def edit(page_url, shot_path):
         seen = wait_until(second, has_item("classes", klass), 10.0)
         result["define_class"] = {"template": template, "status": state["status"], "header": state["header"], "heading": state["heading"],
                                   "other_tab": bool(seen), "gaps": heard["gaps"],
-                                  "ok": template["ok"] and own_status(state["status"], heard, f"Defined {klass} in {package} (value, version 1")
+                                  "ok": template["ok"] and own_status(state["status"], heard, f"Defined {klass} in {package}")
                                         and "#fields : [ #x ]" in state["header"] and state["comment"] == "A point the browser check defines."
                                         and "version 1" in state["heading"]
                                         and any(item["value"] == klass and item["selected"] for item in state["classes"]) and bool(seen)}
@@ -4162,7 +4171,7 @@ def edit(page_url, shot_path):
         not_installed = method_source_of(first, klass, broken)
         result["compile_error"] = {"marker": state["marker"], "expected": expected, "status": state["status"],
                                    "ok": state["marker"] == expected and state["statusKind"] == "error"
-                                         and "compileFailed" in state["status"] and not_installed.get("error") == "notFound"}
+                                         and state["statusTag"] == "compileFailed" and not_installed.get("error") == "notFound"}
         set_editor(first, edit_method_source(suffix))
         hear_gaps(first)
         click_element(first, browser_button("Save"))
@@ -4472,9 +4481,9 @@ def inspector_owner_sentence(owner):
                     f"Owned by the actor whose reference hash is {owner['actor']} (the referenceHash of the Processes view's Actors).")
     else:
         sentence = {
-            "shared": "In a shared region of ordinary objects: every execution holding a reference may read and write it (§4.14.5).",
+            "shared": "In a shared region of ordinary objects: every execution holding a reference may read and write it.",
             "image": "In region 0, the boot's shared storage: the globals, the class-side bindings and their facilities.",
-            "value": "A value: no owner (§4.3).",
+            "value": "A value: no owner.",
             "runtime": "Runtime-protected metadata: a class, a method or another object the runtime keeps.",
             "readOnly": "A read-only identity object: a literal or a descriptor.",
             "escrow": "A transfer unit in escrow, between its producer and its recipient.",

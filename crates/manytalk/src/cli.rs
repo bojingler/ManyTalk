@@ -40,6 +40,8 @@ run and test also under the parallel executor)
 
 Usage: manytalk [runtime options] <command> [args]
 
+To begin: manytalk serve --open, and the page docs/learn/01-the-first-expression.md
+
 Commands:
   new <path>                      make the folder of a new project of your own
   build <corpus-dir> -o <image>   compile the corpus into an image
@@ -208,6 +210,13 @@ Runtime options (before or after the command; ADR-011 A): for run, test, serve a
                             loads
 "
 );
+
+/// What `manytalk` alone says after its error: where to begin, and where the commands are. The general
+/// help would push both off the screen.
+pub const BEGIN: &str = "\
+To begin: manytalk serve --open, and the page docs/learn/01-the-first-expression.md
+All commands: manytalk help
+";
 
 /// The Windows build's runtime option `--zeroed-semispaces` in the general help, printed after
 /// [`USAGE`]'s runtime options (ADR-027 B.2, the owner's decision D62): the option is in the

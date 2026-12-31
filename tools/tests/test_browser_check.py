@@ -350,19 +350,18 @@ class ClassificationViewTest(unittest.TestCase):
     def test_a_descriptor_changing_change_offers_a_new_version_when_one_is_possible(self):
         view = bc.classification_view(classification("descriptorChanging", ["fields"]))
         self.assertEqual((view["apply"], view["offer"]), (False, True))
-        self.assertTrue(view["label"].startswith("A descriptor-changing change (fields): never applied to the existing class (§28.6.1). "
-                                                 "Create new version"))
+        self.assertTrue(view["label"].startswith("The existing class can't take this change (fields). Create new version"))
 
     def test_without_a_new_version_the_subclasses_are_named(self):
         view = bc.classification_view(classification("descriptorChanging", ["instanceVariables"], False, ["Child", "Other"]))
         self.assertEqual((view["apply"], view["offer"]), (False, False))
-        self.assertTrue(view["label"].endswith("and no new version: a new version of a class with subclasses is refused — "
+        self.assertTrue(view["label"].endswith("and there is no new version: a new version of a class with subclasses is refused — "
                                                "Child, Other would stay under the retired class."))
         view = bc.classification_view(classification(
             "descriptorChanging", ["instanceVariables"], False,
             text="a descriptor-changing change of Foo (instanceVariables): never applied to the existing class (§28.6.1); "
                  "a new version recompiles the methods from their sources, which this image does not keep (manytalk build --no-sources)"))
-        self.assertTrue(view["label"].endswith("and no new version: a new version recompiles the methods from their sources, "
+        self.assertTrue(view["label"].endswith("and there is no new version: a new version recompiles the methods from their sources, "
                                                "which this image does not keep (manytalk build --no-sources)."))
 
     def test_a_refused_change_says_why(self):
@@ -383,10 +382,10 @@ class ClassificationViewTest(unittest.TestCase):
 
     def test_the_mirror_words_the_labels_as_the_page_does(self):
         for fragment in ("No change: the header reads as the class is.", "): applied in place.",
-                         "never applied to the existing class (§28.6.1)",
-                         "Create new version defines a new class under the name with this header (§28.6.2); the old class is retired, and its instances keep it.",
+                         "The existing class can't take this change (",
+                         "Create new version makes a new class of this name with this header; the old one is retired, and its objects keep it.",
                          "a new version of a class with subclasses is refused — ", " would stay under the retired class",
-                         ", and no new version: ", "Refused (", "Not classified (", "'no kind'"):
+                         ", and there is no new version: ", "Refused (", "Not classified (", "'no kind'"):
             self.assertIn(fragment, BROWSER_JS)
 
 
@@ -400,7 +399,9 @@ class NewClassAndListTest(unittest.TestCase):
         self.assertIn("#category : 'O''Brien'", bc.new_class_template("O'Brien"))
         for line in ("'Class {'", "'\\t#superclass : #IdentityObject,'", "'\\t#instVars : [ ],'"):
             self.assertIn(line, BROWSER_JS)
-        self.assertIn(f"const NEW_CLASS_COMMENT = '{bc.NEW_CLASS_COMMENT}';", BROWSER_JS)
+        self.assertIn(f"const CLASS_COMMENT_HINT = '{bc.CLASS_COMMENT_HINT}';", BROWSER_JS)
+        # A comment nobody wrote is saved as none.
+        self.assertIn("comment: blank ? null : comment };", BROWSER_JS)
         self.assertIn(f"const NEW_CLASS_NAME = '{bc.NEW_CLASS_NAME}';", BROWSER_JS)
 
     def test_a_retired_class_is_marked_with_its_version(self):
@@ -597,7 +598,7 @@ class MenusMirrorTest(unittest.TestCase):
                      "return realPackage && state.kernelPackage !== true;",
                      "export function menuReason(action, state) {",
                      "return `${UNPACKAGED} holds the classes declared at run time: it has no record to edit`;",
-                     "return `${state.package} is a package of the kernel: under a project its record is the release's and is never changed (ADR-035 B.5)`;",
+                     "return `${state.package} is a package of the kernel: under a project its record is the release's and is never changed`;",
                      "return `requires ${(requires ?? []).join(' ') || '(none)'}\\n\\n${comment ?? ''}`;",
                      "const PROTOCOLS_KEY = 'manytalk.browser.protocols';",
                      "sessionStorage.setItem(SELECTION_KEY, JSON.stringify({ ...selection, hierarchy }));"):
@@ -829,7 +830,7 @@ class InspectorMirrorTest(unittest.TestCase):
         self.assertEqual(bc.inspector_owner_sentence({"domain": "actor", "pid": None, "actor": 99, "referenceFree": False}),
                          "Owned by the actor whose reference hash is 99 (the referenceHash of the Processes view's Actors).")
         self.assertEqual(bc.inspector_owner_sentence({"domain": "value", "pid": None, "actor": None, "referenceFree": True}),
-                         "A value: no owner (§4.3). Reference-free.")
+                         "A value: no owner. Reference-free.")
         self.assertEqual(bc.inspector_owner_sentence({"domain": "later"}), "Owned by the domain later.")
         self.assertEqual(bc.inspector_owner_sentence(None), "")
         for domain in ("shared", "image", "value", "runtime", "readOnly", "escrow", "discarded", "retired"):
@@ -1140,7 +1141,7 @@ class Level0RenderingAssessmentTest(unittest.TestCase):
     def test_the_line_is_the_pages(self):
         source = (Path(__file__).resolve().parents[2] / "web" / "mt-processes.js").read_text(encoding="utf-8")
         self.assertIn("return `${form}: ${parts.join(', ')} — the session's counts, "
-                      "implementation observations outside the refinement guarantee (§21.6).`;", source)
+                      "implementation observations outside the refinement guarantee.`;", source)
         # Each form's opening, as LEVEL0_LINE_PREFIXES has it (slice WS-K12, ADR-028 O.4).
         for mode, prefix in bc.LEVEL0_LINE_PREFIXES.items():
             self.assertIn(f"  {mode}: '{prefix[:-2]}',", source)
@@ -1501,7 +1502,7 @@ class SeveralWritersTest(unittest.TestCase):
         # One run in a release gate met it: the class was defined and the line told of a gap.
         gap = "Reloaded what the browser shows: the stream of changes had a gap."
         unheard = "Reloaded what the browser shows: 8 changes went by unheard."
-        told = "Defined Point in Shapes (value, version 1, epoch 2)"
+        told = "Defined Point in Shapes — wrote Shapes/Point.class.st"
         heard = {"gaps": 1, "statuses": ["Saving…", told, gap, unheard]}
         self.assertTrue(bc.own_status(told, {"gaps": 0, "statuses": [told]}, "Defined Point"))
         for notice in (gap, unheard):

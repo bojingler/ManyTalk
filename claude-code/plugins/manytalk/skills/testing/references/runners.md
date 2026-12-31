@@ -101,7 +101,7 @@ run, a superclass's own on the superclass too.
 | `FAIL: [seed 1] Expected 10 but was 9` | an assertion failed |
 | `FAIL: [seed 1] in child 2: Expected 10 but was 9` | an assertion failed in a child of the test, the second fork; `in child 2 of the parallel collection` is the second element's callback |
 | `ERROR: … ScopeFailure: the task scope failed: 2 child failure(s) …; in child 1: Error: no ink; in child 2: failed assertion: …` | something else failed in a child, whatever failed beside it |
-| `ERROR: [seed 1] Unhandled ZeroDivide…` | another exception left the test |
+| `ERROR: [seed 1] Unhandled ZeroDivide: division by zero` | another exception left the test |
 | `ERROR: [seed 1] deadlock: process 10 awaiting #never` | every process was parked |
 | `ERROR: [seed 1] timeout after 3 s (process 9 runnable)` | past `--timeout`, or the parallel executor's 10 s |
 | `skipped: <reason>` | `skip:` |

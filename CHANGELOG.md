@@ -136,6 +136,22 @@ them now: rename yours.
 
 ### Changed
 
+- **The report of an error names what went wrong, and who receives it** (§8.3; ADR-011's amendment). `manytalk run --eval
+  'nil foo'` said `Unhandled MessageNotUnderstood`; now `Message not understood: foo` follows. So it is for `ZeroDivide`,
+  `KeyNotFound` and `SubscriptOutOfBounds`, in `run`, in `test` and in the transcript, and in `run` and `test` for a
+  class of your own that makes its text in `description` or `messageText`. An error in a future, a `Task`, a child of
+  a task scope, a call of a parallel operation's block or a request to an actor no longer reads `Unhandled …`, for the
+  program may handle it where it arrives: `A future ended with ZeroDivide: division by zero`, and in the next line `(the error
+  arrives where its value is asked for)`. The error of a one-way message is `Unhandled`, as before: nobody else learns of
+  it. A program that looks for `Unhandled` in the output of its processes finds fewer lines now.
+- **A port that is taken is said in one line** by `serve` and `mcp`, with what to do: `cannot listen on port 8765: another
+  ManyTalk has it already. … or add `--port 0` to start a second one`. It was the image's error with its stack. The exit
+  status is 1, as before.
+- **`manytalk` and `manytalk --help` say where to begin.** `manytalk` alone prints only that and how to list the commands, no
+  longer the whole help.
+- **The browser speaks to people.** Its empty pane says where to begin, until somebody has worked. The line at the bottom
+  has no epochs, operations and error tags any more (`Defined Account in Bank`); a tag is in the line's `data-tag`. A new
+  class's comment begins empty, and one that nobody writes is saved as none; it was saved as `I am MyClass: …`.
 - **A project without any test is no failure for `manytalk test --project`.** It says `0 tests` and that the project has
   none yet, and ends with 0, where it said `no test matches` and ended with 1. A `--filter` that keeps no test still ends
   with 1.

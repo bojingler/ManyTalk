@@ -217,7 +217,7 @@ standard error), runs the tests of the application's packages, one line each, an
 
 ```text
 Shapes-Tests.ShapesTest>>testArea ... ok
-Shapes-Tests.ShapesTest>>testErrs ... ERROR: [seed 1] Unhandled MessageNotUnderstood
+Shapes-Tests.ShapesTest>>testErrs ... ERROR: [seed 1] Unhandled MessageNotUnderstood: Message not understood: frobnicate
 Shapes-Tests.ShapesTest>>testFails ... FAIL: [seed 1] Expected 10 but was 9
 Shapes-Tests.ShapesTest>>testParks ... ERROR: [seed 1] deadlock: process 10 awaiting #never
 Shapes-Tests.ShapesTest>>testSkips ... skipped: needs a later release
@@ -254,9 +254,9 @@ Exit status 0 when every test passed or skipped, 1 when one failed or erred or n
   served image).
 - **The message**: the assertion's text (`Expected 9 but was 10`, your description), the error's
   message, or the limit. For a child of the test it says which: `in child 2: Expected 9 but was 10`
-  (section 7). An error whose exception carries no text shows its class only
-  (`#MessageNotUnderstood` in `run_tests`, `Unhandled MessageNotUnderstood` in `manytalk test`);
-  evaluate the failing statement in a workspace to see `Message not understood: frobnicate`.
+  (section 7). `manytalk test` names a message that was not understood (`Unhandled MessageNotUnderstood:
+  Message not understood: frobnicate`). `run_tests` shows only the class of an error without a text of
+  its signaller's (`#MessageNotUnderstood`); evaluate the failing statement in a workspace to see it.
 - **The stack** (`run_tests` only): the logical frames from the failure outward to the test
   method, innermost first, the signal's and `TestCase`'s assertion frames left out, at most 20. For an
   assertion in a child they begin where the scope or the collection failed in the test:

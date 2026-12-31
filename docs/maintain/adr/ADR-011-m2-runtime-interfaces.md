@@ -5229,3 +5229,28 @@ No layout changes. An export without such a cause allocates nothing more.
 Tests: `ChildFailureExportTest`, in the outcome of a process, after a transaction and after a closed child: what a
 cause keeps, the bound and its marks, a reference that the recipient may not have, a failure of the operation itself,
 and a fault at every allocation of the reporting.
+
+## Amendment (the report of an unhandled exception, 2026-12-31)
+
+The report that `Interpreter::describe_exception` makes at a process's end (§8.3) is read by whoever runs the
+program, and it had two gaps for them. It named `MessageNotUnderstood`, `ZeroDivide`, `KeyNotFound` and
+`SubscriptOutOfBounds` without their text, since these classes make it in `description` and the report reads the slot
+`messageText` alone (the fix notes of WS-K39). And it began with "Unhandled" for every process, also for a future whose
+error the program then handled where it asked for the value.
+
+- **The text of the four classes** is made in the runtime from the field that their `description` reads
+  (`text_of_exception`): the selector, the key or the index. An Integer, a Character, a String, a Symbol, `nil` and a
+  Boolean stand there as they print; anything else has its class. The runtime now knows the place of these fields.
+  `an_error_is_reported_with_its_text_and_who_receives_it` compares each text with `messageText`.
+- **No method runs for the report**, of the kernel or of the program: the process is ending, and what it called could
+  fail, wait or not end, with the outcome its creator waits for held back. So the report of an exception whose class of the
+  program's makes its text has the class alone. `manytalk run` and `manytalk test` ask the exception of the process they
+  wait for once it has ended, for a second at most (`Session::completed_first_line`).
+- *Not chosen*: storing the text as the exception is signalled, which costs every signal a String, crosses boundaries
+  with it and makes `signalerText` answer a text that no signaller gave.
+- **How the process ended** is the report's beginning (`Ending`): a future, a Task, a child of a task scope, a call of
+  a parallel operation's block or a request to an actor "ended with" the error, and a second line says who receives it.
+  That is true at this moment, whether or not somebody handles it later. "Unhandled" is left for the process that a
+  command waits for, for a one-way message and for the turn that makes an actor, whose errors nobody else receives.
+  No report is delayed or left out.
+- A class's own side has its name in the stack, `Error class>>signal`, where `?>>signal` stood.

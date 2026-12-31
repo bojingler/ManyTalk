@@ -4655,17 +4655,17 @@ fn a_loan_that_begins_while_an_exception_is_described_leaves_its_type_tag_alone(
 #[test]
 fn the_report_of_an_unhandled_exception_shows_a_completed_text_alone() {
     for (text, report) in [
-        ("'a String'", "Unhandled Error: a String"),
-        ("#aSymbol", "Unhandled Error: aSymbol"),
-        ("nil", "Unhandled Error"),
-        ("42", "Unhandled Error"),
-        ("ByteBuffer new: 3", "Unhandled Error"),
+        ("'a String'", "A future ended with Error: a String"),
+        ("#aSymbol", "A future ended with Error: aSymbol"),
+        ("nil", "A future ended with Error"),
+        ("42", "A future ended with Error"),
+        ("ByteBuffer new: 3", "A future ended with Error"),
         (
             "shared allocateDuring: [ ByteBuffer new: 3 ]",
-            "Unhandled Error",
+            "A future ended with Error",
         ),
-        ("#[ 97 98 99 ]", "Unhandled Error"),
-        ("Array with: 'a String'", "Unhandled Error"),
+        ("#[ 97 98 99 ]", "A future ended with Error"),
+        ("Array with: 'a String'", "A future ended with Error"),
     ] {
         let signal = format!(
             "| shared | shared := SharedRegion create. \
@@ -4685,7 +4685,7 @@ fn the_report_of_an_unhandled_exception_shows_a_completed_text_alone() {
         ),
         "0",
     );
-    assert_eq!(reports, [b"Unhandled Error"]);
+    assert_eq!(reports, [b"A future ended with Error"]);
 }
 
 /// The same for the exception itself: the default action has asked for it, and then the restart that was
@@ -4711,7 +4711,10 @@ fn a_loan_that_begins_before_the_report_of_an_exception_leaves_out_its_text() {
         ("data yourself", "data yourself"),
         "0",
     );
-    assert_eq!(reports, [b"Unhandled ProjectionPairFailureFixture"]);
+    assert_eq!(
+        reports,
+        [b"A future ended with ProjectionPairFailureFixture"]
+    );
 }
 
 /// The report of a process that has settled, for a command that has shown none: it may still read its own.

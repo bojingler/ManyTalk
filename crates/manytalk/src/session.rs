@@ -2256,18 +2256,7 @@ impl Session {
     }
 
     /// Re-arms the settled process `pid` with the send of `selector` (by name) to `receiver`,
-    /// re-admits it and runs it with the step budget.
-    pub fn send(
-        &mut self,
-        pid: Pid,
-        receiver: Oop,
-        selector: &str,
-        args: &[Oop],
-    ) -> Result<Outcome, VmError> {
-        self.send_with(pid, receiver, selector, args, Some(STEP_BUDGET), None)
-    }
-
-    /// [`send`](Self::send) with an explicit budget and deadline.
+    /// re-admits it and runs it with a step budget and a wall-clock limit.
     pub fn send_with(
         &mut self,
         pid: Pid,
@@ -2553,22 +2542,7 @@ impl Session {
     /// `value`); a class-based description when that fails (with a note on standard error
     /// saying why).
     pub fn print_string(&mut self, pid: Pid, value: Oop) -> String {
-        self.reports.quiet.set(true);
-        *self.reports.last.borrow_mut() = None;
-        // Pinned across the send, which may collect: the description below reads it again.
-        let at = self.interp.pinned().len();
-        self.interp.pinned().push(value);
-        let printed = match self.send(pid, value, "printString", &[]) {
-            Ok(Outcome::Step(Step::Done(text)))
-                if text.is_reference() && self.heap.format(text) == Format::Bytes =>
-            {
-                Some(String::from_utf8_lossy(self.heap.bytes(text)).into_owned())
-            }
-            _ => None,
-        };
-        let value = self.interp.pinned()[at];
-        self.interp.pinned().truncate(at);
-        self.reports.quiet.set(false);
+        let (printed, value) = self.ask_text(pid, value, "printString", None);
         printed.unwrap_or_else(|| {
             if let Some(report) = self.reports.last.borrow().as_deref() {
                 let first = report.lines().next().unwrap_or(report);
@@ -2576,6 +2550,56 @@ impl Session {
             }
             self.describe(value)
         })
+    }
+
+    /// The text that `object` answers to the unary `selector`, sent inside the settled process `pid`
+    /// without a report of its failure, or `None`; and `object` again, which the send may have moved.
+    fn ask_text(
+        &mut self,
+        pid: Pid,
+        object: Oop,
+        selector: &str,
+        deadline: Option<Instant>,
+    ) -> (Option<String>, Oop) {
+        self.reports.quiet.set(true);
+        *self.reports.last.borrow_mut() = None;
+        // Pinned across the send, which may collect: the caller reads it again.
+        let at = self.interp.pinned().len();
+        self.interp.pinned().push(object);
+        let text = match self.send_with(pid, object, selector, &[], Some(STEP_BUDGET), deadline) {
+            Ok(Outcome::Step(Step::Done(text)))
+                if text.is_reference() && self.heap.format(text) == Format::Bytes =>
+            {
+                Some(String::from_utf8_lossy(self.heap.bytes(text)).into_owned())
+            }
+            _ => None,
+        };
+        let object = self.interp.pinned()[at];
+        self.interp.pinned().truncate(at);
+        self.reports.quiet.set(false);
+        (text, object)
+    }
+
+    /// The first line of `report`, the report of `exception` with which the process `pid` has ended,
+    /// completed with the text that the exception's class makes itself (`description`, `messageText`), or
+    /// `None` where it needs no completion or there is no such text. The runtime's report runs no method
+    /// of the exception (`Interpreter::describe_exception`), so it names the class alone then; now that
+    /// the process has ended the exception can be asked, for a second at most.
+    pub fn completed_first_line(
+        &mut self,
+        pid: Pid,
+        exception: Oop,
+        report: &str,
+    ) -> Option<String> {
+        let class = self.interp.class_name_of(&self.heap, exception);
+        let first = report.lines().next()?;
+        if first != format!("Unhandled {class}") {
+            return None;
+        }
+        let deadline = Instant::now() + std::time::Duration::from_secs(1);
+        let (text, _) = self.ask_text(pid, exception, "messageText", Some(deadline));
+        text.filter(|text| !text.is_empty() && *text != class)
+            .map(|text| format!("{first}: {text}"))
     }
 
     /// `Interpreter::describe_exception` for the settled process `pid`.

@@ -56,7 +56,7 @@ const OBJECT_ROWS = [
   { key: 'identityHash', title: 'Identity hash' },
   { key: 'hash', title: 'Hash', show: (object) => (object.hash === null || object.hash === undefined ? 'not computable here' : String(object.hash)) },
   { key: 'isValue', title: 'Value', show: (object) => formatValue(object.isValue) },
-  { key: 'retired', title: 'Retired version', show: (object) => (object.retired ? 'yes: its name is bound to another class now (§28.6.6)' : 'no') },
+  { key: 'retired', title: 'Retired version', show: (object) => (object.retired ? 'yes: its name is bound to another class now' : 'no') },
   { key: 'descriptor', title: 'Descriptor', show: (object) => describeDescriptor(object.descriptor) },
 ];
 const OWNER_KEYS = ['domain', 'pid', 'actor', 'referenceFree'];
@@ -100,13 +100,13 @@ export function ownerSentence(owner) {
         : `Owned by the actor whose reference hash is ${owner.actor} (the referenceHash of the Processes view's Actors).`;
       break;
     case 'shared':
-      sentence = 'In a shared region of ordinary objects: every execution holding a reference may read and write it (§4.14.5).';
+      sentence = 'In a shared region of ordinary objects: every execution holding a reference may read and write it.';
       break;
     case 'image':
       sentence = 'In region 0, the boot\'s shared storage: the globals, the class-side bindings and their facilities.';
       break;
     case 'value':
-      sentence = 'A value: no owner (§4.3).';
+      sentence = 'A value: no owner.';
       break;
     case 'runtime':
       sentence = 'Runtime-protected metadata: a class, a method or another object the runtime keeps.';
@@ -529,7 +529,7 @@ class MtInspector extends HTMLElement {
       const refusal = this.#refusal ?? {};
       const className = refusal.className ? `${article(refusal.className) === 'an' ? 'An' : 'A'} ${refusal.className}` : 'An object';
       this.#heading.textContent = `${refusal.className ?? 'Object'} (handle ${this.#ref}), not readable`;
-      this.#lead.textContent = `${className}, not readable from this session${refusal.reason ? ` (${refusal.reason})` : ''}: its contents belong to another principal or a live grant suspends the access, and every read of the inspector runs under this connection's task's authority (§28.2) — nothing of its state is shown.`;
+      this.#lead.textContent = `${className}, not readable from this session${refusal.reason ? ` (${refusal.reason})` : ''}: its contents belong to another principal or a live grant suspends the access, and every read of the inspector runs under this connection's task's authority — nothing of its state is shown.`;
       this.#lead.dataset.kind = 'notReadable';
       this.#fieldsNote.textContent = '';
       this.#renderOwner();
@@ -555,8 +555,8 @@ class MtInspector extends HTMLElement {
     badge.textContent = kindLabel(object.kind);
     this.#heading.append(' ', badge);
     this.#lead.textContent = object.retired
-      ? 'A retired version: its class\'s name is bound to another class now; the object keeps its class, descriptor and equality (§28.6.6).'
-      : 'Read under this connection\'s task\'s authority through logical reflection (§28.1): no transaction in progress, no address, no other principal\'s contents.';
+      ? 'A retired version: its class\'s name is bound to another class now; the object keeps its class, descriptor and equality.'
+      : 'Read under this connection\'s task\'s authority through logical reflection: no transaction in progress, no address, no other principal\'s contents.';
     this.#lead.dataset.kind = object.retired ? 'retired' : '';
     this.#renderSummary(object);
     this.#renderId();
@@ -606,7 +606,7 @@ class MtInspector extends HTMLElement {
     }
     const observed = this.#observed;
     if (observed === null) {
-      this.#idLine.textContent = 'Object ID: not observed — Observe ID asks for it, and observing an ID reserves it for good (§2.5).';
+      this.#idLine.textContent = 'Object ID: not observed — Observe ID asks for it, and observing an ID reserves it for good.';
       this.#idLine.dataset.kind = 'unobserved';
     } else if (Number.isInteger(observed.id)) {
       this.#idLine.textContent = `Object ID: ${observed.id}`;
@@ -621,7 +621,7 @@ class MtInspector extends HTMLElement {
     const fields = this.#fields ?? [];
     if (fields.length === 0) {
       this.#fieldsNote.textContent = this.#object && this.#object.kind === 'protocol'
-        ? 'No named instance variables: a protocol object keeps its state behind its protocol (§28.2).'
+        ? 'No named instance variables: a protocol object keeps its state behind its protocol.'
         : 'No named instance variables.';
       return;
     }
@@ -696,14 +696,14 @@ class MtInspector extends HTMLElement {
     this.dataset.elementsFrom = String(from);
     if (answer.size === 0) {
       this.#elementsNote.textContent = this.#object && this.#object.kind === 'protocol'
-        ? 'No indexed elements shown: a protocol object keeps its state behind its protocol (§28.2).'
+        ? 'No indexed elements shown: a protocol object keeps its state behind its protocol.'
         : 'No indexed elements.';
       return;
     }
     const plural = answer.size === 1 ? '' : 's';
     this.#elementsNote.textContent = elements.length === 0
       ? `${answer.size} indexed element${plural}; none from ${from} on.`
-      : `${answer.size} indexed element${plural}; showing ${from}–${last}, ${ELEMENTS_PAGE} a page, read through basicAt: (§28.1); Inspect opens an element with state.`;
+      : `${answer.size} indexed element${plural}; showing ${from}–${last}, ${ELEMENTS_PAGE} a page, read through basicAt:; Inspect opens an element with state.`;
     const table = document.createElement('table');
     table.className = 'mt-table mt-inspector-elements';
     const head = document.createElement('thead');
@@ -794,8 +794,8 @@ class MtInspector extends HTMLElement {
     badge.dataset.kind = kind;
     badge.textContent = kind;
     badge.title = kind === 'lifecycle'
-      ? `What this connection's task reads of the objects it holds, under its own authority (§28.1): ${operations}`
-      : `Implementation observations outside the logical lifecycle APIs (§31): ${operations}`;
+      ? `What this connection's task reads of the objects it holds, under its own authority: ${operations}`
+      : `Implementation observations outside the logical lifecycle APIs: ${operations}`;
     heading.append(' ', badge);
     const paragraph = document.createElement('p');
     paragraph.className = 'mt-processes-note';
@@ -820,7 +820,7 @@ class MtInspector extends HTMLElement {
     bar.className = 'mt-toolbar';
     this.#backButton = this.#button('Back', 'Return to the object shown before this one', () => this.back());
     this.#refreshButton = this.#button('Refresh', 'Ask the image for this object again', () => this.refresh());
-    this.#idButton = this.#button('Observe ID', 'Ask for the numeric object ID: observing it reserves it for good (§2.5), so it is never shown unasked', () => this.observeId());
+    this.#idButton = this.#button('Observe ID', 'Ask for the numeric object ID: observing it reserves it for good, so it is never shown unasked', () => this.observeId());
     this.#releaseButton = this.#button('Release', 'Give the handle back: this session keeps the object no longer', () => this.releaseObject());
     bar.append(this.#backButton, this.#refreshButton, this.#idButton, this.#releaseButton);
 
@@ -828,7 +828,7 @@ class MtInspector extends HTMLElement {
     body.className = 'mt-processes-body mt-inspector-body';
 
     const objectSection = this.#section('lifecycle', 'Object', 'inspect.object, inspect.id, inspect.release',
-      'What this connection\'s task may read of an object it holds — its class, print string, kind, identity hash and hash, whether it is a value and its descriptor, whether its class is a retired version —, never bypassing an authority rule (§28.2): an object another principal owns, or one a live grant suspends, is shown as not readable from this session.');
+      'What this connection\'s task may read of an object it holds — its class, print string, kind, identity hash and hash, whether it is a value and its descriptor, whether its class is a retired version —, never bypassing an authority rule: an object another principal owns, or one a live grant suspends, is shown as not readable from this session.');
     objectSection.classList.add('mt-inspector-object');
     this.#heading = document.createElement('h4');
     this.#heading.className = 'mt-inspector-heading';
@@ -841,7 +841,7 @@ class MtInspector extends HTMLElement {
     objectSection.append(this.#heading, this.#lead, this.#summary, this.#idLine);
 
     const fieldsSection = this.#section('lifecycle', 'Fields', 'inspect.fields',
-      'The named instance variables in slot order, read through instVarAt: (§28.1); a field with state has a handle of its own.');
+      'The named instance variables in slot order, read through instVarAt:; a field with state has a handle of its own.');
     fieldsSection.classList.add('mt-inspector-fields-section');
     this.#fieldsNote = document.createElement('p');
     this.#fieldsNote.className = 'mt-processes-note mt-inspector-fields-note';
@@ -850,7 +850,7 @@ class MtInspector extends HTMLElement {
     fieldsSection.append(this.#fieldsNote, this.#fieldsHost);
 
     const elementsSection = this.#section('lifecycle', 'Elements', 'inspect.elements',
-      'The indexed elements, a page at a time, read through basicSize and basicAt: under this connection\'s task\'s authority (§28.1, §28.2); an element with state has a handle of its own.');
+      'The indexed elements, a page at a time, read through basicSize and basicAt: under this connection\'s task\'s authority; an element with state has a handle of its own.');
     elementsSection.classList.add('mt-inspector-elements-section');
     this.#elementsNote = document.createElement('p');
     this.#elementsNote.className = 'mt-processes-note mt-inspector-elements-note';
@@ -867,7 +867,7 @@ class MtInspector extends HTMLElement {
     elementsSection.append(this.#elementsNote, pager, this.#elementsHost);
 
     const ownerSection = this.#section('diagnostics', 'Owner', 'diag.owner',
-      'Diagnostics (§31): the domain that owns the object as RuntimeDiagnostics ownerOf: answers it — a process with its pid, an actor with its reference hash, a shared region, region 0, a value without owner, runtime metadata — and whether it is reference-free; never a worker, a tag or an address. An implementation observation, not a lifecycle fact: shown for an object this session may not read as well, since it reads none of its contents.');
+      'Diagnostics: the domain that owns the object as RuntimeDiagnostics ownerOf: answers it — a process with its pid, an actor with its reference hash, a shared region, region 0, a value without owner, runtime metadata — and whether it is reference-free; never a worker, a tag or an address. An implementation observation, not a lifecycle fact: shown for an object this session may not read as well, since it reads none of its contents.');
     ownerSection.classList.add('mt-inspector-owner');
     this.#ownerText = document.createElement('p');
     this.#ownerText.className = 'mt-processes-self mt-inspector-owner-text';

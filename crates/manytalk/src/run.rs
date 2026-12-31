@@ -264,6 +264,14 @@ pub fn run(args: &RunArgs) -> ExitCode {
         }
         _ => None,
     };
+    // An exception whose class makes its text itself was reported by its class alone.
+    let completed = match &outcome {
+        Outcome::Step(Step::Terminated(Termination::Unhandled(failed))) => {
+            let report = (unreported.clone()).or_else(|| session.reports.last.borrow().clone());
+            report.and_then(|report| session.completed_first_line(pid, failed.exception, &report))
+        }
+        _ => None,
+    };
     // `Transcript` output is a one-way send to the service actor (ADR-017 J): drain the service,
     // so everything the evaluation wrote is on the terminal before the result line.
     session.drain_transcript(None);
@@ -275,6 +283,9 @@ pub fn run(args: &RunArgs) -> ExitCode {
         Outcome::Step(Step::Terminated(Termination::Unhandled(_))) => {
             if let Some(description) = unreported {
                 errln!("{description}");
+            }
+            if let Some(line) = completed {
+                errln!("{line}");
             }
             ExitCode::from(1)
         }

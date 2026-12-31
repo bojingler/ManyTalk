@@ -91,3 +91,4 @@ crates/mt-interp/src/transactions.rs | diagnostic_name_copy | STRING | read | th
 crates/mt-interp/src/transactions.rs | prim_attempts_snapshot | STRING | made | the copy of a name for a diagnostic row
 crates/mt-interp/src/transactions.rs | prim_transaction_keep | BYTE_ARRAY | completed | the function asks, and keeps a copy of the bytes outside the heap
 crates/mt-interp/src/transactions.rs | prim_transaction_kept | BYTE_ARRAY | made | the ByteArray that is made of the bytes kept
+crates/mt-interp/src/unwind.rs | brief_print_string | SYMBOL | read | the text alone goes into the report, once `is_text` has asked for completion

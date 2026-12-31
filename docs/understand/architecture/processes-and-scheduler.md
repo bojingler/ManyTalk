@@ -399,6 +399,10 @@ See: ADR-011 C.3–C.4; WS-F2.
   so does one that is itself a cause, as that of a collection in a scope's body (the module `children`;
   ADR-011's amendment of 2026-12-31). One description has as many of them as one operation retains, 16,
   the outermost failure's first, and marks itself truncated where some are missing.
+- **The report.** As a process ends by an exception that nobody in it handled, the host gets a text for whoever runs the
+  program (`Interpreter::describe_exception`): how the process ended and with what, who receives the error, and the
+  stack. For it no method runs; the runtime makes the text of `ZeroDivide`, `MessageNotUnderstood`, `KeyNotFound` and
+  `SubscriptOutOfBounds` from their fields (ADR-011's amendment on the report).
 - **A child that cannot start.** Once accepted it settles with a minimal failure, whatever kept it from
   starting, and whoever created it goes on (`Interpreter::reason_not_to_start`; §27.6.7): a future, a
   task, a fork, an actor's turn (ADR-011's amendment to C.4). An invocation of a parallel operation

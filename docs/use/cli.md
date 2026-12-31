@@ -57,7 +57,8 @@ manytalk --help | -h | --version | -V
 | `lint` | Reports capture-plan findings and the checks of the sources | `<corpus-dir> [--fix]`, `--project <dir>` | [ADR-013](../maintain/adr/ADR-013-one-plan-per-operation-under.md), ADR-021 C.2, F.6 |
 | `pack` | Known to the parser, not implemented (parcels, M10): `manytalk pack: not implemented yet; see docs/maintain/roadmap.md`, exit 2 (`help pack` says the same, exit 0) | — | [roadmap](../maintain/roadmap.md) |
 
-Giving no command is a usage error (`a command is required`), and so is a word the parser does not
+Giving no command is a usage error (`a command is required`, with a line on where to begin, which the general help has
+too), and so is a word the parser does not
 know (`unknown command`).
 
 ### Where the image comes from

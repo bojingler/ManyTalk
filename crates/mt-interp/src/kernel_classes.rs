@@ -23,7 +23,7 @@ use crate::placeholders::global_names;
 use crate::runtime::{rt_bytes, rt_slot};
 
 /// The names the runtime asks for, sorted.
-const KERNEL_CLASSES: [&str; 51] = [
+const KERNEL_CLASSES: [&str; 54] = [
     "Actor",
     global_names::ALLOCATION_DOMAIN,
     "AlreadyClaimed",
@@ -52,6 +52,7 @@ const KERNEL_CLASSES: [&str; 51] = [
     global_names::INVALID_SCHEDULE,
     "KeyNotFound",
     "ManifestModel",
+    "MessageNotUnderstood",
     "MethodModel",
     "Notification",
     "Object",
@@ -65,6 +66,7 @@ const KERNEL_CLASSES: [&str; 51] = [
     global_names::REGION_DESCRIPTOR,
     global_names::REGION_SEALED,
     "ResourceExhausted",
+    "SubscriptOutOfBounds",
     "SystemDictionary",
     "TempDecl",
     global_names::TRANSACTION_BOUNDARY_ERROR,
@@ -75,6 +77,7 @@ const KERNEL_CLASSES: [&str; 51] = [
     global_names::VALUE_CONSTRUCTION_ERROR,
     global_names::VALUE_OBJECT,
     "Warning",
+    "ZeroDivide",
 ];
 
 /// The place of `name` in the table.

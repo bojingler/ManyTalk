@@ -185,6 +185,79 @@ fn a_new_projects_folder_is_opened_and_tested_untouched() {
     assert_eq!(entries(&dir), ["bank"]);
 }
 
+/// The report of an error runs no method, so it has the class alone of an exception whose class makes its
+/// text itself. `run` and `test` ask it once its process has ended, for a second at most: a `description`
+/// that fails, or doesn't end, leaves the report as it is.
+#[test]
+fn an_exception_whose_class_makes_its_text_is_reported_with_it() {
+    let Some(kernel) = kernel() else { return };
+    let dir = scratch("own-text");
+    let failure = |name: &str, body: &str| {
+        format!(
+            "\"A failure.\"\nClass {{ #name : #{name}, #superclass : #Error, #category : 'Bank' }}\n\n\
+             {{ #category : #accessing }}\n{name} >> description [\n\t{body}\n]\n"
+        )
+    };
+    write(
+        &dir,
+        &[
+            ("project.st", "Project { #name : 'Bank', #sources : 'src' }"),
+            (
+                "src/Bank/package.st",
+                "\"The bank.\"\nPackage { #name : #Bank, #requires : [ #'Kernel-Objects', #SUnit ] }",
+            ),
+            (
+                "src/Bank/NotEnough.class.st",
+                &failure("NotEnough", "^ 'not enough ', 'money'"),
+            ),
+            ("src/Bank/Broken.class.st", &failure("Broken", "^ self foo")),
+            (
+                "src/Bank/Endless.class.st",
+                &failure("Endless", "[ true ] whileTrue: [ Processor yield ]"),
+            ),
+            (
+                "src/Bank/BankTest.class.st",
+                "\"The test.\"\nClass { #name : #BankTest, #superclass : #TestCase, #category : 'Bank' }\n\n\
+                 { #category : #tests }\nBankTest >> testPay [\n\tNotEnough signal\n]\n",
+            ),
+        ],
+    );
+    let (p, k) = (dir.to_str().unwrap(), kernel.to_str().unwrap());
+    let eval = |source: &str, more: &[&str]| {
+        let mut args = vec!["run", "--project", p, "--kernel", k, "--eval", source];
+        args.extend(more);
+        let output = run(&args);
+        assert_eq!(output.status.code(), Some(1));
+        let said = text(&output.stderr);
+        said.lines().skip(1).map(str::to_string).collect::<Vec<_>>()
+    };
+    for more in [&[][..], &["--parallel"][..]] {
+        let said = eval("NotEnough signal", more);
+        assert_eq!(said.first().unwrap(), "Unhandled NotEnough", "{said:?}");
+        assert_eq!(
+            said.last().unwrap(),
+            "Unhandled NotEnough: not enough money",
+            "{said:?}"
+        );
+        for class in ["Broken", "Endless"] {
+            let said = eval(&format!("{class} signal"), more);
+            assert_eq!(
+                said.first().unwrap(),
+                &format!("Unhandled {class}"),
+                "{said:?}"
+            );
+            assert!(said.last().unwrap().starts_with("  "), "{said:?}");
+        }
+    }
+    let tested = run(&["test", "--project", p, "--kernel", k]);
+    let said = text(&tested.stdout);
+    assert!(
+        said.contains("testPay ... ERROR: [seed 1] Unhandled NotEnough: not enough money\n"),
+        "{said}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// ADR-035 B.2, B.3, B.7: the example project builds from both roots into
 /// `build/Shapes.mtimage`, the report naming the roots, the application's packages and the load
 /// step; `verify --project` proves both roots and fails once an application file changes; `test

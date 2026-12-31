@@ -308,7 +308,7 @@ export function describeLevelZero(record) {
     }
     return text;
   });
-  return `${form}: ${parts.join(', ')} — the session's counts, implementation observations outside the refinement guarantee (§21.6).`;
+  return `${form}: ${parts.join(', ')} — the session's counts, implementation observations outside the refinement guarantee.`;
 }
 
 /**
@@ -402,7 +402,7 @@ export function describeWorkerParts(parts) {
   if (number('members') > 0) {
     sentences.push(`${counted(number('members'), 'worker runs', 'workers run')} members of its structured operations`);
   }
-  return sentences.length === 0 ? 'No worker runs it, its attempts or its operations\' members now' : `${sentences.join('; ')} (diagnostics, §31)`;
+  return sentences.length === 0 ? 'No worker runs it, its attempts or its operations\' members now' : `${sentences.join('; ')} (diagnostics)`;
 }
 
 /**
@@ -868,7 +868,7 @@ class MtProcesses extends HTMLElement {
         if (key === 'inTransaction') {
           td.textContent = value === true ? IN_TRANSACTION_TEXT : '';
           if (value === true) {
-            td.title = 'Runs a transaction — inside an attempt, at its retry point or as a member of a closed-child family —, provisional until it commits: see Provisional attempts (diagnostics, §4.16.7)';
+            td.title = 'Runs a transaction — inside an attempt, at its retry point or as a member of a closed-child family —, provisional until it commits: see Provisional attempts (diagnostics)';
           }
         } else if (key === 'workers') {
           // The owner's decision D43 (slice WS-E9.2): the workers active for the process — the one
@@ -880,8 +880,8 @@ class MtProcesses extends HTMLElement {
           // ADR-037 (slice WS-Y4): the process's local domain under --low-latency, blank without it.
           td.textContent = Number.isInteger(value) ? value.toLocaleString('en-US') : '';
           td.title = key === 'localWords'
-            ? 'The words of the chunks the process\'s local domain holds now (--low-latency; ADR-037), as its last refill, collection or freeze published them'
-            : 'The freezes of the process\'s local domain so far: by marking (an attempt\'s entry, an unaudited primitive, a native step, the live bound) and whole (the footprint bound) (--low-latency; ADR-037)';
+            ? 'The words of the chunks the process\'s local domain holds now (--low-latency), as its last refill, collection or freeze published them'
+            : 'The freezes of the process\'s local domain so far: by marking (an attempt\'s entry, an unaudited primitive, a native step, the live bound) and whole (the footprint bound) (--low-latency)';
         } else {
           td.textContent = value === null || value === undefined ? (key === 'name' ? '(unnamed)' : '') : String(value);
         }
@@ -1024,7 +1024,7 @@ class MtProcesses extends HTMLElement {
    */
   async closeActor(ref, name = null, confirmed = false) {
     const label = typeof name === 'string' ? `the actor '${name}'` : `the actor ${ref}`;
-    if (!confirmed && !window.confirm(`Close ${label}? New messages fail, queued ones never start, and a running turn is cancelled (§15.7).`)) {
+    if (!confirmed && !window.confirm(`Close ${label}? New messages fail, queued ones never start, and a running turn is cancelled.`)) {
       return false;
     }
     this.#setStatus(`Closing ${label}`, 'busy');
@@ -1086,7 +1086,7 @@ class MtProcesses extends HTMLElement {
           td.textContent = ACTOR_ROLES[value] ?? String(value ?? '');
         } else if (key === 'turn') {
           td.textContent = Number.isInteger(value) ? `process ${value}` : 'idle';
-          td.title = 'The pid of the turn the actor runs now (each turn a fresh process, listed under the actor\'s name above): §31.1\'s pid';
+          td.title = 'The pid of the turn the actor runs now (each turn a fresh process, listed under the actor\'s name above)';
         } else {
           td.textContent = value === null || value === undefined ? (key === 'name' ? '(unnamed)' : '') : String(value);
         }
@@ -1099,7 +1099,7 @@ class MtProcesses extends HTMLElement {
         button.type = 'button';
         button.className = 'mt-button mt-button-small mt-close-actor';
         button.textContent = 'Close…';
-        button.title = 'Close this actor (lifecycle.closeActor): §15.7\'s authorized termination request, through the control this session holds as its principal';
+        button.title = 'Close this actor (lifecycle.closeActor): a request to end it, through the control this session holds as its principal';
         button.dataset.ref = String(row.ref);
         button.addEventListener('click', () => this.closeActor(row.ref, row.name));
         control.append(button);
@@ -1267,7 +1267,7 @@ class MtProcesses extends HTMLElement {
     tr.dataset.methodClass = typeof row.class === 'string' ? row.class : '';
     tr.dataset.slot = Number.isInteger(row.slot) ? String(row.slot) : '';
     const method = describeAttemptKind(row);
-    tr.title = `A speculative attempt of restricted Level 0 (ADR-022): the send of ${method}, issued ahead of its first observation and run under its owner's pid — provisional until the owner accepts its result at that observation, or drops it and executes the send itself (§21.6)`;
+    tr.title = `A speculative attempt of restricted Level 0: the send of ${method}, issued ahead of its first observation and run under its owner's pid — provisional until the owner accepts its result at that observation, or drops it and executes the send itself`;
     const cell = tr.querySelector('.mt-table-kind');
     if (cell !== null) {
       const badge = document.createElement('span');
@@ -1301,14 +1301,14 @@ class MtProcesses extends HTMLElement {
       mode.dataset.mode = String(row.mode ?? '');
       mode.textContent = String(row.mode ?? 'member');
       mode.title = row.mode === 'candidate'
-        ? 'A candidate: started ahead of its predecessors\' establishment (ADR-020 C.3); validated at its turn'
-        : 'The head: every predecessor was established when it started (ADR-020 C.3)';
+        ? 'A candidate: started ahead of its predecessors\' establishment; validated at its turn'
+        : 'The head: every predecessor was established when it started';
       cell.append(' ', mode);
       if (provisional) {
         const badge = document.createElement('span');
         badge.className = 'mt-kind mt-provisional';
         badge.textContent = 'provisional';
-        badge.title = 'A candidate outcome, detected when the member completed: provisional until its family\'s owner establishes it in logical order (§20.12.1), when the member leaves this list and its family counts it';
+        badge.title = 'A candidate outcome, detected when the member completed: provisional until its family\'s owner establishes it in logical order, when the member leaves this list and its family counts it';
         cell.append(' ', badge);
       }
     }
@@ -1331,7 +1331,7 @@ class MtProcesses extends HTMLElement {
     const badge = document.createElement('span');
     badge.className = 'mt-kind mt-family-kind';
     badge.textContent = 'family';
-    badge.title = 'A closed-child family (ADR-020): the members of a parallel collection or reduction inside this transaction, established by its owner in logical order';
+    badge.title = 'A closed-child family: the members of a parallel collection or reduction inside this transaction, established by its owner in logical order';
     td.append(badge, ' ', text);
     tr.append(td);
     return tr;
@@ -1382,7 +1382,7 @@ class MtProcesses extends HTMLElement {
       const cycle = onCycle.has(Number(tr.dataset.pid));
       tr.dataset.cycle = String(cycle);
       if (cycle) {
-        tr.title = 'On a wait cycle: a logical deadlock (§15.9.1)';
+        tr.title = 'On a wait cycle: a logical deadlock';
       }
     };
     for (const tr of this.#rows.children) {
@@ -1460,7 +1460,7 @@ class MtProcesses extends HTMLElement {
       tr.dataset.state = row.state ?? '';
       tr.dataset.cycle = String(row.name !== null && row.name !== undefined && inCycle.has(row.name));
       if (tr.dataset.cycle === 'true') {
-        tr.title = 'On a wait cycle: a logical deadlock (§15.9.1)';
+        tr.title = 'On a wait cycle: a logical deadlock';
       }
       for (const [key] of ACTOR_COLUMNS) {
         const td = document.createElement('td');
@@ -1492,7 +1492,7 @@ class MtProcesses extends HTMLElement {
         const badge = document.createElement('span');
         badge.className = 'mt-kind mt-cycle';
         badge.textContent = 'cycle';
-        badge.title = 'The chain returns to a process or actor already on it: a logical deadlock the runtime does not resolve (§15.9.1)';
+        badge.title = 'The chain returns to a process or actor already on it: a logical deadlock the runtime does not resolve';
         head.append(`Chain ${index + 1} `, badge);
       } else {
         head.textContent = `Chain ${index + 1}`;
@@ -1614,7 +1614,7 @@ class MtProcesses extends HTMLElement {
     selfKind.className = 'mt-kind';
     selfKind.dataset.kind = 'lifecycle';
     selfKind.textContent = 'lifecycle';
-    selfKind.title = 'Logical lifecycle state the session holds authority for (§8.11.7): lifecycle.self';
+    selfKind.title = 'Logical lifecycle state the session holds authority for: lifecycle.self';
     selfHeading.append(' ', selfKind);
     this.#self = document.createElement('p');
     this.#self.className = 'mt-processes-self';
@@ -1636,7 +1636,7 @@ class MtProcesses extends HTMLElement {
     actorsOwnHeading.append(' ', actorsOwnKind);
     const actorsOwnNote = document.createElement('p');
     actorsOwnNote.className = 'mt-processes-note';
-    actorsOwnNote.textContent = 'The session\'s evaluator actor, the server\'s listener and the actors this session\'s evaluations answered (Actor spawn: answers the control), each one row: an actor\'s turns are fresh processes, so its current turn\'s pid changes from turn to turn — the processes table lists that turn under the actor\'s name. Close… is §15.7\'s authorized termination request, offered where this session may make it: only the process that spawned an actor, or the actor itself, may close it (ADR-017 E.2), and an evaluation runs in a turn of its own.';
+    actorsOwnNote.textContent = 'The session\'s evaluator actor, the server\'s listener and the actors this session\'s evaluations answered (Actor spawn: answers the control), each one row: an actor\'s turns are fresh processes, so its current turn\'s pid changes from turn to turn — the processes table lists that turn under the actor\'s name. Close… asks the actor to end, offered where this session may make it: only the process that spawned an actor, or the actor itself, may close it, and an evaluation runs in a turn of its own.';
     this.#sessionActorsNote = document.createElement('p');
     this.#sessionActorsNote.className = 'mt-processes-note mt-session-actors-count';
     const actorsOwnTable = document.createElement('table');
@@ -1671,7 +1671,7 @@ class MtProcesses extends HTMLElement {
     tableHeading.append(' ', this.#kindBadge());
     const note = document.createElement('p');
     note.className = 'mt-processes-note';
-    note.textContent = 'Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every tab\'s session runs in a task named session <n>, which serves its connection and every tool, and its evaluations in the turns of an actor named session <n> evaluations, which holds its inspector\'s objects (a connection runs in a task named connection <handle> until its session takes it). Cancel… on an evaluation\'s row — this tab\'s too — cancels that evaluation alone (server.cancelEvaluation): its session and its objects go on. Cancel… on another session\'s row cancels that task (server.cancelConnection): the session ends, and its tab reconnects to a new one. Workers counts the workers active for a process now — the one running it, those running its speculative attempts and those running the members of its structured operations, at any depth, so an evaluation running a parallelCollect: over fifteen workers shows 15 —, and the line above the table the busy workers of the total; a process another worker runs is listed with its name and steps. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.';
+    note.textContent = 'Diagnostics: what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every tab\'s session runs in a task named session <n>, which serves its connection and every tool, and its evaluations in the turns of an actor named session <n> evaluations, which holds its inspector\'s objects (a connection runs in a task named connection <handle> until its session takes it). Cancel… on an evaluation\'s row — this tab\'s too — cancels that evaluation alone (server.cancelEvaluation): its session and its objects go on. Cancel… on another session\'s row cancels that task (server.cancelConnection): the session ends, and its tab reconnects to a new one. Workers counts the workers active for a process now — the one running it, those running its speculative attempts and those running the members of its structured operations, at any depth, so an evaluation running a parallelCollect: over fifteen workers shows 15 —, and the line above the table the busy workers of the total; a process another worker runs is listed with its name and steps. A process that runs a transaction is marked "attempt" (see Provisional attempts); ended processes (state terminal) are hidden unless shown.';
     const table = document.createElement('table');
     table.className = 'mt-table';
     table.dataset.local = 'off';
@@ -1694,7 +1694,7 @@ class MtProcesses extends HTMLElement {
     controlHead.scope = 'col';
     controlHead.className = 'mt-table-head mt-table-control';
     controlHead.textContent = 'Server control';
-    controlHead.title = 'server.cancelEvaluation: cancel a session\'s evaluation alone (slice WS-E9.0); server.cancelConnection: cancel another session\'s task (ADR-021 D.5) — controls of the server, not lifecycle or debug operations';
+    controlHead.title = 'server.cancelEvaluation: cancel a session\'s evaluation alone; server.cancelConnection: cancel another session\'s task — controls of the server, not lifecycle or debug operations';
     headRow.append(controlHead);
     thead.append(headRow);
     this.#rows = document.createElement('tbody');
@@ -1704,7 +1704,7 @@ class MtProcesses extends HTMLElement {
     // The busy workers of the total (diag.workers; the owner's decision D43, slice WS-E9.2).
     this.#workersLine = document.createElement('p');
     this.#workersLine.className = 'mt-processes-note mt-workers-line';
-    this.#workersLine.title = 'diag.workers: the executor\'s workers by number — busy, polling for work, asleep — never which worker runs what (§31)';
+    this.#workersLine.title = 'diag.workers: the executor\'s workers by number — busy, polling for work, asleep — never which worker runs what';
     tableSection.append(tableHeading, note, this.#workersLine, tableScroll);
 
     const attemptsSection = document.createElement('section');
@@ -1724,7 +1724,7 @@ class MtProcesses extends HTMLElement {
     attemptsHeading.append(' ', this.#kindBadge('diag.attempts, diag.levelZero'), ' ', this.#level0Badge);
     const attemptsNote = document.createElement('p');
     attemptsNote.className = 'mt-processes-note';
-    attemptsNote.textContent = 'Diagnostics (§31, §4.16.7): what RuntimeDiagnostics attempts answers — the transactions in progress, whose reads and writes stay provisional until they commit: each with its process, the attempts it discarded so far, its state (running, parked, committing, or retrying at its retry point between two attempts), the wait kind of a parked one, the sizes of its read set, redo buffer and undo log, its open atomicNested: layers and the transaction-local grants it holds; counts and pids, never contents, locations or versions. Inside a transaction a parallel collection or reduction runs its invocations as a family of closed children (§20.1): each family is shown under its parent\'s attempt with its counts, its members below it — head or candidate, running, complete, awaiting their turn or re-executing —, a complete member\'s candidate outcome provisional until the family\'s owner establishes it in logical order (§20.12.1). Under manytalk serve --level0 (restricted Level 0, badge Level 0) the speculative attempts are listed beside the transactions — the owner\'s pid and name, the state (issued, running, done or dropped), the method and its slot — with the session\'s counts above the table: an attempt runs a send ahead of its first observation, which accepts its result or drops it and executes the send itself; counts and names, never a value (§21.6). No logical lifecycle operation shows an attempt, a member or a transaction-local grant.';
+    attemptsNote.textContent = 'Diagnostics: what RuntimeDiagnostics attempts answers — the transactions in progress, whose reads and writes stay provisional until they commit: each with its process, the attempts it discarded so far, its state (running, parked, committing, or retrying at its retry point between two attempts), the wait kind of a parked one, the sizes of its read set, redo buffer and undo log, its open atomicNested: layers and the transaction-local grants it holds; counts and pids, never contents, locations or versions. Inside a transaction a parallel collection or reduction runs its invocations as a family of closed children: each family is shown under its parent\'s attempt with its counts, its members below it — head or candidate, running, complete, awaiting their turn or re-executing —, a complete member\'s candidate outcome provisional until the family\'s owner establishes it in logical order. Under manytalk serve --level0 (restricted Level 0, badge Level 0) the speculative attempts are listed beside the transactions — the owner\'s pid and name, the state (issued, running, done or dropped), the method and its slot — with the session\'s counts above the table: an attempt runs a send ahead of its first observation, which accepts its result or drops it and executes the send itself; counts and names, never a value. No logical lifecycle operation shows an attempt, a member or a transaction-local grant.';
     this.#attemptsCount = document.createElement('p');
     this.#attemptsCount.className = 'mt-processes-note mt-attempts-count';
     this.#level0Line = document.createElement('p');
@@ -1757,7 +1757,7 @@ class MtProcesses extends HTMLElement {
     actorsHeading.append(' ', this.#kindBadge('diag.actors, diag.waitChains'));
     const actorsNote = document.createElement('p');
     actorsNote.className = 'mt-processes-note';
-    actorsNote.textContent = 'Diagnostics (§31.1): what RuntimeDiagnostics actors and waitChains answer — counts and pids, never actor contents. A wait chain follows each waiting process through the dependencies the runtime knows (a request to an actor, a future, a mailbox, a structured operation\'s member, and a waiting shared-storage access to a holder of a grant that suspends it); a chain that returns to a process or actor already on it is a cycle, a logical deadlock that the runtime names but does not resolve (§15.9.1), highlighted with the actors, processes and attempts on it.';
+    actorsNote.textContent = 'Diagnostics: what RuntimeDiagnostics actors and waitChains answer — counts and pids, never actor contents. A wait chain follows each waiting process through the dependencies the runtime knows (a request to an actor, a future, a mailbox, a structured operation\'s member, and a waiting shared-storage access to a holder of a grant that suspends it); a chain that returns to a process or actor already on it is a cycle, a logical deadlock that the runtime names but does not resolve, highlighted with the actors, processes and attempts on it.';
     const actorsTable = document.createElement('table');
     actorsTable.className = 'mt-table mt-actors-table';
     const actorsHead = document.createElement('thead');
@@ -1798,7 +1798,7 @@ class MtProcesses extends HTMLElement {
     collectionsHeading.append(' ', this.#kindBadge('diag.collections'));
     const collectionsNote = document.createElement('p');
     collectionsNote.className = 'mt-processes-note';
-    collectionsNote.textContent = 'Diagnostics (§29.1, §31): the stop-the-world collector\'s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited, and what asked for them and their pauses in buckets (the System view groups them); counts only.';
+    collectionsNote.textContent = 'Diagnostics: the stop-the-world collector\'s counters RuntimeDiagnostics collections answers — the collections so far, their total and longest pause, the words the last one left live and the root slots it visited, and what asked for them and their pauses in buckets (the System view groups them); counts only.';
     this.#collections = document.createElement('dl');
     this.#collections.className = 'mt-collections-counters';
     collectionsSection.append(collectionsHeading, collectionsNote, this.#collections);
@@ -1837,7 +1837,7 @@ class MtProcesses extends HTMLElement {
     badge.className = 'mt-kind';
     badge.dataset.kind = 'diagnostics';
     badge.textContent = 'diagnostics';
-    badge.title = `Implementation observations outside the logical lifecycle APIs (§31): ${operations}`;
+    badge.title = `Implementation observations outside the logical lifecycle APIs: ${operations}`;
     return badge;
   }
 }

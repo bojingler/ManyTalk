@@ -198,7 +198,8 @@ The main menu selects one view at a time. Its items, in the menu's order:
 `<nav class="mt-menu" role="tablist">` in `index.html` selects one view at a time; `app.js`
 implements it (`selectView`, `selectedView`). The selected item is remembered per browser tab in
 `sessionStorage` (`manytalk.view`), so a reload comes back to the same view and a new tab opens on
-the Browser.
+the Browser. Its empty pane has a line on where to begin, until somebody has evaluated or saved something in a page of
+this address (`manytalk.worked` in `localStorage`, which holds a yes and nothing else).
 
 The same storage keeps more, so that a reload comes back to all of them:
 
@@ -296,7 +297,7 @@ the workspace does) with **Save**, **Revert** and a **Protocol** field.
   template for the selected class, side and protocol;
 - **Remove method…** removes the selected method after a confirmation;
 - **Export as Tonel** in the packages' and the classes' menus shows the Tonel text in a read-only
-  pane with a Copy button.
+  pane with a Copy button: the text of the file that a project would have for the class.
 
 **Save** compiles through `code.save` and installs through the §28.3 path:
 
@@ -307,7 +308,7 @@ the workspace does) with **Save**, **Revert** and a **Protocol** field.
 - the compiler's boundary-capture warnings are listed as the workspace lists them.
 
 Under `manytalk serve --sources-dir` (since WS-E8.4) the status line of a save or a removal also
-names the Tonel files it rewrote ("Saved Foo >> bar (epoch 12) — wrote My-Package/Foo.class.st"),
+names the Tonel files it rewrote ("Saved Foo >> bar — wrote My-Package/Foo.class.st"),
 and a file that could not be written is listed among the warnings while the image keeps the change
 ([writing the sources](#writing-the-sources---sources-dir)).
 
@@ -356,8 +357,9 @@ A header that does not read is marked under the pane at its line and column, as 
 error is.
 
 **New class…** in the classes' menu opens the class pane on a header template for the selected
-package (an identity class `MyClass` under `IdentityObject`, the package as its category, and a
-comment to replace); Save defines it (`code.defineClass`) and selects it.
+package (an identity class `MyClass` under `IdentityObject`, the package as its category) and an
+empty comment, whose field says what a comment tells; Save defines it (`code.defineClass`) and
+selects it. A comment left empty is saved as none.
 
 #### Editing packages
 
@@ -1559,7 +1561,20 @@ When an error reaches no handler in its process — a callback of a `parallelCol
 the workspace, say, `[ #(1 2) parallelCollect: [ :x | x / 0 ] ] on: Error do: [ :e | e class name
 ]`, whose callbacks fail in processes of their own before the collection reports the failure to the
 evaluation — the runtime reports the exception the process is terminated for (§8.3; ADR-018's
-report, `Unhandled ZeroDivide …`).
+report). Its first line says how the process ended and with what, its second who receives the error,
+as far as that is certain at this moment: whether somebody handles it there, nobody knows yet.
+
+| The process | The first line | The second |
+|---|---|---|
+| a `future` or a `Task` | `A future ended with ZeroDivide: division by zero` | `(the error arrives where its value is asked for)` |
+| a child of a task scope | `A child of a task scope ended with …` | `(the scope receives the error)` |
+| a call of a parallel collection's or reduction's block | `A call of a parallel operation's block ended with …` | `(the operation receives the error)` |
+| an actor's turn for a `request:` | `A request to an actor ended with …` | `(the error arrives where the reply is asked for)` |
+| an actor's turn for a `send:`, and the program itself | `Unhandled …` | none: nobody else learns of it |
+
+Then follow the frames, the innermost first. The text after the class is the one that was signalled, or the one that
+`ZeroDivide`, `MessageNotUnderstood`, `KeyNotFound` and `SubscriptOutOfBounds` make themselves. A class of a program
+that makes its text in a `description` or `messageText` of its own is named alone, since the report runs no method.
 
 `manytalk run` and `manytalk test` print that report on standard error; under `manytalk serve` it
 goes to the `Transcript` service instead, so it appears in the Transcript tool of every subscribed

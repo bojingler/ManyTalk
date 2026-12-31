@@ -112,13 +112,16 @@ evaluationFailed: division by zero
   `more` (another page follows) and `dropped` (pieces lost before you read them).
 - `evaluate`'s reply carries what was written meanwhile — by **any** process, another
   workspace's among them — under "Transcript meanwhile (any process):".
-- **Errors of other processes land there.** An exception nobody handles in a future, a `Task`, or
-  an actor's turn is reported as `Unhandled <Class>: <message>` followed by its frames
-  (`Class>>selector`, innermost first) — even when the caller also observes the failure through
-  `value`. A failed one-way message to an actor (`send:`) is reported a second time by the actor's
-  reporter, by default as a line `actor '<name>': #<selector> failed: <Class>`. A failed request
-  (`request:`) is reported as unhandled too, and reaches its sender as the failure of the future
-  the request answered.
+- **Errors of other processes land there.** An exception nobody handles in a process of its own is
+  reported as that process ends, with its frames (`Class>>selector`, innermost first), even when the
+  caller also observes the failure. The first line begins, by process: `A future ended with <Class>:
+  <message>`, `A Task ended with …`, `A child of a task scope ended with …`, `A call of a parallel
+  operation's block ended with …`, `A request to an actor ended with …`; the second line says who
+  receives the error (`(the error arrives where its value is asked for)`). Such a report is no fault
+  by itself: the program may handle the error there. `Unhandled <Class>: <message>` is an error
+  nobody else receives: a one-way message to an actor (`send:`), which the actor's reporter reports
+  a second time, by default as a line `actor '<name>': #<selector> failed: <Class>`, or the program's
+  own process.
 
 So read `transcript` whenever a background process may have failed: an evaluation that returned
 normally may have left a failing child behind.
@@ -138,7 +141,7 @@ control close.
 
 The failed `send:` did not stop the actor: its row stays `accepting` with a failure counted, and
 the request after it is answered. (`manytalk run` prints the Transcript on standard output and the
-`Unhandled MessageNotUnderstood` report on standard error; in the served image both are in the
+`Unhandled MessageNotUnderstood: Message not understood: frobnicate` report on standard error; in the served image both are in the
 transcript.)
 
 ## 5. Stopping work

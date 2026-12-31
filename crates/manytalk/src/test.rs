@@ -1636,6 +1636,10 @@ fn run_spawned(
                     .borrow()
                     .clone()
                     .unwrap_or_else(|| session.describe_exception(pid, exception));
+                let report = match session.completed_first_line(pid, exception, &report) {
+                    Some(first) => report.replacen(report.lines().next().unwrap_or(""), &first, 1),
+                    None => report,
+                };
                 (Status::Error, report)
             }
         }

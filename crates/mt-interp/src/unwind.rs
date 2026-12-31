@@ -45,9 +45,10 @@
 
 use mt_authority::{AccessFault, AccessMode};
 use mt_bytecode::{Instruction, layout::method};
-use mt_core::layout::{class_object, context, well_known_classes};
+use mt_core::layout::{class_object, context, future_object, well_known_classes};
 use mt_core::{ClassIndex, Oop};
 use mt_heap::Heap;
+use mt_ledger::MessageKind;
 use mt_process::{
     Failed, FaultCompletion, FrameKind, FrameRef, HandlerActivation, Marker, NativeKind, Pending,
     Process, ProcessState, RunsFor, SearchBy, Termination,
@@ -91,6 +92,52 @@ pub(crate) const RESTART_ARGUMENTS: usize = 4;
 pub(crate) struct Forwarder {
     pub(crate) handler: FrameRef,
     pub(crate) pass: bool,
+}
+
+/// How a process ends that ends by an exception nobody handled in it, for the exception's report
+/// ([`Interpreter::describe_exception`]). The report is made as the process ends (§8.3), and its words are
+/// true then: whether somebody handles the error where it arrives, nobody knows yet.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Ending {
+    /// Nobody receives the error: the program's own process, a one-way message to an actor.
+    Unhandled,
+    /// A `future`, whose `value` signals it.
+    Future,
+    /// A `Task`, likewise.
+    Task,
+    /// A child of a task scope, which fails with it (§10.8).
+    Fork,
+    /// An invocation of a parallel collection or reduction, which fails with it (§11.9.4).
+    Invocation,
+    /// An actor's turn for a `request:`, whose reply signals it.
+    Request,
+}
+
+impl Ending {
+    /// The report's words before the exception's class.
+    const fn beginning(self) -> &'static str {
+        match self {
+            Ending::Unhandled => "Unhandled ",
+            Ending::Future => "A future ended with ",
+            Ending::Task => "A Task ended with ",
+            Ending::Fork => "A child of a task scope ended with ",
+            Ending::Invocation => "A call of a parallel operation's block ended with ",
+            Ending::Request => "A request to an actor ended with ",
+        }
+    }
+
+    /// The report's second line, where the error goes on to somebody.
+    const fn receiver(self) -> Option<&'static str> {
+        match self {
+            Ending::Unhandled => None,
+            Ending::Future | Ending::Task => {
+                Some("(the error arrives where its value is asked for)")
+            }
+            Ending::Fork => Some("(the scope receives the error)"),
+            Ending::Invocation => Some("(the operation receives the error)"),
+            Ending::Request => Some("(the error arrives where the reply is asked for)"),
+        }
+    }
 }
 
 /// The value on top of frame `index`'s operand area, if any.
@@ -1957,30 +2004,26 @@ impl Interpreter {
         self.unwind(heap, process, pending)
     }
 
-    /// `ClassName: messageText` plus the logical stack of the process, for diagnostics: of more than
-    /// a thousand activations the innermost hundred and the outermost twenty, and how many lie between.
+    /// The report of an exception that nobody in `process` handled, for whoever runs the program: how the
+    /// process ends ([`Ending`]), `ClassName: messageText`, who receives the error where somebody does,
+    /// and the logical stack of the process, of more than a thousand activations the innermost hundred
+    /// and the outermost twenty, and how many lie between.
     ///
-    /// The report is read by whoever runs the program, and shows of its objects what `process` may read
-    /// now (§4.15.4): since the default action asked for the exception, what was offered with it has been
-    /// described, and a loan can have begun over it. The text is told where it is a completed one, as that
-    /// of a restart is (§19.12.2): nobody can change it. Any other could be somebody else's by now, and
-    /// the report has the class alone.
+    /// It shows of the program's objects what `process` may read now (§4.15.4): since the default action
+    /// asked for the exception, what was offered with it has been described, and a loan can have begun over
+    /// it. The text is told where it is a completed one, as that of a restart is (§19.12.2): nobody can
+    /// change it. Any other could be somebody else's by now, and the report has the class alone.
     pub fn describe_exception(&self, heap: &Heap, process: &mut Process, exception: Oop) -> String {
-        let mut out = String::from("Unhandled ");
+        let ending = self.ending_of(heap, process);
+        let mut out = String::from(ending.beginning());
         out.push_str(&self.class_name_of(heap, exception));
-        let readable = |process: &mut Process| {
-            let read = mt_authority::Access::Read;
-            crate::local_grants::resolve_object_of(self, heap, process, exception, read).is_ok()
-        };
-        if exception.is_reference()
-            && readable(process)
-            && heap.format(exception).holds_oops()
-            && heap.len(exception) > exception_object::PLACEHOLDER_MESSAGE_TEXT
-            && let Ok(text) = rt_slot(heap, exception, exception_object::PLACEHOLDER_MESSAGE_TEXT)
-            && crate::declarations::is_report(self, heap, text)
-        {
+        if let Some(text) = self.text_of_exception(heap, process, exception) {
             out.push_str(": ");
-            out.push_str(&String::from_utf8_lossy(heap.bytes(text)));
+            out.push_str(&text);
+        }
+        if let Some(receiver) = ending.receiver() {
+            out.push_str("\n  ");
+            out.push_str(receiver);
         }
         // A recursion can have millions of activations, of which the first and the last tell what matters.
         const WHOLE: usize = 1000;
@@ -2008,11 +2051,153 @@ impl Interpreter {
         out
     }
 
-    /// The name of `oop`'s class, for diagnostics.
+    /// The text of `exception` that a report may show: the signaller's (`messageText`), else the one that
+    /// four classes of the kernel make from a field of theirs, as their `description` does. No method runs
+    /// for it, of the kernel's or of the program's: the process is ending, and what it called could fail or
+    /// wait. So the report of an exception whose class makes its text itself has the class alone.
+    fn text_of_exception(
+        &self,
+        heap: &Heap,
+        process: &mut Process,
+        exception: Oop,
+    ) -> Option<String> {
+        let mut readable = |oop: Oop| {
+            let read = mt_authority::Access::Read;
+            crate::local_grants::resolve_object_of(self, heap, process, oop, read).is_ok()
+        };
+        if !exception.is_reference() || !readable(exception) || !heap.format(exception).holds_oops()
+        {
+            return None;
+        }
+        // The slot of an exception's own, or of the first or the third field of its class.
+        let slot = |at: usize| (heap.len(exception) > at).then(|| heap.slot(exception, at));
+        let text = slot(exception_object::PLACEHOLDER_MESSAGE_TEXT)?;
+        if crate::declarations::is_report(self, heap, text) {
+            return Some(String::from_utf8_lossy(heap.bytes(text)).into_owned());
+        }
+        if text != self.nil {
+            return None;
+        }
+        let first = mt_core::layout::exception_object::SLOT_COUNT;
+        let class = self.class_of(heap, exception).ok()?;
+        let is = |name: &str| self.global_class_object(heap, name) == Some(class);
+        if is("ZeroDivide") {
+            Some("division by zero".to_string())
+        } else if is("MessageNotUnderstood") {
+            // `message`, `receiver` and `selector`.
+            let selector = slot(first + 2)?;
+            crate::declarations::is_text(self, heap, selector).then(|| {
+                let selector = String::from_utf8_lossy(heap.bytes(selector));
+                format!("Message not understood: {selector}")
+            })
+        } else if is("KeyNotFound") {
+            Some(format!(
+                "key not found: {}",
+                self.brief_print_string(heap, slot(first)?, readable)
+            ))
+        } else if is("SubscriptOutOfBounds") {
+            Some(format!(
+                "subscript out of bounds: {}",
+                self.brief_print_string(heap, slot(first)?, readable)
+            ))
+        } else {
+            None
+        }
+    }
+
+    /// `oop` as its `printString` has it, for an Integer, a Character, a String, a Symbol, nil and the
+    /// Booleans; for anything else, and for what is not `readable`, its class with an article. No method
+    /// runs.
+    fn brief_print_string(
+        &self,
+        heap: &Heap,
+        oop: Oop,
+        mut readable: impl FnMut(Oop) -> bool,
+    ) -> String {
+        if let Some(number) = oop.small_integer_value() {
+            return number.to_string();
+        }
+        if let Some(character) = oop.character_value().and_then(char::from_u32) {
+            return format!("${character}");
+        }
+        for (constant, name) in [
+            (self.nil, "nil"),
+            (self.true_object(), "true"),
+            (self.false_object(), "false"),
+        ] {
+            if oop == constant {
+                return name.to_string();
+            }
+        }
+        if crate::declarations::is_text(self, heap, oop) && readable(oop) {
+            let text = String::from_utf8_lossy(heap.bytes(oop)).replace('\'', "''");
+            let symbol = self.is_instance_of_well_known(heap, oop, well_known_classes::SYMBOL);
+            let plain = text
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == ':' || c == '_')
+                && !text.is_empty();
+            return match (symbol, plain) {
+                (true, true) => format!("#{text}"),
+                (true, false) => format!("#'{text}'"),
+                (false, _) => format!("'{text}'"),
+            };
+        }
+        let class = self.class_name_of(heap, oop);
+        let article = if class.starts_with(['A', 'E', 'I', 'O', 'U']) {
+            "an"
+        } else {
+            "a"
+        };
+        format!("{article} {class}")
+    }
+
+    /// How `process` ends that ends by an exception now, as its report may tell it at this moment: nobody
+    /// has received the outcome yet, and nobody knows whether who does will handle the error.
+    fn ending_of(&self, heap: &Heap, process: &Process) -> Ending {
+        // The program's own process, which its command waits for, has a future's record as well.
+        if process.hosted {
+            return Ending::Unhandled;
+        }
+        if let Some(turn) = process.turn {
+            // Of a one-way message, and of the turn that makes an actor, nobody asks for the outcome.
+            return match turn.kind {
+                MessageKind::Request => Ending::Request,
+                MessageKind::Send | MessageKind::Init => Ending::Unhandled,
+            };
+        }
+        if process.invocation.is_some() {
+            return Ending::Invocation;
+        }
+        let Some(child) = process.child else {
+            return Ending::Unhandled;
+        };
+        if self.ledger.fork_of(child).is_some() {
+            return Ending::Fork;
+        }
+        let kind = (self.ledger.with_child(child, |record| record.handle))
+            .and_then(|handle| rt_slot(heap, handle, future_object::KIND).ok());
+        match kind {
+            Some(kind) if kind == self.outcome_symbols.future => Ending::Future,
+            Some(kind) if kind == self.outcome_symbols.task => Ending::Task,
+            _ => Ending::Unhandled,
+        }
+    }
+
+    /// The name of `oop`'s class, for diagnostics; of a class itself `Account class`.
     pub fn class_name_of(&self, heap: &Heap, oop: Oop) -> String {
+        let name = |class: Oop| {
+            rt_slot(heap, class, class_object::NAME)
+                .and_then(|n| rt_bytes(heap, n).map(|b| String::from_utf8_lossy(b).into_owned()))
+        };
         self.class_of(heap, oop)
-            .and_then(|c| rt_slot(heap, c, class_object::NAME))
-            .and_then(|n| rt_bytes(heap, n).map(|b| String::from_utf8_lossy(b).into_owned()))
+            .and_then(|class| {
+                name(class).or_else(|_| {
+                    // A metaclass has no name: its one instance has it.
+                    rt_slot(heap, class, class_object::THIS_CLASS)
+                        .and_then(name)
+                        .map(|name| format!("{name} class"))
+                })
+            })
             .unwrap_or_else(|_| "?".to_string())
     }
 

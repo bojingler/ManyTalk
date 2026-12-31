@@ -277,7 +277,7 @@ const HEAP_ROWS = [
   ['carvedWords', 'Carved in the active semispace', (v, r, w) => formatWords(v, w)],
   ['touchedWords', 'Touched or planned, both semispaces', (v, r, w) => formatWords(v, w)],
   ['sideTableWords', 'Side tables', (v, r, w) => formatWords(v, w)],
-  ['switched', 'Auto\'s switch', (v) => (v ? 'switched: a compacting heap\'s pages until a full collection returns to the copy (ADR-034 B.2)' : 'not switched')],
+  ['switched', 'Auto\'s switch', (v) => (v ? 'switched: a compacting heap\'s pages until a full collection returns to the copy' : 'not switched')],
   ['collections', 'Collections', (v) => formatGeneric(v)],
   ['lastMillis', 'Last pause', (v) => formatMillis(v)],
   ['maxMillis', 'Longest pause', (v) => formatMillis(v)],
@@ -289,7 +289,7 @@ const HEAP_ROWS = [
   ['compactionMaxMillis', 'Longest compaction\'s pause', (v) => formatMillis(v)],
   ['switches', 'Auto\'s switches', (v) => formatGeneric(v)],
   // ADR-032 E.11.4 part 1 (slice WS-LS2): the low-space level, its episodes and the least room.
-  ['lowSpace', 'Low space (ADR-032 E.11)', (v) => (LOW_SPACE_STATES[v] || formatGeneric(v))],
+  ['lowSpace', 'Low space', (v) => (LOW_SPACE_STATES[v] || formatGeneric(v))],
   ['lowSpaceEpisodes', 'Low-space episodes (entries into critical)', (v, r) => `${formatGeneric(v)} (${formatGeneric(r.lowSpaceCriticals)})`],
   ['lowestRoomWords', 'Least room of the last episode', (v, r, w) => (r.lowSpaceEpisodes ? formatWords(v, w) : '—')],
 ];
@@ -331,7 +331,7 @@ const LOCAL_WORDS_ROWS = [
     : formatGeneric(v))],
 ];
 const LOCAL_FREEZE_ROWS = [
-  ['footprint', 'Footprint bound — fragmentation pressure (D193 (6))', (v) => formatGeneric(v)],
+  ['footprint', 'Footprint bound — fragmentation pressure', (v) => formatGeneric(v)],
   ['bound', 'Live bound', (v) => formatGeneric(v)],
   ['attempt', 'An attempt\'s entry', (v) => formatGeneric(v)],
   ['primitive', 'An unaudited primitive (Freeze row)', (v) => formatGeneric(v)],
@@ -939,8 +939,8 @@ class MtSystem extends HTMLElement {
     const never = setting === 'never';
     this.#compactButton.disabled = never;
     this.#compactButton.title = never
-      ? 'Disabled under --gc-compact never: there a requested compaction copies (ADR-034 B.4); Collect garbage runs the same copy'
-      : 'Run one collection that compacts the heap in place and gives memory back (RuntimeDiagnostics collectGarbageCompacting, ADR-034 B.4): the pause and the heap before and after';
+      ? 'Disabled under --gc-compact never: there a requested compaction copies; Collect garbage runs the same copy'
+      : 'Run one collection that compacts the heap in place and gives memory back (RuntimeDiagnostics collectGarbageCompacting): the pause and the heap before and after';
   }
 
   #applySections() {
@@ -980,7 +980,7 @@ class MtSystem extends HTMLElement {
     badge.className = 'mt-kind';
     badge.dataset.kind = 'diagnostics';
     badge.textContent = 'diagnostics';
-    badge.title = `Implementation observations outside the logical lifecycle APIs (§31): ${operations} — never facts to decide on`;
+    badge.title = `Implementation observations outside the logical lifecycle APIs: ${operations} — never facts to decide on`;
     return badge;
   }
 
@@ -1080,17 +1080,17 @@ class MtSystem extends HTMLElement {
 
     const options = this.#section('options', 'Options in effect',
       'diag.system (RuntimeDiagnostics workers, seed, levelZeroMode, speculationWindow, ledgerCounts, actorCounts, heap, copyThreads, compactions, methodCache; Actor defaultMailboxCapacity)',
-      'Diagnostics (§31): what the session runs with — its runtime options as docs/use/cli.md lists them, read back from inside the image. The copy threads and the compaction setting are the ones in force now: --gc-threads\' and --gc-compact\'s, or what Tunables set at run time.');
+      'Diagnostics: what the session runs with — its runtime options as docs/use/cli.md lists them, read back from inside the image. The copy threads and the compaction setting are the ones in force now: --gc-threads\' and --gc-compact\'s, or what Tunables set at run time.');
     options.append(this.#list('options'));
 
     const heap = this.#section('heap', 'The heap now',
       'diag.system (RuntimeDiagnostics heap, collections, compactions)',
-      'Diagnostics (§29.1, §31): the live words the last collection left, the threshold (the live words and the budget the heap rule placed above them), the words carved and the pages touched or planned as the heap\'s marks hold them, the collections with their pauses and the share of the session\'s wall time spent in them, the compactions and auto\'s switches (ADR-032 E, ADR-034 B), and the heap\'s low-space level with its episodes and least room (ADR-032 E.11). Counts only, never an address.');
+      'Diagnostics: the live words the last collection left, the threshold (the live words and the budget the heap rule placed above them), the words carved and the pages touched or planned as the heap\'s marks hold them, the collections with their pauses and the share of the session\'s wall time spent in them, the compactions and auto\'s switches, and the heap\'s low-space level with its episodes and least room. Counts only, never an address.');
     heap.append(this.#list('heap'));
 
     const collector = this.#section('collector', 'Collections by trigger and pause',
       'diag.system (RuntimeDiagnostics collections)',
-      'Diagnostics (ADR-032 E, E.10, §29.1, §31): every global collection counted once by what asked for it and once by its pause, at its end — the heap rule\'s threshold, a request, the idle trigger, an image\'s save, the idle trigger\'s memory backstop and, under --low-latency, the young space\'s space 3 full; the pauses in five buckets, 50 ms and more the hiccups. Each column sums to the collections. Counts only.');
+      'Diagnostics: every global collection counted once by what asked for it and once by its pause, at its end — the heap rule\'s threshold, a request, the idle trigger, an image\'s save, the idle trigger\'s memory backstop and, under --low-latency, the young space\'s space 3 full; the pauses in five buckets, 50 ms and more the hiccups. Each column sums to the collections. Counts only.');
     const collectorParts = document.createElement('div');
     collectorParts.className = 'mt-system-parts';
     collectorParts.append(
@@ -1101,12 +1101,12 @@ class MtSystem extends HTMLElement {
 
     const idle = this.#section('idleTrigger', 'The idle trigger',
       'diag.system (RuntimeDiagnostics idleTrigger)',
-      'Diagnostics (ADR-032 E.10, §31): the collections a quiet image ran (on by default under serve and mcp) and those a process waited for, the memory backstop\'s compactions, the quiet gaps it declined by reason, the decisions a timer put off, and the last and the longest idle collection\'s predicted pause against the actual one. Counts only.');
+      'Diagnostics: the collections a quiet image ran (on by default under serve and mcp) and those a process waited for, the memory backstop\'s compactions, the quiet gaps it declined by reason, the decisions a timer put off, and the last and the longest idle collection\'s predicted pause against the actual one. Counts only.');
     idle.append(this.#list('idleTrigger'));
 
     const local = this.#section('localSpace', 'The process-local young space',
       'diag.system (RuntimeDiagnostics localSpace)',
-      'Diagnostics (ADR-037, §29.1, §31): under --low-latency what is in force, the share of the words allocated locally and those the route left global by reason, the freezes by cause — the footprint bound\'s first, the fragmentation pressure (the administrator\'s decision D193 (6)) —, the local collections, the escapes, the space now, what the global stops took, the Freeze rows that froze the most (B.2\'s audit\'s next candidates) and the checks. Counts only, never an object or an address.');
+      'Diagnostics: under --low-latency what is in force, the share of the words allocated locally and those the route left global by reason, the freezes by cause — the footprint bound\'s first, the fragmentation pressure —, the local collections, the escapes, the space now, what the global stops took, the Freeze rows that froze the most and the checks. Counts only, never an object or an address.');
     this.#localNote = document.createElement('p');
     this.#localNote.className = 'mt-processes-note mt-system-local-note';
     this.#localNote.setAttribute('role', 'status');
@@ -1128,7 +1128,7 @@ class MtSystem extends HTMLElement {
 
     const copy = this.#section('copyThreads', 'The copy threads\' count-up',
       'diag.system (RuntimeDiagnostics copyThreads)',
-      'Diagnostics (ADR-032 D.3 to D.5, §31): the count-up at the session\'s start — its knee, the break-even volume V₀, the placement, its time and why it ended, its steps — and the threads the last collection copied with, with the observer\'s comparison. The start\'s knee stays reported when Tunables sets the count.');
+      'Diagnostics: the count-up at the session\'s start — its knee, the break-even volume V₀, the placement, its time and why it ended, its steps — and the threads the last collection copied with, with the observer\'s comparison. The start\'s knee stays reported when Tunables sets the count.');
     const stepsTable = document.createElement('table');
     stepsTable.className = 'mt-table mt-system-steps';
     const stepsHead = document.createElement('thead');
@@ -1152,12 +1152,12 @@ class MtSystem extends HTMLElement {
 
     const transactions = this.#section('transactions', 'Transactions over the session',
       'diag.system (RuntimeDiagnostics transactions)',
-      'Diagnostics (ADR-019 N, §31: attempts and retries, conflict metadata): the session\'s transactions committed, retried — a conflict, or a wait for a grant or a pending state — and aborted by cause, counted where an attempt ends; the Processes view lists the live attempts. Counts only.');
+      'Diagnostics (attempts and retries, conflict metadata): the session\'s transactions committed, retried — a conflict, or a wait for a grant or a pending state — and aborted by cause, counted where an attempt ends; the Processes view lists the live attempts. Counts only.');
     transactions.append(this.#list('transactions'));
 
     const jit = this.#section('jit', 'The JIT',
       'diag.system (RuntimeDiagnostics jit)',
-      'Diagnostics (ADR-036, §31): the JIT\'s setting, the code table\'s entries and those compiled, the code\'s bytes against the region\'s size and its limit, the flushes and growths, and the exits from compiled code to the interpreter by cause — counted on each worker, shown only while MANYTALK_JIT_STATS merges them. Counts only, never a method or an address.');
+      'Diagnostics: the JIT\'s setting, the code table\'s entries and those compiled, the code\'s bytes against the region\'s size and its limit, the flushes and growths, and the exits from compiled code to the interpreter by cause — counted on each worker, shown only while MANYTALK_JIT_STATS merges them. Counts only, never a method or an address.');
     const jitParts = document.createElement('div');
     jitParts.className = 'mt-system-parts';
     jitParts.append(
@@ -1168,7 +1168,7 @@ class MtSystem extends HTMLElement {
 
     const counts = this.#section('counts', 'Counts',
       'diag.system (RuntimeDiagnostics ledgerCounts, actorCounts, weakReferences, levelZero)',
-      'Diagnostics (§31, §31.1, §21.6): the admission ledger\'s counts with their capacities, the actors that exist, were reclaimed and may exist, the weak references the collections cleared and, under a Level 0 form, Level 0\'s counts — implementation observations outside the refinement guarantee.');
+      'Diagnostics: the admission ledger\'s counts with their capacities, the actors that exist, were reclaimed and may exist, the weak references the collections cleared and, under a Level 0 form, Level 0\'s counts — implementation observations outside the refinement guarantee.');
     this.#levelZeroPart = this.#part('Level 0', this.#list('levelZero'));
     this.#levelZeroPart.hidden = true;
     const other = this.#part('Other readings', this.#list('other'));
@@ -1186,7 +1186,7 @@ class MtSystem extends HTMLElement {
 
     const tunables = this.#section('tunables', 'Tunables',
       'diag.system tunables; system.set (RuntimeDiagnostics copyThreads:, compactionSetting:)',
-      'Parameters the session may change while it runs, each with its value in force and its allowed range: a new value applies from the next collection, never inside one (ADR-032 B, D.4 and ADR-034 B.1 as amended). Where the runtime refuses a value — copy threads above the processors less one or where a seed must repeat, never while auto has switched or where the heap holds more than never from the start would — the row says why. Diagnostics: no decision of an application may depend on them.');
+      'Parameters the session may change while it runs, each with its value in force and its allowed range: a new value applies from the next collection, never inside one. Where the runtime refuses a value — copy threads above the processors less one or where a seed must repeat, never while auto has switched or where the heap holds more than never from the start would — the row says why. Diagnostics: no decision of an application may depend on them.');
     const tunablesTable = document.createElement('table');
     tunablesTable.className = 'mt-table mt-system-tunables';
     const tunablesHead = document.createElement('thead');

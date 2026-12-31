@@ -189,7 +189,7 @@
 //! sessions receive it from the `Transcript` service, and the host keeps no copy
 //! ([`crate::host::HostSettings::discard_transcript`]).
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1093,12 +1093,7 @@ fn supervised(
 ) -> Result<ExitCode, String> {
     let build = project.map(|p| p.project.dir.join("build"));
     let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, args.port))
-        .map_err(|error| {
-            format!(
-                "the server could not start: cannot listen on 127.0.0.1 port {}: {error}",
-                args.port
-            )
-        })?;
+        .map_err(|_| port_refusal(args.port, "--port"))?;
     let port = listener
         .local_addr()
         .map_err(|error| error.to_string())?
@@ -1279,6 +1274,63 @@ enum Serving<'a> {
     Alone(&'a Mutex<Option<crate::mcp::ProjectLock>>),
     /// A supervised child.
     Child(&'a ServeChild),
+}
+
+/// Why nothing can listen on `port` of 127.0.0.1, in one line that says what to do; `option` is the one
+/// that chooses the port. The image's own error has no more than the port, so the system is asked again.
+/// A `ManyTalk` that has the port is told from another program by its answer to a request without a token.
+pub(crate) fn port_refusal(port: u16, option: &str) -> String {
+    let address = crate::host::loopback(port);
+    let step = Duration::from_millis(300);
+    let begin = format!("cannot listen on port {port}");
+    if let Ok(mut stream) = std::net::TcpStream::connect_timeout(&address, step) {
+        let ask = format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+        let mut answer = Vec::new();
+        if stream.set_read_timeout(Some(step)).is_ok()
+            && stream.set_write_timeout(Some(step)).is_ok()
+            && stream.write_all(ask.as_bytes()).is_ok()
+        {
+            // Whatever has come when the server ends its answer, or stops sending: a page has more.
+            let _ = stream.take(4096).read_to_end(&mut answer);
+        }
+        return if String::from_utf8_lossy(&answer).contains(TOKEN_REQUIRED) {
+            format!(
+                "{begin}: another ManyTalk has it already. Go on in its page, whose address is in the terminal where it runs, or add `{option} 0` to start a second one"
+            )
+        } else {
+            format!("{begin}: another program has it. Add `{option} 0` to take a free port")
+        };
+    }
+    match std::net::TcpListener::bind(address) {
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => format!(
+            "{begin}: the system keeps this port for itself. Add `{option} 0` to take a free one"
+        ),
+        Err(error) => format!("{begin}: {error}. Add `{option} 0` to take a free one"),
+        Ok(_) => format!("{begin}. Try again, or add `{option} 0` to take a free one"),
+    }
+}
+
+/// What the image's server answers to a request for its page without a token (`WebTools`).
+const TOKEN_REQUIRED: &str = "a valid session token is required";
+
+/// The setup doit has ended, whose reports waited for this ([`HostSettings::report_to_transcript`]):
+/// writes them to standard error and answers whether the port was what failed, `port` of 127.0.0.1.
+/// That report has a stack the user can do nothing with, so it is left out ([`port_refusal`]).
+///
+/// [`HostSettings::report_to_transcript`]: crate::host::HostSettings::report_to_transcript
+pub(crate) fn port_refused_in_setup(session: &Session, port: Option<u16>) -> bool {
+    session.settings.report_to_transcript.set(false);
+    let mut pending = session.reports.pending.borrow_mut();
+    let waiting = pending.reports.len();
+    if let Some(port) = port {
+        let refused = format!("Unhandled NetError: cannot listen on 127.0.0.1 port {port}\n");
+        (pending.reports).retain(|report| !report.starts_with(&refused));
+    }
+    let left_out = pending.reports.len() < waiting;
+    if let Some(text) = pending.take() {
+        err!("{text}");
+    }
+    left_out
 }
 
 /// The body: builds or finds the image, loads it, runs the setup doit with `tokens`, writes the
@@ -1462,10 +1514,13 @@ fn serve_with(
     if child.is_none() {
         session.admit_listens(Some(admission_rule(tokens)));
     }
+    session.settings.report_to_transcript.set(true);
     let ran = session.run_bounded(pid);
     session.admit_listens(None);
+    let port_refused = port_refused_in_setup(&session, Some(args.port));
     let pair = match ran {
         Outcome::Step(Step::Done(pair)) => pair,
+        _ if port_refused => return Err(port_refusal(args.port, "--port")),
         other => return Err(format!("the server could not start: {}", describe(&other))),
     };
     let slots = |i: usize| {
