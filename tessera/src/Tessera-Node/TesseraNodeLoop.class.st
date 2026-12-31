@@ -130,6 +130,7 @@ TesseraNodeLoop >> answer: aQuestion into: someActions [
 			do: [ :e | e return: #refused ]) to: cell ].
 	selector = #holders ifTrue: [ ^ self reply: (self guarded: [ raft holders ] otherwise: #()) to: cell ].
 	selector = #storedCheckpoint ifTrue: [ ^ self reply: (self guarded: [ raft store checkpointBytesOf: arguments first ] otherwise: nil) to: cell ].
+	selector = #startOf ifTrue: [ ^ self reply: (self guarded: [ raft store startOf: arguments first ] otherwise: nil) to: cell ].
 	self reply: nil to: cell
 ]
 

@@ -1019,8 +1019,12 @@ TesseraFileStore >> homes [
 
 { #category : #checkpoints }
 TesseraFileStore >> homes: aCollection [
-	"The homes of my group (TM5's slice 5a1), told by the node, again when one is created: a compaction keeps whatever one of them still needs, and a home without a verified copy holds my base where it is."
-	homes := (aCollection asArray sorted: [ :a :b | a <= b ]) asReadOnlyCopy
+	"The homes of my group (TM5's slice 5a1), told by the node, again when one is created: a compaction keeps whatever one of them still needs, and a home without a verified copy holds my base where it is. Where a version before TM9 wrote my base record, which names no homes, and I hold a copy of every one that I am told, the record names them from now on: a home that is added later is then known to be new (startOf:)."
+	homes := (aCollection asArray sorted: [ :a :b | a <= b ]) asReadOnlyCopy.
+	(fault isNil and: [ base > 0 and: [ baseHomes isNil and: [ homes notEmpty and: [ homes allSatisfy: [ :each | checkpoints includesKey: each ] ] ] ] ]) ifFalse: [ ^ homes ].
+	baseHomes := homes.
+	self writeBase: base term: baseTerm.
+	^ homes
 ]
 
 { #category : #checkpoints }
@@ -1149,4 +1153,12 @@ TesseraFileStore >> copySizes [
 TesseraFileStore >> baseHomes [
 	"The homes whose checkpoints stand in for what my log no longer holds, as the base record names them; nil without a base, and where a version before TM9 wrote it."
 	^ baseHomes
+]
+
+{ #category : #checkpoints }
+TesseraFileStore >> startOf: aHome [
+	"The index after which every entry of aHome lies in my log although I hold no copy of the home: my base, where the home is none of those whose copies stand in for what the log no longer holds (baseHomes) and so was created later. nil where I hold a copy, and where one is missing: a home whose state is lost must not begin empty. nil too where a version before TM9 wrote the base record, which names no homes, until I name them (homes:) or compact again."
+	(checkpoints includesKey: aHome) ifTrue: [ ^ nil ].
+	base = 0 ifTrue: [ ^ 0 ].
+	^ (baseHomes notNil and: [ (baseHomes includes: aHome) not ]) ifTrue: [ base ] ifFalse: [ nil ]
 ]

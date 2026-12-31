@@ -6,7 +6,7 @@ One writer at a time (attach:, detach:): a second process acting as the same vot
 Class {
 	#name : #TesseraMemoryStore,
 	#superclass : #IdentityObject,
-	#instVars : [ 'node', 'writer', 'entries', 'term', 'vote', 'voteChecksum', 'quota', 'used', 'stopped', 'epoch', 'checkpoints', 'withheld', 'base', 'baseTerm', 'accepted', 'eligibility', 'eligibilityChecksum', 'committed', 'homes', 'verifiedEntries', 'verifiedVote', 'verifiedEligibility', 'verifiedCopies', 'restoring' ],
+	#instVars : [ 'node', 'writer', 'entries', 'term', 'vote', 'voteChecksum', 'quota', 'used', 'stopped', 'epoch', 'checkpoints', 'withheld', 'base', 'baseHomes', 'baseTerm', 'accepted', 'eligibility', 'eligibilityChecksum', 'committed', 'homes', 'verifiedEntries', 'verifiedVote', 'verifiedEligibility', 'verifiedCopies', 'restoring' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -117,6 +117,7 @@ TesseraMemoryStore >> rebuild [
 	verifiedEntries := Dictionary new.
 	accepted := Dictionary new.
 	base := 0.
+	baseHomes := nil.
 	baseTerm := 0.
 	checkpoints := Dictionary new.
 	verifiedCopies := Dictionary new.
@@ -153,6 +154,7 @@ TesseraMemoryStore >> setNode: aNode quota: aByteCount [
 	verifiedEntries := Dictionary new.
 	accepted := Dictionary new.
 	base := 0.
+	baseHomes := nil.
 	baseTerm := 0.
 	quota := aByteCount.
 	used := 0.
@@ -291,6 +293,7 @@ TesseraMemoryStore >> compactThrough: aCut by: anIncarnation [
 	covered := self coveredCut.
 	(covered notNil and: [ covered >= aCut ]) ifFalse: [ ^ base ].
 	cutTerm := (self entryAt: aCut) term.
+	baseHomes := self checkpointHomes.
 	[ base < aCut ] whileTrue: [
 		used := used - entries removeFirst payload size.
 		base := base + 1.
@@ -491,6 +494,7 @@ TesseraMemoryStore >> installSnapshot: someCopies cut: aCut term: aTerm by: anIn
 			base := aCut ].
 	baseTerm := aTerm.
 	checkpoints := copies.
+	baseHomes := self checkpointHomes.
 	used := kept + size.
 	^ (someCopies collect: [ :copy | self checkpointManifestOf: copy first ]) asReadOnlyCopy
 ]
@@ -546,4 +550,12 @@ TesseraMemoryStore >> compactThrough: aCut home: aHome by: anIncarnation [
 TesseraMemoryStore >> copySizes [
 	"{ home. cut. size } of every copy I hold, whether or not it verifies: what the copies take of my quota (TesseraStorageAccount, TM6's slice 6i2), asked at every proposal, so without reading a copy."
 	^ (checkpoints values collect: [ :each | { each first. each at: 2. each last size } asReadOnlyCopy ]) asArray asReadOnlyCopy
+]
+
+{ #category : #checkpoints }
+TesseraMemoryStore >> startOf: aHome [
+	"The index after which every entry of aHome lies in my log although I hold no copy of the home: my base, where the home is none of those whose copies stand in for what the log no longer holds (baseHomes) and so was created later. nil where I hold a copy, and where one is missing: a home whose state is lost must not begin empty."
+	(checkpoints includesKey: aHome) ifTrue: [ ^ nil ].
+	base = 0 ifTrue: [ ^ 0 ].
+	^ (baseHomes notNil and: [ (baseHomes includes: aHome) not ]) ifTrue: [ base ] ifFalse: [ nil ]
 ]

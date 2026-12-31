@@ -495,11 +495,12 @@ TesseraRaftNode >> holders [
 
 { #category : #checkpoints }
 TesseraRaftNode >> sendSnapshotTo: aPeer into: someActions [
-	"Send aPeer the checkpoints my store holds, verified as they are read, in place of entries my log no longer holds (Raft's InstallSnapshot; TM4's slice 4b2, a copy per home since TM5's slice 5a1): { #snapshot. term. leader. cut. the cut's term. copies }, each copy { home. cut. C. content }. The cut is my store's snapshotCut, the least over my group's homes of a copy's cut or, for a home of which my store holds none, my base: at my base or after it always, and at or below every copy's cut, so that the peer's log keeps what each home still needs. Without a verified copy I send nothing, and my store has stopped me. Nor do I while one is on its way to aPeer that it has not acknowledged (underWay): on a path that takes a while for it, each further copy would wait behind the last, and all else behind them."
+	"Send aPeer the checkpoints my store holds, verified as they are read, in place of entries my log no longer holds (Raft's InstallSnapshot; TM4's slice 4b2, a copy per home since TM5's slice 5a1): { #snapshot. term. leader. cut. the cut's term. copies }, each copy { home. cut. C. content }. The cut is my store's snapshotCut, the least over my group's homes of a copy's cut or, for a home of which my store holds none, my base: at my base or after it always, and at or below every copy's cut, so that the peer's log keeps what each home still needs. Without a verified copy I send nothing, and my store has stopped me. Nor do I where a home has no copy that my store cannot show to be created since (startOf:): the peer would take it for a new one, and begin it empty. Nor do I while one is on its way to aPeer that it has not acknowledged (underWay): on a path that takes a while for it, each further copy would wait behind the last, and all else behind them."
 	| held cut |
 	(self hasCheckpointUnderWayTo: aPeer) ifTrue: [ ^ self ].
 	held := store snapshotCopies.
 	held isEmpty ifTrue: [ ^ self ].
+	(store homes allSatisfy: [ :home | (held anySatisfy: [ :copy | copy first = home ]) or: [ (store startOf: home) notNil ] ]) ifFalse: [ ^ self ].
 	cut := store snapshotCut.
 	self noteCheckpoint: cut to: aPeer.
 	someActions add: { #send. aPeer. { #snapshot. self term. id. cut. store termAt: cut. held } }

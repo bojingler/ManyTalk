@@ -132,6 +132,12 @@ TesseraNodeLogPort >> wantRange: aRequest [
 ]
 
 { #category : #checkpoints }
+TesseraNodeLogPort >> startOf: aHome [
+	"The index after which every entry of aHome lies, where the voter's store holds no copy of it and none is missing, or nil."
+	^ self ask: #startOf with: { aHome } otherwise: nil
+]
+
+{ #category : #checkpoints }
 TesseraNodeLogPort >> storedCheckpointOf: aHome [
 	"The content of aHome's checkpoint the voter's store holds, verified as it is read, or nil."
 	^ self ask: #storedCheckpoint with: { aHome } otherwise: nil

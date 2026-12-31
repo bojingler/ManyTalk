@@ -436,3 +436,37 @@ TesseraStoreEndingTest >> testNoRebuildWithoutTheIdentity [
 	self should: [ store rebuild ] raise: TesseraStoreRefused.
 	self assert: store isStopped
 ]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testWhereAHomeWithoutACheckpointBegins [
+	"A home that was created after the log was compacted begins at the base. One whose checkpoint is gone does not, and neither does one where the store cannot tell the two apart: a base record of an earlier version names no homes, until the store is told homes of which it holds every checkpoint. A leader sends no checkpoints while it cannot tell."
+	| var disk var store old sends |
+	disk := TesseraMemoryDisk empty.
+	store := self storeOn: disk.
+	store homes: #(2 3).
+	store attach: #w.
+	1 to: 4 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+	self assert: (store startOf: 2) equals: 0.
+	#(2 3) do: [ :home | store putCheckpoint: #[1 2 3] home: home cut: 3 by: #w ].
+	store compactThrough: 3 by: #w.
+	self assert: { store startOf: 2. store startOf: 4 } equals: { nil. 3 }.
+	old := TesseraFileStore recordOf: (TesseraTce encode: { 3. 1 }).
+	sends := [ :homes | | node actions |
+		store homes: homes.
+		node := TesseraRaftNode id: 1 peers: #(2 3) group: 'g' utf8Encoded store: store incarnation: #w timing: #(150 300 50 64).
+		actions := OrderedCollection new.
+		node sendSnapshotTo: 2 into: actions.
+		store detach: #w.
+		actions size ].
+	disk replace: 'raft/base' bytes: old.
+	store := self storeOn: disk.
+	self assert: { store startOf: 4. sends value: #(2 3 4). store baseHomes } equals: { nil. 0. nil }.
+	self assert: { sends value: #(2 3). store baseHomes. store startOf: 4. sends value: #(2 3 4) } equals: { 1. { 2. 3 }. 3. 1 }.
+	store := self storeOn: disk.
+	self assert: { store isStopped. store baseHomes } equals: { false. { 2. 3 } }.
+	disk replace: 'raft/base' bytes: old.
+	disk delete: 'raft/checkpoints/' , (store checkpointNameOf: 3).
+	store := self storeOn: disk.
+	self deny: store isStopped.
+	self assert: { sends value: #(2 3). store startOf: 3. store baseHomes } equals: { 0. nil. nil }
+]

@@ -1695,11 +1695,22 @@ TesseraHome >> resetState [
 ]
 
 { #category : #checkpoints }
+TesseraHome >> beginAfterBase [
+	"Begin after what the log no longer holds, where my home was created later than that: its voter's store holds no copy of it, and none is missing (the log's startOf:). Without this a home added to a group that has compacted its log could never open. Answers whether it did."
+	| start |
+	(revision = 0 and: [ blocks isEmpty ]) ifFalse: [ ^ false ].
+	start := log startOf: configuration home.
+	(start notNil and: [ start > appliedIndex ]) ifFalse: [ ^ false ].
+	appliedIndex := start.
+	^ true
+]
+
+{ #category : #checkpoints }
 TesseraHome >> resetFromCopy [
 	"Start again from the checkpoint of its home that the voter's store holds, verified, when its cut lies past what this replica applied: the log dropped the entries in between (a compacted prefix, or a leader's checkpoint installed in their place; TM4's slice 4b2). The applied state is set aside (resetState) and the copy's installed (restoreFrom:), so that the replica applies only what follows its cut (§5.1). Answers whether it did."
 	| bytes content |
 	bytes := log storedCheckpointOf: configuration home.
-	bytes ifNil: [ ^ false ].
+	bytes ifNil: [ ^ self beginAfterBase ].
 	content := [ TesseraTce decode: bytes ] on: Error do: [ :e | e return: nil ].
 	(content notNil and: [ content first = 71 and: [ (content at: 2) = configuration home and: [ (content at: 3) > appliedIndex ] ] ]) ifFalse: [ ^ false ].
 	self resetState.

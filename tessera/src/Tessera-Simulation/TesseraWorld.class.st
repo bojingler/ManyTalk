@@ -1073,6 +1073,12 @@ TesseraWorld >> storeCheckpoint: someBytes home: aHome cut: anIndex replica: aRe
 ]
 
 { #category : #ports }
+TesseraWorld >> startOf: aHome replica: aReplica incarnation: anIncarnation replyTo: aQueue [
+	"Where a home created after the voter's log was compacted begins (TesseraMemoryStore startOf:), or nil."
+	(SharedQueue on: aQueue) nextPut: ((self isCurrent: aReplica incarnation: anIncarnation) ifTrue: [ (stores at: aReplica first) startOf: aHome ] ifFalse: [ nil ])
+]
+
+{ #category : #ports }
 TesseraWorld >> storedCheckpointOf: aHome replica: aReplica incarnation: anIncarnation replyTo: aQueue [
 	"The content of aHome's checkpoint the replica's voter's store holds, verified as it is read, or nil (recovery, §5.1; a copy per home since TM5's slice 5a1); a copy handed to a replica, which restores it, is noted in the log ({ time. node. #restored. cut })."
 	| bytes |

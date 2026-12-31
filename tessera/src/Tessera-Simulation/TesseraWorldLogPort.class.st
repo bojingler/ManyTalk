@@ -129,6 +129,12 @@ TesseraWorldLogPort >> wantRange: aRequest [
 ]
 
 { #category : #checkpoints }
+TesseraWorldLogPort >> startOf: aHome [
+	"The index after which every entry of aHome lies, where the voter's store holds no copy of it and none is missing, or nil."
+	^ self ask: #startOf:replica:incarnation:replyTo: with: { aHome. replica. incarnation }
+]
+
+{ #category : #checkpoints }
 TesseraWorldLogPort >> storedCheckpointOf: aHome [
 	"The content of aHome's checkpoint the voter's store holds, verified as it is read, or nil."
 	^ self ask: #storedCheckpointOf:replica:incarnation:replyTo: with: { aHome. replica. incarnation }

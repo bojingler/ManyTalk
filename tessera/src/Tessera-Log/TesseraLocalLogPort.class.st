@@ -110,6 +110,12 @@ TesseraLocalLogPort >> wantRange: aRequest [
 ]
 
 { #category : #checkpoints }
+TesseraLocalLogPort >> startOf: aHome [
+	"0: this log holds every entry."
+	^ 0
+]
+
+{ #category : #checkpoints }
 TesseraLocalLogPort >> storedCheckpointOf: aHome [
 	"None: a replica on TM1's one-replica log recovers from the log alone."
 	^ nil

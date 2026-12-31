@@ -102,7 +102,8 @@ TesseraNodeLoopTest >> testThreeLoopsElectCommitAndApply [
 	self assert: response result equals: 2.
 	digests := nil.
 	self assert: (self waitUntil: [ (digests := self digests) asSet size = 1 ] millis: self patience) description: 'every replica applied the same entries (§2.2)'.
-	self assert: (homes allSatisfy: [ :each | (each request: #revision) observation value > 0 ]) description: 'every replica holds the home'
+	self assert: (homes allSatisfy: [ :each | (each request: #revision) observation value > 0 ]) description: 'every replica holds the home'.
+	self assert: ((addresses at: 1) newPort startOf: 1) equals: 0
 ]
 
 { #category : #helpers }

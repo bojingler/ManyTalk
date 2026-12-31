@@ -7917,3 +7917,19 @@ tests put a replica of a log into the next lineage, with the authority of slice 
 - **Not in it:** a file, and an operator's command for either end (slice 9g).
 - **Tested** by `TesseraBackupTest`: two real homes over one log of two terms, the real authority, a process that ends
   before each change of the installation; 26 deliberate breaks, all noticed.
+
+## Implementation notes: a home created after a compaction (2026-12-31)
+
+- **The fault, as old as compaction with several homes:** a replica that has applied nothing starts from its voter's checkpoint of
+  the home, or from the log's first entry. A home created after the log was compacted has neither (§1.1.2, §5.1). Its leader never
+  became ready, and `coveredCut` kept the group from compacting again, since one home had no copy. Found by the first restored
+  group, whose log begins after the backup's position; forced then in a group that was never restored.
+- **The rule was there already:** a prefix is dropped only through what every home's copy covers, so that every entry of a home
+  without a copy lies after the base (L1015). `startOf:` of both stores says so, and `beginAfterBase` of the home acts on it.
+- **A home whose copy is lost must not begin empty.** The store answers only where the base record names the homes whose copies
+  stand in for the prefix, and this home is none of them. A record of 0.11 or earlier names none. The store completes it when it
+  is told homes of which it holds every copy, at the first start of a node after the update.
+- **A leader sends no checkpoints** while one of its homes has no copy and it cannot show that home to be new: the peer would take it
+  for a new one.
+- **Tested** by `TesseraHomeCreatedLaterTest` (the home opens, and the log is compacted again; a follower that was down meanwhile) and
+  by `TesseraStoreEndingTest testWhereAHomeWithoutACheckpointBegins`.

@@ -11,6 +11,16 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### A home that is added later (2026-12-31)
+
+- **A home added to a deployment that has run for a while opens.** Once the group had compacted its log, the replicas of a new home
+  found neither the log's beginning nor a checkpoint of their own: the home never opened, its callers were sent from node
+  to node, and the group compacted its log no more, since one home had no checkpoint. Now such a home begins where the
+  log begins. A node still never takes a home for new whose checkpoint is missing, and a leader that cannot tell the two
+  apart sends no checkpoints to another node.
+- After an update from ManyTalk 0.11 or earlier a node records at its first start which homes it holds. Start every node once
+  before you add a home.
+
 ### What crosses is told by its class (2026-12-30)
 
 - **An instance of a subclass of `Array` no longer arrives as a plain `Array`.** It is refused, as the guide had always
