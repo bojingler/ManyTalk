@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraOpenLinkStub,
 	#superclass : #IdentityObject,
-	#instVars : [ 'answer' ],
+	#instVars : [ 'answer', 'written' ],
 	#category : 'Tessera-Node-Tests'
 }
 
@@ -34,5 +34,12 @@ TesseraOpenLinkStub >> stepAt: aMillis [
 
 { #category : #channel }
 TesseraOpenLinkStub >> write: aPayload [
+	written := aPayload.
 	^ answer value
+]
+
+{ #category : #channel }
+TesseraOpenLinkStub >> written [
+	"The last payload written on me; nil before the first."
+	^ written
 ]

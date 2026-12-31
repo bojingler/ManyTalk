@@ -637,11 +637,11 @@ TesseraTrustSetupTest >> testTheStepsOfARestoration [
 	self assert: ((self on: authority) forget: 'node-1.p1.l2') equals: 'removed node-1.p1.l2'
 ]
 
-{ #category : #tests }
-TesseraTrustSetupTest >> testAStopAtAnyChangeOfTheFence [
-	"The authority's process stops before the first change of its disk that the last step and the fence make, before the second, and so on. Its next start serves the lineage that the journal names, certified in it, and the same order again finds the fence done or makes it: one fence, one credential."
+{ #category : #helpers }
+TesseraTrustSetupTest >> stopAtTheFenceFrom: aFirst [
+	"The authority's process stops before a change of its disk that the last step and the fence make: after aFirst changes, after three more, and so on, until it needs no stop. Its next start serves the lineage that the journal names, certified in it and with the homes' new reservations, and the same order again finds the fence done or makes it: one fence, one credential. Answers how many changes there are at least."
 	| var stops var done |
-	stops := 0.
+	stops := aFirst.
 	done := false.
 	[ done ] whileFalse: [ | var served |
 		self setUp.
@@ -662,8 +662,24 @@ TesseraTrustSetupTest >> testAStopAtAnyChangeOfTheFence [
 		served := self authorityAgain.
 		self assert: { served lineage. served credential lineage. served lineages fences size. (served issuer standingOf: 'authority' utf8Encoded) size } equals: { 2. 2. 1. 1 }.
 		self assert: (self trustOn: authority) credential signed equals: served credential signed.
-		stops := stops + 1 ].
-	self assert: stops > 5 description: stops printString
+		self assert: ((served rangesOf: 1) allSatisfy: [ :each | each notNil ]) description: 'after ' , stops printString , ' changes'.
+		stops := stops + 3 ].
+	^ stops
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAStopAtAnyChangeOfTheFence [
+	self assert: (self stopAtTheFenceFrom: 0) > 8
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAStopAtAnyChangeOfTheFenceTheSecondThird [
+	self assert: (self stopAtTheFenceFrom: 1) > 8
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAStopAtAnyChangeOfTheFenceTheLastThird [
+	self assert: (self stopAtTheFenceFrom: 2) > 8
 ]
 
 { #category : #tests }

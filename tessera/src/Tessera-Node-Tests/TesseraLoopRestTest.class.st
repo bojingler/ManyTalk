@@ -119,6 +119,46 @@ TesseraLoopRestTest >> testTheRegistrationOfABackupComesToAnEnd [
 ]
 
 { #category : #tests }
+TesseraLoopRestTest >> testTheStorageIsShownUntilTheLineageIsInService [
+	"At once and then every showingMillis, on the channel to the authority. Each statement of the fences that verifies goes to the node's homes, and the one that says that the lineage is in service is the last that is asked for. (§6.4.3; TM9's slice 9g3.)"
+	| link storage issuer replica word others kept forged |
+	link := TesseraOpenLinkStub answering: [ nil ].
+	loop instVarNamed: 'authority' put: link.
+	loop showStorage.
+	self assert: link written isNil description: 'nothing to show in a lineage that began empty'.
+	storage := (ByteBuffer new: 16 withAll: 7) asByteArray.
+	loop showing: storage; showStorage.
+	self assert: (TesseraAuthorityWire requestFrom: link written) equals: { #step:. { { #show. { 1. storage }. ByteArray new } } }.
+	link write: nil.
+	loop showStorage.
+	self assert: link written isNil.
+	replica := TesseraKeepingReplica spawn.
+	loop instVarNamed: 'homes' put: { { nil. replica } }.
+	kept := [ { (replica request: #keptCount) observation value. (replica request: #lastKept) observation value } ].
+	issuer := TesseraTestDeployment authorityOf: 'rest' leaseMillis: 4000 homes: 1.
+	connections trust takeAuthority: issuer credentialBytes issuer: connections trust issuer.
+	word := [ :type :inService | issuer statementOfType: type subject: { nil. nil. nil } fence: { 2. 9 } body: { { { 1. 1. 9 } }. inService } ].
+	others := TesseraTestDeployment authorityOf: 'another' leaseMillis: 4000 homes: 1.
+	{ word value: 13 value: 1. others statementOfType: 4 subject: { nil. nil. nil } fence: { 2. 9 } body: { { { 1. 1. 9 } }. 1 } } do: [ :each |
+		loop authorityAnswered: { #step. #show. each } ].
+	forged := word value: 4 value: 1.
+	loop authorityAnswered: { #step. #show. (forged copyFrom: 1 to: forged size - 1) copyWith: (forged last bitXor: 1) }.
+	self assert: kept value first equals: 0.
+	loop authorityAnswered: { #step. #show. word value: 4 value: 0 }.
+	self assert: kept value equals: { 1. word value: 4 value: 0 }.
+	loop instVarNamed: 'showDueAt' put: loop now.
+	loop showStorage.
+	self assert: link written notNil.
+	loop authorityAnswered: { #step. #show. word value: 4 value: 1 }.
+	self assert: kept value equals: { 2. word value: 4 value: 1 }.
+	link write: nil.
+	loop instVarNamed: 'showDueAt' put: loop now.
+	loop showStorage; authorityAnswered: { #step. #show. word value: 4 value: 0 }.
+	self assert: link written isNil.
+	self assert: kept value first equals: 2
+]
+
+{ #category : #tests }
 TesseraLoopRestTest >> testARestEndsAtTheFirstDeadline [
 	"Each of the loop's deadlines ends a rest: the look at the channels, a home's wake, the voter's heartbeat, a channel to be made again, the lease's request. A wake that is over ends it at once."
 	| link |

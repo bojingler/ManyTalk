@@ -14,7 +14,7 @@ The non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1789): w
 Class {
 	#name : #TesseraNodeLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'connections', 'machines', 'groupNumber', 'ports', 'outgoing', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authority', 'leaseDueAt', 'validations', 'lookups', 'ranges', 'journalLinks', 'paused', 'keeper', 'sharing', 'toldTrust', 'untold', 'teller', 'going', 'arriving', 'number', 'stirredAt', 'registering' ],
+	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'connections', 'machines', 'groupNumber', 'ports', 'outgoing', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authority', 'leaseDueAt', 'validations', 'lookups', 'ranges', 'journalLinks', 'paused', 'keeper', 'sharing', 'toldTrust', 'untold', 'teller', 'going', 'arriving', 'number', 'stirredAt', 'registering', 'showing', 'showDueAt' ],
 	#category : 'Tessera-Node'
 }
 
@@ -317,6 +317,7 @@ TesseraNodeLoop >> pass [
 	self proposePausedInto: actions.
 	self perform: actions.
 	self serviceLease.
+	self showStorage.
 	self connectPeers.
 	self sendPieces.
 	self fireWakes.
@@ -597,6 +598,40 @@ TesseraNodeLoop >> serviceLease [
 	leaseDueAt := holder nextDueReading
 ]
 
+{ #category : #restoration }
+TesseraNodeLoop class >> showingMillis [
+	"How often a node says that it runs until its lineage is in service: a sixth of the time for which the identity authority takes its word (TesseraProfile storageShownForMicros)."
+	^ 10000
+]
+
+{ #category : #restoration }
+TesseraNodeLoop >> showing: aStorageId [
+	"Before I start, where my group began from a backup (§6.4.3; the approved formats, 7; TM9's slice 9g3): I say to the identity authority that my machine runs on the storage aStorageId, every showingMillis until the lineage is in service. It answers with its statement of the fences, which my homes need before they serve."
+	showing := aStorageId
+]
+
+{ #category : #restoration }
+TesseraNodeLoop >> showStorage [
+	(showing isNil or: [ self now < showDueAt or: [ authority isNil or: [ authority isOpen not ] ] ]) ifTrue: [ ^ self ].
+	showDueAt := self now + self class showingMillis.
+	self toAuthority: (TesseraAuthorityWire stepRequest: #show argument: { groupNumber. showing } key: ByteArray new)
+]
+
+{ #category : #restoration }
+TesseraNodeLoop >> fencesStated: someBytes [
+	"The authority's statement of the fences goes to every home that I run (TesseraHome worldFences:), and once it says that the lineage is in service I ask for it no more. A statement that my machine cannot verify now is none, as it would be for my homes; and where a home could not be told, its mailbox full, I ask again."
+	| trust statement signer |
+	showing isNil ifTrue: [ ^ self ].
+	trust := connections trust.
+	statement := TesseraStatement fromSigned: someBytes.
+	signer := trust authorities detect: [ :each | each identity = statement signerIdentity ] ifNone: [ nil ].
+	(signer notNil and: [ statement statementType = 4 and: [ statement lineage = trust lineage ] ]) ifFalse: [ ^ self ].
+	[ statement verifiedWith: trust suite signer: signer floor: trust floor roleKind: 2 ] on: TesseraTrustRefused do: [ :e | ^ self ].
+	((self tellHome: #worldFences: arguments: { someBytes }) and: [ (statement body at: 2) = 1 ]) ifTrue: [
+		showing := nil.
+		self note: #(#inService) ]
+]
+
 { #category : #lease }
 TesseraNodeLoop >> holder [
 	"My voter's lease holder, or nil without one."
@@ -686,7 +721,9 @@ TesseraNodeLoop >> setAddress: anAddress peers: someIds group: aGroup store: aSt
 	journalLinks := #().
 	paused := Dictionary new.
 	teller := nil.
-	registering := nil
+	registering := nil.
+	showing := nil.
+	showDueAt := 0
 ]
 
 { #category : #home }
@@ -879,7 +916,9 @@ TesseraNodeLoop >> authorityAnswered: anAnswer [
 			selector: #worldCertified:
 			arguments: { { anAnswer at: 5. anAnswer at: 2. anAnswer at: 3 } asReadOnlyCopy } ].
 	kind = #lookedUp ifTrue: [ self lookedUp: anAnswer ].
-	(kind = #step and: [ registering notNil and: [ anAnswer last = registering first ] ]) ifTrue: [ self registeredWith: #registered ].
+	kind = #step ifTrue: [
+		(registering notNil and: [ anAnswer last = registering first ]) ifTrue: [ self registeredWith: #registered ].
+		(anAnswer at: 2) == #show ifTrue: [ self fencesStated: anAnswer last ] ].
 	kind = #refused ifTrue: [
 		(registering notNil and: [ (anAnswer at: 2) isNil ]) ifTrue: [ self registeredWith: (anAnswer at: 3) ].
 		self note: { ((anAnswer at: 3) beginsWith: TesseraAuthority otherStorage) ifTrue: [ #otherStorage ] ifFalse: [ #authorityRefused ]. anAnswer at: 3 }.

@@ -10,7 +10,7 @@ TesseraAuthorityWire class >> answerFrom: someBytes [
 	"What an answer says, read-only at every level: { #facts. facts } (the eleven or twelve fields factsBytes: takes), { #session. statement }, { #closed. statement } for a close at the authority (closedBytes:; TM6's slice 6b), { #runs. statements. more } for the runs closed at the authority, with the home and token of the request as fourth and fifth elements where it named them (runsBytes:more:, runsBytes:more:home:token:; TM6's slices 6b and 6c), { #grant. request. statement }, { #range. kind. number. { low. high } }, with the home it is for as a fifth element where the answer names it (rangeBytes:number:range:home:; TM5's slice 5i1), { #lookedUp. home. token. { { oid. { home. low. high } or nil } } } (lookedUpBytes:token:answers:; TM5's slice 5i2, the range record since TESSERA v1.6's slice 5m), or { #refused. request or nil. text (a String) }."
 	| structure |
 	structure := self structureOf: someBytes.
-	(structure first = 1 and: [ structure size = 12 or: [ structure size = 13 ] ]) ifTrue: [ ^ self readOnly: { #facts. self factsFrom: structure allButFirst } ].
+	(structure first = 1 and: [ structure size between: 12 and: 14 ]) ifTrue: [ ^ self readOnly: { #facts. self factsFrom: structure allButFirst } ].
 	(structure first = 2 and: [ structure size = 2 and: [ (structure at: 2) class == ByteArray ] ]) ifTrue: [ ^ self readOnly: { #session. structure at: 2 } ].
 	(structure first = 3 and: [ structure size = 2 and: [ (structure at: 2) class == ByteArray ] ]) ifTrue: [ ^ self readOnly: { #closed. structure at: 2 } ].
 	(structure first = 4 and: [ (structure size = 3 or: [ structure size = 5 and: [ (structure at: 4) isInteger and: [ (structure at: 5) isInteger ] ] ]) and: [ (structure at: 2) isArray and: [ ((structure at: 2) allSatisfy: [ :each | each class == ByteArray ]) and: [ (structure at: 3) == true or: [ (structure at: 3) == false ] ] ] ] ]) ifTrue: [
@@ -39,10 +39,16 @@ TesseraAuthorityWire class >> deploymentRequest [
 	^ TesseraTce encode: #(1)
 ]
 
+{ #category : #requests }
+TesseraAuthorityWire class >> deploymentRequestIn: aLineage [
+	"The same from a machine whose trust is of recovery lineage aLineage: in the first the question that every version knows, and in a later one [1, 2], whose answer has a thirteenth field (TesseraAuthority lineageFactsOf:; TM9's slice 9g3). A machine that asked the first in a later lineage would begin its homes empty, and is refused."
+	^ aLineage = 1 ifTrue: [ self deploymentRequest ] ifFalse: [ TesseraTce encode: #(1 2) ]
+]
+
 { #category : #answers }
 TesseraAuthorityWire class >> factsBytes: someFacts [
-	"The answer to a deployment request: someFacts are { deployment. timeline. home. oidRange. effectRange. credential. floor. groupNumber. servingEpoch. machines. leaseMillis }, with a twelfth field, the deployment's further homes { home. oidRange. effectRange }, where it has several (TesseraAuthority deploymentFactsOf:; TM5's slice 5i1)."
-	(someFacts size = 11 or: [ someFacts size = 12 ]) ifFalse: [ ^ self refuse: 'facts that are not eleven or twelve fields' ].
+	"The answer to a deployment request: someFacts are { deployment. timeline. home. oidRange. effectRange. credential. floor. groupNumber. servingEpoch. machines. leaseMillis }, with a twelfth field, the deployment's further homes { home. oidRange. effectRange }, where it has several (TesseraAuthority deploymentFactsOf:; TM5's slice 5i1), or, for a machine in a later lineage, with that field in any case and a thirteenth (lineageFactsOf:; TM9's slice 9g3)."
+	(someFacts size between: 11 and: 13) ifFalse: [ ^ self refuse: 'facts that are not eleven, twelve or thirteen fields' ].
 	^ TesseraTce encode: { 1 } , someFacts asArray
 ]
 
@@ -61,13 +67,26 @@ TesseraAuthorityWire class >> factsFrom: someFields [
 		and: [ (someFields at: 9) isInteger
 		and: [ ((someFields at: 10) isArray and: [ (someFields at: 10) allSatisfy: [ :each | each class == ByteArray ] ])
 		and: [ (someFields at: 11) isInteger and: [ (someFields at: 11) > 0 ] ] ] ] ] ] ] ] ] ] ].
-	(ok and: [ someFields size = 12 ]) ifTrue: [
+	(ok and: [ someFields size > 11 ]) ifTrue: [
 		ok := (someFields at: 12) isArray
-			and: [ (someFields at: 12) notEmpty
+			and: [ ((someFields at: 12) notEmpty or: [ someFields size = 13 ])
 			and: [ (someFields at: 12) allSatisfy: [ :each |
 				each isArray and: [ each size = 3 and: [ each first isInteger and: [ (self isRange: (each at: 2)) and: [ self isRange: (each at: 3) ] ] ] ] ] ] ] ].
+	(ok and: [ someFields size = 13 ]) ifTrue: [ ok := self isLineageFacts: (someFields at: 13) homes: (someFields at: 12) size + 1 ].
 	ok ifFalse: [ ^ self refuse: 'facts whose fields are not of their kinds' ].
 	^ someFields
+]
+
+{ #category : #answers }
+TesseraAuthorityWire class >> isLineageFacts: aField homes: aCount [
+	"Whether aField is { lineage. mechanisms. the incarnation of each of aCount homes. nil, or { lineage. group. digest } of what the group begins from }, that lineage an earlier one."
+	| origin |
+	(aField isArray and: [ aField size = 4 and: [ (TesseraTrustRecords isUnsigned: aField first) and: [ aField first > 0 ] ] ]) ifFalse: [ ^ false ].
+	((aField at: 2) isArray and: [ (aField at: 2) notEmpty and: [ (aField at: 2) allSatisfy: [ :each | TesseraTrustRecords isUnsigned: each ] ] ]) ifFalse: [ ^ false ].
+	((aField at: 3) isArray and: [ (aField at: 3) size = aCount and: [ (aField at: 3) allSatisfy: [ :each | (TesseraTrustRecords isUnsigned: each) and: [ each > 0 ] ] ] ]) ifFalse: [ ^ false ].
+	origin := aField at: 4.
+	origin isNil ifTrue: [ ^ true ].
+	^ origin isArray and: [ origin size = 3 and: [ (TesseraTrustRecords isUnsigned: origin first) and: [ (origin first between: 1 and: aField first - 1) and: [ (TesseraTrustRecords isUnsigned: (origin at: 2)) and: [ TesseraTrustRecords isIdentity: origin last ] ] ] ] ]
 ]
 
 { #category : #answers }
@@ -111,6 +130,7 @@ TesseraAuthorityWire class >> requestFrom: someBytes [
 	| structure |
 	structure := self structureOf: someBytes.
 	(structure first = 1 and: [ structure size = 1 ]) ifTrue: [ ^ #(#deployment #()) ].
+	(structure first = 1 and: [ structure size = 2 and: [ (structure at: 2) = 2 ] ]) ifTrue: [ ^ #(#deployment #(2)) ].
 	(structure first = 2 and: [ structure size = 2 and: [ (structure at: 2) class == ByteArray ] ]) ifTrue: [ ^ self readOnly: { #session:. { structure at: 2 } } ].
 	(structure first = 3 and: [ structure size = 3 and: [ (structure at: 2) class == ByteArray and: [ (TesseraTrustRecords isUnsigned: (structure at: 3)) ] ] ]) ifTrue: [
 		^ self readOnly: { #close:. { { structure at: 2. structure at: 3 } } } ].

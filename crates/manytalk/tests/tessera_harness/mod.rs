@@ -801,7 +801,8 @@ impl Places {
 /// (`journal:port:outboxQuota:`, TM6's slice 6k2); with a gate run's bound on the channels of
 /// callers (`callerChannels:`), and saying each event of its loop (`tellsEvents:`; TM7's slice 7z);
 /// and making a backup of its group every so many seconds, of which it keeps so many
-/// (`backsUpEvery:keeping:testing:`; TM9's slice 9g2).
+/// (`backsUpEvery:keeping:testing:`; TM9's slice 9g2); and from which file its group begins in a
+/// later recovery lineage (`beginningFrom:`; slice 9g3).
 #[derive(Clone, Copy, Default)]
 pub struct Start<'a> {
     pub scaled: Option<&'a str>,
@@ -810,6 +811,7 @@ pub struct Start<'a> {
     pub caller_channels: Option<u32>,
     pub events: bool,
     pub backups: Option<(u32, u32)>,
+    pub beginning: Option<&'a str>,
 }
 
 /// Starts the process of `machine` under `dir` on `eval`, granted the ports `connect`, its lines
@@ -980,6 +982,9 @@ pub fn start_node_as(
         eval.push_str(&format!(
             "; backsUpEvery: {seconds} keeping: {count} testing: true"
         ));
+    }
+    if let Some(path) = how.beginning {
+        eval.push_str(&format!("; beginningFrom: '{path}'"));
     }
     eval.push_str("; givesEvidence: true; run");
     start_at(
@@ -1282,10 +1287,25 @@ pub fn ask_authority(
     authority: u16,
     eval: &str,
 ) -> String {
-    let output = output_of(&mut deployed.launch(
-        dir,
+    answer_of(
         machine,
-        &["--connect", &authority.to_string(), "--eval", eval],
-    ));
-    answer_of(machine, &output)
+        &asked_over(deployed, dir, machine, &[authority], eval),
+    )
+}
+
+/// One process of `machine` under `dir`, granted `ports`, that evaluates `eval`, once it has ended.
+pub fn asked_over(
+    deployed: &Deployed,
+    dir: &Path,
+    machine: &str,
+    ports: &[u16],
+    eval: &str,
+) -> Output {
+    let ports: Vec<String> = ports.iter().map(u16::to_string).collect();
+    let mut more = Vec::new();
+    for port in &ports {
+        more.extend(["--connect", port.as_str()]);
+    }
+    more.extend(["--eval", eval]);
+    output_of(&mut deployed.launch(dir, machine, &more))
 }

@@ -154,7 +154,7 @@ TesseraBackupKeeper >> make [
 	committed := port committedIndex.
 	files := self files.
 	(files notEmpty and: [ files last description position first >= committed ]) ifTrue: [ ^ self ].
-	store := TesseraFileStore node: node besideVoterOf: disk prefix: 'raft'.
+	store := TesseraFileStore node: node besideVoterOf: disk prefix: (TesseraNodeMain storePathIn: lineage).
 	store isStopped ifTrue: [ ^ self refuse: store fault ].
 	(store base > 0 and: [ store baseHomes isNil ]) ifTrue: [ ^ self refuse: 'an earlier version shortened the log and did not record which homes it held' ].
 	backup := TesseraBackup

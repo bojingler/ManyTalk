@@ -28,8 +28,8 @@ TesseraAuthorityClient >> expect: aKind from: anAnswer [
 
 { #category : #requests }
 TesseraAuthorityClient >> facts [
-	"The deployment's facts: { deployment. timeline. home. oidRange. effectRange. credential. floor. groupNumber. servingEpoch. machines. leaseMillis }."
-	^ (self expect: #facts from: (self ask: TesseraAuthorityWire deploymentRequest)) at: 2
+	"The deployment's facts: { deployment. timeline. home. oidRange. effectRange. credential. floor. groupNumber. servingEpoch. machines. leaseMillis }, and where this machine's trust is of a later recovery lineage, those that go with one (TesseraAuthorityWire deploymentRequestIn:)."
+	^ (self expect: #facts from: (self ask: (TesseraAuthorityWire deploymentRequestIn: connections trust lineage))) at: 2
 ]
 
 { #category : #requests }

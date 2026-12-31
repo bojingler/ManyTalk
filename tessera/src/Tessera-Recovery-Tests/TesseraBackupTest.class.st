@@ -24,7 +24,7 @@ TesseraBackupTest >> setUp [
 			classes: #(#TesseraShopFixture #TesseraItemFixture)
 			serials: ranges first
 			effects: ranges last
-			manifest: (TesseraSha384 digestOf: 'tessera-homes-test' utf8Encoded)
+			manifest: (TesseraSha384 digestOf: 'deployment-1' utf8Encoded)
 			credential: (self tell: #credentialBytes with: #())
 			floor: (self tell: #floorBytes with: #()) ]) asArray.
 	homes := (configurations collect: [ :each | TesseraHome spawnWith: each log: log ]) asArray.

@@ -169,7 +169,7 @@ TesseraIssuingAuthority >> setStore: aTrustStore others: aBlock [
 TesseraIssuingAuthority >> start [
 	"What a stop between my journal and this machine's trust left undone is done now, and this machine's credential renewed where the epoch went on."
 	super start.
-	self isBegun ifTrue: [ self certifyMyself ]
+	self isBegun ifTrue: [ self lineage = 1 ifTrue: [ self certifyMyself ] ifFalse: [ self lineageBegan ] ]
 ]
 
 { #category : #sessions }
@@ -503,8 +503,9 @@ TesseraIssuingAuthority >> holdsPair: aKeyName over: aPublicKey [
 
 { #category : #lineages }
 TesseraIssuingAuthority >> lineageBegan [
-	"This machine is certified in the lineage that begins, before I sign anything in it; what a stop cuts short here the next start completes (start)."
-	self certifyMyself
+	"This machine is certified in the lineage that begins, before I sign anything in it, and each home has the first reservations of its new allocation incarnation, which its configuration names (lineageFactsOf:); what a stop cuts short here the next start completes (start)."
+	self certifyMyself.
+	self ensureGenesisHomes: incarnations size
 ]
 
 { #category : #lineages }

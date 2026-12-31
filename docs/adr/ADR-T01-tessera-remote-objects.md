@@ -8230,3 +8230,23 @@ An independent reader took slice 9g2, asking first what makes a running group wo
   disk; the guide says how much room it takes, and how much memory.
 - **The machine signs for its own group and lineage alone,** whatever it is handed.
 - **Tested** by the reader's cases, turned round, among them one that holds the order of the first question and the reading; 83 deliberate breaks, all noticed.
+
+## Implementation notes: a node that begins from a backup (TM9, slice 9g3; 2026-12-31)
+
+- **The facts of a lineage** are asked by another request, `[1, 2]`, and have a thirteenth field: the lineage, its fencing mechanisms, the allocation
+  incarnation of each home, and what the group begins from, by its digest (`TesseraAuthority lineageFactsOf:`). A machine asks by the lineage of its own
+  trust, so that a node and an authority of which one is of 0.11 still understand each other in the first lineage, whose bytes do not change. Whoever asks
+  the old way in a later lineage is refused, as before: it would begin the homes empty.
+- **The authority reserves the homes' new ranges as the lineage begins,** and completes that at its next start.
+- **Each lineage has a directory of its own for the voter's store,** `raft`, then `raft.l2`. A machine that serves in the next one too keeps what its old
+  voter left, untouched, for the reconciliation, and nobody has to move anything. The group's log has another name as well.
+- **`TesseraRestoredStore` begins the store,** once, before the node runs. The file has to be the one whose digest the facts name; then the authority is asked to
+  confirm it to this machine on this storage, and its two statements are compared with the file; then the state at the backup's end goes into the empty store.
+  A node never begins empty where its group did not: without the file its process ends and says which one is wanted. Started again it needs no file.
+- **The receipts stay what they were,** byte for byte, since the identifiers in them come from the old log's name and the manifest from the deployment's.
+- **Until the lineage is in service** the loop says every ten seconds that its machine runs on that storage, and hands the authority's statement of the fences to its homes.
+  The authority declares nothing while a place has not said so within a minute.
+- **Tested** over the real authority with a store on a disk that ends at each point of the beginning, and with processes: three nodes back up and are killed,
+  the operator takes the steps of slice 9g1 from a process of their own, three new machines enroll and begin, and are in service 15 s after the last of
+  them started, most of it the wait for the old leases. 30 deliberate breaks, all noticed.
+- **Not yet:** what the old machines still show (slices 9g4 and 9g5), so everything after the backup is unknown; several groups on nodes; the guide.

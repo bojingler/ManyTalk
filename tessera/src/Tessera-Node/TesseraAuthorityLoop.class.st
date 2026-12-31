@@ -39,7 +39,7 @@ TesseraAuthorityLoop >> answerTo: aPayload from: aLink [
 	refusal isNil ifFalse: [
 		self note: { #refused. aLink peerMachine. selector }.
 		^ TesseraAuthorityWire refusedBytes: (selector = #lease: ifTrue: [ (request at: 2) first at: 3 ] ifFalse: [ nil ]) text: refusal ].
-	selector = #deployment ifTrue: [ ^ self refusing: nil during: [ TesseraAuthorityWire factsBytes: self facts ] ].
+	selector = #deployment ifTrue: [ ^ self refusing: nil during: [ TesseraAuthorityWire factsBytes: ((request at: 2) isEmpty ifTrue: [ self facts ] ifFalse: [ authority lineageFactsOf: home ]) ] ].
 	selector = #renew ifTrue: [ ^ self renew: aLink staying: ((request at: 2) notEmpty and: [ (request at: 2) first ]) rotating: (request at: 2) size = 2 ].
 	argument := (request at: 2) first.
 	selector = #act: ifTrue: [ ^ self act: argument from: aLink ].
@@ -537,7 +537,7 @@ TesseraAuthorityLoop >> step: aStep from: aLink [
 
 { #category : #restoring }
 TesseraAuthorityLoop >> facts [
-	"The deployment's facts for a node. The form that a node of the first lineage reads names neither a lineage nor a backup: in a later one it would begin its homes empty, so it is refused there."
+	"The deployment's facts in the form that a node of the first lineage asks for. It names neither a lineage nor a backup: in a later one such a node would begin its homes empty, so it is refused there; a node of a later lineage asks for the other form (TesseraAuthority lineageFactsOf:)."
 	authority lineage = 1 ifFalse: [ ^ TesseraAuthorityRefused new signal: 'lineage ' , authority lineage printString , ' began from a backup, of which these facts do not tell' ].
 	^ authority deploymentFactsOf: home
 ]

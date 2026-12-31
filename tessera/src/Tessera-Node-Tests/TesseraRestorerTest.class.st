@@ -77,7 +77,7 @@ TesseraRestorerTest >> step: aName argument: anArgument on: aLink [
 { #category : #tests }
 TesseraRestorerTest >> testARestorationIsOrderedOverChannels [
 	"From the backup to the return to service. The fence ends the operator's own channel after its answer, which names the files that provision this machine for lineage 2, where the operator goes on."
-	| var chief var keeper var link var words nodes |
+	| var chief var keeper var link var words nodes facts |
 	self prepare; backUp.
 	keeper := self callerNamed: 'keeper'.
 	self grantALease.
@@ -120,10 +120,15 @@ TesseraRestorerTest >> testARestorationIsOrderedOverChannels [
 		self assert: (self step: #show argument: { 1. self storageOf: each } on: node) equals: 'a step that only a machine of that group takes'.
 		self assert: (TesseraStatement fromSigned: (self step: #show argument: { 2. self storageOf: each } on: node)) statementType equals: 4.
 		node ].
-	authority reserveOidsFor: 1 incarnation: (authority incarnationOf: 1); reserveEffectIdsFor: 1 incarnation: (authority incarnationOf: 1).
 	nodes first write: TesseraAuthorityWire deploymentRequest.
 	self stepUntil: [ (words := nodes first nextPayload) notNil ].
 	self assert: ((TesseraAuthorityWire answerFrom: words) at: 3) equals: 'lineage 2 began from a backup, of which these facts do not tell'.
+	nodes first write: (TesseraAuthorityWire deploymentRequestIn: 2).
+	self stepUntil: [ (words := nodes first nextPayload) notNil ].
+	facts := (TesseraAuthorityWire answerFrom: words) at: 2.
+	self assert: { facts at: 8. facts at: 9. (facts at: 10) size. (facts at: 12) size } equals: { 2. 2. 3. 0 }.
+	self assert: { facts last first. facts last at: 3. facts last at: 4 } equals: { 2. { 2 }. { 1. 1. digest } }.
+	self assert: { facts at: 4. facts at: 5 } equals: (authority rangesOf: 1) asArray.
 	self should: [ chief returnToService: 2 accepting: #() ] raise: TesseraAuthorityRefused.
 	self should: [ chief returnToService: 2 accepting: #('node-6' 'node-9') ] raise: TesseraAuthorityRefused.
 	self should: [ chief returnToService: 2 accepting: #('node-5' 'node-6') ] raise: TesseraAuthorityRefused.

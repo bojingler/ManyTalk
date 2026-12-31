@@ -19,6 +19,16 @@ TesseraKeepingReplica >> answerNext: aResponse [
 	^ kept size
 ]
 
+{ #category : #restoration }
+TesseraKeepingReplica >> worldFences: someBytes [
+	kept add: someBytes
+]
+
+{ #category : #accessing }
+TesseraKeepingReplica >> lastKept [
+	^ kept isEmpty ifTrue: [ nil ] ifFalse: [ kept last ]
+]
+
 { #category : #accessing }
 TesseraKeepingReplica >> keptCount [
 	^ kept size

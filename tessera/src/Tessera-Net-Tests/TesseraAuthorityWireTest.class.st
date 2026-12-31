@@ -63,7 +63,7 @@ TesseraAuthorityWireTest >> testWhatTheWireDoesNotKnowIsRefused [
 	| var broken |
 	self should: [ TesseraAuthorityWire requestFrom: #[1 2 3] ] raise: TesseraFrameError.
 	self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: #()) ] raise: TesseraFrameError.
-	self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: #(1 2)) ] raise: TesseraFrameError.
+	self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: #(1 3)) ] raise: TesseraFrameError.
 	self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: #(3)) ] raise: TesseraFrameError.
 	self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: { 2. 5 }) ] raise: TesseraFrameError.
 	self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: { 5. #[1]. #[1]. #[1] }) ] raise: TesseraFrameError.
@@ -79,6 +79,39 @@ TesseraAuthorityWireTest >> testWhatTheWireDoesNotKnowIsRefused [
 	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 6. #[1] }) ] raise: TesseraFrameError.
 	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 7. 3. #[1] }) ] raise: TesseraFrameError.
 	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 2. nil }) ] raise: TesseraFrameError
+]
+
+{ #category : #tests }
+TesseraAuthorityWireTest >> testTheFactsOfALaterLineageCrossTheWire [
+	"Asked for by another request than in the first lineage, whose bytes stay as every version knows them; thirteen fields, the twelfth empty where the deployment has one home. Each part of the thirteenth is judged. (TM9's slice 9g3.)"
+	| crossing digest origin |
+	self assert: (TesseraAuthorityWire deploymentRequestIn: 1) equals: (TesseraTce encode: #(1)).
+	self assert: (TesseraAuthorityWire requestFrom: (TesseraAuthorityWire deploymentRequestIn: 1)) equals: #(#deployment #()).
+	self assert: (TesseraAuthorityWire requestFrom: (TesseraAuthorityWire deploymentRequestIn: 3)) equals: #(#deployment #(2)).
+	digest := TesseraSha384 digestOf: 'a backup' utf8Encoded.
+	origin := { 1. 1. digest }.
+	crossing := [ :further :its | | answer |
+		answer := [ TesseraAuthorityWire answerFrom: (TesseraAuthorityWire factsBytes: self facts , { further. its }) ] on: TesseraFrameError do: [ :e | e return: nil ].
+		answer notNil and: [
+			self assert: (self isDeeplyReadOnly: answer).
+			(TesseraTce encode: (answer at: 2)) = (TesseraTce encode: self facts , { further. its }) ] ].
+	self assert: (crossing value: #() value: { 2. { 3 }. { 2 }. origin }).
+	self assert: (crossing value: #() value: { 1. { 3 }. { 1 }. nil }).
+	self assert: (crossing value: { { 2. { 1. 4096 }. { 1. 1024 } } } value: { 2. { 3 }. { 2. 1 }. origin }).
+	{
+		{ 2. { 3 }. { 2. 1 }. origin }.
+		{ 2. { 3 }. #(). origin }.
+		{ 2. #(). { 2 }. origin }.
+		{ 0. { 3 }. { 2 }. nil }.
+		{ 2. { 3 }. { 0 }. origin }.
+		{ 2. { 3 }. { 2 }. { 2. 1. digest } }.
+		{ 2. { 3 }. { 2 }. { 0. 1. digest } }.
+		{ 2. { 3 }. { 2 }. { 1. 1. #[1 2] } }.
+		{ 2. { 3 }. { 2 }. { 1. digest } }.
+		{ 2. { 3 }. { 2 } }.
+		{ 2. 3. { 2 }. origin }.
+		{ nil. { 3 }. { 2 }. origin } } doWithIndex: [ :each :i | self deny: (crossing value: #() value: each) description: i printString ].
+	self should: [ TesseraAuthorityWire answerFrom: (TesseraAuthorityWire factsBytes: self facts , { #() }) ] raise: TesseraFrameError
 ]
 
 { #category : #tests }

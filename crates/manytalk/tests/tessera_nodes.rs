@@ -61,7 +61,8 @@
 //! commits without a pause. A floor lists two revocations there, for 1,024 in the profile.
 //!
 //! The backups' case is TM9's slice 9g2: every node makes backups of the group beside its voter
-//! (§6.4.3, step 3; §6.5.5) and has them registered, while a caller commits without a pause.
+//! (§6.4.3, step 3; §6.5.5) and has them registered, while a caller commits without a pause. Slice
+//! 9g3's case brings a group back from such a backup onto new machines, in a new recovery lineage.
 //!
 //! The caller writes the run as a history in the format of `tessera/docs/history-format.md`: its
 //! invocations, replies and lost replies in the order it saw them, then the group's committed
@@ -1005,6 +1006,275 @@ fn nodes_back_their_group_up_while_it_works() {
                 "node {id}: {answer}"
             );
         }
+        case_ends(&deployed, &dir);
+    });
+}
+
+/// What the caller's machine has `alice` ask in a process of its own: to replenish the stock by
+/// `count` under the key `token`, in a session of its own or in the one whose statement `session`
+/// holds in hexadecimal, for `seconds` at most. It answers `<outcome>; <receipt>; <statement>`,
+/// the outcome that of the last answer it had from a node that leads.
+fn replenish(
+    (clients, authority): (&[u16], u16),
+    (token, count): (&str, u32),
+    session: Option<&str>,
+    seconds: u32,
+) -> String {
+    let session = match session {
+        None => "[ caller sessionFor: 'alice' ] whileFalse: [ SystemClock sleepMillis: 200 ]"
+            .to_string(),
+        Some(hex) => format!("sessions at: 'alice' put: (TesseraTce bytesFromHex: '{hex}')"),
+    };
+    format!(
+        "| caller sessions var pair var last var receipt |
+        caller := TesseraNodeCaller ports: {} authorityPort: {authority}.
+        sessions := caller instVarNamed: 'sessions'.
+        (caller factsWithin: 120000)
+            ifFalse: [ 'no node told the root' ]
+            ifTrue: [
+                {session}.
+                pair := caller submit: #replenish: with: #({count}) token: '{token}' as: 'alice'
+                    within: {seconds}000.
+                last := pair isNil
+                    ifTrue: [ ((caller instVarNamed: 'history') reversed
+                        detect: [ :each | (each at: 2) = #reply
+                            and: [ (each at: 4) kind ~= #redirect ] ]) at: 4 ]
+                    ifFalse: [ pair last ].
+                receipt := pair isNil ifTrue: [ #[] ] ifFalse: [ last receipt ].
+                (TesseraNodeCaller outcomeOf: last) , '; ' , (TesseraTce hexOf: receipt) , '; '
+                    , (TesseraTce hexOf: (sessions at: 'alice')) ]",
+        literal(clients)
+    )
+}
+
+/// TM9's slice 9g3: a group is brought back from a backup onto three new machines (§6.4.3), each step
+/// an operator's process. Node 1 made backups, one of which is carried away, and one request was
+/// answered after it; then every node is gone. The next lineage is reserved with that backup, its issuer certified by the
+/// trust root, and the old one fenced; the operator's machine, the caller's and the three new ones
+/// enroll again; and the new nodes, each told where the file is, begin from it, wait out the leases
+/// of the old lineage, install the fence, and serve once the baseline is declared. The request of
+/// before the backup is answered with the receipt that it had, the later one as unknown, since
+/// nothing was reconciled, and a new one commits on the state that the backup held. One of the new
+/// nodes is started again without the file, and joins its group.
+///
+/// Restoring is disabled in the profile: the authority is started for a test (T94).
+#[test]
+fn a_group_is_brought_back_from_a_backup() {
+    const OPERATOR: &str = "{ TesseraTrustRecords caller: 'operator' utf8Encoded }";
+    let Some((corpus, tessera)) = roots() else {
+        return;
+    };
+    let mut machines: Vec<(&str, &str)> = (MACHINES[..3]).to_vec();
+    machines.extend([("caller", CALLERS), ("operator", OPERATOR)]);
+    let deployed = Deployed::enrolling(&tessera, &corpus, "restored", 3, &machines);
+    with_fresh_ports_on_a_taken_port("restoration", |dir| {
+        let dir = dir.to_path_buf();
+        deployed.equip(&dir);
+        for part in ["root-data", "root-keys"] {
+            copy_directory(&deployed.dir.join(part), &dir.join(part));
+        }
+        let ports = free_ports(13);
+        let (old, rest) = ports.split_at(6);
+        let (new, authority) = rest.split_at(6);
+        let authority = authority[0];
+        let (old, new): (Ports, Ports) = (
+            (&old[..3], &old[3..], authority),
+            (&new[..3], &new[3..], authority),
+        );
+        let (lines, received) = std::sync::mpsc::channel();
+        let mut run = Timed {
+            received,
+            lines: Vec::new(),
+        };
+        let mut processes = Processes(Vec::new());
+        for id in 1..=3 {
+            let how = Start {
+                scaled: Some(RETIREMENT_SCALE),
+                events: true,
+                backups: (id == 1).then_some((2, 2)),
+                ..Start::default()
+            };
+            let child = start_node(&deployed, &dir, id, old, how, &lines);
+            processes.0.push(Some(child));
+        }
+        let eval = format!(
+            "TesseraAuthorityMain runAuthority: {authority} obeying: #('operator') \
+             restoredBy: #('operator') bodiesGivenUpBy: #() period: 2592000 bound: 1024 \
+             testing: true"
+        );
+        let place = Place::Port(authority);
+        let who = ("authority", AUTHORITY);
+        let child = start_at(&deployed, &dir, who, (&[place], &[]), &eval, &lines);
+        processes.0.push(Some(child));
+        run.ready(&mut processes.0, &GROUP, &dir);
+
+        let ask = |ports: Ports, eval: &str| -> Vec<String> {
+            let granted = [ports.1, &[authority]].concat();
+            let output = asked_over(&deployed, &dir, "caller", &granted, eval);
+            let answer = answer_of("caller", &output);
+            println!("alice: {}", &answer[..answer.len().min(160)]);
+            answer.split("; ").map(str::to_string).collect()
+        };
+        let before = ask(old, &replenish((old.1, authority), ("before", 5), None, 60));
+        assert_eq!(before[0], "committed 5");
+        // The second backup to be registered from now on was begun after that answer. The operator
+        // carries its file elsewhere.
+        run.drain(Duration::from_millis(500));
+        for _ in 0..2 {
+            let made = run.wait_for(Duration::from_secs(60), |tag, line| {
+                tag == 1 && line.ends_with(" is registered")
+            });
+            assert!(
+                made.is_some(),
+                "no backup:\n{}\n{}",
+                run.tail(),
+                errors(&dir)
+            );
+        }
+        let (_, _, line) = run.lines.last().expect("the backup's line");
+        let name = line.split(' ').rev().nth(2).expect("its name").to_string();
+        let backup = dir.join("carried");
+        std::fs::copy(directories(&dir, "node-1").0.join(&name), &backup)
+            .expect("the backup carried");
+        let entry = name
+            .rsplit('.')
+            .next()
+            .and_then(|digits| digits.parse().ok());
+        let entry: u64 = entry.expect("the entry at which it ends");
+        let after = ask(old, &replenish((old.1, authority), ("after", 7), None, 60));
+        assert_eq!(after[0], "committed 12");
+        for slot in 0..3 {
+            kill_slot(&mut processes, slot);
+        }
+
+        // Steps 1 and 2 (§6.4.3): the lineage reserved, its issuer certified, the old one fenced.
+        let operate = |act: &str| {
+            let told = ask_authority(&deployed, &dir, "operator", authority, act);
+            println!("the operator, {act}: {told}");
+            told
+        };
+        let restore = |act: &str| operate(&format!("(TesseraRestorer at: {authority}) {act}"));
+        let standing = operate(&format!(
+            "(TesseraRestorer at: {authority}) standing
+                collect: [ :each | each isSeparator ifTrue: [ Character space ] ifFalse: [ each ] ]"
+        ));
+        let digest = standing
+            .split_once(&format!(
+                ", by node-1, lineage 1, group 1, through entry {entry}, "
+            ))
+            .map(|(front, _)| front[front.len() - 96..].to_string())
+            .unwrap_or_else(|| panic!("no usable backup: {standing}"));
+        let told = restore(&format!(
+            "reserve: #(#(2 #('next-1' 'next-2' 'next-3') '{digest}')) lineage: 1"
+        ));
+        assert!(
+            told.ends_with("; every home is in a backup named"),
+            "{told}"
+        );
+        let asked = restore("makeIssuer");
+        carry(&dir, "issuer.l2.req", "authority", "root");
+        let certified = deployed.step(
+            &dir,
+            "root",
+            "TesseraTrustSetup here certifyIssuer: 'issuer.l2.req'",
+        );
+        assert!(asked.ends_with(&certified), "{asked}, and {certified}");
+        carry(&dir, "issuer.l2.cert", "root", "authority");
+        restore("beginIssuer");
+        let told = restore("endLineage: 1 for: 2");
+        assert!(
+            told.contains("provisioned operator under number 1"),
+            "{told}"
+        );
+        let enroll = |machine: &str| {
+            carry(&dir, &format!("{machine}.prov"), "authority", machine);
+            carry_secret(&dir, &format!("{machine}.p1.l2"), machine);
+            let eval = format!("TesseraTrustSetup here takeIn: '{machine}.prov'");
+            deployed.step(&dir, machine, &eval);
+        };
+        enroll("operator");
+        for (machine, roles) in [
+            ("next-1", "{ TesseraTrustRecords replicaOfGroup: 2 }"),
+            ("next-2", "{ TesseraTrustRecords replicaOfGroup: 2 }"),
+            ("next-3", "{ TesseraTrustRecords replicaOfGroup: 2 }"),
+            ("caller", CALLERS),
+        ] {
+            let act = format!("(TesseraAdministrator at: {authority}) expect: '{machine}'");
+            operate(&format!("{act} roles: {roles}"));
+            enroll(machine);
+        }
+
+        // Steps 3 and 4: the new machines begin from the file, wait, and install the fence.
+        let start_new = |id: usize, beginning: Option<&str>| {
+            let how = Start {
+                scaled: Some(RETIREMENT_SCALE),
+                events: true,
+                beginning,
+                ..Start::default()
+            };
+            let machine = format!("next-{id}");
+            let places = Places::direct(new);
+            start_node_as(&deployed, &dir, (&machine, id), id, &places, how, &lines)
+        };
+        for id in 1..=3 {
+            let to = directories(&dir, &format!("next-{id}")).0;
+            std::fs::create_dir_all(to.join("backups")).expect("a directory for the backup");
+            std::fs::copy(&backup, to.join(&name)).expect("the backup carried");
+            processes.0[id - 1] = Some(start_new(id, Some(&name)));
+        }
+        run.ready(&mut processes.0[..3], &[1, 2, 3], &dir);
+
+        // Step 6: the return to service, asked until every machine runs and the wait is over.
+        let began = Instant::now();
+        let act = format!("(TesseraRestorer at: {authority}) returnToService: 2 accepting: #()");
+        loop {
+            let output = asked_over(&deployed, &dir, "operator", &[authority], &act);
+            if output.status.success() {
+                println!("in service after {:?}", began.elapsed());
+                break;
+            }
+            let why = String::from_utf8_lossy(&output.stderr).to_string();
+            assert!(
+                began.elapsed() < Duration::from_secs(180),
+                "no return to service: {why}\n{}\n{}",
+                run.tail(),
+                errors(&dir)
+            );
+            run.drain(Duration::from_secs(2));
+        }
+        // The nodes hear it one after the other, and what one says is read while another is waited for.
+        let hear = |run: &mut Timed, ids: &[usize], from: usize| {
+            let told = Instant::now();
+            while ids.iter().any(|id| {
+                let mut lines = run.lines[from..].iter();
+                !lines.any(|(_, tag, line)| tag == id && line.contains(" inService"))
+            }) {
+                assert!(
+                    told.elapsed() < Duration::from_secs(60),
+                    "not in service everywhere:\n{}\n{}",
+                    run.tail(),
+                    errors(&dir)
+                );
+                run.drain(Duration::from_millis(500));
+            }
+        };
+        hear(&mut run, &[1, 2, 3], 0);
+        let again = replenish((new.1, authority), ("before", 5), Some(&before[2]), 60);
+        let again = ask(new, &again);
+        assert_eq!(again[..2], before[..2], "the outcome and its receipt");
+        let unknown = replenish((new.1, authority), ("after", 7), Some(&after[2]), 5);
+        assert_eq!(ask(new, &unknown)[0], "outcomeUnknown");
+        let anew = replenish((new.1, authority), ("anew", 1), None, 60);
+        assert_eq!(ask(new, &anew)[0], "committed 6");
+
+        kill_slot(&mut processes, 2);
+        run.drain(Duration::from_millis(500));
+        let from = run.lines.len();
+        std::fs::remove_file(directories(&dir, "next-3").0.join(&name)).expect("the file");
+        processes.0[2] = Some(start_new(3, None));
+        run.ready(&mut processes.0[2..3], &[3], &dir);
+        hear(&mut run, &[3], from);
+        drop(processes);
         case_ends(&deployed, &dir);
     });
 }

@@ -631,6 +631,23 @@ TesseraAuthority >> ensureGenesisHomes: aCount [
 ]
 
 { #category : #homes }
+TesseraAuthority >> lineageFactsOf: aHome [
+	"The deployment's facts for a machine whose trust is of a later recovery lineage (TM9's slice 9g3): the first eleven of deploymentFactsOf:, the twelfth also where the deployment has no further home, and a thirteenth, { my lineage. the restore-fencing mechanisms declared for it. the allocation incarnation of aHome and of each further home. what the group begins from }, the last nil where it began empty, and else { lineage. group. digest } of a registered backup or of the state recovered in its place. A machine that knows them does not begin a restored home empty. Refused where my lineage has several groups: a node runs the one group of its deployment."
+	| facts further its |
+	its := lineages current groups.
+	its size = 1 ifFalse: [ ^ TesseraAuthorityRefused new signal: 'lineage ' , lineage printString , ' has ' , its size printString , ' groups, and a node runs the only one of its deployment' ].
+	facts := self deploymentFactsOf: aHome.
+	further := facts size = 12 ifTrue: [ facts last ] ifFalse: [ #() asArray asReadOnlyCopy ].
+	^ ((facts copyFrom: 1 to: 11) asArray , {
+		further.
+		{
+			lineage.
+			mechanisms.
+			(({ aHome } , (further collect: [ :each | each first ]) asArray) collect: [ :each | self incarnationOf: each ]) asArray asReadOnlyCopy.
+			(its first at: 3) ifNotNil: [ :origin | origin asArray asReadOnlyCopy ] } asReadOnlyCopy }) asReadOnlyCopy
+]
+
+{ #category : #homes }
 TesseraAuthority >> deploymentFactsOf: aHome [
 	"The deployment's facts as its authority's process answers them (TM5's slice 5i1): aHome's facts (factsOfHome:), and where the deployment has further homes with their first reservations (ensureGenesisHomes:), a twelfth field with each of them in ascending order, { home. its first OID range. its first effect-ID range }, from which a node builds the configuration of each further home of its group. A deployment of one home answers the eleven fields alone, as before."
 	| facts further |

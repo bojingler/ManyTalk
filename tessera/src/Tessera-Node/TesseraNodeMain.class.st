@@ -8,7 +8,7 @@ Two Tasks run beside the loop, and a third where the node is told to make backup
 Class {
 	#name : #TesseraNodeMain,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peerPorts', 'clientPorts', 'authorityPort', 'homes', 'intervals', 'journalMachine', 'journalPort', 'outboxQuota', 'evidence', 'callersBound', 'tells', 'backups' ],
+	#instVars : [ 'id', 'peerPorts', 'clientPorts', 'authorityPort', 'homes', 'intervals', 'journalMachine', 'journalPort', 'outboxQuota', 'evidence', 'callersBound', 'tells', 'backups', 'origin' ],
 	#category : 'Tessera-Node'
 }
 
@@ -21,17 +21,36 @@ TesseraNodeMain class >> quota [
 { #category : #configuration }
 TesseraNodeMain class >> configurationFromFacts: someFacts root: aRootName classes: someNames [
 	"The configuration of the deployment's first home from the facts the identity authority's process answers (TM4's slice 4f4; TesseraAuthority factsOfHome:), under the open suite: its home and timeline, its first reservations, the authority's credential and floor, the deployment's bytes as the manifest's source and, with 'group ', as the group. A process's is configurationFromFacts:index:root:classes:trust:."
-	^ TesseraHomeConfiguration
+	^ self inLineageOf: someFacts index: 1 the: (TesseraHomeConfiguration
 		home: (someFacts at: 3)
 		timeline: (someFacts at: 2)
-		group: 'group ' utf8Encoded , someFacts first
+		group: (self groupNameFrom: someFacts)
 		root: aRootName
 		classes: someNames
 		serials: (someFacts at: 4)
 		effects: (someFacts at: 5)
 		manifest: (TesseraSha384 digestOf: someFacts first)
 		credential: (someFacts at: 6)
-		floor: (someFacts at: 7)
+		floor: (someFacts at: 7))
+]
+
+{ #category : #'deployment facts' }
+TesseraNodeMain class >> lineageOf: someFacts [
+	"The recovery lineage that the facts speak of: the first, where they do not say."
+	^ someFacts size = 13 ifTrue: [ someFacts last first ] ifFalse: [ 1 ]
+]
+
+{ #category : #configuration }
+TesseraNodeMain class >> groupNameFrom: someFacts [
+	"The name of the group's log, which its entries carry and the identifiers of its homes' transitions: another in each recovery lineage, since each begins a log of its own (§6.4.3, step 3)."
+	^ ('group ' utf8Encoded , someFacts first) , (TesseraTrustSuite suffixOf: (self lineageOf: someFacts)) utf8Encoded
+]
+
+{ #category : #configuration }
+TesseraNodeMain class >> inLineageOf: someFacts index: anIndex the: aConfiguration [
+	"aConfiguration, the anIndex-th home's, in the lineage of someFacts, its reservations those of the home's present allocation incarnation."
+	(self lineageOf: someFacts) = 1 ifTrue: [ ^ aConfiguration ].
+	^ aConfiguration inLineage: (self lineageOf: someFacts) incarnation: ((someFacts last at: 3) at: anIndex)
 ]
 
 { #category : #'deployment facts' }
@@ -61,17 +80,17 @@ TesseraNodeMain class >> configurationFromFacts: someFacts index: anIndex root: 
 	(someFacts size > 11 and: [ anIndex - 1 <= (someFacts at: 12) size ]) ifFalse: [
 		^ TesseraAuthorityRefused new signal: 'the deployment has no home ' , anIndex printString ].
 	further := (someFacts at: 12) at: anIndex - 1.
-	^ TesseraHomeConfiguration
+	^ self inLineageOf: someFacts index: anIndex the: (TesseraHomeConfiguration
 		home: further first
 		timeline: (someFacts at: 2)
-		group: 'group ' utf8Encoded , someFacts first
+		group: (self groupNameFrom: someFacts)
 		root: aRootName
 		classes: someNames
 		serials: (further at: 2)
 		effects: (further at: 3)
 		manifest: (TesseraSha384 digestOf: someFacts first)
 		credential: (someFacts at: 6)
-		floor: (someFacts at: 7)
+		floor: (someFacts at: 7))
 ]
 
 { #category : #configuration }
@@ -133,11 +152,26 @@ TesseraNodeMain class >> facts: someFacts judgedBy: aTrust [
 	"someFacts, once they are of aTrust's deployment (TesseraAuthorityRefused otherwise) and the floor and the credential in them verify as the issuer's, the credential the identity authority's and standing (§6.5.5; TesseraTrustRefused otherwise). Their floor is met and the authority's credential held (takeAuthority:issuer:), and the floor and the newest credential of the authority that this machine then holds take their places: facts kept from before a rise go on naming the deployment."
 	someFacts first = aTrust deployment ifFalse: [
 		^ TesseraAuthorityRefused new signal: 'the facts are of deployment ' , someFacts first utf8Decoded printString , ', not of ' , aTrust deployment utf8Decoded printString ].
+	(self lineageOf: someFacts) = aTrust lineage ifFalse: [
+		^ TesseraTrustRefused new signal: 'the facts are of lineage ' , (self lineageOf: someFacts) printString , ', and this machine is provisioned for lineage ' , aTrust lineage printString ].
 	aTrust meetFloor: (someFacts at: 7) issuer: aTrust issuer.
 	[ aTrust takeAuthority: (someFacts at: 6) issuer: aTrust issuer ]
 		on: TesseraTrustRefused
 		do: [ :e | aTrust authorities isEmpty ifTrue: [ e pass ] ifFalse: [ e return: false ] ].
 	^ ((someFacts copyFrom: 1 to: 5) , { aTrust authorities first signed. aTrust floor signed } , (someFacts copyFrom: 8 to: someFacts size)) asReadOnlyCopy
+]
+
+{ #category : #starting }
+TesseraNodeMain class >> ask: aStep argument: anArgument at: aPort machine: aMachineId role: aRole over: someConnections [
+	"What the identity authority answers to a step of a restoration that this machine takes before its node runs, asked every 200 ms until it answers. TesseraAuthorityRefused where it refuses it."
+	[ true ] whileTrue: [ | client answer |
+		client := TesseraAuthorityClient to: aMachineId port: aPort role: aRole over: someConnections.
+		answer := client isNil ifTrue: [ nil ] ifFalse: [ [
+			[ client step: aStep argument: anArgument key: ByteArray new within: TesseraAuthorityClient answerMillis ]
+				on: NetError, TesseraFrameError
+				do: [ :e | e return: nil ] ] ensure: [ client close ] ].
+		answer notNil ifTrue: [ ^ answer ].
+		SystemClock sleepMillis: 200 ]
 ]
 
 { #category : #'deployment facts' }
@@ -248,6 +282,12 @@ TesseraNodeMain >> backsUpEvery: someSeconds keeping: aCount testing: aBoolean [
 ]
 
 { #category : #'what the node is told' }
+TesseraNodeMain >> beginningFrom: aPath [
+	"The file in my data directory from which my group begins in its lineage: the backup, or the state recovered in its place, that the identity authority names (TesseraRestoredStore; TM9's slice 9g3). It is read at the first start alone; told later or in the first lineage, it changes nothing."
+	origin := aPath
+]
+
+{ #category : #'what the node is told' }
 TesseraNodeMain >> homes: someHomes [
 	"The deployment's homes, in its order, a replica of each on this node: { rootName. classNames } each (TM5's slice 5i1; T52)."
 	homes := someHomes asArray asReadOnlyCopy
@@ -300,10 +340,16 @@ TesseraNodeMain >> run [
 ]
 
 { #category : #starting }
-TesseraNodeMain class >> storeOf: anId homes: someHomes on: aDisk [
+TesseraNodeMain class >> storePathIn: aLineage [
+	"The directory of the voter's store in a node's data directory: another in each recovery lineage, so that a machine which serves in the next one too keeps what its old voter left (§6.4.3, 'A record of what was kept')."
+	^ 'raft' , (TesseraTrustSuite suffixOf: aLineage)
+]
+
+{ #category : #starting }
+TesseraNodeMain class >> storeOf: anId homes: someHomes on: aDisk lineage: aLineage [
 	"The voter's store, told its homes: on a node of one home too, whose loop is not given the home's ID. Else a base record of an earlier version would go on naming no homes, and one that is added later could not open (TesseraFileStore startOf:)."
 	| store |
-	store := TesseraFileStore node: anId disk: aDisk quota: self quota.
+	store := TesseraFileStore node: anId disk: aDisk prefix: (self storePathIn: aLineage) segmentBytes: 8388608 quota: self quota.
 	store homes: someHomes.
 	^ store
 ]
@@ -326,7 +372,11 @@ TesseraNodeMain >> runOn: aDisk suite: aSuite [
 		  TesseraHome spawnWith: each log: (named ifTrue: [ base forHome: each home ] ifFalse: [ base ]) } asReadOnlyCopy ]) asArray asReadOnlyCopy.
 	served := ((1 to: configurations size) collect: [ :index |
 		{ (replicas at: index) last. { (configurations at: index) timeline. (configurations at: index) home. nil } asReadOnlyCopy } asReadOnlyCopy ]) asArray asReadOnlyCopy.
-	store := self class storeOf: id homes: (configurations collect: [ :each | each home ]) on: aDisk.
+	store := self class storeOf: id homes: (configurations collect: [ :each | each home ]) on: aDisk lineage: trust lineage.
+	(TesseraRestoredStore store: store facts: facts trust: trust)
+		beginFrom: (origin ifNotNil: [ :path | TesseraBackupFile on: aDisk at: path ])
+		homes: configurations
+		asking: [ :step :argument | self class ask: step argument: argument at: authorityPort machine: keeper store issuerMachine role: (self class replicaRoleOf: trust) over: connections ].
 	loop := TesseraNodeLoop
 		address: base
 		peers: ((1 to: peerPorts size) reject: [ :each | each = id ])
@@ -337,6 +387,7 @@ TesseraNodeMain >> runOn: aDisk suite: aSuite [
 	loop connections: connections machines: (facts at: 10) group: (facts at: 8).
 	loop lease: (self class holderFor: id facts: facts suite: aSuite) authority: keeper store issuerMachine port: authorityPort.
 	loop keeper: keeper.
+	trust lineage = 1 ifFalse: [ loop showing: store storageId ].
 	loop firstRanges: (configurations collect: [ :each | { each home. each lowSerial. each highSerial } ]).
 	journalPort isNil ifFalse: [ loop journal: journalMachine port: journalPort ].
 	loop listenOn: (peerPorts at: id).
@@ -363,7 +414,8 @@ TesseraNodeMain >> setNode: anId peerPorts: somePorts clientPorts: someClientPor
 	evidence := false.
 	callersBound := nil.
 	tells := false.
-	backups := nil
+	backups := nil.
+	origin := nil
 ]
 
 { #category : #running }
