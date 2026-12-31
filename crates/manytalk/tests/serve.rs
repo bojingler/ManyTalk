@@ -2281,20 +2281,25 @@ fn a_taken_port_is_said_in_one_line() {
     // Another program, which accepts nothing and answers nothing.
     let other = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = other.local_addr().unwrap().port().to_string();
-    assert_eq!(
-        refused(&["serve", "--image", i, "--port", &port]),
-        format!(
-            "manytalk serve: cannot listen on port {port}: another program has it. Add `--port 0` to take a free port"
-        )
-    );
-    let said = refused(&["mcp", "--image", i, "--web-port", &port, "--browser", "on"]);
-    assert!(
-        said.contains(&format!(
-            "cannot listen on port {port}: another program has it"
-        )),
-        "{said}"
-    );
-    assert!(said.contains("Add `--web-port 0`"), "{said}");
+    // Under the parallel executor another worker may run the start before this one goes on: what it
+    // runs under is set before.
+    for executor in ["--reference", "--parallel"] {
+        assert_eq!(
+            refused(&["serve", "--image", i, "--port", &port, executor]),
+            format!(
+                "manytalk serve: cannot listen on port {port}: another program has it. Add `--port 0` to take a free port"
+            )
+        );
+        let mcp = ["mcp", "--image", i, "--web-port", &port, "--browser", "on"];
+        let said = refused(&[&mcp[..], &[executor]].concat());
+        assert!(
+            said.contains(&format!(
+                "cannot listen on port {port}: another program has it"
+            )),
+            "{said}"
+        );
+        assert!(said.contains("Add `--web-port 0`"), "{said}");
+    }
     drop(other);
 
     let server = Server::start(&image, &[]);

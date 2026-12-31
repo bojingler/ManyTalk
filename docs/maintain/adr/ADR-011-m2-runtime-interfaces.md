@@ -5275,3 +5275,17 @@ Under the parallel executor a test is bounded by its wall-clock limit (A.1).
 
 Test: `an_own_budget_counts_the_targets_steps_on_every_worker` (`mt-interp`), with an endless process of the secondary pool,
 which the host's worker never runs. With the former count it waits for its deadline.
+
+## Amendment (what a process runs under is set before it is admitted, 2026-12-31)
+
+`serve` and `mcp` admitted the process of their start and set what it runs under afterwards: the rule that holds the port's
+connections until they send a request (ADR-035 C.5), the channel's owner, and where the process's error report goes. With one
+worker, the host's own, nothing ran in between. With several, another worker had often bound the port by then, so the rule
+never applied: silent connections reached the image, and under a limit of 24 descriptors the server answered nobody any more.
+A taken port was reported with a stack instead of its one line.
+
+**What a command sets for a process it sets before it admits it** (`Session::eval_process`, then `Session::admit`). The
+endpoint's waker is set before the endpoint is admitted, for the same reason: a line that came between the endpoint's first
+look and the waker would have signalled nobody.
+
+Test: `a_taken_port_is_said_in_one_line`, under both executors.

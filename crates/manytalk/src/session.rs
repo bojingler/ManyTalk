@@ -2181,9 +2181,16 @@ impl Session {
 
     /// A process running `method` (a compiled doit taking no arguments) on `nil`, admitted.
     pub fn spawn_eval(&mut self, method: Oop) -> Result<Pid, VmError> {
-        let nil = self.interp.nil();
-        let process = self.interp.spawn(&mut self.heap, nil, method, &[])?;
+        let process = self.eval_process(method)?;
         self.admit(process)
+    }
+
+    /// The process that [`spawn_eval`](Self::spawn_eval) admits, not admitted yet, for a caller that
+    /// first sets what the process runs under: once admitted it runs at once under the parallel
+    /// executor, on another worker. Nothing may allocate in between.
+    pub fn eval_process(&mut self, method: Oop) -> Result<Process, VmError> {
+        let nil = self.interp.nil();
+        self.interp.spawn(&mut self.heap, nil, method, &[])
     }
 
     /// A process sending `selector` (a Symbol) with `args` to `receiver`, admitted.

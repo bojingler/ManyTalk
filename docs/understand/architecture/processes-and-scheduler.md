@@ -168,6 +168,8 @@ a stop. `--reference` replaces this with one deterministic seedable worker and n
 - **`--reference`** stays the default.
 - **`--parallel`/`--workers N`** select the parallel executor, and with it the JIT, on by default
   (ADR-036 F; WS-J5a; `--jit off` the opt-out).
+- **What a command sets for a process** it sets before it admits it (`Session::eval_process`): once
+  admitted, the process may run on another worker at once.
 - **On Windows** the default is one processor group's processors less one, and Windows places the
   workers at every count (D123; `session::WORKER_DEFAULT`; ADR-024's section "Windows' processor
   groups for the workers"; WS-N5). Only the measuring build `worker-groups` gives each worker a

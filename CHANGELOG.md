@@ -330,6 +330,11 @@ them now: rename yours.
   steps counted that the first worker had run. So an endless loop after a wait for a future went on for many seconds more,
   and an evaluation just over the limit was stopped in one run and answered in the next. `--no-step-limit` lifts the limit,
   as before.
+- **`serve --parallel` and `mcp --parallel --web-port` hold their port to its rule** (ADR-011's amendment; ADR-035 C.5). A
+  connection reaches the image only once it has sent a request, and a fixed number of others may wait. With `--parallel` or
+  `--workers`, in 0.11.0 and before, the port was often open before that rule was set. Then a local program that connected
+  many times and sent nothing took the server's file descriptors, and the browser got no answer any more. A port that another
+  program had was reported with a stack in place of one line, for the same reason.
 - **A deadlock report says "waiting on an offer" and "waiting on an access"** (§19.12.8, §4.14.2; ADR-011 A.1). It said
   "a offer" and "a access", in 0.11.0 and before.
 - **`scripts/check.sh` runs through on Linux.** Three of its lanes failed there, in 0.11.0 and before, because of the tools
