@@ -308,5 +308,5 @@ TesseraSendAgainTest >> testInsideATransactionTheRefusalNamesTheMessageToTheHome
 	text := Transaction atomic: [
 		[ Tessera atomicOn: shop requestId: id send: #stock:count: withArguments: { 'widget'. 6 }. 'sent' ] on: TransactionEffectError do: [ :e | e return: e messageText ] ].
 	self deny: (text includesSubstring: 'entropy') description: text.
-	self assert: (text includesSubstring: 'actorSend') description: text
+	self assert: (text includesSubstring: 'request:withArguments:') description: text
 ]
