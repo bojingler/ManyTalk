@@ -759,6 +759,46 @@ While an evaluation runs the workspace does not react and shows the busy cursor,
 kept across a reload ([every tab has a session of its own](#every-tab-has-a-session-of-its-own)).
 The Workspace and Transcript rows of [the tools' table](#the-tools) list their operations.
 
+#### When an evaluation fails: Wait at errors
+
+An evaluation that fails ends, and you see the error and the methods that led to it. Tick **Wait at errors**, and it
+stands still at the error instead, wherever there is something to choose, until you say how it goes on:
+
+![The workspace with an evaluation that waits at a division by zero: under the error a button for each way
+on, fields for values, and the time left](images/web-tools/workspace-waiting.png)
+
+*Notice the time beside Give up. When it is over, the evaluation gives up by itself.*
+
+- **The first buttons**, *Use another value* and *Answer nothing* in the picture, are the ways on that the program itself
+  offers, its [restarts](glossary.md#restart). One that needs a value has a field beside it.
+- **Go on with this value** puts a value in the place of what failed, a division by zero for example. Type a number, or a
+  text in single quotes. Nothing else is taken, and nothing you type there is evaluated. If an object is open in the
+  Inspector, you can go on with it too.
+- **Send again** is there when an object did not understand a message. Open the Browser, write the missing method, come
+  back and press it. In every other view a notice at the top leads back.
+- **Give up** ends the evaluation with the error, as without the box.
+
+The result then appears where it always does: in the status line, in your text for **Print it**, in the Inspector for
+**Inspect it**. The evaluation may also meet its next error and wait there.
+
+Try it with `10 + (1 / 0)`: tick the box, press **Print it**, type `5` and press Return.
+
+Meanwhile you can use every other view, but nothing else can be evaluated or inspected in this tab. If you reload the
+page, the question is there again. If you close the tab, the evaluation gives up after a minute.
+
+**You have ten minutes.** To have half an hour, evaluate this in the workspace:
+
+```smalltalk
+Smalltalk at: #EvaluationWaitSeconds put: 1800
+```
+
+It holds for every later wait, in every tab, until the image is started again.
+
+The box is off until you tick it, and each tab remembers its own. An error that leaves nothing to choose, such as
+`Error signal: 'no ink'`, ends the evaluation at once. When an error leaves a transaction, the transaction's work has been
+undone by the time you are asked. An evaluation in the Browser never waits. What exactly happens is under
+[An evaluation that waits at its error](#an-evaluation-that-waits-at-its-error).
+
 
 ### The processes tool
 
@@ -1430,12 +1470,12 @@ classification of what it shows:
 | Changes (since WS-MV2) | `<mt-changes>` | `web/mt-changes.js` | `changes.subscribe { since, life }` with `changes.changed` and `changes.gap` (the stream, no `view`), `changes.list`, `changes.versions` | logical reflection (§28.1): the records `SystemChangeNotifier` published, kept in its ring — who made a change (the change journal's writer), what and when, and the sources of the method it installed and of the one it replaced —; nothing changed |
 | Approvals (since WS-MV3b) | `<mt-approvals>` | `web/mt-approvals.js` | `approvals.subscribe` with the `approval` events, `approvals.list`, `approvals.answer`, since WS-MV7 `approvals.revoke` (the standing grants); the banner over the tools (`#approvals-banner`) | *lifecycle* of the user's own approvals: the MCP endpoint's questions to the user (ADR-035 K.4 item 6 as amended; the administrator's decision D142), answered by the tab's own session, never by the model |
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J); under `serve`, also the report of a callback's unhandled error (ADR-021 D.5; since WS-E8.4) |
-| Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in a turn of the session's evaluator actor (since slice WS-E9.0; before it, in the connection's own task, §9), with the turn's authority and the actor's allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line; since M7 **Inspect it** (Ctrl/Cmd-I) opens the result's handle (`object`) in the Inspector, and a failed evaluation's logical stack — class, selector, block or not, of the evaluating process — is listed under the status line (ADR-021 D.5; since WS-E8.4); while the evaluation runs the workspace does not react and shows the busy cursor, and its text is kept across a reload (since WS-E9.0) |
+| Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate`, `eval.choose` | logical reflection (§28.1): `Compiler evaluate:` in a turn of the session's evaluator actor (since slice WS-E9.0; before it, in the connection's own task, §9), with the turn's authority and the actor's allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line; since M7 **Inspect it** (Ctrl/Cmd-I) opens the result's handle (`object`) in the Inspector, and a failed evaluation's logical stack — class, selector, block or not, of the evaluating process — is listed under the status line (ADR-021 D.5; since WS-E8.4); while the evaluation runs the workspace does not react and shows the busy cursor, and its text is kept across a reload (since WS-E9.0); with **Wait at errors** an evaluation may [wait at its error](#an-evaluation-that-waits-at-its-error) for a choice (D243) |
 | Inspector | `<mt-inspector>` | `web/mt-inspector.js` | `inspect.object`, `inspect.fields`, `inspect.elements` (since WS-E9.2), `inspect.id`, `inspect.release`, `diag.owner` | two kinds, labelled on the page (ADR-021 D.3, since M7): *lifecycle* — what the session reads of an object it holds, in a turn of its evaluator actor under that turn's authority (since WS-E9.0), through the logical reflection of §28.1 (`class`, `printString`, `identityHash`, `hash`, `isValue`, `valueDescriptor`, `instVarAt:`, and since WS-E9.2 `basicSize` and `basicAt:` a page at a time; the object ID through `objectId` on request only, §2.5), never bypassing an authority rule (§28.2): an object it may not read is shown as not readable from this session; *diagnostics* — `RuntimeDiagnostics ownerOf:` (§31): the owning domain, with a pid or an actor's reference hash, never a worker, a tag or an address |
 | Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `lifecycle.actors`, `lifecycle.closeActor`, `diag.processes`, `diag.workers`, `diag.attempts`, `diag.levelZero`, `diag.actors`, `diag.waitChains`, `diag.collections`, `server.stop`, `server.cancelConnection`, `server.evaluations`, `server.cancelEvaluation`; since WS-MV2 `activity.subscribe`, `activity.unsubscribe` and the `activity` event | two kinds, labelled on the page: *lifecycle* — the session's own front process's name and priority, facts it holds authority for (§8.11.7), and since WS-E9.2 the actors it holds a handle for as their holders see them (`ActorReference >> name` and `state`, the current turn's pid beside them) and their close through a control the session's process is the principal of (§15.7); *diagnostics* — `RuntimeDiagnostics processes` (since WS-E9.2 with each process's Workers count), `workers` (counts only, since WS-E9.2), `attempts` (since WS-E9.2 with restricted Level 0's speculative attempts beside the transactions), `levelZero` (the session's Level 0 mode and counts, since WS-E9.2), `ledgerCounts`, `actors`, `waitChains` and `collections` (§31, §31.1, §29.1): implementation observations, never lifecycle APIs; a transaction in progress is provisional state and appears only there (§4.16.7, ADR-019 N); `server.stop`, `server.cancelConnection` and, since WS-E9.0, `server.evaluations` and `server.cancelEvaluation` are controls of the server over its own listener, connection tasks and sessions' evaluations (ADR-008, ADR-021 D.5), not a debug authority: nothing of a cancelled process is read (§28.2) |
 | Regions (the region and lease inspector) | `<mt-regions>` | `web/mt-regions.js` | `lifecycle.self`, `lifecycle.regions`, `diag.grants` | two kinds, labelled on the page (ADR-018 K, ADR-019 J.9): *lifecycle* — the ordinary authority state of the regions this session kept: the `OwnedRegion`s its task created, as their owner inspects them (`registeredFootprints`, `OwnedRegion >> grants`), and the `SharedRegion`s it manages, through the management capability (`control`, `SharedRegion >> grants`), or only holds, as any holder may know them (§4.16.7's second treatment: the ordinary state, without claiming that an access is available now); *diagnostics* — `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts` across the image (§31): kinds, states, counts and pids, never contents |
 | System (the System reporter) | `<mt-system>` | `web/mt-system.js` | `diag.system`, `system.collectGarbage`, `system.set` (since WS-E10.2) | *diagnostics* — `diag.system`, one reply built from `RuntimeDiagnostics workers`, `seed`, `levelZeroMode`, `speculationWindow`, `ledgerCounts`, `actorCounts`, `heap`, `collections`, `compactions`, `copyThreads`, `weakReferences` and `levelZero` and `Actor defaultMailboxCapacity` (§31, §29.1, §21.6): implementation observations, never facts to decide on; `system.collectGarbage` (`RuntimeDiagnostics collectGarbage`, `collectGarbageCompacting`; ADR-034 B.4) and `system.set` (`RuntimeDiagnostics copyThreads:`, `compactionSetting:`; ADR-032 B, D.4 and ADR-034 B.1 as amended) are the session's controls of the runtime, diagnostics as `collectGarbage` is: no lifecycle API, nothing of a process read |
-| Main menu, connection status, token form and session notice | (page glue) | `web/app.js` | `session.ping`; the pushes `session.attached`, `session.takenOver` and `eval.completed` (since WS-E9.0) | session housekeeping, neither lifecycle nor diagnostic: the session's id kept and presented, a takeover's notice with **Take it back** and **New session** |
+| Main menu, connection status, token form, session notice and the way back to a waiting evaluation | (page glue) | `web/app.js` | `session.ping`; the pushes `session.attached`, `session.takenOver` and `eval.completed` (since WS-E9.0), `eval.waiting` | session housekeeping, neither lifecycle nor diagnostic: the session's id kept and presented, a takeover's notice with **Take it back** and **New session** |
 
 Milestone M7's tools are complete (ADR-008, ADR-021 D): the editing half of the browser — methods in
 slice WS-E8.1, classes and packages in slice WS-E8.2 —, the inspector in slice WS-E8.3, and the
@@ -1796,9 +1836,11 @@ Each choice that is taken is a line of the change journal, of kind `choice`, wit
 error; the evaluation's own line follows when it ends. A version of ManyTalk before this one does not know the kind and
 stops reading the journal at such a line: what follows is not recovered there. Take care before you go back to one.
 
-The page does not offer `waitAtError` yet. Over MCP a coding agent asks for it with `evaluate` and answers with
-`answer_evaluation` ([Claude Code](claude-code.md#an-evaluation-that-waits-at-its-error)). Such an evaluation belongs to
-the agent's workspace: the page shows it among the processes and can cancel it, and cannot choose for it.
+The page asks for it with [**Wait at errors**](#when-an-evaluation-fails-wait-at-errors). It counts the time down itself,
+and it remembers across a reload what the evaluation was asked for, its `purpose`, which `session.attached` does not tell.
+Over MCP a coding agent asks for it with `evaluate` and answers with `answer_evaluation`
+([Claude Code](claude-code.md#an-evaluation-that-waits-at-its-error)). Such an evaluation belongs to the agent's workspace:
+the page shows it among the processes and can cancel it, and cannot choose for it.
 
 #### The processes tool's operations
 
@@ -4472,6 +4514,7 @@ python3 tools/browser_check.py --cancel-evaluation 'http://127.0.0.1:8788/?token
 python3 tools/browser_check.py --takeover 'http://127.0.0.1:8788/?token=…' build/takeover.png
 python3 tools/browser_check.py --cancel 'http://127.0.0.1:8788/?token=…' build/cancel.png
 python3 tools/browser_check.py --system 'http://127.0.0.1:8788/?token=…' build/system.png
+python3 tools/browser_check.py --wait 'http://127.0.0.1:8788/?token=…' build/wait.png
 kill %1
 # the Workers column's leg wants the parallel executor (the administrator's decision D43):
 target/release/manytalk serve --parallel --port 8789 > build/serve-parallel.log 2>&1 < /dev/null &
@@ -4915,6 +4958,28 @@ attempt issued, one live) and the totals line counting it, while `lifecycle.self
 It releases the hold from its own workspace, the doit answers `'answered 500500'` and the record is
 gone. Against a server without the flag the step is skipped with its reason and `attempts.complete`
 is false.
+
+#### The wait check
+
+The wait check (`--wait`; D243, D267) uses two tabs, real clicks and real keys. It begins without the box: the request
+holds `source` and `purpose` alone, no answer tells of a wait, and the workspace shows the failure and nothing else. Then,
+with **Wait at errors**:
+
+- each choice: a number and a text typed in, the Inspector's object, restarts with no, one and two arguments, the message
+  sent again, giving up, which ends in the same words as without the box; an entry that is refused beside its field,
+  while the wait goes on and no control has moved;
+- two waits in one evaluation, in the same place; **Print it** and **Inspect it**, the second across a reload, which shows
+  the wait again;
+- an evaluation that runs on after the choice, busy as ever, and a connection that is lost during the wait;
+- the ends without a choice: the time, set to 2 seconds, seen in the Workspace, from another view and by a page whose
+  workspace loads only after the end; and a cancel from the second tab;
+- the missing method, written in the Browser while the evaluation waits, with what **Do it**, the Browser's own evaluation,
+  the Inspector and the Regions view say meanwhile, and the notice that leads back;
+- the keyboard alone: the box, the choices in their order, a value sent with Return, the focus back in the editor;
+- the look: at 1,280 and at 400 pixels every control within reach, nothing moving while the time runs, no request sent
+  meanwhile, and four screenshots, light and dark (`build/wait-light-1280.png` and its like).
+
+`wait.ok` summarises. The leg writes a method and changes the limit for a while: a throw-away server.
 
 #### The System check
 

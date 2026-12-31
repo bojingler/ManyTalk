@@ -132,11 +132,17 @@ them now: rename yours.
   1 to 86,400, and `EvaluationWaitSeconds` reads it. An error with nothing to choose ends the evaluation at once. An
   error that leaves a transaction has its work undone before the question comes (§18.2), and the program's own
   handlers inside are asked as always (§18.1). A reload shows the wait again. Without `waitAtError` nothing is
-  different. The page does not offer it yet: [the web tools'
+  different. The box "Wait at errors" and the MCP tools below ask for it: [the web tools'
   page](docs/use/web-tools.md#an-evaluation-that-waits-at-its-error) describes the operations. The change journal has a
   new kind of line, `choice`. **An older version stops reading a journal at the first such line** and recovers
   nothing that follows it, so think of the journal before you go back to 0.11 with a project in which such a choice
   was made.
+- **The workspace has a box "Wait at errors"** (D243, D267). With it, an evaluation stands still at an error that leaves
+  a choice, and below the error there is a button for each way on: the restarts that the program offers, a value typed in or
+  the object that is open in the Inspector, the message sent again once you have written the missing method in the Browser,
+  giving up.
+  **Do it**, **Print it** and **Inspect it** all take part. The box is off by default, and without it nothing on the page or
+  in its requests is different. [How to use it](docs/use/web-tools.md#when-an-evaluation-fails-wait-at-errors).
 - **A coding agent keeps an evaluation at its error and chooses how it goes on** (D243, D267). The MCP tool `evaluate`
   takes `waitAtError`: at an error that leaves a choice the call answers `waiting` with the error, the stack and the
   choices, and no call stays open. The new tool `answer_evaluation` goes on with a restart, a value, the message once
@@ -311,6 +317,9 @@ them now: rename yours.
   and not of the program: `clippy` for Windows needed two targets that a Linux system seldom has, the packaging script gave
   `tar` an option that only macOS's knows, and one of the TESSERA tools' tests took the machine for a Mac. A fourth step, the
   comparison of `THIRD-PARTY-NOTICES.txt`, compared nothing. At its end the check now lists what the system can't run.
+
+- **A reloaded page shows the end of its evaluation however fast it comes.** When the evaluation ended just as the page
+  loaded, its result or its error could arrive before the workspace was there, which then said "Evaluating" or nothing at all.
 
 ### Known limits
 

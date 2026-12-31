@@ -29,10 +29,19 @@
 // itself; the notice offers to take the session back (reconnectHere) or to start a new one
 // (newSession).
 //
+// An evaluation that waits at its error (the administrator's decisions D243 and D267; ADR-035's
+// notes on it): `eval.evaluate` with waitAtError may answer { waiting }, and the evaluation then
+// stands at its error until `eval.choose` says how it goes on. For whoever asked for it nothing has
+// come back yet: the promise of request('eval.evaluate') stays open over every wait and settles with
+// the evaluation's end, which arrives as the reply to a choice or as `eval.completed`. The client
+// keeps the wait (`client.waiting`), tells of it with 'client.waiting', sends a choice (choose) and
+// counts the time down itself ('client.waitTick', once a second, no request).
+//
 // The tool modules (`mt-transcript.js`, `mt-workspace.js`, `mt-browser.js`, `mt-processes.js`,
 // `mt-regions.js`, `mt-inspector.js`, since slice WS-E10.2 `mt-system.js`) import `client` from
 // this module (`mt-workspace.js` also `selectView`, to open the Inspector from Inspect it); this
-// module imports none of them, so there is no import cycle (`mt-processes.js` and
+// module imports none of them, so there is no import cycle (`mt-workspace.js` also asks
+// `mt-inspector.js` for the object that is open there, `mt-processes.js` and
 // `mt-inspector.js` also import the generic record helpers of `mt-regions.js`, which imports
 // nothing but this module).
 //
@@ -42,7 +51,8 @@
 // Inspector (the object inspector, ADR-021 D.3; the workspace's Inspect it opens it) or, since
 // slice WS-E10.2, System (the System reporter). Showing a view dispatches an `mt-view` event on
 // the document with the view's name, which the Processes, Regions and System views use to
-// refresh. The selection is remembered per tab in sessionStorage; the menu is keyboard operable as
+// refresh. While an evaluation waits at its error, a banner over every other view's title leads back to
+// the Workspace, and it stays there once the evaluation has ended without a choice. The selection is remembered per tab in sessionStorage; the menu is keyboard operable as
 // a tablist (Tab reaches the selected item, Left/Right/Home/End move and select). The one
 // <mt-transcript> element is moved into the pane of the view that shows it, so its contents
 // survive switching views.
@@ -57,6 +67,14 @@ const ATTACH_TIMEOUT_MS = 5_000;
 const COMPLETION_WAIT_MS = 1_500;
 const TOKEN_KEY = 'manytalk.sessionToken';
 const SESSION_KEY = 'manytalk.session';
+// The wait this tab shows, { number, purpose }: session.attached tells a reloaded page of the wait,
+// but not what the evaluation was asked for (do, print, inspect).
+const WAITING_KEY = 'manytalk.waiting';
+// secondsLeft is rounded up and the end of the time travels a moment: a wait that ends without a
+// choice this close to its time has ended by it.
+const TIME_IS_UP_MS = 2_000;
+// The answers to eval.choose that refuse the choice: the evaluation waits on, or its end is on its way.
+const CHOICE_REFUSED = ['badRequest', 'evaluationNotWaiting'];
 
 /**
  * An error reported by the server or by the connection itself: the tag and text of the protocol's
@@ -138,6 +156,38 @@ function rememberSession(id) {
   }
 }
 
+/** The wait an earlier page of this tab showed: { number, purpose }, or null. */
+function rememberedWait() {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(WAITING_KEY) || 'null');
+    return kept && Number.isInteger(kept.number) ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberWait(wait) {
+  try {
+    if (wait === null) {
+      sessionStorage.removeItem(WAITING_KEY);
+    } else {
+      sessionStorage.setItem(WAITING_KEY, JSON.stringify({ number: wait.number, purpose: wait.purpose }));
+    }
+  } catch {
+    // Storage unavailable: a reloaded page shows the wait and has forgotten what it was asked for.
+  }
+}
+
+/** The time a wait has left, as 9:58 or 1:02:05; 0:00 once it is up. */
+export function timeLeft(wait) {
+  const seconds = Math.max(0, Math.ceil((wait.until - performance.now()) / 1000));
+  const two = (number) => String(number).padStart(2, '0');
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60
+    ? `${minutes}:${two(seconds % 60)}`
+    : `${Math.floor(minutes / 60)}:${two(minutes % 60)}:${two(seconds % 60)}`;
+}
+
 const WORKED_KEY = 'manytalk.worked';
 /** The requests by which somebody works in the image, rather than looks at it. */
 const WORK = ['eval.evaluate', 'code.save', 'code.defineClass', 'code.definePackage'];
@@ -156,7 +206,11 @@ function rememberedWork() {
  * 'takenOver' (a newer tab took this tab's session over: waits for reconnectHere or newSession).
  * Local events on `events`: 'client.state' with the new state, 'client.evaluating' with whether
  * an evaluation of the session runs, 'client.worked' as somebody first evaluates or saves
- * something, 'session.attached' with the session (its id left out).
+ * something, 'session.attached' with the session (its id left out); 'client.waiting' with the wait
+ * of an evaluation that stands at its error (see waiting), or null as it ends, 'client.waitTick' as a
+ * second of it has passed, and 'client.waitEnded' when no choice of this page ended it, with why:
+ * 'time', 'cancelled', 'away' (this page was gone and nobody chose), or the tag of what ended the
+ * session's connection to this page ('sessionEnded', 'takenOver', ...).
  * Server push events are emitted under their own names ('transcript.output', ...);
  * 'eval.completed' only when no request of this page waits for it (a reloaded page).
  */
@@ -177,6 +231,10 @@ export class MtClient {
   #session = null;
   #evaluation = null;
   #resumed = false;
+  #waiting = null;
+  #choice = null;
+  #outcome = null;
+  #tickTimer = 0;
   #hasWorked = rememberedWork();
 
   constructor(url) {
@@ -203,6 +261,45 @@ export class MtClient {
   /** Whether an evaluation of this tab's session runs: one this page asked for, or after a reload one an earlier page did. */
   get evaluating() {
     return this.#evaluation !== null || this.#resumed;
+  }
+
+  /**
+   * The wait of this session's evaluation at its error, or null: what the image tells of it (number,
+   * text, stack, restarts, resumable, sendAgain, borrows, ...), `purpose`, what the evaluation was asked
+   * for, `until`, when its time is up on this page's clock, and `choosing`, whether a choice is on its
+   * way.
+   */
+  get waiting() {
+    return this.#waiting === null ? null : { ...this.#waiting, choosing: this.#choice !== null };
+  }
+
+  /**
+   * Says how the waiting evaluation goes on: `choice` holds eval.choose's arguments but the number.
+   * Resolves once the evaluation has gone on to its end or to its next error; rejects with why the
+   * choice is refused, the evaluation waiting as before (badRequest) or no longer there.
+   */
+  choose(choice) {
+    return new Promise((resolve, reject) => {
+      if (this.#waiting === null) {
+        reject(new MtError('evaluationNotWaiting', 'The evaluation no longer waits.'));
+        return;
+      }
+      if (this.#choice !== null) {
+        reject(new MtError('evaluating', 'A choice is on its way.'));
+        return;
+      }
+      if (!this.isConnected || this.#session === null) {
+        reject(new MtError('disconnected', 'Not connected to the image.'));
+        return;
+      }
+      const id = this.#nextId;
+      this.#nextId += 1;
+      this.#choice = { id, resolve, reject };
+      this.#socket.send(JSON.stringify({ id, op: 'eval.choose', args: { number: this.#waiting.number, ...choice } }));
+      // Its reply may miss this page, and then the evaluation has not ended for want of a choice.
+      rememberWait(null);
+      this.events.emit('client.waiting', this.waiting);
+    });
   }
 
   /**
@@ -318,6 +415,10 @@ export class MtClient {
         reject(new MtError('disconnected', 'not connected to the image'));
         return;
       }
+      if (op === 'eval.evaluate' && this.#waiting !== null) {
+        reject(new MtError('evaluationWaiting', 'Not run: an evaluation waits at its error in the Workspace. Choose there how it goes on.'));
+        return;
+      }
       if (op === 'eval.evaluate' && this.evaluating) {
         reject(new MtError('evaluating', 'an evaluation of this session runs: wait for its answer, or cancel it in the Processes view'));
         return;
@@ -328,7 +429,7 @@ export class MtClient {
       const id = this.#nextId;
       this.#nextId += 1;
       if (op === 'eval.evaluate') {
-        this.#evaluation = { id, resolve, reject, detached: false };
+        this.#evaluation = { id, resolve, reject, detached: false, purpose: args.purpose ?? null, waits: args.waitAtError === true };
         this.events.emit('client.evaluating', true);
       } else {
         this.#pending.set(id, { resolve, reject });
@@ -364,12 +465,22 @@ export class MtClient {
         this.#takenOver();
       } else if (message.event === 'eval.completed') {
         this.#completed(message.data ?? {});
+      } else if (message.event === 'eval.waiting') {
+        this.#waits(message.data?.waiting, message.data?.purpose ?? null);
       } else {
         this.events.emit(message.event, message.data);
       }
       return;
     }
+    if (this.#choice !== null && message.id === this.#choice.id) {
+      this.#chosen(message);
+      return;
+    }
     if (this.#evaluation !== null && message.id === this.#evaluation.id) {
+      if (this.#evaluation.waits && !message.error && message.result?.waiting) {
+        this.#waits(message.result.waiting, this.#evaluation.purpose);
+        return;
+      }
       this.#settleEvaluation(message.error ? errorOf(message.error) : null, message.result);
       return;
     }
@@ -392,15 +503,20 @@ export class MtClient {
       this.#sessionId = data.session;
       rememberSession(data.session);
     }
-    const { session: _id, ...visible } = data;
+    const { session: _id, waiting, ...visible } = data;
     this.#session = visible;
     if (visible.resumed !== true) {
       // A new session: an evaluation an earlier connection started ended with its session.
       this.#resumed = false;
+      rememberWait(null);
       this.#giveUpEvaluation('sessionEnded', 'the session this tab belonged to has ended: this is a new session (an evaluation it ran, the inspector\'s objects and the kept regions went with it)');
     } else if (visible.evaluating === true) {
       if (this.#evaluation === null) {
         this.#resumed = true;
+      }
+      if (!waiting && this.#waiting !== null) {
+        // The choice whose reply missed this page was taken: the evaluation runs on.
+        this.#forgetWait();
       }
     } else if (this.#evaluation !== null && this.#evaluation.detached) {
       clearTimeout(this.#completionTimer);
@@ -412,6 +528,88 @@ export class MtClient {
     }
     this.events.emit('client.evaluating', this.evaluating);
     this.events.emit('session.attached', { ...visible });
+    if (waiting) {
+      const shown = this.#waiting ?? rememberedWait();
+      this.#waits(waiting, shown !== null && shown.number === waiting.number ? shown.purpose : null);
+    }
+  }
+
+  /** The evaluation stands at its error, or still does: `waiting` is the image's description of it. */
+  #waits(waiting, purpose) {
+    if (typeof waiting !== 'object' || waiting === null || !Number.isInteger(waiting.number)) {
+      return;
+    }
+    if (this.#evaluation === null) {
+      this.#resumed = true;
+    }
+    const { secondsLeft, ...told } = waiting;
+    this.#waiting = { ...told, purpose, until: performance.now() + 1000 * (Number(secondsLeft) || 0) };
+    rememberWait(this.#waiting);
+    this.events.emit('client.waiting', this.waiting);
+    this.#tick();
+  }
+
+  /** Tells once a second that a second of the wait has passed, while there is time left. */
+  #tick() {
+    clearTimeout(this.#tickTimer);
+    if (this.#waiting === null) {
+      return;
+    }
+    this.events.emit('client.waitTick', this.waiting);
+    const left = this.#waiting.until - performance.now();
+    if (left > 0) {
+      this.#tickTimer = setTimeout(() => this.#tick(), (left % 1000) + 1);
+    }
+  }
+
+  /** The reply to eval.choose: the choice refused, the evaluation's next wait, or its end. */
+  #chosen(message) {
+    const choice = this.#choice;
+    this.#choice = null;
+    const error = message.error ? errorOf(message.error) : null;
+    if (error !== null && CHOICE_REFUSED.includes(error.tag)) {
+      if (this.#waiting !== null) {
+        rememberWait(this.#waiting);
+        this.events.emit('client.waiting', this.waiting);
+      }
+      choice.reject(error);
+      return;
+    }
+    choice.resolve();
+    const purpose = this.#waiting?.purpose ?? null;
+    if (error === null && message.result?.waiting) {
+      this.#waits(message.result.waiting, purpose);
+      return;
+    }
+    if (this.#evaluation !== null) {
+      this.#settleEvaluation(error, message.result);
+      return;
+    }
+    this.#endResumed(message.error ? { error: message.error, purpose } : { result: message.result, purpose });
+  }
+
+  /** The wait is over; whoever shows it hears so. */
+  #forgetWait() {
+    clearTimeout(this.#tickTimer);
+    rememberWait(null);
+    if (this.#waiting !== null) {
+      this.#waiting = null;
+      this.events.emit('client.waiting', null);
+    }
+  }
+
+  /** The wait is over without a choice of this page: `reason` as 'client.waitEnded' tells it. */
+  #waitEnded(reason) {
+    this.#forgetWait();
+    this.events.emit('client.waitEnded', reason);
+  }
+
+  /** Why a wait, one this page or an earlier one of the tab showed, ended with `error` and no choice. */
+  #reasonOfEnd(error) {
+    if (error !== null && error.tag === 'evaluationCancelled') {
+      return 'cancelled';
+    }
+    return this.#waiting !== null && this.#waiting.until - performance.now() < TIME_IS_UP_MS ? 'time' : 'away';
   }
 
   /** session.takenOver: a newer tab took the session over; this tab does not reconnect by itself. */
@@ -426,16 +624,41 @@ export class MtClient {
   #completed(data) {
     clearTimeout(this.#completionTimer);
     const error = data.error ? errorOf(data.error) : null;
+    // A choice of this page that is taken brings the end in its own reply, unless the connection
+    // closed under it (sent).
+    const unchosen = this.#waiting !== null ? this.#waiting.sent !== true : rememberedWait() !== null;
+    const waitEnded = unchosen && error !== null ? this.#reasonOfEnd(error) : null;
+    if (waitEnded !== null) {
+      this.#waitEnded(waitEnded);
+    }
     if (this.#evaluation !== null) {
       this.#settleEvaluation(error, data.result);
       return;
     }
+    this.#endResumed({ ...data, waitEnded });
+  }
+
+  /** The end of an evaluation that an earlier page of this tab asked for: kept until it is taken. */
+  #endResumed(data) {
+    this.#forgetWait();
     this.#resumed = false;
+    this.#outcome = data;
     this.events.emit('client.evaluating', false);
     this.events.emit('eval.completed', data);
   }
 
+  /**
+   * The outcome that 'eval.completed' tells of, once, or null: { result | error, purpose, waitEnded },
+   * waitEnded as 'client.waitEnded' tells it, if at all. It may have come before the workspace's module.
+   */
+  takeOutcome() {
+    const outcome = this.#outcome;
+    this.#outcome = null;
+    return outcome;
+  }
+
   #settleEvaluation(error, result) {
+    this.#forgetWait();
     const evaluation = this.#evaluation;
     this.#evaluation = null;
     this.#resumed = false;
@@ -451,6 +674,9 @@ export class MtClient {
   }
 
   #giveUpEvaluation(tag, text) {
+    if (this.#waiting !== null) {
+      this.#waitEnded(tag);
+    }
     if (this.#evaluation !== null) {
       this.#settleEvaluation(new MtError(tag, text));
     } else if (this.#resumed) {
@@ -464,6 +690,14 @@ export class MtClient {
       reject(new MtError(tag, text));
     }
     this.#pending.clear();
+    if (this.#choice !== null) {
+      const choice = this.#choice;
+      this.#choice = null;
+      if (this.#waiting !== null) {
+        this.#waiting.sent = true;
+      }
+      choice.reject(new MtError(tag, text));
+    }
   }
 
   #setState(state) {
@@ -732,4 +966,47 @@ if (menu) {
     remembered = '';
   }
   selectView(remembered || 'browser');
+}
+
+// ---------------------------------------------------------------------------------------------
+// The way back to an evaluation that waits at its error, over the title of every view but the
+// Workspace, which shows the wait itself. It takes no room of its own, so that nothing moves when a
+// wait begins or ends while somebody works in another view; and it stays, saying that the evaluation
+// has ended, until the Workspace is opened.
+
+const waitBanner = document.getElementById('wait-banner');
+const WAIT_ENDS = {
+  time: 'The waiting evaluation gave up.',
+  away: 'The waiting evaluation gave up.',
+  cancelled: 'The waiting evaluation was cancelled.',
+  sessionEnded: 'The waiting evaluation ended with its session.',
+};
+let waitEnd = null;
+
+function updateWaitBanner() {
+  if (!waitBanner) {
+    return;
+  }
+  const wait = client.waiting?.choosing === false ? client.waiting : null;
+  if (wait !== null || selectedView() === 'workspace') {
+    waitEnd = null;
+  }
+  const text = wait !== null ? 'An evaluation waits at its error' : waitEnd;
+  waitBanner.hidden = text === null || selectedView() === 'workspace';
+  waitBanner.querySelector('.mt-wait-banner-text').textContent = text ?? '';
+  waitBanner.querySelector('.mt-wait-banner-time').textContent = wait === null ? '' : `${timeLeft(wait)} left`;
+}
+
+if (waitBanner) {
+  client.events.on('client.waiting', updateWaitBanner);
+  client.events.on('client.waitTick', updateWaitBanner);
+  client.events.on('client.waitEnded', (reason) => {
+    waitEnd = WAIT_ENDS[reason] ?? null;
+    updateWaitBanner();
+  });
+  document.addEventListener('mt-view', updateWaitBanner);
+  document.getElementById('wait-go').addEventListener('click', () => {
+    selectView('workspace');
+    document.dispatchEvent(new CustomEvent('mt-wait'));
+  });
 }

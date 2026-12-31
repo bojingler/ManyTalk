@@ -10313,8 +10313,8 @@ and the stop of `serve --mcp`; each with both kinds of cleanup, under both execu
 
 ## Notes on an evaluation that waits at its error (D243, D267; 2026-12-31)
 
-*First slice: the session. Second slice, at the end: the MCP tool and the supervisor's part. The page follows and uses what
-is here. The protocol, field by field, is in [the web tools' page](../../use/web-tools.md#an-evaluation-that-waits-at-its-error).*
+*First slice: the session. Second slice, at the end: the MCP tool and the supervisor's part; third: the page ("The page", below). The
+protocol, field by field, is in [the web tools' page](../../use/web-tools.md#an-evaluation-that-waits-at-its-error).*
 
 **The decision.** `eval.evaluate { …, waitAtError: true }` waits at an error that leaves a choice until somebody chooses:
 a restart, a value, the message once more, or giving up. It is the evaluation's own process that waits, in the handler that
@@ -10408,6 +10408,17 @@ session. And borrows in one case: a handler that was to answer an offer of a par
 they were lent. `RuntimeDiagnostics leasesIssued`, a count of what the process has lent, tells it. What an invocation lends on lies within
 its own lease and is not counted. This needed a primitive, since the lease records name the holder and not the issuer.
 
+**The page.** With the workspace's box "Wait at errors", one for each tab and off by default, `eval.evaluate` carries `waitAtError`. For
+whoever asked nothing has come back at a wait: `MtClient` keeps the promise of the request open over every wait and settles it with
+the evaluation's end, so that Do it, Print it and Inspect it do with that end what they always do. The client keeps the wait
+(`client.waiting`), sends the choice (`choose`) and counts the time down on its own clock, without a request. `badRequest` and
+`evaluationNotWaiting` refuse a choice; every other reply is the evaluation's. After a reload `session.attached` tells of the wait and not
+of the evaluation's `purpose`, so the tab keeps that with the wait's number. What a refused entry was is said in the page's own
+words, since the image's text names handles. Of several restarts with one name only the innermost has a button, since a name chooses that
+one. The Browser's own evaluations do not ask for a wait: the question has one place, and a notice over the title of every other
+view leads there. The notice takes no room of its own, and the editor has a fixed height during a wait: what comes and goes, a wait,
+a refusal or an end, moves nothing that lies above it.
+
 **Bounds.** One wait a session, 20 in one evaluation, 32 restarts, 64 frames; 600 seconds, the global `EvaluationWaitSeconds` from
 1 to 86,400. The global is bound to 600 in the image, so that a person finds it and reads it: the package's manifest declares it,
 and `EvaluationWait class >> initialize` assigns it in the boot phase. `Smalltalk at:put:` there would be a change of code, which
@@ -10422,6 +10433,7 @@ one ends its reading of a journal at such a line, as at every kind that it doesn
 cells, and in the session as the table says, the choice and the time at about one moment, a cancel in a cleanup block, two waits in one
 evaluation, the transaction's two sides, and the replies without `waitAtError`. `ExceptionProtocolTest` has `sendAgain`;
 `McpEndpointTest` a workspace's session, which waits for events; `McpJournalTest` and the reader's unit test the line.
+`tools/browser_check.py --wait` has the page.
 
 ### The second slice: an agent answers
 

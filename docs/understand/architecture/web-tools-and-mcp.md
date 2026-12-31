@@ -303,7 +303,9 @@ place:
   and the front process meet and where a choice, the end of the time and a cancel are put in order, and `eval.choose` brings
   the choice. The request that is answered next is put together with the choice, the front process holds a wait while it tells of
   it, and an evaluation that has given up waits nowhere again, so that every request has one reply (ADR-035's notes on a
-  waiting evaluation, with a table);
+  waiting evaluation, with a table). In the page `MtClient` keeps the request of the evaluation open over its waits, tells
+  the views of them and sends the choice; the workspace shows what there is to choose, and a notice leads back to it from
+  every other view;
 - `server.cancelEvaluation` cancels an evaluation through the session that started it (WS-E9.0). A
   turn may go on after its cancel, in a cleanup, which nothing cuts off, or because it handled the
   failure of a scope, a collection or a transaction that took the cancellation's place (§8.7, §8.9):

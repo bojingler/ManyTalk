@@ -197,6 +197,7 @@ body {
 }
 
 .mt-views {
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -277,6 +278,8 @@ body {
 .mt-button:focus-visible,
 .mt-token input:focus-visible,
 .mt-workspace-text:focus-visible,
+.mt-workspace-choice-field:focus-visible,
+.mt-workspace-wait-lead:focus-visible,
 .mt-transcript-output:focus-visible,
 .mt-list:focus-visible,
 .mt-browser-text:focus-visible,
@@ -314,6 +317,20 @@ mt-inspector[data-busy="true"] {
 mt-workspace[data-busy="true"] *,
 mt-inspector[data-busy="true"] * {
   pointer-events: none;
+}
+
+/* While the evaluation waits at its error (D243) the inspector's objects are out of reach for longer
+   than a busy cursor may last: the view can be read and scrolled, its buttons don't react. */
+mt-inspector[data-waiting="true"] {
+  cursor: auto;
+}
+
+mt-inspector[data-waiting="true"] *:not(.mt-button) {
+  pointer-events: auto;
+}
+
+mt-inspector[data-waiting="true"] .mt-button {
+  opacity: 0.5;
 }
 
 .mt-workspace-status {
@@ -369,6 +386,128 @@ mt-inspector[data-busy="true"] * {
   font-style: italic;
 }
 
+/* "Wait at errors" and an evaluation that waits at its error (D243, D267): under the error a line that
+   says so, then a row for each thing to choose. The editor keeps its height meanwhile and what is below
+   it grows downwards, scrolling where the pane ends, so that nothing moves under the pointer. */
+mt-workspace .mt-toolbar {
+  flex-wrap: wrap;
+}
+
+.mt-workspace-waitbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--mt-muted);
+}
+
+.mt-workspace-waitbox input {
+  margin: 0;
+}
+
+mt-workspace[data-room="kept"] {
+  overflow-y: auto;
+}
+
+mt-workspace[data-room="kept"] > * {
+  flex: none;
+}
+
+mt-workspace[data-room="kept"] .mt-workspace-text {
+  height: 12em;
+}
+
+mt-workspace[data-room="kept"] .mt-workspace-stack {
+  max-height: 9em;
+}
+
+mt-workspace .mt-button[aria-disabled="true"] {
+  opacity: 0.5;
+}
+
+.mt-workspace-wait-lead {
+  margin: 0;
+}
+
+.mt-workspace-wait-lead:not(:empty) {
+  padding: 8px 12px 4px;
+  border-top: 1px solid var(--mt-border);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mt-workspace-wait {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 4px 12px 12px;
+  border: 0;
+}
+
+.mt-workspace-wait[hidden] {
+  display: none;
+}
+
+.mt-workspace-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 8px;
+}
+
+.mt-workspace-choice .mt-button {
+  max-width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.mt-workspace-choice-field {
+  flex: 0 1 14em;
+  min-width: 8em;
+  padding: 4px 8px;
+  border: 1px solid var(--mt-border);
+  border-radius: 4px;
+  background: var(--mt-bg);
+  color: var(--mt-fg);
+  font: 13px/1.5 var(--mt-mono);
+}
+
+.mt-workspace-choice-field[aria-invalid="true"] {
+  border-color: var(--mt-error);
+}
+
+.mt-workspace-choice-field::selection {
+  background: var(--mt-accent);
+  color: var(--mt-accent-fg);
+}
+
+.mt-workspace-choice-refusal {
+  flex: 1 1 18em;
+  margin: 0;
+  padding: 4px 0;
+  color: var(--mt-error);
+  font-size: 13px;
+}
+
+.mt-workspace-choice-refusal:empty {
+  display: none;
+}
+
+.mt-workspace-wait-note {
+  padding: 5px 0;
+  color: var(--mt-muted);
+  font-size: 13px;
+}
+
+.mt-workspace-wait-time {
+  color: var(--mt-fg);
+  font-variant-numeric: tabular-nums;
+}
+
 .mt-transcript-output {
   flex: 1;
   min-height: 12em;
@@ -385,6 +524,25 @@ mt-inspector[data-busy="true"] * {
   .mt-token input {
     min-width: 0;
     width: 100%;
+  }
+}
+
+/* Where there is little room the choices are what has to be in sight. */
+@media (max-width: 720px), (max-height: 640px) {
+  mt-workspace[data-room="kept"] .mt-workspace-text {
+    height: 6em;
+    min-height: 0;
+  }
+
+  mt-workspace[data-room="kept"] .mt-workspace-stack {
+    max-height: 5.6em;
+  }
+}
+
+/* Workspace and transcript below one another (.mt-tools' two columns need 688 pixels). */
+@media (max-width: 687px) {
+  .mt-tools:has(mt-workspace[data-room="kept"]) {
+    grid-template-rows: minmax(0, 3fr) minmax(0, 1fr);
   }
 }
 
@@ -1887,6 +2045,43 @@ mt-inspector[data-busy="true"] * {
 
 .mt-approvals-banner[hidden] {
   display: none;
+}
+
+/* The way back to an evaluation that waits at its error (D243), in every view but the Workspace: over
+   the strip that holds the view's title, which has room at its end and nothing to press. */
+.mt-wait-banner {
+  position: absolute;
+  top: 19px;
+  right: 20px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 40px);
+  padding: 2px 3px 2px 10px;
+  border: 1px solid var(--mt-warn);
+  border-radius: 6px;
+  background: var(--mt-pane);
+  font-size: 13px;
+}
+
+.mt-wait-banner[hidden] {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .mt-wait-banner {
+    left: 20px;
+  }
+
+  .mt-wait-banner-text {
+    flex: 1;
+  }
+}
+
+.mt-wait-banner-time {
+  color: var(--mt-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .mt-menu-item[data-pending]:not([data-pending="0"]) {

@@ -79,7 +79,8 @@ custom elements build light DOM and are styled by `style.css` rather than by sha
 sheets. Scripts are loaded as nine `<script type="module">` elements in order (`app.js` first);
 the tool modules import `client` from `app.js`, and `app.js` imports nothing from them, so there is
 no circular import; `mt-processes.js` and `mt-inspector.js` (ADR-021 D.3, slice WS-E8.3) also
-import the generic record helpers of `mt-regions.js` (the same module URL, so it runs once). The
+import the generic record helpers of `mt-regions.js` (the same module URL, so it runs once), and
+`mt-workspace.js` asks `mt-inspector.js` for the object that is open there (`inspectedObject`). The
 inspector added a module, not a new kind of asset, and so did the System reporter (`mt-system.js`,
 slice WS-E10.2) and the Changes view (`mt-changes.js`, slice WS-MV2; ADR-035 K.3), which
 `mt-browser.js` imports for the page's log of the stream and its pure helpers: the media types and

@@ -19,6 +19,7 @@ DevTools protocol, with the Python standard library only.
     manytalk serve --parallel --port 8789     # the Workers column's leg wants the parallel executor
     python3 tools/browser_check.py --workers 'http://127.0.0.1:8789/?token=...' build/workers.png
     python3 tools/browser_check.py --system 'http://127.0.0.1:8788/?token=...' build/system.png
+    python3 tools/browser_check.py --wait 'http://127.0.0.1:8788/?token=...' build/wait.png
 
 Single tab (the default): loads the page, waits for the status element to report "connected",
 records which main-menu item is selected (the Browser opens first), switches to the Workspace
@@ -426,6 +427,16 @@ never — which a fresh server's small heap holds, so the image must take it: th
 then disabled with its reason — and set back. The view settings — auto-refresh, its interval, a
 section hidden — survive a reload of the tab (sessionStorage). Screenshots of the view
 (<name>.png) and of its tunables (<name>-tunables.png); `system.ok` summarises the checks.
+
+An evaluation that waits at its error (--wait; the administrator's decisions D243 and D267): two tabs.
+Without the workspace's box "Wait at errors" the request, its answer and the page are as ever. With it:
+each choice (a value typed in, the Inspector's object, restarts with their arguments, the message sent
+again once its method is written in the Browser, giving up), a refused entry, two waits in one
+evaluation, Print it and Inspect it, a reload, an evaluation that runs on after the choice, a lost
+connection, the ends without a choice (the time, set to 2 s, and a cancel from the second tab), what
+the other views say meanwhile and the notice that leads back, the keyboard alone, and the look at 1,280
+and at 400 pixels, light and dark (<name>-light-1280.png and its like, <name>-browser.png). The leg
+writes a method and changes the limit for a while: a throw-away server (`wait.ok`).
 
 Chrome is expected at CHROME; the DevTools port is PORT (MT_DEVTOOLS_PORT, default 9333): the
 check refuses to start while something listens there already — another check's browser —, so that
@@ -5071,7 +5082,7 @@ def workspace_busy(cdp):
                const hit = r.width > 0 ? document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) : null;
                const st = ws.querySelector('.mt-workspace-status');
                return JSON.stringify({ busy: ws.dataset.busy, ariaBusy: ws.getAttribute('aria-busy'), readOnly: ta.readOnly,
-                                       buttonsDisabled: [...ws.querySelectorAll('button')].map((b) => b.disabled),
+                                       buttonsDisabled: [...ws.querySelectorAll('button')].map((b) => b.matches(':disabled')),
                                        hit: hit ? hit.tagName.toLowerCase() : null, cursor: hit ? getComputedStyle(hit).cursor : null,
                                        text: ta.value, status: st.textContent, kind: st.dataset.kind }); })()
     """))
@@ -6423,6 +6434,486 @@ def system_leg(page_url, shot_path):
         pass
     return summary
 
+# --wait: an evaluation that waits at its error (D243, D267) --------------------------------------
+
+# The page's own sentences, as web/mt-workspace.js, web/app.js and web/mt-inspector.js write them.
+WAIT_LEAD = "The evaluation waits at this error. Choose how it goes on:"
+WAIT_NOT_RUN = "Not run: this evaluation still waits at its error. Choose first how it goes on:"
+WAIT_NOT_CONNECTED = "Not connected to the image: you can choose again as soon as the connection is back."
+WAIT_TIME_UP = "Nobody chose in time, so the evaluation gave up."
+WAIT_BANNER = "An evaluation waits at its error"
+WAIT_BANNER_TIME_UP = "The waiting evaluation gave up."
+WAIT_REFUSED = "Not taken. Type a number, such as 42, or a text in single quotes, such as 'a text'. Nothing is evaluated here."
+WAIT_ELSEWHERE = "Not run: an evaluation waits at its error in the Workspace. Choose there how it goes on."
+WAIT_INSPECTOR = "An evaluation waits at its error in the Workspace: it holds this session's objects, so none can be read until it has gone on."
+WAIT_CHOICES = "document.querySelector('mt-workspace .mt-workspace-wait')"
+WAIT_BOX = "document.querySelector('mt-workspace .mt-workspace-waitbox input')"
+# An evaluation with everything there is to choose but the message sent again.
+WAIT_SOURCE = "| ratio |\nratio := [ [ 6 / 0 ] withRestart: #useValue report: 'Use another value' do: [ :each | each ] ]\n\twithRestart: #skip report: 'Answer nothing' do: [ nil ].\nratio"
+
+def wait_view(cdp):
+    """The workspace as somebody sees it while an evaluation waits, and once it has ended: the status
+    line, the stack, the sentence under it, the rows of choices in their order, the time left, the box,
+    the boxes (top and left) of the editor and of the controls, the banner and the focus."""
+    return json.loads(cdp.evaluate("""
+      (() => { const ws = document.querySelector('mt-workspace'); const st = ws.querySelector('.mt-workspace-status');
+               const choices = ws.querySelector('.mt-workspace-wait'); const banner = document.getElementById('wait-banner');
+               const place = (el) => { const r = el.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; };
+               const active = document.activeElement;
+               return JSON.stringify({ status: st.textContent, kind: st.dataset.kind, stack: ws.stack.length,
+                 lead: ws.querySelector('.mt-workspace-wait-lead').textContent,
+                 shown: !choices.hidden, disabled: choices.disabled, busy: ws.dataset.busy, readOnly: ws.querySelector('textarea').readOnly,
+                 box: ws.querySelector('.mt-workspace-waitbox input').checked,
+                 rows: [...choices.querySelectorAll('.mt-workspace-choice')].map((row) => ({ choice: row.dataset.choice, restart: row.dataset.restart ?? null,
+                   buttons: [...row.querySelectorAll('button')].map((b) => b.textContent), fields: row.querySelectorAll('input').length,
+                   refusal: row.querySelector('.mt-workspace-choice-refusal').textContent })),
+                 time: choices.querySelector('.mt-workspace-wait-time')?.textContent ?? null,
+                 places: [ws.querySelector('textarea'), ...choices.querySelectorAll('button, input')].map(place),
+                 banner: banner.hidden ? null : banner.querySelector('.mt-wait-banner-text').textContent,
+                 bannerTime: banner.querySelector('.mt-wait-banner-time').textContent,
+                 focus: active === document.body ? null : active.className || active.tagName.toLowerCase(),
+                 text: ws.querySelector('textarea').value }); })()
+    """))
+
+def wait_opens(cdp, seconds=10.0):
+    """Waits until the workspace shows an evaluation that waits; answers its view."""
+    wait_until(cdp, f"!{WAIT_CHOICES}.hidden && !{WAIT_CHOICES}.disabled", seconds)
+    return wait_view(cdp)
+
+def wait_ends(cdp, seconds=10.0):
+    """Waits until the evaluation has ended; answers the workspace's view."""
+    wait_until(cdp, f"{WAIT_CHOICES}.hidden && document.querySelector('mt-workspace').dataset.busy === 'false' "
+                    "&& document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", seconds)
+    return wait_view(cdp)
+
+def wait_evaluate(cdp, source, how="Do it"):
+    """Puts source into the workspace, selected, and presses the button `how` with a real click."""
+    show_workspace(cdp)
+    set_workspace_text(cdp, source, 0, len(source))
+    click_element(cdp, f"[...document.querySelectorAll('mt-workspace .mt-toolbar button')].find((b) => b.textContent === {json.dumps(how)})")
+
+def wait_control(choice, restart=None, index=0, what="button"):
+    """A button or a field of a row of choices, as a JavaScript expression."""
+    named = "" if restart is None else f'[data-restart="{restart}"]'
+    return f"{WAIT_CHOICES}.querySelectorAll('.mt-workspace-choice[data-choice=\"{choice}\"]{named} {what}')[{index}]"
+
+def wait_type(cdp, text, choice, restart=None, index=0):
+    """Clicks a row's field and types `text` in place of what it holds."""
+    field = wait_control(choice, restart, index, "input")
+    click_element(cdp, field)
+    cdp.evaluate(f"{field}.select(); 'selected'")
+    cdp.call("Input.insertText", text=text)
+
+def press_plain(cdp, key, keycode, text=None, modifiers=0):
+    """A key press as typing sends it, with the character it writes."""
+    extra = {"text": text} if text else {}
+    cdp.call("Input.dispatchKeyEvent", type="keyDown", key=key, code=key, windowsVirtualKeyCode=keycode, modifiers=modifiers, **extra)
+    cdp.call("Input.dispatchKeyEvent", type="keyUp", key=key, code=key, windowsVirtualKeyCode=keycode, modifiers=modifiers)
+
+def frames_of(cdp, name="Network.webSocketFrameSent"):
+    """The protocol's messages this page has sent (or, with the other event's name, received) since
+    Network.enable, in order."""
+    cdp.drain(0.1)
+    out = []
+    for event in cdp.events:
+        if event["method"] == name:
+            try:
+                out.append(json.loads(event["params"]["response"]["payloadData"]))
+            except ValueError:
+                pass
+    return out
+
+def seconds_left(text):
+    """The seconds of a time shown as 9:58 or 1:02:05."""
+    total = 0
+    for part in (text or "0").split(":"):
+        total = 60 * total + int(part)
+    return total
+
+def wait_reached(cdp):
+    """Whether every control of the workspace can be brought under the pointer, and nothing in it is
+    wider than its place: what a narrow window must keep (the main menu is wider than 400 pixels)."""
+    return json.loads(cdp.evaluate("""
+      (() => { const ws = document.querySelector('mt-workspace'); const out = { missed: [] };
+               for (const el of ws.querySelectorAll('.mt-toolbar button, .mt-workspace-waitbox input, .mt-workspace-wait button, .mt-workspace-wait input')) {
+                 el.scrollIntoView({ block: 'nearest' });
+                 const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+                 if (hit !== el && !el.contains(hit)) { out.missed.push(el.textContent || el.type); }
+               }
+               out.wider = [document.querySelector('main'), ws].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.tagName);
+               ws.scrollTop = 0; out.ok = out.missed.length === 0 && out.wider.length === 0;
+               return JSON.stringify(out); })()
+    """))
+
+def wait_choices_steps(cdp, out):
+    """--wait's choices: a wrong entry, a number, a text, the Inspector's object, restarts with none, one
+    and two arguments, giving up, and two waits in one evaluation."""
+    # the wrong entry is refused beside its field, the wait goes on, and nothing moves under the pointer
+    wait_evaluate(cdp, "1 + (6 / 0)")
+    before = wait_opens(cdp)
+    wait_type(cdp, "3 + 4", "value")
+    click_element(cdp, wait_control("value"))
+    wait_until(cdp, f"{WAIT_CHOICES}.querySelector('[data-choice=\"value\"] .mt-workspace-choice-refusal').textContent !== ''", 5.0)
+    refused = wait_view(cdp)
+    out["refused"] = {"refusal": refused["rows"][0]["refusal"], "focus": refused["focus"],
+                      "ok": refused["rows"][0]["refusal"] == WAIT_REFUSED and refused["shown"] and not refused["disabled"]
+                            and refused["lead"] == WAIT_LEAD and refused["places"][:3] == before["places"][:3]
+                            and refused["focus"] == "mt-workspace-choice-field"}
+    wait_type(cdp, "41", "value")
+    click_element(cdp, wait_control("value"))
+    ended = wait_ends(cdp)
+    out["number"] = {"view": ended, "ok": ended["status"] == "42" and ended["kind"] == "result" and ended["stack"] == 0
+                                                          and ended["lead"] == "" and not ended["shown"]}
+    wait_evaluate(cdp, "(6 / 0) size")
+    wait_opens(cdp)
+    wait_type(cdp, "'it''s'", "value")
+    press_plain(cdp, "Enter", 13, "\r")
+    ended = wait_ends(cdp)
+    out["text"] = {"status": ended["status"], "ok": ended["status"] == "4"}
+    # the object that is open in the Inspector
+    inspect_in_workspace(cdp, "OrderedCollection new add: 3; add: 4; yourself")
+    wait_evaluate(cdp, "(6 / 0) size")
+    opened = wait_opens(cdp)
+    click_element(cdp, wait_control("object"))
+    ended = wait_ends(cdp)
+    out["object"] = {"rows": opened["rows"], "status": ended["status"],
+                     "ok": [row["buttons"][0] for row in opened["rows"]] == ["Go on with this value", "Go on with the Inspector's object, an OrderedCollection", "Give up"]
+                           and ended["status"] == "2"}
+    # restarts, innermost first, with their arguments
+    wait_evaluate(cdp, WAIT_SOURCE)
+    opened = wait_opens(cdp)
+    order = [(row["choice"], row["restart"], row["buttons"][0], row["fields"]) for row in opened["rows"]]
+    wait_type(cdp, "2.5", "restart", "useValue")
+    click_element(cdp, wait_control("restart", "useValue"))
+    ended = wait_ends(cdp)
+    out["restart_argument"] = {"order": order, "status": ended["status"],
+                               "ok": order == [("restart", "useValue", "Use another value", 1), ("restart", "skip", "Answer nothing", 0),
+                                               ("value", None, "Go on with this value", 1),
+                                               ("object", None, "Go on with the Inspector's object, an OrderedCollection", 0), ("giveUp", None, "Give up", 0)]
+                                     and ended["status"] == "2.5"}
+    wait_evaluate(cdp, WAIT_SOURCE)
+    wait_opens(cdp)
+    click_element(cdp, wait_control("restart", "skip"))
+    ended = wait_ends(cdp)
+    out["restart"] = {"status": ended["status"], "ok": ended["status"] == "nil" and ended["kind"] == "result"}
+    wait_evaluate(cdp, "[ 6 / 0 ] withRestart: #between do: [ :low :high | low + high ]")
+    opened = wait_opens(cdp)
+    wait_type(cdp, "3", "restart", "between", 0)
+    wait_type(cdp, "4", "restart", "between", 1)
+    click_element(cdp, wait_control("restart", "between"))
+    ended = wait_ends(cdp)
+    out["restart_two"] = {"row": opened["rows"][0], "status": ended["status"],
+                          "ok": opened["rows"][0]["fields"] == 2 and opened["rows"][0]["buttons"] == ["between"] and ended["status"] == "7"}
+    # two waits in one evaluation, in the same place
+    wait_evaluate(cdp, "| low high | low := 1 / 0. high := 2 / 0. low * high")
+    first = wait_opens(cdp)
+    wait_type(cdp, "6", "value")
+    press_plain(cdp, "Enter", 13, "\r")
+    wait_until(cdp, f"{WAIT_CHOICES}.querySelector('input')?.value === '' && !{WAIT_CHOICES}.disabled", 5.0)
+    second = wait_view(cdp)
+    wait_type(cdp, "7", "value")
+    press_plain(cdp, "Enter", 13, "\r")
+    ended = wait_ends(cdp)
+    out["two_waits"] = {"focus": second["focus"], "status": ended["status"],
+                        "ok": second["shown"] and second["places"] == first["places"] and second["focus"] == "mt-workspace-wait-lead"
+                              and ended["status"] == "42" and ended["places"][0] == first["places"][0]}
+    # giving up is the failure of today
+    wait_evaluate(cdp, "6 / 0")
+    wait_opens(cdp)
+    click_element(cdp, wait_control("giveUp"))
+    ended = wait_ends(cdp)
+    out["give_up"] = {"view": ended, "ok": ended["status"] == "division by zero" and ended["kind"] == "error" and ended["stack"] > 0
+                                           and ended["lead"] == "" and not ended["shown"]}
+
+def wait_purposes_steps(cdp, out):
+    """--wait's Print it and Inspect it, which do with the end what they always do, and a reload, which
+    shows the wait again and still knows what was asked for."""
+    wait_evaluate(cdp, "10 + (6 / 0)", "Print it")
+    wait_opens(cdp)
+    wait_type(cdp, "5", "value")
+    click_element(cdp, wait_control("value"))
+    ended = wait_ends(cdp)
+    out["print_it"] = {"text": ended["text"], "ok": ended["text"] == "10 + (6 / 0) 15"}
+    text = "OrderedCollection new add: (6 / 0); yourself"
+    wait_evaluate(cdp, text, "Inspect it")
+    before = wait_opens(cdp)
+    cdp.call("Page.reload")
+    attach_wait(cdp)
+    show_workspace(cdp)
+    after = wait_opens(cdp)
+    wait_type(cdp, "8", "value")
+    click_element(cdp, wait_control("value"))
+    opened = wait_until(cdp, "!document.getElementById('view-inspector').hidden && document.querySelector('mt-inspector').state === 'shown'"
+                             " && document.querySelector('mt-inspector').object.printString.includes('8')", 10.0)
+    out["reload"] = {"after": after, "opened": bool(opened),
+                     "ok": after["status"] == before["status"] and after["stack"] == before["stack"] and after["box"] is True
+                           and [row["buttons"] for row in after["rows"]] == [row["buttons"] for row in before["rows"]]
+                           and after["text"] == text and seconds_left(after["time"]) <= seconds_left(before["time"]) and bool(opened)}
+
+# Keeps the page's sockets where a check can close one, as a lost connection does.
+KEEP_SOCKETS = ("(() => { const Real = window.WebSocket; window.mtSockets = [];"
+                " window.WebSocket = class extends Real { constructor(...args) { super(...args); window.mtSockets.push(this); } }; })()")
+
+def wait_going_on_steps(cdp, out):
+    """--wait's evaluation that runs on for a while after the choice, busy as ever and in the same place;
+    and a connection that is lost while it waits, after which the wait is there again."""
+    wait_evaluate(cdp, f"| until failed | failed := 6 / 0. {hold('until', 1500)}. failed")
+    opened = wait_opens(cdp)
+    wait_type(cdp, "9", "value")
+    click_element(cdp, wait_control("value"))
+    running = wait_until(cdp, "document.querySelector('mt-workspace .mt-workspace-status').textContent === 'Evaluating'", 5.0)
+    busy, view = workspace_busy(cdp), wait_view(cdp)
+    ended = wait_ends(cdp)
+    out["goes_on"] = {"busy": busy, "lead": view["lead"], "status": ended["status"],
+                      "ok": bool(running) and assess_busy(busy) and not view["shown"] and view["lead"] == "" and view["stack"] == 0
+                            and view["places"][0] == opened["places"][0] and ended["status"] == "9" and ended["stack"] == 0}
+    wait_evaluate(cdp, "1 + (6 / 0)")
+    before = wait_opens(cdp)
+    lost = json.loads(cdp.evaluate("""
+      new Promise((resolve) => { const socket = window.mtSockets.at(-1); const ws = document.querySelector('mt-workspace');
+        socket.addEventListener('close', () => setTimeout(() => resolve(JSON.stringify({
+          disabled: ws.querySelector('.mt-workspace-wait').disabled, lead: ws.querySelector('.mt-workspace-wait-lead').textContent })), 0));
+        socket.close(); })
+    """, await_promise=True))
+    after = wait_opens(cdp)
+    wait_type(cdp, "2", "value")
+    click_element(cdp, wait_control("value"))
+    ended = wait_ends(cdp)
+    out["reconnected"] = {"lost": lost, "after": after["lead"], "status": ended["status"],
+                          "ok": lost["disabled"] and lost["lead"] == WAIT_NOT_CONNECTED and after["lead"] == WAIT_LEAD
+                                and after["places"] == before["places"] and ended["status"] == "3"}
+
+def wait_ends_steps(cdp, other, out):
+    """--wait's ends without a choice: the time, seen in the Workspace and from another view, and a
+    cancel from another tab."""
+    limit = "Smalltalk at: #EvaluationWaitSeconds put: %d"
+    run_doit(cdp, limit % 2)
+    try:
+        wait_evaluate(cdp, "6 / 0")
+        opened = wait_opens(cdp)
+        ended = wait_ends(cdp)
+        out["time_up"] = {"opened": opened["time"], "view": ended,
+                          "ok": seconds_left(opened["time"]) <= 2 and ended["lead"] == WAIT_TIME_UP and ended["status"] == "division by zero"
+                                and ended["kind"] == "error" and ended["stack"] > 0 and not ended["readOnly"]
+                                and ended["places"][0] == opened["places"][0]}
+        wait_evaluate(cdp, "6 / 0")
+        wait_opens(cdp)
+        click_element(cdp, "document.querySelector('.mt-menu [data-view=\"processes\"]')")
+        waiting = wait_view(cdp)
+        wait_until(cdp, f"document.querySelector('.mt-wait-banner-text').textContent === {json.dumps(WAIT_BANNER_TIME_UP)}", 5.0)
+        told = wait_view(cdp)
+        click_element(cdp, "document.getElementById('wait-go')")
+        back = wait_view(cdp)
+        out["time_up_elsewhere"] = {"waiting": waiting["banner"], "told": told["banner"], "back": back["lead"],
+                                    "ok": waiting["banner"] == WAIT_BANNER and told["banner"] == WAIT_BANNER_TIME_UP and told["bannerTime"] == ""
+                                          and back["banner"] is None and back["lead"] == WAIT_TIME_UP}
+        # a page whose workspace loads after the evaluation has ended shows the end all the same
+        wait_evaluate(cdp, "6 / 0")
+        wait_opens(cdp)
+        cdp.call("Fetch.enable", patterns=[{"urlPattern": "*/mt-workspace.js"}])
+        cdp.call("Page.reload")
+        wait_until(cdp, ATTACHED_STATUS, 15.0)
+        cdp.evaluate("import('/web/app.js').then((app) => { window.mtClient = app.client; }); 'imported'")
+        over = wait_until(cdp, "window.mtClient && window.mtClient.waiting === null && !window.mtClient.evaluating", 10.0)
+        late = cdp.evaluate("customElements.get('mt-workspace') === undefined")
+        for event in [e for e in cdp.events if e["method"] == "Fetch.requestPaused"]:
+            cdp.call("Fetch.continueRequest", requestId=event["params"]["requestId"])
+        cdp.call("Fetch.disable")
+        attach_wait(cdp)
+        show_workspace(cdp)
+        ended = wait_view(cdp)
+        out["late_page"] = {"over": bool(over), "late": late, "view": ended,
+                            "ok": bool(over) and late and ended["status"] == "division by zero" and ended["stack"] > 0 and ended["lead"] == WAIT_TIME_UP}
+    finally:
+        run_doit(cdp, limit % 600)
+    wait_evaluate(cdp, "6 / 0")
+    wait_opens(cdp)
+    number = session_number(cdp)
+    rows = (request_through_client(other, "server.evaluations", {}).get("result") or {}).get("evaluations") or []
+    pid = next((row["pid"] for row in rows if row["session"] == number), None)
+    answer = request_through_client(other, "server.cancelEvaluation", {"pid": pid})
+    ended = cancelled_in(cdp)
+    out["cancelled"] = {"answer": answer, "status": ended["status"], "ok": answer.get("result") is True and "cancelled" in ended["status"] and assess_idle(ended)}
+
+def wait_method_steps(cdp, suffix, out, shot):
+    """--wait's missing method: written in the Browser while the evaluation waits, the banner leading back,
+    and the message sent again; what needs the evaluator meanwhile says why it doesn't run."""
+    selector = f"browserWait{suffix}"
+    source = f"ToolSessionEditFixture new {selector}"
+    wait_evaluate(cdp, source)
+    opened = wait_opens(cdp)
+    out["missing"] = {"status": opened["status"], "rows": opened["rows"],
+                      "ok": selector in opened["status"] and [row["choice"] for row in opened["rows"]] == ["value", "object", "sendAgain", "giveUp"]}
+    # Do it, pressed again, says why it doesn't run and leads to the choices; no request leaves the page
+    sent = len(frames_of(cdp))
+    click_element(cdp, "[...document.querySelectorAll('mt-workspace .mt-toolbar button')].find((b) => b.textContent === 'Do it')")
+    pressed = wait_view(cdp)
+    out["not_run"] = {"lead": pressed["lead"], "focus": pressed["focus"],
+                      "ok": pressed["lead"] == WAIT_NOT_RUN and pressed["focus"] == "mt-workspace-wait-lead" and len(frames_of(cdp)) == sent}
+    # the Inspector and the Regions view say why they can't show the session's objects
+    click_element(cdp, "document.querySelector('.mt-menu [data-view=\"inspector\"]')")
+    inspector = cdp.evaluate("document.querySelector('mt-inspector .mt-processes-status').textContent")
+    click_element(cdp, "document.querySelector('.mt-menu [data-view=\"regions\"]')")
+    regions = wait_until(cdp, "(() => { const p = [...document.querySelectorAll('mt-regions p')].find((each) => !each.hidden && each.textContent.includes('waits at its error')); return p ? p.textContent : null; })()", 5.0)
+    out["elsewhere"] = {"inspector": inspector, "regions": regions, "ok": inspector == WAIT_INSPECTOR and bool(regions)}
+    # the browser of classes works: the method is written there
+    open_browser_on(cdp, "Web-Tools", "ToolSessionEditFixture")
+    choose_menu(cdp, "selectors", "New method…")
+    wait_until(cdp, "document.querySelector('mt-browser').editing !== null && !document.querySelector('mt-browser .mt-browser-editor').hidden")
+    set_editor(cdp, "3 + 4", select_all=True)
+    press_key(cdp, "d", "KeyD", 68)
+    wait_until(cdp, "document.querySelector('mt-browser .mt-browser-status').dataset.kind === 'error'", 5.0)
+    told = cdp.evaluate("document.querySelector('mt-browser .mt-browser-status').textContent")
+    set_editor(cdp, f"{selector}\n\t^ #written")
+    click_element(cdp, browser_button("Save"))
+    browser_idle(cdp, f"document.querySelector('mt-browser').selection.selector === {json.dumps(selector)}", 15.0)
+    banner = wait_view(cdp)
+    screenshot(cdp, shot)
+    click_element(cdp, "document.getElementById('wait-go')")
+    back = wait_view(cdp)
+    click_element(cdp, wait_control("sendAgain"))
+    ended = wait_ends(cdp)
+    out["send_again"] = {"told": told, "banner": [banner["banner"], banner["bannerTime"]], "back": [back["focus"], back["banner"]], "status": ended["status"],
+                         "ok": told == WAIT_ELSEWHERE and banner["banner"] == WAIT_BANNER and seconds_left(banner["bannerTime"].split(" ")[0]) > 500
+                               and back["focus"] == "mt-workspace-wait-lead" and back["banner"] is None and ended["status"] == "#written"}
+
+def wait_keyboard_steps(cdp, out):
+    """--wait by the keyboard alone: the box, the evaluation, the choices in their order, a value typed and
+    sent by Enter, and the focus back in the editor."""
+    focus = "document.activeElement.textContent.trim() || document.activeElement.getAttribute('aria-label') || ''"
+    show_workspace(cdp)
+    set_workspace_text(cdp, WAIT_SOURCE, 0, len(WAIT_SOURCE))
+    press_plain(cdp, "Tab", 9, modifiers=8)
+    held = [cdp.evaluate(f"document.activeElement === {WAIT_BOX}"), cdp.evaluate(f"{WAIT_BOX}.checked")]
+    press_plain(cdp, " ", 32, " ")
+    held.append(cdp.evaluate(f"{WAIT_BOX}.checked"))
+    press_plain(cdp, " ", 32, " ")
+    held.append(cdp.evaluate(f"{WAIT_BOX}.checked"))
+    press_plain(cdp, "Tab", 9)
+    cdp.evaluate("document.activeElement.select(); 'selected'")
+    press_key(cdp, "d", "KeyD", 68)
+    wait_opens(cdp)
+    path = []
+    for _ in range(12):
+        press_plain(cdp, "Tab", 9)
+        path.append(cdp.evaluate(focus))
+        if path[-1] == "Give up":
+            break
+    reached = [each for each in path if each]
+    for _ in range(12):
+        if cdp.evaluate(f"document.activeElement === {wait_control('value', what='input')}"):
+            break
+        press_plain(cdp, "Tab", 9, modifiers=8)
+    cdp.call("Input.insertText", text="12")
+    press_plain(cdp, "Enter", 13, "\r")
+    ended = wait_ends(cdp)
+    names = ["Use another value", "Argument of “Use another value”: a number, or a text in single quotes", "Answer nothing", "Go on with this value",
+             "The value to go on with: a number, or a text in single quotes"]
+    places = [reached.index(name) if name in reached else -1 for name in names + ["Give up"]]
+    out["keyboard"] = {"box": held, "path": reached, "status": ended["status"], "focus": ended["focus"],
+                       "ok": held == [True, True, False, True] and -1 not in places and places == sorted(places) and ended["status"] == "12"
+                             and ended["focus"] == "mt-workspace-text"}
+
+def wait_look_steps(cdp, out, shot_path):
+    """--wait's look: every control within reach at 1,280 and at 400 pixels, nothing moving as the time
+    runs, no request a second, and the waiting state photographed light and dark."""
+    stem, ext = os.path.splitext(shot_path)
+    ext = ext or ".png"
+    shots, reached = [], {}
+    size = json.loads(cdp.evaluate("JSON.stringify([window.innerWidth, window.innerHeight])"))
+    try:
+        for width in (1280, 400):
+            cdp.call("Emulation.setDeviceMetricsOverride", width=width, height=800, deviceScaleFactor=1, mobile=False)
+            wait_until(cdp, f"window.innerWidth === {width}", 5.0)
+            wait_evaluate(cdp, WAIT_SOURCE)
+            first = wait_opens(cdp)
+            sent = len(frames_of(cdp))
+            wait_until(cdp, f"{WAIT_CHOICES}.querySelector('.mt-workspace-wait-time').textContent !== {json.dumps(first['time'])}", 5.0)
+            time.sleep(1.2)
+            later = wait_view(cdp)
+            reached[str(width)] = {"times": [first["time"], later["time"]], "reach": wait_reached(cdp), "sent": len(frames_of(cdp)) - sent,
+                                   "moved": later["places"] != first["places"]}
+            wait_type(cdp, "some text", "value")
+            click_element(cdp, wait_control("value"))
+            wait_until(cdp, f"{WAIT_CHOICES}.querySelector('[data-choice=\"value\"] .mt-workspace-choice-refusal').textContent !== ''", 5.0)
+            for scheme in ("light", "dark"):
+                cdp.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-color-scheme", "value": scheme}])
+                shots.append(f"{stem}-{scheme}-{width}{ext}")
+                screenshot(cdp, shots[-1])
+            cdp.call("Emulation.setEmulatedMedia", features=[])
+            click_element(cdp, wait_control("giveUp"))
+            wait_ends(cdp)
+    finally:
+        resize_viewport(cdp, size)
+    out["look"] = {"widths": reached, "screenshots": shots,
+                   "ok": all(each["reach"]["ok"] and each["sent"] == 0 and not each["moved"]
+                             and 1 <= seconds_left(each["times"][0]) - seconds_left(each["times"][1]) <= 4 for each in reached.values())}
+
+def wait_leg(page_url, shot_path):
+    """--wait (D243, D267): with "Wait at errors" an evaluation waits at its error until somebody chooses
+    how it goes on; without it nothing on the page or the wire is different."""
+    summary = {"wait": {}}
+    result = summary["wait"]
+    stem, ext = os.path.splitext(shot_path)
+    first = open_tab(page_url)
+    second = open_tab(page_url)
+    try:
+        attach_wait(first)
+        attach_wait(second)
+        first.call("Page.bringToFront")
+        first.call("Network.enable")
+        # 1. without the box: the request, the reply and the page as they were
+        wait_evaluate(first, "6 / 0")
+        plain = wait_ends(first)
+        asked = [frame["args"] for frame in frames_of(first) if frame.get("op") == "eval.evaluate"]
+        extra = [frame for frame in frames_of(first, "Network.webSocketFrameReceived")
+                 if frame.get("event") == "eval.waiting" or "waiting" in (frame.get("result") or {} if isinstance(frame.get("result"), dict) else {})]
+        room = first.evaluate("document.querySelector('mt-workspace').dataset.room ?? null")
+        result["without"] = {"asked": asked, "extra": extra, "view": plain,
+                             "ok": asked == [{"source": "6 / 0", "purpose": "do"}] and not extra and plain["box"] is False and not plain["shown"]
+                                   and plain["lead"] == "" and plain["status"] == "division by zero" and plain["stack"] > 0 and room is None
+                                   and "waitAtErrors" not in (first.evaluate("sessionStorage.getItem('manytalk.workspace')") or "")}
+        # 2. with it
+        click_element(first, WAIT_BOX)
+        wait_evaluate(first, "6 / 0")
+        opened = wait_opens(first)
+        asked = [frame["args"] for frame in frames_of(first) if frame.get("op") == "eval.evaluate"]
+        click_element(first, wait_control("giveUp"))
+        ended = wait_ends(first)
+        result["with"] = {"asked": asked[-1], "view": opened,
+                          "ok": asked[-1] == {"source": "6 / 0", "purpose": "do", "waitAtError": True} and opened["status"] == plain["status"]
+                                and opened["stack"] == plain["stack"] and opened["lead"] == WAIT_LEAD and opened["busy"] == "false" and opened["readOnly"]
+                                and 590 <= seconds_left(opened["time"]) <= 600 and (ended["status"], ended["stack"]) == (plain["status"], plain["stack"])}
+        wait_choices_steps(first, result)
+        first.call("Page.addScriptToEvaluateOnNewDocument", source=KEEP_SOCKETS)
+        wait_purposes_steps(first, result)  # reloads the page
+        wait_going_on_steps(first, result)
+        wait_ends_steps(first, second, result)
+        wait_method_steps(first, str(int(time.time())), result, f"{stem}-browser{ext or '.png'}")
+        wait_keyboard_steps(first, result)
+        wait_look_steps(first, result, shot_path)
+        # the box taken away again
+        click_element(first, WAIT_BOX)
+        after = run_doit(first, "6 / 0")
+        result["without_again"] = {"status": after, "ok": after == {"result": "division by zero", "kind": "error"} and not wait_view(first)["shown"]}
+        result["ok"] = all(part["ok"] for part in result.values() if isinstance(part, dict))
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        result["error"] = str(e)
+        result["ok"] = False
+    first.drain(0.5)
+    second.drain(0.5)
+    try:
+        screenshot(first, shot_path)
+    except Exception:
+        pass
+    summary["screenshot"] = shot_path
+    summary["browser_problems"] = problems_of(first) + problems_of(second)
+    try:
+        second.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
 def devtools_port_in_use():
     """Whether something listens on the DevTools port already (another check's browser)."""
     try:
@@ -6564,7 +7055,7 @@ def disk_leg(page_url, shot_path):
 def main():
     flags = {"--two-tabs", "--actor-cycle", "--regions", "--attempts", "--edit", "--inspect",
              "--reload", "--busy", "--cancel-evaluation", "--takeover", "--cancel", "--workers", "--menus",
-             "--system", "--disk"}
+             "--system", "--disk", "--wait"}
     args = [a for a in sys.argv[1:] if a not in flags]
     if "--two-tabs" in sys.argv[1:]:
         mode = two_tabs
@@ -6596,6 +7087,8 @@ def main():
         mode = menus_leg
     elif "--disk" in sys.argv[1:]:
         mode = disk_leg
+    elif "--wait" in sys.argv[1:]:
+        mode = wait_leg
     else:
         mode = single_tab
     page_url, shot_path = args[0], args[1]

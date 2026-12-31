@@ -385,7 +385,9 @@ class MtRegions extends HTMLElement {
       }
       this.#selfName = self && !self.error && typeof self.name === 'string' ? self.name : null;
       if (lifecycle === null) {
-        this.#regionsProblem.textContent = 'An evaluation of this session runs: its kept regions belong to the evaluating process, so this part shows them again once the evaluation has answered.';
+        this.#regionsProblem.textContent = client.waiting === null
+          ? 'An evaluation of this session runs: its kept regions belong to the evaluating process, so this part shows them again once the evaluation has answered.'
+          : 'An evaluation of this session waits at its error in the Workspace: its kept regions belong to the evaluating process, so this part shows them again once it has gone on to its end.';
         this.#regionsProblem.hidden = false;
       } else {
         this.#renderLifecycle(lifecycle);

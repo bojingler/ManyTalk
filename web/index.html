@@ -69,6 +69,12 @@
     </form>
   </header>
   <main class="mt-views">
+    <div id="wait-banner" class="mt-wait-banner" role="status" hidden>
+      <span class="mt-wait-banner-text"></span>
+      <span class="mt-wait-banner-time" aria-hidden="true"></span>
+      <button type="button" id="wait-go" class="mt-button mt-button-small"
+              title="Open the Workspace, which shows the error and what there is to choose, or how the evaluation ended">Go to it</button>
+    </div>
     <section id="view-browser" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-browser" data-view="browser">
       <section class="mt-pane mt-pane-full" aria-labelledby="browser-heading">
         <h2 id="browser-heading" class="mt-pane-title">Browser</h2>

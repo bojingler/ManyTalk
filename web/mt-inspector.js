@@ -65,6 +65,8 @@ export const ELEMENTS_PAGE = 64;
 // How many handles Back remembers: the session keeps at most 64 objects, so an older handle would
 // name nothing any more.
 const TRAIL_LIMIT = 64;
+// What the view says while an evaluation of the session waits at its error (D243).
+const WAITING_NOTE = 'An evaluation waits at its error in the Workspace: it holds this session\'s objects, so none can be read until it has gone on.';
 // Where the shown handle and the trail are kept for this tab, so that a reloaded page reattached to
 // its session reopens them (slice WS-E9.0).
 const INSPECTOR_KEY = 'manytalk.inspector';
@@ -167,6 +169,7 @@ class MtInspector extends HTMLElement {
     this.#unsubscribe.push(
       client.events.on('session.attached', (session) => this.#onAttached(session ?? {})),
       client.events.on('client.evaluating', (on) => this.#setBusy(on)),
+      client.events.on('client.waiting', () => this.#setBusy(client.evaluating)),
     );
     document.addEventListener('mt-inspect', this.#onInspect);
     this.#setBusy(client.evaluating);
@@ -177,9 +180,14 @@ class MtInspector extends HTMLElement {
     }
   }
 
-  /** Whether the inspector is busy: an evaluation of its session runs. */
+  /** Whether the inspector is busy: an evaluation of its session runs, or waits at its error. */
   get busy() {
     return this.dataset.busy === 'true';
+  }
+
+  /** Whether an evaluation of the session waits at its error: the objects are out of reach until it goes on, and the view says so. */
+  get #isWaiting() {
+    return client.waiting?.choosing === false;
   }
 
   /**
@@ -221,7 +229,13 @@ class MtInspector extends HTMLElement {
       return;
     }
     this.dataset.busy = String(on === true);
-    this.setAttribute('aria-busy', String(on === true));
+    this.setAttribute('aria-busy', String(on === true && !this.#isWaiting));
+    this.dataset.waiting = String(this.#isWaiting);
+    if (this.#isWaiting) {
+      this.#setStatus(WAITING_NOTE, 'idle');
+    } else if (this.#status.textContent === WAITING_NOTE) {
+      this.#setStatus('', 'idle');
+    }
     this.#render();
     if (on !== true) {
       this.#reopenWhenIdle();
@@ -241,8 +255,9 @@ class MtInspector extends HTMLElement {
       forgetInspection();
       return;
     }
+    const className = this.#state === 'shown' ? String(this.#object?.className ?? '') : '';
     try {
-      sessionStorage.setItem(INSPECTOR_KEY, JSON.stringify({ ref: this.#ref, trail: this.#trail }));
+      sessionStorage.setItem(INSPECTOR_KEY, JSON.stringify({ ref: this.#ref, trail: this.#trail, className }));
     } catch {
       // Storage unavailable: the view's handles live for this page only.
     }
@@ -337,7 +352,7 @@ class MtInspector extends HTMLElement {
 
   /** Opens the object kept under `ref`: its description, its fields and, apart, its owner. */
   async inspect(ref) {
-    if (!Number.isInteger(ref)) {
+    if (!Number.isInteger(ref) || this.#isWaiting) {
       return;
     }
     if (this.#trail[this.#trail.length - 1] !== ref) {
@@ -506,7 +521,9 @@ class MtInspector extends HTMLElement {
     this.#lead.dataset.kind = '';
     if (state === 'empty') {
       this.#heading.textContent = 'Nothing inspected';
-      this.#lead.textContent = 'Evaluate an expression in the Workspace and press Inspect it (Ctrl/Cmd-I): its value opens here, with its fields, each with state one click away.';
+      this.#lead.textContent = this.#isWaiting && this.#reopen !== null
+        ? `The object that was open here${this.#reopen.className ? `, ${article(this.#reopen.className)} ${this.#reopen.className},` : ''} comes back once the waiting evaluation has gone on.`
+        : 'Evaluate an expression in the Workspace and press Inspect it (Ctrl/Cmd-I): its value opens here, with its fields, each with state one click away.';
       this.#fieldsNote.textContent = '';
       this.#renderOwner();
       return;
@@ -886,12 +903,26 @@ class MtInspector extends HTMLElement {
   }
 }
 
+/**
+ * The object open in this tab's Inspector, { ref, name }, its name 'an OrderedCollection', or null: as the
+ * view keeps it, so that a reloaded page, whose Inspector can't ask for it while an evaluation waits, still
+ * names it.
+ */
+export function inspectedObject() {
+  const kept = keptInspection();
+  return kept !== null && kept.className !== '' ? { ref: kept.ref, name: `${article(kept.className)} ${kept.className}` } : null;
+}
+
 /** The handle and the trail this tab's inspector kept, or null (slice WS-E9.0). */
 function keptInspection() {
   try {
     const kept = JSON.parse(sessionStorage.getItem(INSPECTOR_KEY) || 'null');
     if (kept && Number.isInteger(kept.ref)) {
-      return { ref: kept.ref, trail: Array.isArray(kept.trail) ? kept.trail.filter((each) => Number.isInteger(each)) : [kept.ref] };
+      return {
+        ref: kept.ref,
+        trail: Array.isArray(kept.trail) ? kept.trail.filter((each) => Number.isInteger(each)) : [kept.ref],
+        className: typeof kept.className === 'string' ? kept.className : '',
+      };
     }
   } catch {
     // Unreadable: nothing kept.
