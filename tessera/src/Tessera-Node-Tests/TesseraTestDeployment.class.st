@@ -26,6 +26,7 @@ TesseraTestDeployment class >> authorityOf: aDeploymentName leaseMillis: aMillis
 		number: 1.
 	authority := TesseraIssuingAuthority
 		store: store
+		others: [ :lineage | TesseraTrustStore on: TesseraTrustJournal inMemory suite: self suite ]
 		machines: self voters
 		lease: aMillis * 1000
 		journal: (TesseraAuthorityMain journalOn: TesseraMemoryDisk empty).

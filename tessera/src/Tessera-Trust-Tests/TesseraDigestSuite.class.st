@@ -52,9 +52,9 @@ TesseraDigestSuite >> publicKeyOf: aKeyName [
 { #category : #keys }
 TesseraDigestSuite class >> secretFrom: aMasterName info: someBytes [
 	"The name of the enrollment secret that someBytes derive from the master secret aMasterName, as a file that provisioning carried to a machine would have: under the master name of the port the very name a trust store gives it."
-	aMasterName = TesseraTrustSuite masterSecretName ifTrue: [ | record |
+	(TesseraTrustSuite isMasterSecretName: aMasterName) ifTrue: [ | record |
 		record := TesseraTce decode: someBytes.
-		^ TesseraTrustSuite secretNameOfMachine: (record at: 5) provisioning: (record at: 6) ].
+		^ TesseraTrustSuite secretNameOfMachine: (record at: 5) provisioning: (record at: 6) lineage: (record at: 4) ].
 	^ (TesseraSha384 digestOf: someBytes) inject: aMasterName into: [ :name :each | name , '.' , each printString ]
 ]
 

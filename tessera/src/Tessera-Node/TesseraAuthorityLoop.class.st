@@ -6,6 +6,8 @@ Each pass answers the questions on my inbox, steps the connections, and answers 
 
 Once a second, too, the authority closes the sessions whose lifetime ended (closeExpiredAt:), which also records its clock past a minute (ACLK); nothing is signed or sent for them: a home asks for the closed runs (TM6's slice 6c). A request the wire does not read, or a damaged frame (§7.3), ends its channel alone.
 
+Where the authority passes from a fenced lineage to the next one (TM9's slice 9g0), my door passes with it before anything else is answered (followLineage).
+
 My clock (reading) is the authority's clock as its journal's replay left it plus the microseconds the continuous clock (hood item H13) has counted since, read afresh for every act (L2723), so that time stands still on the authority's clock while its process is down (L3368). The questions on my inbox are { selector. arguments. reply cell }: #stop, #status, and for the tests #crash (the authority's process ends: its connections closed, the authority crashed, what waits forgotten) and #restart (it starts again over the same journal and listens on the same port)."
 Class {
 	#name : #TesseraAuthorityLoop,
@@ -140,9 +142,11 @@ TesseraAuthorityLoop >> pass [
 	self serveInbox.
 	(stopped or: [ authority isStopped ]) ifTrue: [ ^ self ].
 	connections step.
-	connections read: connections accepted do: [ :link :payload | | answer |
-		answer := self answerTo: payload from: link.
-		answer isNil ifFalse: [ connections write: answer to: link ] ].
+	connections read: connections accepted do: [ :link :payload |
+		self isInItsLineage ifTrue: [ | answer |
+			answer := self answerTo: payload from: link.
+			answer isNil ifFalse: [ connections write: answer to: link ] ] ].
+	self followLineage.
 	self grant.
 	self sweep.
 	self serveHeldActs.
@@ -276,8 +280,7 @@ TesseraAuthorityLoop >> setAuthority: anAuthority home: aHome inbox: anInboxRefe
 	authority := anAuthority.
 	home := aHome.
 	inbox := anInboxReference isNil ifTrue: [ nil ] ifFalse: [ SharedQueue on: anInboxReference ].
-	connections := someConnections.
-	connections reporter: [ :link :text | self note: { #ended. link peerMachine. text } ].
+	self speakOver: someConnections.
 	port := 0.
 	asked := Dictionary new.
 	told := #().
@@ -458,7 +461,7 @@ TesseraAuthorityLoop >> expect: someBytes roles: someRoles [
 	| name number var failure words |
 	setup isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'no machine is provisioned over this process' ].
 	name := setup class nameFrom: someBytes.
-	setup checkMasterSecret.
+	setup checkMasterSecretOf: authority.
 	number := authority expect: someBytes roles: someRoles.
 	words := [ setup handOver: name number: number by: authority ] on: Error do: [ :e | failure := e messageText. e return: nil ].
 	words isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'provisioned ' , name , ' under number ' , number printString , ', but its files could not be written: ' , failure printString ].
@@ -479,4 +482,38 @@ TesseraAuthorityLoop >> tellOrdersTo: aMachineId [
 		(each isOpen and: [ each channel peer machineId = aMachineId ]) ifTrue: [ | renewal |
 			renewal := [ authority renewInPlaceUnder: each channel peer ] on: TesseraAuthorityRefused do: [ :e | e return: nil ].
 			renewal isNil ifFalse: [ connections write: (TesseraAuthorityWire renewalBytes: renewal) to: each ] ] ]
+]
+
+{ #category : #lineages }
+TesseraAuthorityLoop >> isInItsLineage [
+	"Whether my connections speak in the lineage that the authority serves. After a fence they do not: whoever holds a channel then proved a credential of the fenced lineage, and is answered nothing more, a session or a lease least of all (§6.4.3, step 2)."
+	^ connections trust == authority trust
+]
+
+{ #category : #lineages }
+TesseraAuthorityLoop >> followLineage [
+	"Where the authority serves another lineage than my connections speak in, close them all and listen on the same port as this machine is certified in the lineage it serves now: an opening, a request for a credential and every channel names its lineage (R9.4, R9.5), so no machine of the fenced one comes in again, whatever it still holds. What waited for an answer there gets none. Credentials are asked for under the new issuer's own enrollment master secret, where this machine holds one."
+	| waited |
+	self isInItsLineage ifTrue: [ ^ self ].
+	waited := heldActs size + asked size.
+	connections close.
+	self speakOver: (TesseraConnections trust: authority trust).
+	asked := Dictionary new.
+	told := #().
+	staying := OrderedCollection new.
+	coming := Dictionary new.
+	toldNow := nil.
+	heldActs := OrderedCollection new.
+	riseBy := nil.
+	announcer isNil ifFalse: [
+		desk := (authority trust suite holdsSecret: authority masterSecretName) ifTrue: [ authority deskWith: authority masterSecretName ] ifFalse: [ nil ].
+		announcer value: 'this machine serves lineage ' , authority lineage printString , ' now' , (desk isNil ifTrue: [ ', and certifies no machine over a connection: it holds no enrollment master secret of it' ] ifFalse: [ '' ]) ].
+	port = 0 ifFalse: [ self listenOn: port ].
+	self note: { #lineage. authority lineage. waited }
+]
+
+{ #category : #lineages }
+TesseraAuthorityLoop >> speakOver: someConnections [
+	connections := someConnections.
+	connections reporter: [ :link :text | self note: { #ended. link peerMachine. text } ]
 ]

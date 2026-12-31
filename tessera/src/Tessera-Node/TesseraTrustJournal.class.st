@@ -13,6 +13,33 @@ TesseraTrustJournal class >> group [
 
 { #category : #'instance creation' }
 TesseraTrustJournal class >> onDisk: aDisk [
-	"The journal in aDisk, a process's data directory (SystemData) or a disk with its protocol."
-	^ self on: (TesseraFileStore node: 0 disk: aDisk prefix: 'trust' segmentBytes: 8388608 quota: self quota) incarnation: 1
+	"The journal of the first lineage in aDisk, a process's data directory (SystemData) or a disk with its protocol."
+	^ self onDisk: aDisk lineage: 1
+]
+
+{ #category : #'instance creation' }
+TesseraTrustJournal class >> onDisk: aDisk lineage: aLineage [
+	"The journal of what the machine of aDisk keeps of its trust in aLineage: one for each lineage, since a machine is provisioned for one and nothing it holds there serves another (§6.5.3)."
+	^ self on: (TesseraFileStore node: 0 disk: aDisk prefix: (self prefixOf: aLineage) segmentBytes: 8388608 quota: self quota) incarnation: 1
+]
+
+{ #category : #lineages }
+TesseraTrustJournal class >> prefixOf: aLineage [
+	^ 'trust' , (TesseraTrustSuite suffixOf: aLineage)
+]
+
+{ #category : #lineages }
+TesseraTrustJournal class >> lineagesOn: aDisk [
+	"The numbers of the lineages of which aDisk holds a journal of mine, ascending."
+	| stem found |
+	stem := 'trust.l'.
+	found := OrderedCollection new.
+	(aDisk list: '') do: [ :each |
+		(each value and: [ each key = 'trust' ]) ifTrue: [ found add: 1 ].
+		(each value and: [ (each key beginsWith: stem) and: [ each key size > stem size ] ]) ifTrue: [ | digits |
+			digits := (each key copyFrom: stem size + 1 to: each key size) utf8Encoded.
+			(digits allSatisfy: [ :byte | byte between: 48 and: 57 ]) ifTrue: [ | number |
+				number := digits inject: 0 into: [ :sum :byte | sum * 10 + byte - 48 ].
+				(self prefixOf: number) = each key ifTrue: [ found add: number ] ] ] ].
+	^ (found asArray sorted: [ :a :b | a <= b ])
 ]

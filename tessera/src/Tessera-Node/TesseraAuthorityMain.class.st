@@ -17,6 +17,7 @@ TesseraAuthorityMain class >> issuingAuthorityOn: aDisk suite: aSuite voters: aC
 	store isProvisioned ifFalse: [ ^ TesseraAuthorityRefused new signal: 'this machine is not provisioned' ].
 	^ TesseraIssuingAuthority
 		store: store
+		others: [ :lineage | TesseraTrustStore on: aDisk lineage: lineage suite: aSuite ]
 		machines: (TesseraAuthority machinesOf: aCount)
 		lease: aMillis * 1000
 		journal: (self journalOn: aDisk)
@@ -66,8 +67,8 @@ TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames perio
 		ifFalse: [ authority period: someSeconds * 1000000 bound: aCount ].
 	loop := TesseraAuthorityLoop authority: authority home: 1 inbox: nil connections: (TesseraConnections trust: authority trust).
 	loop provisioningBy: TesseraTrustSetup here.
-	(authority trust suite holdsSecret: TesseraTrustSuite masterSecretName) ifTrue: [
-		loop enrollingWith: TesseraTrustSuite masterSecretName announcing: [ :line | Transcript show: 'tessera authority: ' , line; cr ] ].
+	(authority trust suite holdsSecret: authority masterSecretName) ifTrue: [
+		loop enrollingWith: authority masterSecretName announcing: [ :line | Transcript show: 'tessera authority: ' , line; cr ] ].
 	loop listenOn: aPort.
 	lease := authority leaseFacts.
 	Transcript show: 'tessera authority lease ' , ((lease at: 4) // 1000) printString , ' ms, margin ' , ((TesseraProfile leaseMarginMicrosFor: (lease at: 4)) // 1000) printString , ' ms, guard ' , ((lease at: 5) // 1000) printString , ' ms'; cr.

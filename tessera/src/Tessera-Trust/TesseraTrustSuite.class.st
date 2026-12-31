@@ -111,9 +111,9 @@ TesseraTrustSuite >> destroyKey: aKeyName [
 ]
 
 { #category : #'key names' }
-TesseraTrustSuite class >> secretNameOfMachine: aMachineId provisioning: aNumber [
-	"The name of the enrollment secret of aMachineId under the provisioning number aNumber, on the issuer's machine, which derives it, and on its own."
-	^ (self keyNameOfMachine: aMachineId) , '.p' , aNumber printString
+TesseraTrustSuite class >> secretNameOfMachine: aMachineId provisioning: aNumber lineage: aLineage [
+	"The name of the enrollment secret of aMachineId in aLineage under the provisioning number aNumber, on the issuer's machine, which derives it, and on its own. Each lineage counts from 1 again (§6.5.3: a secret serves one lineage), so a name without the lineage would find the old lineage's secret in its place."
+	^ (self keyNameOfMachine: aMachineId) , '.p' , aNumber printString , (self suffixOf: aLineage)
 ]
 
 { #category : #'key names' }
@@ -149,4 +149,31 @@ TesseraTrustSuite >> destroySecret: aSecretName [
 TesseraTrustSuite >> keepsSecrets [
 	"Whether this process has a directory of secrets, in which one that holdsSecret: does not find is missing."
 	^ false
+]
+
+{ #category : #'key names' }
+TesseraTrustSuite class >> suffixOf: aLineage [
+	"What the names of a lineage's keys, secrets and files end in: nothing in the first lineage, .l and its number in a later one. A machine's name may hold the same characters, but no name of the first lineage ends so where one of a later lineage does: a machine's secret ends in .p and a number there."
+	^ aLineage = 1 ifTrue: [ '' ] ifFalse: [ '.l' , aLineage printString ]
+]
+
+{ #category : #'key names' }
+TesseraTrustSuite class >> issuerKeyNameOf: aLineage [
+	"The name of the key of aLineage's issuer: each lineage has one issuer, which signs for no other (§6.5.3)."
+	^ self issuerKeyName , (self suffixOf: aLineage)
+]
+
+{ #category : #'key names' }
+TesseraTrustSuite class >> masterSecretNameOf: aLineage [
+	"The name of the enrollment master secret of aLineage's issuer."
+	^ self masterSecretName , (self suffixOf: aLineage)
+]
+
+{ #category : #'key names' }
+TesseraTrustSuite class >> isMasterSecretName: aString [
+	"Whether aString names the enrollment master secret of some lineage, which stays on the issuer's machine."
+	| stem |
+	aString = self masterSecretName ifTrue: [ ^ true ].
+	stem := self masterSecretName , '.l'.
+	^ (aString beginsWith: stem) and: [ aString size > stem size and: [ (aString copyFrom: stem size + 1 to: aString size) allSatisfy: [ :each | each isDigit ] ] ]
 ]

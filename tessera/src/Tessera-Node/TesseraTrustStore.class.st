@@ -181,7 +181,7 @@ TesseraTrustStore >> trust [
 { #category : #'instance creation' }
 TesseraTrustStore class >> standingOn: aDisk suite: aSuite [
 	"The store that aDisk holds, for a process that opens channels; refused where it could open none (checkStanding)."
-	^ (self on: (TesseraTrustJournal onDisk: aDisk) suite: aSuite) checkStanding
+	^ (self newestOn: aDisk suite: aSuite) checkStanding
 ]
 
 { #category : #accessing }
@@ -195,8 +195,8 @@ TesseraTrustStore >> checkStanding [
 
 { #category : #enrollment }
 TesseraTrustStore >> secretName [
-	"The name of this machine's enrollment secret in the runtime's directory of secrets, which the operator carried there (TesseraTrustSetup expect:roles:): the machine's identity and its provisioning number, so that a secret of an earlier provisioning is not taken for it."
-	^ TesseraTrustSuite secretNameOfMachine: trust machineId provisioning: self provisioning
+	"The name of this machine's enrollment secret in the runtime's directory of secrets, which the operator carried there (TesseraTrustSetup expect:roles:): the machine's identity, its provisioning number and its lineage, so that a secret of an earlier provisioning, or of a lineage before, is not taken for it."
+	^ TesseraTrustSuite secretNameOfMachine: trust machineId provisioning: self provisioning lineage: trust lineage
 ]
 
 { #category : #enrollment }
@@ -315,4 +315,19 @@ TesseraTrustStore >> takeNumber: aNumber of: someFacts [
 	aNumber > number ifFalse: [ ^ TesseraTrustRefused new signal: 'a secret of an earlier number than this machine''s' ].
 	journal append: { 118. aNumber }.
 	number := aNumber
+]
+
+{ #category : #'instance creation' }
+TesseraTrustStore class >> on: aDisk lineage: aLineage suite: aSuite [
+	"What the machine of aDisk keeps of its trust in aLineage; nothing is written before it is provisioned for it."
+	^ self on: (TesseraTrustJournal onDisk: aDisk lineage: aLineage) suite: aSuite
+]
+
+{ #category : #'instance creation' }
+TesseraTrustStore class >> newestOn: aDisk suite: aSuite [
+	"The store of the last lineage for which the machine of aDisk was provisioned, the first lineage's where it never was. A machine is provisioned for a later lineage once that one has taken the place of the one before (§6.4.3), in which nobody speaks to it any more. The identity authority's own machine is certified before that, and its journal says which lineage it serves (TesseraIssuingAuthority)."
+	(TesseraTrustJournal lineagesOn: aDisk) reverseDo: [ :each | | store |
+		store := self on: aDisk lineage: each suite: aSuite.
+		store isProvisioned ifTrue: [ ^ store ] ].
+	^ self on: aDisk lineage: 1 suite: aSuite
 ]

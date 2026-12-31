@@ -4,6 +4,8 @@ In their order: makeRoot on the root's machine, which need not be on any network
 
 Between the steps the operator carries files from one data directory to another. All but one are public, and a changed one is found: each is one record with its checksum, { kind. fields... }, and what matters in it is signed. Two things a signature cannot show, and the operator compares them by eye: the digest of the trust root's public key, which every step that takes it answers, and the digest of the issuer's request, before the root signs it. The one that is not public is a machine's enrollment secret, a file of the authority's directory of secrets (manytalk run --secrets-dir), which goes to that machine's and to nobody else.
 
+A restoration begins a new recovery lineage, which has an issuer of its own (§6.5.3, §6.4.3; TM9's slice 9g0). Between the reservation of that lineage and the fence stand three steps: makeNextIssuer on the authority's machine; certifyIssuer: on the root's, whose key is needed for this; beginNextIssuer: on the authority's again. After the fence every other machine, callers, journal and operator among them, is provisioned for the new lineage by the same steps as for the first one, into the directories it has or into new ones, since its credential of the old lineage opens nothing any more.
+
 Each step may be run again: it makes no second key, issuer or credential, and answers the same."
 Class {
 	#name : #TesseraTrustSetup,
@@ -59,15 +61,18 @@ TesseraTrustSetup >> beginIssuer: aFileName voters: aCount leaseMillis: aMillis 
 
 { #category : #'trust root' }
 TesseraTrustSetup >> certifyIssuer: aFileName [
-	"On the root's machine: sign the issuer that the request aFileName names, into issuer.cert, and answer the request's digest, which must be the one that the authority's machine answered. This directory certifies one issuer: another request is refused, since two issuers of one lineage would be two authorities (§6.5.3)."
-	| request |
+	"On the root's machine: sign the issuer that the request aFileName names, into issuer.cert, or issuer.l2.cert and so on for a later lineage, and answer the request's digest, which must be the one that the authority's machine answered. This directory certifies one issuer of each lineage: another request is refused, since two issuers of one lineage would be two authorities (§6.5.3)."
+	| request name |
 	request := self fieldsOf: aFileName kind: 'issuer request' count: 3.
-	(disk sizeOf: 'issuer.cert') isNil ifFalse: [ | earlier |
-		earlier := TesseraIssuer fromSigned: (self fieldsOf: 'issuer.cert' kind: 'issuer' count: 1) first.
+	(request first class == ByteArray and: [ (TesseraTrustRecords isUnsigned: (request at: 2)) and: [ (request at: 2) > 0 and: [ TesseraTrustRecords isPublicKey: (request at: 3) ] ] ])
+		ifFalse: [ ^ TesseraTrustRefused new signal: 'a request without a deployment, a lineage or a key: ' , aFileName ].
+	name := self issuerFile: 'cert' of: (request at: 2).
+	(disk sizeOf: name) isNil ifFalse: [ | earlier |
+		earlier := TesseraIssuer fromSigned: (self fieldsOf: name kind: 'issuer' count: 1) first.
 		(TesseraTce encode: { earlier deployment. earlier lineage. earlier publicKey }) = (TesseraTce encode: request)
-			ifFalse: [ ^ TesseraTrustRefused new signal: 'another issuer was certified here' ].
+			ifFalse: [ ^ TesseraTrustRefused new signal: 'another issuer of that lineage was certified here' ].
 		^ self requestLine: request ].
-	self write: 'issuer.cert' kind: 'issuer' fields: {
+	self write: name kind: 'issuer' fields: {
 		suite
 			signRecord: (TesseraTrustRecords issuerSuite: suite suiteNumber deployment: request first lineage: (request at: 2) publicKey: (request at: 3))
 			key: self class rootKeyName }.
@@ -106,7 +111,7 @@ TesseraTrustSetup >> install: aFileName [
 	"On a machine: judge the issuer, the floor and the credential in aFileName as a peer's, and hold them (TesseraTrustStore)."
 	| given store |
 	given := self fieldsOf: aFileName kind: 'credential' count: 3.
-	store := self store.
+	store := self storeOf: (TesseraIssuer fromSigned: given first) lineage.
 	store isProvisioned ifFalse: [ ^ TesseraTrustRefused new signal: 'this machine is not provisioned' ].
 	(store trust credential notNil and: [ store trust credential signed = (given at: 3) ])
 		ifFalse: [ store installIssuer: given first floor: (given at: 2) credential: (given at: 3) ].
@@ -116,24 +121,24 @@ TesseraTrustSetup >> install: aFileName [
 { #category : #authority }
 TesseraTrustSetup >> makeIssuerFor: aDeploymentName machine: aMachineName root: aFileName [
 	"On the authority's machine: provision it under the root's public key in aFileName, make the issuer's key pair and the machine's own, and write the request issuer.req for the root. Answers the root's digest and the request's."
-	| public store name request |
+	| public store |
 	public := (self fieldsOf: aFileName kind: 'root' count: 1) first.
-	store := self provision: aMachineName deployment: aDeploymentName issuerMachine: aMachineName root: public.
-	name := TesseraTrustSuite issuerKeyName.
-	request := {
-		store trust deployment.
-		store trust lineage.
-		(suite holdsKey: name) ifTrue: [ suite publicKeyOf: name ] ifFalse: [ suite makeKey: name ] }.
-	self write: 'issuer.req' kind: 'issuer request' fields: request.
-	^ (self rootLine: public) , '; ' , (self requestLine: request)
+	store := self provision: aMachineName deployment: aDeploymentName lineage: 1 issuerMachine: aMachineName root: public.
+	^ self requestIssuerOver: store
 ]
 
 { #category : #machines }
 TesseraTrustSetup >> makeMachine: aMachineName deployment: aDeploymentName issuerMachine: anotherName root: aFileName [
-	"On a machine: provision it under the root's public key in aFileName, make its key pair, and write the request <machine>.req for the authority, whose machine is anotherName. Answers the root's digest."
+	"makeMachine:deployment:lineage:issuerMachine:root: in the first lineage, which a deployment has until it is restored."
+	^ self makeMachine: aMachineName deployment: aDeploymentName lineage: 1 issuerMachine: anotherName root: aFileName
+]
+
+{ #category : #machines }
+TesseraTrustSetup >> makeMachine: aMachineName deployment: aDeploymentName lineage: aLineage issuerMachine: anotherName root: aFileName [
+	"On a machine: provision it for aLineage under the root's public key in aFileName, make its key pair, and write the request <machine>.req for the authority, whose machine is anotherName. Answers the root's digest."
 	| public store name |
 	public := (self fieldsOf: aFileName kind: 'root' count: 1) first.
-	store := self provision: aMachineName deployment: aDeploymentName issuerMachine: anotherName root: public.
+	store := self provision: aMachineName deployment: aDeploymentName lineage: aLineage issuerMachine: anotherName root: public.
 	name := store trust keyName isNil ifTrue: [ store keyNames last ] ifFalse: [ store trust keyName ].
 	self write: aMachineName , '.req' kind: 'machine request' fields: { store trust deployment. store trust lineage. store trust machineId. store publicKeyOf: name }.
 	^ self rootLine: public
@@ -150,13 +155,90 @@ TesseraTrustSetup >> makeRoot [
 ]
 
 { #category : #private }
-TesseraTrustSetup >> provision: aMachineName deployment: aDeploymentName issuerMachine: anotherName root: aPublicKey [
-	"This machine's trust store, provisioned so for the first time, with one key pair at least."
+TesseraTrustSetup >> provision: aMachineName deployment: aDeploymentName lineage: aLineage issuerMachine: anotherName root: aPublicKey [
+	"This machine's trust store of aLineage, provisioned so for the first time, with one key pair at least."
 	| store |
-	store := self store.
-	store provisionRootKey: aPublicKey deployment: aDeploymentName utf8Encoded lineage: 1 machine: aMachineName utf8Encoded issuerMachine: anotherName utf8Encoded number: 1.
+	store := self storeFor: { aPublicKey. aDeploymentName utf8Encoded. aLineage. aMachineName utf8Encoded }.
+	store provisionRootKey: aPublicKey deployment: aDeploymentName utf8Encoded lineage: aLineage machine: aMachineName utf8Encoded issuerMachine: anotherName utf8Encoded number: 1.
 	store keyNames isEmpty ifTrue: [ store makeKey ].
 	^ store
+]
+
+{ #category : #private }
+TesseraTrustSetup >> storeFor: someFacts [
+	"The store of this machine's trust in the lineage that someFacts, { root key. deployment. lineage. machine }, name. One directory is one machine's of one deployment under one root: where the machine was provisioned for another lineage before, the other three are as they were then, and TesseraTrustRefused is signalled otherwise."
+	| lineage before |
+	lineage := someFacts at: 3.
+	((TesseraTrustRecords isUnsigned: lineage) and: [ lineage > 0 ]) ifFalse: [ ^ TesseraTrustRefused new signal: 'no lineage: ' , lineage printString ].
+	before := TesseraTrustStore newestOn: disk suite: suite.
+	(before isProvisioned and: [ before trust lineage ~= lineage ]) ifTrue: [ | trust |
+		trust := before trust.
+		(trust rootKey = someFacts first and: [ trust deployment = (someFacts at: 2) and: [ trust machineId = (someFacts at: 4) ] ])
+			ifFalse: [ ^ TesseraTrustRefused new signal: 'this machine is provisioned otherwise' ] ].
+	^ TesseraTrustStore on: disk lineage: lineage suite: suite
+]
+
+{ #category : #private }
+TesseraTrustSetup >> storeOf: aLineage [
+	"The store of this machine's trust in aLineage, for which it was provisioned; TesseraTrustRefused where it never was, and nothing is written."
+	((TesseraTrustJournal lineagesOn: disk) includes: aLineage) ifFalse: [ ^ TesseraTrustRefused new signal: 'this machine is not provisioned for lineage ' , aLineage printString ].
+	^ TesseraTrustStore on: disk lineage: aLineage suite: suite
+]
+
+{ #category : #private }
+TesseraTrustSetup >> requestIssuerOver: aStore [
+	"The key pair of the issuer of the lineage for which this machine is provisioned in aStore, and the request for the root: what makeIssuerFor:machine:root: and makeNextIssuer have in common."
+	| lineage name request |
+	lineage := aStore trust lineage.
+	name := TesseraTrustSuite issuerKeyNameOf: lineage.
+	((TesseraTrustJournal lineagesOn: disk) anySatisfy: [ :each | ((TesseraTrustStore on: disk lineage: each suite: suite) publicKeyOf: name) notNil ])
+		ifTrue: [ ^ TesseraTrustRefused new signal: 'the key pair ' , name , ' is this machine''s own: the issuer''s is another one' ].
+	request := {
+		aStore trust deployment.
+		lineage.
+		(suite holdsKey: name) ifTrue: [ suite publicKeyOf: name ] ifFalse: [ suite makeKey: name ] }.
+	self write: (self issuerFile: 'req' of: lineage) kind: 'issuer request' fields: request.
+	^ (self rootLine: aStore trust rootKey) , '; ' , (self requestLine: request)
+]
+
+{ #category : #files }
+TesseraTrustSetup >> issuerFile: aString of: aLineage [
+	"The file of the issuer of aLineage: issuer.req and issuer.cert in the first one, issuer.l2.req and so on later."
+	^ 'issuer' , (TesseraTrustSuite suffixOf: aLineage) , '.' , aString
+]
+
+{ #category : #authority }
+TesseraTrustSetup >> makeNextIssuer [
+	"On the authority's machine, whose process does not run: makeNextIssuerBy:."
+	^ self makeNextIssuerBy: (TesseraAuthorityMain issuingAuthorityOn: disk suite: suite)
+]
+
+{ #category : #authority }
+TesseraTrustSetup >> makeNextIssuerBy: anAuthority [
+	"For the lineage that anAuthority, over these directories, reserved to take the place of the present one (§6.4.3, step 1): provision this machine for it under the same root, make the issuer's key pair and the machine's own in it, and write the request issuer.l2.req, by the lineage's number, for the root. Where the machine holds the enrollment master secret of the present lineage it gets one for the new one too: each issuer has its own (§6.5.3). Answers the root's digest and the request's. Nothing changes for the present lineage."
+	| number trust store name |
+	number := anAuthority lineages reserved.
+	number isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'no lineage is reserved' ].
+	trust := anAuthority trust.
+	store := anAuthority storeOf: number.
+	store provisionRootKey: trust rootKey deployment: trust deployment lineage: number machine: trust machineId issuerMachine: trust machineId number: 1.
+	store keyNames isEmpty ifTrue: [ store makeKey ].
+	name := TesseraTrustSuite masterSecretNameOf: number.
+	((suite holdsSecret: anAuthority masterSecretName) and: [ (suite holdsSecret: name) not ]) ifTrue: [ suite makeSecret: name ].
+	^ self requestIssuerOver: store
+]
+
+{ #category : #authority }
+TesseraTrustSetup >> beginNextIssuer: aFileName [
+	"On the authority's machine, whose process does not run: beginNextIssuer:by:."
+	^ self beginNextIssuer: aFileName by: (TesseraAuthorityMain issuingAuthorityOn: disk suite: suite)
+]
+
+{ #category : #authority }
+TesseraTrustSetup >> beginNextIssuer: aFileName by: anAuthority [
+	"Begin the issuer of the reserved lineage, which the root certified in aFileName (TesseraIssuingAuthority beginNextWith:). It serves nobody until the present lineage is fenced."
+	anAuthority beginNextWith: (self fieldsOf: aFileName kind: 'issuer' count: 1) first.
+	^ 'the issuer of lineage ' , anAuthority lineages reserved printString , ' has begun; the present lineage may be fenced'
 ]
 
 { #category : #answers }
@@ -175,11 +257,6 @@ TesseraTrustSetup >> setDisk: aDisk suite: aSuite [
 	suite := aSuite
 ]
 
-{ #category : #private }
-TesseraTrustSetup >> store [
-	^ TesseraTrustStore on: (TesseraTrustJournal onDisk: disk) suite: suite
-]
-
 { #category : #files }
 TesseraTrustSetup >> write: aFileName kind: aString fields: someFields [
 	disk replace: aFileName bytes: (TesseraFileStore recordOf: (TesseraTce encode: { aString utf8Encoded. suite suiteNumber } , someFields))
@@ -188,10 +265,11 @@ TesseraTrustSetup >> write: aFileName kind: aString fields: someFields [
 { #category : #authority }
 TesseraTrustSetup >> makeEnrollmentSecret [
 	"On the authority's machine, once, for a deployment whose machines enroll in band (§6.5.3, 'The enrollment record'): the enrollment master secret, in the directory of secrets, which then belongs to the authority's process too. Answers whether it was made or was there. TesseraAuthorityRefused where the journal shows that one was made before and is missing: another in its place would derive other secrets than the machines hold, under the same numbers (replaceLostMasterSecret)."
-	| name |
-	name := TesseraTrustSuite masterSecretName.
+	| authority name |
+	authority := (TesseraAuthorityMain journalOn: disk) size > 0 ifTrue: [ TesseraAuthorityMain issuingAuthorityOn: disk suite: suite ] ifFalse: [ nil ].
+	name := authority isNil ifTrue: [ TesseraTrustSuite masterSecretName ] ifFalse: [ authority masterSecretName ].
 	(suite holdsSecret: name) ifTrue: [ ^ 'the enrollment master secret is here' ].
-	((TesseraAuthorityMain journalOn: disk) size > 0 and: [ (TesseraAuthorityMain issuingAuthorityOn: disk suite: suite) issuer hasGivenSecrets ])
+	(authority notNil and: [ authority issuer hasGivenSecrets ])
 		ifTrue: [ ^ TesseraAuthorityRefused new signal: 'machines hold secrets of an enrollment master secret that is missing here (replaceLostMasterSecret)' ].
 	suite makeSecret: name.
 	^ 'the enrollment master secret was made'
@@ -200,14 +278,16 @@ TesseraTrustSetup >> makeEnrollmentSecret [
 { #category : #authority }
 TesseraTrustSetup >> expect: aMachineName roles: someRoles [
 	"On the authority's machine, whose process does not run: provision the machine for someRoles (expect:roles:by:)."
-	(suite holdsSecret: TesseraTrustSuite masterSecretName) ifFalse: [ ^ TesseraTrustRefused new signal: 'no enrollment master secret (makeEnrollmentSecret)' ].
-	^ self expect: aMachineName roles: someRoles by: (TesseraAuthorityMain issuingAuthorityOn: disk suite: suite)
+	| authority |
+	authority := TesseraAuthorityMain issuingAuthorityOn: disk suite: suite.
+	(suite holdsSecret: authority masterSecretName) ifFalse: [ ^ TesseraTrustRefused new signal: 'no enrollment master secret (makeEnrollmentSecret)' ].
+	^ self expect: aMachineName roles: someRoles by: authority
 ]
 
 { #category : #authority }
 TesseraTrustSetup >> forget: aSecretName [
 	"On the authority's machine, once the secret was carried to its machine: remove its file here. The issuer needs none: it derives each from the master secret."
-	aSecretName = TesseraTrustSuite masterSecretName ifTrue: [ ^ TesseraTrustRefused new signal: 'the master secret stays' ].
+	(TesseraTrustSuite isMasterSecretName: aSecretName) ifTrue: [ ^ TesseraTrustRefused new signal: 'the master secret stays' ].
 	suite destroySecret: aSecretName.
 	^ 'removed ' , aSecretName
 ]
@@ -218,7 +298,7 @@ TesseraTrustSetup >> takeIn: aFileName [
 	| given store stays |
 	given := self fieldsOf: aFileName kind: 'provisioning' count: 7.
 	(#(true false) includes: (given at: 7)) ifFalse: [ ^ TesseraTrustRefused new signal: 'written by an earlier version, and to be written anew: ' , aFileName ].
-	store := self store.
+	store := self storeFor: given.
 	stays := given at: 7.
 	stays
 		ifTrue: [ store takeNumber: (given at: 6) of: (given copyFrom: 1 to: 5) ]
@@ -233,7 +313,7 @@ TesseraTrustSetup >> takeIn: aFileName [
 TesseraTrustSetup >> expect: aMachineName roles: someRoles by: anAuthority [
 	"Provision the machine for someRoles at anAuthority, over the authority's directories, and write what the operator carries to it (handOver:number:by:). Run again before the machine enrolled it answers the same. The authority's process does this while it runs, for an operator that asks over a channel (TesseraAdministrator): the secret stays on this machine even so."
 	self class nameFrom: aMachineName utf8Encoded.
-	self checkMasterSecret.
+	self checkMasterSecretOf: anAuthority.
 	^ self handOver: aMachineName number: (anAuthority expect: aMachineName utf8Encoded roles: someRoles) by: anAuthority
 ]
 
@@ -241,11 +321,11 @@ TesseraTrustSetup >> expect: aMachineName roles: someRoles by: anAuthority [
 TesseraTrustSetup >> handOver: aMachineName number: number by: anAuthority [
 	"Write what the operator carries to the machine that anAuthority provisioned under number: <machine>.prov, which is public, and in the directory of secrets its enrollment secret (§6.5.3, 'Provisioning'). The secret's file is the one thing in all the steps that nobody else may see; forget: removes it here once it was carried. The .prov says, too, whether the machine's record holds a certified key, by which the machine keeps its key pair or makes one (takeIn:)."
 	| name |
-	name := TesseraTrustSuite secretNameOfMachine: aMachineName utf8Encoded provisioning: number.
+	name := TesseraTrustSuite secretNameOfMachine: aMachineName utf8Encoded provisioning: number lineage: anAuthority lineage.
 	(suite holdsSecret: name) ifFalse: [
 		suite
 			deriveSecret: name
-			from: TesseraTrustSuite masterSecretName
+			from: anAuthority masterSecretName
 			info: (TesseraTce encode: (TesseraTrustRecords
 				enrollmentSecretSuite: suite suiteNumber
 				deployment: anAuthority deployment
@@ -267,8 +347,8 @@ TesseraTrustSetup >> sessionRate: aCount [
 ]
 
 { #category : #authority }
-TesseraTrustSetup >> checkMasterSecret [
-	(suite holdsSecret: TesseraTrustSuite masterSecretName) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no enrollment master secret (makeEnrollmentSecret)' ]
+TesseraTrustSetup >> checkMasterSecretOf: anAuthority [
+	(suite holdsSecret: anAuthority masterSecretName) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no enrollment master secret (makeEnrollmentSecret)' ]
 ]
 
 { #category : #authority }
@@ -288,9 +368,9 @@ TesseraTrustSetup >> replaceLostMasterSecret [
 
 	A master secret that is here is never replaced: TesseraAuthorityRefused where it is and no new secrets were given, and without a directory of secrets, in which every secret would seem lost. After a stop, or for a file that went missing, run it again: with the new master secret there it raises nothing and writes every file again; where the stop came before that was made, the numbers go up once more, which costs nothing, since nobody had a secret under them. Answers what is to be carried where; a machine that was admitted under a name that these steps cannot give to a file is named at the end."
 	| name authority given left |
-	name := TesseraTrustSuite masterSecretName.
 	suite keepsSecrets ifFalse: [ ^ TesseraAuthorityRefused new signal: 'this process has no directory of secrets' ].
 	authority := TesseraAuthorityMain issuingAuthorityOn: disk suite: suite.
+	name := authority masterSecretName.
 	(suite holdsSecret: name)
 		ifTrue: [ authority issuer machinesWithNewSecrets isEmpty ifTrue: [ ^ TesseraAuthorityRefused new signal: 'the enrollment master secret is here, and stays' ] ]
 		ifFalse: [
@@ -305,7 +385,7 @@ TesseraTrustSetup >> replaceLostMasterSecret [
 				ifTrue: [ left add: each machineId utf8Decoded ]
 				ifFalse: [
 					self handOver: machine number: each provisioning by: authority.
-					given add: machine , '.prov and ' , (TesseraTrustSuite secretNameOfMachine: each machineId provisioning: each provisioning) ] ] ].
+					given add: machine , '.prov and ' , (TesseraTrustSuite secretNameOfMachine: each machineId provisioning: each provisioning lineage: authority lineage) ] ] ].
 	^ 'a new enrollment master secret; to carry: ' , (self listOf: given) , (left isEmpty ifTrue: [ '' ] ifFalse: [ '; no files for ' , (self listOf: left) ])
 ]
 

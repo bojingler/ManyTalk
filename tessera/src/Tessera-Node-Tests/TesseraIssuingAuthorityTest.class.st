@@ -113,8 +113,8 @@ TesseraIssuingAuthorityTest >> testARestartIsNotBehindItsEpoch [
 ]
 
 { #category : #tests }
-TesseraIssuingAuthorityTest >> testItRegistersABackupAndRestoresNothingYet [
-	"§6.5.5: the word of a replica about its backup is verified under the issuer's key, the floor and its own key, and registered. A restoration needs an issuer certified for the new lineage, which nothing makes yet (TM9's slice 9g), so an authority with keys refuses one whatever it is told."
+TesseraIssuingAuthorityTest >> testItRegistersABackup [
+	"§6.5.5: the word of a replica about its backup is verified under the issuer's key, the floor and its own key, and registered. Restoring is disabled in the profile (the decision T95): an authority with keys refuses it too, unless told otherwise."
 	| authority replica signed digest backup word |
 	authority := self authorityOver: self storeProvisioned.
 	authority ensureGenesisHomes: 1.
@@ -129,8 +129,8 @@ TesseraIssuingAuthorityTest >> testItRegistersABackupAndRestoresNothingYet [
 	self should: [ authority registerBackup: backup bytes statement: (word value: 'node-2') credential: signed ] raise: TesseraTrustRefused.
 	self should: [ authority registerBackup: backup bytes statement: (word value: 'node-1') credential: (self credentialOf: 'node-1' roles: { replica } epoch: 1 by: 'root') ] raise: TesseraTrustRefused.
 	self assert: (authority registerBackup: backup bytes statement: (word value: 'node-1') credential: signed) equals: backup digest.
-	authority restores: true; restoredBy: #('operator') bodiesGivenUpBy: #('keeper').
+	authority restoredBy: #('operator') bodiesGivenUpBy: #('keeper').
 	self
 		assert: ([ authority reserveLineageFor: 1 groups: { { 2. { 'node-4' utf8Encoded }. backup digest } } caller: 'operator' utf8Encoded key: #[1]. nil ] on: TesseraAuthorityRefused do: [ :e | e return: e messageText ])
-		equals: 'an authority with keys restores nothing yet'
+		equals: 'restoring is disabled in profile ' , TesseraProfile channelProfile
 ]

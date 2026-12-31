@@ -34,7 +34,7 @@ TesseraNewSecretTest >> back: aKeeper [
 TesseraNewSecretTest >> carry: aName number: aNumber [
 	"What the operator brings to the machine: its file, and the secret, which stays at the authority no longer."
 	| secret |
-	secret := TesseraTrustSuite secretNameOfMachine: aName utf8Encoded provisioning: aNumber.
+	secret := TesseraTrustSuite secretNameOfMachine: aName utf8Encoded provisioning: aNumber lineage: 1.
 	(self diskOf: aName) replace: aName , '.prov' bytes: ((self diskOf: 'authority') bytesOf: aName , '.prov').
 	(self secretsOf: aName) at: secret put: ((self secretsOf: 'authority') at: secret).
 	(self stepsAt: 'authority') forget: secret

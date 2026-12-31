@@ -574,3 +574,22 @@ TesseraIssuerRecords >> machinesWithNewSecrets [
 	^ ((records values select: [ :each | each isEnabled and: [ each provisioning > each firstNumber ] ])
 		asSortedCollection: [ :one :other | one machineId utf8Decoded <= other machineId utf8Decoded ]) asArray
 ]
+
+{ #category : #accessing }
+TesseraIssuerRecords >> period [
+	"The rotation period, in microseconds."
+	^ period
+]
+
+{ #category : #accessing }
+TesseraIssuerRecords >> bound [
+	"How many revocations a floor lists at most."
+	^ bound
+]
+
+{ #category : #initialization }
+TesseraIssuerRecords >> scaledAs: anotherIssuer [
+	"The issuer of a further lineage in the same process measures as the one before it did (period:bound:)."
+	period := anotherIssuer period.
+	bound := anotherIssuer bound
+]

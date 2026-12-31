@@ -916,7 +916,9 @@ TesseraAuthority >> fenceLineage: aLineage caller: aCallerIdentity key: aKey [
 	self checkRestorer: aCallerIdentity.
 	(lineages fenceOf: aLineage at: nextSession - 1 caller: aCallerIdentity key: aKey at: clock) ifNotNil: [ :record |
 		nextHome > reservedAt ifTrue: [ ^ TesseraAuthorityRefused new signal: 'home ' , reservedAt printString , ' was created since the reservation, which does not say what becomes of it: reserve again' ].
-		self record: record ].
+		self checkSuccessor.
+		self record: record.
+		self lineageBegan ].
 	^ self fenceStatement
 ]
 
@@ -1038,4 +1040,16 @@ TesseraAuthority >> passTo: aLineage fencing: aSession [
 	leaseDuration := aLineage lease.
 	credential := self openCredential.
 	self forgetSigned
+]
+
+{ #category : #restoring }
+TesseraAuthority >> checkSuccessor [
+	"Refuse to fence my lineage while nobody could sign for the one reserved. Under TS-0 nothing is needed; an authority with keys needs an issuer that the trust root certified (TesseraIssuingAuthority)."
+	^ self
+]
+
+{ #category : #restoring }
+TesseraAuthority >> lineageBegan [
+	"The fence is recorded, and I serve the lineage that takes the place of the fenced one: whatever I need to sign in it. Under TS-0, nothing."
+	^ self
 ]

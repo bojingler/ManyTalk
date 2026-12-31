@@ -8110,3 +8110,28 @@ What changed:
 - **Left as it is:** an entry of a deposed leader keeps its session open for good where voters have compacted past it, although their
   checkpoint shows that its key never completed. The specification does not name a checkpoint as proof that an entry was not committed
   (§6.4.4); 2 of 240 schedules by chance came to it. The answer stays `OutcomeUnknown`, which is true.
+
+## Implementation notes: the issuer of a further lineage (TM9, slice 9g0; 2026-12-31)
+
+An authority with keys can now fence its lineage and serve the next one. Restoring stays disabled in the profile (T95), and no operator can
+order it over the wire yet (slice 9g1).
+
+- **Each lineage has an issuer of its own** (§6.5.3), with its own key pair, enrollment master secret, enrollment records, epochs and floor.
+  The trust root certifies it, so **the root's key is needed at a restoration**: where it is lost, nothing can be restored.
+- **No fence without a successor.** The order is: reserve (122), `makeNextIssuer`, the root's `certifyIssuer:`, `beginNextIssuer:` (91), then the
+  fence (123). It is refused until the next issuer has begun and while this process lacks the issuer's pair or its own machine's pair there,
+  since after it nobody could certify or sign anything. A reservation that is replaced takes a new number and so another certificate.
+- **The journal's records keep their form.** 91 carries the signed issuer, which names its lineage; 92 to 104 are of the lineage that is current
+  at that point, since the issuer of a reserved lineage does nothing but begin. What was signed in a fenced lineage can still be judged under
+  its last floor: a backup made before the fence may be registered after it.
+- **The door passes with the authority.** From the record of the fence on nothing that waits on a channel of the old lineage is answered; the
+  loop closes them all and listens on the same port in the new lineage. Openings, enrollments and channels name their lineage (R9.4, R9.5), so no
+  machine of the old one comes in again, after a start and after the body was given up too.
+- **Every machine is provisioned and enrolls anew**, callers, the journal and the operator's own among them. It may keep its data directory: the
+  trust of each lineage has a journal of its own there (`trust`, `trust.l2`), and a process opens the last one it was provisioned for. The
+  authority goes by its journal instead, since it is provisioned for the next lineage before the fence.
+- **Names carry the lineage.** Provisioning numbers begin at 1 again, so the secret `node-1.p1` of the first lineage would have been taken for the
+  second one's; it is called `node-1.p1.l2` there.
+- **A machine named `issuer`** at the authority had its own first key pair taken for the issuer's. It is refused now, in the first lineage too.
+- **Tested** with a stop before every change of the authority's disk from the next issuer's beginning to the fence, with true keys, and with 24
+  deliberate breaks, two of which showed that nothing had checked that the new lineage lives without the old issuer's keys.

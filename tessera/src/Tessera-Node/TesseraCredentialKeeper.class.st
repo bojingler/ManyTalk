@@ -245,7 +245,7 @@ TesseraCredentialKeeper >> waitLonger [
 TesseraCredentialKeeper class >> startOn: aDisk suite: aSuite at: aPort staying: aBoolean telling: aBlock [
 	"The keeper for a process that begins, over the trust store in aDisk, once its machine has asked for its credential (settle); refused where it could open no channel then either (TesseraTrustStore checkStanding). aBoolean says whether the machine stays on its channel to the issuer's machine, as a process does that goes on stepping me."
 	| store keeper |
-	store := TesseraTrustStore on: (TesseraTrustJournal onDisk: aDisk) suite: aSuite.
+	store := TesseraTrustStore newestOn: aDisk suite: aSuite.
 	keeper := self store: store at: aPort telling: aBlock.
 	keeper staying: aBoolean.
 	store isProvisioned ifTrue: [ keeper settle ].

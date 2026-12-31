@@ -1,6 +1,6 @@
 "I am the identity authority of a deployment with keys, in a process of its own (TESSERA §6.5.3; §7.1, 'Credentials in Phase 0a'; TM7's slice 7e): a TesseraAuthority whose machine holds the issuer's key too. I sign under the suite of my machine's trust (TesseraTrustStore). My statements carry its credential, in the role of the identity authority, and its own key; the issuer's key signs credentials and floors alone.
 
-What the issuer signed and decided is kept by TesseraIssuerRecords, whose records 91 to 104 stand in my journal among my own and are replayed with them; its readings are my clock's.
+What the issuer signed and decided is kept by TesseraIssuerRecords, whose records 91 to 104 stand in my journal among my own and are replayed with them; its readings are my clock's. Each recovery lineage has an issuer of its own, which signs for no other (§6.5.3; TM9's slice 9g0): the one of a reserved lineage begins before the fence (beginNextWith:), without which I refuse to fence, and takes over with it, and so does what this machine trusts and shows (storeOf:). Every machine of the deployment is provisioned and enrolls anew then.
 
 beginWith: takes the issuer's certificate, which the trust root signed over the key that this machine holds, and certifies this machine first. admit:over:roles: certifies another machine out of band, at initialization: the machine's record and its credential are in my journal before I answer them. Each act takes up where a stopped one left off, and a start brings this machine's trust up to what my journal holds.
 
@@ -10,15 +10,26 @@ A rotation order is placed and withdrawn so, too (slice 7h). A machine that an o
 Class {
 	#name : #TesseraIssuingAuthority,
 	#superclass : #TesseraAuthority,
-	#instVars : [ 'store', 'issuer', 'administrators', 'holding', 'keyWords' ],
+	#instVars : [ 'store', 'issuer', 'administrators', 'holding', 'keyWords', 'stores', 'issuers', 'opener' ],
 	#category : 'Tessera-Node'
 }
 
 { #category : #'instance creation' }
 TesseraIssuingAuthority class >> store: aTrustStore machines: someMachineIds lease: aDurationMicros journal: aJournal [
-	"The authority of the deployment for which aTrustStore's machine is provisioned, over aJournal (setDeployment:machines:lease:journal:). It issues nothing until beginWith:."
+	"store:others:machines:lease:journal: for a deployment that is not restored in this image."
+	^ self
+		store: aTrustStore
+		others: [ :lineage | TesseraAuthorityRefused new signal: 'this machine keeps no trust of lineage ' , lineage printString ]
+		machines: someMachineIds
+		lease: aDurationMicros
+		journal: aJournal
+]
+
+{ #category : #'instance creation' }
+TesseraIssuingAuthority class >> store: aTrustStore others: aBlock machines: someMachineIds lease: aDurationMicros journal: aJournal [
+	"The authority of the deployment for which aTrustStore's machine is provisioned, in the first lineage, over aJournal (setDeployment:machines:lease:journal:); aBlock answers the machine's trust store of a later lineage, by its number. It issues nothing until beginWith:."
 	^ self new
-		setStore: aTrustStore;
+		setStore: aTrustStore others: aBlock;
 		setDeployment: aTrustStore trust deployment machines: someMachineIds lease: aDurationMicros journal: aJournal;
 		yourself
 ]
@@ -42,9 +53,9 @@ TesseraIssuingAuthority >> admit: aMachineId over: aPublicKey roles: someRoles [
 
 { #category : #journal }
 TesseraIssuingAuthority >> apply: aRecord [
-	"A record of the issuer's is its own to apply. The reading at which an epoch began is a reading of my clock too (observe:), so that after a restart my clock is not behind the epoch it issues at, and that epoch's period no longer than it need be."
+	"A record of the issuer's is its own to apply: the beginning of one (91) carries the issuer that the trust root signed, which names its lineage, and every other is of the lineage that I serve at that point of the journal, since the issuer of a reserved lineage does nothing but begin (beginNextWith:). The reading at which an epoch began is a reading of my clock too (observe:), so that after a restart my clock is not behind the epoch it issues at, and that epoch's period no longer than it need be."
 	(aRecord first between: 91 and: 104) ifFalse: [ ^ super apply: aRecord ].
-	issuer apply: aRecord.
+	(aRecord first = 91 ifTrue: [ self issuerOf: (TesseraIssuer fromSigned: (aRecord at: 3)) lineage ] ifFalse: [ issuer ]) apply: aRecord.
 	aRecord first = 99 ifTrue: [ self observe: (aRecord at: 3) ]
 ]
 
@@ -52,7 +63,7 @@ TesseraIssuingAuthority >> apply: aRecord [
 TesseraIssuingAuthority >> beginWith: signedIssuer [
 	"Begin as the issuer that signedIssuer certifies: under the trust root for which this machine is provisioned, over the issuer's key that it holds. The first floor is signed and recorded, and this machine certified in the role of the identity authority. The same again completes what a stop cut short, and changes nothing else."
 	self checkAvailable.
-	(store trust issuerFrom: signedIssuer) publicKey = (suite publicKeyOf: TesseraTrustSuite issuerKeyName)
+	(store trust issuerFrom: signedIssuer) publicKey = (suite publicKeyOf: self issuerKeyName)
 		ifFalse: [ ^ TesseraAuthorityRefused new signal: 'the certificate is over another key than the issuer''s here' ].
 	self isBegun ifFalse: [ issuer beginWith: signedIssuer ].
 	issuer signedIssuer = signedIssuer ifFalse: [ ^ TesseraAuthorityRefused new signal: 'an issuer begins once' ].
@@ -139,20 +150,18 @@ TesseraIssuingAuthority >> ownSuite [
 
 { #category : #initialization }
 TesseraIssuingAuthority >> setDeployment: aDeployment machines: someMachineIds lease: aDurationMicros journal: aJournal [
-	"The issuer's records are rebuilt with me, from the same journal."
-	issuer := TesseraIssuerRecords
-		suite: self ownSuite
-		deployment: aDeployment
-		lineage: store trust lineage
-		key: TesseraTrustSuite issuerKeyName
-		clock: [ self clock ]
-		recorder: [ :each | self journal append: each ].
+	"The issuers' records are rebuilt with me, from the same journal, which begins in the first lineage."
+	store := stores at: 1.
+	issuers := Dictionary new.
+	issuer := self issuerOf: 1.
 	^ super setDeployment: aDeployment machines: someMachineIds lease: aDurationMicros journal: aJournal
 ]
 
 { #category : #initialization }
-TesseraIssuingAuthority >> setStore: aTrustStore [
-	store := aTrustStore
+TesseraIssuingAuthority >> setStore: aTrustStore others: aBlock [
+	stores := Dictionary new.
+	stores at: aTrustStore trust lineage put: aTrustStore.
+	opener := aBlock
 ]
 
 { #category : #journal }
@@ -180,7 +189,7 @@ TesseraIssuingAuthority >> checkStanding [
 	"Refuse to serve before the issuer has begun, where this machine's credential does not stand, or where the process lacks the key of either: every opening and every statement would fail."
 	self checkBegun.
 	store checkStanding.
-	(suite holdsKey: TesseraTrustSuite issuerKeyName) ifFalse: [ ^ TesseraTrustRefused new signal: 'this process does not hold the issuer''s key' ]
+	(suite holdsKey: self issuerKeyName) ifFalse: [ ^ TesseraTrustRefused new signal: 'this process does not hold the issuer''s key' ]
 ]
 
 { #category : #issuing }
@@ -408,20 +417,102 @@ TesseraIssuingAuthority >> withdraw: anOrder caller: aCallerIdentity key: aKey [
 ]
 
 { #category : #restoring }
-TesseraIssuingAuthority >> checkRestores [
-	"Refused: a new lineage needs an issuer that the trust root certifies for it, under which every machine is enrolled again (§6.5.3), and nothing makes one yet (TM9's slice 9g)."
-	^ TesseraAuthorityRefused new signal: 'an authority with keys restores nothing yet'
-]
-
-{ #category : #restoring }
 TesseraIssuingAuthority >> replicaOf: signedCredential lineage: aLineage [
-	"The machine credential that signedCredential is, once my issuer's key verifies it and the floor I hold accepts it."
-	^ store trust judge: signedCredential issuer: store trust issuer
+	"The machine credential that signedCredential is, once the issuer's key of aLineage verifies it and the last floor of that lineage accepts it."
+	| trust |
+	trust := (self storeOf: aLineage) trust.
+	(trust isNil or: [ trust issuer isNil ]) ifTrue: [ ^ TesseraAuthorityRefused new signal: 'lineage ' , aLineage printString , ' has not begun' ].
+	^ trust judge: signedCredential issuer: trust issuer
 ]
 
 { #category : #trust }
 TesseraIssuingAuthority >> floorBytesOf: aLineage [
-	"The newest floor of my lineage's issuer; none of another."
-	aLineage = self lineage ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no issuer of lineage ' , aLineage printString , ' here' ].
-	^ self floorBytes
+	"The newest floor that the issuer of aLineage signed: of a fenced lineage the last one, since its issuer signs nothing more."
+	| its |
+	its := issuers at: aLineage ifAbsent: [ nil ].
+	(its isNil or: [ its signedIssuer isNil ]) ifTrue: [ ^ TesseraAuthorityRefused new signal: 'no issuer of lineage ' , aLineage printString , ' has begun here' ].
+	^ its floor signed
+]
+
+{ #category : #lineages }
+TesseraIssuingAuthority >> issuerKeyName [
+	"The name of the key of the issuer of the lineage I serve."
+	^ TesseraTrustSuite issuerKeyNameOf: store trust lineage
+]
+
+{ #category : #lineages }
+TesseraIssuingAuthority >> masterSecretName [
+	"The name of the enrollment master secret of the lineage I serve."
+	^ TesseraTrustSuite masterSecretNameOf: store trust lineage
+]
+
+{ #category : #lineages }
+TesseraIssuingAuthority >> storeOf: aLineage [
+	"What this machine keeps of its trust in aLineage (TesseraTrustStore)."
+	^ stores at: aLineage ifAbsentPut: [ opener value: aLineage ]
+]
+
+{ #category : #lineages }
+TesseraIssuingAuthority >> issuerOf: aLineage [
+	"What the issuer of aLineage signed and decided; one that has not begun holds nothing."
+	^ issuers at: aLineage ifAbsentPut: [
+		TesseraIssuerRecords
+			suite: self ownSuite
+			deployment: (stores at: 1) trust deployment
+			lineage: aLineage
+			key: (TesseraTrustSuite issuerKeyNameOf: aLineage)
+			clock: [ self clock ]
+			recorder: [ :each | self journal append: each ] ]
+]
+
+{ #category : #lineages }
+TesseraIssuingAuthority >> beginNextWith: signedIssuer [
+	"Begin the issuer of the lineage reserved to take the place of mine, whom signedIssuer certifies under the trust root for that lineage and for the key that this machine made for it (TesseraTrustSetup makeNextIssuer). Its first floor is signed and recorded; until the fence it signs nothing more, and no machine is certified in its lineage. A fence without it is refused (checkSuccessor). The same again changes nothing."
+	| number its next |
+	self checkAvailable; checkBegun.
+	number := lineages reserved.
+	number isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'no lineage is reserved' ].
+	its := self storeOf: number.
+	its isProvisioned ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no issuer was made here for lineage ' , number printString , ' (makeNextIssuer)' ].
+	(its trust issuerFrom: signedIssuer) publicKey = (suite publicKeyOf: (TesseraTrustSuite issuerKeyNameOf: number))
+		ifFalse: [ ^ TesseraAuthorityRefused new signal: 'the certificate is over another key than the issuer''s here' ].
+	next := self issuerOf: number.
+	next signedIssuer isNil ifTrue: [ next beginWith: signedIssuer ].
+	next signedIssuer = signedIssuer ifFalse: [ ^ TesseraAuthorityRefused new signal: 'an issuer begins once' ]
+]
+
+{ #category : #lineages }
+TesseraIssuingAuthority >> checkSuccessor [
+	"A fence cannot be taken back, and after it nobody but the next lineage's issuer can certify a machine, this one among them: so that issuer has begun, and this process holds its key pair and the one that this machine made for itself in that lineage."
+	| number next its |
+	number := lineages reserved.
+	next := (self issuerOf: number) signedIssuer.
+	next isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'lineage ' , number printString , ' has no issuer that the trust root certified (makeNextIssuer, beginNextIssuer:)' ].
+	its := self storeOf: number.
+	((self holdsPair: (TesseraTrustSuite issuerKeyNameOf: number) over: (TesseraIssuer fromSigned: next) publicKey)
+		and: [ its isProvisioned and: [ its keyNames notEmpty and: [ self holdsPair: its keyNames last over: (its publicKeyOf: its keyNames last) ] ] ])
+			ifFalse: [ ^ TesseraAuthorityRefused new signal: 'this process does not hold the key pairs of the issuer of lineage ' , number printString , ' and of its own machine there' ]
+]
+
+{ #category : #lineages }
+TesseraIssuingAuthority >> holdsPair: aKeyName over: aPublicKey [
+	"Whether this process can read the key pair of that name, and it is the one with aPublicKey."
+	^ [ (suite publicKeyOf: aKeyName) = aPublicKey ] on: TesseraTrustUnavailable do: [ :e | e return: false ]
+]
+
+{ #category : #lineages }
+TesseraIssuingAuthority >> lineageBegan [
+	"This machine is certified in the lineage that begins, before I sign anything in it; what a stop cuts short here the next start completes (start)."
+	self certifyMyself
+]
+
+{ #category : #lineages }
+TesseraIssuingAuthority >> passTo: aLineage fencing: aSession [
+	"From the fence on this machine trusts and shows what it holds in aLineage, and its issuer is the one that certifies; the issuer before it signs nothing more. What was signed in the fenced lineage can still be judged there (replicaOf:lineage:, floorBytesOf:)."
+	| before |
+	super passTo: aLineage fencing: aSession.
+	before := issuer.
+	store := self storeOf: aLineage number.
+	issuer := self issuerOf: aLineage number.
+	issuer scaledAs: before
 ]
