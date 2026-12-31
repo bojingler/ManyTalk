@@ -582,7 +582,8 @@ impl Journal {
                     && !reading.closed_units().is_empty();
                 if ended_by_take_over {
                     notes.push(format!(
-                        "{TAKEN_OVER_NOTE}: it is kept as the previous one, {SET_ASIDE} (ADR-035 K.7)"
+                        // ADR-035 K.7.
+                        "{TAKEN_OVER_NOTE}: it is kept as the previous one, {SET_ASIDE}"
                     ));
                 }
                 set_aside = ended_by_take_over;
@@ -1587,7 +1588,8 @@ pub fn set_aside_for(project: &crate::project::ResolvedProject, command: &str) -
     match Journal::set_aside(&project.project.dir.join("build")) {
         Ok(true) => {
             errln!(
-                "manytalk {command}: {TAKEN_OVER_NOTE}: it is kept as the previous one, {SET_ASIDE} (ADR-035 K.7)"
+                // ADR-035 K.7.
+                "manytalk {command}: {TAKEN_OVER_NOTE}: it is kept as the previous one, {SET_ASIDE}"
             );
             true
         }

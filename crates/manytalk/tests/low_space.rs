@@ -156,7 +156,7 @@ fn the_reproducer_in_a_full_heap_is_low_then_critical_each_line_once() {
     assert_eq!(lines(&text, "critical"), 1, "{text}");
     assert!(
         text.contains("of the heap's bound live after a collection (")
-            && text.contains(&format!("--heap-fixed {size}; ADR-032 E.11)")),
+            && text.contains(&format!("--heap-fixed {size})")),
         "{text}"
     );
 }

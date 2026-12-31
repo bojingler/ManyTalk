@@ -349,7 +349,7 @@ pub(crate) fn low_line(live: usize, bound: usize, setting: &str) -> String {
     let percent = live.saturating_mul(100) / bound.max(1);
     format!(
         "manytalk: low space: {percent} % of the heap's bound live after a collection ({:.1} of \
-         {:.1} MiB, {setting}; ADR-032 E.11)",
+         {:.1} MiB, {setting})",
         mib(live),
         mib(bound)
     )
@@ -463,11 +463,7 @@ mod tests {
         let lines = low.take_lines();
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].starts_with("manytalk: low space: 82 % of the heap's bound live"));
-        assert!(
-            lines[0].ends_with("--heap-fixed 24M; ADR-032 E.11)"),
-            "{}",
-            lines[0]
-        );
+        assert!(lines[0].ends_with("--heap-fixed 24M)"), "{}", lines[0]);
         step(&low, 500, true);
         step(&low, 820, true);
         for _ in 0..5 {

@@ -210,7 +210,8 @@ pub(crate) fn generate(
     };
     let source = generated.source;
     let what = format!(
-        "{class_name} class >> {DECLARED_BINDINGS_SELECTOR} (generated from the declarations, ADR-021 F.1)"
+        // ADR-021 F.1.
+        "{class_name} class >> {DECLARED_BINDINGS_SELECTOR} (generated from the declarations)"
     );
     let node =
         mt_syntax::parse_method(&source).map_err(|e| invalid(format!("{what}: {}", e.message)))?;
@@ -305,7 +306,8 @@ pub(crate) fn generate(
                 },
                 _ => {
                     return Err(invalid(format!(
-                        "the rule {} of {} is an expression: a class defined at run time builds its facilities when it is defined, before any of its code can run (ADR-021 C.8 (a′)), so its rules are literals or blocks — write a literal, a block for a local binding (evaluated in each process on its first access), or bind a constant in the class-side initialize",
+                        // ADR-021 C.8.
+                        "the rule {} of {} is an expression: a class defined at run time builds its facilities when it is defined, before any of its code can run, so its rules are literals or blocks — write a literal, a block for a local binding (evaluated in each process on its first access), or bind a constant in the class-side initialize",
                         rule.source, binding.name
                     )));
                 }

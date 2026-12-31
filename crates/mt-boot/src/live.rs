@@ -1638,7 +1638,8 @@ pub fn define_class(
     }
     if spec.kind == ClassKind::Abstract && !spec.instance_variables.is_empty() {
         return Err(invalid(format!(
-            "{name}: an abstract value class defined at run time declares no fields (ADR-021 C.3)"
+            // ADR-021 C.3.
+            "{name}: an abstract value class defined at run time declares no fields"
         )));
     }
     let what = if spec.kind == ClassKind::Identity {
@@ -1692,7 +1693,8 @@ pub fn define_class(
             }
             if declaration.rule.is_some() && !declaration.form.has_facility() {
                 return Err(invalid(format!(
-                    "{name}: the {list} {variable} has a rule but no local, dynamic or once form (ADR-021 F.1)"
+                    // ADR-021 F.1.
+                    "{name}: the {list} {variable} has a rule but no local, dynamic or once form"
                 )));
             }
             class_side_names.push(variable);

@@ -3735,22 +3735,22 @@ impl std::fmt::Display for SettingRefused {
             ),
             SettingRefused::SerialCopies => f.write_str(
                 "the reference executor with a Level 0 form copies every collection at one thread, \
-                 so that a seed repeats (ADR-032 question 2's scope): the copy threads stay 1",
+                 so that a seed repeats: the copy threads stay 1",
             ),
             SettingRefused::SerialOracle => f.write_str(
                 "this heap copies by the serial copy, the collector's oracle (--gc-threads 0)",
             ),
             SettingRefused::Switched => f.write_str(
-                "auto has switched: the heap compacts until a full collection returns to the copy \
-                 (ADR-034 B.2); never takes a heap that copies",
+                "auto has switched: the heap compacts until a full collection returns to the copy; \
+                 never takes a heap that copies",
             ),
             SettingRefused::PastNeverBound {
                 threshold_words,
                 bound_words,
             } => write!(
                 f,
-                "the threshold, {:.1} MiB, lies past never's bound, half the ceiling, {:.1} MiB \
-                 (ADR-034 B.1): never takes the heap once its threshold falls within it",
+                "the threshold, {:.1} MiB, lies past never's bound, half the ceiling, {:.1} MiB: \
+                 never takes the heap once its threshold falls within it",
                 mib(threshold_words),
                 mib(bound_words)
             ),
@@ -3759,7 +3759,7 @@ impl std::fmt::Display for SettingRefused {
                 live_words,
             } => write!(
                 f,
-                "the ceiling, {:.1} MiB, is below twice the live words, {:.1} MiB (ADR-034 C.3)",
+                "the ceiling, {:.1} MiB, is below twice the live words, {:.1} MiB",
                 mib(ceiling_words),
                 mib(live_words)
             ),
@@ -3769,7 +3769,7 @@ impl std::fmt::Display for SettingRefused {
             } => write!(
                 f,
                 "a semispace's touched pages, {:.1} MiB, lie past what never holds, {:.1} MiB \
-                 (half the ceiling and a copy's tails; ADR-034 B.2): pages a compaction touched, \
+                 (half the ceiling and a copy's tails): pages a compaction touched, \
                  given back once auto returns to the copy",
                 mib(touched_words),
                 mib(holds_words)

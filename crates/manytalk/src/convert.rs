@@ -28,16 +28,15 @@ use crate::packages::{file_edits, package_dirs, position, read_packages, source_
 pub const CONVERT_USAGE: &str = "\
 Usage: manytalk convert <dir> [--in-place | --out <dir>] [--to-classic] [--initialised] [--verbose]
 
-Converts the Tonel packages in <dir> (a corpus or one package directory) between classic
-Smalltalk and the ManyTalk defaults, with the compiler's own analysis. To #immutable (the
-default direction) a plain temporary that is reassigned, assigned inside a block or an
-expression, read or captured before its assignment, never assigned, or captured in a loop body
-the classic compile shares between iterations, is marked `var` (ADR-012); so is a class
-variable or class-side instance variable that a method of its class, of a subclass or of an
-extension assigns outside a class-side `initialize` (ADR-014: the rest are sealed after the
-boot phase). Every other temporary stays an assign-once binding, every other class-side
-variable a constant, and nothing else changes. Converting converted code changes nothing.
-Package manifests are not touched.
+Converts the Tonel packages in <dir> (a corpus or one package directory) between classic Smalltalk
+and the ManyTalk defaults, with the compiler's own analysis. To #immutable (the default direction) a
+plain temporary that is reassigned, assigned inside a block or an expression, read or captured
+before its assignment, never assigned, or captured in a loop body the classic compile shares between
+iterations, is marked `var`; so is a class variable or class-side instance variable that a method of
+its class, of a subclass or of an extension assigns outside a class-side `initialize` (the
+rest are sealed after the boot phase). Every other temporary stays an assign-once binding, every
+other class-side variable a constant, and nothing else changes. Converting converted code changes
+nothing. Package manifests are not touched.
 
 Without --in-place or --out nothing is written: the changes are listed and counted.
 

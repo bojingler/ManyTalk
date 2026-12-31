@@ -245,7 +245,7 @@ pub fn build_application(
     // lives as long as the session, whether or not one of its objects survives.
     if session.interp.authority.has_shared_regions() {
         return Err(
-            "cannot save the image: a shared region is live (an image keeps region 0 as its only shared region; ADR-019 J.8)"
+            "cannot save the image: a shared region is live (an image keeps region 0 as its only shared region)"
                 .to_owned(),
         );
     }
@@ -344,7 +344,7 @@ fn load_application(
         let view = ImageView::new(&session.heap).map_err(|e| e.to_string())?;
         if owner.is_some_and(|owner| view.method_at(owner, &planned.selector).is_some()) {
             return Err(format!(
-                "the load step: {} >> {} is in the image before the load step installed it (ADR-035 B.7)",
+                "the load step: {} >> {} is in the image before the load step installed it",
                 planned.class_name, planned.selector
             ));
         }

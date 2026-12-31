@@ -1536,7 +1536,7 @@ ToolSession >> handleText: aString [
 
 { #category : #dispatching }
 ToolSession >> dispatch: op args: args id: id [
-	"Since slice WS-MV5 (ADR-035 K.7, K.8) a code change passes refusesChange:args:id: first."
+	"Since slice WS-MV5 (ADR-035 K.7, K.8) a code change passes refusesChange:args:id: first. ADR-021 D."
 	((self class codeChangingOperations includes: op) and: [ self refusesChange: op args: args id: id ]) ifTrue: [ ^ self ].
 	op = 'eval.evaluate' ifTrue: [ ^ self evaluate: args id: id ].
 	op = 'eval.choose' ifTrue: [ ^ self choose: args id: id ].
@@ -1620,7 +1620,7 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'server.cancelEvaluation' ifTrue: [ ^ self cancelEvaluation: args id: id ].
 	op = 'server.evaluations' ifTrue: [ ^ self reply: id result: self evaluationsDescription ].
 	(self class unavailableOperations includes: op) ifTrue: [
-		^ self replyError: id tag: 'unavailable' text: op, ' arrives with its M7 slice (ADR-021 D)' ].
+		^ self replyError: id tag: 'unavailable' text: op, ' is not available in this image' ].
 	^ self replyError: id tag: 'unknownOperation' text: 'unknown operation ', op
 ]
 
@@ -2020,9 +2020,9 @@ ToolSession >> closeRefusalFor: anActorControlOrNil role: aRole state: aState [
 	aState == #accepting ifFalse: [ ^ 'already ', aState asString ].
 	anActorControlOrNil isNil ifTrue: [
 		^ self isDurable
-			ifTrue: [ 'this session holds only its reference — its evaluations run in turns of its evaluator, so an actor one spawned is that turn''s, its control''s principal —: only the process that spawned it, or the actor itself, may close it (section 15.7; ADR-017 E.2)' ]
-			ifFalse: [ 'this session holds only its reference, not its control: only the process that spawned it, or the actor itself, may close it (section 15.7; ADR-017 E.2)' ] ].
-	(self mayClose: anActorControlOrNil) ifFalse: [ ^ 'this session''s process is not the principal of its control: only the process that spawned it, or the actor itself, may close it (section 15.7; ADR-017 E.2)' ].
+			ifTrue: [ 'this session holds only its reference — its evaluations run in turns of its evaluator, so an actor one spawned is that turn''s, its control''s principal —: only the process that spawned it, or the actor itself, may close it (section 15.7)' ]
+			ifFalse: [ 'this session holds only its reference, not its control: only the process that spawned it, or the actor itself, may close it (section 15.7)' ] ].
+	(self mayClose: anActorControlOrNil) ifFalse: [ ^ 'this session''s process is not the principal of its control: only the process that spawned it, or the actor itself, may close it (section 15.7)' ].
 	^ nil
 ]
 
@@ -2640,14 +2640,14 @@ ToolSession >> behaviorFor: args id: id [
 
 { #category : #'operations - browsing' }
 ToolSession >> editableBehaviorFor: args id: id [
-	"behaviorFor:id: for code.save and code.removeMethod, which change a class through PackageManager: the class bound to the name, never a retired version — one a request addresses by its identityHash, or a removed class its name still finds through the class enumeration (Smalltalk classNamed:), whose methods its instances run —, which is read-only: refused { reason: null, properties: [retired] } (slice WS-E8.2). nil after the matching error reply."
+	"behaviorFor:id: for code.save and code.removeMethod, which change a class through PackageManager: the class bound to the name, never a retired version — one a request addresses by its identityHash, or a removed class its name still finds through the class enumeration (Smalltalk classNamed:), whose methods its instances run —, which is read-only: refused { reason: null, properties: [retired] } (slice WS-E8.2). nil after the matching error reply. ADR-021 C.5."
 	| behavior |
 	behavior := self behaviorFor: args id: id.
 	behavior == nil ifTrue: [ ^ nil ].
 	(self isRetiredClass: (Behavior instanceSideOf: behavior)) ifFalse: [ ^ behavior ].
 	self replyError: id details: (Dictionary new
 		at: 'tag' put: 'refused';
-		at: 'text' put: (Behavior nameOf: (Behavior instanceSideOf: behavior)) asString, ' version ', (self versionOf: (Behavior instanceSideOf: behavior)) printString, ' is retired — its name no longer finds it: a new version took it, or it was removed (ADR-021 C.5, section 28.6.6) —, so its methods are read-only: the browser edits the class bound to a name';
+		at: 'text' put: (Behavior nameOf: (Behavior instanceSideOf: behavior)) asString, ' version ', (self versionOf: (Behavior instanceSideOf: behavior)) printString, ' is retired — its name no longer finds it: a new version took it, or it was removed (section 28.6.6) —, so its methods are read-only: the browser edits the class bound to a name';
 		at: 'reason' put: nil;
 		at: 'properties' put: #('retired');
 		yourself).
@@ -2775,8 +2775,8 @@ ToolSession >> selectorNoteOf: aSymbol operation: anOperation [
 				ifFalse: [ 'these methods run only for identity objects' ]) ] ].
 	kind = 'special' ifTrue: [
 		^ anOperation == #senders
-			ifTrue: [ '#' , aSymbol asString , ' is a special selector: the compiler sends it with the instruction sendSpecial, which names no literal (ADR-005), so the methods that send it are not found by their literals; those listed name it as a literal' ]
-			ifFalse: [ '#' , aSymbol asString , ' is a special selector: the instruction sendSpecial that sends it answers small integers and the like without a send (its fast path, ADR-005); these methods run for the others' ] ].
+			ifTrue: [ '#' , aSymbol asString , ' is a special selector: the compiler sends it with the instruction sendSpecial, which names no literal, so the methods that send it are not found by their literals; those listed name it as a literal' ]
+			ifFalse: [ '#' , aSymbol asString , ' is a special selector: the instruction sendSpecial that sends it answers small integers and the like without a send (its fast path); these methods run for the others' ] ].
 	kind = 'inlined' ifTrue: [
 		^ anOperation == #senders
 			ifTrue: [ 'the compiler inlines #' , aSymbol asString , ' where its receiver or argument is a literal block: those uses are no sends and name no literal; the methods listed send it otherwise, or name it as a literal' ]
@@ -3843,12 +3843,12 @@ ToolSession >> copyThreadsDiagnostics [
 
 { #category : #'operations - system' }
 ToolSession >> tunablesOver: heap compactions: compactions [
-	"The settings system.set changes at run time (slice WS-E10.2), each { name, option, kind, value, settable, reason } with min and max for an integer and choices for a choice: copyThreads (manytalk --gc-threads; ADR-032 B, D.4 as amended), the count in force, 1 to the processors the process may use less one (RuntimeDiagnostics heap's copyThreadsMaximum; the start's count is always taken), not settable under the reference executor with a Level 0 form — every copy at one thread, so that a seed repeats (ADR-032 question 2's scope) — nor in the oracle's builds (a count of 0); compaction (--gc-compact; ADR-034 B.1 as amended), the setting in force, one of compactionSettings — never where the heap holds what never from the start would (not switched, the ceiling at least twice the live words, the threshold within half the ceiling, no pages a compaction touched beyond what never holds), which system.set's refusal names."
+	"The settings system.set changes at run time (slice WS-E10.2), each { name, option, kind, value, settable, reason } with min and max for an integer and choices for a choice: copyThreads (manytalk --gc-threads; ADR-032 B, D.4 as amended), the count in force, 1 to the processors the process may use less one (RuntimeDiagnostics heap's copyThreadsMaximum; the start's count is always taken), not settable under the reference executor with a Level 0 form — every copy at one thread, so that a seed repeats — nor in the oracle's builds (a count of 0); compaction (--gc-compact; ADR-034 B.1 as amended), the setting in force, one of compactionSettings — never where the heap holds what never from the start would (not switched, the ceiling at least twice the live words, the threshold within half the ceiling, no pages a compaction touched beyond what never holds), which system.set's refusal names."
 	| count serial reason |
 	count := heap at: 'copyThreads' ifAbsent: [ nil ].
 	serial := (RuntimeDiagnostics workers at: 1) = #reference and: [ RuntimeDiagnostics levelZeroMode ~= #disabled ].
 	reason := serial
-		ifTrue: [ 'the reference executor with a Level 0 form copies every collection at one thread, so that a seed repeats (ADR-032 question 2''s scope)' ]
+		ifTrue: [ 'the reference executor with a Level 0 form copies every collection at one thread, so that a seed repeats' ]
 		ifFalse: [ (count isInteger and: [ count > 0 ]) ifTrue: [ nil ] ifFalse: [ 'this build copies by the serial copy, the collector''s oracle' ] ].
 	^ Array
 		with: (Dictionary new
@@ -4281,15 +4281,15 @@ ToolSession >> kernelRefusalOfMethod: aSelector in: aBehavior category: aCategor
 	existing isNil ifFalse: [ | owner |
 		owner := self packageOfMethodIn: aBehavior category: existing category.
 		(self isKernelPackage: owner among: someApplicationPackages) ifTrue: [
-			^ (Behavior nameOf: aBehavior) asString, ' >> ', aSelector asString, ' is a method of the kernel''s package ', owner asString, ': under a project it is never saved over, under any category, since an override would change the kernel for every process of the image and the next build would refuse the method two files define (ADR-035 B.5; D119 question 4). Define a method of a selector of your own instead, under an extension category of an application package (', (self extensionCategoryExampleFrom: someApplicationPackages), ')' ] ].
+			^ (Behavior nameOf: aBehavior) asString, ' >> ', aSelector asString, ' is a method of the kernel''s package ', owner asString, ': under a project it is never saved over, under any category, since an override would change the kernel for every process of the image and the next build would refuse the method two files define. Define a method of a selector of your own instead, under an extension category of an application package (', (self extensionCategoryExampleFrom: someApplicationPackages), ')' ] ].
 	target := self packageOfMethodIn: aBehavior category: aCategoryOrNil.
 	(self isKernelPackage: target among: someApplicationPackages) ifTrue: [
-		^ 'a method filed under ', (aCategoryOrNil ifNil: [ 'no category' ] ifNotNil: [ :each | each asString ]), ' in ', (Behavior nameOf: aBehavior) asString, ' would belong to the kernel''s package ', target asString, ', whose files a project never writes (ADR-035 B.5): file it under an extension category of an application package (', (self extensionCategoryExampleFrom: someApplicationPackages), '), which writes it to that package''s ', (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asString, '.extension.st' ].
+		^ 'a method filed under ', (aCategoryOrNil ifNil: [ 'no category' ] ifNotNil: [ :each | each asString ]), ' in ', (Behavior nameOf: aBehavior) asString, ' would belong to the kernel''s package ', target asString, ', whose files a project never writes: file it under an extension category of an application package (', (self extensionCategoryExampleFrom: someApplicationPackages), '), which writes it to that package''s ', (Behavior nameOf: (Behavior instanceSideOf: aBehavior)) asString, '.extension.st' ].
 	(existing isNil and: [ self isKernelPackage: (Behavior packageOf: aBehavior) among: someApplicationPackages ]) ifTrue: [
 		(self superclassOf: aBehavior then: [ :superclass | Behavior lookupSelector: aSelector in: superclass ] else: nil) ifNotNil: [ :inherited | | owner |
 			owner := self packageOfMethodIn: inherited methodClass category: inherited category.
 			(self isKernelPackage: owner among: someApplicationPackages) ifTrue: [
-				^ (Behavior nameOf: aBehavior) asString, ' >> ', aSelector asString, ' would override ', (Behavior nameOf: inherited methodClass) asString, ' >> ', aSelector asString, ', a method of the kernel''s package ', owner asString, ': an extension of a kernel class adds only a selector the class does not understand from the kernel, since an override in effect would change the kernel for every process of the image (ADR-035 B.5; D119 question 4). Choose a selector of your own' ] ] ].
+				^ (Behavior nameOf: aBehavior) asString, ' >> ', aSelector asString, ' would override ', (Behavior nameOf: inherited methodClass) asString, ' >> ', aSelector asString, ', a method of the kernel''s package ', owner asString, ': an extension of a kernel class adds only a selector the class does not understand from the kernel, since an override in effect would change the kernel for every process of the image. Choose a selector of your own' ] ] ].
 	^ nil
 ]
 
@@ -4308,7 +4308,7 @@ ToolSession >> kernelRefusalOfRemoving: someSelectors from: aBehavior applicatio
 		method isNil ifFalse: [ | owner |
 			owner := self packageOfMethodIn: aBehavior category: method category.
 			(self isKernelPackage: owner among: someApplicationPackages) ifTrue: [
-				^ (Behavior nameOf: aBehavior) asString, ' >> ', selector asString, ' is a method of the kernel''s package ', owner asString, ': under a project the kernel''s methods are never removed, so nothing was removed (ADR-035 B.5)' ] ] ].
+				^ (Behavior nameOf: aBehavior) asString, ' >> ', selector asString, ' is a method of the kernel''s package ', owner asString, ': under a project the kernel''s methods are never removed, so nothing was removed' ] ] ].
 	^ nil
 ]
 
@@ -4316,7 +4316,7 @@ ToolSession >> kernelRefusalOfRemoving: someSelectors from: aBehavior applicatio
 ToolSession >> kernelRefusalOfPackage: aPackageName change: aString application: someApplicationPackages [
 	"Under a project (ADR-035 B.5): the refusal of aString — a class defined into, moved into or out of, versioned in or removed from a package, or the package removed — when aPackageName is a package of the kernel's root, or nil."
 	(self isKernelPackage: aPackageName among: someApplicationPackages) ifFalse: [ ^ nil ].
-	^ aString, ' would change the kernel''s package ', aPackageName asString, ', which a project never changes: its classes, their headers and versions, and its package record are the release''s (ADR-035 B.5)'
+	^ aString, ' would change the kernel''s package ', aPackageName asString, ', which a project never changes: its classes, their headers and versions, and its package record are the release''s'
 ]
 
 { #category : #'operations - project' }
@@ -4373,7 +4373,7 @@ ToolSession >> refusedDerived: id [
 	"refused { reason: null, properties: [initializeDeclaredBindings] } (ADR-021 F.1; slice WS-E8.2): the class side's initializeDeclaredBindings is generated from the class header's class-side declarations — by the boot, by classDefine for a class defined at run time and again by classUpdate —, so the browser shows it derived and neither saves nor removes it; the header is what changes it."
 	self replyError: id details: (Dictionary new
 		at: 'tag' put: 'refused';
-		at: 'text' put: 'initializeDeclaredBindings is generated from the class header (ADR-021 F.1): it is derived, never saved or removed — change the class-side declarations of the header instead';
+		at: 'text' put: 'initializeDeclaredBindings is generated from the class header: it is derived, never saved or removed — change the class-side declarations of the header instead';
 		at: 'reason' put: nil;
 		at: 'properties' put: #('initializeDeclaredBindings');
 		yourself)
@@ -4422,7 +4422,7 @@ ToolSession >> removeProtocol: args id: id [
 	(confirmed isNil or: [ confirmed isArray and: [ confirmed allSatisfy: [ :each | each isKindOf: String ] ] ])
 		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'selectors must be an array of strings: the methods of the protocol the page asked about' ].
 	selectors := Behavior selectorsIn: behavior protocol: protocol.
-	selectors isEmpty ifTrue: [ ^ self replyError: id tag: 'notFound' text: (Behavior nameOf: behavior) asString, ' has no method in the protocol ', protocol, ': a protocol without a method lives in a browser session only (Tonel stores no empty protocol, ADR-005)' ].
+	selectors isEmpty ifTrue: [ ^ self replyError: id tag: 'notFound' text: (Behavior nameOf: behavior) asString, ' has no method in the protocol ', protocol, ': a protocol without a method lives in a browser session only (Tonel stores no empty protocol)' ].
 	(confirmed notNil and: [ (confirmed collect: [ :each | each asString ]) asArray sorted ~= (selectors collect: [ :each | each asString ]) asArray sorted ])
 		ifTrue: [ ^ self replyError: id details: (Dictionary new
 			at: 'tag' put: 'stale';
@@ -4432,7 +4432,7 @@ ToolSession >> removeProtocol: args id: id [
 	((Behavior isMeta: behavior) and: [ (selectors includes: #initializeDeclaredBindings) and: [ (Behavior methodOf: behavior at: #initializeDeclaredBindings) ifNil: [ false ] ifNotNil: [ :method | self isGeneratedMethod: method ] ] ])
 		ifTrue: [ ^ self replyError: id details: (Dictionary new
 			at: 'tag' put: 'refused';
-			at: 'text' put: 'the protocol ', protocol, ' holds initializeDeclaredBindings, generated from the class header (ADR-021 F.1): it is derived, never removed, so nothing was removed — remove the other methods one by one, or change the class-side declarations of the header';
+			at: 'text' put: 'the protocol ', protocol, ' holds initializeDeclaredBindings, generated from the class header: it is derived, never removed, so nothing was removed — remove the other methods one by one, or change the class-side declarations of the header';
 			at: 'reason' put: nil;
 			at: 'properties' put: #('initializeDeclaredBindings');
 			yourself) ].
@@ -4697,7 +4697,7 @@ ToolSession >> describeClassification: aClassification [
 
 { #category : #'operations - class editing' }
 ToolSession >> defineClass: args id: id [
-	"code.defineClass { package, definition, comment?, newVersion?, methods?, absent? | base? } → { name, kind, version, epoch, change, package } (ADR-021 D.1, C.3–C.6; section 28.3, 28.6.1, 28.6.2; slice WS-E8.2; since slice WS-MV2, ADR-035 K.3, the editor's base: absent for a New class pane, refused stale { exists: true } when a class is bound to the header's name by the manager's turn — replyClassExists:name: —, base { definition, comment, state? } for the class pane over an existing class, refused stale { definition, comment, state } when the class's header or comment is no longer what the pane loaded — the header compared here, the deciding parts (state, which code.class answered) and the comment again in PackageManager's turn (classBaseOf:class:) — and stale { removed: true } when no class is bound to the name any more (replyClassStale:class:), so that none overwrites another writer's class unseen or makes a removed one again), one PackageManager apply: — the header read first (readHeader:id:), so that the session knows which change it is: a name bound to no class, or newVersion true, is a ClassSave package:definition:comment:newVersion:methods: — a new class of any kind defined into the package with its methods, every one compiled before anything is defined, or a new version of the class bound to the header's name, its methods recompiled from their sources against the new definition, the name rebound and the old class retired with its descriptor, domain and values (C.5) —; a name bound to a class without newVersion is the header change in place, a ClassUpdate (updateClass:header:definition:package:comment:methods:id:). methods are [{ side, source, category }] (methodTriplesOf:id:), side instance or class; comment null keeps the header's leading comment or the class's. The answer is D.1's { name, kind, version, epoch } — the class's name and kind (identity, value, abstract), its number among the versions of its name and the code-modification epoch after the change — with change, the change's kind (classDefined, classVersioned; classChanged or noChange for a header change), and package. Every refusal before effect, as reply:refusal: maps the manager's: compileFailed (a header that does not read, at its line and column; methods that do not compile, listed in the text), notFound (no such package, no class bound to a new version's name, no superclass), refused { reason, properties } (the kernel's packages, a bound name, the subclasses that keep a class from a new version — named as the properties —, a protected selector of a value class, a definition whose class-side initialize was abandoned with ADR-011 E.3's violation and ADR-021 C.8's sentence, an invalid declaration) with the classification of a refused header change or new version; refused inside a transaction; badRequest for a missing or mistyped argument. Under manytalk serve --sources-dir the class's Tonel files are rewritten afterwards (syncClass:categories:): the reply gains written and the writer's warnings, and a class moved to another package warns that its old file stays to be deleted by hand. Since slice WS-K43 a definition or a new version warns of a class side that defines name — since the slice's review any of the ownStateSelectors — and of the methods that still hold a retired binding of the name, with their count and the fix (addClassWarningsOf:into:)."
+	"code.defineClass { package, definition, comment?, newVersion?, methods?, absent? | base? } → { name, kind, version, epoch, change, package } (ADR-021 D.1, C.3–C.6; section 28.3, 28.6.1, 28.6.2; slice WS-E8.2; since slice WS-MV2, ADR-035 K.3, the editor's base: absent for a New class pane, refused stale { exists: true } when a class is bound to the header's name by the manager's turn — replyClassExists:name: —, base { definition, comment, state? } for the class pane over an existing class, refused stale { definition, comment, state } when the class's header or comment is no longer what the pane loaded — the header compared here, the deciding parts (state, which code.class answered) and the comment again in PackageManager's turn (classBaseOf:class:) — and stale { removed: true } when no class is bound to the name any more (replyClassStale:class:), so that none overwrites another writer's class unseen or makes a removed one again), one PackageManager apply: — the header read first (readHeader:id:), so that the session knows which change it is: a name bound to no class, or newVersion true, is a ClassSave package:definition:comment:newVersion:methods: — a new class of any kind defined into the package with its methods, every one compiled before anything is defined, or a new version of the class bound to the header's name, its methods recompiled from their sources against the new definition, the name rebound and the old class retired with its descriptor, domain and values (C.5) —; a name bound to a class without newVersion is the header change in place, a ClassUpdate (updateClass:header:definition:package:comment:methods:id:). methods are [{ side, source, category }] (methodTriplesOf:id:), side instance or class; comment null keeps the header's leading comment or the class's. The answer is D.1's { name, kind, version, epoch } — the class's name and kind (identity, value, abstract), its number among the versions of its name and the code-modification epoch after the change — with change, the change's kind (classDefined, classVersioned; classChanged or noChange for a header change), and package. Every refusal before effect, as reply:refusal: maps the manager's: compileFailed (a header that does not read, at its line and column; methods that do not compile, listed in the text), notFound (no such package, no class bound to a new version's name, no superclass), refused { reason, properties } (the kernel's packages, a bound name, the subclasses that keep a class from a new version — named as the properties —, a protected selector of a value class, a definition whose class-side initialize was abandoned with ADR-011 E.3's violation and ADR-021 C.8's sentence, an invalid declaration) with the classification of a refused header change or new version; refused inside a transaction; badRequest for a missing or mistyped argument. Under manytalk serve --sources-dir the class's Tonel files are rewritten afterwards (syncClass:categories:): the reply gains written and the writer's warnings, and a class moved to another package warns that its old file stays to be deleted by hand. Since slice WS-K43 a definition or a new version warns of a class side that defines name — since the slice's review any of the ownStateSelectors — and of the methods that still hold a retired binding of the name, with their count and the fix (addClassWarningsOf:into:). ADR-035 B.5."
 	| package text comment newVersion methods absent base definition bound categories oldPackage outcome result |
 	package := self stringArgument: 'package' of: args.
 	package isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.defineClass needs a package string: the package the class is in' ].
@@ -4733,7 +4733,7 @@ ToolSession >> defineClass: args id: id [
 					ifNil: [ self kernelRefusalOfPackage: ((definition extraAt: #package) ifNil: [ package ]) change: 'moving ', (Behavior nameOf: bound) asString application: application ] ]
 			ifFalse: [
 				((bound == nil and: [ Smalltalk includesKey: definition name asSymbol ])
-					ifTrue: [ 'defining the class ', definition name asString, ' would rebind the global ', definition name asString, ', which the image binds already: an application never rebinds a global of the kernel (ADR-035 B.5, B.3)' ]
+					ifTrue: [ 'defining the class ', definition name asString, ' would rebind the global ', definition name asString, ', which the image binds already: an application never rebinds a global of the kernel' ]
 					ifFalse: [ bound == nil ifTrue: [ nil ] ifFalse: [ self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'a new version of ', (Behavior nameOf: bound) asString application: application ] ])
 					ifNil: [
 						(self kernelRefusalOfPackage: package change: 'defining ', definition name asString application: application)
@@ -6596,7 +6596,7 @@ ToolSession >> adoptClass: aTarget path: aPath application: someApplicationPacka
 
 { #category : #'operations - disk' }
 ToolSession >> adoptPackage: aTarget path: aPath application: someApplicationPackagesOrNil [
-	"A package.st's disk version taken in (slice WS-K45; ADR-035 K.8): the requirements and the comment it declares (ClassDefinitionReader readPackage:) as a redefinition of the package the registry holds — one PackageManager apply: of PackageDefinition redefining:requires:comment:, under code.loadFromDisk's writer disk and the manager's checks, which refuse an unknown requirement and a cycle before effect with their own texts, so that a record is never half taken in. nil when there is nothing to do, a sentence when it is refused before the manager, else the manager's outcome (#noChange when the record is the disk's already). Not taken in, each with its sentence, the file left differing, as before the slice: a package.st removed on disk — the package stays in the image —; one of a package the registry does not hold, added on disk — the image does not define it; a restart from the files does —; one that does not read, with the reader's message; one naming another package than its directory's; one whose policies differ from the record's or whose #globals and other keys differ from its base's — the build reads those, a running image keeps them —; and under a project one of a package of the kernel (B.5)."
+	"A package.st's disk version taken in (slice WS-K45; ADR-035 K.8): the requirements and the comment it declares (ClassDefinitionReader readPackage:) as a redefinition of the package the registry holds — one PackageManager apply: of PackageDefinition redefining:requires:comment:, under code.loadFromDisk's writer disk and the manager's checks, which refuse an unknown requirement and a cycle before effect with their own texts, so that a record is never half taken in. nil when there is nothing to do, a sentence when it is refused before the manager, else the manager's outcome (#noChange when the record is the disk's already). Not taken in, each with its sentence, the file left differing, as before the slice: a package.st removed on disk — the package stays in the image —; one of a package the registry does not hold, added on disk — the image does not define it; a restart from the files does —; one that does not read, with the reader's message; one naming another package than its directory's; one whose policies differ from the record's or whose #globals and other keys differ from its base's — the build reads those, a running image keeps them —; and under a project one of a package of the kernel (B.5). ADR-012, ADR-014."
 	| name disk record read base |
 	name := aTarget at: 3.
 	disk := aTarget at: 7.
@@ -6611,7 +6611,7 @@ ToolSession >> adoptPackage: aTarget path: aPath application: someApplicationPac
 	(read at: 1) asString = name ifFalse: [
 		^ aPath, ' names the package ', (read at: 1) asString, ', not ', name, ', whose directory it is in: nothing was taken in (a package is renamed by defining the new one and removing the old)' ].
 	((read at: 4) == record temporaries and: [ (read at: 5) == record classVariables ]) ifFalse: [
-		^ aPath, ' declares the policies #temporaries ', (read at: 4) printString, ' and #classVariables ', (read at: 5) printString, ' where the image''s ', name, ' has ', record temporaries printString, ' and ', record classVariables printString, ': a package''s policies are the build''s (ADR-012 §6, ADR-014 §6), so nothing was taken in — restart from the files to take them in' ].
+		^ aPath, ' declares the policies #temporaries ', (read at: 4) printString, ' and #classVariables ', (read at: 5) printString, ' where the image''s ', name, ' has ', record temporaries printString, ' and ', record classVariables printString, ': a package''s policies are the build''s, so nothing was taken in — restart from the files to take them in' ].
 	base := SourcesWriter partsOfPackageText: (aTarget at: 10).
 	((read at: 6) asArray printString = (base isArray ifTrue: [ base at: 6 ] ifFalse: [ #() printString ])) ifFalse: [
 		^ aPath, ' changes its #globals or a key a package record does not hold, which the build reads and a running image keeps: nothing was taken in — restart from the files to take it in' ].

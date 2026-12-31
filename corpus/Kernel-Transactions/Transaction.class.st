@@ -258,11 +258,11 @@ Transaction class >> privateAtomic: aBlock [
 	returns or a non-local return leaves it, aborts an exception's crossing, the completion of a
 	handler below (§18.5) and a cancellation; inside a transaction it evaluates
 	aBlock in place (flattened nesting). Fails for anything but a block of no argument, and in a
-	runtime without the transaction hooks."
+	runtime without the transaction hooks. ADR-019 A.6."
 	<primitive: #atomicRun>
 	((aBlock isKindOf: BlockClosure) and: [ aBlock numArgs = 0 ])
 		ifFalse: [ ^ InvalidArgument signal: 'Transaction atomic: takes a block of no argument' ].
-	^ self error: 'Transaction atomic: is not available in this runtime (primitive #atomicRun without the transaction hooks, ADR-019 A.6)'
+	^ self error: 'Transaction atomic: is not available in this runtime (primitive #atomicRun without the transaction hooks)'
 ]
 
 { #category : #running }
@@ -323,11 +323,11 @@ Transaction class >> privateAtomicNested: aBlock [
 	signals at this send, and on the completion of a handler below or a cancellation, which go on
 	outward. Outside a transaction it is atomicRun's entry
 	(§20.14; F-34.3-223). Fails for anything but a block of no argument, and in a runtime without
-	the transaction hooks."
+	the transaction hooks. ADR-019 A.6."
 	<primitive: #atomicNestedRun>
 	((aBlock isKindOf: BlockClosure) and: [ aBlock numArgs = 0 ])
 		ifFalse: [ ^ InvalidArgument signal: 'Transaction atomicNested: takes a block of no argument' ].
-	^ self error: 'Transaction atomicNested: is not available in this runtime (primitive #atomicNestedRun without the transaction hooks, ADR-019 A.6)'
+	^ self error: 'Transaction atomicNested: is not available in this runtime (primitive #atomicNestedRun without the transaction hooks)'
 ]
 
 { #category : #testing }
@@ -412,7 +412,7 @@ Transaction class >> stepLimit: aCount during: aBlock [
 		ifFalse: [ ^ InvalidArgument signal: 'Transaction stepLimit:during: takes a positive SmallInteger count of steps' ].
 	((aBlock isKindOf: BlockClosure) and: [ aBlock numArgs = 0 ])
 		ifFalse: [ ^ InvalidArgument signal: 'Transaction stepLimit:during: takes a block of no argument' ].
-	^ TransactionEffectError signal: 'Transaction stepLimit:during: outside a transaction: a step limit ends a transaction''s attempt, so it is only available inside one (primitive transactionStepLimit; ADR-019 B.12)'
+	^ TransactionEffectError signal: 'Transaction stepLimit:during: outside a transaction: a step limit ends a transaction''s attempt, so it is only available inside one'
 ]
 
 { #category : #running }
@@ -437,7 +437,7 @@ Transaction class >> stepLimit: aCount key: aKey during: aBlock [
 		ifFalse: [ ^ InvalidArgument signal: 'Transaction stepLimit:key:during: takes a positive SmallInteger count of steps' ].
 	((aBlock isKindOf: BlockClosure) and: [ aBlock numArgs = 0 ])
 		ifFalse: [ ^ InvalidArgument signal: 'Transaction stepLimit:key:during: takes a block of no argument' ].
-	^ TransactionEffectError signal: 'Transaction stepLimit:key:during: outside a transaction: a step limit ends a transaction''s attempt, so it is only available inside one (primitive transactionStepLimit; ADR-019 B.12)'
+	^ TransactionEffectError signal: 'Transaction stepLimit:key:during: outside a transaction: a step limit ends a transaction''s attempt, so it is only available inside one'
 ]
 
 { #category : #running }

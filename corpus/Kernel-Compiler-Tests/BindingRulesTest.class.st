@@ -154,7 +154,7 @@ BindingRulesTest >> testViolationsAreReportedInSourceOrderWithTheFix [
 	self assert: first isPolicy.
 	self assert: first isBindingRule.
 	self assert: (first problem includesSubstring: 'declare `| var b |`').
-	self assert: first messageText equals: '1:21: `b` is assigned more than once, but a plain temporary is an assign-once binding (ADR-012 §2): declare `| var b |` for a mutable cell'.
+	self assert: first messageText equals: '1:21: `b` is assigned more than once, but a temporary without `var` gets its value once: declare `| var b |` if its value changes'.
 	self assert: (self analyse: source policy: #classic) violations isEmpty.
 	source := 'foo | x | ^ 1'.
 	violation := (self analyse: source policy: #immutable) firstViolation.

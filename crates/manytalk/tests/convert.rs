@@ -336,9 +336,9 @@ fn lint_rewrites_plan_selectors_and_reports_unknown_names() {
     assert_eq!(linted.status.code(), Some(1), "{}", stderr(&linted));
     let report = stdout(&linted);
     for expected in [
-        "Planner.class.st:10:3: plan-selector: execute:snapshotting:transferTo: puts the plan in the selector (ADR-013: one under: argument); write execute:transferTo:under: #(total)",
-        "Planner.class.st:18:49: plan-selector: on:snapshotting:capacity: puts the plan in the selector (ADR-013: one under: argument); write (on:under: #(count)) capacity:",
-        "Planner.class.st:23:10: plan-selector: futureSnapshotting: puts the plan in the selector (ADR-013: one under: argument); write future",
+        "Planner.class.st:10:3: plan-selector: execute:snapshotting:transferTo: puts the plan in the selector, not in one under: argument; write execute:transferTo:under: #(total)",
+        "Planner.class.st:18:49: plan-selector: on:snapshotting:capacity: puts the plan in the selector, not in one under: argument; write (on:under: #(count)) capacity:",
+        "Planner.class.st:23:10: plan-selector: futureSnapshotting: puts the plan in the selector, not in one under: argument; write future",
         "Planner.class.st:30:27: unknown-snapshot: futureUnder: names nope, which the block does not capture (InvalidCapture at run time)",
         "0 redundant snapshot plans, 1 plan with unknown names, 3 keyword-per-facet plan selectors",
     ] {
@@ -465,10 +465,10 @@ fn lint_rewrites_the_specifications_m4_plan_selectors() {
     assert_eq!(linted.status.code(), Some(1), "{}", stderr(&linted));
     let report = stdout(&linted);
     for expected in [
-        "Grower.class.st:8:3: plan-selector: fork:borrowing:allocating: puts the plan in the selector (ADR-013: one under: argument); write fork:under: (BorrowRequest exclusive: aFootprint) , (AllocationRequest into: aRegion named: #growth)",
-        "Grower.class.st:16:3: plan-selector: parallelCollect:allocatingFrom:named: puts the plan in the selector (ADR-013: one under: argument); write parallelCollect:under: (AllocationRequest fromLease: growth named: #growth)",
+        "Grower.class.st:8:3: plan-selector: fork:borrowing:allocating: puts the plan in the selector, not in one under: argument; write fork:under: (BorrowRequest exclusive: aFootprint) , (AllocationRequest into: aRegion named: #growth)",
+        "Grower.class.st:16:3: plan-selector: parallelCollect:allocatingFrom:named: puts the plan in the selector, not in one under: argument; write parallelCollect:under: (AllocationRequest fromLease: growth named: #growth)",
         "Grower.class.st:24:17: redundant-snapshot: parallelDo:snapshotting:borrowingDisjoint: names the immutable bindings buffer, input; write parallelDo:under: (BorrowRequest exclusiveEach: ranges)",
-        "Grower.class.st:24:3: plan-selector: parallelDo:snapshotting:borrowingDisjoint: puts the plan in the selector (ADR-013: one under: argument); write parallelDo:under: (BorrowRequest exclusiveEach: ranges)",
+        "Grower.class.st:24:3: plan-selector: parallelDo:snapshotting:borrowingDisjoint: puts the plan in the selector, not in one under: argument; write parallelDo:under: (BorrowRequest exclusiveEach: ranges)",
         "1 redundant snapshot plan, 0 plans with unknown names, 3 keyword-per-facet plan selectors",
     ] {
         assert!(report.contains(expected), "{expected}\n{report}");
@@ -516,7 +516,7 @@ fn inspect_reports_the_temporaries_policy_per_package() {
     let image = dir.join("things.mtimage");
     let built = manytalk(&["build", root, "-o", image.to_str().unwrap(), "--no-boot"]);
     assert!(
-        !stderr(&built).contains("ADR-012"),
+        !stderr(&built).contains("| var "),
         "a classic package must compile its plain temporaries as cells: {}",
         stderr(&built)
     );

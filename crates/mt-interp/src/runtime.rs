@@ -79,11 +79,16 @@ impl AllocFault {
             AllocFault::RegionLent(_) => {
                 "a live grant over the whole selected region suspends allocation into it (§4.12.2)"
             }
-            AllocFault::QuotaExceeded => "the allocation lease tree's quota is spent (ADR-018 C.6)",
+            // ADR-018 C.6.
+            AllocFault::QuotaExceeded => "the allocation lease has used up its quota",
             AllocFault::HeapExhausted => {
-                "the heap refused an allocation under an allocation lease (ADR-018 C.6)"
+                // ADR-018 C.6.
+                "the heap refused an allocation under an allocation lease"
             }
-            AllocFault::TagSpaceExhausted => "the tag space is exhausted (ADR-018 G.3)",
+            // ADR-018 G.3.
+            AllocFault::TagSpaceExhausted => {
+                "too many regions and loans at once: let some end first"
+            }
         }
     }
 }
@@ -96,7 +101,9 @@ impl std::fmt::Display for AllocFault {
             AllocFault::RegionLent(_) => "a grant over the whole selected region excludes it",
             AllocFault::QuotaExceeded => "the allocation lease's quota is spent",
             AllocFault::HeapExhausted => "the heap refused an allocation under an allocation lease",
-            AllocFault::TagSpaceExhausted => "the tag space is exhausted",
+            AllocFault::TagSpaceExhausted => {
+                "too many regions and loans at once: let some end first"
+            }
         })
     }
 }

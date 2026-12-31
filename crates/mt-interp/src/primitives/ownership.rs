@@ -120,7 +120,7 @@ pub fn region_create(
             process,
             call,
             well_known_classes::RESOURCE_EXHAUSTED,
-            "the tag space is exhausted",
+            "too many regions and loans at once: let some end first",
         );
     };
     if let Some(actor) = principal.actor {
@@ -1444,7 +1444,7 @@ fn register_subregion(
                 process,
                 call,
                 well_known_classes::RESOURCE_EXHAUSTED,
-                "the tag space is exhausted",
+                "too many regions and loans at once: let some end first",
             );
         }
         Some(Err(_)) | None => return Ok(PrimResult::Fail),
@@ -2936,7 +2936,8 @@ impl Interpreter {
         // B.9: a Symbol names a binding; a lexical cell is never borrowed (§6.8.5 permits it).
         let is_symbol =
             |oop: Oop| self.is_instance_of_well_known(heap, oop, well_known_classes::SYMBOL);
-        const BORROWED_BINDING: &str = "borrowed bindings of lexical cells are an extension ManyTalk does not provide (spec §6.8.5, ADR-018 B.9): hold the state in an object of a registered region and borrow its footprint, or snapshot the cell";
+        // ADR-018 B.9.
+        const BORROWED_BINDING: &str = "a variable itself cannot be lent (§6.8.5): keep the state in an object of a region and lend that, or take a copy of the variable along (snapshotting:)";
         let mut sequential_named = false;
         for index in 0..self.logical_len(heap, requests) {
             let request = rt_slot(heap, requests, index).unwrap_or(Oop::NULL);
@@ -3537,7 +3538,8 @@ pub fn lease_temporary_footprints_in_attempt(
             process,
             call,
             global_names::TRANSACTION_EFFECT_ERROR,
-            "temporary footprints over an allocation lease held from outside the transaction, inside a transaction or the initialization rule of a write-once binding (§4.9.5): available only over the transaction's own leases, as part of a transaction-compatible collection's authority setup (§4.23.8; ADR-020 H.5)",
+            // ADR-020 H.5.
+            "temporary footprints over an allocation lease held from outside the transaction, inside a transaction or the initialization rule of a write-once binding (§4.9.5): available only over the transaction's own leases, as part of a transaction-compatible collection's authority setup (§4.23.8)",
         );
     }
     crate::allocation::temporary_footprints(interp, heap, process, call, handle)
@@ -4451,7 +4453,7 @@ pub fn shared_region_create(
             process,
             call,
             well_known_classes::RESOURCE_EXHAUSTED,
-            "the tag space is exhausted",
+            "too many regions and loans at once: let some end first",
         );
     };
     let mark = interp.scratch.len();

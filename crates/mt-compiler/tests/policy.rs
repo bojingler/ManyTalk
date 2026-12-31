@@ -616,8 +616,9 @@ fn immutable_binding_rules() {
         policy(source, *rule, excerpt);
         let error = error(source);
         assert!(error.is_binding_rule(), "{source}");
+        // The text names the variable and what to do, and no record of ours.
         assert!(
-            error.message.contains("ADR-012"),
+            error.message.contains('`') && !error.message.contains("ADR-"),
             "{source}: {}",
             error.message
         );
@@ -710,7 +711,7 @@ fn error_display_and_describe() {
     let err = error("foo\n\t^ 1.\n\tself bar");
     assert_eq!(
         err.to_string(),
-        "statement after ^ is unreachable (ManyTalk policy, ADR-004) at 11..19"
+        "statement after ^ is unreachable: ^ ends the method; remove the statement or the ^ at 11..19"
     );
     let described = err.describe("foo\n\t^ 1.\n\tself bar");
     assert!(

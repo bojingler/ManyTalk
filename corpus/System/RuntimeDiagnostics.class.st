@@ -588,7 +588,7 @@ RuntimeDiagnostics class >> scopes [
 	positions, the members not settled yet, and whether the operation was cancelled. Counts and
 	pids only, never contents (WS-F3; the web tools show it under diag.grants)."
 	<primitive: #scopesSnapshot>
-	^ self error: 'RuntimeDiagnostics scopes is not available yet (primitive #scopesSnapshot, ADR-018 K)'
+	^ self error: 'RuntimeDiagnostics scopes is not available yet (primitive #scopesSnapshot)'
 ]
 
 { #category : #transactions }
@@ -617,17 +617,17 @@ RuntimeDiagnostics class >> attempts [
 	locations or versions. The selector and its fields are corpus choices (§31 asks for
 	diagnostics, not this protocol)."
 	<primitive: #attemptsSnapshot>
-	^ self error: 'RuntimeDiagnostics attempts is not available in this runtime (primitive #attemptsSnapshot, ADR-019 N)'
+	^ self error: 'RuntimeDiagnostics attempts is not available in this runtime (primitive #attemptsSnapshot)'
 ]
 
 { #category : #transactions }
 RuntimeDiagnostics class >> attempts: aLimit [
 	"As attempts, the oldest aLimit records at most: aLimit an Integer from 1 to 1024 (the web
-	tools pass their own bound)."
+	tools pass their own bound). ADR-019 N."
 	<primitive: #attemptsSnapshot>
 	(aLimit isInteger and: [ aLimit between: 1 and: 1024 ])
 		ifFalse: [ ^ InvalidArgument signal: 'RuntimeDiagnostics attempts: takes an Integer from 1 to 1024' ].
-	^ self error: 'RuntimeDiagnostics attempts: is not available in this runtime (primitive #attemptsSnapshot, ADR-019 N)'
+	^ self error: 'RuntimeDiagnostics attempts: is not available in this runtime (primitive #attemptsSnapshot)'
 ]
 
 { #category : #ownership }

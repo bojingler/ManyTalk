@@ -69,7 +69,7 @@ EphemeronTest >> testTheKeyRefusesNilAndEveryValue [
 	WeakElementFixture valuesOfEveryKind do: [ :value |
 		self should: [ Ephemeron key: value value: 1 ] raise: InvalidArgument ].
 	valueRefusal := [ Ephemeron key: #symbol value: 1 ] on: InvalidArgument do: [ :e | e return: e messageText ].
-	self assert: valueRefusal equals: 'Ephemeron refuses a value as its key (an instance of Symbol): a value has no lifetime to end (ADR-023 A.3, D47)'.
+	self assert: valueRefusal equals: 'Ephemeron refuses a value as its key (an instance of Symbol): a value has no lifetime to end'.
 	objects := WeakElementFixture identityObjectsOfEveryKind.
 	objects do: [ :each | self assert: (Ephemeron key: each value: 1) key == each ]
 ]
@@ -286,11 +286,11 @@ EphemeronTest >> testTheKeyRefusesAValueByItsBranch [
 		self should: [ ephemeron instVarAt: 1 put: value ] raise: InvalidArgument.
 		self assert: ephemeron key == key ].
 	textRefusal := [ ephemeron instVarAt: 1 put: 'text' ] on: InvalidArgument do: [ :e | e return: e messageText ].
-	self assert: textRefusal equals: 'Ephemeron refuses a value as its key (an instance of String): a value has no lifetime to end (ADR-023 A.3, D47)'.
+	self assert: textRefusal equals: 'Ephemeron refuses a value as its key (an instance of String): a value has no lifetime to end'.
 	disguised := WeakDisguisedValue number: 5.
 	self deny: disguised isValue.
 	disguisedRefusal := [ Ephemeron key: disguised value: 1 ] on: InvalidArgument do: [ :e | e return: e messageText ].
-	self assert: disguisedRefusal equals: 'Ephemeron refuses a value as its key (an instance of WeakDisguisedValue): a value has no lifetime to end (ADR-023 A.3, D47)'.
+	self assert: disguisedRefusal equals: 'Ephemeron refuses a value as its key (an instance of WeakDisguisedValue): a value has no lifetime to end'.
 	self should: [ ephemeron instVarAt: 1 put: disguised ] raise: InvalidArgument.
 	self should: [ WeakIdentityKeyDictionary new at: disguised put: 1 ] raise: InvalidArgument.
 	self assert: ephemeron key == key.

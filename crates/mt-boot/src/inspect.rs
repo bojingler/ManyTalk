@@ -1165,12 +1165,13 @@ impl fmt::Display for ImageReport {
         )?;
         writeln!(
             f,
-            "byte values:      {} completed, {} of the ASCII kind (ADR-021 E.4 b)",
+            "byte values:      {} completed, {} of the ASCII kind",
             self.byte_values, self.ascii_byte_values
         )?;
         writeln!(
             f,
-            "weak objects:     {} of kind 4 (weak), {} of kind 5 (ephemerons; ADR-023 B.2, D.1)",
+            // ADR-023 B.2.
+            "weak objects:     {} of kind 4 (weak), {} of kind 5 (ephemerons)",
             self.weak_objects, self.ephemerons
         )?;
         writeln!(
@@ -1189,7 +1190,8 @@ impl fmt::Display for ImageReport {
         writeln!(f, "descriptors:      {}", self.descriptors)?;
         writeln!(
             f,
-            "sealed:           {} of {} class sides, {} of {} class variables, {} of {} globals (ADR-014)",
+            // ADR-014.
+            "sealed:           {} of {} class sides, {} of {} class variables, {} of {} globals",
             self.sealed_class_sides,
             self.classes,
             self.sealed_class_variables,
@@ -1208,7 +1210,8 @@ impl fmt::Display for ImageReport {
             .collect();
         writeln!(
             f,
-            "packages:         {} ({} under a #classic policy{}{}; ADR-021 C.1)",
+            // ADR-021 C.1.
+            "packages:         {} ({} under a #classic policy{}{})",
             self.packages.len(),
             classic.len(),
             if classic.is_empty() { "" } else { ": " },

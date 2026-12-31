@@ -343,7 +343,7 @@ PackageManager class >> apply: aCodeChange ifRefused: aBlock [
 	slice WS-MV3 (M1; ADR-035 K.4 item 6) a workspace's evaluation that saves or removes a method
 	another writer changed last is refused with CodeChangeConflict, before the request, as the
 	announcing install path refuses it (conflictOfEvaluation:)."
-	(self isPlainChange: aCodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value of its own classes, of plain data: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval (slice WS-MV6: no subclass a program defined)' ].
+	(self isPlainChange: aCodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value of its own classes, of plain data: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval (no subclass a program defined)' ].
 	(self conflictOfEvaluation: aCodeChange) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	^ self reply: (self request: #apply:origin:filesFollow:throughTools: withArguments: { aCodeChange. ChangeJournal origin. false. false }) ifRefused: aBlock
 ]
@@ -416,7 +416,7 @@ PackageManager class >> apply: aCodeChange origin: anOriginOrNil filesFollow: aB
 	missing files entry always means a crash between the two. InvalidArgument for anything but a
 	CodeChange, an origin that is not a String or nil, or a flag that is not a Boolean."
 	| reply |
-	(self isPlainChange: aCodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value of its own classes, of plain data: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval (slice WS-MV6: no subclass a program defined)' ].
+	(self isPlainChange: aCodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value of its own classes, of plain data: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval (no subclass a program defined)' ].
 	self refuseToolsFormInEvaluation.
 	(anOriginOrNil isNil or: [ anOriginOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the origin of a change is a workspace handle, a String, or nil' ].
 	(aBoolean == true or: [ aBoolean == false ]) ifFalse: [ ^ InvalidArgument signal: 'filesFollow: takes true or false' ].
@@ -427,7 +427,7 @@ PackageManager class >> apply: aCodeChange origin: anOriginOrNil filesFollow: aB
 { #category : #applying }
 PackageManager class >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil filesFollow: aBoolean expecting: aPriorStateTextOrNil ifRefused: aBlock [
 	"As apply:origin:filesFollow:ifRefused:, a tool's request, naming its writer and, for a replay, the prior state it expects (slice WS-RJ1; ADR-035 J.3, J.4 item 4). aWriterOrNil names who asks, as the change journal's entry keeps it — 'workspace w…' for an MCP workspace's call, 'browser session 3' for a browser tab's, 'mcp' for an MCP call naming no workspace (ToolSession >> writer) —, so that recovery tells whose change is whose. aPriorStateTextOrNil, the state an offered entry found as ChangeJournal textOfState: wrote it: in the manager's turn, before anything is applied, a target in another state refuses the change as stale, naming both; since slice WS-MV2 also a class pane's base and since WS-MV3's review every MCP write's, in one form, an expectation list (isExpectationList:) whose entry for the change's target — { key. state }, for a class { key. state. comment } (classStateOf: or expectationOf: and the comment loaded) — the turn compares with the target's state and the class's comment; nil expects nothing."
-	(self isPlainChange: aCodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value of its own classes, of plain data: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval (slice WS-MV6: no subclass a program defined)' ].
+	(self isPlainChange: aCodeChange) ifFalse: [ ^ InvalidArgument signal: 'PackageManager apply: takes a CodeChange value of its own classes, of plain data: a MethodSave, MethodRemoval, PackageDefinition, PackageRemoval, ClassSave, ClassUpdate or ClassRemoval (no subclass a program defined)' ].
 	self refuseToolsFormInEvaluation.
 	(anOriginOrNil isNil or: [ anOriginOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the origin of a change is a workspace handle, a String, or nil' ].
 	(aWriterOrNil isNil or: [ aWriterOrNil isKindOf: String ]) ifFalse: [ ^ InvalidArgument signal: 'the writer of a change is a String or nil' ].
@@ -1073,7 +1073,7 @@ PackageManager >> apply: aCodeChange origin: anOriginOrNil writer: aWriterOrNil 
 	"Since slice WS-MV6 the request is plain data of my own classes alone, as the class side
 	checked it in the caller's process: a request sent another way is refused here."
 	((self class isPlainChange: aCodeChange) and: [ (SystemChange isPlainName: anOriginOrNil) and: [ (SystemChange isPlainName: aWriterOrNil) and: [ (aBoolean == true or: [ aBoolean == false ]) and: [ (aToolBoolean == true or: [ aToolBoolean == false ]) and: [ self class isPlainExpectation: aPriorStateTextOrNil ] ] ] ] ])
-		ifFalse: [ ^ CodeChangeRefusal tag: #refused text: 'PackageManager takes a change of its own classes and plain data alone (slice WS-MV6)' ].
+		ifFalse: [ ^ CodeChangeRefusal tag: #refused text: 'PackageManager takes a change of its own classes and plain data alone' ].
 	Checkpoint reach: #packageManagerApplying.
 	expected := self expectationOf: aCodeChange in: aPriorStateTextOrNil.
 	prior := (ChangeJournal isRecording or: [ expected notNil ]) ifTrue: [ self priorStateOf: aCodeChange ] ifFalse: [ nil ].
@@ -1649,7 +1649,7 @@ PackageManager >> compiled: triples for: aDefinition superclass: aSuperclass pac
 	"The MethodModels of triples compiled against aDefinition under the package's temporaries
 	policy (compiledAll:definition:superclass:policy:), or the refusal of the whole definition
 	before effect: compileFailed listing every failure, or refused for a class-side
-	initializeDeclaredBindings or a protected selector of a value class."
+	initializeDeclaredBindings or a protected selector of a value class. ADR-021 F.1."
 	| results failures |
 	results := self class compiledAll: triples definition: aDefinition superclass: aSuperclass policy: (ScopeAnalyser temporariesPolicyOfPackage: aPackageName).
 	failures := OrderedCollection new.
@@ -1662,7 +1662,7 @@ PackageManager >> compiled: triples for: aDefinition superclass: aSuperclass pac
 			text: failures size printString , ' method(s) of ' , aDefinition name asString , ' do not compile against its definition: ' , (self listOf: failures) ].
 	results with: triples do: [ :model :triple |
 		((triple at: 1) == #class and: [ model selector == #initializeDeclaredBindings ]) ifTrue: [
-			^ self refused: 'initializeDeclaredBindings is generated from the class header (ADR-021 F.1): declare the class-side variables with their forms instead' properties: #(#initializeDeclaredBindings) ].
+			^ self refused: 'initializeDeclaredBindings is generated from the class header: declare the class-side variables with their forms instead' properties: #(#initializeDeclaredBindings) ].
 		((triple at: 1) == #instance and: [ aDefinition isValueClass and: [ Behavior protectedValueSelectors includes: model selector ] ]) ifTrue: [
 			^ CodeChangeRefusal
 				tag: #refused
@@ -1846,10 +1846,10 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 PackageManager >> classifySuperclass: aNameOrNil refused: refused changing: changing reasons: reasons [
 	"A changed superclass: Object itself is refused (§1's roots, F.7: ValueObject, IdentityObject
 	and RemoteObject, ADR-T01's decision T10), a name bound to no class
-	refused, any other class descriptor-changing."
+	refused, any other class descriptor-changing. ADR-T01 B.1."
 	aNameOrNil == #Object ifTrue: [
 		refused add: #superclass.
-		^ reasons add: 'Object has only ValueObject, IdentityObject and RemoteObject as direct subclasses (§1; ADR-T01 B.1): a class is a subclass of IdentityObject, ValueObject or RemoteObject' ].
+		^ reasons add: 'Object has only ValueObject, IdentityObject and RemoteObject as direct subclasses (§1): a class is a subclass of IdentityObject, ValueObject or RemoteObject' ].
 	(self boundClassNamed: aNameOrNil) == nil ifTrue: [
 		refused add: #superclass.
 		^ reasons add: 'no class named ', aNameOrNil printString, ' to be the superclass' ].
@@ -1939,11 +1939,11 @@ PackageManager >> whyNoNewVersionOf: aClass definition: aDefinition subclasses: 
 	or nil when it gets one: a class of the kernel packages keeps its definition, a class with
 	subclasses gets none (the owner's decision D37, question 12), an abstract value class that
 	declares fields is defined in a file alone (C.3), and a new version recompiles the methods from
-	sources that an image built with --no-sources does not keep."
+	sources that an image built with --no-sources does not keep. ADR-021 C.3."
 	kernel ifTrue: [ ^ 'no new version of a class of Kernel-*, System or SUnit is made' ].
 	names isEmpty ifFalse: [ ^ 'a new version of a class with subclasses is refused (', (self listOf: names), ')' ].
 	(aDefinition kind == #abstract and: [ aDefinition fields notEmpty ]) ifTrue: [
-		^ 'a running image defines no abstract value class with fields (ADR-021 C.3): change its file and build the image again' ].
+		^ 'a running image defines no abstract value class with fields: change its file and build the image again' ].
 	(self class hasSourcesOf: aClass) ifTrue: [ ^ nil ].
 	^ 'a new version recompiles the methods from their sources, which this image does not keep (manytalk build --no-sources)'
 ]

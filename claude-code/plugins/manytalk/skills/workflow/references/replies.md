@@ -110,9 +110,8 @@ evaluationFailed: Message not understood: perimeter
 A doit the compiler refuses:
 
 ```text
-evaluationFailed: CompilationError: 1:37: `t` is assigned inside a block, but a plain temporary
-is bound by an assignment statement of its own scope (ADR-012 §2): declare `| var t |` for a
-mutable cell
+evaluationFailed: CompilationError: 1:37: `t` is assigned inside a block, but a temporary without
+`var` gets its value in a statement of its own scope: declare `| var t |` if its value changes
 ```
 
 `inspect` (`workspace`, `handle`) answers the object (class, kind, hashes, descriptor), its fields
@@ -169,7 +168,7 @@ theirs: read it, merge if the user wants, and tell the user
 
 ```text
 refused: a method filed under testing in Integer would belong to the kernel's package
-Kernel-Numbers, whose files a project never writes (ADR-035 B.5): file it under an extension
+Kernel-Numbers, whose files a project never writes: file it under an extension
 category of an application package (*Shapes), which writes it to that package's
 Integer.extension.st
 ```

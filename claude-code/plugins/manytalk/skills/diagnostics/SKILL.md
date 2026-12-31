@@ -141,8 +141,8 @@ control close.
 
 The failed `send:` did not stop the actor: its row stays `accepting` with a failure counted, and
 the request after it is answered. (`manytalk run` prints the Transcript on standard output and the
-`Unhandled MessageNotUnderstood: Message not understood: frobnicate` report on standard error; in the served image both are in the
-transcript.)
+report, `Unhandled MessageNotUnderstood: Message not understood: frobnicate`, on standard error; in
+the served image both are in the transcript.)
 
 ## 5. Stopping work
 

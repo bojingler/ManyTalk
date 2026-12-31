@@ -84,7 +84,7 @@ RemoteObject class >> privateNewWithOid: aByteArray [
 	is. For the code of a home, which gives the object that OID in its table: the object does not
 	hold it."
 	<primitive: #residentNew>
-	^ InvalidArgument signal: 'RemoteObject class privateNewWithOid: takes an OID of 16 bytes as a ByteArray, and a class of remote objects that has instances (ADR-T01 B.4)'
+	^ InvalidArgument signal: 'RemoteObject class privateNewWithOid: takes an OID of 16 bytes as a ByteArray, and a class of remote objects that has instances'
 ]
 
 { #category : #comparing }

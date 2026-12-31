@@ -485,7 +485,8 @@ impl Verifier<'_> {
                 VerifyErrorKind::ImmutableStore,
                 Some(pc),
                 format!(
-                    "store into {what} {} which is an {} (immutable binding, ADR-004)",
+                    // ADR-004.
+                    "store into {what} {} which is an {} (immutable binding)",
                     slot.name,
                     slot.kind.label()
                 ),

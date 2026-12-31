@@ -1425,7 +1425,13 @@ fn spawn_judged(
     // right after acceptance from this credit, so a spent tag budget refuses the spawn here,
     // before any effect, and never later. A refusal below hands the credit back.
     let Ok(home_credit) = mt_authority::TagCredit::reserve(&interp.authority) else {
-        return interp.actor_exhausted(heap, process, call, mark, "the tag space is exhausted");
+        return interp.actor_exhausted(
+            heap,
+            process,
+            call,
+            mark,
+            "too many regions and loans at once: let some end first",
+        );
     };
     // The init message's pid, drawn before acceptance: the 48-bit space spent (ADR-018 A.1) is a
     // resource failure, never a wrap.

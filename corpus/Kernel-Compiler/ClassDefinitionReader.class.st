@@ -79,7 +79,7 @@ ClassDefinitionReader class >> weakInstanceVariablesMessage [
 	definition give too — every slot of a weak object is weak, so a named one would be weak
 	without saying so. A header shows its own #instVars only; the planner and Behavior
 	primDefine: also refuse inherited ones."
-	^ '#type #weak takes no named instance variable, its own or inherited (ADR-023 A.6): every slot of a weak object is weak; keep strong state in a class that holds a WeakArray in an instance variable, as WeakIdentitySet does'
+	^ '#type #weak takes no named instance variable, its own or inherited: every slot of a weak object is weak; keep strong state in a class that holds a WeakArray in an instance variable, as WeakIdentitySet does'
 ]
 
 { #category : #constants }
@@ -89,9 +89,9 @@ ClassDefinitionReader class >> unsubclassableMessageFor: aSuperclassNameOrNil [
 	M8 and are recognised by their names (tonel::UNSUBCLASSABLE_CLASSES; slice WS-W1.1), and since
 	slice WS-K93 for UndefinedObject, True and False, which take none (the administrator's decision
 	D190 (4): nil, true and false are the one instance of their class each). Boolean stays open."
-	(#(#UndefinedObject #True #False) includes: aSuperclassNameOrNil) ifTrue: [ ^ aSuperclassNameOrNil asString , ' takes no subclass (D190): nil, true and false are the one instance of their class each, by definition; a subclass''s instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own' ].
-	aSuperclassNameOrNil == #WeakArray ifTrue: [ ^ 'WeakArray takes no subclass in M8 (ADR-023 A.6): its shape turns #weak with slice WS-W2.1, which a subclass would not follow; keep a WeakArray in an instance variable, as WeakIdentitySet does' ].
-	aSuperclassNameOrNil == #Ephemeron ifTrue: [ ^ 'Ephemeron takes no subclass in M8 (ADR-023 A.6): its shape turns #ephemeron with slice WS-W2.2, which a subclass would not follow; keep Ephemerons in an instance variable, as WeakIdentityKeyDictionary does' ].
+	(#(#UndefinedObject #True #False) includes: aSuperclassNameOrNil) ifTrue: [ ^ aSuperclassNameOrNil asString , ' takes no subclass: nil, true and false are the one instance of their class each, by definition; a subclass''s instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own' ].
+	aSuperclassNameOrNil == #WeakArray ifTrue: [ ^ 'WeakArray takes no subclass: the elements of a subclass would not be weak; keep a WeakArray in an instance variable, as WeakIdentitySet does' ].
+	aSuperclassNameOrNil == #Ephemeron ifTrue: [ ^ 'Ephemeron takes no subclass: a subclass would hold its key strongly; keep Ephemerons in an instance variable, as WeakIdentityKeyDictionary does' ].
 	^ nil
 ]
 
@@ -119,7 +119,7 @@ ClassDefinitionReader >> readHeader: aString [
 				ifFalse: [ self errorAt: keywordStart problem: '''Class'' or ''Extension'' expected, found "' , keyword , '"' ] ].
 	self skipWhitespaceAndComments.
 	position < size ifTrue: [
-		^ self errorAt: position problem: 'unexpected text after the class header (ClassDefinitionReader reads headers, not files: ADR-021 B.6)' ].
+		^ self errorAt: position problem: 'unexpected text after the class header: only the header belongs here, not the whole file' ].
 	^ definition
 ]
 
@@ -589,7 +589,7 @@ ClassDefinitionReader >> pairs: pairs declarations: aKey [
 ClassDefinitionReader >> declarationOf: aString in: aKey span: aSpan [
 	"One entry's VariableDeclaration (tonel::parse_class_side_entry), or the error naming the
 	entry: the problem's offset inside the entry's text placed in the header — between the quotes
-	of a string or a quoted symbol, after the # of a plain symbol —, capped at the entry's end."
+	of a string or a quoted symbol, after the # of a plain symbol —, capped at the entry's end. ADR-014, ADR-021 F.1."
 	| content |
 	content := self contentOf: aSpan.
 	^ [ self class declarationOfEntry: aString ] on: ParseError do: [ :problem |
@@ -597,7 +597,7 @@ ClassDefinitionReader >> declarationOf: aString in: aKey span: aSpan [
 		at := ((aSpan at: 2) > (aSpan at: 1) and: [ (content at: 2) > (content at: 1) ])
 			ifTrue: [ ((content at: 1) + problem start) min: (content at: 2) ]
 			ifFalse: [ headerStart ].
-		self errorAt: at problem: '#' , aKey asString , ' entry ' , (self class debugStringOf: aString) , ' must be a variable name, optionally with a form (`var`, `local`, `dynamic`, `once`) before it and `:= rule` after it: ' , problem problem , ' (ADR-014 §2, ADR-021 F.1)' ]
+		self errorAt: at problem: '#' , aKey asString , ' entry ' , (self class debugStringOf: aString) , ' must be a variable name, optionally with a form (`var`, `local`, `dynamic`, `once`) before it and `:= rule` after it: ' , problem problem ]
 ]
 
 { #category : #'header keys' }
@@ -745,17 +745,17 @@ ClassDefinitionReader class >> matching: tokens from: anIndex opens: openKinds c
 { #category : #declarations }
 ClassDefinitionReader class >> checkForm: aForm rule: aRuleOrNil name: aName at: aNameOffset in: aString [
 	"The forms read their rules differently (ADR-021 F.1): refuse what has no reading, at the rule
-	(scan_declarations). A once without a rule is read only after a first store (§4.9.4)."
+	(scan_declarations). A once without a rule is read only after a first store (§4.9.4). ADR-014, ADR-012."
 	| at |
 	at := aRuleOrNil isNil ifTrue: [ aNameOffset ] ifFalse: [ aRuleOrNil at: 2 ].
 	(aForm == #constant and: [ aRuleOrNil notNil ]) ifTrue: [
-		^ self declarationError: 'a rule needs a form: declare `local ' , aName , ' := ...`, `dynamic ' , aName , ' := ...` or `once ' , aName , ' := ...` (ADR-021 F.1)' at: at in: aString ].
+		^ self declarationError: 'a rule needs a form: declare `local ' , aName , ' := ...`, `dynamic ' , aName , ' := ...` or `once ' , aName , ' := ...`' at: at in: aString ].
 	(aForm == #var and: [ aRuleOrNil notNil ]) ifTrue: [
-		^ self declarationError: 'a var cell takes no rule: bind ' , aName , ' in the class-side initialize (ADR-014 §2; ADR-012 refuses `| var x := 1 |` alike)' at: at in: aString ].
+		^ self declarationError: 'a `var` variable takes no rule: give ' , aName , ' its value in the class-side initialize' at: at in: aString ].
 	(aForm == #dynamic and: [ aRuleOrNil notNil and: [ aRuleOrNil at: 3 ] ]) ifTrue: [
-		^ self declarationError: 'the rule of the dynamic binding ' , aName , ' is its default value, not a block: write a literal or a parenthesised expression (ADR-021 F.1)' at: at in: aString ].
+		^ self declarationError: 'the rule of the dynamic binding ' , aName , ' is its default value, not a block: write a literal or a parenthesised expression' at: at in: aString ].
 	(aForm == #once and: [ aRuleOrNil notNil and: [ (aRuleOrNil at: 3) not ] ]) ifTrue: [
-		^ self declarationError: 'the rule of the once binding ' , aName , ' must be a block, evaluated in the reading process (ADR-021 F.1)' at: at in: aString ]
+		^ self declarationError: 'the rule of the once binding ' , aName , ' must be a block, evaluated in the reading process' at: at in: aString ]
 ]
 
 { #category : #declarations }
@@ -840,7 +840,7 @@ ClassDefinitionReader >> extensionDefinitionFrom: pairs [
 
 { #category : #definitions }
 ClassDefinitionReader >> classDefinitionFrom: pairs comment: leadingComment [
-	"The checks of tonel::class_header, in its order, then the value."
+	"The checks of tonel::class_header, in its order, then the value. ADR-012, ADR-014, ADR-021 F.1."
 	| name superclassName kind type instanceVariables classVariables classInstanceVariables fields constraints domain equalityKey schema projection comment category |
 	name := self pairs: pairs requiredName: #name.
 	(self pairs: pairs has: #superclass) ifFalse: [ ^ self headerError: 'missing header key #superclass (write nil for the root)' ].
@@ -853,7 +853,7 @@ ClassDefinitionReader >> classDefinitionFrom: pairs comment: leadingComment [
 	instanceVariables := self pairs: pairs nameList: #instVars.
 	instanceVariables do: [ :each |
 		(each asString anySatisfy: [ :character | character isSeparator ]) ifTrue: [
-			^ self headerError: '#instVars entry ' , (self class debugStringOf: each asString) , ' is not a variable name (an instance variable is always mutable and takes no rule; `var` marks temporaries and class-side variables, `local`, `dynamic` and `once` class-side variables only: ADR-012, ADR-014, ADR-021 F.1)' ] ].
+			^ self headerError: '#instVars entry ' , (self class debugStringOf: each asString) , ' is not a variable name (an instance variable is always mutable and takes no rule; `var` marks temporaries and class-side variables, `local`, `dynamic` and `once` class-side variables only)' ] ].
 	classVariables := self pairs: pairs declarations: #classVars.
 	classInstanceVariables := self pairs: pairs declarations: #classInstVars.
 	fields := self pairs: pairs nameList: #fields.

@@ -168,7 +168,7 @@ WeakIdentityKeyDictionaryTest >> testStoresRefuseAValueAsAKey [
 	self assert: dictionary size equals: 1.
 	self assert: (dictionary at: a) equals: 1.
 	refusal := [ dictionary at: #a put: 2 ] on: InvalidArgument do: [ :e | e return: e messageText ].
-	self assert: refusal equals: 'WeakIdentityKeyDictionary refuses a value as a key (an instance of Symbol): a value has no lifetime to end (ADR-023 A.3, D47)'
+	self assert: refusal equals: 'WeakIdentityKeyDictionary refuses a value as a key (an instance of Symbol): a value has no lifetime to end'
 ]
 
 { #category : #tests }

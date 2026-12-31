@@ -135,7 +135,7 @@ x := 1.
 x := x + 1.
 x
 "=> `x` is assigned more than once"
-"=> declare `| var x |` for a mutable cell"
+"=> declare `| var x |` if its value changes"
 ```
 
 Accumulators, loop counters and anything a block assigns are cells:
@@ -175,7 +175,7 @@ The six refusals, by the start of their message:
 | `x` is never assigned | assign it, `\| x := expr \|`, or `\| var x \|` for a `nil` cell |
 
 Also refused: `| var x := 1 |` (a cell takes no initialiser: assign it in a statement) and a store
-into an argument ("arguments are immutable bindings"). A reflective store into a binding
+into an argument ("cannot store into argument x: it keeps its value"). A reflective store into a binding
 (`thisContext tempAt:put:`) fails at run time.
 
 ## 3. What a block takes into another process

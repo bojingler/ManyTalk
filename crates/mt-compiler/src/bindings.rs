@@ -443,7 +443,8 @@ fn verdict(declaration: &Declaration) -> Verdict {
                         PolicyRule::AssignmentInsideBlock,
                         assignment.span,
                         format!(
-                            "`{name}` is an initialised binding and cannot be assigned, here inside a block (ADR-012 §2): declare `| var {name} |` and assign it in a statement"
+                            // ADR-012.
+                            "`{name}` has its value from its declaration and cannot be assigned, here inside a block: declare `| var {name} |` and assign it in a statement"
                         ),
                     )
                 } else {
@@ -451,7 +452,8 @@ fn verdict(declaration: &Declaration) -> Verdict {
                         PolicyRule::ReassignedBinding,
                         assignment.span,
                         format!(
-                            "`{name}` is an initialised binding and cannot be assigned (ADR-012 §2): declare `| var {name} |` and assign it in a statement"
+                            // ADR-012.
+                            "`{name}` has its value from its declaration and cannot be assigned: declare `| var {name} |` and assign it in a statement"
                         ),
                     )
                 };
@@ -475,7 +477,8 @@ fn verdict(declaration: &Declaration) -> Verdict {
                     PolicyRule::UnassignedBinding,
                     declaration.declaration,
                     format!(
-                        "`{name}` is never assigned, but a plain temporary is an assign-once binding (ADR-012 §2): assign it, initialise it (`| {name} := expr |`) or declare `| var {name} |` for a nil cell{hint}"
+                        // ADR-012.
+                        "`{name}` is never assigned, but a temporary without `var` needs its value: assign it, give it one where it is declared (`| {name} := expr |`) or declare `| var {name} |`, which begins with nil{hint}"
                     ),
                 );
             }
@@ -488,7 +491,8 @@ fn verdict(declaration: &Declaration) -> Verdict {
                         PolicyRule::AssignmentInsideBlock,
                         assignment.span,
                         format!(
-                            "`{name}` is assigned inside a block, but a plain temporary is bound by an assignment statement of its own scope (ADR-012 §2): declare `| var {name} |` for a mutable cell"
+                            // ADR-012.
+                            "`{name}` is assigned inside a block, but a temporary without `var` gets its value in a statement of its own scope: declare `| var {name} |` if its value changes"
                         ),
                     );
                 }
@@ -497,7 +501,8 @@ fn verdict(declaration: &Declaration) -> Verdict {
                         PolicyRule::AssignmentInExpression,
                         assignment.span,
                         format!(
-                            "`{name}` is assigned inside an expression, but a plain temporary is bound by an assignment statement of its own (`{name} := expr.`, ADR-012 §2): make the assignment a statement or declare `| var {name} |`"
+                            // ADR-012.
+                            "`{name}` is assigned inside an expression, but a temporary without `var` gets its value in a statement of its own (`{name} := expr.`): make the assignment a statement or declare `| var {name} |`"
                         ),
                     );
                 }
@@ -506,7 +511,8 @@ fn verdict(declaration: &Declaration) -> Verdict {
                         PolicyRule::ReassignedBinding,
                         assignment.span,
                         format!(
-                            "`{name}` is assigned more than once, but a plain temporary is an assign-once binding (ADR-012 §2): declare `| var {name} |` for a mutable cell"
+                            // ADR-012.
+                            "`{name}` is assigned more than once, but a temporary without `var` gets its value once: declare `| var {name} |` if its value changes"
                         ),
                     );
                 }
@@ -537,7 +543,8 @@ fn early_read(name: &str, read: &Event, initialised: bool) -> Verdict {
             PolicyRule::CaptureBeforeAssignment,
             read.span,
             format!(
-                "a block references `{name}` before {what} and would capture nil (ADR-012 §2): {fix}"
+                // ADR-012.
+                "a block references `{name}` before {what} and would capture nil: {fix}"
             ),
         )
     } else {
@@ -545,7 +552,8 @@ fn early_read(name: &str, read: &Event, initialised: bool) -> Verdict {
             PolicyRule::UseBeforeAssignment,
             read.span,
             format!(
-                "`{name}` is read before {what}, but it is an immutable binding (ADR-012 §2): {fix}"
+                // ADR-012.
+                "`{name}` is read before {what}, when it has no value yet: {fix}"
             ),
         )
     }

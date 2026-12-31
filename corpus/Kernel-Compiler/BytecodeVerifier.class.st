@@ -204,8 +204,9 @@ BytecodeVerifier >> outerSlotIn: aChain pc: pc level: aLevel index: anIndex [
 
 { #category : #checks }
 BytecodeVerifier >> checkMutable: aTempDecl pc: pc what: aString [
+	"ADR-004."
 	aTempDecl isMutable ifFalse: [
-		^ self fail: #ImmutableStore pc: pc problem: 'store into ' , aString , ' ' , aTempDecl name asString , ' which is an ' , aTempDecl label , ' (immutable binding, ADR-004)' ]
+		^ self fail: #ImmutableStore pc: pc problem: 'store into ' , aString , ' ' , aTempDecl name asString , ' which is an ' , aTempDecl label , ' (immutable binding)' ]
 ]
 
 { #category : #checks }

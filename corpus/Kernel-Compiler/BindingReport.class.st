@@ -141,11 +141,11 @@ BindingReport >> decideInitialised: assignments reads: reads in: aSource [
 		^ (assignment at: 4)
 			ifTrue: [
 				self violate: #assignmentInsideBlock
-					problem: '`' , name asString , '` is an initialised binding and cannot be assigned, here inside a block (ADR-012 §2): declare `| var ' , name asString , ' |` and assign it in a statement'
+					problem: '`' , name asString , '` has its value from its declaration and cannot be assigned, here inside a block: declare `| var ' , name asString , ' |` and assign it in a statement'
 					start: (assignment at: 2) end: (assignment at: 3) in: aSource ]
 			ifFalse: [
 				self violate: #reassignedBinding
-					problem: '`' , name asString , '` is an initialised binding and cannot be assigned (ADR-012 §2): declare `| var ' , name asString , ' |` and assign it in a statement'
+					problem: '`' , name asString , '` has its value from its declaration and cannot be assigned: declare `| var ' , name asString , ' |` and assign it in a statement'
 					start: (assignment at: 2) end: (assignment at: 3) in: aSource ] ].
 	limit := boundAt isNil ifTrue: [ declarationEnd ] ifFalse: [ boundAt ].
 	early := reads detect: [ :each | (each at: 2) < limit ] ifNone: [ nil ].
@@ -162,20 +162,20 @@ BindingReport >> decidePlain: assignments reads: reads in: aSource [
 			ifTrue: [ '; an initialiser is a primary, so `| x := self ' , name asString , ' |` declares `x := self` and a temporary `' , name asString , '`: write `| x := (self ' , name asString , ') |`' ]
 			ifFalse: [ '' ].
 		^ self violate: #unassignedBinding
-			problem: '`' , name asString , '` is never assigned, but a plain temporary is an assign-once binding (ADR-012 §2): assign it, initialise it (`| ' , name asString , ' := expr |`) or declare `| var ' , name asString , ' |` for a nil cell' , hint
+			problem: '`' , name asString , '` is never assigned, but a temporary without `var` needs its value: assign it, give it one where it is declared (`| ' , name asString , ' := expr |`) or declare `| var ' , name asString , ' |`, which begins with nil' , hint
 			start: declarationStart end: declarationEnd in: aSource ].
 	assignments doWithIndex: [ :assignment :position |
 		(assignment at: 4) ifTrue: [
 			^ self violate: #assignmentInsideBlock
-				problem: '`' , name asString , '` is assigned inside a block, but a plain temporary is bound by an assignment statement of its own scope (ADR-012 §2): declare `| var ' , name asString , ' |` for a mutable cell'
+				problem: '`' , name asString , '` is assigned inside a block, but a temporary without `var` gets its value in a statement of its own scope: declare `| var ' , name asString , ' |` if its value changes'
 				start: (assignment at: 2) end: (assignment at: 3) in: aSource ].
 		(assignment at: 1) == #assignmentExpression ifTrue: [
 			^ self violate: #assignmentInExpression
-				problem: '`' , name asString , '` is assigned inside an expression, but a plain temporary is bound by an assignment statement of its own (`' , name asString , ' := expr.`, ADR-012 §2): make the assignment a statement or declare `| var ' , name asString , ' |`'
+				problem: '`' , name asString , '` is assigned inside an expression, but a temporary without `var` gets its value in a statement of its own (`' , name asString , ' := expr.`): make the assignment a statement or declare `| var ' , name asString , ' |`'
 				start: (assignment at: 2) end: (assignment at: 3) in: aSource ].
 		position > 1 ifTrue: [
 			^ self violate: #reassignedBinding
-				problem: '`' , name asString , '` is assigned more than once, but a plain temporary is an assign-once binding (ADR-012 §2): declare `| var ' , name asString , ' |` for a mutable cell'
+				problem: '`' , name asString , '` is assigned more than once, but a temporary without `var` gets its value once: declare `| var ' , name asString , ' |` if its value changes'
 				start: (assignment at: 2) end: (assignment at: 3) in: aSource ] ].
 	statement := assignments first.
 	early := reads detect: [ :each | (each at: 2) < (statement at: 3) ] ifNone: [ nil ].
@@ -194,11 +194,11 @@ BindingReport >> earlyRead: anEvent initialised: aBoolean in: aSource [
 	^ (anEvent at: 4)
 		ifTrue: [
 			self violate: #captureBeforeAssignment
-				problem: 'a block references `' , name asString , '` before ' , what , ' and would capture nil (ADR-012 §2): ' , fix
+				problem: 'a block references `' , name asString , '` before ' , what , ' and would capture nil: ' , fix
 				start: (anEvent at: 2) end: (anEvent at: 3) in: aSource ]
 		ifFalse: [
 			self violate: #useBeforeAssignment
-				problem: '`' , name asString , '` is read before ' , what , ', but it is an immutable binding (ADR-012 §2): ' , fix
+				problem: '`' , name asString , '` is read before ' , what , ', when it has no value yet: ' , fix
 				start: (anEvent at: 2) end: (anEvent at: 3) in: aSource ]
 ]
 

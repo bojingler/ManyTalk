@@ -116,7 +116,7 @@ impl Interpreter {
                         }
                         let tag = self.authority.persistable_region(region).map_err(|what| {
                             format!(
-                                "{} holds {what}, which an image cannot carry (M3 saves plain actor regions only)",
+                                "{} holds {what}, which an image cannot carry: it saves plain actor regions only",
                                 self.actor_label(heap, aid)
                             )
                         })?;

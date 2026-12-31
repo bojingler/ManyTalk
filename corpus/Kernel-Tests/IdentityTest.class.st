@@ -103,7 +103,7 @@ IdentityTest >> testNilTrueAndFalseTakeNoNewVersion [
 		refusal := [ Behavior primDefine: { #name -> pair key. #superclass -> pair value. #kind -> #value } ]
 			on: InvalidDeclaration
 			do: [ :e | e return: e messageText ].
-		self assert: refusal equals: 'name: #' , pair key , ' takes no new version (D190): nil, true and false are the one instance of their class each, by definition, and a version''s instances would answer as they do while the identity test takes them for other objects' ].
+		self assert: refusal equals: 'name: #' , pair key , ' takes no new version: nil, true and false are the one instance of their class each, by definition, and a version''s instances would answer as they do while the identity test takes them for other objects' ].
 	self assert: nil class == UndefinedObject.
 	self assert: true class == True.
 	self assert: false class == False.

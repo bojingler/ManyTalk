@@ -77,7 +77,8 @@ impl ProjectArgs {
     pub fn check(&self) -> Result<(), String> {
         if self.kernel.is_some() && self.project.is_none() {
             return Err(
-                "`--kernel` needs `--project`: it names the kernel's corpus an application project is built over (ADR-035 B.2)"
+                // ADR-035 B.2.
+                "`--kernel` needs `--project`: it names the kernel's corpus an application project is built over"
                     .to_string(),
             );
         }

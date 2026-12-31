@@ -245,5 +245,5 @@ WeakIdentitySet >> storeElement: anObject [
 { #category : #private }
 WeakIdentitySet >> refuseValue: aValue [
 	"A value is refused at the store (ADR-023 A.3, the owner's decision D47)."
-	^ InvalidArgument signal: self class name , ' refuses a value (an instance of ' , aValue class name , '): a value has no lifetime to end (ADR-023 A.3, D47)'
+	^ InvalidArgument signal: self class name , ' refuses a value (an instance of ' , aValue class name , '): a value has no lifetime to end'
 ]

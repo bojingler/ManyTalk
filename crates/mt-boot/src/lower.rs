@@ -2267,8 +2267,7 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
             .capture_plan
             .ok_or_else(|| LowerError::MissingClass {
                 name: "CapturePlan".to_string(),
-                needed_for: "capture-plan literals (a literal under: plan, ADR-022 J row 3)"
-                    .to_string(),
+                needed_for: "capture-plan literals (a literal under: plan)".to_string(),
             })?;
         let mut symbols = Vec::with_capacity(names.len());
         for name in names {

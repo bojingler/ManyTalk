@@ -714,9 +714,9 @@ Behavior class >> privateSealDefined: aClass [
 	"aClass privateSealDefined without a message to aClass (behaviorModifyOf, the row classSeal;
 	slice WS-K44): the class side of a class Behavior primDefine: answered and nothing has bound
 	yet is sealed, as Class >> privateSealDefined says, so that a class side defining
-	privateSealDefined keeps no definition from completing."
+	privateSealDefined keeps no definition from completing. ADR-021 C.3."
 	<primitive: #behaviorModifyOf>
-	^ self error: 'only a class defined and not yet bound is sealed here (ADR-021 C.3)'
+	^ self error: 'only a class defined and not yet bound is sealed here'
 ]
 
 { #category : #'class definition' }
@@ -725,11 +725,11 @@ Behavior class >> privateBind: aClass [
 	WS-K44): aClass linked into its superclass's subclasses and its name bound, or rebound for a
 	new version, in one publication, as Class >> privateBind says and refuses, nothing announced;
 	PackageManager's sequences call me under their own record. Sent from elsewhere outside the
-	build's load step, the class's primBind announces it."
+	build's load step, the class's primBind announces it. ADR-021 C.3."
 	<primitive: #behaviorModifyOf>
 	((Behavior isClass: aClass) and: [ (Behavior isMeta: aClass) not ]) ifFalse: [ ^ InvalidArgument signal: 'privateBind: takes a class' ].
 	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ aClass primBind ].
-	^ self error: 'cannot bind ', (Behavior nameOf: aClass), ': a class is bound once, after privateSealDefined, under a name that is free or names a class (ADR-021 C.3)'
+	^ self error: 'cannot bind ', (Behavior nameOf: aClass), ': a class is bound once, after privateSealDefined, under a name that is free or names a class'
 ]
 
 { #category : #'class definition' }
@@ -738,9 +738,9 @@ Behavior class >> privateSealClassSideOf: aClass [
 	bindingsSeal; slice WS-K44): the boot phase's seal of a class side, which Smalltalk
 	bootstrapSeal runs for every class, so that a class side defining privateSealClassSide — an
 	application's under build --project — leaves none unsealed. It fails anywhere but the boot
-	process."
+	process. ADR-014."
 	<primitive: #behaviorModifyOf>
-	^ self error: 'class-side state is sealed by the boot phase and code modification only (ADR-014)'
+	^ self error: 'class-side state is sealed by the boot phase and code modification only'
 ]
 
 { #category : #'class definition' }

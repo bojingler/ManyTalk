@@ -70,10 +70,10 @@ MethodCompiler class >> compile: aString in: aBehavior classified: aSymbolOrNil 
 	compiler's line:column: message, a source that is not a String or a scope that is not a class
 	or a metaclass CompilationError as Compiler's primitive fallback words it; code modification,
 	refused before effect inside a transaction and in a write-once rule (§4.9.5) — before compiling, as the Rust path's effect gate
-	refuses even a source that does not compile."
+	refuses even a source that does not compile. ADR-019 H.1."
 	| model |
 	Transaction restrictsEffects ifTrue: [
-		^ TransactionEffectError signal: '#compile:in:classified: (MethodCompiler, primitive compiledMethodAssemble) inside a transaction or the initialization rule of a write-once binding: code modification, refused before effect (§28.3; ADR-019 H.1)' ].
+		^ TransactionEffectError signal: '#compile:in:classified: inside a transaction or the initialization rule of a write-once binding: code is not changed there (§28.3), so nothing was compiled; compile it afterwards' ].
 	(aString isString and: [ aString isSymbol not and: [ Behavior isClass: aBehavior ] ])
 		ifFalse: [ ^ CompilationError signal: 'cannot compile: ' , aString printString ].
 	model := [ self modelFor: aString in: aBehavior ] on: CompileError do: [ :error |

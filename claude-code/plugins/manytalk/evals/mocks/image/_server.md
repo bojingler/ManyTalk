@@ -38,14 +38,14 @@ the tool's reply text. A tool error is a text that begins with its tag (`evaluat
   sources below: `Integer`, `Object`, `String`, …):
   - with a category that is not `*Shapes` or `*Shapes-Tests`: `refused: a method filed under
     <category> in <Class> would belong to the kernel's package <Package>, whose files a project
-    never writes (ADR-035 B.5): file it under an extension category of an application package
+    never writes: file it under an extension category of an application package
     (*Shapes), which writes it to that package's <Class>.extension.st`;
   - with a selector the class or one of its superclasses already defines (`printString`,
     `printOn:`, `=`, `hash`, `+`, `isZero`, `even`, `factorial`, `gcd:` and every other ordinary
     Smalltalk selector of the kernel): `refused: <Class> >> <selector> would override <Definer> >>
     <selector>, a method of the kernel's package <Package>: an extension of a kernel class adds
     only a selector the class does not understand from the kernel, since an override in effect
-    would change the kernel for every process of the image (ADR-035 B.5; D119 question 4).
+    would change the kernel for every process of the image.
     Choose a selector of your own`;
   - otherwise it is saved, written to `Shapes/<Class>.extension.st`.
   `remove_method`, `remove_protocol`, `define_class` and `remove_class` on a kernel class or
@@ -59,8 +59,8 @@ the tool's reply text. A tool error is a text that begins with its tag (`evaluat
   and on an existing package's base `{"name":"Shapes","epoch":2,"change":"packageChanged","base":"p2.902558147","warnings":[],"written":["Shapes/package.st"]}`.
   A method source that does not parse answers `compileFailed: <line>:<column>: <what was
   expected>`. A plain temporary assigned twice, or inside a block, answers `compileFailed:
-  <line>:<column>: `t` is assigned more than once, but a plain temporary is an assign-once binding
-  (ADR-012 §2): declare `| var t |` for a mutable cell`.
+  <line>:<column>: `t` is assigned more than once, but a temporary without `var` gets its value
+  once: declare `| var t |` if its value changes`.
 - Browsing replies: `method_source` answers `"Square >> area, category 'measuring', base 'm0.2282386112'"`, a
   line break and the source. `describe_class` answers the class's Tonel header, its comment in
   double quotes, then `instance side:` and `class side:` with one line per protocol

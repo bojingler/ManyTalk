@@ -1044,7 +1044,7 @@ impl ServicePool {
         if self.shared.is_exposed(addr.ip()) {
             return Err(NetError::new(
                 NetErrorKind::RemoteBindingRefused,
-                "adopting a listener on an address other than loopback is refused (ADR-008)",
+                "adopting a listener on an address other than loopback is refused",
             ));
         }
         listener.set_nonblocking(true)?;
@@ -1465,7 +1465,8 @@ impl Shared {
         self.places.closed(handle);
         NetError::new(
             NetErrorKind::NotSecured,
-            "a connection beyond loopback carries nothing before it is secured (ADR-008); it is \
+            // ADR-008.
+            "a connection beyond loopback carries nothing before it is secured; it is \
              closed",
         )
     }
@@ -1475,14 +1476,15 @@ impl Shared {
         if exposed && !lock(&self.reach).listen.contains(&addr) {
             return Err(NetError::new(
                 NetErrorKind::RemoteBindingRefused,
-                "listening on an address other than loopback is refused unless it is granted \
-                 (ADR-008)",
+                // ADR-008.
+                "listening on an address other than loopback is refused unless it is granted",
             ));
         }
         if exposed && lock(&self.listen_rule).is_some() {
             return Err(NetError::new(
                 NetErrorKind::RemoteBindingRefused,
-                "a listener that reads a request before its accept is on loopback (ADR-008)",
+                // ADR-008.
+                "a listener that reads a request before its accept is on loopback",
             ));
         }
         let listener = TcpListener::bind(addr)?;
@@ -1603,8 +1605,7 @@ impl Shared {
         if self.is_exposed(addr.ip()) && !lock(&self.reach).connect.contains(&addr) {
             return Err(NetError::new(
                 NetErrorKind::RemoteBindingRefused,
-                "connecting to an address other than loopback is refused unless it is granted \
-                 (ADR-008)",
+                "connecting to an address other than loopback is refused unless it is granted",
             ));
         }
         if addr.port() == 0 {
@@ -1753,8 +1754,9 @@ impl Shared {
                     let _ = stream.shutdown(net::Shutdown::Both);
                     return Err(NetError::new(
                         NetErrorKind::TimedOut,
+                        // ADR-024 B.12.
                         "a send timed out with its bytes unaccounted for; the connection is shut \
-                         down (ADR-024 B.12)",
+                         down",
                     ));
                 }
                 Err(error) => return Err(error.into()),

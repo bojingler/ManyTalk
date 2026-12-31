@@ -730,7 +730,7 @@ CodeGeneratorTest >> testADynamicClassVariableReadsThroughItsFacilityAndRefusesA
 	error := [ self formsModel: 'set Current := 3' meta: false forms: true ] on: PolicyError do: [ :e | e return: e ].
 	self assert: (error isKindOf: PolicyError).
 	self assert: error rule equals: #storeIntoDynamicBinding.
-	self assert: error messageText equals: '1:5: cannot store into Current: it is a dynamic binding (ADR-021 F.1, §6.3), bound for an extent with `Current value: x during: [ ... ]`, never stored into'.
+	self assert: error messageText equals: '1:5: cannot store into Current: it is a dynamic binding (§6.3), bound for an extent with `Current value: x during: [ ... ]`, never stored into'.
 	self assert: (error excerptIn: 'set Current := 3') equals: 'Current'.
 	self should: [ (CodeGenerator context: (self formsContext: false forms: true) policy: #immutable) compileDoIt: (Parser parseDoIt: 'Current := 3') ] raise: PolicyError.
 	doit := (CodeGenerator context: (self formsContext: false forms: true) policy: #immutable) compileDoIt: (Parser parseDoIt: 'Current').

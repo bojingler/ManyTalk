@@ -2747,7 +2747,7 @@ McpEndpoint >> describeItem: anItem [
 
 { #category : #journal }
 McpEndpoint >> reinstallOne: anItem [
-	"Install anItem — a method an evaluation installed: { kind, className, side, selector, category, source } — again, compiled by the image's compiler, never evaluated (J.3); answer nil, or why it was skipped."
+	"Install anItem — a method an evaluation installed: { kind, className, side, selector, category, source } — again, compiled by the image's compiler, never evaluated (J.3); answer nil, or why it was skipped. ADR-035 B.5."
 	| class behavior selector kind application |
 	class := Smalltalk at: (anItem at: 'className') asSymbol ifAbsent: [ nil ].
 	(class ~~ nil and: [ (Behavior isClass: class) ]) ifFalse: [ ^ 'the class ', (anItem at: 'className'), ' is gone' ].
@@ -2759,7 +2759,7 @@ McpEndpoint >> reinstallOne: anItem [
 		method := Behavior methodOf: behavior at: selector.
 		method isNil ifTrue: [ ^ 'already absent' ].
 		(application notNil and: [ session isKernelPackage: (session packageOfMethodIn: behavior category: method category) among: application ]) ifTrue: [
-			^ 'a method of the kernel: under a project an evaluation''s removal of it is not repeated (ADR-035 B.5)' ].
+			^ 'a method of the kernel: under a project an evaluation''s removal of it is not repeated' ].
 		Behavior in: behavior removeSelector: selector.
 		^ nil ].
 	(kind = 'methodAdded' and: [ Behavior includesSelector: selector in: behavior ]) ifTrue: [ ^ 'the files define ', selector printString, ' now' ].
@@ -2957,18 +2957,18 @@ McpEndpoint >> checkFloor [
 			at: 'writes' put: false;
 			at: 'readOnly' put: words;
 			at: 'before' put: floorBefore;
-			at: 'text' put: 'The project''s writer changed (ADR-035 K.7): ', words, ' writes it now, and this process still serves it read-only: every write is refused.';
+			at: 'text' put: 'The project''s writer changed: ', words, ' writes it now, and this process still serves it read-only: every write is refused.';
 			yourself ]
 ]
 
 { #category : #floor }
 McpEndpoint >> tookOverNote: aSetAsideOrNil [
-	"What the reply after the take-over says (slice WS-MV10): this process writes the project now, the writer before that ended, whether the change journal records, the writer this endpoint's changes are written as (D144, D146), and the files the writer before changed that this image has not taken in — each refused until it is taken in with adopt_changes, after the user's approval, or the server restarts from the files —; since the slice's review, aSetAsideOrNil, where the session the writer before left without its stop was set aside, unrecovered, with what that loses."
+	"What the reply after the take-over says (slice WS-MV10): this process writes the project now, the writer before that ended, whether the change journal records, the writer this endpoint's changes are written as (D144, D146), and the files the writer before changed that this image has not taken in — each refused until it is taken in with adopt_changes, after the user's approval, or the server restarts from the files —; since the slice's review, aSetAsideOrNil, where the session the writer before left without its stop was set aside, unrecovered, with what that loses. ADR-035 K.7."
 	| diverged text |
 	diverged := self divergedInformation.
 	text := StringBuilder new.
 	text
-		nextPutAll: 'This process writes the project now (ADR-035 K.7): ';
+		nextPutAll: 'This process writes the project now: ';
 		nextPutAll: floorBefore;
 		nextPutAll: ' ended, and this process took writing over'.
 	journal notNil ifTrue: [ text nextPutAll: '; its change journal records from here on' ].
@@ -3131,7 +3131,7 @@ McpEndpoint >> textOfFiles: aComparison [
 
 { #category : #journal }
 McpEndpoint >> textOfFiles: aComparison conflicts: someConflicts [
-	"The rewind's detection as a sentence (J.7): what differs, the unit the files match, and — for a refused call — the files of its target that differ and the ways on."
+	"The rewind's detection as a sentence (J.7): what differs, the unit the files match, and — for a refused call — the files of its target that differ and the ways on. ADR-035 K.8."
 	| text list matched |
 	list := [ :key | | paths shown |
 		paths := aComparison at: key ifAbsent: [ #() ].
@@ -3145,7 +3145,7 @@ McpEndpoint >> textOfFiles: aComparison conflicts: someConflicts [
 	(aComparison at: 'more' ifAbsent: [ 0 ]) > 0 ifTrue: [ text nextPutAll: ' and '; nextPutAll: (aComparison at: 'more') printString; nextPutAll: ' more;' ].
 	matched := aComparison at: 'unit' ifAbsent: [ nil ].
 	matched isNil
-		ifTrue: [ text nextPutAll: ' they match no unit. adopt_changes takes their changes into the image (the user approves; ADR-035 K.8), and rewind_image rebuilds the image from the last unit, keeping these files as they are (force restores them).' ]
+		ifTrue: [ text nextPutAll: ' they match no unit. adopt_changes takes their changes into the image (the user approves), and rewind_image rebuilds the image from the last unit, keeping these files as they are (force restores them).' ]
 		ifFalse: [ text nextPutAll: ' the files are unit '; nextPutAll: matched printString; nextPutAll: '''s. rewind_image { unit: '; nextPutAll: matched printString; nextPutAll: ' } rebuilds the image from them, and replay_unit undoes it.' ].
 	someConflicts isEmpty
 		ifTrue: [ text nextPutAll: ' A code change of another target goes on; no unit closes until the files and the image agree: tell the user which files differ and ask how to go on.' ]
@@ -3236,7 +3236,7 @@ McpEndpoint >> rewindImage: aCall [
 	| target |
 	journal isNil ifTrue: [ ^ self fail: aCall tag: 'unavailable' text: 'no change journal is kept here: rewind_image needs manytalk mcp --project' ].
 	(host at: 'transport' ifAbsent: [ nil ]) = 'stdio' ifFalse: [
-		^ self fail: aCall tag: 'unavailable' text: 'rewind_image restarts the image, which manytalk serve --mcp does not do in place yet (WS-RJ2 keeps its listener across a restart): stop the server and start it again — its start recovers a session a crash left —, or rebuild by hand' ].
+		^ self fail: aCall tag: 'unavailable' text: 'rewind_image restarts the image, which manytalk serve --mcp cannot do in place: stop the server and start it again — its start recovers a session a crash left —, or rebuild by hand' ].
 	target := (aCall argument: 'unit') ifNil: [ (self compareFiles ifNil: [ Dictionary new ]) at: 'unit' ifAbsent: [ nil ] ].
 	(target notNil and: [ target < 0 or: [ target >= unit ] ]) ifTrue: [
 		^ self fail: aCall tag: 'notFound' text: 'unit ', target printString, ' is not closed: the open unit is ', unit printString ].
@@ -4325,7 +4325,7 @@ McpEndpoint >> namedWriterOf: aCall [
 
 { #category : #approval }
 McpEndpoint >> writerEntryOf: aTarget [
-	"The entry of aTarget's latest writer: the one I recorded, or — for a method or a class of the image's own code that nobody changed since the build loaded it (SystemChangeNotifier isImageMethod:side:selector:, isImageName:) and, since slice WS-K42, such a package's record (isImagePackageRecord:) — the image's (the administrator's decision D143), so that a write of it asks the user as a write of another writer's version does; nil otherwise."
+	"The entry of aTarget's latest writer: the one I recorded, or — for a method or a class of the image's own code that nobody changed since the build loaded it (SystemChangeNotifier isImageMethod:side:selector:, isImageName:) and, since slice WS-K42, such a package's record (isImagePackageRecord:) — the image's, so that a write of it asks the user as a write of another writer's version does; nil otherwise."
 	| kind image |
 	(lastWriters at: (aTarget at: 'key') ifAbsent: [ nil ]) ifNotNil: [ :entry | ^ entry ].
 	kind := aTarget at: 'kind'.

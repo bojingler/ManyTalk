@@ -116,7 +116,7 @@ impl std::fmt::Display for ImageError {
             ),
             ImageError::FrozenRegion => f.write_str(
                 "cannot save: the heap holds a frozen code region, and a running image's save, \
-                 which would thaw it first, is not built (ADR-033 G.5)",
+                 which would thaw it first, is not built",
             ),
         }
     }

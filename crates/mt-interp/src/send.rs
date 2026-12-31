@@ -1999,9 +1999,8 @@ impl Interpreter {
     /// The effect gate's refusal (ADR-019 H.1; §16.6, §4.11.5; WS-T1.3): the send of `selector`,
     /// whose method's primitive `entry` is `Forbidden` or `Staged`, signals
     /// `TransactionEffectError` inside the attempt before the primitive runs — its receiver and
-    /// arguments, from `base - 1` on, dropped from the stack untouched — naming the selector and
-    /// the primitive, and for a `Staged` one the stage that provides it. The exception is an
-    /// ordinary one of the attempt: a handler inside may handle it, else it crosses and aborts.
+    /// arguments, from `base - 1` on, dropped from the stack untouched — naming the selector and what
+    /// to do instead. The exception is an ordinary one of the attempt: a handler inside may handle it, else it crosses and aborts.
     fn refuse_effect(
         &mut self,
         heap: &mut Heap,
@@ -2013,31 +2012,34 @@ impl Interpreter {
         let selector = rt_bytes(heap, selector)
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
             .unwrap_or_default();
-        let place = if process.attempt.is_some() {
-            "inside a transaction"
+        let (place, instead) = if process.attempt.is_some() {
+            (
+                "inside a transaction",
+                "do it after the transaction, with its answer (§16.6)",
+            )
         } else {
-            "inside the initialization rule of a write-once binding, which is held to a transaction's effect rules (§4.9.5)"
+            (
+                "inside the initialization rule of a write-once binding",
+                "such a rule may do only what a transaction may (§4.9.5)",
+            )
         };
         let message = match entry.tx {
-            TxClass::Staged => format!(
-                "#{selector} (primitive {}) {place}: a structured transaction-compatible operation, available inside a transaction only through closed child transactions, which arrive with stage 6 (ADR-019 G, H.1; §4.11.5)",
-                entry.name
-            ),
-            // ADR-020 H.7 (§10.6; slice WS-F4.1): the task scopes' rows name why no general task
-            // scope is transaction-compatible, beside the forms that are.
+            // ADR-019 G.
+            TxClass::Staged => format!("#{selector} {place}: ManyTalk does not do it there yet"),
+            // ADR-020 H.7 (§10.6; slice WS-F4.1): why no general task scope is
+            // transaction-compatible, beside the forms that are: an extension would have to define its
+            // ordering, joins, cycles, rollback scopes and visibility.
             _ if TASK_SCOPE_PRIMITIVES.contains(&entry.name) => format!(
-                "#{selector} (primitive {}) {place}: no general task scope inside a transaction (§10.6) — an extension would have to define its ordering, joins, cycles, rollback scopes and visibility —; parallelCollect:, parallelDo: and the reductions are transaction-compatible (ADR-020 H.7)",
-                entry.name
+                "#{selector} {place}: there is no task scope there (§10.6); parallelCollect:, parallelDo: and the reductions work there"
             ),
             // §4.16.1, §4.16.5: whatever the lease — ordinary, transaction-local or returned —, and
             // whoever asks: the message names what returns it.
             _ if entry.name == "leaseReturn" => format!(
-                "#{selector} (primitive {}) inside a transaction: no lease is returned there, refused before effect and its grant in force (§4.16.1) — an ordinary lease is returned outside the transaction or by its holder's settlement, a transaction-local one by its child's (§4.16.5)",
-                entry.name
+                "#{selector} inside a transaction: no lease is returned there, and this one stays in force (§4.16.1); an ordinary lease is returned outside the transaction or when its holder ends, a transaction-local one when its child ends"
             ),
+            // ADR-019 H.1.
             _ => format!(
-                "#{selector} (primitive {}) {place}: an effect without a transactional variant, refused before effect (ADR-019 H.1; §16.6, §4.11.5)",
-                entry.name
+                "#{selector} {place}: it could not be undone, so nothing was done; {instead}"
             ),
         };
         process.stack.truncate(base - 1);

@@ -2576,7 +2576,7 @@ ToolSessionTest >> testUnderAProjectTheKernelsPackagesAreMarkedForTheForm [
 	self assert: false equals: ((self entryNamed: 'Web-Tools' in: listed) at: 'kernel').
 	record := (self ask: session op: 'code.package' args: (self args: { 'name'. 'Kernel-Objects' })) at: 'result'.
 	self assert: true equals: (record at: 'kernel').
-	self assert: ((record at: 'kernelText') includesSubstring: 'ADR-035 B.5').
+	self assert: ((record at: 'kernelText') includesSubstring: 'which a project never changes').
 	self assert: false equals: (((self ask: session op: 'code.package' args: (self args: { 'name'. 'Web-Tools' })) at: 'result') at: 'kernel').
 	listed := (self ask: (ToolSession on: connection) op: 'code.packages' args: Dictionary new) at: 'result'.
 	self deny: (listed anySatisfy: [ :each | each includesKey: 'kernel' ])
@@ -3240,7 +3240,7 @@ ToolSessionTest >> assertRefusedKernel: aReply [
 	| error |
 	error := self errorOf: aReply.
 	self assert: { 'refused'. 'kernel' } equals: { error at: 'tag'. error at: 'reason' }.
-	self assert: ((error at: 'text') includesSubstring: 'ADR-035 B.5').
+	self assert: ((error at: 'text') includesSubstring: 'kernel').
 	^ error
 ]
 

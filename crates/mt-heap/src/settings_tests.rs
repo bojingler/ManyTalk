@@ -263,7 +263,12 @@ fn never_is_refused_while_the_copy_would_not_fit() {
         matches!(refused, Err(SettingRefused::CeilingBelowTwiceLive { .. })),
         "{refused:?}"
     );
-    assert!(refused.unwrap_err().to_string().contains("C.3"));
+    assert!(
+        refused
+            .unwrap_err()
+            .to_string()
+            .contains("below twice the live words")
+    );
     assert_eq!(heap.compaction(), Compaction::Always);
 }
 

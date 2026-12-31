@@ -59,7 +59,8 @@ impl std::fmt::Display for StripeCountError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "`{}` is not a power of two between {} and {} (the orec stripes, ADR-019 D.1)",
+            // ADR-019 D.1.
+            "`{}` is not a power of two between {} and {} (the orec stripes)",
             self.0,
             StripeTable::MIN_STRIPES,
             StripeTable::MAX_STRIPES

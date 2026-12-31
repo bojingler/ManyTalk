@@ -2,11 +2,11 @@
 Consequences; ADR-021 B.1): the rules mt_compiler's code generator enforces on top of the grammar,
 with its messages word for word, signalled as a PolicyError naming the rule —
 
-	^ x. y                          #statementAfterReturn    statement after ^ is unreachable
+	^ x. y                          #statementAfterReturn    statement after ^ is unreachable: ^ ends the method
 	{ 1. ^ 2 }                      #returnInBraceArray      ^ cannot be an element of a brace array
 	x true, x nil, x false          #reservedWordSelector    true is a literal, not a selector
 	arg := 1, a binding-block parameter or loop variable assigned
-	                                #cannotStoreIntoArgument cannot store into argument a: arguments are immutable bindings (ADR-004, §6.8.4)
+	                                #cannotStoreIntoArgument cannot store into argument a: it keeps its value (§6.8.4)
 	self := 1 (hand-built trees)    #cannotStoreIntoReservedWord
 	<primitive: 60>                 #numberedPrimitive       primitive 60 is numbered; ManyTalk primitives are named
 	t := super                      #superAsValue            super can only be the receiver of a message
@@ -153,10 +153,11 @@ PolicyRules >> checkStatements: anArray [
 
 { #category : #checking }
 PolicyRules >> checkReturns: anArray [
+	"ADR-004."
 	1 to: anArray size - 1 do: [ :index |
 		(anArray at: index) isReturnNode ifTrue: [
 			^ self violate: #statementAfterReturn
-				problem: 'statement after ^ is unreachable (ManyTalk policy, ADR-004)'
+				problem: 'statement after ^ is unreachable: ^ ends the method; remove the statement or the ^'
 				at: (anArray at: index + 1) ] ]
 ]
 
@@ -173,10 +174,10 @@ PolicyRules >> checkExpression: aNode [
 
 { #category : #checking }
 PolicyRules >> checkVariable: aVariableNode [
-	"super is a receiver, never a value (Compiler::push_variable)."
+	"super is a receiver, never a value (Compiler::push_variable). ADR-004."
 	(aVariableNode isVariableNamed: #super) ifTrue: [
 		self violate: #superAsValue
-			problem: 'super can only be the receiver of a message (ManyTalk policy, ADR-004)'
+			problem: 'super can only be the receiver of a message; write self for the object'
 			at: aVariableNode ]
 ]
 
@@ -196,17 +197,18 @@ PolicyRules >> checkAssignment: anAssignmentNode [
 
 { #category : #checking }
 PolicyRules >> refuseStoreInto: aVariableNode as: aString [
+	"ADR-004."
 	self violate: #cannotStoreIntoArgument
-		problem: 'cannot store into ' , aString , ' ' , aVariableNode name asString , ': arguments are immutable bindings (ADR-004, §6.8.4)'
+		problem: 'cannot store into ' , aString , ' ' , aVariableNode name asString , ': it keeps its value (§6.8.4); use a temporary of your own'
 		at: aVariableNode
 ]
 
 { #category : #checking }
 PolicyRules >> checkSelector: aSymbol kind: aKind at: aNode [
-	"true, false and nil are literals, not unary selectors (Compiler::check_selector)."
+	"true, false and nil are literals, not unary selectors (Compiler::check_selector). ADR-004."
 	(aKind == #unary and: [ Scanner isLiteralWord: aSymbol ]) ifTrue: [
 		self violate: #reservedWordSelector
-			problem: aSymbol asString , ' is a literal, not a selector (ManyTalk policy, ADR-004)'
+			problem: aSymbol asString , ' is a literal, not a selector'
 			at: aNode ]
 ]
 
@@ -322,11 +324,11 @@ PolicyRules >> checkCascade: aCascadeNode [
 
 { #category : #checking }
 PolicyRules >> checkBraceArray: aBraceArrayNode [
-	"No ^ among the elements (Compiler::brace_array), then the elements."
+	"No ^ among the elements (Compiler::brace_array), then the elements. ADR-004."
 	aBraceArrayNode elements do: [ :each |
 		each isReturnNode ifTrue: [
 			^ self violate: #returnInBraceArray
-				problem: '^ cannot be an element of a brace array (ManyTalk policy, ADR-004)'
+				problem: '^ cannot be an element of a brace array'
 				at: each ] ].
 	aBraceArrayNode elements do: [ :each | self checkExpression: each ]
 ]

@@ -391,7 +391,10 @@ fn a_heap_with_a_frozen_region_does_not_save() {
         .save(&mut [&mut persisted], &opened.meta)
         .expect_err("a heap with a frozen region does not save");
     assert_eq!(refused, ImageError::FrozenRegion);
-    assert!(refused.to_string().contains("(ADR-033 G.5)"), "{refused}");
+    assert!(
+        refused.to_string().contains("a frozen code region"),
+        "{refused}"
+    );
     // The heap goes on: a collection after the refusal, the region still there.
     let collections = heap.collections();
     heap.collect(&mut [&mut persisted]);

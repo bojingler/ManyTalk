@@ -70,7 +70,7 @@ PolicyRulesTest >> testReservedWordsAsSelectors [
 	self assertPolicy: 'foo ^ self bar nil' rule: rule excerpt: 'self bar nil'.
 	self assertPolicy: 'foo ^ [ self nil ]' rule: rule excerpt: 'self nil'.
 	error := self violationIn: 'foo ^ self true'.
-	self assert: error problem equals: 'true is a literal, not a selector (ManyTalk policy, ADR-004)'.
+	self assert: error problem equals: 'true is a literal, not a selector'.
 	self assertAccepted: 'foo ^ self nil: 1 true: 2'
 ]
 
@@ -90,7 +90,7 @@ PolicyRulesTest >> testStoresIntoArgumentsAndBindings [
 	self assertPolicy: 'foo 1 to: 3 do: [ :i | true ifTrue: [ i := 0 ] ]' rule: rule excerpt: 'i'.
 	self assertPolicy: 'foo true ifTrue: [ [ :a | a := 1 ] value: 2 ]' rule: rule excerpt: 'a'.
 	error := self violationIn: 'foo: a a := 1'.
-	self assert: error problem equals: 'cannot store into argument a: arguments are immutable bindings (ADR-004, §6.8.4)'.
+	self assert: error problem equals: 'cannot store into argument a: it keeps its value (§6.8.4); use a temporary of your own'.
 	error := self violationIn: 'foo ^ [ :b | b := 2 ] value: 1'.
 	self assert: (error problem includesSubstring: 'binding') description: error problem.
 	error := self violationIn: 'foo 1 to: 3 do: [ :i | i := 0 ]'.
@@ -160,7 +160,7 @@ PolicyRulesTest >> testSuperMustBeAReceiver [
 	self assertPolicy: 'foo ^ [ super ]' rule: rule excerpt: 'super'.
 	self assertPolicy: 'foo ^ self bar: super' rule: rule excerpt: 'super'.
 	error := self violationIn: 'foo ^ super'.
-	self assert: error problem equals: 'super can only be the receiver of a message (ManyTalk policy, ADR-004)'.
+	self assert: error problem equals: 'super can only be the receiver of a message; write self for the object'.
 	self assertAccepted: 'foo ^ super bar: 1; baz'.
 	self assertAccepted: 'foo ^ super bar'
 ]
@@ -181,7 +181,7 @@ PolicyRulesTest >> testMessagesCarryLineAndColumn [
 	| source error |
 	source := 'foo' , (String withAll: { Character lf. Character tab }) , '^ 1.' , (String withAll: { Character lf. Character tab }) , 'self bar'.
 	error := self violationIn: source.
-	self assert: error messageText equals: '3:2: statement after ^ is unreachable (ManyTalk policy, ADR-004)'.
+	self assert: error messageText equals: '3:2: statement after ^ is unreachable: ^ ends the method; remove the statement or the ^'.
 	self assert: (Array with: error line with: error column) equals: #(3 2) asArray.
 	self assert: (Array with: error start with: error end) equals: #(11 19) asArray.
 	self assert: error isBindingRule not.

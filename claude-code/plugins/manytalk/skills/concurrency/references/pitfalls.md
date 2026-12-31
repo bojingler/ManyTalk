@@ -25,8 +25,8 @@ under the reference executor with seed 1.
 | A child writes a read-only literal | `ImmutableError` | lend owned storage instead |
 | A child stores its private object into the owner's graph | `BoundaryViolation` | drop `AllocationRequest private`; select the region around the operation |
 | Two processes update one cell without a transaction | no error: updates are lost | `Transaction atomic: [ … ]` around the read and the write |
-| An effect inside a transaction | `TransactionEffectError: … inside a transaction: an effect without a transactional variant` | move it after the transaction or into `Transaction afterCommit:` |
-| A task scope inside a transaction | `TransactionEffectError: … no general task scope inside a transaction` | `parallelCollect:` / `parallelDo:`, or the scope outside |
+| An effect inside a transaction | `TransactionEffectError: … inside a transaction: it could not be undone, so nothing was done; …` | move it after the transaction or into `Transaction afterCommit:` |
+| A task scope inside a transaction | `TransactionEffectError: … inside a transaction: there is no task scope there …` | `parallelCollect:` / `parallelDo:`, or the scope outside |
 | Expecting a transaction block to run once | the block runs again after a conflict | no external effects inside; `afterCommit:` |
 | `on: MyError do:` around an aborted transaction never runs | the handler outside gets a `TransactionFailure` tagged `#MyError` | declare a typed `#escapeSchema` (lessons.md), or handle `TransactionFailure` |
 | `resume:` on what arrives from an abort | `TransactionBoundaryError: … cannot be resumed` | `return:`, `retry`, `retryUsing:` |
@@ -147,7 +147,7 @@ TaskScope run: [ :scope |
 
 ```smalltalk refused
 Transaction atomic: [ [ 1 + 1 ] future ]
-"=> inside a transaction: an effect without a transactional variant, refused before effect"
+"=> inside a transaction: it could not be undone, so nothing was done"
 ```
 
 ```smalltalk refused

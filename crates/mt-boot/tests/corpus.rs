@@ -195,7 +195,7 @@ fn repository_corpus_plans_and_builds() {
         .filter(|m| mt_bytecode::summary::candidacy(&m.method).may_speculate())
         .count();
     println!(
-        "speculable methods: {} of {} (by their bytecode, ADR-022 B.3)",
+        "speculable methods: {} of {} (by their bytecode)",
         inspected.speculable_methods, inspected.census_methods
     );
     assert_eq!(inspected.census_methods, plan.summary.methods);

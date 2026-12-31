@@ -101,7 +101,7 @@ fn build_inspect_verify_the_corpus() {
     );
     assert!(out.contains("layout version:   16"), "{out}");
     assert!(out.contains("format version:   4"), "{out}");
-    assert!(out.contains("of the ASCII kind (ADR-021 E.4 b)"), "{out}");
+    assert!(out.contains("of the ASCII kind"), "{out}");
     assert!(out.contains("segment 2 (heap)"), "{out}");
     assert!(out.contains("descriptors:      "), "{out}");
     assert!(out.contains("value domains:    next nominal id"), "{out}");
@@ -132,7 +132,7 @@ fn build_inspect_verify_the_corpus() {
     let report = mt_boot::inspect_image(&std::fs::read(&image).unwrap()).unwrap();
     assert!(
         out.contains(&format!(
-            "speculable methods: {} of {} (by their bytecode, ADR-022 B.3)",
+            "speculable methods: {} of {} (by their bytecode)",
             report.speculable_methods, report.methods
         )),
         "{out}"
@@ -375,9 +375,10 @@ fn usage_and_unimplemented_commands() {
     let run_help = manytalk(&["help", "run"]);
     assert!(run_help.status.success());
     for text in [stdout(&help), stdout(&run_help)] {
-        assert!(text.contains("skips the count-up (D107)"), "{text}");
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(text.contains("skips the count-up"), "{text}");
         assert!(
-            text.contains("from about half a GiB live, give the cores less one (D109)"),
+            text.contains("from about half a GiB live, give the cores less one"),
             "{text}"
         );
     }

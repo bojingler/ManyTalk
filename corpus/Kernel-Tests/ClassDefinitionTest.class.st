@@ -1182,10 +1182,10 @@ ClassDefinitionTest >> testAnAbstractValueClassWithFieldsComesFromAFileAlone [
 	classification := self classify: header against: class.
 	self assert: classification is: #descriptorChanging deciding: #(#kind #equalityKey).
 	self deny: classification newVersionPossible.
-	self assert: (classification text includesSubstring: 'a running image defines no abstract value class with fields (ADR-021 C.3)').
+	self assert: (classification text includesSubstring: 'a running image defines no abstract value class with fields').
 	refusal := self refusalOf: (self version: header in: package methods: #()).
 	self assert: #refused equals: refusal tag.
-	self assert: (refusal text includesSubstring: 'a running image defines no abstract value class with fields (ADR-021 C.3)').
+	self assert: (refusal text includesSubstring: 'a running image defines no abstract value class with fields').
 	self assert: (Smalltalk at: class name asSymbol) == class.
 	self assert: (self classify: (self header: class name keys: ', #superclass : #ValueObject, #kind : #abstract') against: class) newVersionPossible
 ]

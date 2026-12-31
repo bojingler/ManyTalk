@@ -1271,7 +1271,7 @@ impl Interpreter {
             heap,
             process,
             class,
-            "the heap refused an allocation under an allocation lease (ADR-018 C.6)",
+            "the heap refused an allocation under an allocation lease",
         )?;
         process.reserved_exhaustion = exception;
         Ok(())

@@ -1343,7 +1343,8 @@ pub fn child_create(
             process,
             call,
             well_known_classes::RESOURCE_EXHAUSTED,
-            "the tag space is exhausted (ADR-018 G.3)",
+            // ADR-018 G.3.
+            "too many regions and loans at once: let some end first",
         );
     }
     if ledger

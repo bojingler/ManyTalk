@@ -810,7 +810,8 @@ pub fn prim_scope_fork(
                     process,
                     call,
                     global_names::INVALID_ARGUMENT,
-                    "a fork block takes no argument or its ChildAuthority (ADR-018 E.1)",
+                    // ADR-018 E.1.
+                    "a fork block takes no argument or its ChildAuthority",
                 );
             }
         }
@@ -1000,7 +1001,8 @@ fn fork_blocks(
             interp,
             heap,
             process,
-            "the tag space is exhausted (ADR-018 G.3)",
+            // ADR-018 G.3.
+            "too many regions and loans at once: let some end first",
         );
     }
     let release = |interp: &Interpreter, credits: u32| interp.authority.return_tag_credits(credits);
@@ -1015,7 +1017,8 @@ fn fork_blocks(
             interp,
             heap,
             process,
-            "the tag space is exhausted for the plan's allocation leases (ADR-018 G.3)",
+            // ADR-018 G.3.
+            "too many regions and loans at once for the plan's allocation leases: let some end first",
         );
     }
     if ledger
@@ -2873,7 +2876,7 @@ pub(crate) fn collection_run(
             process,
             call,
             global_names::TRANSACTION_EFFECT_ERROR,
-            "parallelCollectTransfer: inside a transaction or the initialization rule of a write-once binding (§4.9.5): region construction, escrow publication and the handoff of a transfer collection are no closed-child merge, so it is not transaction-compatible (§11.9.6; ADR-020 H.7)",
+            "parallelCollectTransfer: inside a transaction or the initialization rule of a write-once binding (§4.9.5): region construction, escrow publication and the handoff of a transfer collection are no closed-child merge, so it is not transaction-compatible (§11.9.6)",
         );
     }
     // Before the receiver is converted: a refused operation allocates nothing.
@@ -3502,7 +3505,8 @@ fn admit_positions(
             interp,
             heap,
             process,
-            "the tag space is exhausted (ADR-018 G.3)",
+            // ADR-018 G.3.
+            "too many regions and loans at once: let some end first",
         );
     }
     requests.refresh(interp, roots);
@@ -3519,7 +3523,8 @@ fn admit_positions(
             interp,
             heap,
             process,
-            "the tag space is exhausted for the plan's allocation leases (ADR-018 G.3)",
+            // ADR-018 G.3.
+            "too many regions and loans at once for the plan's allocation leases: let some end first",
         );
     }
     if ledger
@@ -3604,7 +3609,8 @@ fn admit_positions(
                     interp,
                     heap,
                     process,
-                    "the parent's view could not be frozen into the operation's family (ADR-020 F.6)",
+                    // ADR-020 F.6.
+                    "the parent's view could not be frozen into the operation's family",
                 );
             }
         }

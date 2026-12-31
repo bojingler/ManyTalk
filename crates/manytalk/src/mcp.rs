@@ -258,7 +258,8 @@ impl NoticeOptions {
     /// the option) or an empty value is off, so that the server starts all the same.
     pub fn parse_watch(text: &str) -> Result<bool, String> {
         switch(text).ok_or_else(|| {
-            format!("`--watch {text}`: the watch task is on or off (ADR-035 K.4 item 5)")
+            // ADR-035 K.4.
+            format!("`--watch {text}`: the watch task is on or off")
         })
     }
 
@@ -268,7 +269,8 @@ impl NoticeOptions {
             "call" => Ok(false),
             "task" => Ok(true),
             other => Err(format!(
-                "`--approval {other}`: the user's approval is asked on the call or as a task (ADR-035 K.4 item 6)"
+                // ADR-035 K.4.
+                "`--approval {other}`: the user's approval is asked on the call or as a task"
             )),
         }
     }
@@ -279,7 +281,8 @@ impl NoticeOptions {
             "any" => Ok(false),
             "browser" => Ok(true),
             other => Err(format!(
-                "`--approve-in {other}`: the user's approval is taken from the dialog or the browser page (any), or from the browser page alone (browser) (ADR-035 K.4 item 6, D142)"
+                // ADR-035 K.4.
+                "`--approve-in {other}`: the user's approval is taken from the dialog or the browser page (any), or from the browser page alone (browser)"
             )),
         }
     }
@@ -301,12 +304,14 @@ impl NoticeOptions {
         }
         if text.len() > WRITER_LIMIT || !text.bytes().all(|b| (33..=126).contains(&b)) {
             return Err(format!(
-                "`--writer {text:?}`: a writer name is visible ASCII — letters, digits and punctuation, no space — of at most {WRITER_LIMIT} bytes, or `{PER_SESSION}` for a writer per Claude Code session (ADR-035 K.4 item 6, D146)"
+                // ADR-035 K.4.
+                "`--writer {text:?}`: a writer name is visible ASCII — letters, digits and punctuation, no space — of at most {WRITER_LIMIT} bytes, or `{PER_SESSION}` for a writer per Claude Code session"
             ));
         }
         if is_session_id(text) {
             return Err(format!(
-                "`--writer {text}`: a name in a Claude Code session id's shape would be that session's writer: choose another name (ADR-035 K.4 item 6, D146)"
+                // ADR-035 K.4.
+                "`--writer {text}`: a name in a Claude Code session id's shape would be that session's writer: choose another name"
             ));
         }
         Ok(Some(text.to_string()))
@@ -392,7 +397,7 @@ impl ToolProfile {
             "all" => Ok(ToolProfile::All),
             "read" => Ok(ToolProfile::Read),
             other => Err(format!(
-                "`--mcp-tools {other}`: the profiles are all and read (ADR-035 D.5)"
+                "`--mcp-tools {other}`: the profiles are all and read"
             )),
         }
     }
@@ -902,7 +907,7 @@ fn front(args: &McpArgs) -> Result<ExitCode, String> {
                 }
                 Floor::ReadOnly(writer) => {
                     errln!(
-                        "manytalk mcp: {writer} writes this project; this process serves it read-only (ADR-035 K.7): it browses, evaluates and tests, and refuses every write"
+                        "manytalk mcp: {writer} writes this project; this process serves it read-only: it browses, evaluates and tests, and refuses every write"
                     );
                     (None, Some(writer))
                 }
@@ -2027,7 +2032,7 @@ fn take_floor(
     match &word {
         None if config.read_only.is_none() => return,
         None => errln!(
-            "manytalk mcp: this process writes the project now; its change journal opens first (ADR-035 K.7)"
+            "manytalk mcp: this process writes the project now; its change journal opens first"
         ),
         Some(_) => {}
     }

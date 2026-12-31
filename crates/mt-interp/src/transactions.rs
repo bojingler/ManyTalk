@@ -958,7 +958,7 @@ impl Mode for Level0Chain {
 /// [`crate::level0::LEVEL0_CHAIN_ENTRIES`] or an entry that could not be reserved (B.4), and for
 /// a runtime store into shared storage the innermost segment did not allocate.
 pub const LEVEL0_CHAIN_BARRIER: &str =
-    "broader Level 0's chain resolves before this access (ADR-028 B.4, B.5, C.2): never signalled";
+    "broader Level 0's chain resolves before this access: never signalled";
 
 /// The barrier's mode inside a speculative attempt (ADR-022 B.2, C.4; ADR-015 §1's plain-load row
 /// as amended; slice WS-L1.1): the one guarded mode. The barrier's dispatch admits a tag-1 read
@@ -1778,7 +1778,8 @@ pub fn prim_atomic_run(
             process,
             call,
             well_known_classes::RESOURCE_EXHAUSTED,
-            "the reserved TransactionFailure of a transaction's entry could not be allocated (ADR-019 L.7)",
+            // ADR-019 L.7.
+            "the transaction cannot begin: no memory is left for the failure it would report",
         );
     };
     process.reserved_failure = reservation;
@@ -1788,7 +1789,8 @@ pub fn prim_atomic_run(
             process,
             call,
             well_known_classes::RESOURCE_EXHAUSTED,
-            "the session's attempt ids are spent (ADR-019 A.1)",
+            // ADR-019 A.1.
+            "the session has used up its numbers for transactions: start the program again",
         );
     };
     // Step 2: the record. Nothing below allocates on the heap: the oops read here stay valid.
@@ -1905,7 +1907,8 @@ pub fn prim_atomic_nested_run(
             process,
             call,
             well_known_classes::RESOURCE_EXHAUSTED,
-            "the reserved TransactionFailure of an atomicNested: layer's entry could not be allocated (ADR-020 F.5)",
+            // ADR-020 F.5.
+            "the nested transaction cannot begin: no memory is left for the failure it would report",
         );
     };
     if let Some(attempt) = process.attempt.as_deref_mut() {
@@ -1921,7 +1924,8 @@ pub fn prim_atomic_nested_run(
             process,
             call,
             well_known_classes::RESOURCE_EXHAUSTED,
-            "the session's attempt ids are spent (ADR-019 A.1)",
+            // ADR-019 A.1.
+            "the session has used up its numbers for transactions: start the program again",
         );
     };
     // 3. Nothing below allocates on the heap: the oops read here stay valid.
@@ -2056,7 +2060,8 @@ pub fn prim_transaction_record_reads(
             process,
             call,
             global_names::TRANSACTION_EFFECT_ERROR,
-            "Transaction recordReads inside a member of a transaction-compatible operation: a member's reads would not reach its parent's record (ADR-019 C.12, ADR-T01 H14)",
+            // ADR-019 C.12, ADR-T01 H14.
+            "Transaction recordReads inside a member of a transaction-compatible operation: a member's reads would not reach its parent's record",
         );
     }
     if attempt.owned_reads.recording() {
@@ -2168,7 +2173,8 @@ pub fn prim_transaction_step_limit(
             process,
             call,
             global_names::TRANSACTION_EFFECT_ERROR,
-            "Transaction stepLimit:during: inside a member of a transaction-compatible operation: a member's steps are not counted (ADR-019 B.12, ADR-T01 G item 3)",
+            // ADR-019 B.12, ADR-T01 G.
+            "Transaction stepLimit:during: inside a member of a transaction-compatible operation: a member's steps are not counted",
         );
     }
     // The dead meters go first, so that the live ones stay a prefix (B.12 as amended again).
@@ -2220,7 +2226,8 @@ fn refuse_step_key(
     selector: &str,
 ) -> Result<PrimResult, VmError> {
     let message = format!(
-        "Transaction {selector} takes a key nobody else can name: a fresh identity object, never nil, a Boolean, an immediate, a value, a read-only or runtime-protected object or a class (ADR-019 B.12)"
+        // ADR-019 B.12.
+        "Transaction {selector} takes a key nobody else can name: a fresh identity object, never nil, a Boolean, an immediate, a value, a read-only or runtime-protected object or a class"
     );
     interp.signal_from_primitive(
         heap,
@@ -4671,7 +4678,8 @@ impl Interpreter {
                 heap,
                 process,
                 well_known_classes::RESOURCE_EXHAUSTED,
-                "the session's attempt ids are spent (ADR-019 A.1)",
+                // ADR-019 A.1.
+                "the session has used up its numbers for transactions: start the program again",
                 FaultCompletion::PushValue,
             );
         };

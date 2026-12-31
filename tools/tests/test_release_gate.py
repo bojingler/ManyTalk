@@ -666,7 +666,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
         said = [
             "1527 tests: 1481 passed, 0 failed, 0 errors, 46 skipped (26.6 s, seed 1)",
             "leftover turns: 6 actor turn(s) outlived the seed of their test, 0 of them of actors the test spawned, "
-            "after 6 test(s) — a report, not a failure (ADR-022 J row 8):",
+            "after 6 test(s) — a report, not a failure:",
             "conformance_results: stage gate 6 passed: all 286 row(s) passing",
             "stage-7 gate FAILED",
             "    stage-7 gate passed",

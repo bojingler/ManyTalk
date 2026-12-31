@@ -689,7 +689,8 @@ impl TokenFiles {
             .find(|file| crate::mcp::same_path(file.path(), path))
         {
             return Err(format!(
-                "{flag} {} is the file of the page's token too ({}): each token has a file of its own (ADR-035 D.3)",
+                // ADR-035 D.3.
+                "{flag} {} is the file of the page's token too ({}): each token has a file of its own",
                 path.display(),
                 other.path().display()
             ));
@@ -883,7 +884,8 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
             .is_some_and(|page| crate::mcp::same_path(page, path))
         {
             return Err(format!(
-                "--token-file and --mcp-token-file name the same file, {}: each token has a file of its own (ADR-035 D.3)",
+                // ADR-035 D.3.
+                "--token-file and --mcp-token-file name the same file, {}: each token has a file of its own",
                 path.display()
             ));
         }
@@ -913,7 +915,7 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
             }
             crate::mcp::Floor::ReadOnly(writer) => {
                 errln!(
-                    "manytalk serve: {writer} writes this project; this process serves it read-only (ADR-035 K.7): it browses, evaluates and tests, and refuses every write"
+                    "manytalk serve: {writer} writes this project; this process serves it read-only: it browses, evaluates and tests, and refuses every write"
                 );
                 (None, Some(writer))
             }
@@ -1791,7 +1793,8 @@ fn take_floor(
         }
         *writes = true;
         errln!(
-            "manytalk serve: this process writes the project now{} (ADR-035 K.7)",
+            // ADR-035 K.7.
+            "manytalk serve: this process writes the project now{}",
             if args.mcp {
                 "; its change journal opens first"
             } else {

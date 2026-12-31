@@ -840,6 +840,7 @@ CodeGenerator >> receiver: aNode bindsExtent: aBoolean [
 
 { #category : #variables }
 CodeGenerator >> pushVariable: aVariableNode [
+	"ADR-004."
 	| binding kind |
 	binding := self resolve: aVariableNode.
 	(self facilityFormOf: binding) notNil ifTrue: [
@@ -860,7 +861,7 @@ CodeGenerator >> pushVariable: aVariableNode [
 		self markSelfUse.
 		^ self emit: #pushSelf ].
 	kind == #super ifTrue: [
-		^ self policy: #superAsValue problem: 'super can only be the receiver of a message (ManyTalk policy, ADR-004)' at: aVariableNode ].
+		^ self policy: #superAsValue problem: 'super can only be the receiver of a message; write self for the object' at: aVariableNode ].
 	kind == #thisContext ifTrue: [ ^ self emit: #pushThisContext ].
 	^ self emit: (binding at: 2)
 ]
@@ -871,7 +872,7 @@ CodeGenerator >> assignment: aTargetNode value: aValueNode forEffect: aBoolean [
 	the binding statement of an assign-once temporary is a popBindTemporary (ADR-012 §3), a
 	store into an argument or a binding a policy error, a store into a local or once class-side
 	name the facility's value: (ADR-021 F.1) and into a dynamic one a policy error, everything else
-	a store."
+	a store. ADR-004."
 	| binding kind depth form |
 	aTargetNode isReservedWord ifTrue: [
 		^ self policy: #cannotStoreIntoReservedWord problem: 'cannot store into ' , aTargetNode name asString at: aTargetNode ].
@@ -881,7 +882,7 @@ CodeGenerator >> assignment: aTargetNode value: aValueNode forEffect: aBoolean [
 		| start |
 		form == #dynamic ifTrue: [
 			^ self policy: #storeIntoDynamicBinding
-				problem: 'cannot store into ' , aTargetNode name asString , ': it is a dynamic binding (ADR-021 F.1, §6.3), bound for an extent with `' , aTargetNode name asString , ' value: x during: [ ... ]`, never stored into'
+				problem: 'cannot store into ' , aTargetNode name asString , ': it is a dynamic binding (§6.3), bound for an extent with `' , aTargetNode name asString , ' value: x during: [ ... ]`, never stored into'
 				at: aTargetNode ].
 		"The shortcut's store: Cache := e is Cache value: e (ADR-021 F.1), the facility's answer
 		being the value of the expression."
@@ -902,7 +903,7 @@ CodeGenerator >> assignment: aTargetNode value: aValueNode forEffect: aBoolean [
 			^ #value ].
 	(kind == #temp and: [ (binding at: 4) ~~ #temporary ]) ifTrue: [
 		^ self policy: #cannotStoreIntoArgument
-			problem: 'cannot store into ' , ((binding at: 4) == #argument ifTrue: [ 'argument' ] ifFalse: [ 'binding (a binding-block parameter, an ifNotNil: parameter or a loop variable)' ]) , ' ' , aTargetNode name asString , ': arguments are immutable bindings (ADR-004, §6.8.4)'
+			problem: 'cannot store into ' , ((binding at: 4) == #argument ifTrue: [ 'argument' ] ifFalse: [ 'binding (a binding-block parameter, an ifNotNil: parameter or a loop variable)' ]) , ' ' , aTargetNode name asString , ': it keeps its value (§6.8.4); use a temporary of your own'
 			at: aTargetNode ].
 	depth := self depth.
 	(self expression: aValueNode) == #diverges ifTrue: [
@@ -934,7 +935,7 @@ CodeGenerator >> checkReturns: statementNodes [
 	"Nothing follows a ^ in a sequence (ManyTalk policy, ADR-004; Compiler::check_returns)."
 	1 to: statementNodes size - 1 do: [ :index |
 		(statementNodes at: index) isReturnNode ifTrue: [
-			^ self policy: #statementAfterReturn problem: 'statement after ^ is unreachable (ManyTalk policy, ADR-004)' at: (statementNodes at: index + 1) ] ]
+			^ self policy: #statementAfterReturn problem: 'statement after ^ is unreachable: ^ ends the method; remove the statement or the ^' at: (statementNodes at: index + 1) ] ]
 ]
 
 { #category : #statements }
@@ -1075,9 +1076,9 @@ CodeGenerator >> literalArray: aLiteralArrayNode [
 
 { #category : #expressions }
 CodeGenerator >> checkSelector: aSelector kind: aKind at: aNode [
-	"true, false and nil are literals, not unary selectors (Compiler::check_selector)."
+	"true, false and nil are literals, not unary selectors (Compiler::check_selector). ADR-004."
 	(aKind == #unary and: [ Scanner isLiteralWord: aSelector ]) ifTrue: [
-		^ self policy: #reservedWordSelector problem: aSelector asString , ' is a literal, not a selector (ManyTalk policy, ADR-004)' at: aNode ]
+		^ self policy: #reservedWordSelector problem: aSelector asString , ' is a literal, not a selector' at: aNode ]
 ]
 
 { #category : #expressions }
@@ -1148,7 +1149,7 @@ CodeGenerator >> braceArray: aBraceArrayNode [
 	elements := aBraceArrayNode elements.
 	elements do: [ :each |
 		each isReturnNode ifTrue: [
-			^ self policy: #returnInBraceArray problem: '^ cannot be an element of a brace array (ManyTalk policy, ADR-004)' at: each ] ].
+			^ self policy: #returnInBraceArray problem: '^ cannot be an element of a brace array' at: each ] ].
 	depth := self depth.
 	self emit: #pushGlobal a: (self literalIndexOf: (BindingReference global: #Array) key: (self keyOfBinding: (BindingReference global: #Array)) at: aBraceArrayNode).
 	count := elements size.

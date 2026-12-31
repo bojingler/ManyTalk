@@ -306,14 +306,16 @@ fn weak_store_refusal(
     // the slot would be cleared while the program still holds one that it takes for the same.
     if !refused && value.is_reference() && heap.is_remote(value) {
         return Some(format!(
-            "{} refuses a stand-in of a remote object{what} (an instance of {}): another one may stand for the same object, so its lifetime says nothing (ADR-023 A.3, ADR-T01 D.4)",
+            // ADR-023 A.3.
+            "{} refuses a stand-in of a remote object{what} (an instance of {}): another one may stand for the same object, so its lifetime says nothing",
             interp.class_name_of(heap, receiver),
             interp.class_name_of(heap, value)
         ));
     }
     refused.then(|| {
         format!(
-            "{} refuses a value{what} (an instance of {}): a value has no lifetime to end (ADR-023 A.3, D47)",
+            // ADR-023 A.3, D47.
+            "{} refuses a value{what} (an instance of {}): a value has no lifetime to end",
             interp.class_name_of(heap, receiver),
             interp.class_name_of(heap, value)
         )
@@ -2014,7 +2016,7 @@ fn complete_unless_changed(
 
 /// The text of the refusal of [`value_complete_in_attempt`] (ADR-019 C.11):
 /// `TransactionEffectError` before effect.
-pub const COMPLETION_OF_OLDER_STORAGE: &str = "completing construction storage older than the transaction's attempt: completion rewrites the object's header, which no rollback restores (ADR-019 C.11; §16.1)";
+pub const COMPLETION_OF_OLDER_STORAGE: &str = "completing construction storage older than the transaction's attempt: completion rewrites the object's header, which no rollback restores (§16.1)";
 
 /// `ValueObject >> complete` inside a transaction's attempt (ADR-019 C.8, C.11, J.7; §1.9.1,
 /// §16.1): completion rewrites the storage's header — COMPLETED, the semantic hash, the value tag

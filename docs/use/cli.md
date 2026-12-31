@@ -479,7 +479,7 @@ space** at a collection that leaves 3/4 of the bound or more live (left at 0.6 o
 low, becomes **critical** after 5 allocation-driven collections in a row each leaving under 2 % of
 the bound free (left at 5 %). `run`, `test`, `serve` and `mcp` write one line on standard error at
 each entry, at most one a minute per level — the low level's a statement, `manytalk: low space: 82 %
-of the heap's bound live after a collection (37.0 of 45.1 MiB, --heap-limit 64M; ADR-032 E.11)`,
+of the heap's bound live after a collection (37.0 of 45.1 MiB, --heap-limit 64M)`,
 the critical one's with advice, `manytalk: critical: 5 collections in a row left under 2 % of the
 heap's bound free (0.6 %; 98 % of the time since in collections); give the program more memory or
 let it free some`. A signal, never an error: a request that does not fit after a collection is out
@@ -969,7 +969,7 @@ error ([section 2](#2-the-runtime-options)).
 hash, flags), the segments, the counts of classes, methods, symbols, globals, objects and
 descriptors, the value-domain state, the well-known classes the image has, how many of the
 primitives its methods declare this binary implements, and how many of its methods restricted Level
-0's static candidacy summary lets speculate (`speculable methods: N of M`, ADR-022 B.4);
+0's static candidacy summary lets speculate (`speculable methods: N of M`);
 [development.md](../maintain/development.md#commands) lists every line. `manytalk inspect <corpus-dir>` lists
 the packages in load order with their temporaries and class-variables policies (ADR-012 §6,
 ADR-014 §6), classes, methods and requirements, and the class-side variables declared with a form.

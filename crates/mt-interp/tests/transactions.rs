@@ -2737,16 +2737,16 @@ fn a_cancellation_already_unwinding_wins_over_a_step_limit() {
 
 /// Inside one transaction, `refused` — an operation that starts family members, whose callback
 /// writes a shared cell — sent inside a limited region is refused with TransactionEffectError
-/// whose message names `primitive`, before effect (the cell stays 0 after the commit), and
+/// whose message names the `operation`, before effect (the cell stays 0 after the commit), and
 /// `allowed`, sent after the region, answers 6.
-fn family_refused_inside_a_step_limit(refused: &str, allowed: &str, primitive: &str) {
+fn family_refused_inside_a_step_limit(refused: &str, allowed: &str, operation: &str) {
     let mut s = Session::open(1);
     let source = format!(
         "| cell answer | cell := SharedStorage size: 1 initial: 0. \
          answer := Transaction atomic: [ | inside outside | \
            inside := Transaction stepLimit: 100000 during: [ \
              [ {refused}. #ran ] on: TransactionEffectError \
-               do: [ :e | e return: ((e messageText includesSubstring: '{primitive}') \
+               do: [ :e | e return: ((e messageText includesSubstring: '{operation}') \
                  ifTrue: [ #refused ] ifFalse: [ #otherText ]) ] ]. \
            outside := {allowed}. \
            {{ inside. outside }} ]. \
@@ -2780,12 +2780,12 @@ fn collection_run_is_refused_inside_a_step_limit() {
     family_refused_inside_a_step_limit(
         "#(1 2) parallelCollect: [ :x | cell at: 1 put: x. x ]",
         "(#(1 2 3) parallelCollect: [ :x | x ]) inject: 0 into: [ :a :b | a + b ]",
-        "collectionRun",
+        "parallelCollect:",
     );
     family_refused_inside_a_step_limit(
         "#(1 2) parallelDo: [ :x | cell at: 1 put: x ]",
         "(#(1 2 3) parallelCollect: [ :x | x ]) inject: 0 into: [ :a :b | a + b ]",
-        "collectionRun",
+        "parallelCollect:",
     );
 }
 
@@ -2797,12 +2797,12 @@ fn reduction_run_is_refused_inside_a_step_limit() {
     family_refused_inside_a_step_limit(
         "#(1 2 3) parallelReduce: [ :a :b | cell at: 1 put: a. a + b ] initial: 0",
         "#(1 2 3) parallelReduce: [ :a :b | a + b ] initial: 0",
-        "reductionRun",
+        "parallelReduceFixed:",
     );
     family_refused_inside_a_step_limit(
         "#(1 2 3) parallelReduceFixed: [ :a :b | cell at: 1 put: a. a + b ] initial: 0",
         "#(1 2 3) parallelReduceFixed: [ :a :b | a + b ] initial: 0",
-        "reductionRun",
+        "parallelReduceFixed:",
     );
 }
 
@@ -3787,7 +3787,10 @@ fn a_send_after_a_call_that_returns_beside_a_transaction_running_alone_waits() {
 fn the_unwinding_after_a_report_beside_a_transaction_running_alone_waits() {
     let caller = ends_with_a_borrow("1 / 0");
     let (published, trace, transcript) = returning_while_it_runs_alone(&caller, FINDS_IT_LENT);
-    assert!(transcript.contains("Unhandled ZeroDivide"), "{transcript}");
+    assert!(
+        transcript.contains("A child of a task scope ended with ZeroDivide"),
+        "{transcript}"
+    );
     assert!(
         passed_at(&trace, "aloneEnds") < passed_at(&trace, "leaseReturned"),
         "{trace:?}"

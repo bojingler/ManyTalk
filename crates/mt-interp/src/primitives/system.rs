@@ -1556,7 +1556,8 @@ fn declaration_of(
         if third != interp.nil {
             if !interp.is_instance_of_well_known(heap, third, well_known_classes::STRING) {
                 return Err(format!(
-                    "{what}: the rule of {} is its source text, a String (ADR-021 F.1)",
+                    // ADR-021 F.1.
+                    "{what}: the rule of {} is its source text, a String",
                     declaration.name
                 ));
             }
@@ -1757,7 +1758,7 @@ fn superclass_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Result<Oop, Str
 /// (slice WS-W2.1): every slot of a weak object is weak, so a named one would be weak without
 /// saying so. The text of `mt_syntax::tonel::WEAK_INSTANCE_VARIABLES_REFUSED`, which the boot
 /// planner, the Tonel reader, `ClassDefinitionReader` and the host's `define_class` give too.
-const WEAK_INSTANCE_VARIABLES_REFUSED: &str = "#type #weak takes no named instance variable, its own or inherited (ADR-023 A.6): every slot of a weak object is weak; keep strong state in a class that holds a WeakArray in an instance variable, as WeakIdentitySet does";
+const WEAK_INSTANCE_VARIABLES_REFUSED: &str = "#type #weak takes no named instance variable, its own or inherited: every slot of a weak object is weak; keep strong state in a class that holds a WeakArray in an instance variable, as WeakIdentitySet does";
 
 /// The classes that take no subclass in M8, by their names, with their refusals (ADR-023 A.6;
 /// slice WS-W1.1): the twin of `mt_syntax::tonel::UNSUBCLASSABLE_CLASSES` and the texts of its
@@ -1770,23 +1771,23 @@ const WEAK_INSTANCE_VARIABLES_REFUSED: &str = "#type #weak takes no named instan
 const UNSUBCLASSABLE_CLASSES: [(&str, &str); 5] = [
     (
         "WeakArray",
-        "WeakArray takes no subclass in M8 (ADR-023 A.6): its shape turns #weak with slice WS-W2.1, which a subclass would not follow; keep a WeakArray in an instance variable, as WeakIdentitySet does",
+        "WeakArray takes no subclass: the elements of a subclass would not be weak; keep a WeakArray in an instance variable, as WeakIdentitySet does",
     ),
     (
         "Ephemeron",
-        "Ephemeron takes no subclass in M8 (ADR-023 A.6): its shape turns #ephemeron with slice WS-W2.2, which a subclass would not follow; keep Ephemerons in an instance variable, as WeakIdentityKeyDictionary does",
+        "Ephemeron takes no subclass: a subclass would hold its key strongly; keep Ephemerons in an instance variable, as WeakIdentityKeyDictionary does",
     ),
     (
         "UndefinedObject",
-        "UndefinedObject takes no subclass (D190): nil, true and false are the one instance of their class each, by definition; a subclass's instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own",
+        "UndefinedObject takes no subclass: nil, true and false are the one instance of their class each, by definition; a subclass's instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own",
     ),
     (
         "True",
-        "True takes no subclass (D190): nil, true and false are the one instance of their class each, by definition; a subclass's instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own",
+        "True takes no subclass: nil, true and false are the one instance of their class each, by definition; a subclass's instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own",
     ),
     (
         "False",
-        "False takes no subclass (D190): nil, true and false are the one instance of their class each, by definition; a subclass's instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own",
+        "False takes no subclass: nil, true and false are the one instance of their class each, by definition; a subclass's instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own",
     ),
 ];
 
@@ -1947,7 +1948,8 @@ fn parse_definition(
         .and_then(|index| interp.class_object(heap, index).ok());
     if object == Some(spec.superclass) {
         return Err(
-            "superclass: Object has exactly three direct subclasses, ValueObject, IdentityObject and RemoteObject (§1; ADR-021 F.7; ADR-T01 B.1, T10): define the class under one of them".into(),
+            // ADR-021 F.7, ADR-T01 B.1.
+            "superclass: Object has exactly three direct subclasses, ValueObject, IdentityObject and RemoteObject (§1): define the class under one of them".into(),
         );
     }
     // ADR-023 A.6 (slice WS-W1.1): `WeakArray` and `Ephemeron` take no subclass in M8, and since
@@ -1976,7 +1978,7 @@ fn parse_definition(
     // kernel class staying definable (`SystemChangeNotifierTest`'s `Behavior`).
     if SINGLETON_CLASS_NAMES.contains(&spec.name.as_str()) {
         return Err(format!(
-            "name: #{} takes no new version (D190): nil, true and false are the one instance of their class each, by definition, and a version's instances would answer as they do while the identity test takes them for other objects",
+            "name: #{} takes no new version: nil, true and false are the one instance of their class each, by definition, and a version's instances would answer as they do while the identity test takes them for other objects",
             spec.name
         ));
     }
@@ -1992,7 +1994,8 @@ fn parse_definition(
         let bound = heap.slot(binding, global_binding::VALUE);
         if !interp.is_class_object(heap, bound) {
             return Err(format!(
-                "name: #{} is bound in Smalltalk to something that is not a class (a new version of a class rebinds its name through classBind, ADR-021 C.5)",
+                // ADR-021 C.5.
+                "name: #{} is bound in Smalltalk to something that is not a class (a new version of a class rebinds its name through classBind)",
                 spec.name
             ));
         }
@@ -2552,7 +2555,8 @@ fn parse_update(interp: &Interpreter, heap: &Heap, update: Oop) -> Result<Parsed
             }
             "classInstVars" => {
                 return Err(
-                    "classInstVars: a class-side instance variable cannot be added in place (the class object's layout; ADR-021 C.3) — define a new version".into(),
+                    // ADR-021 C.3.
+                    "classInstVars: a class-side instance variable cannot be added in place (the class object's layout) — define a new version".into(),
                 );
             }
             other => return Err(format!("unknown key #{other} in a class update")),

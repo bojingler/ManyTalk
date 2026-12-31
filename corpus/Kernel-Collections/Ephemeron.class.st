@@ -75,7 +75,7 @@ Ephemeron >> setKey: anObject value: aValue [
 	isValue, and since slice WS-W2.2 by instVarAt:put:'s primitive too, which decides by the
 	object's header branch, so that a class redefining isValue cannot pass."
 	anObject isNil ifTrue: [ ^ InvalidArgument signal: 'nil cannot be the key of an Ephemeron' ].
-	anObject isValue ifTrue: [ ^ InvalidArgument signal: self class name , ' refuses a value as its key (an instance of ' , anObject class name , '): a value has no lifetime to end (ADR-023 A.3, D47)' ].
+	anObject isValue ifTrue: [ ^ InvalidArgument signal: self class name , ' refuses a value as its key (an instance of ' , anObject class name , '): a value has no lifetime to end' ].
 	self instVarAt: 1 put: anObject.
 	value := aValue
 ]

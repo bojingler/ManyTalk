@@ -829,7 +829,7 @@ class TraceCheckTests(unittest.TestCase):
         self.assertEqual(trace_check(vacuous)[0], 1)
         self.assertIn("vacuous", trace_check(vacuous)[1])
         self.assertEqual(trace_check(vacuous, "--allow-vacuous")[0], 0)
-        parallel = self.GOOD + "# level0-trace: the parallel executor's accesses are not recorded (ADR-028 K.2)\n"
+        parallel = self.GOOD + "# level0-trace: the parallel executor's accesses are not recorded\n"
         code, out, _ = trace_check(parallel)
         self.assertEqual(code, 1)
         self.assertIn("the trace check runs under --reference", out)

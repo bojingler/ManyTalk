@@ -305,6 +305,10 @@ with TESSERA in the repository, loans of parts, image format 4 and a full baseli
   #ValueObject, #kind : #abstract`). Row `R-1-01` (`Conformance-Execution.ObjectBranchesTest`)
   asserts in the image that `Object subclasses` is exactly the roots (three)
   and that a class defined at run time under `Object` is refused before effect.
+- **A text that a user can read** says first what is wrong and then what to do. It names no ADR, decision, slice or
+  milestone; the number goes into the comment beside it. A section of the specification may stand at its end, in
+  brackets, where a rule of the language was broken. The texts of assertions and internal faults are for us and may cite.
+  `tools/tests/test_messages.py` checks the image's texts, the page's and the crates'.
 - Commit messages: imperative subject line, body explaining the why, references to spec sections
   (`§4.16.3`) and conformance IDs (`F-34.3-017`) where relevant. A commit that changes a module
   of a part of the architecture (its `**Modules:**` paragraph) changes that part or carries a line

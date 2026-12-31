@@ -1886,7 +1886,7 @@ fn session_report(renewals: &[Renewal], results: &[TestResult]) -> Vec<String> {
     if !renewals.is_empty() {
         lines.push(format!(
             "fresh sessions: {} — what a test began outlived its cancellation, so the next tests \
-             ran in a session opened afresh from the image (slice WS-K77):",
+             ran in a session opened afresh from the image:",
             renewals.len()
         ));
         for renewal in renewals {
@@ -1907,7 +1907,7 @@ fn session_report(renewals: &[Renewal], results: &[TestResult]) -> Vec<String> {
     if !knocks.is_empty() {
         lines.push(format!(
             "knock-ons: {} test(s) failed while a process an earlier test left lived, and ran once \
-             more in a fresh session (slice WS-K77):",
+             more in a fresh session:",
             knocks.len()
         ));
         for result in knocks {
@@ -1949,8 +1949,7 @@ fn slow_report(limits: &Limits, results: &[TestResult]) -> Vec<String> {
     };
     let mut lines = vec![format!(
         "slow at size: {} test(s) passed only within the limits scaled ×{:.1} for the image's {} \
-         classes and {} methods, past the unscaled {unscaled} — a report, not a failure (slice \
-         WS-K77):",
+         classes and {} methods, past the unscaled {unscaled} — a report, not a failure:",
         slow.len(),
         limits.scale,
         limits.classes,
@@ -1980,7 +1979,7 @@ fn leftover_report(results: &[TestResult]) -> Vec<String> {
     let spawned: usize = reported.iter().map(|r| r.spawned_turns).sum();
     let mut lines = vec![format!(
         "leftover turns: {total} actor turn(s) outlived the seed of their test, {spawned} of them \
-         of actors the test spawned, after {} test(s) — a report, not a failure (ADR-022 J row 8):",
+         of actors the test spawned, after {} test(s) — a report, not a failure:",
         reported.len()
     )];
     for result in reported {
@@ -3131,7 +3130,7 @@ mod tests {
             vec![
                 "slow at size: 2 test(s) passed only within the limits scaled ×30.7 for the \
                  image's 30667 classes and 310000 methods, past the unscaled 10 s or 200000000 \
-                 steps — a report, not a failure (slice WS-K77):"
+                 steps — a report, not a failure:"
                     .to_string(),
                 "  P.C>>testWalk: 35.250 s, 1234 steps".to_string(),
                 "  P.C>>testParse: 1.500 s, 900000000 steps".to_string(),
@@ -3181,11 +3180,11 @@ mod tests {
             session_report(&renewals, &results),
             vec![
                 "fresh sessions: 1 — what a test began outlived its cancellation, so the next \
-                 tests ran in a session opened afresh from the image (slice WS-K77):"
+                 tests ran in a session opened afresh from the image:"
                     .to_string(),
                 "  after P.C>>testEarlier [seed 1]: process 41 running".to_string(),
                 "knock-ons: 1 test(s) failed while a process an earlier test left lived, and ran \
-                 once more in a fresh session (slice WS-K77):"
+                 once more in a fresh session:"
                     .to_string(),
                 "  P.C>>testLater: first run ERROR: [seed 1] timeout after 10 s (process 77 \
                  running), beside an active turn of 'PackageManager' (process 77) left by \
@@ -3371,8 +3370,7 @@ mod tests {
             report,
             vec![
                 "leftover turns: 3 actor turn(s) outlived the seed of their test, 2 of them of \
-                 actors the test spawned, after 1 test(s) — a report, not a failure (ADR-022 J \
-                 row 8):"
+                 actors the test spawned, after 1 test(s) — a report, not a failure:"
                     .to_string(),
                 "  P.C>>testKeeps: 3 turn(s) after seed(s) 1, 3 ('keeper'; 'TranscriptService' \
                  (an actor the test did not spawn))"

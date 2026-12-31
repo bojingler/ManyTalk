@@ -1794,8 +1794,8 @@ fn restart_text(what: &str, unit: Option<u64>, project: bool) -> String {
 /// What the answers say when the restarting stopped.
 fn given_up_text(what: &str, limits: &Limits) -> String {
     format!(
-        "The image {what} and was not restarted: {} restarts within {} s stop the restarting \
-         (ADR-035 J.6). Reconnect the server (in Claude Code, /mcp) to start it afresh; its start \
+        // ADR-035 J.6.
+        "The image {what} and was not restarted: {} restarts within {} s stop the restarting. Reconnect the server (in Claude Code, /mcp) to start it afresh; its start \
          recovers the session from the change journal.",
         limits.restarts,
         limits.window.as_secs()

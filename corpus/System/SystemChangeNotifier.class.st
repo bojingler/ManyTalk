@@ -288,7 +288,7 @@ SystemChangeNotifier class >> conflictOfEvaluationIn: aBehavior selector: aSymbo
 	className := Behavior nameOf: (Behavior instanceSideOf: aBehavior).
 	last := self lastWriterOf: className side: side selector: aSymbol.
 	(last isNil and: [ self isImageMethod: className side: side selector: aSymbol ]) ifTrue: [
-		^ className asString, (side == #class ifTrue: [ ' class' ] ifFalse: [ '' ]), ' >> ', aSymbol asString, ' is the image''s own code, as the build loaded it: an evaluation does not replace or remove it (the administrator''s decision D143). Read it (method_source) and save it with save_method on that base, which asks the user' ].
+		^ className asString, (side == #class ifTrue: [ ' class' ] ifFalse: [ '' ]), ' >> ', aSymbol asString, ' is the image''s own code, as the build loaded it: an evaluation does not replace or remove it. Read it (method_source) and save it with save_method on that base, which asks the user' ].
 	(self isAnotherWriter: last than: session) ifFalse: [ ^ nil ].
 	^ className asString, (side == #class ifTrue: [ ' class' ] ifFalse: [ '' ]), ' >> ', aSymbol asString, ' was changed last by ', last, ': an evaluation does not replace another writer''s version. Read it (method_source) and save it with save_method on that base, which asks the user'
 ]
@@ -348,7 +348,7 @@ SystemChangeNotifier class >> conflictOfEvaluationForName: aName methods: aBoole
 	ChangeJournal isWorkspaceEvaluation ifFalse: [ ^ nil ].
 	session := self sessionOfEvaluation.
 	(self isImageName: aName) ifTrue: [
-		^ aName asString, ' is the image''s own code, as the build loaded it: an evaluation does not change, rebind or remove it (the administrator''s decision D143). Read it (describe_class) and change it with the tools — define_class, remove_class — on that base, which ask the user' ].
+		^ aName asString, ' is the image''s own code, as the build loaded it: an evaluation does not change, rebind or remove it. Read it (describe_class) and change it with the tools — define_class, remove_class — on that base, which ask the user' ].
 	(self lastWritersOfName: aName methods: aBoolean) do: [ :pair |
 		(self isAnotherWriter: (pair at: 2) than: session) ifTrue: [
 			^ (pair at: 1), ' was changed last by ', (pair at: 2), ': an evaluation does not replace another writer''s version of a class, a global or a method. Read it (describe_class, method_source) and change it with the tools — define_class, remove_class, save_method — on that base, which ask the user' ] ].

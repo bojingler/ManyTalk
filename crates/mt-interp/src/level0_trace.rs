@@ -149,7 +149,8 @@ pub fn finish() {
         if parallel {
             let _ = writeln!(
                 out,
-                "# level0-trace: the parallel executor's accesses are not recorded (ADR-028 K.2)"
+                // ADR-028 K.2.
+                "# level0-trace: the parallel executor's accesses are not recorded"
             );
         }
         let _ = out.flush();

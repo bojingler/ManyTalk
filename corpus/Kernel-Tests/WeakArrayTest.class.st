@@ -125,7 +125,7 @@ WeakArrayTest >> testEveryStoreAndConstructorRefusesAValue [
 		self should: [ WeakArray withAll: { held. value } ] raise: InvalidArgument.
 		self should: [ WeakArray withAll: (OrderedCollection with: value) ] raise: InvalidArgument ].
 	refusal := [ array at: 1 put: 3 ] on: InvalidArgument do: [ :e | e return: e messageText ].
-	self assert: refusal equals: 'WeakArray refuses a value (an instance of SmallInteger): a value has no lifetime to end (ADR-023 A.3, D47)'
+	self assert: refusal equals: 'WeakArray refuses a value (an instance of SmallInteger): a value has no lifetime to end'
 ]
 
 { #category : #tests }
@@ -344,7 +344,7 @@ WeakArrayTest >> testTheStorePrimitivesRefuseAValueByItsBranch [
 		self assert: (array at: 1) == held.
 		self assert: (array at: 2) isNil ].
 	textRefusal := [ array basicAt: 1 put: 'text' ] on: InvalidArgument do: [ :e | e return: e messageText ].
-	self assert: textRefusal equals: 'WeakArray refuses a value (an instance of String): a value has no lifetime to end (ADR-023 A.3, D47)'.
+	self assert: textRefusal equals: 'WeakArray refuses a value (an instance of String): a value has no lifetime to end'.
 	disguised := WeakDisguisedValue number: 5.
 	self deny: disguised isValue.
 	self should: [ array at: 2 put: disguised ] raise: InvalidArgument.
@@ -353,7 +353,7 @@ WeakArrayTest >> testTheStorePrimitivesRefuseAValueByItsBranch [
 	self should: [ (WeakIdentitySet new) add: disguised ] raise: InvalidArgument.
 	self assert: (array at: 2) isNil.
 	disguisedRefusal := [ array at: 2 put: disguised ] on: InvalidArgument do: [ :e | e return: e messageText ].
-	self assert: disguisedRefusal equals: 'WeakArray refuses a value (an instance of WeakDisguisedValue): a value has no lifetime to end (ADR-023 A.3, D47)'.
+	self assert: disguisedRefusal equals: 'WeakArray refuses a value (an instance of WeakDisguisedValue): a value has no lifetime to end'.
 	self assert: (array basicAt: 2 put: held) == held.
 	self assert: (array basicAt: 2 put: nil) isNil.
 	self assert: (array basicAt: 2 put: Object) == Object description: 'a class is an identity object'.

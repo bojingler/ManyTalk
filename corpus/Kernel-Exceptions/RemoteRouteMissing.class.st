@@ -13,10 +13,11 @@ Class {
 
 { #category : #signalling }
 RemoteRouteMissing class >> signalFor: aClass selector: aSelector [
+	"ADR-T01 D.2."
 	^ self new
 		setClassName: aClass name selector: aSelector;
 		signal: 'no route serves ' , aClass name , ': #' , aSelector
-			, ' forwarded by a stand-in reached RemoteObject class >> remoteForward:arguments:to: (ADR-T01 D.2)'
+			, ' forwarded by a stand-in reached RemoteObject class >> remoteForward:arguments:to:'
 ]
 
 { #category : #initialization }

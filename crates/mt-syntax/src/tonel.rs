@@ -642,7 +642,8 @@ fn scan_declarations(text: &str) -> std::result::Result<Vec<ParsedDeclaration>, 
                 return fail(
                     rule_offset.unwrap_or(name_token.span.start),
                     format!(
-                        "a rule needs a form: declare `local {name} := ...`, `dynamic {name} := ...` or `once {name} := ...` (ADR-021 F.1)"
+                        // ADR-021 F.1.
+                        "a rule needs a form: declare `local {name} := ...`, `dynamic {name} := ...` or `once {name} := ...`"
                     ),
                 );
             }
@@ -650,7 +651,8 @@ fn scan_declarations(text: &str) -> std::result::Result<Vec<ParsedDeclaration>, 
                 return fail(
                     rule_offset.unwrap_or(name_token.span.start),
                     format!(
-                        "a var cell takes no rule: bind {name} in the class-side initialize (ADR-014 §2; ADR-012 refuses `| var x := 1 |` alike)"
+                        // ADR-014.
+                        "a `var` variable takes no rule: give {name} its value in the class-side initialize"
                     ),
                 );
             }
@@ -658,7 +660,8 @@ fn scan_declarations(text: &str) -> std::result::Result<Vec<ParsedDeclaration>, 
                 return fail(
                     rule_offset.unwrap_or(name_token.span.start),
                     format!(
-                        "the rule of the dynamic binding {name} is its default value, not a block: write a literal or a parenthesised expression (ADR-021 F.1)"
+                        // ADR-021 F.1.
+                        "the rule of the dynamic binding {name} is its default value, not a block: write a literal or a parenthesised expression"
                     ),
                 );
             }
@@ -666,7 +669,8 @@ fn scan_declarations(text: &str) -> std::result::Result<Vec<ParsedDeclaration>, 
                 return fail(
                     rule_offset.unwrap_or(name_token.span.start),
                     format!(
-                        "the rule of the once binding {name} must be a block, evaluated in the reading process (ADR-021 F.1)"
+                        // ADR-021 F.1.
+                        "the rule of the once binding {name} must be a block, evaluated in the reading process"
                     ),
                 );
             }
@@ -863,21 +867,24 @@ pub const UNSUBCLASSABLE_CLASSES: [&str; 5] =
 pub fn unsubclassable_message(superclass: &str) -> Option<String> {
     if matches!(superclass, "UndefinedObject" | "True" | "False") {
         return Some(format!(
-            "{superclass} takes no subclass (D190): nil, true and false are the one instance of their class each, by definition; a subclass's instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own"
+            "{superclass} takes no subclass: nil, true and false are the one instance of their class each, by definition; a subclass's instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own"
         ));
     }
-    let (shape, slice, shell, held) = match superclass {
-        "WeakArray" => ("#weak", "WS-W2.1", "WeakIdentitySet", "a WeakArray"),
+    let (why, shell, held) = match superclass {
+        "WeakArray" => (
+            "the elements of a subclass would not be weak",
+            "WeakIdentitySet",
+            "a WeakArray",
+        ),
         "Ephemeron" => (
-            "#ephemeron",
-            "WS-W2.2",
+            "a subclass would hold its key strongly",
             "WeakIdentityKeyDictionary",
             "Ephemerons",
         ),
         _ => return None,
     };
     Some(format!(
-        "{superclass} takes no subclass in M8 (ADR-023 A.6): its shape turns {shape} with slice {slice}, which a subclass would not follow; keep {held} in an instance variable, as {shell} does"
+        "{superclass} takes no subclass: {why}; keep {held} in an instance variable, as {shell} does"
     ))
 }
 
@@ -888,7 +895,7 @@ pub fn unsubclassable_message(superclass: &str) -> Option<String> {
 /// `WeakArray`. The reader refuses a `#weak` header that declares `#instVars`, the boot planner a
 /// planned class whose layout has any, and `ClassDefinitionReader` and the run-time definition
 /// (`classDefine`) give the same text.
-pub const WEAK_INSTANCE_VARIABLES_REFUSED: &str = "#type #weak takes no named instance variable, its own or inherited (ADR-023 A.6): every slot of a weak object is weak; keep strong state in a class that holds a WeakArray in an instance variable, as WeakIdentitySet does";
+pub const WEAK_INSTANCE_VARIABLES_REFUSED: &str = "#type #weak takes no named instance variable, its own or inherited: every slot of a weak object is weak; keep strong state in a class that holds a WeakArray in an instance variable, as WeakIdentitySet does";
 
 /// A declarative exception escape schema (§19.11.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1746,7 +1753,8 @@ impl<'a> Header<'a> {
                         self.text,
                         position,
                         format!(
-                            "#{key} entry {text:?} must be a variable name, optionally with a form (`var`, `local`, `dynamic`, `once`) before it and `:= rule` after it: {problem} (ADR-014 §2, ADR-021 F.1)"
+                            // ADR-014, ADR-021 F.1.
+                            "#{key} entry {text:?} must be a variable name, optionally with a form (`var`, `local`, `dynamic`, `once`) before it and `:= rule` after it: {problem}"
                         ),
                     ));
                 }
@@ -1978,7 +1986,8 @@ fn class_header(
         .find(|n| n.chars().any(char::is_whitespace))
     {
         return header.error(format!(
-            "#instVars entry {name:?} is not a variable name (an instance variable is always mutable and takes no rule; `var` marks temporaries and class-side variables, `local`, `dynamic` and `once` class-side variables only: ADR-012, ADR-014, ADR-021 F.1)"
+            // ADR-014, ADR-021 F.1.
+            "#instVars entry {name:?} is not a variable name (an instance variable is always mutable and takes no rule; `var` marks temporaries and class-side variables, `local`, `dynamic` and `once` class-side variables only)"
         ));
     }
     let mut class_side = header.declarations(ClassSideList::ClassVars)?;
@@ -3146,19 +3155,19 @@ Registry >> count [ ^ count ]
         }
         assert_eq!(
             unsubclassable_message("WeakArray").unwrap(),
-            "WeakArray takes no subclass in M8 (ADR-023 A.6): its shape turns #weak with slice WS-W2.1, which a subclass would not follow; keep a WeakArray in an instance variable, as WeakIdentitySet does"
+            "WeakArray takes no subclass: the elements of a subclass would not be weak; keep a WeakArray in an instance variable, as WeakIdentitySet does"
         );
         assert!(
             unsubclassable_message("Ephemeron")
                 .unwrap()
-                .contains("turns #ephemeron with slice WS-W2.2")
+                .contains("a subclass would hold its key strongly")
         );
         // D190 (4), slice WS-K93: nil's, true's and false's classes, with the reason; the
         // run-time definition's twin (`mt-interp`'s `UNSUBCLASSABLE_CLASSES`) and
         // `ClassDefinitionReader class >> unsubclassableMessageFor:` give this text.
         assert_eq!(
             unsubclassable_message("True").unwrap(),
-            "True takes no subclass (D190): nil, true and false are the one instance of their class each, by definition; a subclass's instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own"
+            "True takes no subclass: nil, true and false are the one instance of their class each, by definition; a subclass's instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own"
         );
         // The shells over them are ordinary collections, and the two classes themselves read.
         for (name, superclass) in [
@@ -3431,7 +3440,10 @@ Registry >> count [ ^ count ]
                 error.message.contains("must be a variable name"),
                 "{entry}: {error}"
             );
-            assert!(error.message.contains("ADR-014"), "{entry}: {error}");
+            assert!(
+                error.message.contains("optionally with a form"),
+                "{entry}: {error}"
+            );
         }
         let twice =
             class_error("Class { #name : #A, #superclass : nil, #classVars : [ 'X', 'var X' ] }");
@@ -3562,7 +3574,7 @@ Registry >> count [ ^ count ]
         // What is refused, with the reader's position inside the entry.
         for (entry, problem) in [
             ("'Cache := [ 1 ]'", "a rule needs a form"),
-            ("'var Hits := 0'", "a var cell takes no rule"),
+            ("'var Hits := 0'", "a `var` variable takes no rule"),
             (
                 "'dynamic Current := [ nil ]'",
                 "is its default value, not a block",
@@ -3600,7 +3612,8 @@ Registry >> count [ ^ count ]
                 "Class {{ #name : #A, #superclass : nil, #classVars : [ {entry} ] }}"
             ));
             assert!(error.message.contains(problem), "{entry}: {error}");
-            assert!(error.message.contains("ADR-021 F.1"), "{entry}: {error}");
+            let form = "must be a variable name, optionally with a form";
+            assert!(error.message.contains(form), "{entry}: {error}");
         }
         // The position points at the problem inside the entry: the rule of `Cache` here.
         let source =

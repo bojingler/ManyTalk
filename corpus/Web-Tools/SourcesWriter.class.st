@@ -186,13 +186,13 @@ SourcesWriter >> syncClass: aClassName categories: someCategories [
 
 { #category : #requests }
 SourcesWriter >> syncPackage: aPackageName [
-	"The hook of slice WS-E8.2 after a package definition — since slice WS-K42 also a redefinition —: write <Package>/package.st from PackageManager's record of the package, which under a project joins the application's names first (noteApplicationPackage:). Answers a read-only { written. warnings }."
+	"The hook of slice WS-E8.2 after a package definition — since slice WS-K42 also a redefinition —: write <Package>/package.st from PackageManager's record of the package, which under a project joins the application's names first (noteApplicationPackage:). Answers a read-only { written. warnings }. ADR-035 B.5."
 	| record path |
 	(aPackageName ~~ nil and: [ self isPlain: aPackageName ]) ifFalse: [ ^ self notPlainAnswer ].
 	record := PackageManager packageNamed: aPackageName asSymbol.
 	record isNil ifTrue: [ ^ self answerWritten: #() warnings: { 'no source file for the package ', aPackageName asString, ': PackageManager knows no such package' } ].
 	self noteApplicationPackage: aPackageName.
-	(self mayWrite: aPackageName) ifFalse: [ ^ self answerWritten: #() warnings: { aPackageName asString, '/package.st was not written: ', aPackageName asString, ' is a package of the kernel, whose files a project never writes (ADR-035 B.5)' } ].
+	(self mayWrite: aPackageName) ifFalse: [ ^ self answerWritten: #() warnings: { aPackageName asString, '/package.st was not written: ', aPackageName asString, ' is a package of the kernel, whose files a project never writes' } ].
 	path := aPackageName asString, '/package.st'.
 	^ (self write: (self tonelOfPackage: record) to: path)
 		ifTrue: [ self answerWritten: { path } warnings: #() ]
@@ -936,9 +936,9 @@ SourcesWriter >> diskChangesOf: somePathsOrNil [
 SourcesWriter >> refusalForTargets: someTargets [
 	"The check a session makes before a code change (ADR-035 K.7, K.8; slice WS-MV5): nil when the change may go on; { #readOnly. text } in a process that serves the project read-only (K6 (b)); { #conflict. paths. text } when a file of someTargets — { #class. name }: its class file and every extension file of it; { #package. name }: its package.st — changed on disk since the image read or wrote it, polled now: a write of such a target waits until the file is taken in (Load from disk…, adopt_changes) or is the image's again."
 	| paths changed |
-	(self isPlain: someTargets) ifFalse: [ ^ { #readOnly. 'the sources writer takes plain data alone (slice WS-MV6): nothing was changed' } asReadOnlyCopy ].
+	(self isPlain: someTargets) ifFalse: [ ^ { #readOnly. 'the sources writer takes plain data alone: nothing was changed' } asReadOnlyCopy ].
 	self readOnly ifNotNil: [ :writer |
-		^ { #readOnly. 'this process serves the project read-only: ', writer, ' writes it (ADR-035 K.7); nothing was changed' } asReadOnlyCopy ].
+		^ { #readOnly. 'this process serves the project read-only: ', writer, ' writes it; nothing was changed' } asReadOnlyCopy ].
 	paths := OrderedCollection new.
 	someTargets do: [ :target | (self pathsOfTarget: target) do: [ :path | (paths includes: path) ifFalse: [ paths add: path ] ] ].
 	paths isEmpty ifTrue: [ ^ nil ].
@@ -981,7 +981,7 @@ SourcesWriter >> packageOfPath: aPath [
 
 { #category : #'disk changes' }
 SourcesWriter >> textOfConflict: somePaths [
-	"The refusal of a change whose files changed on disk: which, what of them differs, and the ways on."
+	"The refusal of a change whose files changed on disk: which, what of them differs, and the ways on. ADR-035 K.7."
 	| text |
 	text := StringBuilder new.
 	somePaths do: [ :path | | entry |
@@ -991,7 +991,7 @@ SourcesWriter >> textOfConflict: somePaths [
 		(entry at: 2) isEmpty ifTrue: [ text nextPutAll: 'not compared yet' ].
 		(entry at: 2) do: [ :target | text nextPutAll: (target at: 1) ] separatedBy: [ text nextPutAll: ', ' ].
 		text nextPutAll: ')' ].
-	^ text contents, ' changed on disk since the image read or wrote ', (somePaths size = 1 ifTrue: [ 'it' ] ifFalse: [ 'them' ]), ' (a hand edit, a checkout, another process) and is never overwritten (ADR-035 K.7); nothing was changed: take the file''s version in first — Load from disk… in the browser, adopt_changes over MCP —, or make the file the image''s again'
+	^ text contents, ' changed on disk since the image read or wrote ', (somePaths size = 1 ifTrue: [ 'it' ] ifFalse: [ 'them' ]), ' (a hand edit, a checkout, another process) and is never overwritten; nothing was changed: take the file''s version in first — Load from disk… in the browser, adopt_changes over MCP —, or make the file the image''s again'
 ]
 
 { #category : #'disk changes' }

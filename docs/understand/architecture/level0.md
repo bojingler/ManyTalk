@@ -86,8 +86,8 @@ Otherwise the send runs inline, as without the flag. A send that finds its table
 at once, before the operands' checks, the authority's verdict and the scheduler's slot lookup
 (WS-L1.4).
 
-`manytalk inspect` counts the speculable methods (B.4; WS-B8.1): `speculable methods: N of M (by
-their bytecode, ADR-022 B.3)`, the summary over every method of the image read back from the heap.
+`manytalk inspect` counts the speculable methods (B.4; WS-B8.1): `speculable methods: N of M (by their
+bytecode)`, the summary over every method of the image read back from the heap.
 
 ### The speculative attempt
 

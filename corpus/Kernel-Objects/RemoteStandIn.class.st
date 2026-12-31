@@ -65,9 +65,9 @@ RemoteStandIn class >> for: aClass oid: aByteArray timeline: anInteger [
 
 { #category : #private }
 RemoteStandIn class >> privateFor: aClass oid: aByteArray timeline: anInteger [
-	"The fresh stand-in of for:oid:timeline:, the one place where one is made."
+	"The fresh stand-in of for:oid:timeline:, the one place where one is made. ADR-T01 D.1."
 	<primitive: #standInNew>
-	^ InvalidArgument signal: 'RemoteStandIn for:oid:timeline: takes a subclass of RemoteObject other than RemoteStandIn, an OID of 16 bytes as a ByteArray and an Integer timeline 0 <= t < 2^64 (ADR-T01 D.1)'
+	^ InvalidArgument signal: 'RemoteStandIn for:oid:timeline: takes a subclass of RemoteObject other than RemoteStandIn, an OID of 16 bytes as a ByteArray and an Integer timeline 0 <= t < 2^64'
 ]
 
 { #category : #comparing }

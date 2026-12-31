@@ -122,7 +122,7 @@ Class >> privateSealClassSide [
 	variables not declared var become constants. Privileged: run by Smalltalk bootstrapSeal in
 	the boot process; it fails anywhere else."
 	<primitive: #bindingsSeal>
-	^ self error: 'class-side state is sealed by the boot phase and code modification only (ADR-014)'
+	^ self error: 'class-side state is sealed by the boot phase and code modification only'
 ]
 
 { #category : #accessing }
@@ -152,7 +152,7 @@ Class >> privateBind [
 	the build's load step, I announce as primBind does (the review's M1)."
 	<primitive: #classBind>
 	(Behavior isCodeModifyingCaller: thisContext sender) ifFalse: [ ^ self primBind ].
-	^ self error: 'cannot bind ', (Behavior nameOf: self), ': a class is bound once, after privateSealDefined, under a name that is free or names a class (ADR-021 C.3)'
+	^ self error: 'cannot bind ', (Behavior nameOf: self), ': a class is bound once, after privateSealDefined, under a name that is free or names a class'
 ]
 
 { #category : #'class definition' }
@@ -164,7 +164,7 @@ Class >> privateSealDefined [
 	C.3; a header change that needs re-initialisation is a new version, C.5).
 	TransactionEffectError inside a transaction."
 	<primitive: #classSeal>
-	^ self error: 'only a class defined and not yet bound is sealed here (ADR-021 C.3)'
+	^ self error: 'only a class defined and not yet bound is sealed here'
 ]
 
 { #category : #'class definition' }

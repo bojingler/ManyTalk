@@ -47,23 +47,23 @@ Commands:
   build <corpus-dir> -o <image>   compile the corpus into an image
   build <corpus-dir> <root>... -o <image>
                                   compile the kernel's corpus and an application's sources roots
-                                  into one image (ADR-035 B.3)
+                                  into one image
   build --project <dir> [--kernel <dir>]
                                   build an application project's image, <dir>/build/<name>.mtimage
   inspect <image>                 describe an image
   inspect <corpus-dir>            list the packages with their temporaries and class-variables
-                                  policies (ADR-012, ADR-014)
+                                  policies
   convert <dir> [--in-place | --out <dir>] [--to-classic] [--initialised]
                                   convert classic temporaries and class-side variables to the
-                                  ADR-012/ADR-014 defaults (or back)
+                                  defaults of ManyTalk (or back)
   lint <corpus-dir> [--fix]       report redundant or unknown capture-plan names, keyword-per-facet
-                                  plan selectors and boundary captures (ADR-012, ADR-013), and
-                                  classes and packages without a comment and code-modification
-                                  primitives declared outside the kernel's (ADR-021 C.2, F.6)
+                                  plan selectors and boundary captures, and classes and packages
+                                  without a comment and code-modification primitives declared
+                                  outside the kernel's
   verify <corpus-dir> [<root>...] <image> [--fixpoint [--package <name>]]
-                                  recompile the corpus and compare with the image; with
-                                  --fixpoint, run the in-image compiler's bootstrap fixpoint over
-                                  the whole corpus, or over one package (ADR-021 B.4)
+                                  recompile the corpus and compare with the image; with --fixpoint,
+                                  run the in-image compiler's bootstrap fixpoint over the whole
+                                  corpus, or over one package
   verify --project <dir> [--kernel <dir>] [<image>]
                                   the same for an application project's image, over both roots
   run --eval <expression>         evaluate an expression against the kernel image
@@ -74,31 +74,30 @@ Commands:
         [--token-file <file>] [--mcp [--mcp-token-file <file>] [--mcp-tools all|read]
         [--watch on|off] [--approval call|task] [--approve-in any|browser] [--writer <name>]]
                                   serve the browser tools on 127.0.0.1 and print their URL;
-                                  with --mcp also the MCP endpoint at /mcp (ADR-035 C.5)
+                                  with --mcp also the MCP endpoint at /mcp
   run, test, serve and lint --project <dir> [--kernel <dir>]
                                   the same over an application project: run, test and serve build
-                                  its image afresh first; serve lets the browser write its
-                                  sources alone, test runs its tests, lint reports its findings
-                                  (ADR-035 B)
+                                  its image afresh first; serve lets the browser write its sources
+                                  alone, test runs its tests, lint reports its findings
   mcp [--project <dir> [--kernel <dir>] | --image <image>] [--web-port <n>] [--token-file <file>]
       [--open] [--browser on|off] [--trace-file <file>] [--mcp-tools all|read] [--watch on|off]
       [--approval call|task] [--approve-in any|browser] [--writer <name>] [--list-tools]
                                   serve the image's MCP endpoint over standard input and output,
-                                  for Claude Code or another MCP client (ADR-035 C.3)
+                                  for Claude Code or another MCP client
   mcp header (--token-file <file> | --port <n>)
-                                  print the Authorization header of a manytalk serve --mcp, for
-                                  a client's headers helper (ADR-035 D.3)
-  pack                            build a parcel                              (from M10)
+                                  print the Authorization header of a manytalk serve --mcp, for a
+                                  client's headers helper
+  pack                            build a parcel (not implemented yet)
   version                         print the version and the image format, bytecode and runtime
                                   layout versions this build expects (also --version, -V)
   help [command]                  print this text, or the help of one command
 
-Runtime options (before or after the command; ADR-011 A): for run, test, serve and verify
---fixpoint, whose session they configure; any other command refuses them (a usage error)
+Runtime options (before or after the command): for run, test, serve and verify --fixpoint, whose
+session they configure; any other command refuses them (a usage error)
   --reference               the deterministic single-worker reference executor (the default):
                             every scheduling decision is drawn from the seed
-  --parallel                the parallel executor: cores − 1 worker threads over the shared heap
-                            (ADR-011 A.2); the real clock, no seeded decision
+  --parallel                the parallel executor: cores − 1 worker threads over the shared heap;
+                            the real clock, no seeded decision
   --workers <n>             the parallel executor with <n> worker threads (the calling thread is
                             one of them; 1 runs the parallel scheduler on one thread)
   --seed <n>                the seed of every scheduling decision (default 1; reference mode)
@@ -111,103 +110,97 @@ Runtime options (before or after the command; ADR-011 A): for run, test, serve a
                             (default 1,4,16)
   --ledger-children <n>     admission-ledger capacity for child records (default 65536)
   --ledger-endpoints <n>    admission-ledger capacity for endpoint records (default 16384)
-  --ledger-actors <n>       admission-ledger capacity for actor records: the actors that
-                            exist at once (default 4096; a terminated actor's record is
-                            reclaimed once nothing refers to it, ADR-017)
-  --ledger-leases <n>       admission-ledger capacity for lease records: the borrows and
-                            allocation leases alive at once (default 16384, ADR-018 A.5)
-  --ledger-aggregates <n>   admission-ledger capacity for scope records with their
-                            aggregates: the task scopes, parallel collections and reductions
-                            alive at once (default 4096, ADR-018 A.5)
-  --mailbox-capacity <n>    the default capacity of a mailbox spawned without one, which
-                            admits by rejecting (default 1024; Foundation §15.10; an actor
-                            declares capacity: #unbounded to be bounded by the ledger alone)
-  --secondary-pool <n>      configure the secondary pool (§6.6; `Task execute:on: #secondary`):
+  --ledger-actors <n>       admission-ledger capacity for actor records: the actors that exist at
+                            once (default 4096; a terminated actor's record is reclaimed once
+                            nothing refers to it)
+  --ledger-leases <n>       admission-ledger capacity for lease records: the borrows and allocation
+                            leases alive at once (default 16384)
+  --ledger-aggregates <n>   admission-ledger capacity for scope records with their aggregates: the
+                            task scopes, parallel collections and reductions alive at once (default
+                            4096)
+  --mailbox-capacity <n>    the default capacity of a mailbox spawned without one, which admits by
+                            rejecting (default 1024; an actor declares capacity: #unbounded to be
+                            bounded by the ledger alone)
+  --secondary-pool <n>      configure the secondary pool (`Task execute:on: #secondary`):
                             under the parallel executor <n> worker threads of its own beside
                             the default pool's; the reference executor's one worker serves both
   --orec-stripes <n>        the size of the striped orec table of the shared locations outside
-                            `SharedStorage` cells and `var` bindings: a power of two between 16
-                            and 268435456 (default 262144 = 2^18, 2 MiB; ADR-019 D.1; `run`,
-                            `test`, `serve`)
-  --speculation-window <n>  how many positions past a closed-child family's frontier may run
-                            ahead inside a transaction as candidates (ADR-020 J.2; `run`, `test`,
-                            `serve`; default 16); 0 runs every member after its predecessors
-  --level0                  run restricted Level 0, off by default (ADR-022; spec stage 7): a
-                            send of a pure method may run as a speculative attempt on a helper
-                            worker (`run`, `test`, `serve`, `verify --fixpoint`; not `build`);
-                            also `--level0=restricted`; the answers are the flag-off answers,
+                            `SharedStorage` cells and `var` bindings: a power of two between 16 and
+                            268435456 (default 262144 = 2^18, 2 MiB; `run`, `test`, `serve`)
+  --speculation-window <n>  how many positions past a closed-child family's frontier may run ahead
+                            inside a transaction as candidates (`run`, `test`, `serve`; default 16);
+                            0 runs every member after its predecessors
+  --level0                  run restricted Level 0, off by default: a send of a pure method may run
+                            as a speculative attempt on a helper worker (`run`, `test`, `serve`,
+                            `verify --fixpoint`; not `build`); also
+                            `--level0=restricted`; the answers are the flag-off answers,
                             `RuntimeDiagnostics levelZero` counts the attempts
-  --level0=broad            run broader Level 0, off by default (ADR-028; spec stage 8):
+  --level0=broad            run broader Level 0, off by default:
                             restricted Level 0 whose continuation runs on past stores as
                             segments, released or recovered at resolution, for the same
                             commands; no other value of --level0 is accepted
-  --heap-limit <size>       the heap's ceiling, its memory over both semispaces, a positive
-                            integer with K, M or G (powers of 1024; 64M, 2G; below 4096G); by
-                            default a quarter of physical memory: the collection threshold
-                            adapts to keep pauses near 2.5 % of the time, at most the ceiling
-                            less the compaction's side tables, about 0.98 of it (half of it
-                            under --gc-compact never), and what still does not fit after a
-                            collection there is the existing out-of-memory (ADR-032 E, ADR-034
-                            C.1, C.3; `run`, `test`, `serve`, `verify --fixpoint`; not `build`);
-                            a ceiling below the image and its side tables, about 1.02 times the
-                            image (twice it under never), or more than the system grants, is a
-                            usage error
-  --heap-fixed <size>       hold the heap at <size> instead (64M, 2G; below 2048G): the
-                            threshold stays there, counted from the last copy's top, and
-                            allocation may occupy no more (ADR-032 E.8; the same commands); not
-                            with --heap-limit
-  --gc-threads <n>          copy each collection with <n> threads, the stopped workers first,
-                            then copy threads of the heap's own (ADR-032 B, D.4; `run`, `test`,
-                            `serve`, `verify --fixpoint`; not `build`); 1 the serial setting;
-                            default MANYTALK_GC_THREADS, else a count-up at every start (at most
-                            100 ms) chooses the most threads and the volume one thread copies
-                            alone; one thread under --reference with --level0 (a seed repeats).
-                            The count-up counts the machine as it finds it and nothing counts
-                            again: on a busy machine give <n> (or MANYTALK_GC_THREADS), which
-                            skips the count-up (D107);
-                            from about half a GiB live, give the cores less one (D109)
-  --gc-placement <name>     where the copy threads go (ADR-032 D.3): compact (fill an L3 slice,
-                            then the next), spread (one core of each slice in turn) or none; on
-                            macOS compact and spread set their QoS class; default
-                            MANYTALK_GC_PLACEMENT, else compact with the count-up, else spread
-  --gc-compact <when>       which full collections compact the heap in place instead of copying
-                            it (ADR-034 B.1; the same commands): auto, those whose copy would not
-                            fit under the ceiling, so that a live set up to about 0.98 of
-                            --heap-limit runs; never; or always (every full and requested one;
-                            an image's save still copies); default MANYTALK_GC_COMPACT, else auto
+  --heap-limit <size>       the heap's ceiling, its memory over both semispaces, a positive integer
+                            with K, M or G (powers of 1024; 64M, 2G; below 4096G); by default a
+                            quarter of physical memory: the collection threshold adapts to keep
+                            pauses near 2.5 % of the time, at most the ceiling less the compaction's
+                            side tables, about 0.98 of it (half of it under --gc-compact never), and
+                            what still does not fit after a collection there is the existing
+                            out-of-memory (`run`, `test`, `serve`, `verify --fixpoint`; not
+                            `build`); a ceiling below the image and its side tables, about 1.02
+                            times the image (twice it under never), or more than the system grants,
+                            is a usage error
+  --heap-fixed <size>       hold the heap at <size> instead (64M, 2G; below 2048G): the threshold
+                            stays there, counted from the last copy's top, and allocation may occupy
+                            no more (the same commands); not with --heap-limit
+  --gc-threads <n>          copy each collection with <n> threads, the stopped workers first, then
+                            copy threads of the heap's own (`run`, `test`, `serve`, `verify
+                            --fixpoint`; not `build`); 1 the serial setting; default
+                            MANYTALK_GC_THREADS, else a count-up at every start (at most 100 ms)
+                            chooses the most threads and the volume one thread copies alone; one
+                            thread under --reference with --level0 (a seed repeats). The count-up
+                            counts the machine as it finds it and nothing counts again: on a busy
+                            machine give <n> (or MANYTALK_GC_THREADS), which skips the count-up;
+                            from about half a GiB live, give the cores less one
+  --gc-placement <name>     where the copy threads go: compact (fill an L3 slice, then the next),
+                            spread (one core of each slice in turn) or none; on macOS compact and
+                            spread set their QoS class; default MANYTALK_GC_PLACEMENT, else compact
+                            with the count-up, else spread
+  --gc-compact <when>       which full collections compact the heap in place instead of copying it
+                            (the same commands): auto, those whose copy would not fit under the
+                            ceiling, so that a live set up to about 0.98 of --heap-limit runs;
+                            never; or always (every full and requested one; an image's save still
+                            copies); default MANYTALK_GC_COMPACT, else auto
   --gc-frozen-code <on|off> lay the image's code out at the load in a region of its own that no
                             collection copies or traces — its methods and blocks, their literals,
-                            the Symbols and the completed values (ADR-033 G.1; the same commands
-                            and `mcp`; not `build`); default MANYTALK_GC_FROZEN_CODE, else on
-  --low-latency             engage the process-local young space, off by default (ADR-037; the
-                            same commands and `mcp`; not `build`): each process allocates its
-                            short-lived objects locally and collects them without stopping the
-                            others, every reference store testing whether it publishes one —
-                            under every executor, interpreted and compiled; every collection of
-                            the heap, a copy or a compaction, takes the local spaces; without it
-                            the stores are as before; not with --level0 (either form)
-  --jit <on|off>            run bytecodes as compiled code between sends (ADR-036; the same
-                            commands and `mcp`): on by default under the parallel executor
-                            (--parallel or --workers), off the opt-out; the reference executor,
-                            every command's default, runs no compiled code, and `--jit on`
-                            with it is an error; compiled for arm64 on macOS and x86-64 on
-                            Windows, inside a transaction's attempt too, elsewhere interpreted;
-                            a notice that the JIT is off where --jit on or MANYTALK_JIT=on asked
-                            for it, or where a system it is built for refused it (ADR-036 C.1);
-                            beside --level0 (either form) nothing compiled, no code region and
-                            no notice, --jit on included (ADR-036 D.4 (b)); default
+                            the Symbols and the completed values (the same commands and `mcp`; not
+                            `build`); default MANYTALK_GC_FROZEN_CODE, else on
+  --low-latency             engage the process-local young space, off by default (the same commands
+                            and `mcp`; not `build`): each process allocates its short-lived objects
+                            locally and collects them without stopping the others, every reference
+                            store testing whether it publishes one — under every executor,
+                            interpreted and compiled; every collection of the heap, a copy or a
+                            compaction, takes the local spaces; without it the stores are as before;
+                            not with --level0 (either form)
+  --jit <on|off>            run bytecodes as compiled code between sends (the same commands and
+                            `mcp`): on by default under the parallel executor (--parallel or
+                            --workers), off the opt-out; the reference executor, every command's
+                            default, runs no compiled code, and `--jit on` with it is an error;
+                            compiled for arm64 on macOS and x86-64 on Windows, inside a
+                            transaction's attempt too, elsewhere interpreted; a notice that the JIT
+                            is off where --jit on or MANYTALK_JIT=on asked for it, or where a system
+                            it is built for refused it; beside --level0 (either form) nothing
+                            compiled, no code region and no notice, --jit on included; default
                             MANYTALK_JIT, else on
-  --jit-code-limit <size>   the size the JIT's code region grows up to (ADR-036 A.4; the same
-                            commands and `mcp`): it starts at 64M; full, it is flushed at once
-                            when most of its code is dead, doubles when the code it refused shows
-                            the working set does not fit, else is flushed once its code paid for
-                            itself; K, M or G from 16K to 1024G (on Windows 4095M); default
-                            MANYTALK_JIT_CODE_LIMIT, else 1G
+  --jit-code-limit <size>   the size the JIT's code region grows up to (the same commands and
+                            `mcp`): it starts at 64M; full, it is flushed at once when most of its
+                            code is dead, doubles when the code it refused shows the working set
+                            does not fit, else is flushed once its code paid for itself; K, M or G
+                            from 16K to 1024G (on Windows 4095M); default MANYTALK_JIT_CODE_LIMIT,
+                            else 1G
   --method-cache-sets <n>   the sets of each worker's method cache, 64 bytes each, fixed for the
-                            session (ADR-039 I; the same commands and `mcp`): a power of two
-                            between 64 and 65536; default MANYTALK_METHOD_CACHE_SETS, else a set
-                            per 8 of the image's methods, from 1024 to 16384, resized as code
-                            loads
+                            session (the same commands and `mcp`): a power of two between 64 and
+                            65536; default MANYTALK_METHOD_CACHE_SETS, else a set per 8 of the
+                            image's methods, from 1024 to 16384, resized as code loads
 "
 );
 
@@ -226,8 +219,8 @@ pub const ZEROED_SEMISPACES_USAGE: &str = concat!(
     "  --zeroed-semispaces       the heap's two semispaces as zeroed allocations, which Windows\n",
     "                            commits at once: the ceiling's commit per process from its start,\n",
     "                            at most 2G, each semispace half of it, so that the live set it\n",
-    "                            holds stays below half the ceiling (ADR-027 B.2, D62; ADR-034 C.6,\n",
-    "                            D125), where by default the heap commits as it fills (`run`,\n",
+    "                            holds stays below half the ceiling, where by default the heap\n",
+    "                            commits as it fills (`run`,\n",
     "                            `test`, `serve`, `verify --fixpoint`; not `build`)\n",
 );
 
@@ -236,22 +229,21 @@ pub const BUILD_USAGE: &str = "\
 Usage: manytalk build <corpus-dir> [<root>...] -o <image> [options]
        manytalk build --project <dir> [--kernel <dir>] [-o <image>] [options]
 
-Reads the Tonel packages under <corpus-dir>, compiles every method, lowers the result into a
-heap, runs the in-image boot phase (`Smalltalk bootstrap` in the privileged shared-region
-process, ADR-009) and the work it left to quiescence, and writes the image with its idle actors
-(ADR-017 H). Compile errors are reported as file:line:column: message and no image is written;
-a failing boot fails the build with its report, and so does an actor that is not idle or holds
-a region an image cannot carry. Primitive effect categories come from this binary's primitive
-table. No runtime option applies: one given before the command or after it is a usage error.
-The image is written to a temporary file beside <image> and renamed over it, so that no reader
-loads half an image.
+Reads the Tonel packages under <corpus-dir>, compiles every method, lowers the result into a heap,
+runs the in-image boot phase (`Smalltalk bootstrap` in the privileged shared-region process) and the
+work it left to quiescence, and writes the image with its idle actors. Compile errors are reported
+as file:line:column: message and no image is written; a failing boot fails the build with its
+report, and so does an actor that is not idle or holds a region an image cannot carry. Primitive
+effect categories come from this binary's primitive table. No runtime option applies: one given
+before the command or after it is a usage error. The image is written to a temporary file beside
+<image> and renamed over it, so that no reader loads half an image.
 
-Several roots (ADR-035 B.3): one is the kernel's corpus, the root that defines the class Object, and
-every other an application's sources root, in any order; their packages are ordered together by their
-requirements, the kernel's first, and a package name or a method two roots define is an error. The boot
-initialises the kernel's classes alone; the application's methods are installed and its classes'
-class-side initialize sent after it, in ordinary processes (the load step, ADR-035 B.7). The
-image's corpus hash covers every root.
+Several roots: one is the kernel's corpus, the root that defines the class Object, and every other
+an application's sources root, in any order; their packages are ordered together by their
+requirements, the kernel's first, and a package name or a method two roots define is an error. The
+boot initialises the kernel's classes alone; the application's methods are installed and its
+classes' class-side initialize sent after it, in ordinary processes (the load step). The image's
+corpus hash covers every root.
 
 With --project <dir> the roots are the kernel's corpus — --kernel <dir>, else corpus/ in the
 working directory or next to the executable — and the sources root its project.st names (src by
@@ -259,7 +251,7 @@ default), and the image is <dir>/build/<name>.mtimage unless -o names another.
 
 Options:
   -o, --output <image>       the image file to write (required without --project)
-  --project <dir>            build the application project at <dir> (ADR-035 B.2)
+  --project <dir>            build the application project at <dir>
   --kernel <dir>             the kernel's corpus for --project
   --no-sources               do not keep method sources in the image
   --no-boot                  skip the boot phase (a pre-boot image, for tests of the boot)
@@ -273,14 +265,14 @@ pub const INSPECT_USAGE: &str = "\
 Usage: manytalk inspect <image>
        manytalk inspect <corpus-dir>
 
-With a corpus directory: the packages in load order with their temporaries policy
-(`#temporaries : #immutable | #classic`, ADR-012 §6), classes, methods and requirements.
+With a corpus directory: the packages in load order with their temporaries policy (`#temporaries :
+#immutable | #classic`), classes, methods and requirements.
 
-Prints the header (format, bytecode and layout versions, salt, corpus hash, flags), the
-segments, the counts of classes, methods, symbols, globals, objects and descriptors, the
-value-domain state, which well-known classes the image has, how many of the primitives its
-methods declare this binary implements, and how many of its methods restricted Level 0's static
-candidacy summary lets speculate by their bytecode (`speculable methods: N of M`, ADR-022 B.4).
+Prints the header (format, bytecode and layout versions, salt, corpus hash, flags), the segments,
+the counts of classes, methods, symbols, globals, objects and descriptors, the value-domain state,
+which well-known classes the image has, how many of the primitives its methods declare this binary
+implements, and how many of its methods restricted Level 0's static candidacy summary lets speculate
+by their bytecode (`speculable methods: N of M`).
 ";
 
 /// Help of `manytalk verify`.
@@ -289,57 +281,54 @@ Usage: manytalk verify <corpus-dir> [<root>...] <image>
                       [--fixpoint [--package <name>] [runtime options]]
        manytalk verify --project <dir> [--kernel <dir>] [<image>] [--fixpoint ...]
 
-Recompiles the corpus and compares its content hash, the bytecode version and the runtime
-layout version with the image header. Exit status 1 on any mismatch. With several roots — the
-kernel's corpus and an application's sources roots, in any order (ADR-035 B.3) — or with
---project (the kernel's corpus and the project's sources root; the image
-<dir>/build/<name>.mtimage unless one is named), the hash is over every root's packages in their
-load order, the kernel's first, so the check proves the kernel's sources and the application's.
+Recompiles the corpus and compares its content hash, the bytecode version and the runtime layout
+version with the image header. Exit status 1 on any mismatch. With several roots — the kernel's
+corpus and an application's sources roots, in any order — or with --project (the kernel's corpus and
+the project's sources root; the image <dir>/build/<name>.mtimage unless one is named), the hash is
+over every root's packages in their load order, the kernel's first, so the check proves the kernel's
+sources and the application's.
 
-With --fixpoint the bootstrap fixpoint follows (ADR-021 B.4): the image is loaded and the
-in-image compiler (Kernel-Compiler) recompiles every method whose source the image carries — of
-every class of the image, package by package, or of the classes of the package named by
---package —, comparing each model slot by slot with the installed method — header, bytecodes,
-temporaries, literals (Floats by IEEE bit pattern, bindings and classes by identity, blocks with
-their manifests), pragmas — and reports one line per difference, `Class>>selector: <what>: image
-<x>, recompiled <y>`, with both disassemblies, then the summary `fixpoint: N methods, M blocks, D
-differences` and the wall time. Exit status 1 on a difference, when no class of the image
-belongs to the package, or when the image was built with --no-sources. The report runs in a
-process as `run --eval` does: the methods of each package are compiled by the callbacks of one
-parallelCollect: (ADR-021 B.5), which --parallel and --workers <n> spread over the parallel
-executor's workers; the comparison stays serial. The release gate runs
-`verify corpus <image> --fixpoint --parallel` (ADR-021 J.1, step 2). The runtime options
-configure the fixpoint's session: without --fixpoint each is a usage error, and so are --seeds
-and --timeout, test's alone, with it.
+With --fixpoint the bootstrap fixpoint follows: the image is loaded and the in-image compiler
+(Kernel-Compiler) recompiles every method whose source the image carries — of every class of the
+image, package by package, or of the classes of the package named by --package —, comparing each
+model slot by slot with the installed method — header, bytecodes, temporaries, literals (Floats by
+IEEE bit pattern, bindings and classes by identity, blocks with their manifests), pragmas — and
+reports one line per difference, `Class>>selector: <what>: image <x>, recompiled <y>`, with both
+disassemblies, then the summary `fixpoint: N methods, M blocks, D differences` and the wall time.
+Exit status 1 on a difference, when no class of the image belongs to the package, or when the image
+was built with --no-sources. The report runs in a process as `run --eval` does: the methods of each
+package are compiled by the callbacks of one parallelCollect:, which --parallel and --workers <n>
+spread over the parallel executor's workers; the comparison stays serial. The runtime options
+configure the fixpoint's session: without --fixpoint each is a usage error, and so are --seeds and
+--timeout, test's alone, with it.
 
 Options:
-  --project <dir>            verify the application project at <dir> (ADR-035 B.3)
+  --project <dir>            verify the application project at <dir>
   --kernel <dir>             the kernel's corpus for --project
   --fixpoint                 run the bootstrap fixpoint after the checks, over the whole corpus
   --package <name>           recompile this package only (requires --fixpoint)
-  --level0                   run the fixpoint's process under restricted Level 0 (ADR-022 A.1),
-                             off by default; --level0=broad under broader Level 0 (ADR-028 A.2)
-  --heap-limit <size>        the fixpoint heap's ceiling over both semispaces (64M, 2G; ADR-032
-                             E.8); by default a quarter of physical memory
-  --heap-fixed <size>        hold the fixpoint's heap at <size> (64M, 2G; ADR-032 E.8)
-  --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
-                             under the reference executor with --level0; default a count-up;
-                             on a busy machine give <n>, which skips the count-up (D107);
-                             from about half a GiB live, give the cores less one (D109)
-  --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
-  --gc-compact <when>        compact collections in place: auto (the default), never or
-                             always (ADR-034 B.1); default MANYTALK_GC_COMPACT
-  --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
-                             copies (ADR-033 G.1): on (the default) or off; default
-                             MANYTALK_GC_FROZEN_CODE
-  --jit <on|off>             compiled code (ADR-036; inside attempts too): on by default under
-                             --parallel or --workers, off the opt-out; the reference executor
-                             runs none (--jit on an error there); default MANYTALK_JIT
-  --jit-code-limit <size>    the size the code region grows up to, from 64M (ADR-036 A.4): K, M
-                             or G; default MANYTALK_JIT_CODE_LIMIT, else 1G
-  --method-cache-sets <n>    the sets of each worker's method cache, a power of two between 64
-                             and 65536 (ADR-039 I); default MANYTALK_METHOD_CACHE_SETS, else
-                             by the image's methods, 1024 to 16384
+  --level0                   run the fixpoint's process under restricted Level 0, off by default;
+                             --level0=broad under broader Level 0
+  --heap-limit <size>        the fixpoint heap's ceiling over both semispaces (64M, 2G); by default
+                             a quarter of physical memory
+  --heap-fixed <size>        hold the fixpoint's heap at <size> (64M, 2G)
+  --gc-threads <n>           copy each collection with <n> threads; one thread under the reference
+                             executor with --level0; default a count-up; on a busy machine give <n>,
+                             which skips the count-up; from about half a GiB live, give the cores
+                             less one
+  --gc-placement <name>      where the copy threads go: compact, spread or none
+  --gc-compact <when>        compact collections in place: auto (the default), never or always;
+                             default MANYTALK_GC_COMPACT
+  --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection copies:
+                             on (the default) or off; default MANYTALK_GC_FROZEN_CODE
+  --jit <on|off>             compiled code (inside attempts too): on by default under --parallel or
+                             --workers, off the opt-out; the reference executor runs none (--jit on
+                             an error there); default MANYTALK_JIT
+  --jit-code-limit <size>    the size the code region grows up to, from 64M: K, M or G; default
+                             MANYTALK_JIT_CODE_LIMIT, else 1G
+  --method-cache-sets <n>    the sets of each worker's method cache, a power of two between 64 and
+                             65536; default MANYTALK_METHOD_CACHE_SETS, else by the image's methods,
+                             1024 to 16384
 ";
 
 /// Help of `manytalk run`.
@@ -351,74 +340,70 @@ Usage: manytalk run --eval <expression> [--image <image>] [runtime options]
                     [--connect [<address>:]<port>]... [--data-dir <dir>]
                     [--keys-dir <dir>] [--secrets-dir <dir>]
 
-Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
-directory, else kernel.mtimage next to the executable (the release archive's layout; built
-into build/kernel.mtimage from corpus/ in the working directory or next to the executable
-when none exists, ADR-021 G.1),
-compiles <expression> as a doit on nil into the image, runs it in a fresh process under the
-reference executor and prints the result's printString. Without --eval the image's entry point
-runs (exit status 2 when it has none). An unhandled exception prints its report to standard
-error and exits with status 1; so does a deadlock (every process parked), with its
-`deadlock: parked at #x waiting for #y` report.
+Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working directory,
+else kernel.mtimage next to the executable (the release archive's layout; built into
+build/kernel.mtimage from corpus/ in the working directory or next to the executable when none
+exists), compiles <expression> as a doit on nil into the image, runs it in a fresh process under the
+reference executor and prints the result's printString. Without --eval the image's entry point runs
+(exit status 2 when it has none). An unhandled exception prints its report to standard error and
+exits with status 1; so does a deadlock (every process parked), with its `deadlock: parked at #x
+waiting for #y` report.
 
 Options:
   --eval <expression>        the expression to evaluate
   --image <image>            the image to load
-  --project <dir>            build the application project at <dir> afresh, over the kernel's
-                             corpus (--kernel <dir>, else the one this command finds), and run in
-                             its image (ADR-035 B); not with --image
+  --project <dir>            build the application project at <dir> afresh, over the kernel's corpus
+                             (--kernel <dir>, else the one this command finds), and run in its
+                             image; not with --image
   --build-dir <dir>          with --project: build the image into <dir>/<name>.mtimage instead of
                              <project>/build/, so that processes started together on one project
-                             each have their own (ADR-T01 H12)
+                             each have their own
   --no-step-limit            run the evaluation without the step budget of 200 million of its own
-                             steps, until it answers or the process is stopped (SIGINT, SIGTERM:
-                             the signal's default; ADR-T01 H12); its Transcript is not kept in
-                             memory, only printed
+                             steps, until it answers or the process is stopped (SIGINT, SIGTERM: the
+                             signal's default); its Transcript is not kept in memory, only printed
   --connect <port>           grant netConnect the loopback port <port> (1-65535; repeatable): a
-                             node's peers, a caller's server. Without it the image connects only
-                             to the ports its own open listeners are bound to; every other port
-                             signals NetError (ADR-T01, T32)
+                             node's peers, a caller's server. Without it the image connects only to
+                             the ports its own open listeners are bound to; every other port signals
+                             NetError
   --connect <address>:<port> the same for a port of another machine: 192.0.2.7:7401 or
-                             [2001:db8::7]:7401, a literal address, no name (T70)
+                             [2001:db8::7]:7401, a literal address, no name
   --listen <address>:<port>  let the image listen on this address of the machine (repeatable; a
                              literal one, never all of them): without it, on loopback alone. A
                              connection beyond loopback carries nothing before it is secured with
-                             TLS 1.3 (T70)
+                             TLS 1.3
   --data-dir <dir>           grant the image the directory <dir> to read and write files in
-                             (SystemData; made when missing; at most once): paths relative to
-                             it, at most four plain names, no symbolic link followed (ADR-T01 H5).
-                             One process per directory: run locks it, and a second run over it
-                             is refused (T48)
+                             (SystemData; made when missing; at most once): paths relative to it, at
+                             most four plain names, no symbolic link followed. One process per
+                             directory: run locks it, and a second run over it is refused
   --keys-dir <dir>           grant the image the directory <dir> of private keys, which it uses by
                              name and never reads (SystemTrust; at most once): made when missing,
                              for its user alone; refused when others may enter it, when another
-                             process holds it, and in or around the data directory (ADR-T01 H8)
+                             process holds it, and in or around the data directory
   --secrets-dir <dir>        grant the directory <dir> of enrollment secrets, likewise; another
                              one than --keys-dir's. ManyTalk encrypts neither: encrypt the disk
   --seed <n>                 the seed of every scheduling decision (default 1)
-  --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
-                             by default; --level0=broad runs broader Level 0 (ADR-028 A.2)
-  --heap-limit <size>        the heap's ceiling over both semispaces (64M, 2G; ADR-032 E.8); by
-                             default a quarter of physical memory
-  --heap-fixed <size>        hold the heap at <size> (64M, 2G; ADR-032 E.8)
-  --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
-                             under the reference executor with --level0; default a count-up;
-                             on a busy machine give <n>, which skips the count-up (D107);
-                             from about half a GiB live, give the cores less one (D109)
-  --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
-  --gc-compact <when>        compact collections in place: auto (the default), never or
-                             always (ADR-034 B.1); default MANYTALK_GC_COMPACT
-  --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
-                             copies (ADR-033 G.1): on (the default) or off; default
-                             MANYTALK_GC_FROZEN_CODE
-  --jit <on|off>             compiled code (ADR-036; inside attempts too): on by default under
-                             --parallel or --workers, off the opt-out; the reference executor
-                             runs none (--jit on an error there); default MANYTALK_JIT
-  --jit-code-limit <size>    the size the code region grows up to, from 64M (ADR-036 A.4): K, M
-                             or G; default MANYTALK_JIT_CODE_LIMIT, else 1G
-  --method-cache-sets <n>    the sets of each worker's method cache, a power of two between 64
-                             and 65536 (ADR-039 I); default MANYTALK_METHOD_CACHE_SETS, else
-                             by the image's methods, 1024 to 16384
+  --level0                   run restricted Level 0 (also --level0=restricted), off by default;
+                             --level0=broad runs broader Level 0
+  --heap-limit <size>        the heap's ceiling over both semispaces (64M, 2G); by default a quarter
+                             of physical memory
+  --heap-fixed <size>        hold the heap at <size> (64M, 2G)
+  --gc-threads <n>           copy each collection with <n> threads; one thread under the reference
+                             executor with --level0; default a count-up; on a busy machine give <n>,
+                             which skips the count-up; from about half a GiB live, give the cores
+                             less one
+  --gc-placement <name>      where the copy threads go: compact, spread or none
+  --gc-compact <when>        compact collections in place: auto (the default), never or always;
+                             default MANYTALK_GC_COMPACT
+  --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection copies:
+                             on (the default) or off; default MANYTALK_GC_FROZEN_CODE
+  --jit <on|off>             compiled code (inside attempts too): on by default under --parallel or
+                             --workers, off the opt-out; the reference executor runs none (--jit on
+                             an error there); default MANYTALK_JIT
+  --jit-code-limit <size>    the size the code region grows up to, from 64M: K, M or G; default
+                             MANYTALK_JIT_CODE_LIMIT, else 1G
+  --method-cache-sets <n>    the sets of each worker's method cache, a power of two between 64 and
+                             65536; default MANYTALK_METHOD_CACHE_SETS, else by the image's methods,
+                             1024 to 16384
 ";
 
 /// Help of `manytalk test`.
@@ -427,28 +412,26 @@ Usage: manytalk test [--image <image>] [--filter <substring>] [--coverage -o <re
                      [--seed <n> | --seeds <a>..<b>] [--timeout <seconds>] [--test-budget <k>]
                      [--jobs <n> [--timings <results.json>]]
 
-Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
-directory, else kernel.mtimage next to the executable (the release archive's layout; built
-into build/kernel.mtimage from corpus/ in the working directory or next to the executable
-when none exists, ADR-021 G.1),
-enumerates every TestCase subclass of the image and runs each of its test* methods as
-`(Class selector: #sel) runCase` in a fresh process under the reference executor, once per
-seed. Prints one line per test (`Package.Class>>selector ... ok | FAIL: message | ERROR:
-message`; in a soak it ends with the seeds run and the test's wall time, `[1000 seeds,
-12.345 s]`) and a summary, then the actor turns that outlived the seed of their test, if any
-— a report, never a failure (ADR-022 J row 8); exit status 1 when any test failed or errored.
-A deadlock is an error with the `deadlock: parked at #x waiting for #y` report; every failure
-message names its seed. Every run grants the image a scratch data directory of its own
-(SystemData; ADR-T01 H5), made in the system's temporary directory when the run starts and
-removed with its files when it ends, shared by the run's tests and seeds; and beside it scratch
-directories of private keys and of secrets (SystemTrust; ADR-T01 H8).
+Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working directory,
+else kernel.mtimage next to the executable (the release archive's layout; built into
+build/kernel.mtimage from corpus/ in the working directory or next to the executable when none
+exists), enumerates every TestCase subclass of the image and runs each of its test* methods as
+`(Class selector: #sel) runCase` in a fresh process under the reference executor, once per seed.
+Prints one line per test (`Package.Class>>selector ... ok | FAIL: message | ERROR: message`; in a
+soak it ends with the seeds run and the test's wall time, `[1000 seeds, 12.345 s]`) and a summary,
+then the actor turns that outlived the seed of their test, if any — a report, never a failure; exit
+status 1 when any test failed or errored. A deadlock is an error with the `deadlock: parked at #x
+waiting for #y` report; every failure message names its seed. Every run grants the image a scratch
+data directory of its own (SystemData), made in the system's temporary directory when the run starts
+and removed with its files when it ends, shared by the run's tests and seeds; and beside it scratch
+directories of private keys and of secrets (SystemTrust).
 
 Options:
   --image <image>            the image to load
-  --project <dir>            build the application project at <dir> afresh, over the kernel's
-                             corpus (--kernel <dir>, else the one this command finds), and run the
-                             tests of its packages alone, those it adds to kernel test classes
-                             among them (ADR-035 B); not with --image
+  --project <dir>            build the application project at <dir> afresh, over the kernel's corpus
+                             (--kernel <dir>, else the one this command finds), and run the tests of
+                             its packages alone, those it adds to kernel test classes among them;
+                             not with --image
   --filter <substring>       run only the tests whose Package.Class>>selector contains it;
                              repeatable, a test runs when it matches any of them
   --coverage -o <file>       write the version-1 results file of docs/maintain/conformance.md (with
@@ -473,29 +456,28 @@ Options:
                              exists); without one, the tests are dealt out in name order
   --parallel, --workers <n>  run under the parallel executor (run.mode \"parallel\" in the
                              results file)
-  --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
-                             by default; --level0=broad runs broader Level 0 (ADR-028 A.2)
-  --heap-limit <size>        the heap's ceiling over both semispaces (64M, 2G; ADR-032 E.8); by
-                             default a quarter of physical memory
-  --heap-fixed <size>        hold the heap at <size> (64M, 2G; ADR-032 E.8)
-  --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
-                             under the reference executor with --level0; default a count-up;
-                             on a busy machine give <n>, which skips the count-up (D107);
-                             from about half a GiB live, give the cores less one (D109)
-  --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
-  --gc-compact <when>        compact collections in place: auto (the default), never or
-                             always (ADR-034 B.1); default MANYTALK_GC_COMPACT
-  --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
-                             copies (ADR-033 G.1): on (the default) or off; default
-                             MANYTALK_GC_FROZEN_CODE
-  --jit <on|off>             compiled code (ADR-036; inside attempts too): on by default under
-                             --parallel or --workers, off the opt-out; the reference executor
-                             runs none (--jit on an error there); default MANYTALK_JIT
-  --jit-code-limit <size>    the size the code region grows up to, from 64M (ADR-036 A.4): K, M
-                             or G; default MANYTALK_JIT_CODE_LIMIT, else 1G
-  --method-cache-sets <n>    the sets of each worker's method cache, a power of two between 64
-                             and 65536 (ADR-039 I); default MANYTALK_METHOD_CACHE_SETS, else
-                             by the image's methods, 1024 to 16384
+  --level0                   run restricted Level 0 (also --level0=restricted), off by default;
+                             --level0=broad runs broader Level 0
+  --heap-limit <size>        the heap's ceiling over both semispaces (64M, 2G); by default a quarter
+                             of physical memory
+  --heap-fixed <size>        hold the heap at <size> (64M, 2G)
+  --gc-threads <n>           copy each collection with <n> threads; one thread under the reference
+                             executor with --level0; default a count-up; on a busy machine give <n>,
+                             which skips the count-up; from about half a GiB live, give the cores
+                             less one
+  --gc-placement <name>      where the copy threads go: compact, spread or none
+  --gc-compact <when>        compact collections in place: auto (the default), never or always;
+                             default MANYTALK_GC_COMPACT
+  --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection copies:
+                             on (the default) or off; default MANYTALK_GC_FROZEN_CODE
+  --jit <on|off>             compiled code (inside attempts too): on by default under --parallel or
+                             --workers, off the opt-out; the reference executor runs none (--jit on
+                             an error there); default MANYTALK_JIT
+  --jit-code-limit <size>    the size the code region grows up to, from 64M: K, M or G; default
+                             MANYTALK_JIT_CODE_LIMIT, else 1G
+  --method-cache-sets <n>    the sets of each worker's method cache, a power of two between 64 and
+                             65536; default MANYTALK_METHOD_CACHE_SETS, else by the image's methods,
+                             1024 to 16384
 ";
 
 /// The text of [`SERVE_USAGE`] with the platform's words (ADR-024 B.15): what standard input is
@@ -511,15 +493,15 @@ Usage: manytalk serve [--image <image>] [--port <n>] [--assets-dir <dir>] [--sou
                       [--watch on|off] [--approval call|task] [--approve-in any|browser]
                       [--writer <name>]]
 
-Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
-directory, else kernel.mtimage next to the executable (the release archive's layout; built
-into build/kernel.mtimage from corpus/ in the working directory or next to the executable
-when none exists, ADR-021 G.1),
-starts the image's web server (WebTools, ADR-008) on 127.0.0.1 with a fresh session token,
-prints one line `serving http://127.0.0.1:<port>/?token=<token>` — the URL to open in a browser;
-the token is shown nowhere else — and serves the browser, workspace, transcript, processes,
-regions and inspector tools until it is stopped. A clean stop (exit status 0) comes from a line
-`stop` or the end of standard input when standard input is ",
+Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working directory,
+else kernel.mtimage next to the executable (the release archive's layout; built into
+build/kernel.mtimage from corpus/ in the working directory or next to the executable when none
+exists), starts the image's web server (WebTools) on 127.0.0.1 with a fresh session token, prints
+one line `serving http://127.0.0.1:<port>/?token=<token>` — the URL to open in a browser; the token
+is shown nowhere else — and serves the browser, workspace, transcript, processes, regions and
+inspector tools until it is stopped. A clean stop (exit status 0) comes from a line `stop` or the
+end of standard input when standard input is
+",
             $terminal,
             ", a pipe or a socket (never
 ",
@@ -528,14 +510,13 @@ regions and inspector tools until it is stopped. A clean stop (exit status 0) co
             $background,
             " keeps running), or
 from the page's Stop server button (the `server.stop` operation); Ctrl-C ends the process at once
-(SIGHUP, SIGINT and SIGTERM remove the token files the server wrote first, D134). The server
-never binds any other address, and it answers only a request whose Host header names it,
-127.0.0.1:<port> or localhost:<port> (ADR-035 D.3). Transcript output is shown in the browser, not
-on the terminal.
+(SIGHUP, SIGINT and SIGTERM remove the token files the server wrote first). The server never binds
+any other address, and it answers only a request whose Host header names it, 127.0.0.1:<port> or
+localhost:<port>. Transcript output is shown in the browser, not on the terminal.
 
-With --mcp the same server also serves the image's MCP endpoint (corpus/Mcp-Server, ADR-035) at
-http://127.0.0.1:<port>/mcp over Streamable HTTP, for Claude Code or another MCP client attached
-to the running image, which a browser tab may share. The endpoint has a token of its own, the MCP
+With --mcp the same server also serves the image's MCP endpoint (corpus/Mcp-Server) at
+http://127.0.0.1:<port>/mcp over Streamable HTTP, for Claude Code or another MCP client attached to
+the running image, which a browser tab may share. The endpoint has a token of its own, the MCP
 token, presented only as `Authorization: Bearer <token>` on /mcp: it opens no page and no /ws, and
 the page's token opens no /mcp. The MCP token is written to its file alone — never to standard
 output, standard error or a log —, which a client's headers helper reads (manytalk mcp header).
@@ -547,19 +528,17 @@ Options:
                              repository's web/ while developing them) instead of the copies
                              embedded in the image; the image may then read that directory
   --sources-dir <dir>        let the browser's edits rewrite the Tonel files of <dir>, a working
-                             copy of corpus/ (ADR-021 D.6): after every change — a method saved
-                             or removed, a class or package defined, changed or versioned — the
-                             files it touches (<Package>/<Class>.class.st, <Class>.extension.st,
-                             package.st) are rewritten, so manytalk build and verify from <dir>
-                             see the change; a removal deletes no file but names the one to
-                             delete by hand; the image may write, and read back, exactly the
-                             class, extension and package.st files of <dir>'s package
-                             directories, nothing else
-  --project <dir>            build the application project at <dir> afresh, over the kernel's
-                             corpus (--kernel <dir>, else the one this command finds), and serve
-                             it: the browser may write the project's sources root alone, and every
-                             change of the kernel's code is refused (ADR-035 B.5); not with
-                             --image or --sources-dir
+                             copy of corpus/: after every change — a method saved or removed, a
+                             class or package defined, changed or versioned — the files it touches
+                             (<Package>/<Class>.class.st, <Class>.extension.st, package.st) are
+                             rewritten, so manytalk build and verify from <dir> see the change; a
+                             removal deletes no file but names the one to delete by hand; the image
+                             may write, and read back, exactly the class, extension and package.st
+                             files of <dir>'s package directories, nothing else
+  --project <dir>            build the application project at <dir> afresh, over the kernel's corpus
+                             (--kernel <dir>, else the one this command finds), and serve it: the
+                             browser may write the project's sources root alone, and every change of
+                             the kernel's code is refused; not with --image or --sources-dir
   --open                     launch the default browser on the printed URL (",
             $open,
             "),
@@ -570,59 +549,58 @@ Options:
                              and at SIGHUP, SIGINT and SIGTERM, after a kill or a crash by the
                              next start; a file there is replaced only when empty or written by
                              manytalk
-  --mcp                      also serve the MCP endpoint at /mcp (ADR-035 C.5), with a token of
-                             its own; under --project its code tools write the project's sources
-                             root, as the browser does (every --project takes the project's lock,
-                             <dir>/build/mcp.lock, as manytalk mcp --project does: a second
-                             process for the project serves it read-only)
+  --mcp                      also serve the MCP endpoint at /mcp, with a token of its own; under
+                             --project its code tools write the project's sources root, as the
+                             browser does (every --project takes the project's lock,
+                             <dir>/build/mcp.lock, as manytalk mcp --project does: a second process
+                             for the project serves it read-only)
   --mcp-token-file <file>    with --mcp: the file the MCP token is written to, alone (default
                              ~/.manytalk/tokens/<port>.mcp.token, outside every project): created
                              afresh, readable by its user alone, removed at a clean stop and at
                              SIGHUP, SIGINT and SIGTERM, after a kill or a crash by the next
                              start; standard error names the file, never the token
   --mcp-tools all|read       with --mcp: the endpoint's tools — all (the default), or read, the
-                             read-only profile (ADR-035 D.5): browsing, the transcript, image_info
-                             and the diagnostics alone; with the MCP token of its own a boundary:
-                             no request on /mcp evaluates, changes code or cancels
+                             read-only profile: browsing, the transcript, image_info and the
+                             diagnostics alone; with the MCP token of its own a boundary: no request
+                             on /mcp evaluates, changes code or cancels
   --watch on|off             with --mcp: whether watch_changes answers with an MCP task that
-                             completes once another writer changed code a workspace depends on
-                             (ADR-035 K.4 item 5); off by default
+                             completes once another writer changed code a workspace depends on; off
+                             by default
   --approval call|task       with --mcp: how a write that would replace another writer's version
                              asks the user — call (the default): on the tools/call itself, by
-                             elicitation; task: as an MCP task awaiting the user, where the
-                             request carries the tasks extension (ADR-035 K.4 item 6)
-  --approve-in any|browser   with --mcp: where the user approves such a write — any (the
-                             default): Claude Code's dialog or the page's Approvals; browser: the
-                             page alone, the dialog's answer never a yes (D142)
-  --writer <name>            with --mcp: the one writer every workspace a Claude Code session
-                             opens (its client) is, Claude Code <name>, so that one's sessions
-                             replace each other's code unasked, two at once included (D146);
-                             visible ASCII, at most 64 bytes; session, empty or not given: a
-                             writer per session (D144); a placeholder left unexpanded: ClaudeMCP
-  --level0                   run restricted Level 0 in every connection's doit (ADR-022 A.1;
-                             also --level0=restricted), off by default; --level0=broad runs
-                             broader Level 0 (ADR-028 A.2)
-  --heap-limit <size>        the heap's ceiling over both semispaces (64M, 2G; ADR-032 E.8); by
-                             default a quarter of physical memory
-  --heap-fixed <size>        hold the heap at <size> (64M, 2G; ADR-032 E.8)
-  --gc-threads <n>           copy each collection with <n> threads (ADR-032 D.4); one thread
-                             under the reference executor with --level0; default a count-up;
-                             on a busy machine give <n>, which skips the count-up (D107);
-                             from about half a GiB live, give the cores less one (D109)
-  --gc-placement <name>      where the copy threads go: compact, spread or none (ADR-032 D.3)
-  --gc-compact <when>        compact collections in place: auto (the default), never or
-                             always (ADR-034 B.1); default MANYTALK_GC_COMPACT
-  --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection
-                             copies (ADR-033 G.1): on (the default) or off; default
-                             MANYTALK_GC_FROZEN_CODE
-  --jit <on|off>             compiled code (ADR-036; inside attempts too): on by default under
-                             --parallel or --workers, off the opt-out; the reference executor
-                             runs none (--jit on an error there); default MANYTALK_JIT
-  --jit-code-limit <size>    the size the code region grows up to, from 64M (ADR-036 A.4): K, M
-                             or G; default MANYTALK_JIT_CODE_LIMIT, else 1G
-  --method-cache-sets <n>    the sets of each worker's method cache, a power of two between 64
-                             and 65536 (ADR-039 I); default MANYTALK_METHOD_CACHE_SETS, else
-                             by the image's methods, 1024 to 16384
+                             elicitation; task: as an MCP task awaiting the user, where the request
+                             carries the tasks extension
+  --approve-in any|browser   with --mcp: where the user approves such a write — any (the default):
+                             Claude Code's dialog or the page's Approvals; browser: the page alone,
+                             the dialog's answer never a yes
+  --writer <name>            with --mcp: the one writer every workspace a Claude Code session opens
+                             (its client) is, Claude Code <name>, so that one's sessions replace
+                             each other's code unasked, two at once included; visible ASCII, at most
+                             64 bytes; session, empty or not given: a writer per session; a
+                             placeholder left unexpanded: ClaudeMCP
+  --level0                   run restricted Level 0 in every connection's doit (also
+                             --level0=restricted), off by default; --level0=broad runs broader Level
+                             0
+  --heap-limit <size>        the heap's ceiling over both semispaces (64M, 2G); by default a quarter
+                             of physical memory
+  --heap-fixed <size>        hold the heap at <size> (64M, 2G)
+  --gc-threads <n>           copy each collection with <n> threads; one thread under the reference
+                             executor with --level0; default a count-up; on a busy machine give <n>,
+                             which skips the count-up; from about half a GiB live, give the cores
+                             less one
+  --gc-placement <name>      where the copy threads go: compact, spread or none
+  --gc-compact <when>        compact collections in place: auto (the default), never or always;
+                             default MANYTALK_GC_COMPACT
+  --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection copies:
+                             on (the default) or off; default MANYTALK_GC_FROZEN_CODE
+  --jit <on|off>             compiled code (inside attempts too): on by default under --parallel or
+                             --workers, off the opt-out; the reference executor runs none (--jit on
+                             an error there); default MANYTALK_JIT
+  --jit-code-limit <size>    the size the code region grows up to, from 64M: K, M or G; default
+                             MANYTALK_JIT_CODE_LIMIT, else 1G
+  --method-cache-sets <n>    the sets of each worker's method cache, a power of two between 64 and
+                             65536; default MANYTALK_METHOD_CACHE_SETS, else by the image's methods,
+                             1024 to 16384
 "
         )
     };
@@ -646,23 +624,23 @@ Usage: manytalk mcp [--project <dir> [--kernel <dir>] | --image <image>]
                     [--trace-file <file>] [runtime options]
        manytalk mcp --list-tools [--project <dir> [--kernel <dir>] | --image <image>]
 
-Serves the image's MCP endpoint (corpus/Mcp-Server, ADR-035) over standard input and standard
-output: the client — Claude Code, or any MCP client — starts the command and owns the image. Each
-message is one line of JSON-RPC on standard input or standard output; standard output carries the
-endpoint's messages alone, and everything else — the build's messages, the Transcript, the
-command's own notes — goes to standard error. Both eras of MCP are served: the modern revision
-2026-07-28 statelessly, the legacy ones through initialize. No port is bound and no token is made
-unless --web-port or --browser on asks, and no token is ever printed.
+Serves the image's MCP endpoint (corpus/Mcp-Server) over standard input and standard output: the
+client — Claude Code, or any MCP client — starts the command and owns the image. Each message is one
+line of JSON-RPC on standard input or standard output; standard output carries the endpoint's
+messages alone, and everything else — the build's messages, the Transcript, the command's own notes
+— goes to standard error. Both eras of MCP are served: the modern revision 2026-07-28 statelessly,
+the legacy ones through initialize. No port is bound and no token is made unless --web-port or
+--browser on asks, and no token is ever printed.
 
 With --project <dir> and a project.st there, the command takes the project's lock
 (<dir>/build/mcp.lock; a lock whose holder is gone is taken over), removes the temporary files an
 interrupted write left in the sources root, builds the project's image afresh from the kernel's
 corpus and the project's sources root, and lets the endpoint's code tools write the project's
-sources root alone (ADR-035 B.5). The lock refuses no start (ADR-035 K.7): while another manytalk
-mcp or a manytalk serve --project holds it, this one serves the project read-only, naming that
-process, and keeps no change journal. A file changed on disk is never overwritten: the image
-notices it and adopt_changes takes it in on the user's approval (K.8).
-Without a project.st it serves the kernel image with no write grant and takes no lock.
+sources root alone. The lock refuses no start: while another manytalk mcp or a manytalk serve
+--project holds it, this one serves the project read-only, naming that process, and keeps no change
+journal. A file changed on disk is never overwritten: the image notices it and adopt_changes takes
+it in on the user's approval. Without a project.st it serves the kernel image with no write
+grant and takes no lock.
 
 The end of standard input, SIGHUP (the terminal closed), SIGINT and SIGTERM stop it cleanly:
 every workspace's evaluation cancelled and every workspace closed, the Transcript drained, the
@@ -696,26 +674,25 @@ Options:
                              start and < or >, to <file> (created afresh, readable by its user
                              alone): what the client sent and was answered — sources and print
                              strings among them
-  --mcp-tools all|read       the endpoint's tools: all (the default), or read, the read-only
-                             profile (ADR-035 D.5) — over stdio a profile, not a boundary: the
-                             process that starts the image owns it
+  --mcp-tools all|read       the endpoint's tools: all (the default), or read, the read-only profile
+                             — over stdio a profile, not a boundary: the process that starts the
+                             image owns it
   --watch on|off             whether watch_changes answers with an MCP task that completes once
-                             another writer changed code a workspace depends on (ADR-035 K.4
-                             item 5): off by default, the plugin's watch option
-  --approval call|task       how a write that would replace another writer's version asks the
-                             user: call (the default), on the tools/call itself by elicitation;
-                             task, as an MCP task awaiting the user where the request carries
-                             the tasks extension (ADR-035 K.4 item 6)
-  --approve-in any|browser   where the user approves such a write: any (the default), the dialog
-                             or the browser page's Approvals; browser, the page alone, the
-                             dialog's answer never a yes — needs --web-port (D142)
-  --writer <name>            the one writer every workspace a Claude Code session opens (its
-                             client) is, Claude Code <name>: one's sessions, later ones and two
-                             at once, replace each other's code without asking, and a grant is
-                             the name's (D146) — the plugin's writer option, ClaudeMCP by
-                             default; visible ASCII, at most 64 bytes; session, empty or not
-                             given: a writer per session (D144); a placeholder left unexpanded:
-                             ClaudeMCP
+                             another writer changed code a workspace depends on: off by default, the
+                             plugin's watch option
+  --approval call|task       how a write that would replace another writer's version asks the user:
+                             call (the default), on the tools/call itself by elicitation; task, as
+                             an MCP task awaiting the user where the request carries the tasks
+                             extension
+  --approve-in any|browser   where the user approves such a write: any (the default), the dialog or
+                             the browser page's Approvals; browser, the page alone, the dialog's
+                             answer never a yes — needs --web-port
+  --writer <name>            the one writer every workspace a Claude Code session opens (its client)
+                             is, Claude Code <name>: one's sessions, later ones and two at once,
+                             replace each other's code without asking, and a grant is the name's —
+                             the plugin's writer option, ClaudeMCP by default; visible ASCII, at
+                             most 64 bytes; session, empty or not given: a writer per session; a
+                             placeholder left unexpanded: ClaudeMCP
   --list-tools               print the tool table of a fresh image — the tools/list definitions,
                              one JSON object a line, in the table's order — and exit
 
@@ -724,10 +701,10 @@ Options:
 Prints `{\"Authorization\": \"Bearer <token>\"}`, the header a client presents on the /mcp of a
 manytalk serve --mcp, read from the MCP token's file — <file>, or the default file of the server on
 port <n>, ~/.manytalk/tokens/<n>.mcp.token —, for Claude Code's headersHelper, which runs it on
-every connection: the token is in no configuration file, and a restarted server, whose token is
-new, is reached without an edit (ADR-035 D.3). Exit status 1 when the file cannot be read, and when
-its server ended without its stop (killed or crashed): the dead token is not printed, and the file
-is removed with the other token files of servers that are gone (slice WS-K53).
+every connection: the token is in no configuration file, and a restarted server, whose token is new,
+is reached without an edit. Exit status 1 when the file cannot be read, and when its server ended
+without its stop (killed or crashed): the dead token is not printed, and the file is removed with
+the other token files of servers that are gone.
 ";
 
 /// The subcommands the CLI knows about, in the order they become available.
@@ -855,7 +832,7 @@ fn parse_heap_size(text: &str, what: &str, reserved: u64, below: &str) -> Result
     let refused = || {
         format!(
             "`{text}` is not {what}: a positive integer with K, M or G (64M, 2G), \
-             below {below} (ADR-032 E.8)"
+             below {below}"
         )
     };
     let (digits, unit) = [("K", 1u64 << 10), ("M", 1 << 20), ("G", 1 << 30)]
@@ -883,7 +860,7 @@ fn check_heap_options(runtime: &RuntimeOptions) -> Result<(), String> {
     if runtime.heap_limit_words.is_some() && runtime.heap_fixed_words.is_some() {
         return Err(
             "`--heap-limit` and `--heap-fixed` exclude each other: a ceiling the rule adapts \
-             below, or a heap held fixed (ADR-032 E.8)"
+             below, or a heap held fixed"
                 .to_string(),
         );
     }
@@ -895,7 +872,7 @@ fn check_heap_options(runtime: &RuntimeOptions) -> Result<(), String> {
     {
         return Err(
             "`--heap-limit` above 2G with `--zeroed-semispaces`, whose semispaces, half the \
-             ceiling each, are committed whole (ADR-032 E.8, ADR-034 C.6)"
+             ceiling each, are committed whole"
                 .to_string(),
         );
     }
@@ -906,8 +883,9 @@ fn check_heap_options(runtime: &RuntimeOptions) -> Result<(), String> {
             .is_some_and(|words| words > crate::session::ZEROED_CEILING_WORDS / 2)
     {
         return Err(
+            // ADR-032 E.8.
             "`--heap-fixed` above 1G with `--zeroed-semispaces`, whose reservation stays 2 GiB a \
-             semispace, twice the fixed heap (ADR-032 E.8)"
+             semispace, twice the fixed heap"
                 .to_string(),
         );
     }
@@ -1125,8 +1103,9 @@ fn parse_runtime_flag(
         }
         flag if flag.starts_with("--level0=") => {
             return Err(format!(
+                // ADR-022 A.1, ADR-028 A.2.
                 "`{flag}` is not a form of Level 0: `--level0` (`--level0=restricted`) or \
-                 `--level0=broad` (ADR-022 A.1, ADR-028 A.2)"
+                 `--level0=broad`"
             ));
         }
         _ => return Ok(false),
@@ -1141,7 +1120,7 @@ fn refuse_low_latency_with_level0(runtime: &RuntimeOptions) -> Result<(), String
     if runtime.low_latency && runtime.level0.is_on() {
         return Err(
             "`--low-latency` and `--level0` exclude each other: Level 0 with the process-local \
-             young space is not built (ADR-037 F.3, J.6)"
+             young space is not built"
                 .to_string(),
         );
     }
@@ -1157,11 +1136,9 @@ fn not_an_option(flag: &str, command: &str) -> String {
         "a"
     };
     let applies = match flag {
-        "--seeds" | "--timeout" => "it applies to `test` alone (ADR-011 A.1)",
-        _ => {
-            "the runtime options apply to `run`, `test`, `serve`, `mcp` and `verify --fixpoint` \
-             (ADR-011 A)"
-        }
+        // ADR-011 A.1.
+        "--seeds" | "--timeout" => "it applies to `test` alone",
+        _ => "the runtime options apply to `run`, `test`, `serve`, `mcp` and `verify --fixpoint`",
     };
     format!("`{flag}` is not {article} {command} option: {applies}")
 }
@@ -1200,7 +1177,7 @@ fn refuse_jit_under_reference(runtime: &RuntimeOptions) -> Result<(), String> {
     if runtime.jit == Some(true) && !runtime.is_parallel() {
         return Err(
             "`--jit on` needs the parallel executor (`--parallel` or `--workers <n>`): the \
-             reference executor runs no compiled code (ADR-036 B.8)"
+             reference executor runs no compiled code"
                 .to_string(),
         );
     }
@@ -1251,31 +1228,40 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         // ADR-022 A.1, I (slice M8.0): `build` takes no `--level0` — the boot phase never
         // speculates —, given before the command as after it (`parse_build` refuses it there);
         // since slice M9.0 in either form (ADR-028 A.2).
-        "build" if runtime.level0.is_on() => Err(
-            "`--level0` is not a build option: the boot phase never speculates (ADR-022 A.1)"
-                .to_string(),
-        ),
+        "build" if runtime.level0.is_on() => {
+            Err("`--level0` is not a build option: the boot phase never speculates".to_string())
+        }
         // ADR-032 E.8: `run`, `test`, `serve` and `verify --fixpoint` take the ceiling and the
         // fixed heap, not `build`.
-        "build" if runtime.heap_limit_words.is_some() => {
-            Err("`--heap-limit` is not a build option (ADR-032 E.8)".to_string())
-        }
-        "build" if runtime.heap_fixed_words.is_some() => {
-            Err("`--heap-fixed` is not a build option (ADR-032 E.8)".to_string())
-        }
+        "build" if runtime.heap_limit_words.is_some() => Err(
+            "`--heap-limit` is not a build option: give it to the command that runs the image"
+                .to_string(),
+        ),
+        "build" if runtime.heap_fixed_words.is_some() => Err(
+            "`--heap-fixed` is not a build option: give it to the command that runs the image"
+                .to_string(),
+        ),
         "build" if runtime.gc_threads.is_some() => {
-            Err("`--gc-threads` is not a build option (ADR-032 D.4)".to_string())
+            // ADR-032 D.4.
+            Err(
+                "`--gc-threads` is not a build option: give it to the command that runs the image"
+                    .to_string(),
+            )
         }
         "build" if runtime.gc_placement.is_some() => {
-            Err("`--gc-placement` is not a build option (ADR-032 D.3)".to_string())
+            // ADR-032 D.3.
+            Err("`--gc-placement` is not a build option: give it to the command that runs the image".to_string())
         }
         "build" if runtime.gc_compact.is_some() => {
-            Err("`--gc-compact` is not a build option (ADR-034 B.1)".to_string())
+            // ADR-034 B.1.
+            Err(
+                "`--gc-compact` is not a build option: give it to the command that runs the image"
+                    .to_string(),
+            )
         }
         // ADR-033 G.1: the build forms no region — its heap is the one a save writes (G.5).
         "build" if runtime.gc_frozen_code.is_some() => Err(
-            "`--gc-frozen-code` is not a build option: the build forms no frozen region (ADR-033 \
-             G.1, G.5)"
+            "`--gc-frozen-code` is not a build option: the build forms no frozen region"
                 .to_string(),
         ),
         // Slice WS-K25: every other runtime option before `build` changed nothing; now refused
@@ -1470,8 +1456,9 @@ fn parse_verify(
     refuse_test_options(&runtime, "verify")?;
     if let (false, Some(flag)) = (fixpoint, first_runtime) {
         return Err(format!(
+            // ADR-021 B.4.
             "`{flag}` needs `--fixpoint`: the runtime options configure the fixpoint's session, \
-             and `verify` opens none without it (ADR-021 B.4)"
+             and `verify` opens none without it"
         ));
     }
     refuse_jit_under_reference(&runtime)?;
@@ -1725,7 +1712,8 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
     refuse_image_with_project(&serve.project, serve.image.as_deref())?;
     if serve.project.is_project() && serve.sources_dir.is_some() {
         return Err(
-            "`--sources-dir` is not a --project option: under a project the browser writes the project's sources root, and nothing else (ADR-035 B.5)"
+            // ADR-035 B.5.
+            "`--sources-dir` is not a --project option: under a project the browser writes the project's sources root, and nothing else"
                 .to_string(),
         );
     }
@@ -1735,7 +1723,8 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
             || serve.mcp_notices.is_some())
     {
         return Err(
-            "`--mcp-token-file`, `--mcp-tools`, `--watch`, `--approval`, `--approve-in` and `--writer` are options of the MCP endpoint: add `--mcp` (ADR-035 C.5)"
+            // ADR-035 C.5.
+            "`--mcp-token-file`, `--mcp-tools`, `--watch`, `--approval`, `--approve-in` and `--writer` are options of the MCP endpoint: add `--mcp`"
                 .to_string(),
         );
     }
@@ -1772,7 +1761,8 @@ fn parse_mcp_header(args: &[&String]) -> Result<Command, String> {
         (None, Some(port)) => crate::mcp::HeaderSource::Port(port),
         _ => {
             return Err(
-                "`mcp header` reads one MCP token's file: give `--token-file <file>` or `--port <n>` (ADR-035 D.3)"
+                // ADR-035 D.3.
+                "`mcp header` reads one MCP token's file: give `--token-file <file>` or `--port <n>`"
                     .to_string(),
             );
         }
@@ -1869,13 +1859,14 @@ fn parse_mcp(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
     }
     if mcp.web_port.is_some() && mcp.token_file.is_none() && !mcp.open {
         return Err(
-            "`--web-port` needs `--token-file` or `--open`: standard output carries MCP messages alone, so the browser tools' URL, with its token, goes to the file or to the browser (ADR-035 C.3, D.3)"
+            "`--web-port` needs `--token-file` or `--open`: standard output carries MCP messages alone, so the browser tools' URL, with its token, goes to the file or to the browser"
                 .to_string(),
         );
     }
     if mcp.notices.approve_in_browser && mcp.web_port.is_none() {
         return Err(
-            "`--approve-in browser` takes the user's approval in the browser page alone: add `--web-port` with `--token-file` or `--open`, or `--browser on`, which serve the page on the same image (D142)"
+            // D142.
+            "`--approve-in browser` takes the user's approval in the browser page alone: add `--web-port` with `--token-file` or `--open`, or `--browser on`, which serve the page on the same image"
                 .to_string(),
         );
     }
@@ -1888,7 +1879,7 @@ fn refuse_image_with_project(project: &ProjectArgs, image: Option<&Path>) -> Res
     project.check()?;
     if project.is_project() && image.is_some() {
         return Err(
-            "`--image` is not a --project option: the command builds the project's image afresh and runs it (ADR-035 B.3)"
+            "`--image` is not a --project option: the command builds the project's image afresh and runs it"
                 .to_string(),
         );
     }
@@ -2158,7 +2149,8 @@ fn build(args: &BuildArgs) -> ExitCode {
             }
             if let Some(load) = &outcome.load {
                 outln!(
-                    "load: {} methods of the application installed after the boot ({} checked absent before), {} facilities bound, class-side initialize run for {} of {} classes{}, their class sides sealed, in {:.3} s (ADR-035 B.7)",
+                    // ADR-035 B.7.
+                    "load: {} methods of the application installed after the boot ({} checked absent before), {} facilities bound, class-side initialize run for {} of {} classes{}, their class sides sealed, in {:.3} s",
                     load.methods,
                     load.absent_before,
                     load.facilities,
@@ -2232,7 +2224,8 @@ fn inspect(image: &Path) -> ExitCode {
             }
             // ADR-022 B.4 (slice WS-B8.1): the static candidacy summary over every method.
             outln!(
-                "speculable methods: {} of {} (by their bytecode, ADR-022 B.3)",
+                // ADR-022 B.3.
+                "speculable methods: {} of {} (by their bytecode)",
                 report.speculable_methods,
                 report.census_methods
             );
@@ -2585,7 +2578,7 @@ mod tests {
                 "i"
             ]))
             .unwrap_err(),
-            "`--image` is not a --project option: the command builds the project's image afresh and runs it (ADR-035 B.3)"
+            "`--image` is not a --project option: the command builds the project's image afresh and runs it"
         );
         assert_eq!(
             parse(&args(&[
@@ -2863,7 +2856,8 @@ mod tests {
             );
         }
         assert!(RUN_USAGE.contains("--data-dir <dir>"));
-        assert!(TEST_USAGE.contains("scratch data directory"));
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(words(TEST_USAGE).contains("scratch data directory"));
     }
 
     /// ADR-T01 F row H8: `run --keys-dir <dir>` and `--secrets-dir <dir>`, each at most once and
@@ -3618,7 +3612,7 @@ mod tests {
             assert_eq!(
                 parse(&args(&["test", "--orec-stripes", bad])).unwrap_err(),
                 format!(
-                    "`{bad}` is not a power of two between 16 and 268435456 (the orec stripes, ADR-019 D.1)"
+                    "`{bad}` is not a power of two between 16 and 268435456 (the orec stripes)"
                 )
             );
         }
@@ -3671,8 +3665,7 @@ mod tests {
             assert_eq!(
                 parse(&args(&["test", "--method-cache-sets", bad])).unwrap_err(),
                 format!(
-                    "`{bad}` is not a power of two between 64 and 65536 (the method cache's sets, \
-                     ADR-039 I)"
+                    "`{bad}` is not a power of two between 64 and 65536 (the method cache's sets)"
                 )
             );
         }
@@ -3752,7 +3745,7 @@ mod tests {
             );
             assert_eq!(
                 parse(&args(&[flag, "build", "corpus", "-o", "k.mtimage"])).unwrap_err(),
-                "`--level0` is not a build option: the boot phase never speculates (ADR-022 A.1)"
+                "`--level0` is not a build option: the boot phase never speculates"
             );
             assert_eq!(
                 parse(&args(&["build", "corpus", "-o", "k.mtimage", flag])).unwrap_err(),
@@ -4136,7 +4129,7 @@ mod tests {
                 "k.mtimage"
             ]))
             .unwrap_err(),
-            "`--gc-placement` is not a build option (ADR-032 D.3)"
+            "`--gc-placement` is not a build option: give it to the command that runs the image"
         );
     }
 
@@ -4274,8 +4267,7 @@ mod tests {
                 "k.mtimage"
             ]))
             .unwrap_err(),
-            "`--gc-frozen-code` is not a build option: the build forms no frozen region (ADR-033 \
-             G.1, G.5)"
+            "`--gc-frozen-code` is not a build option: the build forms no frozen region"
         );
         assert!(
             parse(&args(&[
@@ -4335,7 +4327,7 @@ mod tests {
         };
         let on = &["--jit", "on", "--workers", "1"][..];
         let refused = "`--jit on` needs the parallel executor (`--parallel` or `--workers <n>`): \
-                       the reference executor runs no compiled code (ADR-036 B.8)";
+                       the reference executor runs no compiled code";
         for command in [
             &["run", "--eval", "3"][..],
             &["test"],
@@ -4590,7 +4582,7 @@ mod tests {
                 "k.mtimage"
             ]))
             .unwrap_err(),
-            "`--gc-compact` is not a build option (ADR-034 B.1)"
+            "`--gc-compact` is not a build option: give it to the command that runs the image"
         );
         // Question 7: under the reference executor with a Level 0 form copies keep one thread and
         // a compaction takes the collection's; the parallel executor's copies take them too.
@@ -4639,7 +4631,7 @@ mod tests {
                 "k.mtimage"
             ]))
             .unwrap_err(),
-            "`--gc-threads` is not a build option (ADR-032 D.4)"
+            "`--gc-threads` is not a build option: give it to the command that runs the image"
         );
         let default = crate::session::default_gc_threads();
         let processors = std::thread::available_parallelism().map_or(1, |n| n.get()) as u32;
@@ -4713,7 +4705,9 @@ mod tests {
             // `build` takes no runtime option, before the command as after it.
             assert_eq!(
                 parse(&args(&[option, "64M", "build", "corpus", "-o", "k"])).unwrap_err(),
-                format!("`{option}` is not a build option (ADR-032 E.8)")
+                format!(
+                    "`{option}` is not a build option: give it to the command that runs the image"
+                )
             );
             assert_eq!(
                 parse(&args(&["build", "corpus", "-o", "k", option, "64M"])).unwrap_err(),
@@ -4735,9 +4729,10 @@ mod tests {
             assert!(text.contains("--gc-placement <name>"), "{text}");
             // D107 (slice WS-R1P.7) and D109 (slice WS-H6.1): `--gc-threads`' two cases, a busy
             // machine and large live heaps, beside it.
-            assert!(text.contains("skips the count-up (D107)"), "{text}");
+            let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(words.contains("skips the count-up"), "{text}");
             assert!(
-                text.contains("from about half a GiB live, give the cores less one (D109)"),
+                words.contains("from about half a GiB live, give the cores less one"),
                 "{text}"
             );
             assert!(text.lines().all(|l| l.chars().count() <= 100), "{text}");
@@ -4882,11 +4877,11 @@ mod tests {
             ]))
             .unwrap_err(),
             "`--seed` is not a build option: the runtime options apply to `run`, `test`, `serve`, \
-             `mcp` and `verify --fixpoint` (ADR-011 A)"
+             `mcp` and `verify --fixpoint`"
         );
         assert_eq!(
             parse(&args(&["--timeout", "3", "inspect", "k.mtimage"])).unwrap_err(),
-            "`--timeout` is not an inspect option: it applies to `test` alone (ADR-011 A.1)"
+            "`--timeout` is not an inspect option: it applies to `test` alone"
         );
         for (name, command) in commands {
             let mut options = plain_runtime_options();
@@ -4916,7 +4911,7 @@ mod tests {
                 "--seed", "7", "--level0", "build", "corpus", "-o", "k"
             ]))
             .unwrap_err(),
-            "`--level0` is not a build option: the boot phase never speculates (ADR-022 A.1)"
+            "`--level0` is not a build option: the boot phase never speculates"
         );
         assert_eq!(
             parse(&args(&[
@@ -4928,7 +4923,7 @@ mod tests {
                 "k"
             ]))
             .unwrap_err(),
-            "`--heap-limit` is not a build option (ADR-032 E.8)"
+            "`--heap-limit` is not a build option: give it to the command that runs the image"
         );
         // A refusal comes before the command's own usage errors.
         assert_eq!(
@@ -4951,7 +4946,7 @@ mod tests {
         assert_eq!(
             parse(&args(&["verify", "corpus", "k.mtimage", "--parallel"])).unwrap_err(),
             "`--parallel` needs `--fixpoint`: the runtime options configure the fixpoint's \
-             session, and `verify` opens none without it (ADR-021 B.4)"
+             session, and `verify` opens none without it"
         );
         let mut options = plain_runtime_options();
         options.extend_from_slice(SESSION_HEAP_OPTIONS);
@@ -5001,11 +4996,11 @@ mod tests {
     fn seeds_and_timeout_are_test_options_alone() {
         assert_eq!(
             parse(&args(&["run", "--eval", "3", "--seeds", "1..3"])).unwrap_err(),
-            "`--seeds` is not a run option: it applies to `test` alone (ADR-011 A.1)"
+            "`--seeds` is not a run option: it applies to `test` alone"
         );
         assert_eq!(
             parse(&args(&["--timeout", "5", "serve"])).unwrap_err(),
-            "`--timeout` is not a serve option: it applies to `test` alone (ADR-011 A.1)"
+            "`--timeout` is not a serve option: it applies to `test` alone"
         );
         for (name, command) in [
             ("run", &["run", "--eval", "3"][..]),

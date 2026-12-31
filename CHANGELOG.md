@@ -136,6 +136,12 @@ them now: rename yours.
 
 ### Changed
 
+- **Messages speak to whoever writes a program** and name no architecture record, decision or work slice any more: those of
+  the command line with its help, of the compiler and the reader of class files, of the build, of the browser and the
+  MCP endpoint, and the errors that the runtime signals. Many say now what to do: `#future inside a transaction: it could
+  not be undone, so nothing was done; do it after the transaction, with its answer (§16.6)`, where an effect without a
+  transactional variant was refused. A section of the specification still stands where a rule of the language was broken.
+  Error classes, tags, exit codes and keys are as before. A program that compares whole texts must be adapted.
 - **The report of an error names what went wrong, and who receives it** (§8.3; ADR-011's amendment). `manytalk run --eval
   'nil foo'` said `Unhandled MessageNotUnderstood`; now `Message not understood: foo` follows. So it is for `ZeroDivide`,
   `KeyNotFound` and `SubscriptOutOfBounds`, in `run`, in `test` and in the transcript, and in `run` and `test` for a

@@ -1209,7 +1209,8 @@ impl<'a> Compiler<'a> {
             Binding::Super => {
                 return Err(CompileError::policy(
                     PolicyRule::SuperAsValue,
-                    "super can only be the receiver of a message (ManyTalk policy, ADR-004)",
+                    // ADR-004.
+                    "super can only be the receiver of a message; write self for the object",
                     variable.span,
                 ));
             }
@@ -1240,7 +1241,8 @@ impl<'a> Compiler<'a> {
                 return Err(CompileError::policy(
                     PolicyRule::StoreIntoDynamicBinding,
                     format!(
-                        "cannot store into {name}: it is a dynamic binding (ADR-021 F.1, §6.3), bound for an extent with `{name} value: x during: [ ... ]`, never stored into",
+                        // ADR-021 F.1.
+                        "cannot store into {name}: it is a dynamic binding (§6.3), bound for an extent with `{name} value: x during: [ ... ]`, never stored into",
                         name = target.name
                     ),
                     target.span,
@@ -1292,7 +1294,8 @@ impl<'a> Compiler<'a> {
             return Err(CompileError::policy(
                 PolicyRule::CannotStoreIntoArgument,
                 format!(
-                    "cannot store into {what} {}: arguments are immutable bindings (ADR-004, §6.8.4)",
+                    // ADR-004.
+                    "cannot store into {what} {}: it keeps its value (§6.8.4); use a temporary of your own",
                     target.name
                 ),
                 target.span,
@@ -1355,7 +1358,7 @@ impl<'a> Compiler<'a> {
             if let Statement::Return { .. } = pair[0] {
                 return Err(CompileError::policy(
                     PolicyRule::StatementAfterReturn,
-                    "statement after ^ is unreachable (ManyTalk policy, ADR-004)",
+                    "statement after ^ is unreachable: ^ ends the method; remove the statement or the ^",
                     pair[1].span(),
                 ));
             }
@@ -1549,7 +1552,8 @@ impl<'a> Compiler<'a> {
         if kind == MessageKind::Unary && matches!(selector, "true" | "false" | "nil") {
             return Err(CompileError::policy(
                 PolicyRule::ReservedWordSelector,
-                format!("{selector} is a literal, not a selector (ManyTalk policy, ADR-004)"),
+                // ADR-004.
+                format!("{selector} is a literal, not a selector"),
                 span,
             ));
         }
@@ -1698,7 +1702,7 @@ impl<'a> Compiler<'a> {
             if let Statement::Return { span, .. } = element {
                 return Err(CompileError::policy(
                     PolicyRule::ReturnInBraceArray,
-                    "^ cannot be an element of a brace array (ManyTalk policy, ADR-004)",
+                    "^ cannot be an element of a brace array",
                     *span,
                 ));
             }

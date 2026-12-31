@@ -72,8 +72,8 @@ pub const LINT_USAGE: &str = "\
 Usage: manytalk lint <corpus-dir> [--fix]
        manytalk lint --project <dir> [--kernel <dir>] [--fix]
 
-Compiles the corpus as `manytalk build` does and reports, as file:line:column, the capture-plan
-findings of ADR-012 and ADR-013:
+Compiles the corpus as `manytalk build` does and reports, as file:line:column, its findings on
+capture plans:
 
   redundant-snapshot   a name of a literal plan (futureUnder: #(x), Task execute: b under: #(x),
                        CapturePlan snapshotting: #(x) as the under: argument) that names an
@@ -95,7 +95,7 @@ findings of ADR-012 and ADR-013:
                        parallelDo:snapshotting:borrowingDisjoint:, ...) instead of one under:
                        argument
 
-and, as file:line, the checks of the sources (ADR-021 F.6, C.2):
+and, as file:line, the checks of the sources:
 
   missing-class-comment        a class file without a class comment (a corpus: CONTRIBUTING.md)
   missing-package-comment      a package.st without a package comment
@@ -110,10 +110,10 @@ and, as file:line, the checks of the sources (ADR-021 F.6, C.2):
 A plan is checked when its block is a literal (the receiver, or the first block argument). Exit
 status 1 when there are findings (after --fix: when findings remain).
 
-With --project <dir> (ADR-035 B) the kernel's corpus — --kernel <dir>, else corpus/ in the
-working directory or next to the executable — and the project's sources root are compiled
-together as manytalk build --project compiles them, and the findings of the application's
-packages alone are reported and fixed: the kernel's are the release's.
+With --project <dir> the kernel's corpus — --kernel <dir>, else corpus/ in the working directory or
+next to the executable — and the project's sources root are compiled together as manytalk build
+--project compiles them, and the findings of the application's packages alone are reported and
+fixed: the kernel's are the release's.
 
 Options:
   --project <dir>            lint the application project at <dir>
@@ -363,7 +363,8 @@ fn primitive_declarations(
                 check: SourceCheck::CodeModificationPrimitive,
                 at: position(path, text, method.source_offset + pragma.span.start),
                 message: format!(
-                    "{class_name}{side}>>{}{where_} declares <primitive: #{name}>, a code-modification primitive, outside the class definitions of Behavior, Class, ValueClass and SystemDictionary (ADR-021 C.2): the change would reach the image without its change record; send the public selector (addSelector:withMethod:, removeSelector:, Smalltalk at:put:, Smalltalk removeKey:) or PackageManager apply: instead",
+                    // ADR-021 C.2.
+                    "{class_name}{side}>>{}{where_} declares <primitive: #{name}>, a code-modification primitive, outside the class definitions of Behavior, Class, ValueClass and SystemDictionary: the change would reach the image without its change record; send the public selector (addSelector:withMethod:, removeSelector:, Smalltalk at:put:, Smalltalk removeKey:) or PackageManager apply: instead",
                     method.selector
                 ),
             });
@@ -648,7 +649,7 @@ fn report(file: &FileFindings, offset: usize, finding: &PlanFinding) -> Vec<Stri
                 )
             }
             PlanCheck::PlanSelector => format!(
-                "{}: {}: {} puts the plan in the selector (ADR-013: one under: argument); {advice}",
+                "{}: {}: {} puts the plan in the selector, not in one under: argument; {advice}",
                 at(finding.keyword),
                 check.name(),
                 finding.selector

@@ -150,7 +150,7 @@ ClassDefinitionReaderTest >> testTheWeakShapesAreReadAndTheSubclassesOfTheWeakCl
 	self assert: named problem equals: ClassDefinitionReader weakInstanceVariablesMessage.
 	self assert: (Array with: named line with: named column) equals: #(1 7) asArray.
 	self assert: ClassDefinitionReader weakInstanceVariablesMessage
-		equals: '#type #weak takes no named instance variable, its own or inherited (ADR-023 A.6): every slot of a weak object is weak; keep strong state in a class that holds a WeakArray in an instance variable, as WeakIdentitySet does'.
+		equals: '#type #weak takes no named instance variable, its own or inherited: every slot of a weak object is weak; keep strong state in a class that holds a WeakArray in an instance variable, as WeakIdentitySet does'.
 	self assertError: 'Class { #name : #A, #superclass : #ValueObject, #kind : #value, #type : #weak }'
 		mentions: 'a value class cannot have the #type weak'.
 	self assertError: 'Class { #name : #A, #superclass : #ValueObject, #kind : #value, #type : #ephemeron }'
@@ -162,12 +162,12 @@ ClassDefinitionReaderTest >> testTheWeakShapesAreReadAndTheSubclassesOfTheWeakCl
 			self assert: error problem equals: (ClassDefinitionReader unsubclassableMessageFor: superclass).
 			self assert: error line equals: 1 ] ].
 	self assert: (ClassDefinitionReader unsubclassableMessageFor: #WeakArray)
-		equals: 'WeakArray takes no subclass in M8 (ADR-023 A.6): its shape turns #weak with slice WS-W2.1, which a subclass would not follow; keep a WeakArray in an instance variable, as WeakIdentitySet does'.
-	self assert: ((ClassDefinitionReader unsubclassableMessageFor: #Ephemeron) includesSubstring: 'turns #ephemeron with slice WS-W2.2').
+		equals: 'WeakArray takes no subclass: the elements of a subclass would not be weak; keep a WeakArray in an instance variable, as WeakIdentitySet does'.
+	self assert: ((ClassDefinitionReader unsubclassableMessageFor: #Ephemeron) includesSubstring: 'a subclass would hold its key strongly').
 	"D190 (4), slice WS-K93: nil's, true's and false's classes take no subclass, with the Tonel
 	reader's text (tonel::unsubclassable_message), which says why."
 	self assert: (ClassDefinitionReader unsubclassableMessageFor: #True)
-		equals: 'True takes no subclass (D190): nil, true and false are the one instance of their class each, by definition; a subclass''s instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own'.
+		equals: 'True takes no subclass: nil, true and false are the one instance of their class each, by definition; a subclass''s instance would inherit isNil or ifTrue: answering as nil or a Boolean, while every inlined site and the identity test take it for another object; a class that wants their protocol copies it into a hierarchy of its own'.
 	#( #(MyWeakSet WeakIdentitySet) #(MyWeakTable WeakIdentityKeyDictionary) #(WeakArray ArrayedCollection) #(Ephemeron IdentityObject) #(MyBoolean Boolean) #(True Boolean) #(UndefinedObject ValueObject) ) do: [ :pair |
 		self assert: (self read: 'Class { #name : #' , (pair at: 1) , ', #superclass : #' , (pair at: 2) , ' }') superclassName equals: (pair at: 2).
 		self assert: (ClassDefinitionReader unsubclassableMessageFor: (pair at: 2)) isNil ].
@@ -263,7 +263,7 @@ ClassDefinitionReaderTest >> testReadsVarMarkersInClassSideDeclarations [
 			| error |
 			error := self assertError: 'Class { #name : #A, #superclass : nil, #classVars : [ ' , pair first , ' ] }' mentions: pair last.
 			self assert: (error problem includesSubstring: 'must be a variable name') description: error problem.
-			self assert: (error problem includesSubstring: 'ADR-014') description: error problem ].
+			self assert: (error problem includesSubstring: 'optionally with a form') description: error problem ].
 	self assertError: 'Class { #name : #A, #superclass : nil, #classVars : [ ''X'', ''var X'' ] }' mentions: '#classVars names #X twice'.
 	self assertError: 'Class { #name : #A, #superclass : nil, #instVars : [ ''var x'' ] }' mentions: 'an instance variable is always mutable'.
 	self assertError: 'Class { #name : #A, #superclass : nil, #classVars : 3 }' mentions: '#classVars must be an array'.
@@ -320,7 +320,7 @@ ClassDefinitionReaderTest >> testRefusesWhatTheFormsCannotRead [
 	position inside the entry."
 	| source var error |
 	#(#('''Cache := [ 1 ]''' 'a rule needs a form')
-		#('''var Hits := 0''' 'a var cell takes no rule')
+		#('''var Hits := 0''' 'a `var` variable takes no rule')
 		#('''dynamic Current := [ nil ]''' 'is its default value, not a block')
 		#('''once Default := 3''' 'must be a block, evaluated in the reading process')
 		#('''local Cache := Transcript''' 'parenthesised expression, found "Transcript"')
@@ -336,7 +336,7 @@ ClassDefinitionReaderTest >> testRefusesWhatTheFormsCannotRead [
 		#('''local Cache :=''' 'a rule is expected after `Cache :=`')
 		#('''local nil := 1''' '"nil" is not a variable name') ) do: [ :pair |
 			error := self assertError: 'Class { #name : #A, #superclass : nil, #classVars : [ ' , pair first , ' ] }' mentions: pair last.
-			self assert: (error problem includesSubstring: 'ADR-021 F.1') description: error problem ].
+			self assert: (error problem includesSubstring: 'must be a variable name, optionally with a form') description: error problem ].
 	"The position points at the problem inside the entry: the rule of Cache here."
 	source := 'Class {
 	#name : #A,
@@ -347,7 +347,7 @@ ClassDefinitionReaderTest >> testRefusesWhatTheFormsCannotRead [
 	self assert: error line equals: 4.
 	self assert: error column equals: 27.
 	self assert: error problem
-		equals: '#classVars entry "Cache := [ 1 ]" must be a variable name, optionally with a form (`var`, `local`, `dynamic`, `once`) before it and `:= rule` after it: a rule needs a form: declare `local Cache := ...`, `dynamic Cache := ...` or `once Cache := ...` (ADR-021 F.1) (ADR-014 §2, ADR-021 F.1)'.
+		equals: '#classVars entry "Cache := [ 1 ]" must be a variable name, optionally with a form (`var`, `local`, `dynamic`, `once`) before it and `:= rule` after it: a rule needs a form: declare `local Cache := ...`, `dynamic Cache := ...` or `once Cache := ...`'.
 	"A quoted symbol: the position inside its quotes, at the second name."
 	error := self errorOf: 'Class { #name : #A, #superclass : nil, #classVars : [ #''var a b'' ] }'.
 	self assert: error column equals: 63.
@@ -425,7 +425,7 @@ ClassDefinitionReaderTest >> testReadsHeadersOnly [
 	self assert: definition name equals: #A.
 	self assert: definition comment equals: 'c'.
 	self assertError: 'Class { #name : #A, #superclass : nil }
-A >> foo [ ^ 1 ]' mentions: 'reads headers, not files'.
+A >> foo [ ^ 1 ]' mentions: 'only the header belongs here'.
 	self assertError: 'Package { #name : #P }' mentions: '''Class'' or ''Extension'' expected, found "Package"'
 ]
 

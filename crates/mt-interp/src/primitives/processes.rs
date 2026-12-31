@@ -102,7 +102,8 @@ fn refuse_other_process(
             heap,
             process,
             crate::placeholders::global_names::TRANSACTION_EFFECT_ERROR,
-            "the name, priority or termination of another process inside a transaction or the initialization rule of a write-once binding (§4.9.5): another execution's state, which joins no validation of the transaction (ADR-019 H.1)",
+            // ADR-019 H.1.
+            "the name, priority or termination of another process inside a transaction or the initialization rule of a write-once binding (§4.9.5): another execution's state, which joins no validation of the transaction",
             mt_process::FaultCompletion::PushValue,
         ) {
             Some(step) => PrimResult::Control(step),

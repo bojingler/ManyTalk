@@ -389,7 +389,8 @@ impl Sources {
             (Some(_), Some(_)) => "changed on disk",
         };
         Err(format!(
-            "conflict: {key} {what} since the image read or wrote it (a hand edit, a checkout, another process); not overwritten — take the file's version in first (Load from disk… in the browser, adopt_changes over MCP) (ADR-035 K.7)"
+            // ADR-035 K.7.
+            "conflict: {key} {what} since the image read or wrote it (a hand edit, a checkout, another process); not overwritten — take the file's version in first (Load from disk… in the browser, adopt_changes over MCP)"
         ))
     }
 
@@ -402,7 +403,8 @@ impl Sources {
     pub fn write_checked(&self, path: &Path, bytes: &[u8]) -> Result<usize, String> {
         if let Some(writer) = self.read_only() {
             return Err(format!(
-                "readOnly: this process reads the project only — {writer} — and writes no file (ADR-035 K.7)"
+                // ADR-035 K.7.
+                "readOnly: this process reads the project only — {writer} — and writes no file"
             ));
         }
         let rel = self
@@ -516,7 +518,8 @@ impl Sources {
                     let _ = fs::remove_file(&back);
                 }
                 return Err(format!(
-                    "conflict: {key} changed on disk while it was being written; its version is put back and the image's not written (ADR-035 K.7)"
+                    // ADR-035 K.7.
+                    "conflict: {key} changed on disk while it was being written; its version is put back and the image's not written"
                 ));
             }
         }

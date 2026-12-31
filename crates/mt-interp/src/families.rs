@@ -220,7 +220,7 @@ pub fn prim_collection_run_in_attempt(
             heap,
             process,
             call,
-            "parallelCollect: and parallelDo: (primitive collectionRun)",
+            "parallelCollect: and parallelDo:",
         );
     }
     // ADR-019 C.12 as amended for ADR-T01 H14 (TESSERA): nor while the attempt records its owned
@@ -231,7 +231,7 @@ pub fn prim_collection_run_in_attempt(
             heap,
             process,
             call,
-            "parallelCollect: and parallelDo: (primitive collectionRun)",
+            "parallelCollect: and parallelDo:",
         );
     }
     // H.6, J.3 (slice WS-F4.2): a candidate admits a nested operation only at its turn.
@@ -261,7 +261,7 @@ pub fn prim_reduction_run_in_attempt(
             heap,
             process,
             call,
-            "parallelReduceFixed:initial: and parallelReduce:initial: (primitive reductionRun)",
+            "parallelReduceFixed:initial: and parallelReduce:initial:",
         );
     }
     if records_owned_reads(process) {
@@ -270,7 +270,7 @@ pub fn prim_reduction_run_in_attempt(
             heap,
             process,
             call,
-            "parallelReduceFixed:initial: and parallelReduce:initial: (primitive reductionRun)",
+            "parallelReduceFixed:initial: and parallelReduce:initial:",
         );
     }
     if Interpreter::candidate_scope(process).is_some() {
@@ -295,7 +295,7 @@ fn refuse_family_under_step_limit(
     what: &str,
 ) -> Out {
     let message = format!(
-        "{what} inside Transaction stepLimit:during: would start family members, whose steps the limit does not count (ADR-019 B.12)"
+        "{what} inside Transaction stepLimit:during: would start family members, whose steps the limit does not count"
     );
     interp.signal_from_primitive(
         heap,
@@ -330,7 +330,7 @@ fn refuse_family_while_recording_reads(
     what: &str,
 ) -> Out {
     let message = format!(
-        "{what} inside a transaction that records its owned reads (Transaction recordReads) would start family members, whose reads the record does not see (ADR-019 C.12)"
+        "{what} inside a transaction that records its owned reads (Transaction recordReads) would start family members, whose reads the record does not see"
     );
     interp.signal_from_primitive(
         heap,
@@ -373,7 +373,8 @@ pub fn prim_callback_lease_granted_in_attempt(
         process,
         call,
         global_names::TRANSACTION_EFFECT_ERROR,
-        "#privateLeaseGranted (primitive callbackLeaseGranted) inside a transaction: the acceptance of a sequential grant belongs to a family member's start (ADR-020 H.1; §16.6)",
+        // ADR-020 H.1.
+        "#privateLeaseGranted inside a transaction: the acceptance of a sequential grant belongs to a family member's start (§16.6)",
     )
 }
 

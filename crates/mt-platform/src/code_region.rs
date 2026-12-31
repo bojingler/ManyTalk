@@ -547,8 +547,7 @@ mod imp {
         // compiles for it all the same.
         if cfg!(target_arch = "aarch64") {
             return Err(Refused(
-                "the JIT is not built for Windows on arm64 in this release (ADR-036 B.9)"
-                    .to_string(),
+                "the JIT is not built for Windows on arm64 in this release".to_string(),
             ));
         }
         let mut policy = 0u32;

@@ -320,15 +320,15 @@ SystemDictionary >> bootstrapSeal [
 SystemDictionary >> privateSealGlobals [
 	"Seal every global binding (ADR-014 §3). Privileged: the boot process only (bootstrapSeal)."
 	<primitive: #bindingsSeal>
-	^ self error: 'global bindings are sealed by the boot phase only (ADR-014)'
+	^ self error: 'global bindings are sealed by the boot phase only'
 ]
 
 { #category : #bootstrap }
 SystemDictionary >> bootstrapCheck [
-	"Invariants a saved image must satisfy."
+	"Invariants a saved image must satisfy. ADR-021 C.1."
 	(self at: #Smalltalk) == self ifFalse: [ self error: 'Smalltalk is not bound to the system dictionary' ].
 	((self at: #Transcript) respondsTo: #show:) ifFalse: [ self error: 'Transcript cannot show:' ].
-	Packages isNil ifTrue: [ self error: 'the package records are not bound (ADR-021 C.1)' ]
+	Packages isNil ifTrue: [ self error: 'the package records are not bound' ]
 ]
 
 { #category : #accessing }

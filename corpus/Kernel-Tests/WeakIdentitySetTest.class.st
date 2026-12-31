@@ -127,7 +127,7 @@ WeakIdentitySetTest >> testAddAndWithAllRefuseAValue [
 	self assert: set size equals: 1.
 	self assert: (self elementsOf: set) equals: { a }.
 	refusal := [ set add: 'text' ] on: InvalidArgument do: [ :e | e return: e messageText ].
-	self assert: refusal equals: 'WeakIdentitySet refuses a value (an instance of String): a value has no lifetime to end (ADR-023 A.3, D47)'
+	self assert: refusal equals: 'WeakIdentitySet refuses a value (an instance of String): a value has no lifetime to end'
 ]
 
 { #category : #tests }

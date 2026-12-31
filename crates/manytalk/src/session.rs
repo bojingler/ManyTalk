@@ -338,7 +338,7 @@ pub fn parse_gc_threads(text: &str) -> Result<u32, String> {
         .filter(|n| (least..=mt_heap::MAX_COPY_THREADS).contains(n))
         .ok_or_else(|| {
             format!(
-                "`{text}` is not a count of copying threads between {least} and {} (ADR-032 D.4)",
+                "`{text}` is not a count of copying threads between {least} and {}",
                 mt_heap::MAX_COPY_THREADS
             )
         })
@@ -379,7 +379,7 @@ fn env_count_up_break_even() -> Option<usize> {
         if words.is_none() {
             errln!(
                 "manytalk: {BREAK_EVEN_KNOB} ignored: `{text}` is not a count of words from \
-                 {SWEEP_FIRST_WORDS} to {SWEEP_LAST_WORDS} (ADR-032 D.4)"
+                 {SWEEP_FIRST_WORDS} to {SWEEP_LAST_WORDS}"
             );
         }
         words
@@ -421,9 +421,7 @@ pub fn ceiling_words_of(physical: Option<u64>) -> usize {
 /// WS-R1P.4): `spread`, `compact` or `none`.
 pub fn parse_gc_placement(text: &str) -> Result<mt_platform::Placement, String> {
     mt_platform::Placement::parse(text).ok_or_else(|| {
-        format!(
-            "`{text}` is not a placement of the copy threads: spread, compact or none (ADR-032 D.3)"
-        )
+        format!("`{text}` is not a placement of the copy threads: spread, compact or none")
     })
 }
 
@@ -450,7 +448,7 @@ pub fn parse_gc_local_budget(text: &str) -> Result<usize, String> {
     let refused = || {
         format!(
             "`{text}` is not a local space's budget: a multiple of 32K from 32K to 1024M, with K \
-             or M (256K, 1M, 4M; ADR-037 A.2)"
+             or M (256K, 1M, 4M)"
         )
     };
     let (digits, unit) = [("K", 1usize << 10), ("M", 1 << 20)]
@@ -492,9 +490,8 @@ fn env_gc_local_budget() -> Option<usize> {
 /// WS-RC2): `never`, `auto` or `always`. The measuring word `budget` is retired (B.3, the
 /// administrator's decision D116; slice WS-RC2d): `auto` took its meaning.
 pub fn parse_gc_compact(text: &str) -> Result<mt_heap::Compaction, String> {
-    mt_heap::Compaction::parse(text).ok_or_else(|| {
-        format!("`{text}` is not when collections compact: never, auto or always (ADR-034 B.1)")
-    })
+    mt_heap::Compaction::parse(text)
+        .ok_or_else(|| format!("`{text}` is not when collections compact: never, auto or always"))
 }
 
 /// The environment's setting of the compaction (ADR-034 B.1: the option first), read by the session
@@ -518,7 +515,7 @@ fn env_gc_compact() -> Option<mt_heap::Compaction> {
 /// `<T ms>:<quarter|half|grown10[@ms][+…]>:<fits ms>[:once][:<backstop s>]`
 /// ([`mt_sched::IdleSetting::parse`]); `Ok(None)` is off.
 pub fn parse_gc_idle(text: &str) -> Result<Option<mt_sched::IdleSetting>, String> {
-    mt_sched::IdleSetting::parse(text).map_err(|e| format!("{e} (ADR-032 E.10)"))
+    mt_sched::IdleSetting::parse(text).map_err(|e| e.to_string())
 }
 
 /// The environment's setting of the idle trigger (ADR-032 E.10: the option first), read by the
@@ -554,7 +551,8 @@ pub fn parse_gc_frozen_code(text: &str) -> Result<bool, String> {
         "on" => Ok(true),
         "off" => Ok(false),
         _ => Err(format!(
-            "`{text}` is not whether the load freezes the image's code: on or off (ADR-033 G.1)"
+            // ADR-033 G.1.
+            "`{text}` is not whether the load freezes the image's code: on or off"
         )),
     }
 }
@@ -629,7 +627,7 @@ pub fn parse_jit(text: &str) -> Result<bool, String> {
         "on" => Ok(true),
         "off" => Ok(false),
         _ => Err(format!(
-            "`{text}` is not whether the session runs compiled code: on or off (ADR-036)"
+            "`{text}` is not whether the session runs compiled code: on or off"
         )),
     }
 }
@@ -675,7 +673,7 @@ pub fn parse_jit_code_budget(text: &str) -> Result<usize, String> {
     parse_code_size(text, mt_interp::JIT_MAX_BUDGET).map_err(|range| {
         format!(
             "`{text}` is not a code budget: a positive integer with K, M or G (64K, 64M), from \
-             {range} (ADR-036 A.4)"
+             {range}"
         )
     })
 }
@@ -690,7 +688,7 @@ pub fn parse_jit_code_limit(text: &str) -> Result<usize, String> {
     parse_code_size(text, mt_interp::JIT_MAX_LIMIT).map_err(|range| {
         format!(
             "`{text}` is not a code limit: a positive integer with K, M or G (512M, 2G), from \
-             {range} (ADR-036 A.4)"
+             {range}"
         )
     })
 }
@@ -751,8 +749,7 @@ pub fn parse_method_cache_sets(text: &str) -> Result<usize, String> {
         .filter(|&sets| mt_interp::method_cache_sets_allowed(sets))
         .ok_or_else(|| {
             format!(
-                "`{text}` is not a power of two between {} and {} (the method cache's sets, \
-                 ADR-039 I)",
+                "`{text}` is not a power of two between {} and {} (the method cache's sets)",
                 mt_interp::METHOD_CACHE_SETS_MIN,
                 mt_interp::METHOD_CACHE_SETS_MAX
             )
@@ -1789,8 +1786,9 @@ fn open_heap(
         && GRANTED_CEILING.swap(ceiling, Ordering::AcqRel) == 0
     {
         errln!(
+            // ADR-032 E.9.
             "manytalk: the system refused to reserve {bytes} bytes for the heap; its ceiling is \
-             lowered to {} bytes (ADR-032 E.9)",
+             lowered to {} bytes",
             ceiling as u64 * 8
         );
     }
@@ -1986,7 +1984,8 @@ impl Session {
             && jit_refusal_reported(options.jit_asked(), mt_platform::JIT_BUILT)
         {
             static NOTICE: std::sync::Once = std::sync::Once::new();
-            NOTICE.call_once(|| errln!("manytalk: the JIT is off: {refused} (ADR-036 C.1)"));
+            // ADR-036 C.1.
+            NOTICE.call_once(|| errln!("manytalk: the JIT is off: {refused}"));
         }
         // ADR-023 B.2, C (slice WS-W2.1): the collection hooks — the tag census and the weak
         // policy — eagerly, the scheduler being final, before anything runs or collects.
@@ -2121,8 +2120,9 @@ impl Session {
                 InspectError::Image(mt_heap::ImageError::ReservationRefused { .. }) if chosen => {
                     failed(
                         format!(
+                            // ADR-032 E.9.
                             "{error}: the heap's size is more than this system grants \
-                             (`--heap-limit`, `--heap-fixed`; ADR-032 E.9)"
+                             (`--heap-limit`, `--heap-fixed`)"
                         ),
                         true,
                     )

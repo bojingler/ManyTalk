@@ -142,7 +142,8 @@ impl FloorWatch {
     pub fn took(&self, lock: &ProjectLock) {
         lock.describe(&self.describe);
         errln!(
-            "manytalk {}: {} ended; this process took writing the project over (ADR-035 K.7)",
+            // ADR-035 K.7.
+            "manytalk {}: {} ended; this process took writing the project over",
             self.command,
             self.words
         );

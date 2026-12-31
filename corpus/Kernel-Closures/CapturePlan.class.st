@@ -331,14 +331,14 @@ CapturePlan >> asStructuredPlanFor: anOperation [
 	acceptance: footprints, authority, overlaps, live grants, the number of footprints of an
 	exclusiveEach: (B.3). A plan of snapshot names only — no request, so none of the checks
 	below can refuse it — is answered after the operation's check (slice WS-B8.1: the structured
-	façades take every literal plan this way)."
+	façades take every literal plan this way). ADR-018 B.9."
 	| sequentials leases |
 	(anOperation == #fork or: [ anOperation == #forkAll or: [ anOperation == #collection ] ]) ifFalse: [
 		^ InvalidArgument signal: 'a structured operation is #fork, #forkAll or #collection, not ', anOperation printString ].
 	requestKey == nil ifTrue: [ ^ self ].
 	borrowing do: [ :each |
 		(self namesABinding: each) ifTrue: [
-			^ InvalidCapture signal: 'borrowed bindings of lexical cells are an extension ManyTalk does not provide (spec §6.8.5, ADR-018 B.9): hold the state in an object of a registered region and borrow its footprint, or snapshot the cell; not ', each printString ].
+			^ InvalidCapture signal: 'a variable itself cannot be lent (§6.8.5): keep the state in an object of a region and lend that, or take a copy of the variable along (snapshotting:); not ', each printString ].
 		(each isKindOf: BorrowRequest) ifFalse: [
 			^ InvalidArgument signal: 'a plan borrows with BorrowRequests, not ', each printString ] ].
 	(anOperation == #fork and: [ borrowing anySatisfy: [ :each | each assignment == #each ] ]) ifTrue: [
@@ -357,7 +357,7 @@ CapturePlan >> asStructuredPlanFor: anOperation [
 	allocating size - leases size > 1 ifTrue: [
 		^ InvalidArgument signal: 'a plan names AllocationRequest private at most once (§4.21.2)' ].
 	(leases collect: [ :each | each name ]) asSet size = leases size ifFalse: [
-		^ InvalidArgument signal: 'the allocation requests of a plan have distinct names (ADR-018 C.1)' ].
+		^ InvalidArgument signal: 'the allocation requests of a plan have distinct names' ].
 	^ self
 ]
 
