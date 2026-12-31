@@ -96,6 +96,19 @@ TesseraNodeCaller >> sessionFor: aCallerName [
 ]
 
 { #category : #delivering }
+TesseraNodeCaller >> sessionsFor: someCallerNames within: someMillis [
+	"A session for each of someCallerNames (sessionFor:), asked for again until the authority issued it; whether it issued every one within someMillis. On a busy machine a channel to it does not always open within its deadline, which says nothing of the authority; a session that was issued and whose answer was lost stays unused."
+	| deadline |
+	deadline := SystemClock monotonicMillis + someMillis.
+	^ someCallerNames allSatisfy: [ :each | | var issued |
+		issued := self sessionFor: each.
+		[ issued or: [ SystemClock monotonicMillis >= deadline ] ] whileFalse: [
+			SystemClock sleepMillis: 200.
+			issued := self sessionFor: each ].
+		issued ]
+]
+
+{ #category : #delivering }
 TesseraNodeCaller >> waitUntilGone: aNode within: someMillis [
 	"Whether node aNode stops taking connections within someMillis; its end, once seen, is noted as a fault for the reader of the history, and my channels to it are closed. A bare connection, closed as soon as it is made, says no more than that somebody listens."
 	| deadline |
@@ -123,7 +136,7 @@ TesseraNodeCaller class >> decisiveCaseWithPorts: someClientPorts authorityPort:
 	| caller a first again read b x sale bobs carols final configuration entries |
 	caller := self ports: someClientPorts authorityPort: aPort.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
-	(#('alice' 'bob' 'carol') allSatisfy: [ :each | caller sessionFor: each ]) ifFalse: [ ^ 'the authority issued no sessions' ].
+	(caller sessionsFor: #('alice' 'bob' 'carol') within: 60000) ifFalse: [ ^ 'the authority issued no sessions' ].
 	first := caller submit: #replenish: with: #(2) token: 'tm3-gate' as: 'alice' within: 60000.
 	first isNil ifTrue: [ ^ 'no node committed the request' ].
 	((first at: 2) isCommitted and: [ (first at: 2) result = 2 ]) ifFalse: [ ^ 'unexpected: ' , (first at: 2) kind ].
@@ -270,7 +283,7 @@ TesseraNodeCaller class >> stagingCaseWithPorts: someClientPorts authorityPort: 
 	configurations do: [ :each |
 		caller atHome: each home.
 		(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root of home ' , each home printString ] ].
-	(#('alice' 'bob') allSatisfy: [ :each | caller sessionFor: each ]) ifFalse: [ ^ 'the authority issued no sessions' ].
+	(caller sessionsFor: #('alice' 'bob') within: 60000) ifFalse: [ ^ 'the authority issued no sessions' ].
 	caller atHome: first.
 	published := caller submit: #publishNew:count: with: #('catalogue' 1) token: 'publish' as: 'alice' within: 60000.
 	(published notNil and: [ (published at: 2) isCommitted ]) ifFalse: [ ^ 'the publication: ' , (self outcomeOfPair: published) ].
@@ -401,8 +414,8 @@ TesseraNodeCaller class >> retirementCaseWithPorts: someClientPorts authorityPor
 	| caller first bobs bobSession closed deadline var retired var ranged var last again read configuration entries |
 	caller := self ports: someClientPorts authorityPort: aPort.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
-	(caller sessionFor: 'alice') ifFalse: [ ^ 'the authority issued no session' ].
-	(caller sessionFor: 'bob') ifFalse: [ ^ 'the authority issued no session to bob' ].
+	(caller sessionsFor: #('alice') within: 60000) ifFalse: [ ^ 'the authority issued no session' ].
+	(caller sessionsFor: #('bob') within: 60000) ifFalse: [ ^ 'the authority issued no session to bob' ].
 	first := caller submit: #replenish: with: #(2) token: 'tm4-retire' as: 'alice' within: 60000.
 	first isNil ifTrue: [ ^ 'no node committed the request' ].
 	(first at: 2) isCommitted ifFalse: [ ^ 'unexpected: ' , (first at: 2) kind ].
@@ -523,7 +536,7 @@ TesseraNodeCaller class >> drainCaseWithPorts: someClientPorts authorityPort: aP
 	| caller stock sale var admitted var refused var count mutation retried var read again configuration entries |
 	caller := self ports: someClientPorts authorityPort: aPort.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
-	(caller sessionFor: 'alice') ifFalse: [ ^ 'the authority issued no session' ].
+	(caller sessionsFor: #('alice') within: 60000) ifFalse: [ ^ 'the authority issued no session' ].
 	stock := caller submit: #replenish: with: #(10) token: 'tm6-drain-stock' as: 'alice' within: 60000.
 	(stock notNil and: [ stock last isCommitted ]) ifFalse: [ ^ 'the stock did not commit' ].
 	sale := caller submit: #sellOneFor: with: #(1) token: 'tm6-drain-1' as: 'alice' within: 60000.
@@ -832,7 +845,7 @@ TesseraNodeCaller class >> floorCase: aName withPorts: someClientPorts authority
 	| caller var made var longest late read entries |
 	caller := self ports: someClientPorts authorityPort: aPort.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
-	(#('alice' 'bob') allSatisfy: [ :each | caller sessionFor: each ]) ifFalse: [ ^ 'the authority issued no sessions' ].
+	(caller sessionsFor: #('alice' 'bob') within: 60000) ifFalse: [ ^ 'the authority issued no sessions' ].
 	made := 0.
 	longest := 0.
 	[ made > 0 and: [ made \\ 10 = 0 and: [ caller waitUntilJournal: anotherPort is: true within: 0 ] ] ] whileFalse: [ | began answer from took |
@@ -900,7 +913,7 @@ TesseraNodeCaller class >> relayCaseWithPorts: someClientPorts authorityPort: aP
 	| caller var made var read agreed entries |
 	caller := self ports: someClientPorts authorityPort: aPort.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
-	(caller sessionFor: 'alice') ifFalse: [ ^ 'the authority issued no session' ].
+	(caller sessionsFor: #('alice') within: 60000) ifFalse: [ ^ 'the authority issued no session' ].
 	made := 0.
 	read := nil.
 	[ made > 0 and: [ made \\ 5 = 0 and: [ caller waitUntilJournal: anotherPort is: true within: 0 ] ] ] whileFalse: [ | answer |
@@ -1009,7 +1022,7 @@ TesseraNodeCaller class >> slowPathCaseWithPorts: someClientPorts authorityPort:
 	places := someClientPorts asArray asReadOnlyCopy.
 	caller := self ports: places authorityPort: aPort.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
-	(caller sessionFor: 'alice') ifFalse: [ ^ 'the authority issued no session' ].
+	(caller sessionsFor: #('alice') within: 60000) ifFalse: [ ^ 'the authority issued no session' ].
 	(caller submit: #replenish: with: #(12) token: 'tm7-slow-stock' as: 'alice' within: 60000) isNil ifTrue: [ ^ 'no node committed the stock' ].
 	1 to: 12 do: [ :each | | order sale |
 		order := (String new: 1200 withAll: $a) , each printString.
