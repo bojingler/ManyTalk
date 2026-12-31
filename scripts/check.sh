@@ -84,7 +84,8 @@ Without an option every check of the repository. The parts, which together are t
   solo      the Rust tests that time themselves, one binary after another
   features  the tests of the measuring and test builds
   level0    lint of the corpus, both plugins, the TESSERA tools' tests, Level 0
-  suite     the image suite: the reference executor, the parallel one interpreted, --low-latency
+  suite     the image suite: the reference executor, the parallel one interpreted, --low-latency;
+            the programs of examples/are-we-fast-yet
   verify    the image suite under the verifying binary, interpreted
   tessera   TESSERA's suite and its two peers
   jit       the JIT's gates (macOS on arm64, Windows on x86-64)
@@ -1112,6 +1113,17 @@ fi
 if on suite; then
     # The --low-latency reference leg's two shards, planned as the exit stress's.
     python3 -B tools/suite_shards.py plan --tests "$check_dir/reference.json" --shards 2 --out "$check_dir/low-latency-plan"
+
+    # The programs of examples/are-we-fast-yet, each with a small size (D269; slice WS-BK), a few
+    # seconds together: right results from the reference executor, the parallel one interpreted, and
+    # the parallel one with the JIT's default. No time is judged.
+    step "the well-known benchmarks give the right results (examples/are-we-fast-yet, D269)"
+    benchmarks_image=$check_dir/benchmarks.mtimage
+    ./target/release/manytalk lint --project examples/are-we-fast-yet --kernel corpus
+    ./target/release/manytalk build --project examples/are-we-fast-yet --kernel corpus -o "$benchmarks_image"
+    ./target/release/manytalk test --image "$benchmarks_image" --filter AWFY-Tests
+    ./target/release/manytalk test --image "$benchmarks_image" --filter AWFY-Tests --parallel --jit off
+    ./target/release/manytalk test --image "$benchmarks_image" --filter AWFY-Tests --parallel
 fi
 # The tail's runs in the order they are printed, each with the part it belongs to.
 tail_runs=()

@@ -357,7 +357,7 @@ command on your own machine to repeat what a job did.
 | `solo` | the test binaries whose tests time themselves, one after another | Linux |
 | `features` | the tests of the measuring and test builds | Linux |
 | `level0` | `lint corpus`, both plugins, the TESSERA tools' tests, Level 0 under both executors | Linux |
-| `suite` | the image suite under the reference executor, under the parallel one interpreted, and with `--low-latency` | Linux, macOS, Windows |
+| `suite` | the image suite under the reference executor, under the parallel one interpreted, and with `--low-latency`; the programs of `examples/are-we-fast-yet` | Linux, macOS, Windows |
 | `verify` | the image suite under the verifying binary, interpreted | Linux |
 | `tessera` | TESSERA's suite under three executors, and its two peers | Linux |
 | `jit` | the JIT's gates: the image suite with the JIT on, against the reference executor's run | Windows |
@@ -446,7 +446,9 @@ corpus/Kernel-Shared
                  of the class-side forms and caches, WriteOnce and SharedCache (ADR-021 F.1, F.2)
 examples/        application projects (ADR-035 B; slice WS-AP1): shapes/, the example project the
                  tests build, test, serve and edit over the kernel's corpus (manytalk build
-                 --project examples/shapes; docs/use/cli.md, "Application projects")
+                 --project examples/shapes; docs/use/cli.md, "Application projects"), and
+                 are-we-fast-yet/, fourteen well-known benchmarks with a harness (D269; slice WS-BK;
+                 its README.md), which scripts/check.sh runs with small sizes
 tessera/         TESSERA, an application project over the kernel with documents, tools, tests and a Claude Code
                  plugin of its own; not in the release archive (tessera/README.md)
 claude-code/     the Claude Code marketplace manytalk and its plugin (ADR-035 H; slice WS-CC1):
