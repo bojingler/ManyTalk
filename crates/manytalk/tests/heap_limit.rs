@@ -263,7 +263,7 @@ fn a_fixed_heap_below_the_image_names_what_it_needs_at_both_settings() {
 
 /// ADR-032 E.8, E.9 (the review's minor finding 9; "to be verified by WS-R1P.3"): `--heap-limit`
 /// may go beyond a quarter of physical memory and past today's 32 GiB — a ceiling of 64 GiB opens
-/// and runs, its reservation address space alone —, and a ceiling the system refuses to reserve is
+/// and runs, its reservation address space alone, but on a small Linux machine, which may refuse it —, and a ceiling the system refuses to reserve is
 /// a usage error naming the refusal, never an abort: 4095 GiB a semispace, twice, is granted or
 /// refused as the system decides, and either way the command ends in order.
 #[test]
@@ -278,8 +278,35 @@ fn a_ceiling_beyond_a_quarter_opens_and_a_refused_one_is_a_usage_error() {
         "--eval",
         "3 + 4",
     ]);
-    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert_eq!(stdout(&output).trim(), "7");
+    let text = stderr(&output);
+    if cfg!(target_os = "linux") && output.status.code() == Some(2) {
+        // Each of the two semispaces is one mapping of 64 GiB, and Linux by its default refuses one that is
+        // larger than memory and swap (E.9): in order, and only for want of memory.
+        assert!(
+            text.contains("the system refused to reserve") && text.contains("--heap-limit"),
+            "{text}"
+        );
+        let memory =
+            std::fs::read_to_string("/proc/meminfo").expect("Linux says how much memory it has");
+        let gib: u64 = ["MemTotal:", "SwapTotal:"]
+            .iter()
+            .filter_map(|name| memory.lines().find_map(|line| line.strip_prefix(name)))
+            .filter_map(|rest| rest.split_whitespace().next()?.parse::<u64>().ok())
+            .sum::<u64>()
+            >> 20;
+        assert!(
+            gib <= 64,
+            "refused with {gib} GiB of memory and swap: {text}"
+        );
+        // On standard error itself, since libtest keeps what a passing test prints.
+        let line = format!(
+            "not run on this system: a heap ceiling of 64 GiB: Linux refuses it with {gib} GiB of memory and swap\n"
+        );
+        std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes()).unwrap();
+    } else {
+        assert_eq!(output.status.code(), Some(0), "{text}");
+        assert_eq!(stdout(&output).trim(), "7");
+    }
     let output = manytalk(&[
         "--heap-limit",
         "4095G",
