@@ -138,8 +138,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 16. **A child that a handler around a read creates is part of the evaluation of the read's rule.** *With an error.* This
     concerns a program only where the rule of a write-once binding, a `once` class variable for example, signals an
-    exception, and the handler around the read starts children that read the same binding. Each evaluated the rule itself; now
-    they get `RecursiveInitialization`, as the handler's own read does. Read the binding after the `on:do:`.
+    exception, and the handler around the read starts children in a task scope or a parallel collection that read the same
+    binding. Each evaluated the rule itself; now they get `RecursiveInitialization`, as the handler's own read does. Read the
+    binding after the `on:do:`. Futures, Tasks and actors evaluate the rule themselves, as before, and so does a child in a
+    task scope that was opened before the read.
 
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
@@ -154,7 +156,8 @@ them now: rename yours.
   [ :i | … ]`. `Permute` took 0.80 of the time. With another block or step it is a send as before (ADR-004's amendment). For a class
   with a `to:by:do:` of its own see "What to change in a program of 0.11".
 The program of 0.11.0 still accepts an image that this version has built, but there `isNested` always signals
-`CannotReturn`, since that program lacks its primitive. Run an image with the version that has built it, or a later one.
+`CannotReturn`, since that program lacks its primitive. Run an image with the version that has built it, or with a later
+one that has the same image format and runtime layout.
 
 ### Added
 
@@ -388,11 +391,14 @@ The program of 0.11.0 still accepts an image that this version has built, but th
   is a search like that of `outer`, which runs no handler, so the rules for a selector that is asked for a signal hold for
   it too. A `^` in the selector is one of its handler (§10.8), the rule of a write-once binding that asks does not
   restrict it (§4.9.5), and an answer that is no Boolean means that the handler does not take the exception; it was an error.
-  A step limit that `Transaction uncounted:key:` pauses counts the steps of a selector outside the pause again.
-- **Every structured child that is created while a rule is evaluated is part of the evaluation** (§4.9.4; F-34.3-478;
-  ADR-021's amendment). When the rule of a write-once binding signalled and a handler around the read, or its exception
+  Where it asks a selector outside the block of a `Transaction uncounted:key:`, the step limit counts again from there on:
+  the steps of the selector, and those of the rest of the block.
+- **A structured child is part of the evaluation of a rule whoever creates it** (§4.9.4; F-34.3-478; ADR-021's
+  amendment). When the rule of a write-once binding signalled and a handler around the read, or its exception
   selector, read the binding again in children of a parallel collection or a task scope, each child evaluated the rule
-  once more, in 0.10.0 to 0.11.0. Their read signals `RecursiveInitialization` now, like one of the handler itself.
+  once more, in 0.10.0 to 0.11.0. Their read signals `RecursiveInitialization` now, like one of the handler itself. A child
+  that the handler forks into a task scope opened before the read still evaluates the rule itself: it need not settle
+  before the rule completes.
 - **`tearDown` hides no error of the test.** When the test had ended by an error and its `tearDown` then failed an assertion or
   skipped, `manytalk test` and `run_tests` counted a failure or a skip, in 0.11.0 and before. It is an error now, and the
   message names both: `ZeroDivide: division by zero; in tearDown: failed assertion: …`.
