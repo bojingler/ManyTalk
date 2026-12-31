@@ -3,7 +3,7 @@
 *Learn, for whoever begins with ManyTalk. About fifteen minutes. You need:
 [7. When something goes wrong](07-when-something-goes-wrong.md). Next: [9. Actors](09-actors.md).*
 
-In this step several values change together, or not at all, even if many processes work on them.
+In this step several values change together, or not at all.
 
 ## Storage for all
 
@@ -17,9 +17,9 @@ Transaction atomic: [
 "=> #(70 130)"
 ```
 
-A [`SharedStorage`](../use/glossary.md#shared-storage) has a fixed number of places, here two with 100 in each. Every
-process may read and write them. The block after `atomic:` is a [*transaction*](../use/glossary.md#transaction): other
-processes see the money in the one account or in the other, never in neither.
+A [`SharedStorage`](../use/glossary.md#shared-storage) has a fixed number of places, here two with 100 in each. Every process
+may read and write them. Only what can't change may stand there: numbers, texts, not your `Account`. The block after `atomic:`
+is a [*transaction*](../use/glossary.md#transaction): others see the money in the one account or in the other, never in neither.
 
 ## An error undoes everything
 
@@ -36,8 +36,7 @@ accounts := SharedStorage size: 2 initial: 100.
 "=> #(100 100)"
 ```
 
-The first account was already below zero. When the error leaves the transaction, that is undone. It holds for your own
-objects and names too:
+The first account was already below zero. When the error leaves the transaction, that is undone. So with your own objects:
 
 ```smalltalk
 | list |

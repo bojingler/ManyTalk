@@ -1,6 +1,6 @@
 # 10. Your own application, with tests
 
-*Learn, for whoever begins with ManyTalk. About twenty-five minutes. You need: [9. Actors](09-actors.md). Next:
+*Learn, for whoever begins with ManyTalk. About thirty-five minutes. You need: [9. Actors](09-actors.md). Next:
 [11. Working with Claude Code](11-working-with-claude-code.md).*
 
 In this step you keep your code in files, run it and test it.
@@ -16,7 +16,7 @@ To write in it:  ./manytalk serve --project ../bank --open
 To test it:      ./manytalk test --project ../bank
 ```
 
-The new folder `bank` is a [project](../use/glossary.md#project), with a package for your program and one for its tests.
+The new folder is a [project](../use/glossary.md#project), with a package for your program and one for its tests.
 
 ## Your class, in files
 
@@ -29,8 +29,8 @@ project:
 ./manytalk serve --project ../bank --open
 ```
 
-From now on the line at the bottom names the file that each **Save** has written. Select your method `withdraw:` and change
-it, so that nobody takes more than there is:
+The line at the bottom now names the file that each **Save** has written. Select `Account`, *as yet unclassified* and
+`withdraw:`, and change it, so that nobody takes more than there is:
 
 ```smalltalk method Account
 withdraw: anAmount
@@ -58,7 +58,7 @@ There are 30 left.
 Account
 ```
 
-The program's own line comes first, then the answer. `self` is the object whose method is running, here the class.
+The answer comes last. `self` is the object whose method is running, here the class.
 
 ## Test it
 
@@ -92,7 +92,7 @@ Bank-Tests.AccountTest>>testNoDebts ... ok
 2 tests: 2 passed, 0 failed, 0 errors, 0 skipped …
 ```
 
-Keep the folder under version control.
+`AccountTest run`, printed in the workspace, runs them inside the image.
 
 ## Try it yourself
 

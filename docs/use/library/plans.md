@@ -53,6 +53,8 @@ A *footprint* says how much of it:
 | `region registerRangeOf: anArray from: 1 length: 3` | three elements |
 | `region registerDisjointRanges: { { anArray. 1. 3 }. { anArray. 4. 3 } }` | several parts that don't overlap |
 
+Ranges are parts of an `Array`. Any other object, an `OrderedCollection` or one of your own classes, is lent with its whole region.
+
 ```smalltalk
 | region rates |
 region := OwnedRegion create.

@@ -3,13 +3,11 @@
 *Learn, for whoever begins with ManyTalk. About fifteen minutes. You need: ManyTalk, unpacked
 ([Installing](../use/installing.md)). Next: [2. Your first class](02-your-first-class.md).*
 
-In this step you start ManyTalk and write your first messages. You should know some programming language, but no
-Smalltalk.
+In this step you write your first messages. You should know some programming language, but no Smalltalk.
 
 ## Start it
 
-Open a terminal in the folder that you unpacked, and type your line. Where a later step says `./manytalk`, use your form
-again.
+Open a terminal in the folder that you unpacked, and type your line, also where a later step says `./manytalk`.
 
 | You have | Type |
 |---|---|
@@ -18,10 +16,10 @@ again.
 | a checkout, after `cargo build --release` | `target/release/manytalk serve --open` |
 
 Your web browser shows ManyTalk's tools. If it doesn't, copy the address from the terminal into Safari or Chrome. If the
-terminal says `cannot listen`, it says what to do; to choose a port yourself, add `--port 8766`. Leave the terminal open.
+terminal says `cannot listen`, it also says what to do. Leave the terminal open.
 `stop`, typed there, ends ManyTalk.
 
-What runs now is an [image](../use/glossary.md#image): all of ManyTalk's objects and classes, alive, and you work inside it.
+What runs now is an *image*: all of ManyTalk's objects and classes, alive, and you work inside it.
 
 ## Type an expression
 
@@ -32,8 +30,10 @@ Press **Workspace** at the top. Type `3 + 4`, select it, and press **Print it**:
 "=> 7"
 ```
 
-The answer appears behind your text. On these pages it stands after `=>`, in a comment that you may leave out. **Do it**
-shows the answer below the text instead, and **Inspect it** opens it as an object that you can look into.
+The answer appears behind your text. Without a selection only the line with the cursor runs, so select all of an
+example. On these pages the answer stands after `=>`, in a comment that you may leave out.
+
+**Do it** shows the answer below the text instead. **Inspect it** opens an object that has something inside; a number hasn't.
 
 ## Everything is a message
 
@@ -44,7 +44,7 @@ First comes an object, then what you ask of it:
 "=> 5"
 ```
 
-Elsewhere you might write `"hello".size()`. If the message takes something along, it has a colon:
+Elsewhere this is `"hello".size()`. If the message takes something along, it has a colon:
 
 ```smalltalk
 'hello' copyFrom: 1 to: 3
@@ -62,7 +62,7 @@ Now ask for the size of that part:
 "=> Message not understood: size"
 ```
 
-Nothing is inserted. The error stands under the workspace: `3` was asked for its size. There is an order:
+The error stands under the workspace: `3` was asked for its size. There is an order:
 
 1. what stands in parentheses
 2. names without a colon: `size`

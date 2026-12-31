@@ -36,8 +36,8 @@ A `Future` may go to any process. A `Task` belongs to the process that made it.
 ## What crosses
 
 Only values and shared objects do. A block that takes an object of yours along is refused with `BoundaryViolation` before the
-child exists. A result that belongs to the child is refused in the same way, at `value`: answer a value, or a copy that can't
-change.
+child exists. A result that belongs to the child is refused in the same way, at `value`, for several processes may ask for it:
+answer a value, or a copy that can't change.
 
 ```smalltalk
 [ OrderedCollection new ] future value

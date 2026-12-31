@@ -86,7 +86,7 @@ SharedStorageControl >> registerRangeFrom: first length: count [
 	BorrowConflict while a live borrow covers one of the slots, ResourceExhausted,
 	TransactionEffectError in a transaction; nothing is registered then."
 	<primitive: #sharedStorageRegisterRange>
-	^ InvalidFootprint signal: 'cannot register the range ', first printString, '/', count printString
+	^ InvalidFootprint signal: 'cannot register the range from ', first printString, ' of length ', count printString, ': it must lie within the storage and overlap no registered one'
 ]
 
 { #category : #registration }
@@ -96,7 +96,7 @@ SharedStorageControl >> registerDisjointRanges: specifications [
 	registerRangeFrom:length: does, and with InvalidFootprint where two of them have a common slot. The
 	specifications are read once, with the sender's authority."
 	<primitive: #sharedStorageRegisterDisjointRanges>
-	^ InvalidFootprint signal: 'cannot register the ranges'
+	^ InvalidFootprint signal: 'cannot register the ranges: each is { first. count } within the storage, and none overlaps another or a registered one'
 ]
 
 { #category : #registration }

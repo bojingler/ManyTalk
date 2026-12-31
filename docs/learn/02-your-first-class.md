@@ -3,14 +3,14 @@
 *Learn, for whoever begins with ManyTalk. About fifteen minutes. You need:
 [1. The first expression](01-the-first-expression.md). Next: [3. Everyday words](03-everyday-words.md).*
 
-In this step you write a class for a bank account, with three methods, and use it.
+In this step you write a class for a bank account, and use it.
 
 ## A package
 
 Press **Browser** at the top. Its four lists show what the image holds: packages, their classes, the groups of a
 class's methods (*protocols*), and the methods (*selectors*).
 
-Press **Package ▾**, then **New package…**. Type the name `Bank`, and press **Define**.
+Press **Package ▾**, then **New package…**. Type the name `Bank`, leave the rest as it is, and press **Define**.
 
 ## The class
 
@@ -31,7 +31,8 @@ say in a sentence what an account is for. Press **Save**.
 
 ## Its methods
 
-Press **Method ▾**, then **New method…**. Replace the text with this, and press **Save**:
+Press **Method ▾**, then **New method…**. Replace the text with this, and press **Save**. (The
+protocol may stay.)
 
 ```smalltalk method Account
 initialize
@@ -51,8 +52,8 @@ deposit: anAmount
 	balance := balance + anAmount
 ```
 
-`^` gives the answer, like `return` elsewhere. Without it a method answers its object. `anAmount` is the argument. Nobody
-outside sees the variable `balance`; the method of the same name shows it.
+`^` gives the answer, like `return` elsewhere. Without it a method answers its object. `anAmount` is the argument. Only the
+method `balance` shows the variable outside.
 
 ## Use it
 
@@ -69,9 +70,9 @@ account balance
 
 The bars declare a name, and it gets its value once. (For one whose value changes, write `| var account |`.) A full stop
 ends an expression, and the last one gives the answer. The name lives for this one **Print it**: select `account balance`
-alone, and `account` is unknown.
+alone, and `account` is unknown. `Message not understood: account` means that a full stop is missing before it.
 
-Several messages to one object can also stand one after the other, with semicolons:
+Several messages to one object, with semicolons:
 
 ```smalltalk
 Account new deposit: 50; deposit: 20; balance
@@ -98,7 +99,7 @@ withdraw: anAmount
 
 </details>
 
-You don't have to start anything again. The next message finds the new method:
+The next message finds it at once:
 
 ```smalltalk
 Account new deposit: 50; withdraw: 20; balance

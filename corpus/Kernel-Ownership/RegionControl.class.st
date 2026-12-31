@@ -66,7 +66,7 @@ RegionControl >> registerRangeOf: indexedObject from: first length: count [
 	allocated the object still runs, §4.21.5), RegionSealed,
 	TransactionEffectError (§4.13.3)."
 	<primitive: #regionRegisterRange>
-	^ InvalidFootprint signal: 'cannot register the range ', first printString, '/', count printString
+	^ InvalidFootprint signal: 'cannot register the range from ', first printString, ' of length ', count printString, ': a range must lie within an Array of this region and overlap no registered one. An object of another kind is lent with the whole region (region control wholeRegionFootprint)'
 ]
 
 { #category : #registering }

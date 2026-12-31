@@ -18,9 +18,10 @@ TaskScope run: [ :scope |
 ```
 
 A [`TaskScope`](../use/glossary.md#task-scope) is the group. `fork:` starts a process in it, a *child*, and `join` waits
-for all of them. `value` answers the result of one child. The last line gives the answer of the whole.
+for all of them. `value` answers the result of one child. The last line gives the answer of the whole. The second
+bars declare names for this block.
 
-When `run:` answers, no child is still running. A `future` may still be.
+When `run:` answers, no child is still running.
 
 ## One fails, the others stop
 
@@ -35,7 +36,7 @@ When `run:` answers, no child is still running. A `future` may still be.
 ```
 
 The first child would never end: `whileTrue:` repeats its block, and `Processor yield` lets others go first. But the
-second fails, so the group stops it. You get one error for the whole, a `ScopeFailure`. Its `failures` are a list with an
+second fails, so the group stops it. You get one error, a `ScopeFailure`. Its `failures` are a list with an
 entry for each child that failed. The handler takes the `first`, and asks for the `className` of its error.
 
 ## Stop when you have enough

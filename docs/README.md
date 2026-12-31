@@ -16,7 +16,7 @@ address says where to go, until ManyTalk 1.0.
 
 ## Learn
 
-Eleven steps of 15 to 25 minutes, each building on the one before. You should know some programming language, but no Smalltalk.
+Eleven steps of 15 to 35 minutes, each building on the one before. You should know some programming language, but no Smalltalk.
 
 1. [The first expression](learn/01-the-first-expression.md)
 2. [Your first class](learn/02-your-first-class.md)

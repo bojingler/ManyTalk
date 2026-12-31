@@ -37,6 +37,19 @@ rates := Array with: 2 with: 3.
 
 `#(3 1 2) parallelSort` lends the parts by itself.
 
+## What it answers
+
+What the children made may come back even if it can change, unlike the answer of a [future](futures.md). They have all ended, and
+nobody else gets their results, so the objects are yours:
+
+```smalltalk
+| lists |
+lists := #(1 2) parallelCollect: [ :i | OrderedCollection with: i ].
+lists first add: 5.
+lists first
+"=> an OrderedCollection(1 5)"
+```
+
 ## Errors
 
 If a child fails, the others are cancelled, and the operation signals a `CollectionFailure` (`ReductionFailure` for a

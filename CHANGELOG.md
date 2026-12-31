@@ -236,6 +236,9 @@ them now: rename yours.
   transaction, so nothing was done; do it before and use its answer inside, or do it afterwards`. A section of the
   specification still stands where a rule of the language was broken. Error classes, tags, exit codes and keys are as
   before. See "What to change in a program of 0.11".
+- **A range that cannot be registered says what can** (§4.13.3, §4.14.1). `registerRangeOf:from:length:` said `cannot register the
+  range 1/2`. Now it goes on: a range must lie within an Array of this region and overlap no registered one, and an object
+  of another kind is lent with the whole region. The registrations of a shared storage say their rule in the same way.
 - **The report of an error names what went wrong, and who receives it** (§8.3; ADR-011's amendment). `manytalk run --eval
   'nil foo'` said `Unhandled MessageNotUnderstood`; now `Message not understood: foo` follows. So it is for `ZeroDivide`,
   `KeyNotFound` and `SubscriptOutOfBounds`, in `run`, in `test` and in the transcript, and in `run` and `test` for a

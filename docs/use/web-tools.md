@@ -750,9 +750,9 @@ with Clear on the right](images/web-tools/workspace.png)
 
 What you can do there:
 
-- type `3 + 4`, press **Do it** or Ctrl/Cmd-D;
+- type `3 + 4`, select it, and press **Do it** or Ctrl/Cmd-D. Without a selection only the line with the cursor runs;
 - **Print it** or Ctrl/Cmd-P inserts the result after the selection;
-- **Inspect it** or Ctrl/Cmd-I opens the result in the Inspector;
+- **Inspect it** or Ctrl/Cmd-I opens the result in the Inspector, unless it has nothing inside, such as a number;
 - evaluate `Transcript show: 'hi'` in the workspace, and it appears in the transcript.
 
 While an evaluation runs the workspace does not react and shows the busy cursor, and its text is
