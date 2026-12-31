@@ -5347,11 +5347,15 @@ own thread. Three things were not so with several.
 - **The workers stop before the result is printed.** The program is over with its evaluation, so processes that still run stop
   there, as they always did under the reference executor. The drain comes after the stop, on the host's worker, and the
   result after the drain. A line that a process left open is ended first (`HostSettings::line_open`), so that the result has the
-  last line to itself.
-- **A worker that ends gives its deque away** (`Scheduler::retire_worker`), to its pool's injection queue. Another worker takes from
-  a deque only while its own is empty. The host's worker, left alone beside processes that never end, would never have come to
-  what the others left behind, the Transcript's turn among them, and the drain would have waited for ever.
+  last line to itself, and so has what the command says of a deadlock or a spent budget.
+- **The deques of the workers that have ended are gathered** (`Scheduler::gather_deques`), into their pools' injection queues, once
+  all have been joined. A worker takes from another's deque only while its own is empty. The host's worker, left alone beside
+  processes that never end, would never have come to what the others left behind, the Transcript's turn among them, and the drain
+  would have waited for ever. No worker gives its own away as it ends: another may fill it afterwards, since a spawn claims a
+  polling worker first and fills its deque then.
 
 Tests: `a_result_and_the_lines_before_it_are_whole_beside_processes_that_never_end`, whose reader comes late,
-`the_result_has_the_last_line_to_itself` and, for the deque,
-`what_waits_in_the_deque_of_a_worker_that_ends_runs_beside_an_endless_process`.
+`the_result_has_the_last_line_to_itself` and, for the deques,
+`what_waits_in_the_deques_of_ended_workers_runs_beside_an_endless_process`,
+`a_spawn_into_the_deque_of_a_worker_that_ends_at_that_moment_is_not_left_behind` and, with real threads,
+`nothing_is_left_behind_however_the_workers_end`.

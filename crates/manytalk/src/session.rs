@@ -1409,7 +1409,8 @@ impl WorkerPool {
         self.threads.len()
     }
 
-    /// Sets the pool workers' stop bits, wakes them and joins them.
+    /// Sets the pool workers' stop bits, wakes them and joins them. What waited in their deques is
+    /// left to the host's worker then (`Scheduler::gather_deques`).
     fn stop_and_join(&mut self) {
         for i in 1..=self.threads.len() {
             if let Some(slot) = self.heap.worker_slot_of(WorkerId(i as u32)) {
@@ -1420,6 +1421,7 @@ impl WorkerPool {
         for thread in self.threads.drain(..) {
             let _ = thread.join();
         }
+        self.sched.gather_deques();
     }
 }
 

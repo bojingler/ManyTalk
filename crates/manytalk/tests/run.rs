@@ -905,6 +905,39 @@ fn a_result_and_the_lines_before_it_are_whole_beside_processes_that_never_end() 
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
+/// What the command says of another end than an answer begins a line too: standard output and
+/// standard error meet on a terminal.
+#[test]
+fn a_line_that_is_open_is_ended_before_the_report_of_any_end() {
+    let Some(image) = kernel("open-line") else {
+        return;
+    };
+    for (then, says) in [
+        ("Checkpoint await: #never", "deadlock: "),
+        ("[ true ] whileTrue: [ ]", "step budget exhausted"),
+        ("1 / 0", "ZeroDivide"),
+    ] {
+        let expression = format!("Transcript show: 'abc'. {then}");
+        let image = image.to_str().unwrap();
+        let output = manytalk(&[
+            "run",
+            "--reference",
+            "--image",
+            image,
+            "--eval",
+            &expression,
+        ]);
+        assert_eq!(output.status.code(), Some(1), "{then}");
+        assert!(
+            stderr(&output).contains(says),
+            "{then}: {}",
+            stderr(&output)
+        );
+        assert_eq!(stdout(&output), "abc\n", "{then}");
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
 /// The result has the last line to itself, whatever other processes still write: they stop before it
 /// is printed, and a line that one of them left open is ended.
 #[test]

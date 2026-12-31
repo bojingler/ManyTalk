@@ -447,6 +447,8 @@ enum Pause {
     QueuesRead,
     /// In `nothing_can_run`, after it.
     TurnsRead,
+    /// In `spawn_parallel`, after a polling worker is claimed and before its deque is filled.
+    Claimed,
 }
 
 /// What a thread does at a [`Pause`].
@@ -1814,6 +1816,8 @@ impl Scheduler {
             self.wake_one(pool, Some(me));
             return;
         };
+        #[cfg(test)]
+        pause(Pause::Claimed);
         let band = slot.band();
         {
             let mut queue = self.deques[target].queue.lock();
@@ -2075,27 +2079,30 @@ impl Scheduler {
         STEAL_BUFFER.with(|buffer| buffer.borrow_mut().clear());
     }
 
-    /// The current worker ends its loop for good: what waits in its deque goes to its pool's
-    /// injection queue. Another worker takes from this deque only while it has nothing of its own,
-    /// so beside processes that never end nobody would come, and what waits here would never run.
-    /// The host's worker goes on after the others (`manytalk run` drains the Transcript then), and
-    /// looks at the injection queue on every eighth pick (`INJECTOR_EVERY`).
-    pub fn retire_worker(&self) {
-        let Some(me) = self.current_worker().filter(|_| !self.is_reference()) else {
-            return;
-        };
-        let pool = self.deques[me].pool;
-        let bands = std::mem::replace(
-            &mut self.deques[me].queue.lock().bands,
-            Queues::empty().bands,
-        );
-        let waiting = bands.iter().map(VecDeque::len).sum::<usize>();
-        if waiting == 0 {
+    /// Every other worker has ended its loop, and the caller, the host's, goes on alone (`manytalk
+    /// run` drains the Transcript then): what waits in their deques goes to the pools' injection
+    /// queues. A worker takes from another's deque only while its own is empty, so beside processes
+    /// that never end the host's would never come there; at the injection queue it looks on every
+    /// eighth pick (`INJECTOR_EVERY`).
+    ///
+    /// Asked once all of them have ended, not by each as it ends: until then another may fill the
+    /// deque of one that has, since a spawn claims a polling worker first and fills its deque then
+    /// (`spawn_parallel`). A worker that ended by a panic is covered as well.
+    pub fn gather_deques(&self) {
+        if self.is_reference() {
             return;
         }
-        {
+        let host = self.current_worker();
+        for w in (0..self.deques.len()).filter(|&w| Some(w) != host) {
+            // Nobody waits there any more: a worker that panicked may have left its announcement.
+            self.idle.retract(w);
+            let deque = &self.deques[w];
+            let bands = std::mem::replace(&mut *deque.queue.lock(), Queues::empty()).bands;
+            if bands.iter().all(VecDeque::is_empty) {
+                continue;
+            }
             // As in `adopt_buffer`: the queue is recorded before the band is read.
-            let mut queue = self.injector(pool).lock();
+            let mut queue = self.injector(deque.pool).lock();
             for pid in bands.into_iter().rev().flatten() {
                 let slot = self.slot(pid);
                 if let Some(slot) = &slot {
@@ -2104,9 +2111,6 @@ impl Scheduler {
                 let band = slot.as_ref().map_or(DEFAULT_BAND, |s| s.band());
                 queue.bands[band.min(2) as usize].push_back(pid);
             }
-        }
-        for _ in 0..waiting {
-            self.wake_one(pool, Some(me));
         }
     }
 
@@ -6472,18 +6476,109 @@ mod tests {
     }
 
     #[test]
-    fn what_waits_in_the_deque_of_a_worker_that_ends_runs_beside_an_endless_process() {
-        let sched = parallel(2);
+    fn what_waits_in_the_deques_of_ended_workers_runs_beside_an_endless_process() {
+        let sched = parallel(3);
         // Worker 0 has a process that never ends, so it never steals.
         let endless = queue_at(&sched, 0, 1)[0];
-        let waiting = queue_at(&sched, 1, 3);
-        let ran = |sched: &Scheduler| beside_an_endless(sched, 0, endless, 64);
-        assert_eq!(ran(&sched), [], "it waits for worker 1");
-        sched.enter_worker(WorkerId(1));
-        sched.retire_worker();
-        assert_eq!(sched.deques[1].queue.len(), 0);
-        assert_eq!(ran(&sched), waiting, "in their order");
+        let waiting = [queue_at(&sched, 1, 3), queue_at(&sched, 2, 2)].concat();
+        assert_eq!(beside_an_endless(&sched, 0, endless, 64), []);
+        sched.enter_worker(WorkerId(0));
+        sched.gather_deques();
+        assert_eq!(sched.deques[0].queue.len(), 1, "the caller keeps its own");
+        assert_eq!(beside_an_endless(&sched, 0, endless, 64), waiting);
         CURRENT_WORKER.with(|w| w.set(None));
+    }
+
+    #[test]
+    fn a_spawn_into_the_deque_of_a_worker_that_ends_at_that_moment_is_not_left_behind() {
+        let sched = Arc::new(parallel(3));
+        let endless = queue_at(&sched, 0, 1)[0];
+        // Worker 2 polls for work; worker 1 begins a process, an actor's turn say, and claims it.
+        sched.idle.announce(2);
+        sched.enter_worker(WorkerId(1));
+        let ends = Arc::clone(&sched);
+        PAUSE.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move |at| {
+                if matches!(at, Pause::Claimed) {
+                    // Worker 2 sees that it was claimed, comes to its loop's top and ends there.
+                    assert!(!ends.idle.is_announced(2));
+                }
+            }));
+        });
+        let pid = sched.next_pid().expect("a pid");
+        sched.spawn(process(pid), 1, PoolId::DEFAULT);
+        PAUSE.with(|slot| *slot.borrow_mut() = None);
+        assert_eq!(sched.deques[2].queue.len(), 1, "filled after its end");
+        // Worker 1 ends as well, and the host's goes on alone.
+        sched.enter_worker(WorkerId(0));
+        sched.gather_deques();
+        assert_eq!(beside_an_endless(&sched, 0, endless, 64), [Pid(pid)]);
+    }
+
+    /// The same window with real threads, in 400 seeded rounds, and more until one leaves something in
+    /// an ended worker's deque: one worker spawns three processes, two others poll, take what they
+    /// find and end after a few rounds of their loop, and each waits here and there for a time that
+    /// the seed draws. Whatever nobody ran is left to worker 0.
+    #[test]
+    fn nothing_is_left_behind_however_the_workers_end() {
+        let mut left_behind = false;
+        for seed in 1..=4000u64 {
+            if seed > 400 && left_behind {
+                break;
+            }
+            let sched = Arc::new(parallel(4));
+            let ran = Arc::new(Mutex::new(Vec::new()));
+            let start = Arc::new(std::sync::Barrier::new(3));
+            let workers: Vec<_> = (1..=3u32)
+                .map(|w| {
+                    let (sched, ran) = (Arc::clone(&sched), Arc::clone(&ran));
+                    let start = Arc::clone(&start);
+                    std::thread::spawn(move || {
+                        sched.enter_worker(WorkerId(w));
+                        let rng = Mutex::new(crate::Xorshift64Star::new(seed * 8 + u64::from(w)));
+                        let dawdle = move || {
+                            for _ in 0..lock(&rng).next_below(400) {
+                                std::hint::spin_loop();
+                            }
+                        };
+                        let dawdle = Arc::new(dawdle);
+                        let claimed = Arc::clone(&dawdle);
+                        PAUSE.with(|slot| {
+                            *slot.borrow_mut() = Some(Box::new(move |at| {
+                                if matches!(at, Pause::Claimed) {
+                                    claimed();
+                                }
+                            }));
+                        });
+                        start.wait();
+                        for _ in 0..3 {
+                            dawdle();
+                            if w == 1 {
+                                let pid = sched.next_pid().expect("a pid");
+                                sched.spawn(process(pid), 1, PoolId::DEFAULT);
+                                continue;
+                            }
+                            sched.wait_for_runnable(Duration::from_micros(20));
+                            if let Some(pid) = sched.pick(WorkerId(w)) {
+                                let process = sched.take(pid).unwrap();
+                                sched.terminal(pid, Some(process));
+                                lock(&ran).push(pid);
+                            }
+                        }
+                    })
+                })
+                .collect();
+            for worker in workers {
+                worker.join().unwrap();
+            }
+            left_behind |= (1..4).any(|w| sched.deques[w].queue.len() > 0);
+            let endless = queue_at(&sched, 0, 1)[0];
+            sched.enter_worker(WorkerId(0));
+            sched.gather_deques();
+            let mut all = beside_an_endless(&sched, 0, endless, 64);
+            all.extend(lock(&ran).iter());
+            assert_eq!(all.len(), 3, "seed {seed}: {all:?}");
+        }
     }
 
     #[test]

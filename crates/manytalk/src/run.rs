@@ -305,11 +305,12 @@ pub fn run(args: &RunArgs) -> ExitCode {
     // so everything the evaluation wrote is on the terminal before the result line.
     session.drain_transcript(None);
     session.interp.host_mut().transcript_flush();
+    // The result, or what is said of another end, begins a line of its own.
+    if session.settings.line_open.get() {
+        outln!("");
+    }
     match outcome {
         Outcome::Step(Step::Done(_)) => {
-            if session.settings.line_open.get() {
-                outln!("");
-            }
             outln!("{}", printed.unwrap_or_default());
             ExitCode::SUCCESS
         }

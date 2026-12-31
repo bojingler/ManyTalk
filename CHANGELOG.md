@@ -113,6 +113,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
    after 200 million steps, with `step budget exhausted` and exit status 1. It has no such limit any more. Give a script that
    may meet an endless loop a time limit of its own, or `--reference`, which keeps the old limit.
 
+12. **The result of `manytalk run` begins a line of its own.** *Without an error.* `Transcript show: 'abc'. 7` prints `abc` and `7`
+   on two lines, with `--reference` too, where it printed `abc7`. A script that splits such a line at its end reads the last
+   line instead. A program that means the text to stand alone writes `cr` after it, as before, and prints the same.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -369,8 +373,8 @@ them now: rename yours.
   other processes never did could lose the last lines of its Transcript, with exit status 0, when their reader was slow, and
   print a large result as `an Array`. In 0.11.0 and before this needed `--parallel`, for the result `--reference` sufficed.
 - **The result of `manytalk run` is the last line, on a line of its own.** With `--parallel`, in 0.11.0 and before, other processes
-  could still write after it. A line that `Transcript show:` left open is ended before it, so `Transcript show: 'abc'. 7`
-  prints `abc` and `7` on two lines, where it printed `abc7`.
+  could still write after it. A line that `Transcript show:` left open is ended before it, and before what is said of a deadlock
+  or a spent limit ("What to change in a program of 0.11", 12).
 - **A plain `run` says nothing about compiled code** where the system allows none, a virtual machine for instance. The notice
   that the JIT is off is for those who asked with `--jit on`, and says that the program runs interpreted.
 - **`serve --parallel` and `mcp --parallel --web-port` hold their port to its rule** (ADR-011's amendment; ADR-035 C.5). A

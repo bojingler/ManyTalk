@@ -1080,7 +1080,8 @@ with compiled code; `--reference` runs it on one, in an order that repeats
 | `--secrets-dir <dir>` | Grants the image the directory `<dir>` of enrollment secrets, under the same rules |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
-The result is the last thing on standard output, on a line of its own. Everything that a process wrote on
+The result is the last thing on standard output, on a line of its own: a line that `Transcript show:` left open is
+ended before it. Everything that a process wrote on
 the `Transcript` before the evaluation ended is printed before it, the lines of one process in their order.
 The program is over with its evaluation: other processes that still run stop there, with `--reference` as
 without it, and what they would have written after it is lost. Wait for a process that must finish, with
