@@ -40,8 +40,8 @@ names. `manytalk convert <dir> --in-place` adds the declarations to classic code
 
 ## Messages that the compiler carries out
 
-Some messages are never sent when their blocks stand right there in the code. The compiler makes a test or a loop of them, as other
-Smalltalks do:
+Some messages are usually not sent when their blocks stand right there in the code. The compiler makes a test or a loop of them, as
+other Smalltalks do:
 
 - `ifTrue:`, `ifFalse:` and both together, `and:`, `or:`, `ifNil:`, `ifNotNil:` and both together
 - `whileTrue:`, `whileFalse:`, `whileTrue`, `whileFalse`, `repeat`
@@ -49,8 +49,9 @@ Smalltalks do:
   one: `ifTrue: [ … ]` in it is fine, `do: [ … ]` is not
 - `value` and its kin, sent to a block in the code: `[ :x | … ] value: 3`
 
-For your own classes this means: **a method of yours with such a name isn't asked there.** A loop asks its start for `<=` instead (for `>=`,
-if the step is negative) and for `+`:
+For your own classes this means: **don't count on a method of yours with such a name being asked there.** A loop asks its start for `<=`
+instead (for `>=`, if the step is negative) and for `+`. The message itself is sent only when a block inside a loop keeps something of one
+round, the loop's variable, say.
 
 ```smalltalk
 [ nil to: 7 by: 2 do: [ :day | day ] ]
@@ -59,8 +60,7 @@ if the step is negative) and for `+`:
 "=> #'<='"
 ```
 
-If your class is to have its own way to loop, give the method another name. A block in a variable gets through to it as well, for then the
-message is sent.
+If your class is to have its own way to loop, give the method another name. Or put the block into a variable: then the message is always sent.
 
 ## Class-side state
 

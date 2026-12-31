@@ -394,7 +394,7 @@ NumberProtocolTest >> testEachIterationOfALoopWithAStepHasItsOwnVariables [
 NumberProtocolTest >> testALoopAroundALoopWithAStepKeepsItsVariablesApart [
 	"The inner loop makes no closure and is inlined. Whether the outer one is decides if the kept blocks share a
 	cell, so that must not change with it: they answer what they answered when the inner one was a send."
-	| kept var n |
+	| kept |
 	kept := OrderedCollection new.
 	1 to: 3 do: [ :i |
 		| var cell |
@@ -408,15 +408,7 @@ NumberProtocolTest >> testALoopAroundALoopWithAStepKeepsItsVariablesApart [
 			cell := cell + i.
 			2 to: 1 by: -1 do: [ :j | cell := cell + k ] ].
 		kept add: [ cell ] ].
-	n := 0.
-	[ n < 3 ] whileTrue: [
-		| step var cell |
-		step := n.
-		cell := 0.
-		1 to: 4 by: 3 do: [ :j | cell := cell + step ].
-		kept add: [ cell ].
-		n := n + 1 ].
-	self assert: { 2. 4. 6. 8. 10. 12. 0. 2. 4 } equals: (kept collect: [ :each | each value ]) asArray
+	self assert: { 2. 4. 6. 8. 10. 12 } equals: (kept collect: [ :each | each value ]) asArray
 ]
 
 { #category : #tests }

@@ -2213,9 +2213,11 @@ impl<'a> Compiler<'a> {
 
     fn inline(&mut self, form: InlineForm<'_>, span: Span) -> Result<Flow> {
         // Cells of re-executed inlined blocks that a closure captures are shared by every
-        // evaluation (the classic behaviour); the converter keeps them `var`. Where the form makes no
-        // closure, the block of a `to:by:do:` may count as one to the analysis, but it shares nothing.
-        let reexecuted = if self.record_findings && Self::makes_closure(&form) {
+        // evaluation (the classic behaviour); the converter keeps them `var`. The block of a
+        // `to:by:do:` counts as a closure here too, although none may be left: as a binding, what it
+        // captures would make this form a send to the analysis, and then a loop around it, whose cells
+        // other closures share.
+        let reexecuted = if self.record_findings {
             self.reexecuted_blocks(&form)
         } else {
             Vec::new()

@@ -945,21 +945,26 @@ mod tests {
             to_immutable("foo #(1 2) do: [ :e | | t | t := e. y add: [ t ] ]"),
             "foo #(1 2) do: [ :e | | t | t := e. y add: [ t ] ]"
         );
-        // A `to:by:do:` with a closure in it is a real block; one without shares nothing.
+        // The block of a `to:by:do:` is a closure to the analysis, with one in it or without.
         for source in [
             "foo 3 to: 1 by: -1 do: [ :i | | t | t := i. y add: [ t ] ]",
-            "foo 1 to: 3 do: [ :i | | t | t := i. 2 to: 1 by: -1 do: [ :j | self bar: t ] ]",
-            "foo 1 to: 5 by: 2 do: [ :i | x ifTrue: [ | t | t := i. 2 to: 1 by: -1 do: [ :j | self bar: t ] ] ]",
+            "foo 1 to: 5 by: 2 do: [ :i | | t | t := i. self bar: t ]",
         ] {
             assert_eq!(to_immutable(source), source);
         }
-        // Here the loop is inlined beside a closure. As a binding, `t` would make it a send, and `u`
-        // would be shared no more.
         assert_eq!(
             to_immutable(
-                "foo 1 to: 3 do: [ :i | | t u | t := 1. u := 2. 2 to: 1 by: -1 do: [ :j | self bar: t ]. y add: [ u ] ]"
+                "foo 1 to: 3 do: [ :i | | t | t := i. 2 to: 1 by: -1 do: [ :j | self bar: t ] ]"
             ),
-            "foo 1 to: 3 do: [ :i | | var t var u | t := 1. u := 2. 2 to: 1 by: -1 do: [ :j | self bar: t ]. y add: [ u ] ]"
+            "foo 1 to: 3 do: [ :i | | var t | t := i. 2 to: 1 by: -1 do: [ :j | self bar: t ] ]"
+        );
+        // As a binding, `t` would make the inner loop a send to the analysis. Its block would capture
+        // `i`, the outer loop would be a send as well, and `u` would be shared no more.
+        assert_eq!(
+            to_immutable(
+                "foo 1 to: 3 do: [ :i | | u | u := i. 1 to: 1 do: [ :k | | t | t := i. 2 to: 1 by: -1 do: [ :j | t even ] ]. y add: [ u ] ]"
+            ),
+            "foo 1 to: 3 do: [ :i | | var u | u := i. 1 to: 1 do: [ :k | | var t | t := i. 2 to: 1 by: -1 do: [ :j | t even ] ]. y add: [ u ] ]"
         );
     }
 

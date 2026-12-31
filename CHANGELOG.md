@@ -91,11 +91,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
    that finds no test, since a folder is missing, say, passes now. Let it look for `0 tests: ` in the output, or give it
    a `--filter`: one that keeps no test still ends with 1.
 
-10. **A `to:by:do:` of a class of your own is not asked where the step is a number in the code**, as a `to:do:` of your
-    own never was. `monday to: sunday by: 2 do: [ :day | … ]` now asks `monday` for `<=` and `+` (for `>=`, if the step is
-    negative). *With an error,* a `MessageNotUnderstood`, if the class lacks them. *Without an error* if it has them: the
-    loop goes by them. This concerns a program only if it defines such a method in a class that is no `Number`, and only
-    loops whose block makes no closure. Give the method another name, or put the block into a variable
+10. **A `to:by:do:` of a class of your own is not asked where the step is a number in the code**, as a `to:do:` of your own
+    isn't either, unless a closure captures the loop's variable. `monday to: sunday by: 2 do: [ :day | … ]` now asks
+    `monday` for `<=` and `+` (for `>=`, if the step is negative). *With an error,* a `MessageNotUnderstood`, if the class
+    lacks them. *Without an error* if it has them, as every subclass of `Number` does: the loop goes by them. This concerns
+    a program only if a class of its own defines such a method, and only loops whose block makes no closure. Give the method another name, or put the block into a variable
     ([Messages that the compiler carries out](docs/use/language.md#messages-that-the-compiler-carries-out)).
 
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
