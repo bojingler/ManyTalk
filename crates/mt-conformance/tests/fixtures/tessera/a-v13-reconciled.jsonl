@@ -25,7 +25,7 @@
 {"seq": 24, "time": 24000, "kind": "reply", "connection": 101, "attempt": "x-2", "response": {"kind": "requestIdConflict"}}
 {"seq": 25, "time": 25000, "kind": "invoke", "caller": "dave", "connection": 102, "attempt": "x-3", "op": "query", "node": 1, "home": 2, "query": {"receiver": "00000000000000020000000000000001", "selector": "count", "args": [], "declared": []}, "lineage": 2}
 {"seq": 26, "kind": "entry", "index": 12, "term": 2, "group": 2, "home": 2, "type": "strictObservation", "revision": 12, "record": {"observation": "read", "query": "6f698b2bfd981afab557fc38dcfdcfdfcb6d89c50c202936bae6d78dd3ae9c71c1e07bc050d5b10529b2f82f8bd24ddc", "result": 4}}
-{"seq": 27, "time": 27000, "kind": "reply", "connection": 102, "attempt": "x-3", "response": {"kind": "read", "result": 4, "revision": 12, "lineages": [null, 2]}}
+{"seq": 27, "time": 27000, "kind": "reply", "connection": 102, "attempt": "x-3", "response": {"kind": "read", "result": 4, "revision": 12, "lineages": [null, 2], "late": null}}
 {"seq": 28, "time": 28000, "kind": "invoke", "caller": "bob", "connection": 101, "attempt": "x-4", "op": "lookup", "node": 1, "home": 2, "key": {"caller": "bob", "session": 6, "token": "b-2"}, "binding": {"receiver": "00000000000000020000000000000001", "selector": "sellOneFor:", "args": ["b-2"], "declared": []}, "lineage": 2}
 {"seq": 29, "kind": "entry", "index": 13, "term": 2, "group": 2, "home": 2, "type": "strictObservation", "revision": 13, "record": {"observation": "status", "key": {"caller": "bob", "session": 6, "token": "b-2"}, "answer": 3}}
 {"seq": 30, "time": 30000, "kind": "reply", "connection": 101, "attempt": "x-4", "response": {"kind": "closedSession"}}

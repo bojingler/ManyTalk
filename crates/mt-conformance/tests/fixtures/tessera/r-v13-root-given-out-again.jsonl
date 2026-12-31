@@ -14,5 +14,9 @@
 {"seq": 13, "kind": "entry", "index": 7, "term": 1, "group": 1, "home": 3, "type": "placementControl", "revision": 2, "record": {"control": "homeCreate", "root": "00000000000000030000000000000001", "published": ["00000000000000030000000000000001"]}}
 {"seq": 14, "time": 14000, "kind": "lineage", "act": "fenced", "lineage": 1, "session": 20, "by": 2}
 {"seq": 15, "kind": "entry", "index": 5, "term": 2, "group": 2, "home": 2, "type": "sessionControl", "revision": 5, "record": {"control": "fence", "lineage": 2, "fences": [[1, 20]], "oids": [1048577, 2097152], "effectIds": [65537, 131072], "new": false}}
-{"seq": 16, "kind": "entry", "index": 6, "term": 2, "group": 2, "home": 3, "type": "sessionControl", "revision": 1, "record": {"control": "fence", "lineage": 2, "fences": [[1, 20]], "oids": [1048577, 2097152], "effectIds": [65537, 131072], "new": true}}
-{"seq": 17, "kind": "entry", "index": 7, "term": 2, "group": 2, "home": 3, "type": "placementControl", "revision": 2, "record": {"control": "homeCreate", "root": "00000000000000030000000000000001", "published": ["00000000000000030000000000000001"]}}
+{"seq": 16, "time": 16000, "kind": "lineage", "act": "inService", "lineage": 2}
+{"seq": 17, "kind": "entry", "index": 6, "term": 2, "group": 2, "home": 2, "type": "sessionControl", "revision": 6, "record": {"control": "inService", "lineage": 2}}
+{"seq": 18, "kind": "entry", "index": 7, "term": 2, "group": 2, "home": 2, "type": "allocationBlock", "revision": 7, "record": {"term": 2, "serials": [1048577, 1064960], "effects": [65537, 65792]}}
+{"seq": 19, "kind": "entry", "index": 8, "term": 2, "group": 2, "home": 3, "type": "sessionControl", "revision": 1, "record": {"control": "fence", "lineage": 2, "fences": [[1, 20]], "oids": [1048577, 2097152], "effectIds": [65537, 131072], "new": true}}
+{"seq": 20, "kind": "entry", "index": 9, "term": 2, "group": 2, "home": 3, "type": "sessionControl", "revision": 2, "record": {"control": "inService", "lineage": 2}}
+{"seq": 21, "kind": "entry", "index": 10, "term": 2, "group": 2, "home": 3, "type": "placementControl", "revision": 3, "record": {"control": "homeCreate", "root": "00000000000000030000000000000001", "published": ["00000000000000030000000000000001"]}}

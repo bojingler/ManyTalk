@@ -17,4 +17,4 @@
 {"seq": 16, "kind": "entry", "index": 7, "term": 2, "group": 2, "home": 2, "type": "allocationBlock", "revision": 7, "record": {"term": 2, "serials": [1048577, 1064960], "effects": [65537, 65792]}}
 {"seq": 17, "time": 17000, "kind": "invoke", "caller": "dave", "connection": 102, "attempt": "x-1", "op": "query", "node": 1, "home": 2, "query": {"receiver": "00000000000000020000000000000001", "selector": "count", "args": [], "declared": []}, "lineage": 2}
 {"seq": 18, "kind": "entry", "index": 8, "term": 2, "group": 2, "home": 2, "type": "strictObservation", "revision": 8, "record": {"observation": "read", "query": "6f698b2bfd981afab557fc38dcfdcfdfcb6d89c50c202936bae6d78dd3ae9c71c1e07bc050d5b10529b2f82f8bd24ddc", "result": 4}}
-{"seq": 19, "time": 19000, "kind": "reply", "connection": 102, "attempt": "x-1", "response": {"kind": "read", "result": 4, "revision": 8, "lineages": [null, 1]}}
+{"seq": 19, "time": 19000, "kind": "reply", "connection": 102, "attempt": "x-1", "response": {"kind": "read", "result": 4, "revision": 8, "lineages": [null, 1], "late": null}}

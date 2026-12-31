@@ -7474,8 +7474,8 @@ class Lineage(Group):
     """One group of one recovery lineage of a version 13 history (the format, 'What version 13
     changes from version 12'): a `Group` of version 12 whose events stand among those of the other
     lineages ([`World`]). Its machines' connections have numbers of their own (100 for each lineage
-    before), its ranges and blocks are the lineage's, and an answer of a restored home names the
-    lineages and carries `LATE` for a key that a `late` entry names."""
+    before), its ranges and blocks are the lineage's, and an answer of a home of a restored group names
+    the lineages and carries `LATE` for a key that a `late` entry names."""
 
     def __init__(self, world, n: int, group: int):
         super().__init__(13)
@@ -7582,8 +7582,8 @@ class Lineage(Group):
         self.invoke(home, "dave", conn, attempt, "query", query=h.count())
         _, r = self.read(home, result, h.count())
         response = {"kind": "read", "result": result, "revision": r}
-        if h.restored or lineages:
-            response["lineages"] = lineages or [None, self.n]
+        if self.origin is not None or lineages:
+            response.update({"lineages": lineages or [None, self.n], "late": None})
         return self.reply(conn, attempt, response)
 
     # What the home records.
@@ -7661,9 +7661,9 @@ class Lineage(Group):
         return self.entry(home, "sessionControl", record)
 
     def beside(self, home: int, k: dict) -> dict:
-        """What stands beside an answer about the key: nothing at a home never restored."""
+        """What stands beside an answer about the key: nothing in a group that began with nothing."""
         h = self.homes[home]
-        if not h.restored:
+        if self.origin is None:
             return {}
         late = h.late.get(kid(k))
         return {
@@ -7840,6 +7840,15 @@ def restored(w: World, dispatch: str = "none") -> tuple[Lineage, Lineage]:
     return one, two
 
 
+def begins(w: World, g: Lineage, home: int):
+    """A home that begins in the restored group, which the authority has declared in service: its
+    `fence` with `new`, its `inService`, its leader's block and its creation, in this order."""
+    g.fence(home)
+    g.in_service(home)
+    g.block(home)
+    g.create(home)
+
+
 def serves(w: World, g: Lineage, home: int = 2):
     """The return to service, the home's `inService`, and its leader's block."""
     w.service(g.n)
@@ -7871,8 +7880,9 @@ def shed() -> dict:
 def a_v13_restored(w: World):
     """§7.6 'For a restoration', §6.4.3, §1.4 rules 5 and 6: lineage 2 begins from a backup of
     lineage 1, which goes on. Before the fence its home answers OutcomeUnknown and Unavailable. Until
-    the return to service it refuses a new session's request Unreconciled, and a stale read names its
-    lineage and a revision from the fence on. Then a new session's sale commits on the state of the
+    the return to service it refuses a new session's request Unreconciled, and one to close it, says
+    OutcomeUnknown to a close of an old one, and a stale read names its lineage and a revision from
+    the fence on. Then a new session's sale commits on the state of the
     backup, a-1 is answered from it with the lineages [1, 2], and of b-1 and of a key never
     admitted the home says OutcomeUnknown, at every attempt, shed or not. A machine of lineage 1
     commits between the fence and the end of its lease, and gives a late answer after it."""
@@ -7895,6 +7905,13 @@ def a_v13_restored(w: World):
     two.ask(2, 1, "x-5", "request", kn, bn, unreconciled())
     two.ask(2, 1, "x-6", "request", k1, b1, "outcomeUnknown")
     two.ask(2, 1, "x-7", "lookup", kn, bn, "outcomeUnknown")
+    for attempt, session, answer in (
+        ("x-7a", NEW, unreconciled()),
+        ("x-7b", NEW, {"kind": "outcomeUnknown"}),
+        ("x-7c", 5, {"kind": "outcomeUnknown"}),
+    ):
+        two.close_request(2, "erin", 7, attempt, session, False)
+        two.reply(7, attempt, answer)
     two.stale(2, 3, "x-8")
     two.reply(3, "x-8", stale_of(4, f, 2))
     two.stale(2, 3, "x-9", {"lineage": 1, "timeline": TIMELINE, "revision": 1})
@@ -7969,9 +7986,11 @@ def a_v13_proof_for_one_key(w: World):
     two.observed(2, 1, "x-1", *buys(two, "bob", 6, "b-2"), 3, "closedSession")
     two.ask(2, 1, "x-2", "lookup", *buys(two, "bob", 6, "b-1"), "outcomeUnknown")
     two.ask(2, 1, "x-3", "request", *buys(two, "bob", 6, "b-2"), "outcomeUnknown")
-    # The fence closed the session at the home already.
+    # The fence closed the session at the home already, and a request to close it is no attempt.
     two.close_request(2, "bob", 3, "x-4", 6, False)
     two.reply(3, "x-4", {"kind": "closed"})
+    two.close_request(2, "bob", 3, "x-5", 6, False)
+    two.reply(3, "x-5", shed())
 
 
 def refused_after_the_backup(w: World) -> tuple[Lineage, Lineage, dict, dict]:
@@ -8062,30 +8081,22 @@ def a_v13_first_backup_again(w: World):
 
 @fixture13
 def a_v13_new_home(w: World):
-    """§6.4.3 ("A home created in the new lineage records S_fence at HomeCreate ... its table is
-    complete for those sessions"), §7.6 'new-lineage home': home 3 begins in lineage 2, beside the
-    restored home 2 in its group. A key under an old session is ClosedSession on lookup and may be
-    shed; its answers name no lineage, or name them rightly."""
-    _, b = backed_up(w)
-    w.fenced(1, FENCE, 2)
-    two = w.restore(b, 2, 2)
+    """§6.4.3 ("That home did not exist in the old lineage, so its table is complete for those
+    sessions"), §7.6 'new-lineage home', the format: home 3 begins in lineage 2, beside the restored
+    home 2 in its group, with its fence and its inService before its creation. A key under an old
+    session is ClosedSession on lookup and may be shed; its answers name lineage 2 twice, and a
+    read [null, 2]."""
+    _, two = restored(w)
     three = two.home(3)
-    two.fence(2)
-    two.block(3)
-    two.create(3)
-    two.fence(3)
-    w.service(2)
-    two.in_service(2)
-    two.in_service(3)
+    serves(w, two)
+    begins(w, two, 3)
     k = key("bob", 6, "b-7")
     bind = binding3("replenish:", [2], three.root)
     two.observed(3, 1, "x-1", k, bind, 3, "closedSession")
     two.ask(3, 1, "x-2", "request", k, bind, shed())
     kn = key("erin", NEW, "e-1")
     g_request(two, 3, "erin", 2, "e-1", kn, bind, ("committed", 2, []))
-    two.invoke(3, "erin", 2, "e-2", "lookup", kn, bind)
-    two.status(3, kn, 1)
-    two.reply(2, "e-2", {**two.resp(3, kn), "lineages": [2, 2], "late": None})
+    two.read_count(3, 2, "x-3", 2)
 
 
 @fixture13
@@ -8121,13 +8132,8 @@ def a_v13_abandoned_oids(w: World):
     two = w.restore(b, 2, 2)
     two.home(3)
     two.fence(2)
-    two.fence(3)
-    w.service(2)
-    two.in_service(2)
-    two.block(2)
-    two.block(3)
-    two.create(3)
-    two.in_service(3)
+    serves(w, two)
+    begins(w, two, 3)
     own = [(900_000, 11), ((1 << 20) + 9_000, 10), ((7 << 20) + 5, 11), ((5 << 20) + 7, 11)]
     for n, (serial, reason) in enumerate(own):
         k, bind = send_to(oid_at(2, serial), "erin", NEW, f"g-{n}", [])
@@ -8150,27 +8156,18 @@ def item13(g: Lineage, k: dict) -> dict:
 
 @fixture13
 def a_v13_outbox_of_two_lineages(w: World):
-    """§6.4.1 (the journal is keyed "not placement or recovery lineage"), finding 43: the item of
-    a-1 was pending at the backup; lineage 1 takes it to compacted before it is fenced, and lineage
-    2, whose own is pending still, registers it again, finds at the journal what became of it, and
-    compacts its own. Of b-1, found late, the effect is held here and no item. A new sale's item stays
-    pending: nothing is dispatched after a restoration (L1637)."""
+    """§6.4.1 L1637, the format ("A home of a restored group dispatches nothing"), finding 43: the item
+    of a-1 was pending at the backup, and lineage 1 takes it to compacted before it is fenced. Lineage
+    2's own stays as it was. Of b-1, found late, the effect is held here and no item, and a new sale's
+    item stays pending."""
     one, b = backed_up(w, "nonProduction")
-    a = item13(one, A1)
-    through13(one, a)
+    through13(one, item13(one, A1))
     w.fenced(1, FENCE, 2)
     two = w.restore(b, 2, 2)
     two.fence(2)
     serves(w, two)
-    register(two, a)
-    obc(two, (a, "registered", 0))
-    lookup9(two, a, "acknowledged", 1)
-    obc(two, (a, "dispatching", 1), (a, "resolved", 1))
-    obc(two, (a, "compacted", 1))
     two.found_late(2, one, B1)
     sells(two, 4, "erin", NEW, "e-1")
-    register(two, item13(two, key("erin", NEW, "e-1")))
-    obc(two, (item13(two, key("erin", NEW, "e-1")), "registered", 0))
 
 
 def through13(g: Lineage, it: dict):
@@ -8228,10 +8225,111 @@ def a_v13_shop_2_kept(w: World):
 
 
 @fixture13
+def a_v13_complete_in_the_backup(w: World):
+    """§6.4.4 ("on that record alone"), the format: the state that lineage 3 began with holds the
+    sessions to 20 complete, and its fence records it again: a key never admitted under one is
+    ClosedSession, an attempt may be shed, and the sessions are compacted. A backup of lineage 3 holds
+    it still, though lineage 3 wrote no `complete`; and a session of lineage 2 stays unknown."""
+    _, two = reconciled(w)
+    for k in (key("alice", 5, "r-1"), A1, B1):
+        two.retire(2, k)
+    b = two.backup()
+    w.fenced(2, FENCE_2, 3)
+    three = w.restore(b, 3, 3)
+    three.fence(2)
+    serves(w, three)
+    three.observed(2, 1, "x-1", *buys(three, "bob", 6, "b-2"), 3, "closedSession")
+    three.ask(2, 1, "x-2", "request", *buys(three, "bob", 6, "b-1"), shed())
+    three.ask(2, 1, "x-3", "lookup", *buys(three, "erin", NEW, "e-1"), "outcomeUnknown")
+    b = three.backup()
+    three.close_range(2, 1, FENCE)
+    waits(three, 2)
+    three.compact_range(2, 1, FENCE, [5, 6])
+    w.fenced(3, FENCE_2, 4)
+    four = w.restore(b, 4, 4)
+    four.fence(2)
+    serves(w, four)
+    four.observed(2, 1, "x-1", *buys(four, "bob", 6, "b-2"), 3, "closedSession")
+
+
+@fixture13
+def a_v13_new_home_restored(w: World):
+    """§6.4.4 ("What the image records for a session issued before the image's own lineage is such
+    proof as well"): home 3 began in lineage 2, complete for lineage 1's sessions, and is so in
+    lineage 3 from its fence on, with no proof written."""
+    _, two = restored(w)
+    two.home(3)
+    serves(w, two)
+    begins(w, two, 3)
+    b = two.backup()
+    w.fenced(2, FENCE_2, 3)
+    three = w.restore(b, 3, 3)
+    three.fence(2)
+    three.fence(3)
+    w.service(3)
+    three.in_service(2)
+    three.in_service(3)
+    bind = binding3("replenish:", [2], three.homes[3].root)
+    three.observed(3, 1, "x-1", key("bob", 6, "b-7"), bind, 3, "closedSession")
+    three.ask(3, 1, "x-2", "lookup", key("erin", NEW, "e-7"), bind, "outcomeUnknown")
+
+
+@fixture13
+def a_v13_complete_written_again(w: World):
+    """§6.4.4 ("may be recorded as complete again"), where the format says that it is not written a
+    second time (a note)."""
+    _, two = reconciled(w)
+    b = two.backup()
+    w.fenced(2, FENCE_2, 3)
+    three = w.restore(b, 3, 3)
+    three.fence(2)
+    three.proved(2, 1, (1, FENCE))
+
+
+@fixture13
+def a_v13_proof_written_again(w: World):
+    """The same of a proof for one key (a note)."""
+    _, _, three = twice(w)
+    three.not_admitted(2, 1, B2)
+
+
+@fixture13
+def a_v13_first_checkpoint(w: World):
+    """§1.5, the format ("its first checkpoint ... its cut the position's index, and no `cut` entry
+    tells of it"): an inclusion of lineage 2 names the position's index, and a-1, which the state
+    held, retires T_retire after it."""
+    _, two = in_service(w)
+    includes_the_first(two)
+    two.tick(2, RETIRE_SPAN)
+    retires(two, A1)
+
+
+def includes_the_first(g: Lineage, back: int = 0) -> int:
+    """An inclusion of the checkpoint that the group began with, or of one cut `back` entries before
+    it, with no cut entry; returns its seq."""
+    g.reading += 100_000
+    record = {
+        "control": "inclusion",
+        "cut": g.origin["position"][0] - back,
+        "holders": [1, 2, 3],
+        "committed": g.index_of(2),
+        "reading": g.reading,
+    }
+    return g.entry(2, "checkpointControl", record)[0]
+
+
+def retires(g: Lineage, k: dict) -> int:
+    """A retirement of the committed key at home 2, with no checkpoint before it."""
+    digest = h384(tce(key3_tce(2, k))).hex()
+    keys = [{"keyDigest": digest, "key": k, "disposition": "wasCommitted"}]
+    return g.entry(2, "retirement", {"keys": keys})[0]
+
+
+@fixture13
 def a_v13_new_group(w: World):
     """§6.4.3, the format ("in a restored group alone"): home 4 begins in a group of lineage 2 that
     began with nothing, and records neither fence nor inService: it holds the fence from its
-    creation on."""
+    creation on, and names no lineages."""
     _, two = restored(w)
     four = w.group(2, 3)
     four.home(4)
@@ -8242,6 +8340,7 @@ def a_v13_new_group(w: World):
     bind = binding3("replenish:", [2], root)
     four.observed(4, 11, "y-1", old, bind, 3, "closedSession")
     g_request(four, 4, "erin", 12, "e-1", new, bind, ("committed", 2, []))
+    four.read_count(4, 13, "y-2", 2)
 
 
 @fixture13
@@ -8313,7 +8412,7 @@ def a_v13_sent_after_service(w: World):
 def a_v13_old_leader_sends_late(w: World):
     """§6.4.2 L1651 in two lineages: the restored home takes an item that it finds dispatching to
     unresolvedDelivery, in the first term of its log, and lineage 1's leader, which holds the
-    attempt and knows nothing of that, sends it before its lease ends (a note)."""
+    attempt and knows nothing of that, sends it before its lease ends."""
     w.dispatch = "nonProduction"
     one = w.group(1, 1)
     h = one.home(2)
@@ -8547,6 +8646,50 @@ def r_v13_shed_before_service(w: World):
     serves(w, two)
 
 
+def closes_before_service(w: World, session: int, answer: dict):
+    """A request to close `session` answered so before the return to service."""
+    _, two = restored(w)
+    two.close_request(2, "erin", 3, "x-1", session, False)
+    w.mark("reject", two.reply(3, "x-1", answer))
+    serves(w, two)
+    return two
+
+
+@fixture13
+def r_v13_close_shed_before_service(w: World):
+    """The format: a request to close a session of lineage 2 is refused with another reason than
+    Unreconciled."""
+    closes_before_service(w, NEW, {"kind": "notAdmitted", "reason": "SessionUnverified"})
+
+
+@fixture13
+def r_v13_close_of_an_old_session_refused(w: World):
+    """The format ("To every other delivery about a key or a session it says `outcomeUnknown`"): one to
+    close a session of lineage 1 is refused."""
+    closes_before_service(w, 6, shed())
+
+
+@fixture13
+def r_v13_close_unavailable_before_service(w: World):
+    """The same: one is answered Unavailable, as a query is."""
+    closes_before_service(w, NEW, {"kind": "unavailable"})
+
+
+@fixture13
+def r_v13_closed_before_service(w: World):
+    """The same: one to close a session of lineage 1, which the fence closed, is answered closed."""
+    closes_before_service(w, 6, {"kind": "closed"})
+
+
+@fixture13
+def r_v13_close_of_an_old_session_unreconciled_later(w: World):
+    """The same once the home serves: of a session of lineage 1 no machine of lineage 2 says
+    Unreconciled."""
+    _, two = in_service(w)
+    two.close_request(2, "bob", 3, "x-1", 6, False)
+    w.mark("reject", two.reply(3, "x-1", unreconciled()))
+
+
 @fixture13
 def r_v13_unreconciled_lookup(w: World):
     """Finding 44: a status lookup answered Unreconciled, where it is OutcomeUnknown."""
@@ -8690,19 +8833,51 @@ def r_v13_shed_after_a_proof_for_one_key(w: World):
     w.mark("reject", two.ask(2, 1, "x-1", "request", *buys(two, "bob", 6, "b-2"), shed()))
 
 
-@fixture13
-def r_v13_complete_in_the_backup(w: World):
-    """§6.4.3, §6.4.4: what lineage 2 proved complete, lineage 3 has to record again before it says
-    ClosedSession; the reply is lost."""
-    _, two = reconciled(w)
-    b = two.backup()
+def restored_from(w: World, b: dict) -> Lineage:
+    """Lineage 2 fenced at session 30, and lineage 3 begun from `b`, in service."""
     w.fenced(2, FENCE_2, 3)
     three = w.restore(b, 3, 3)
     three.fence(2)
     serves(w, three)
+    return three
+
+
+@fixture13
+def r_v13_complete_after_the_backup(w: World):
+    """§6.4.4, the format ("What the home's state holds as `complete`"): lineage 2 proved the sessions
+    to 20 complete after its backup, so that the state of lineage 3 does not hold it, and a key never
+    admitted is observed ClosedSession there; the reply is lost."""
+    one, two = in_service(w)
+    two.found_late(2, one, B1)
+    b = two.backup()
+    two.proved(2, 1, (1, FENCE))
+    three = restored_from(w, b)
     k, bind = buys(three, "bob", 6, "b-2")
     three.invoke(2, "bob", 1, "x-1", "lookup", k, bind)
     w.mark("reject", three.status(2, k, 3)[0])
+
+
+@fixture13
+def r_v13_new_homes_own_session(w: World):
+    """§6.4.4 (the image proves the sessions "issued before the image's own lineage"): a home that
+    began in lineage 2 is complete for lineage 1's sessions and not for lineage 2's own, of which
+    lineage 3 observes one ClosedSession."""
+    _, two = restored(w)
+    two.home(3)
+    serves(w, two)
+    begins(w, two, 3)
+    b = two.backup()
+    w.fenced(2, FENCE_2, 3)
+    three = w.restore(b, 3, 3)
+    three.fence(2)
+    three.fence(3)
+    w.service(3)
+    three.in_service(2)
+    three.in_service(3)
+    k = key("erin", NEW, "e-7")
+    bind = binding3("replenish:", [2], three.homes[3].root)
+    three.invoke(3, "erin", 1, "x-1", "lookup", k, bind)
+    w.mark("reject", three.status(3, k, 3)[0])
 
 
 @fixture13
@@ -8949,6 +9124,46 @@ def r_v13_answer_without_lineages(w: World):
     retried(w, A1, change)
 
 
+def new_home_reads(w: World) -> tuple[Lineage, int]:
+    """A home that begins in lineage 2 answers a strict read; the reply's seq."""
+    _, two = restored(w)
+    two.home(3)
+    serves(w, two)
+    begins(w, two, 3)
+    return two, two.read_count(3, 2, "x-1", 0)
+
+
+@fixture13
+def r_v13_new_home_without_lineages(w: World):
+    """The format ("Every home of a group with a `from` writes both fields, one that was created there
+    among them"): home 3 of lineage 2 writes neither."""
+    _, seq = new_home_reads(w)
+    del w.events[seq - 1]["response"]["lineages"], w.events[seq - 1]["response"]["late"]
+    w.mark("reject", seq)
+
+
+@fixture13
+def r_v13_new_home_names_the_old_lineage(w: World):
+    """Home 3's completion, answered with lineage 1 as the one that completed it."""
+    two, _ = new_home_reads(w)
+    k, bind = key("erin", NEW, "e-1"), binding3("replenish:", [2], two.homes[3].root)
+    two.invoke(3, "erin", 4, "e-1", "request", k, bind)
+    two.complete(3, k, bind, ("committed", 2, []))
+    w.mark("reject", two.reply(4, "e-1", {**two.resp(3, k), "lineages": [1, 2]}))
+
+
+@fixture13
+def r_v13_lineages_from_a_group_from_nothing(w: World):
+    """The format ("a home of any other group writes neither"): home 4 of lineage 2 begins in a group
+    whose `from` is null, and names lineages."""
+    _, two = restored(w)
+    four = w.group(2, 3)
+    four.home(4)
+    four.open(4)
+    serves(w, two)
+    w.mark("reject", four.read_count(4, 13, "y-1", 0, [None, 2]))
+
+
 @fixture13
 def r_v13_answer_names_the_serving_lineage_twice(w: World):
     """Finding 48: a-1, which lineage 1 completed, answered with the lineages [2, 2]."""
@@ -9168,6 +9383,38 @@ def r_v13_object_of_two_oids(w: World):
     w.mark("reject", two.read(2, ref(oids[2]), first)[0])
 
 
+@fixture13
+def r_v13_checkpoint_before_the_first(w: World):
+    """The format: an inclusion of lineage 2 names an index below the position's, of which no `cut`
+    entry tells."""
+    _, two = in_service(w)
+    w.mark("reject", includes_the_first(two, 1))
+
+
+@fixture13
+def r_v13_checkpoint_of_the_old_group(w: World):
+    """The same, and a `cut` entry of lineage 1 tells of it: the state that the group began with is
+    "its first checkpoint", and lineage 1's were other machines'."""
+    one, _ = backed_up(w)
+    one.entry(2, "checkpointControl", {"control": "cut"})
+    cut = one.index_of(2) - 1
+    b = one.backup()
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.fence(2)
+    w.mark("reject", includes_the_first(two, b["position"][0] - cut))
+
+
+@fixture13
+def r_v13_late_not_in_the_first_checkpoint(w: World):
+    """The format ("includes what the state held"), §1.5 conditions 2 and 3: b-1, found late after
+    the position, retires on the inclusion of the state that the group began with."""
+    _, two = reconciled(w)
+    includes_the_first(two)
+    two.tick(2, RETIRE_SPAN)
+    w.mark("reject", retires(two, B1))
+
+
 # --- deliveries, stale reads and effects
 
 
@@ -9236,14 +9483,28 @@ def r_v13_late_effect_authorized(w: World):
 
 
 @fixture13
-def r_v13_dispatch_after_the_restoration(w: World):
-    """§6.4.1 L1637: an attempt of an instruction that lineage 2 committed is authorized, while no
-    identifier orders instructions across a restoration."""
+def r_v13_restored_item_registered(w: World):
+    """§6.4.1 L1637, the format: a journal event is about an item of a group that began with nothing,
+    and here one that lineage 2 enqueued is registered."""
     _, two = in_service(w, "nonProduction")
     sells(two, 4, "erin", NEW, "e-1")
-    it = item13(two, key("erin", NEW, "e-1"))
-    registered9(two, it)
-    w.mark("reject", authorize(two, it, attempt=1))
+    w.mark("reject", register(two, item13(two, key("erin", NEW, "e-1"))))
+
+
+@fixture13
+def r_v13_restored_item_authorized(w: World):
+    """The same: an attempt of it is authorized."""
+    _, two = in_service(w, "nonProduction")
+    sells(two, 4, "erin", NEW, "e-1")
+    w.mark("reject", authorize(two, item13(two, key("erin", NEW, "e-1")), attempt=1))
+
+
+@fixture13
+def r_v13_restored_item_sent(w: World):
+    """The same of a recipient event."""
+    _, two = in_service(w, "nonProduction")
+    sells(two, 4, "erin", NEW, "e-1")
+    w.mark("reject", call(two, item13(two, key("erin", NEW, "e-1")), 1, "created"))
 
 
 @fixture13
@@ -9266,6 +9527,54 @@ def r_v13_fence_in_the_first_lineage(w: World):
     """The format: the records of a restored home "in a restored group alone"."""
     one, _ = backed_up(w)
     w.mark("reject", one.fence(2)[0])
+
+
+@fixture13
+def r_v13_in_service_in_a_group_from_nothing(w: World):
+    """The same of an inService, in a group of lineage 2 that began with nothing."""
+    _, two = restored(w)
+    four = w.group(2, 3)
+    four.home(4)
+    four.open(4)
+    serves(w, two)
+    w.mark("reject", four.in_service(4)[0])
+
+
+@fixture13
+def r_v13_new_home_created_before_its_fence(w: World):
+    """The format ("A home that begins in the group commits both, its `fence` with `new`, before its
+    `homeCreate`"): home 3 is created and then fenced."""
+    _, two = restored(w)
+    two.home(3)
+    serves(w, two)
+    w.mark("reject", two.create(3)[0])
+    two.fence(3)
+    two.in_service(3)
+
+
+@fixture13
+def r_v13_new_home_takes_a_block_before_its_fence(w: World):
+    """§1.1.1, the format: the `fence` installs home 3's first reservations, and its leader takes a
+    block from them before it."""
+    _, two = restored(w)
+    two.home(3)
+    serves(w, two)
+    w.mark("reject", two.block(3)[0])
+    two.fence(3)
+    two.in_service(3)
+    two.create(3)
+
+
+@fixture13
+def r_v13_new_home_created_before_service(w: World):
+    """The same between the two."""
+    _, two = restored(w)
+    two.home(3)
+    serves(w, two)
+    two.fence(3)
+    two.block(3)
+    w.mark("reject", two.create(3)[0])
+    two.in_service(3)
 
 
 @fixture13
@@ -9294,11 +9603,8 @@ def r_v13_abandoned_oid_at_another_home(w: World):
     two = w.restore(b, 2, 2)
     two.home(3)
     two.fence(2)
-    two.fence(3)
-    two.create(3)
-    w.service(2)
-    two.in_service(2)
-    two.in_service(3)
+    serves(w, two)
+    begins(w, two, 3)
     k, bind = send_to(oid_at(2, 900_000), "erin", NEW, "h-1")
     w.mark("reject", awaits(two, 3, 2, "h-1", k, bind, 10, 2))
 
@@ -9371,14 +9677,14 @@ def r_v13_root_given_out_again(w: World):
     two = w.restore(b, 2, 2)
     two.home(3).root = root
     two.fence(2)
+    serves(w, two)
     two.fence(3)
+    two.in_service(3)
     w.mark("reject", two.create(3)[0])
 
 
-@fixture13
-def r_v13_item_registered_at_the_backup(w: World):
-    """§6.4.1 L1618: the restored home registers an item again that it held registered at the
-    position."""
+def registered_before_the_backup(w: World) -> tuple[Lineage, dict, dict]:
+    """Lineage 1 sells a-1 and registers its item; the backup."""
     w.dispatch = "nonProduction"
     one = w.group(1, 1)
     h = one.home(2)
@@ -9388,11 +9694,58 @@ def r_v13_item_registered_at_the_backup(w: World):
     sells(one, 1, "alice", 5, "a-1")
     it = item13(one, A1)
     registered9(one, it)
+    return one, one.backup(), it
+
+
+@fixture13
+def r_v13_restored_home_dispatches(w: World):
+    """The format ("A home of a restored group dispatches nothing"): the restored home takes an item
+    that it holds registered to dispatching, under the attempt that the journal authorized to lineage
+    1's leader."""
+    one, b, it = registered_before_the_backup(w)
+    dispatching9(one, it, 1)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.fence(2)
+    w.mark("reject", obc(two, (it, "dispatching", 1)))
+
+
+@fixture13
+def r_v13_unresolved_beyond_the_position(w: World):
+    """The same to unresolvedDelivery, from a state that the item had in lineage 1 after the backup
+    alone."""
+    one, b, it = registered_before_the_backup(w)
+    dispatching9(one, it, 1)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.fence(2)
+    w.mark("reject", obc(two, (it, "unresolvedDelivery", 1)))
+
+
+@fixture13
+def r_v13_unresolved_under_another_attempt(w: World):
+    """The same of an item that the restored home holds dispatching under attempt 1."""
+    one, _, it = registered_before_the_backup(w)
+    dispatching9(one, it, 1)
     b = one.backup()
     w.fenced(1, FENCE, 2)
     two = w.restore(b, 2, 2)
     two.fence(2)
-    w.mark("reject", obc(two, (it, "registered", 0)))
+    w.mark("reject", obc(two, (it, "unresolvedDelivery", 2)))
+
+
+@fixture13
+def r_v13_registered_again_in_the_old_lineage(w: World):
+    """§6.4.1 L1631 ("The home MUST NOT register the item again on its own"): lineage 1's leader
+    registers an item again that the journal forgot and its home holds registered; that lineage 2
+    holds the same item pending, from an earlier backup, does not excuse it."""
+    one, b = backed_up(w, "nonProduction")
+    it = item13(one, A1)
+    w.fenced(1, FENCE, 2)
+    w.restore(b, 2, 2).fence(2)
+    registered9(one, it)
+    journal(one, "forget", "forgotten", effectId=it["id"])
+    w.mark("reject", register(one, it))
 
 
 @fixture13
@@ -9418,6 +9771,15 @@ def m_v13_late_without_lineages(w: World):
     r = two.resp(2, k)
     del r["lineages"]
     w.mark("line", two.observed(2, 1, "x-1", k, b, 1, r) + 1)
+
+
+@fixture13
+def m_v13_read_without_late(w: World):
+    """The reader: `lineages` beside a read without `late`, which is null there."""
+    _, two = in_service(w)
+    seq = two.read_count(2, 2, "x-1", 4)
+    del w.events[seq - 1]["response"]["late"]
+    w.mark("line", seq + 1)
 
 
 @fixture13

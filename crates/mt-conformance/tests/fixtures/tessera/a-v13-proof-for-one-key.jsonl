@@ -25,3 +25,5 @@
 {"seq": 24, "time": 24000, "kind": "reply", "connection": 101, "attempt": "x-3", "response": {"kind": "outcomeUnknown"}}
 {"seq": 25, "time": 25000, "kind": "invoke", "caller": "bob", "connection": 103, "attempt": "x-4", "op": "close", "node": 1, "home": 2, "session": 6, "certified": false, "lineage": 2}
 {"seq": 26, "time": 26000, "kind": "reply", "connection": 103, "attempt": "x-4", "response": {"kind": "closed"}}
+{"seq": 27, "time": 27000, "kind": "invoke", "caller": "bob", "connection": 103, "attempt": "x-5", "op": "close", "node": 1, "home": 2, "session": 6, "certified": false, "lineage": 2}
+{"seq": 28, "time": 28000, "kind": "reply", "connection": 103, "attempt": "x-5", "response": {"kind": "notAdmitted", "reason": "QueueFull"}}

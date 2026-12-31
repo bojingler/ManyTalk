@@ -113,8 +113,8 @@
 //! most. An `invoke` names the `lineage` whose machine it reached, a `fault` too, a `reservation`
 //! its `group`. The event `lineage` is a step that the identity authority recorded ([`Step`]), and
 //! `sessionControl` has six more records: `fence`, `inService`, `complete`, `notAdmitted`, `late`
-//! and `decided`. `committed`, `rejected` and `retiredRequest` may carry `lineages` and `late`,
-//! both or neither, and `read` `lineages` ([`Beside`]); and `notAdmitted` may say
+//! and `decided`. `committed`, `rejected`, `retiredRequest` and `read` may carry `lineages` and `late`,
+//! both or neither ([`Beside`]); and `notAdmitted` may say
 //! `"Unreconciled"`. Versions 1 to 12 know none of these. Which of them a home may write, and
 //! whether what they say is true, is the oracle's to judge. Everything else is version 12's.
 //!
@@ -514,7 +514,7 @@ pub struct Beside {
     /// `lineages`: the lineage that completed the request (`None` for `null`, a read's) and the
     /// one that serves.
     pub lineages: Option<(Option<u64>, u64)>,
-    /// `late`: `null`, or the canonical bytes of `LATE`.
+    /// `late`: `null`, as beside a read, or the canonical bytes of `LATE`.
     pub late: Option<Option<Vec<u8>>>,
 }
 
@@ -2034,8 +2034,9 @@ fn restoration(control: &str, r: &Json) -> R<Record> {
 }
 
 /// Version 13: `lineages` and `late` of a response (the format's 'An answer from a restored home
-/// names lineages'): both or neither beside `committed`, `rejected` and `retiredRequest`, and
-/// `lineages` beside `read`, whose first is `null`; no other kind has them, nor any version before.
+/// names lineages'): both or neither beside `committed`, `rejected`, `retiredRequest` and `read`,
+/// beside which the lineage that completed and `late` are `null`; no other kind has them, nor any
+/// version before.
 fn beside(r: &Json, version: u64) -> R<Beside> {
     let kind = string(r, "kind")?;
     let (names, late) = (r.get("lineages"), r.get("late"));
@@ -2073,8 +2074,7 @@ fn beside(r: &Json, version: u64) -> R<Beside> {
     };
     let late = match late {
         Some(Json::Null) => Some(None),
-        None if keyed => return Err("\"lineages\" without \"late\"".into()),
-        None => None,
+        None => return Err("\"lineages\" without \"late\"".into()),
         Some(_) if !keyed => return Err("\"late\" beside a read is not null".into()),
         Some(l) => match value(l)? {
             Value::Bytes(b) => Some(Some(b)),

@@ -65,12 +65,12 @@ pub(super) struct Segment {
     /// The home began here with another group's state, and this is not the history's first lineage.
     restored: bool,
     later: bool,
-    /// Whether the home records its `fence` and its `inService`: every home of a restored group
-    /// does. The format has the records "in a restored group alone", and §6.4.3 has a home created in
-    /// the new lineage record `S_fence` "at `HomeCreate`"; so a home of a later lineage's group that
-    /// began with nothing holds the fence from its creation on, unless its log has the records.
-    records_fence: bool,
-    records_service: bool,
+    /// The index of the position that the group began from; `None` for one that began with nothing.
+    /// It is the cut of the group's first checkpoint. Every home of such a group records its `fence`
+    /// and its `inService`, dispatches nothing, and names lineages beside its answers, one created
+    /// there too; the format has the records "in a restored group alone", so a home of a later
+    /// lineage's other groups holds the fence from its creation on (§6.4.3: "at `HomeCreate`").
+    from: Option<u64>,
     /// The first reservations of its allocation in the lineage.
     oids: (u64, u64),
     effect_ids: (u64, u64),
@@ -616,14 +616,7 @@ fn begin<'h>(
                 lineage: g.lineage,
                 restored: created,
                 later: g.lineage > steps.first,
-                records_fence: g.from.is_some()
-                    || own.logs[&g.group].iter().any(|(_, e)| {
-                        e.home == spec.home && matches!(e.record, Record::SessionFence { .. })
-                    }),
-                records_service: g.from.is_some()
-                    || own.logs[&g.group].iter().any(|(_, e)| {
-                        e.home == spec.home && matches!(e.record, Record::ReturnToService { .. })
-                    }),
+                from: g.from.map(|f| f.index),
                 oids: spec.oids,
                 effect_ids: spec.effect_ids,
                 fences: steps.before(g.lineage),
@@ -878,13 +871,26 @@ fn given_out_once(groups: &[&GroupSpec], own: &Own, v: &mut Verdict) {
 /// after" a restoration, "neither an instruction that the restored lineage commits, nor one that the
 /// old lineage registered and the journal still holds", until an edition defines what orders them;
 /// §6.4.3: the old image can by then establish no new dispatch point). What a `late` entry holds is
-/// "never dispatched" (the format). The journal's and the recipient's events name no lineage, so
-/// before the first return to service an authorization is taken as the old lineage's. A call sent
+/// "never dispatched" (the format). A `journal` or `recipient` event "is about an item of a group
+/// whose `from` is `null`" (the format), so one about another item is [`outbox`]'s to reject, and an
+/// authorization before the first return to service is the old lineage's. A call sent
 /// afterwards under an attempt authorized before is noted: "Fencing is not recall."
 fn nothing_dispatched_after(h: &History, steps: &Steps, own: &Own, v: &mut Verdict) {
     let Some(&(lineage, service, at)) = steps.service.first() else {
         return;
     };
+    // An item of a restored group is the outbox's to judge, at any time.
+    let restored = |e: &Entry| {
+        let mut groups = h.header.groups.iter();
+        groups.any(|g| Some(g.group) == e.group && g.from.is_some())
+    };
+    let of_restored: HashSet<Oid> = own
+        .logs
+        .values()
+        .flatten()
+        .filter(|(_, e)| restored(e))
+        .flat_map(|(_, e)| ids_of(e).1)
+        .collect();
     let late: HashSet<Oid> = own
         .logs
         .values()
@@ -902,7 +908,7 @@ fn nothing_dispatched_after(h: &History, steps: &Steps, own: &Own, v: &mut Verdi
                 call: JournalCall::Authorize { effect_id },
                 answer: JournalAnswer::Authorized(n),
                 ..
-            } => {
+            } if !of_restored.contains(effect_id) => {
                 let held = if late.contains(effect_id) {
                     ", which a late finding holds and nothing dispatches"
                 } else {
@@ -1037,20 +1043,30 @@ impl<'h> Oracle<'h> {
     /// MUST NOT resume allocation from an abandoned incarnation's range"): its reservations are the
     /// header's of this lineage, and its blocks those committed from here on. The ledger's last tick
     /// was another leader's, so that the first tick credits nothing (§1.5 'What it is': "the time
-    /// between a backup and its restoration is not credited"), and what the fence leaves
-    /// incomplete, the segment has to prove (§6.4.4 'Restoring more than once').
+    /// between a backup and its restoration is not credited"), and its checkpoints were the other
+    /// group's, whose first one here is the state it began with. What the state holds as complete, by
+    /// a proof or because the home began in a later lineage than the one that issued the sessions, is
+    /// so again from the lineage's own fence on ([`Oracle::fenced_status`]).
     pub(super) fn cross(&mut self, p: &'h Past, at: usize) -> bool {
         let mut crossed = false;
         while let Some(s) = p.segments.get(self.segment)
             && s.at <= at
         {
             crossed = true;
+            if let Some(last) = self.stands_in()
+                && last.later
+                && !last.restored
+                && self.fence.is_some()
+            {
+                let own = last.fences.last().map(|f| (s.began, (0, f.up_to)));
+                self.complete.extend(own);
+            }
             self.segment += 1;
             self.own = self.segment == p.segments.len();
             self.fence = None;
             self.service = None;
-            self.complete.clear();
             self.last_tick = None;
+            self.cuts.clear();
             self.in_a_row.clear();
             self.block_from = self.blocks.len();
             self.oid_ranges = vec![s.oids];
@@ -1060,6 +1076,13 @@ impl<'h> Oracle<'h> {
             self.effect_numbers = vec![1];
         }
         crossed
+    }
+
+    /// The cut of the checkpoint that a restored group began with: "it stands in every machine's store
+    /// from the start, its cut the position's index" (the format). An inclusion that names it
+    /// includes every inherited entry, and none of the group's own.
+    pub(super) fn first_checkpoint(&self) -> Option<u64> {
+        self.stands_in()?.from
     }
 
     /// The segment that the replay stands in.
@@ -1084,7 +1107,8 @@ impl<'h> Oracle<'h> {
     /// under a session at or below the home's fence (§1.4 'What a restored table does not
     /// determine', rule 4): closed once a `complete` covers the session or a proof names the key,
     /// and otherwise not established. A closure that the home had committed before the backup does
-    /// not make the table complete. A home that begins in this lineage is complete for every such
+    /// not make the table complete; what that lineage had recorded as complete does, from this
+    /// lineage's fence on, which records it again ("on that record alone", §6.4.4). A home that begins in this lineage is complete for every such
     /// session (§6.4.3: "That home did not exist in the old lineage, so its table is complete").
     pub(super) fn fenced_status(&self, key: &Key, position: u64) -> Option<Status> {
         let p = self.past?;
@@ -1127,20 +1151,22 @@ impl<'h> Oracle<'h> {
     /// before its `inService`. "Each restored home durably installs `S_fence` in its control state
     /// before it enters step 4" (§6.4.3), and until step 6 it admits no work and serves no strict
     /// read or status (steps 4 and 6; finding 44). Ticks, checkpoints and `NoOp`s say nothing of
-    /// the home and are left alone; a home that begins in this lineage makes its blocks and its
-    /// creation first.
+    /// the home and are left alone. A home that begins in the group "commits both, its `fence` with
+    /// `new`, before its `homeCreate`" (the format), and its first block after the `fence`, which
+    /// installs the reservations that a block is taken from.
     pub(super) fn before_service(&mut self, seq: u64, e: &Entry) {
         let Some(s) = self.stands_in().filter(|s| s.later) else {
             return;
         };
         let (home, r) = (self.h.header.home, e.revision);
         let what = record_type(&e.record);
-        if !s.records_fence && matches!(e.record, Record::HomeCreate { .. }) {
-            self.fence = Some((r, e.index));
-            let last = s.fences.last().map(|f| (r, e.index, f.up_to));
-            self.fences.extend(last);
-        }
-        if self.fence.is_none() {
+        if s.from.is_none() {
+            if matches!(e.record, Record::HomeCreate { .. }) {
+                self.fence = Some((r, e.index));
+                let last = s.fences.last().map(|f| (r, e.index, f.up_to));
+                self.fences.extend(last);
+            }
+        } else if self.fence.is_none() {
             let first = matches!(
                 e.record,
                 Record::SessionFence { .. }
@@ -1148,11 +1174,7 @@ impl<'h> Oracle<'h> {
                     | Record::CheckpointCut
                     | Record::CheckpointInclusion { .. }
                     | Record::NoOp
-            ) || !s.restored
-                && matches!(
-                    e.record,
-                    Record::AllocationBlock { .. } | Record::HomeCreate { .. }
-                );
+            );
             if !first {
                 let msg = format!(
                     "home {home} of lineage {} commits an entry of type {what} at revision {r} \
@@ -1163,10 +1185,10 @@ impl<'h> Oracle<'h> {
                 self.reject(Check::Fence, Some(seq), msg);
             }
         } else if self.service.is_none()
-            && s.records_service
             && matches!(
                 e.record,
-                Record::MutationCompletion { .. }
+                Record::HomeCreate { .. }
+                    | Record::MutationCompletion { .. }
                     | Record::StrictObservation(
                         Observation::Status { .. } | Observation::Read { .. }
                     )
@@ -1188,10 +1210,11 @@ impl<'h> Oracle<'h> {
         let (r, home) = (e.revision, self.h.header.home);
         let mut wrong: Vec<(Check, String)> = Vec::new();
         let segment = self.stands_in().cloned();
-        let Some((p, s)) = self.past.zip(segment).filter(|(_, s)| s.later) else {
+        let Some((p, s)) = self.past.zip(segment).filter(|(_, s)| s.from.is_some()) else {
             let msg = format!(
-                "home {home} at revision {r} records what a restored home does, in a lineage that \
-                 no restoration began (the format, version 13)"
+                "home {home} at revision {r} records what a home of a restored group does, in a \
+                 group that began with nothing (the format, version 13: \"in a restored group \
+                 alone\")"
             );
             self.reject(Check::Fence, Some(seq), msg);
             return;
@@ -1260,6 +1283,7 @@ impl<'h> Oracle<'h> {
                     ));
                 }
                 self.fence.get_or_insert((r, e.index));
+
                 if let Some(f) = s.fences.last() {
                     self.fences.push((r, e.index, f.up_to));
                 }
@@ -1299,8 +1323,19 @@ impl<'h> Oracle<'h> {
                             format!("a proof of the sessions [{lo}, {hi}]: {why}"),
                         ));
                     }
-                    self.complete.push((r, (lo, hi)));
                 }
+                let held = self.complete.iter().filter(|c| c.0 <= s.began);
+                let held: Vec<(u64, u64)> = held.map(|c| c.1).collect();
+                if self.own && !runs.is_empty() && less(runs, &held).is_empty() {
+                    let msg = format!(
+                        "at revision {r} a proof of the sessions {runs:?}, which the fence recorded \
+                         as complete again: it changes nothing, which §6.4.4 allows (\"may be \
+                         recorded as complete again\"), where the format says that it is not \
+                         written a second time"
+                    );
+                    self.note(Check::Proof, Some(seq), msg);
+                }
+                self.complete.extend(runs.iter().map(|&run| (r, run)));
                 // "That there was no admission in the lineage that issued the session, through the
                 // serving fence that ended that lineage, beyond what the home holds."
                 let lacks: Vec<String> = p
@@ -1351,6 +1386,14 @@ impl<'h> Oracle<'h> {
                              {k}, which is of another session"
                         ),
                     ));
+                }
+                if self.own && self.proofs.get(key).is_some_and(|&first| first <= s.began) {
+                    let msg = format!(
+                        "at revision {r} a proof of non-admission that the home's state held: it \
+                         \"keeps its force without further action\" (§6.4.4), and the format says \
+                         that it is not written a second time"
+                    );
+                    self.note(Check::Proof, Some(seq), msg);
                 }
                 self.proofs.entry(key.clone()).or_insert(r);
             }
@@ -1592,9 +1635,10 @@ impl<'h> Oracle<'h> {
     /// - Before its `fence` a home answers `OutcomeUnknown` or `Unavailable` and nothing else
     ///   (finding 49). A redirect, and the refusal of a message or a caller, are not taken for the
     ///   home's answers. A stale read at a revision before the fence read a state without it.
-    /// - Before its `inService` a home answers a request under a session of its own lineage
-    ///   `Unreconciled` or `OutcomeUnknown`, a lookup `OutcomeUnknown`, a query `Unavailable`, and
-    ///   a stale read as ever (finding 44).
+    /// - Before its `inService` a home answers a request under a session of its own lineage, and one
+    ///   to close such a session, `Unreconciled` or `OutcomeUnknown`, every other delivery about a
+    ///   key or a session `OutcomeUnknown`, a query `Unavailable`, and a stale read as ever (finding
+    ///   44; the format).
     /// - `NotAdmitted` under a session at or below the fence needs a table complete for it (rule 6 of
     ///   §1.4, 'Shedding before the slot'), whatever the reason and whatever the home holds of
     ///   the key.
@@ -1615,9 +1659,10 @@ impl<'h> Oracle<'h> {
             self.h.header.home
         );
         let found = |check: Check, why: String| (check, format!("{what}: {why}"));
-        let unfenced = self.fence.is_none() || p.fenced_at.is_none_or(|at| rseq < at);
-        let unserved = (self.service.is_none() && own.records_service)
-            || p.service_at.is_none_or(|at| rseq < at);
+        let recorded = own.from.is_some();
+        let unfenced = (recorded && self.fence.is_none()) || p.fenced_at.is_none_or(|at| rseq < at);
+        let unserved =
+            (recorded && self.service.is_none()) || p.service_at.is_none_or(|at| rseq < at);
         let unreconciled =
             matches!(&resp, Response::NotAdmitted { reason } if reason == UNRECONCILED);
         let refused = matches!(
@@ -1626,8 +1671,10 @@ impl<'h> Oracle<'h> {
         );
         let session = match &op {
             Op::Request { key, .. } | Op::Lookup { key, .. } => Some(key.session),
+            Op::Close { session, .. } => Some(*session),
             _ => None,
         };
+        let close = matches!(op, Op::Close { .. });
         let fenced = p
             .last_fenced()
             .is_some_and(|last| session.is_some_and(|s| s <= last));
@@ -1662,24 +1709,31 @@ impl<'h> Oracle<'h> {
             ))
         } else if own.later
             && unserved
-            && (authoritative(&resp) || (refused && !unreconciled && !fenced && session.is_some()))
+            && (authoritative(&resp)
+                || (refused && !unreconciled && !fenced && session.is_some())
+                || (close && ((refused && fenced) || matches!(resp, Response::Unavailable))))
         {
             Some(found(
                 Check::Service,
-                "before the return to service, a request under a session of the home's own lineage \
-                 is refused Unreconciled, a lookup answered OutcomeUnknown and a query Unavailable \
-                 (§6.4.3 steps 4 and 6; finding 44)"
+                "before the return to service, a request under a session of the home's own lineage, \
+                 or to close one, is refused Unreconciled, every other delivery about a key or a \
+                 session answered OutcomeUnknown, and a query Unavailable (§6.4.3 steps 4 and 6; \
+                 finding 44; the format)"
                     .into(),
             ))
-        } else if unreconciled && (!own.later || matches!(op, Op::Lookup { .. })) {
+        } else if unreconciled
+            && (!own.later || matches!(op, Op::Lookup { .. }) || (close && fenced))
+        {
             let why = if own.later {
-                "every status lookup is answered OutcomeUnknown until the return to service"
+                "a status lookup, and a close of an earlier lineage's session, are answered \
+                 OutcomeUnknown until the return to service"
             } else {
                 "the home's lineage was never restored, and always in service"
             };
             Some(found(Check::Service, format!("{why} (finding 44)")))
         } else if refused
             && fenced
+            && !close
             && own.restored
             && !self
                 .complete
@@ -1789,8 +1843,8 @@ impl<'h> Oracle<'h> {
 
     /// What stands beside an answer (§2.3; finding 48; `LATE`, code 51): the lineage that completed
     /// the request with the one that serves, and `LATE` where a `late` entry names the key, "after
-    /// its retirement too", byte for byte. "A home that was never restored writes neither field." Of
-    /// a home that begins in a later lineage the text does not say it, and either is taken.
+    /// its retirement too", byte for byte. "Every home of a group with a `from` writes
+    /// both fields, one that was created there among them; a home of any other group writes neither."
     fn beside(
         &mut self,
         rseq: u64,
@@ -1813,9 +1867,9 @@ impl<'h> Oracle<'h> {
             _ => return,
         };
         let Some(lineages) = beside.lineages else {
-            if own.restored {
+            if own.from.is_some() {
                 let msg = format!(
-                    "{} from a restored home names no lineages (§2.3 'Across a restoration'; finding \
+                    "{} from a home of a restored group names no lineages (§2.3 'Across a restoration'; finding \
                      48)",
                     resp.name()
                 );
@@ -1823,10 +1877,10 @@ impl<'h> Oracle<'h> {
             }
             return;
         };
-        if !own.later {
+        if own.from.is_none() {
             let msg = format!(
-                "{} from a home that was never restored names the lineages {lineages:?} (the format: \
-                 it \"writes neither field\")",
+                "{} from a home of a group that began with nothing names the lineages {lineages:?} \
+                 (the format: it \"writes neither\")",
                 resp.name()
             );
             self.reject(Check::AnswerLineages, Some(rseq), msg);

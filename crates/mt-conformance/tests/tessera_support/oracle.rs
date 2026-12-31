@@ -344,12 +344,16 @@ pub enum Check {
     /// did not run, where that lineage carried it out.
     Denial,
     /// Version 13 (§2.3; finding 48): `lineages` beside an answer that are not the one that
-    /// completed the request and the one that serves, or that a home should or should not write.
+    /// completed the request and the one that serves, missing at a home of a restored group, or
+    /// there at a home of another.
     AnswerLineages,
     /// Version 13 (finding 43; `LATE`, code 51): `late` beside an answer that is not the canonical
     /// bytes for the home's `late` entry of the key, or missing, or there without one.
     Late,
-    /// Version 13 (§6.4.1 L1637): an attempt authorized after a return to service.
+    /// Version 13 (§6.4.1 L1637; the format: "A home of a restored group dispatches nothing"): a call
+    /// to the journal or the recipient about an item of a restored group, a change of such a home's
+    /// outbox that needs an answer of the journal, or an attempt authorized after a return to
+    /// service.
     RestoredDispatch,
     /// Outside what the oracle can decide (an operation specification it does not know, or an
     /// operation the specification does not define).
@@ -2027,7 +2031,8 @@ struct Oracle<'h> {
     /// Version 13: what the home inherited and what earlier lineages did ([`Past`]); and where the
     /// replay stands: the segment of the log it reads and whether that is the lineage's own; the
     /// segment's `fence` (its revision and index) and `inService`; every `fence` of the log, with
-    /// the session it closes up to; the sessions that a `complete` of the segment covers; every
+    /// the session it closes up to; the sessions that a `complete` covers, one of an
+    /// earlier segment as well; every
     /// proof for one key, by its digest; the keys' digests a person has decided about; and the
     /// first of [`Oracle::blocks`] that the segment allocates from.
     past: Option<&'h Past>,
@@ -2697,9 +2702,14 @@ impl<'h> Oracle<'h> {
             self.reject(Check::LogOrder, s, msg);
         }
         match (&e.record, *created) {
-            // Version 13: a home that begins in a later lineage records its fence too, before its
-            // creation or after it (the format's `new`; §6.4.3: "at `HomeCreate`").
-            (Record::AllocationBlock { .. } | Record::SessionFence { .. }, _) => {}
+            // Version 13: a home that begins in a restored group commits its fence and its inService
+            // before its creation (the format).
+            (
+                Record::AllocationBlock { .. }
+                | Record::SessionFence { .. }
+                | Record::ReturnToService { .. },
+                _,
+            ) => {}
             (Record::HomeCreate { .. }, None) => *created = Some(e.revision),
             (Record::HomeCreate { .. }, Some(first)) => {
                 let msg = format!(
@@ -3401,7 +3411,9 @@ impl<'h> Oracle<'h> {
     /// A verified inclusion (§1.5): it names the checkpoint by its cut, the last index the
     /// checkpoint holds, whose cut entry is at the next index and precedes it; the leader records
     /// it only once the manifest qualifies, on at least two voters (Appendix A, 'Checkpoints');
-    /// and it carries a tick, which is the anchor of the delays that run from the inclusion.
+    /// and it carries a tick, which is the anchor of the delays that run from the inclusion. Version
+    /// 13: the state that a restored group began with is its first checkpoint, "its cut the
+    /// position's index, and no `cut` entry tells of it" ([`Oracle::first_checkpoint`]).
     fn inclusion(
         &mut self,
         seq: u64,
@@ -3422,7 +3434,7 @@ impl<'h> Oracle<'h> {
             );
             self.reject(Check::Checkpoint, s, msg);
             ok = false;
-        } else if !self.cuts.contains(&(cut + 1)) {
+        } else if !self.cuts.contains(&(cut + 1)) && self.first_checkpoint() != Some(cut) {
             let msg = format!(
                 "an inclusion of a checkpoint cut at {cut}, with no checkpoint cut entry at index {} before it",
                 cut + 1

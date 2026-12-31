@@ -335,6 +335,11 @@ accept! {
     v13_abandoned_oids: "a-v13-abandoned-oids.jsonl",
     v13_outbox_of_two_lineages: "a-v13-outbox-of-two-lineages.jsonl",
     v13_shop_2_kept: "a-v13-shop-2-kept.jsonl",
+    v13_complete_in_the_backup: "a-v13-complete-in-the-backup.jsonl",
+    v13_new_home_restored: "a-v13-new-home-restored.jsonl",
+    v13_complete_written_again: "a-v13-complete-written-again.jsonl",
+    v13_proof_written_again: "a-v13-proof-written-again.jsonl",
+    v13_first_checkpoint: "a-v13-first-checkpoint.jsonl",
     v13_retried_across_observations_in_a_row: "a-v13-retried-across-observations-in-a-row.jsonl",
     v13_new_group: "a-v13-new-group.jsonl",
     v13_backup_at_an_idle_fence: "a-v13-backup-at-an-idle-fence.jsonl",
@@ -895,7 +900,6 @@ reject! {
     v13_closed_before_the_backup: "r-v13-closed-before-the-backup.jsonl" => Incomplete at 10,
     v13_shed_under_the_fence: "r-v13-shed-under-the-fence.jsonl" => Incomplete at 18,
     v13_shed_after_a_proof_for_one_key: "r-v13-shed-after-a-proof-for-one-key.jsonl" => Incomplete at 19,
-    v13_complete_in_the_backup: "r-v13-complete-in-the-backup.jsonl" => Incomplete at 25,
     v13_incomplete_run_compacted: "r-v13-incomplete-run-compacted.jsonl" => Compaction at 26,
     v13_incomplete_session_compacted: "r-v13-incomplete-session-compacted.jsonl" => Compaction at 21,
     v13_range_leaves_out_the_late: "r-v13-range-leaves-out-the-late.jsonl" => Disposition at 32,
@@ -954,7 +958,6 @@ reject! {
     v13_stale_at_the_old_lineages_position: "r-v13-stale-at-the-old-lineages-position.jsonl" => StaleRead at 18,
     v13_late_effect_in_the_outbox: "r-v13-late-effect-in-the-outbox.jsonl" => Outbox at 17,
     v13_late_effect_authorized: "r-v13-late-effect-authorized.jsonl" => RestoredDispatch at 20,
-    v13_dispatch_after_the_restoration: "r-v13-dispatch-after-the-restoration.jsonl" => RestoredDispatch at 22,
 
     // Version 13, more of the same.
     v13_fenced_by_an_earlier_lineage: "r-v13-fenced-by-an-earlier-lineage.jsonl" => Lineage at 17,
@@ -962,20 +965,43 @@ reject! {
     v13_fence_in_the_first_lineage: "r-v13-fence-in-the-first-lineage.jsonl" => Fence at 12,
     v13_fence_again_advances: "r-v13-fence-again-advances.jsonl" => Fence at 14,
     v13_in_service_of_another_lineage: "r-v13-in-service-of-another-lineage.jsonl" => Service at 15,
-    v13_abandoned_oid_at_another_home: "r-v13-abandoned-oid-at-another-home.jsonl" => Spent at 21,
+    v13_abandoned_oid_at_another_home: "r-v13-abandoned-oid-at-another-home.jsonl" => Spent at 23,
     v13_stale_failure_at_the_old_lineages_position: "r-v13-stale-failure-at-the-old-lineages-position.jsonl" => StaleRead at 18,
     v13_stale_failure_of_an_inherited_state: "r-v13-stale-failure-of-an-inherited-state.jsonl" => StaleRead at 18,
     v13_reservation_of_an_unlisted_home: "r-v13-reservation-of-an-unlisted-home.jsonl" => Reservation at 17,
     v13_reply_to_nobody: "r-v13-reply-to-nobody.jsonl" => Delivery at 19,
     v13_entry_of_an_unlisted_group: "r-v13-entry-of-an-unlisted-group.jsonl" => LogOrder at 17,
     v13_term_below_the_position: "r-v13-term-below-the-position.jsonl" => LogOrder at 15,
-    v13_root_given_out_again: "r-v13-root-given-out-again.jsonl" => Allocation at 17,
-    v13_item_registered_at_the_backup: "r-v13-item-registered-at-the-backup.jsonl" => Outbox at 13,
+    v13_root_given_out_again: "r-v13-root-given-out-again.jsonl" => Allocation at 21,
     v13_read_before_service: "r-v13-read-before-service.jsonl" => Service at 16,
     v13_late_answered_at_the_old_revision: "r-v13-late-answered-at-the-old-revision.jsonl" => Response at 21,
     v13_closed_as_before_the_backup: "r-v13-closed-as-before-the-backup.jsonl" => Incomplete at 13,
     v13_block_of_abandoned_effect_ids: "r-v13-block-of-abandoned-effect-ids.jsonl" => Reservation at 16,
     v13_object_of_two_oids: "r-v13-object-of-two-oids.jsonl" => Observation at 15,
+    v13_complete_after_the_backup: "r-v13-complete-after-the-backup.jsonl" => Incomplete at 25,
+    v13_new_homes_own_session: "r-v13-new-homes-own-session.jsonl" => Incomplete at 28,
+    v13_restored_home_dispatches: "r-v13-restored-home-dispatches.jsonl" => RestoredDispatch at 15,
+    v13_unresolved_beyond_the_position: "r-v13-unresolved-beyond-the-position.jsonl" => RestoredDispatch at 15,
+    v13_unresolved_under_another_attempt: "r-v13-unresolved-under-another-attempt.jsonl" => RestoredDispatch at 15,
+    v13_registered_again_in_the_old_lineage: "r-v13-registered-again-in-the-old-lineage.jsonl" => Journal at 17,
+    v13_restored_item_registered: "r-v13-restored-item-registered.jsonl" => RestoredDispatch at 20,
+    v13_restored_item_authorized: "r-v13-restored-item-authorized.jsonl" => RestoredDispatch at 20,
+    v13_restored_item_sent: "r-v13-restored-item-sent.jsonl" => RestoredDispatch at 20,
+    v13_checkpoint_before_the_first: "r-v13-checkpoint-before-the-first.jsonl" => Checkpoint at 17,
+    v13_checkpoint_of_the_old_group: "r-v13-checkpoint-of-the-old-group.jsonl" => Checkpoint at 15,
+    v13_late_not_in_the_first_checkpoint: "r-v13-late-not-in-the-first-checkpoint.jsonl" => Retirement at 21,
+    v13_new_home_created_before_its_fence: "r-v13-new-home-created-before-its-fence.jsonl" => Fence at 17,
+    v13_new_home_takes_a_block_before_its_fence: "r-v13-new-home-takes-a-block-before-its-fence.jsonl" => Fence at 17,
+    v13_new_home_created_before_service: "r-v13-new-home-created-before-service.jsonl" => Service at 19,
+    v13_close_shed_before_service: "r-v13-close-shed-before-service.jsonl" => Service at 15,
+    v13_close_of_an_old_session_refused: "r-v13-close-of-an-old-session-refused.jsonl" => Service at 15,
+    v13_close_unavailable_before_service: "r-v13-close-unavailable-before-service.jsonl" => Service at 15,
+    v13_closed_before_service: "r-v13-closed-before-service.jsonl" => Service at 15,
+    v13_close_of_an_old_session_unreconciled_later: "r-v13-close-of-an-old-session-unreconciled-later.jsonl" => Service at 18,
+    v13_new_home_without_lineages: "r-v13-new-home-without-lineages.jsonl" => AnswerLineages at 23,
+    v13_new_home_names_the_old_lineage: "r-v13-new-home-names-the-old-lineage.jsonl" => AnswerLineages at 26,
+    v13_lineages_from_a_group_from_nothing: "r-v13-lineages-from-a-group-from-nothing.jsonl" => AnswerLineages at 21,
+    v13_in_service_in_a_group_from_nothing: "r-v13-in-service-in-a-group-from-nothing.jsonl" => Fence at 19,
 }
 
 /// One test per history the reader must refuse, naming the line.
@@ -2624,10 +2650,11 @@ fn v12_what_the_history_does_not_show_is_noted() {
 
 /// The reader (TM9): version 13 is version 12 with the groups of every lineage, each with its
 /// `lineage` and what it began `from`, a restored home's `initial` `null`; the `lineage` of an
-/// `invoke` and a `fault` and the `group` of a `reservation`, always present; the event `lineage`;
-/// the six records of a restored home; `lineages` and `late` beside an answer, both or neither, and
-/// beside a read `lineages` alone; and the refusal `Unreconciled` (the format's 'What version 13
-/// changes from version 12'). Version 12 knows none of them, and no version is above 13.
+/// `invoke` and a `fault` and the `group` of a `reservation`, always present; the event
+/// `lineage`; the six records of a restored home; `lineages` and `late` beside an answer, both or
+/// neither, `late` `null` beside a read; and the refusal `Unreconciled` (the format's 'What
+/// version 13 changes from version 12'). Version 12 knows none of them, and no version is above
+/// 13.
 #[test]
 fn what_version_13_and_the_others_do_not_know_names_its_line() {
     use tessera_support::history::{Beside, Body, History, Record, Step};
@@ -2693,7 +2720,7 @@ fn what_version_13_and_the_others_do_not_know_names_its_line() {
         answer(
             "\"kind\": \"retiredRequest\", \"disposition\": \"wasCommitted\", \"lineages\": [1, 2], \"late\": null",
         ),
-        answer(&format!("{read}, \"lineages\": [null, 2]")),
+        answer(&format!("{read}, \"lineages\": [null, 2], \"late\": null")),
         answer("\"kind\": \"notAdmitted\", \"reason\": \"Unreconciled\""),
         event("\"kind\": \"fault\", \"what\": \"crash\", \"node\": 1, \"lineage\": 1"),
         event(
@@ -2729,7 +2756,8 @@ fn what_version_13_and_the_others_do_not_know_names_its_line() {
         answer(&format!(
             "{committed}, \"lineages\": [1, 2], \"late\": \"85\""
         )),
-        answer(&format!("{read}, \"lineages\": [2, 2]")),
+        answer(&format!("{read}, \"lineages\": [2, 2], \"late\": null")),
+        answer(&format!("{read}, \"lineages\": [null, 2]")),
         answer(&format!(
             "{read}, \"lineages\": [null, 2], \"late\": {{\"hex\": \"85\"}}"
         )),
@@ -2801,7 +2829,7 @@ fn what_version_13_and_the_others_do_not_know_names_its_line() {
         beside(read(&forms[11])),
         Beside {
             lineages: Some((None, 2)),
-            late: None
+            late: Some(None)
         }
     );
     assert_eq!(beside(read(&forms[12])), Beside::default());
@@ -2911,7 +2939,7 @@ fn v13_each_rejection_is_its_own() {
         }
     }
     assert!(several.is_empty(), "{}", several.join("\n"));
-    assert_eq!(n, 103, "the rejected histories of version 13");
+    assert_eq!(n, 124, "the rejected histories of version 13");
     for (name, what) in [
         ("r-v13-position-not-in-the-log.jsonl", "position"),
         ("r-v13-restored-home-begins-anew.jsonl", "initial"),
@@ -2958,7 +2986,8 @@ fn v13_what_is_left_open_is_noted() {
         ("a-v13-decided-twice.jsonl", Check::Proof),
         ("a-v13-unreconciled-after-service.jsonl", Check::Service),
         ("a-v13-sent-after-service.jsonl", Check::RestoredDispatch),
-        ("a-v13-old-leader-sends-late.jsonl", Check::Recipient),
+        ("a-v13-complete-written-again.jsonl", Check::Proof),
+        ("a-v13-proof-written-again.jsonl", Check::Proof),
     ];
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tessera");
     let mut wrong = Vec::new();
@@ -3148,7 +3177,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 510, "the fixtures generate.py writes");
+    assert_eq!(n, 537, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.

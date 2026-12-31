@@ -228,8 +228,12 @@
 //! begins with what the group it began from held at the position, each item in its state there
 //! ([`outboxes`]), and one that the old lineage enqueued afterwards is none of its items, a `late`
 //! finding's effects among them, which are "held here and never dispatched" (the format), so no
-//! change names it. A leader of the old lineage may hold an authorization that the restored one
-//! knows nothing of, so what only one term of a log shows is not concluded in a restored group.
+//! change names it. "A home of a restored group dispatches nothing" (the format; §6.4.1 L1637), so
+//! its leader calls neither the journal nor the recipient: an event about an item that a restored
+//! group enqueued is rejected, and so is a change of a restored home's outbox that needs an answer,
+//! which only the old lineage's leader got. What is left to it is to take an item that it holds
+//! `dispatching` to `unresolvedDelivery` (check `restored-dispatch`). The old lineage's leader knows
+//! nothing of that, and its calls are judged without it.
 //!
 //! The refusal `OutboxBacklogExceeded` is judged by each home's oracle (`Oracle::outbox_refusal`)
 //! from what [`Backlog`] gathers of each group's log.
@@ -309,6 +313,8 @@ impl Backlog {
 /// ordinal)`).
 #[derive(Clone)]
 struct Item {
+    /// The group whose log enqueued it.
+    group: Option<u64>,
     home: u64,
     key: Key,
     revision: u64,
@@ -591,8 +597,9 @@ struct Lifecycle {
     /// Each item's state in the group whose outbox holds it: in version 13 an item may stand in
     /// one group of each lineage.
     at_home: HashMap<(Option<u64>, Oid), HomeItem>,
-    /// Version 13: the items that each group's outbox holds at any point.
+    /// Version 13: the items that each group's outbox holds at any point, and the restored groups.
     held_by: Option<HashMap<u64, HashSet<Oid>>>,
+    restored: HashSet<u64>,
     /// Version 12: the time of the event being judged (0 of an entry, and before version 12), and
     /// for an entry [`Suspended::committed`] and [`Suspended::alone`].
     now: u64,
@@ -621,6 +628,7 @@ pub(super) fn check(h: &History) -> Verdict {
         {
             for x in effects {
                 items.entry(x.effect_id).or_insert(Item {
+                    group: e.group,
                     home: e.home,
                     key: key.clone(),
                     revision: e.revision,
@@ -647,6 +655,13 @@ pub(super) fn check(h: &History) -> Verdict {
         shown: HashMap::new(),
         at_home: began,
         held_by,
+        restored: h
+            .header
+            .groups
+            .iter()
+            .filter(|g| g.from.is_some())
+            .map(|g| g.group)
+            .collect(),
         now: 0,
         committed: None,
         alone: false,
@@ -676,9 +691,7 @@ pub(super) fn check(h: &History) -> Verdict {
     for (i, ev) in h.events.iter().enumerate() {
         l.now = ev.time.unwrap_or_default();
         if let Body::Entry(e) = &ev.body {
-            let restored = |g: &GroupSpec| g.from.is_some() && Some(g.group) == e.group;
-            let restored = h.header.groups.iter().any(restored);
-            let (term, several) = terms.entry(e.group).or_insert((e.term, restored));
+            let (term, several) = terms.entry(e.group).or_insert((e.term, false));
             *several |= *term != e.term;
             l.committed = next[i];
             l.alone = !*several;
@@ -833,9 +846,37 @@ impl Lifecycle {
         });
     }
 
+    /// Version 13: whether an event names an item that a restored group enqueued, which rejects it.
+    fn of_restored(&mut self, seq: u64, what: &str, named: &[Oid]) -> bool {
+        let of = |id: &Oid| self.items.get(id).and_then(|i| i.group);
+        let restored = |id: &&Oid| of(id).is_some_and(|g| self.restored.contains(&g));
+        let Some((id, group)) = named.iter().find(restored).map(|id| (*id, of(id))) else {
+            return false;
+        };
+        let msg = format!(
+            "{what} names effect ID {id}, an item of group {}, which was restored: a home of a \
+             restored group dispatches nothing, and an event is about an item of a group that began \
+             with nothing (the format, version 13; §6.4.1 L1637)",
+            group.unwrap_or_default()
+        );
+        self.reject(Check::RestoredDispatch, seq, msg);
+        true
+    }
+
     /// A call to the journal and its answer: checked against what was shown before it, then
     /// recorded.
     fn journal(&mut self, seq: u64, home: Option<u64>, call: &JournalCall, answer: JournalAnswer) {
+        let named = match call {
+            JournalCall::Register { effect_ids, .. } => effect_ids.clone(),
+            _ => call.effect_id().into_iter().collect(),
+        };
+        if self.of_restored(
+            seq,
+            &format!("a call {:?} to the journal", call.name()),
+            &named,
+        ) {
+            return;
+        }
         if let JournalCall::Register { key, effect_ids } = call {
             self.register(seq, home.unwrap_or_default(), key, effect_ids, answer);
             return;
@@ -1179,12 +1220,12 @@ impl Lifecycle {
         // pending item is.
         for id in named {
             let forgotten = self.shown.get(id).and_then(|s| s.forgotten);
-            // Version 13: the call names no lineage, so it is judged where every group whose outbox
-            // holds the item holds it so.
-            let mut held = self.at_home.iter().filter(|((_, x), _)| x == id);
-            let at = held.clone().map(|(_, i)| i.at).next();
+            // Version 13: the call is of the group that enqueued the item, whatever a restored one
+            // holds of it.
+            let of = self.items.get(id).map(|i| (i.group, *id));
+            let at = of.and_then(|of| self.at_home.get(&of)).map(|i| i.at);
             if let (Some(f), Some(at)) = (forgotten, at)
-                && held.all(|(_, i)| i.at != At::Pending)
+                && at != At::Pending
             {
                 wrong.push(format!(
                     "home {home}'s leader registers effect ID {id} of key {key} again, which the \
@@ -1675,6 +1716,9 @@ impl Lifecycle {
         answer: RecipientAnswer,
         sending: Option<Sending>,
     ) {
+        if self.of_restored(seq, "a dispatch", &[id]) {
+            return;
+        }
         let kind = self.kind;
         let mut wrong = Vec::new();
         let idempotent = kind != RecipientKind::NonIdempotent;
@@ -1816,6 +1860,24 @@ impl Lifecycle {
         let n = c.attempt;
         let from = cur.at;
         let to = c.state.name();
+        if self.restored.contains(&group) {
+            // The item in the state that the group began with, or that it left it in since.
+            let from = cur.at;
+            let given_up = c.state == ItemState::UnresolvedDelivery && from == At::Dispatching(n);
+            if given_up {
+                cur.at = At::Unresolved(n);
+                return;
+            }
+            let msg = format!(
+                "home {} of the restored group {group} takes effect ID {id}, which it holds {}, to \
+                 {to} under attempt {n}: a home of a restored group dispatches nothing and calls no \
+                 journal, so that no answer allows the change (the format, version 13; §6.4.1 L1637)",
+                e.home,
+                from.name()
+            );
+            self.reject(Check::RestoredDispatch, seq, msg);
+            return;
+        }
         let mut wrong = Vec::new();
         let at_last = |wrong: &mut Vec<String>, last: u64| {
             if n != last {
