@@ -276,8 +276,10 @@ does not hold the project (T82).
 
 **Restoration from backups comes next**, then code that changes through a home's log (decided 2026-12-29). A backup is
 registered with the identity authority when it is made; the old group is fenced before a new one serves; and what the
-old one did after the backup is found out from its machines' storage, so that nothing runs twice (§6.4.3, §6.4.4). It has
-a gate of its own (§7.6).
+old one did after the backup is found out from its machines' storage, so that nothing runs twice (§6.4.3, §6.4.4). All of
+that runs in tests, with real processes too ([docs/restoring.md](docs/restoring.md)). Still to come: the gate's cases one by one (§7.6), what the
+deployment is told of contradictions among the old machines, several groups in one deployment on nodes, and a profile that
+allows a restoration, which is a decision of its own.
 
 Left by the review of ManyTalk 0.10.0's new features (2026-12-26; ADR-T01's last notes):
 

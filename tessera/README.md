@@ -28,7 +28,8 @@ it that you have nowhere else.
   classes whose objects are stored have to stay as they are.
 - Effects on the outside world (a shipment, a payment) are recorded, but the part that carries them out is a
   stand-in for tests.
-- There is no way back from a backup. Where a majority of the machines has lost its data, the group's data are lost.
+- There is no way back from a backup yet: it works in tests alone ([docs/restoring.md](docs/restoring.md)). Where a majority of the machines has
+  lost its data, the group's data are lost.
 - How much memory one request takes is not bounded. One that takes all of it ends, its caller hears that the
   outcome is unknown, and the other homes of that machine were short of memory meanwhile.
 
@@ -190,6 +191,8 @@ and how to give them their keys.
 - [docs/testing.md](docs/testing.md): testing your application when messages get lost and machines fail
 - [docs/deploying.md](docs/deploying.md): running nodes on one or several machines, with their keys, and what
   survives a crash
+- [docs/restoring.md](docs/restoring.md): what bringing a group back from a backup will need; not possible in a real
+  deployment yet
 - [claude-code/](claude-code/README.md): a plugin that teaches Claude Code to develop with TESSERA
 
 For people who work on TESSERA itself: [docs/development.md](docs/development.md) with its packages, its claims and

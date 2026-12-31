@@ -146,8 +146,8 @@ heard of the home may have let its entries go, and cannot know that afterwards.
   of the issuer's request: compare them before you carry `issuer.cert` back.
 - **The files you carry are public.** They stand in the data directories, each with a checksum,
   and what matters in them is signed. A private key never leaves its keys directory.
-- **Keep the root apart.** Its machine needs no network, and its key signs one issuer. Put the
-  directory away afterwards: whoever has that key can name another issuer, and without it no new
+- **Keep the root apart.** Its machine needs no network, and its key signs one issuer, and another one if the group ever has to
+  be brought back from a backup (`tessera/docs/restoring.md`). Put the directory away afterwards, and never lose it: whoever has that key can name another issuer, and without it no new
   issuer can be certified.
 - **A step may be run again**, after a stop or a mistake: it makes no second key, issuer or
   credential. The authority's steps need its data directory, so they run while its process does
@@ -635,7 +635,7 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
 
 ## Backups of a group
 
-**A group cannot be brought back from its backups yet** ("Limits"). A node can make them already, and has the identity
+**A group cannot be brought back from its backups yet** ("Limits"; `tessera/docs/restoring.md` says what that will need). A node can make them already, and has the identity
 authority register each, without which none can ever be used.
 
 Tell a node `backsUpEvery: 86400 keeping: 7` before `; run`, and it makes a backup of its group once a day and keeps the last seven.
@@ -676,8 +676,8 @@ keys where nobody else can read them, and exclude a machine as soon as you doubt
 ## Limits
 
 - **TESSERA is new and has run in tests only.** Do not keep anything in it that you have nowhere else.
-- **There is no way back from a backup yet.** A node can make backups ("Backups of a group"), and no group can be restored from
-  them so far. A copy of a node's data directory is no backup. Do not put one back: the node would return to a state that it has left, and what the group answered since
+- **There is no way back from a backup yet.** A node can make backups ("Backups of a group"), and no real group can be restored from
+  them so far: the identity authority refuses it. How it will go, and what it will need, stands in `tessera/docs/restoring.md`. A copy of a node's data directory is no backup. Do not put one back: the node would return to a state that it has left, and what the group answered since
   could be lost. Where two of three nodes have lost their data, the group's data are lost.
 - **A node stores 64 MiB** (`TesseraNodeMain quota`), its log and its checkpoints together. A home may take an
   eighth of it, **8 MiB** with its log and its pending effects, and all homes together 70 percent. A home
