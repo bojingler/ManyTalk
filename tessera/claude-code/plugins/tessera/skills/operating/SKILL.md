@@ -192,7 +192,7 @@ told stands before `; run`, the same for every node: `homes:` for several homes,
   starts again from that copy while the authority is down; a damaged copy, or one of another
   deployment, keeps it from starting.
 - **`--workers 2`** for a node, the authority and the journal: all cores but one, the default, bring such a
-  group nothing and cost it twice the computing at rest.
+  group nothing and cost it more computing, at rest and for each request.
 - **`--no-step-limit`**: a node runs until it is stopped; needed with `--reference` alone, whose runs
   end after 200 million steps.
 - **Scaled intervals, for a gate run only**: `scaled: #(6400000 60000000 12800000)` gives every node

@@ -32,8 +32,8 @@ root.
 
 **Give a node, the authority and the journal two workers** (`--workers 2`), as the examples here do.
 Without the option `manytalk run` uses all cores but one, which brings such a group nothing: on a Linux machine with 32
-processors three nodes and their authority used 31 % of a core at rest, and 17 % with two workers, and a
-request took as long either way. Where many homes on one node compute at the same time, try more.
+processors three nodes and their authority used 24 % of a core at rest, and 17 % with two workers; a request
+took as long either way, and cost the group a fifth less computing with two. Where many homes on one node compute at the same time, try more.
 
 **An image holds no home.** `manytalk build` ends with an error that names the actor (`cannot save the
 image: actor 'tessera home 1' holds a region …`) where a class-side `initialize` of a project has
