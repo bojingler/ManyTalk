@@ -887,13 +887,20 @@ EvaluationWaitTest >> testAChoiceThenAReload [
 
 { #category : #'tests - ends' }
 EvaluationWaitTest >> testTheTimeOrACancelWhileNobodyIsAttached [
-	"The end comes while the page is away: the next connection gets the outcome as eval.completed and no wait."
-	| var data |
+	"The end comes while the page is away: the next connection gets the outcome as eval.completed and no wait. Where the machine was so slow that the time was up before the page had gone, the old connection got the outcome, and a wait ten times as long is tried."
+	| var data var limit var before var told |
 	self evaluate: '3 + 4'.
 	#(#time #cancel) do: [ :how |
-		self waitingForMillis: (how == #time ifTrue: [ 30 ] ifFalse: [ 60000 ]) purpose: nil.
+		limit := how == #time ifTrue: [ 30 ] ifFalse: [ 60000 ].
+		[ before := (self events: 'eval.completed') size.
+		self waitingForMillis: limit purpose: nil.
 		connection endInput.
 		self serveUntil: [ session isAttached not ].
+		told := (self events: 'eval.completed') size > before.
+		told and: [ limit < 1000000 ] ] whileTrue: [
+			self reattach.
+			limit := limit * 10 ].
+		self deny: told.
 		how == #cancel ifTrue: [ session take: (SessionRequest cancelEvaluation: session evaluationPid) ].
 		self sleepServingUntil: [ session isEvaluating not ].
 		data := self reattach.
@@ -939,7 +946,8 @@ EvaluationWaitTest >> testTheEndOfTheSessionEndsEveryWait [
 		session finish ]
 			ensure: [ LastingCleanupFixture release ].
 		self unservedUntil: [ session evaluatorReference isTerminated ].
-		self assert: (RuntimeDiagnostics processes noneSatisfy: [ :row | (row at: 1) = pid ]) ]
+		"The actor has ended a moment before its turn's process is off the list."
+		self unservedUntil: [ RuntimeDiagnostics processes noneSatisfy: [ :row | (row at: 1) = pid ] ] ]
 ]
 
 { #category : #'tests - journal' }
