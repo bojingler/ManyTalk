@@ -90,12 +90,20 @@ struct Stages {
     encrypted: [usize; 2],
     /// How many encrypted records the initiator had sent when it was first answered.
     answered: Option<usize>,
+    /// Whether the responder sent an opening message of its own, and the initiator a message after
+    /// it. An alert is neither: a side that refuses an opening sends one, and so does the other then.
+    opened: bool,
+    spoke: bool,
 }
+
+/// The whole length of a record that holds an alert (RFC 8446, §6: two bytes, behind them the kind
+/// and the tag). No message of an opening or of the protocol is as short.
+const ALERT: usize = 5 + 2 + 1 + 16;
 
 impl Stages {
     /// The stage of a record of `kind` that goes `way`, and its number there. The opening message
     /// of either side may take several records.
-    fn next(&mut self, way: Way, kind: u8) -> (Stage, usize) {
+    fn next(&mut self, way: Way, kind: u8, length: usize) -> (Stage, usize) {
         const ENCRYPTED: u8 = 23;
         let index = self.counted[way as usize];
         self.counted[way as usize] += 1;
@@ -110,6 +118,13 @@ impl Stages {
             (_, Way::Down) if *self.answered.get_or_insert(up) == up => Stage::Opening,
             _ => Stage::Messages,
         };
+        if kind == ENCRYPTED && length > ALERT && !matches!(stage, Stage::Hello | Stage::Handshake)
+        {
+            match way {
+                Way::Down => self.opened = true,
+                Way::Up => self.spoke |= self.opened,
+            }
+        }
         (stage, index)
     }
 }
@@ -152,14 +167,12 @@ impl Link {
 
     /// Whether the responder answered the initiator's opening message with its own.
     pub fn opened(&self) -> bool {
-        lock(&self.stages).answered.is_some()
+        lock(&self.stages).opened
     }
 
     /// Whether the initiator sent a protocol message, both proofs having passed.
     pub fn carried_messages(&self) -> bool {
-        let stages = lock(&self.stages);
-        let up = stages.encrypted[Way::Up as usize];
-        stages.answered.is_some_and(|answered| up > answered)
+        lock(&self.stages).spoke
     }
 
     /// Whether the relay passes nothing on any more.
@@ -416,7 +429,7 @@ fn carry(told: &Told, link: &Link, way: Way) -> std::io::Result<()> {
         let stalled = link.number < told.stalled[way as usize].load(SeqCst);
         if !stalled {
             while let Some(mut record) = take_record(&mut arrived) {
-                let (stage, index) = lock(&link.stages).next(way, record[0]);
+                let (stage, index) = lock(&link.stages).next(way, record[0], record.len());
                 let seen = Seen {
                     connection: link.number,
                     way,
