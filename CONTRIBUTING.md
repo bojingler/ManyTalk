@@ -214,6 +214,11 @@ with TESSERA in the repository, loans of parts, image format 4 and a full baseli
    a version that is known to be affected, so that an empty answer means something. The date and the result go into
    the release's entry in `docs/maintain/decisions.md`. A package that is affected is updated first. Read on 2026-12-27 for
    `main` with TESSERA: 116 packages, none affected.
+   **The update from the last release.** Before the gate, running groups of TESSERA are updated from the last published version to
+   the candidate, one process after another, on macOS and on Windows, and must lose nothing:
+   `python3 -B tessera/tools/update_run.py --old DIR`, two to three minutes; its last line begins `update_run: 12 cases, 0 failed`
+   ([the page](tessera/docs/update-run.md) says how DIR is made). What a machine that has run the new version can't do any more, such
+   as going back, stands in the CHANGELOG.
 2. **The documents.** `CHANGELOG.md` cuts `## [x.y.z] - <date>` from `[Unreleased]` — Added,
    Changed, Removed, Fixed, since 0.6.0 Security, Specification, a *Known limits* subsection, and
    an empty `[Unreleased]` above it (ADR-021 G.6) —, `SECURITY.md`'s "Supported versions" names the
