@@ -2248,8 +2248,17 @@ mod tests {
             .map(|(one, _)| usize::try_from(one.words).unwrap_or(usize::MAX))
             .fold(SWEEP_LAST_WORDS, usize::max);
         let in_the_sweep = |words: usize| (SWEEP_FIRST_WORDS..=largest).contains(&words);
+        // Two cores with SMT, a small rented machine's, have a cap of one: nothing is counted.
+        if cap < 2 {
+            assert_eq!(result.ended, Ended::OneCore, "{result:?}");
+            assert!(result.falls_back(), "{result:?}");
+            assert!(result.sweep.is_empty(), "{result:?}");
+            assert_eq!(result.break_even_words, 0, "{result:?}");
+        }
         let kept = if result.falls_back() {
-            assert_eq!(result.ended, Ended::Budget, "{result:?}");
+            if cap >= 2 {
+                assert_eq!(result.ended, Ended::Budget, "{result:?}");
+            }
             assert!(result.steps.is_empty(), "{result:?}");
             assert_eq!(result.knee, plan.fallback.max(1), "{result:?}");
             assert!(
