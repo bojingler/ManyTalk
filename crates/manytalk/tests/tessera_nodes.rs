@@ -975,8 +975,10 @@ fn nodes_back_their_group_up_while_it_works() {
         let led = |at: &Instant, line: &str| *at >= first && line.contains(" ms: leader ");
         let elections = run.lines.iter().filter(|(at, _, line)| led(at, line));
         assert_eq!(elections.count(), 0, "the leader stays:\n{}", run.tail());
+        // That the group goes on is what the longest time without a commit says. How many commits there are says
+        // how busy the machine is: 39 to 62 alone, 16 beside a whole check.
         assert!(
-            commits.len() > 20 && gap < Duration::from_secs(5),
+            commits.len() >= 5 && gap < Duration::from_secs(5),
             "{gap:?} without a commit, {} commits:\n{}",
             commits.len(),
             run.tail()
