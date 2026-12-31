@@ -111,7 +111,7 @@ TesseraGroupCase >> seed [
 
 { #category : #running }
 TesseraGroupCase >> setUp [
-	authority := (Actor spawn: TesseraAuthority with: (ActorSpec build: [ :spec | spec name: 'tessera authority'; arguments: 'tessera-group' utf8Encoded ])) reference.
+	authority := (Actor spawn: TesseraAuthority with: (ActorSpec build: [ :spec | spec name: 'tessera authority'; arguments: self authorityArguments ])) reference.
 	self prepare: authority.
 	configuration := self newHomeConfiguration.
 	world := TesseraWorld spawnSeed: self seed groups: self groupCount voters: 3 timing: self timing delays: self delays.
@@ -243,6 +243,12 @@ TesseraGroupCase >> patientTiming [
 TesseraGroupCase >> delays [
 	"The network's delays { min. max } between voters, in ticks."
 	^ #(1 10)
+]
+
+{ #category : #running }
+TesseraGroupCase >> authorityArguments [
+	"What the case's identity authority begins with: its deployment's name, and the profile's lease unless a subclass scales it (TesseraAuthority class newActorBehaviour:)."
+	^ 'tessera-group' utf8Encoded
 ]
 
 { #category : #running }

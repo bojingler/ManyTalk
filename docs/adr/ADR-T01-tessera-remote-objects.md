@@ -7869,8 +7869,8 @@ tests put a replica of a log into the next lineage, with the authority of slice 
 - **Three entries of the home's log**, the port's own (T17), of type `sessionControl`: SFN 106 installs the fences from the
   authority's statement of type 4, RCN 107 commits a proof, for one key or for runs of sessions, and BAS 108 declares the baseline.
 - **Which lineage a home serves comes twice:** from its configuration, as the authority said, and from its applied state. While
-  the two differ (`isBehindItsFence`) the home answers nothing out of its state, diagnostic reads included, and its leader takes no
-  allocation block: the first entry of its term is SFN, and the block after it lies in the new incarnation's range.
+  the two differ (`isBehindItsFence`) the home answers nothing out of its state, diagnostic reads included, and its leader is not
+  ready: it commits SFN and nothing else (corrected with slice 9d, below), and its first block lies in the new incarnation's range.
 - **Before the baseline** the answers are those of the decision T94 (`answerUnreconciled:`). A close is treated as a request
   that changes something. A fetch by another home is declined, so that its request is not staged on what the baseline may still
   change, and a request for an observation of publication is sent again. The check stands where deliveries are received and
@@ -7933,3 +7933,53 @@ tests put a replica of a log into the next lineage, with the authority of slice 
   for a new one.
 - **Tested** by `TesseraHomeCreatedLaterTest` (the home opens, and the log is compacted again; a follower that was down meanwhile) and
   by `TesseraStoreEndingTest testWhereAHomeWithoutACheckpointBegins`.
+
+## Implementation notes of slice 9d (a group restored from a backup, simulated; TM9; 2026-12-31)
+
+A whole group begins from a backup, in simulated time, while the old one runs on: steps 1 to 4 and 6 of §6.4.3. Step 5, what the old
+voters can still show, is slice 9e2. An independent reader went through the slices 9a2, 9c and 9b meanwhile. What the reader found stands
+below, each point forced by a test before it was repaired.
+
+**The simulated restoration**
+
+- **Each lineage has a world of its own** (`TesseraWorld restore:homes:storages:at:quota:`), and they share the identity authority alone,
+  as machines of two lineages do. The new world's time goes on from the old one's, so that the authority's clock runs for both.
+- **The machines ask, the homes follow.** From its start until its lineage is in service a machine shows the authority its storage every
+  ten seconds and gets the statement of the fences (`TesseraWorldRestoration`; the approved formats, 7). It hands the statement to each home
+  that it runs. A home keeps it while it needs it, at followers too, and whoever leads commits what it allows (`followFences`): SFN, and BAS
+  once the statement says that the lineage is in service. An entry that was refused is tried again after a second.
+- **Placement generations** of a lineage are its number (§6.4.3, step 1): no home moves in Phase 0, so that each home has one in a
+  lineage, and the authority reserves the number with the lineage.
+- **A home's allocation incarnation** is part of its configuration. A leader names it as it asks for a further range. It said 1 before,
+  which the authority refuses after a fence: a restored home would have stopped allocating at the end of its first range.
+- **The leases last ten minutes in these runs**, in place of the profile's hour (T39).
+
+**What the reader found**
+
+- **A leader behind its fence is not ready.** `ensureReady` answered its term, and everything that asks for readiness went on: certified
+  closures, checkpoints, ticks, and after `T_retire` the compaction of sessions of whose incompleteness only the fence tells. A key that
+  the old lineage had run was then `SessionRetired(NoAdmissions)`, proof that it never ran. Now such a leader commits its fence alone.
+- **A home is new where its first reservation is its first ever** (its lowest serial is 1), and no longer where its revision is 0. The
+  authority never gives a serial twice, so that a home that existed in an earlier lineage begins above it. A home that no backup holds
+  begins empty, as the deployment was told, and its old keys are `OutcomeUnknown`, no longer `ClosedSession`.
+- **After a restart of the whole group** a leader does not know its own SFN to be committed. It settles its log with a `NoOp` first
+  where the log holds an entry of the home that it has not applied. A second SFN or BAS changes nothing: applied as before it took the
+  return to service back.
+- **An old voter's store is not taken for one already installed** because it begins at the backup's position. A vote, a record of
+  eligibility, an entry or another copy says otherwise (`isInstalled:in:`).
+- **A backup is replayed under the name of the log its entries come from**, which stands in the identifiers of their transitions. The
+  manifest in the receipts is the deployment's (its name's digest) and so the same in every lineage. A manifest of the code (T61) will have to
+  stand in the backup.
+- **The fence looks once more at the homes**: one created, or put into a backup, since the reservation was in no answer to the
+  deployment, and the reservation has to be made again.
+- **The state digest covers `recovery`**, and `openIfLeading` answers nothing behind the fence. A request for an observation of publication
+  is sent on, as the notes of 9c said: the check compared with a selector that does not exist.
+
+**Tested** by `TesseraRestoredGroupTest` (§7.6 L2679 to L2684, L2705, L2710 to L2713), `TesseraSameRevisionTwiceTest` (L2703),
+`TesseraLongWaitForAFenceTest`, `TesseraRestoredRangesTest` and `TesseraRestorationByChanceTest`: two homes, forty rounds of faults and
+requests at each of eight seeds, and 300 seeds once by hand. 37 deliberate breaks are noticed, and those of the slices before still are.
+L2714 cannot arise in the port as it is written: a voter
+records what is eligible before it acknowledges.
+
+**Not in it:** lineages in the history format and in the oracle, so that these cases are judged by their own assertions
+(`isOutsideTheFormat`); what the old voters can still show (9e2); nodes (9g).

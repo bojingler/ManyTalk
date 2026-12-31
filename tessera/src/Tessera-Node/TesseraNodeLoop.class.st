@@ -559,8 +559,8 @@ TesseraNodeLoop >> holder [
 
 { #category : #lease }
 TesseraNodeLoop >> askRange: aRequest [
-	"The home's request for a further range of its reservations, { home. kind. number } (TesseraHome askForFurtherRanges; TM4's slice 4f5), sent to the identity authority on my channel to it for the home's first incarnation; its answer comes back on that channel (authorityAnswered:). Without an open one, or with one that fails, the request is lost, and the home asks again before its next turn."
-	self toAuthority: (TesseraAuthorityWire rangeRequest: { aRequest first. 1. aRequest at: 2. aRequest at: 3 })
+	"The home's request for a further range of its reservations, { home. kind. number. allocation incarnation } (TesseraHome askForFurtherRanges; TM4's slice 4f5), sent to the identity authority on my channel to it; its answer comes back on that channel (authorityAnswered:). Without an open one, or with one that fails, the request is lost, and the home asks again before its next turn."
+	self toAuthority: (TesseraAuthorityWire rangeRequest: { aRequest first. aRequest at: 4. aRequest at: 2. aRequest at: 3 })
 ]
 
 { #category : #'elapsed time' }

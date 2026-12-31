@@ -153,6 +153,13 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   its timer counting on), `{ #stallValidation. node. ticks }`, `{ #refuseSigner. node }` and
   the broken holders `{ #keepLeaseAcrossRestart. node }` and `{ #measureFromLastSending. node }`,
   which the oracle must catch; `TesseraLeaseTest` holds the lease cases;
+- restore the group from a backup into a later recovery lineage (§6.4.3; `TesseraRestorationCase`): `backUp`,
+  `restore`, then `activate`, which waits until the leases of the old lineage are over (ten minutes here, scaled) and
+  declares the baseline, or `declareBaseline` alone. The case's `world` is then the new lineage's group; the old one
+  runs on beside it, and `inOld:` asks it. `verdictOn:as:` says what the old voters' stores show about a key. The fault
+  `{ #withholdFences. aBoolean }` keeps the authority's statements from the new machines. `TesseraRestoredGroupTest` is
+  the example, `TesseraRestorationByChanceTest runSeeds:to:` runs any number of seeds. The history format has no
+  lineages yet, so that these cases are judged by their own assertions (`isOutsideTheFormat`);
 - open a second home in the same group (§1.1.2): `newHomeConfiguration` has the case's
   authority issue a home and its ranges and makes its configuration from the authority's facts,
   as `setUp` does for the first, and `openHome:` has the world record it in its static

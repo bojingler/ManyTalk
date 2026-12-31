@@ -185,11 +185,12 @@ TesseraLineages >> begun [
 
 { #category : #restoring }
 TesseraLineages >> fenceOf: aNumber at: aSession caller: aCallerIdentity key: aKey at: aReading [
-	"The record that fences lineage aNumber with the session fence aSession, for the lineage reserved, or nil for a repeat (§6.4.3, step 2). It cannot be taken back."
+	"The record that fences lineage aNumber with the session fence aSession, for the lineage reserved, or nil for a repeat (§6.4.3, step 2). It cannot be taken back. The homes are looked at once more, since backups may have been registered after the reservation (checkHomesOf:)."
 	(self isDone: { 123. aNumber } caller: aCallerIdentity key: aKey) ifTrue: [ ^ nil ].
 	aNumber = current ifFalse: [ ^ self refuse: 'lineage ' , aNumber printString , ' is not the current one' ].
 	reserved isNil ifTrue: [ ^ self refuse: 'no lineage is reserved to take the place of lineage ' , aNumber printString ].
 	self checkBound.
+	self checkHomesOf: ((lineages at: reserved) groups collect: [ :each | { each first. each at: 2. (each at: 3) at: 3 } ]).
 	^ { 123. aReading. aCallerIdentity. aKey. aNumber. self current epoch. aSession. reserved }
 ]
 

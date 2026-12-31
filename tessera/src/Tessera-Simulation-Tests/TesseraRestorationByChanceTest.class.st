@@ -1,0 +1,212 @@
+"A group of two homes returns to service while its machines crash and start again, the network parts, loses one way and heals (TESSERA §6.4.3, §6.4.4, §2.1's fault budget; TM9's slice 9d): the old lineage fenced, the leases awaited, and then forty rounds of five seconds, each with a fault by chance and a request to a home at a machine by chance; the baseline is declared as soon as the authority lets it be. In the end everything is up. What each caller was ever told has to agree with how it ended: a key of the backup keeps its outcome or is unknown for a while; one that the home cannot know is unknown, or the caller is sent on, and it never runs; a new one runs at most once, and once it was answered as committed it stays so; and the replicas are equal."
+Class {
+	#name : #TesseraRestorationByChanceTest,
+	#superclass : #TesseraRestorationCase,
+	#instVars : [ 'number', 'dice', 'away', 'dave', 'counts', 'declared', 'problems' ],
+	#category : 'Tessera-Simulation-Tests'
+}
+
+{ #category : #running }
+TesseraRestorationByChanceTest class >> runSeeds: aStart to: anEnd [
+	"Run the schedule of each seed; say on the Transcript what each broke, and answer { how many did. the fences and baselines that were committed more often than once }."
+	| var broken var again |
+	broken := 0.
+	again := 0.
+	aStart to: anEnd do: [ :seed | | case |
+		case := (self selector: #testSeedsA) setNumber: seed.
+		case problemsOfRun isEmpty ifFalse: [
+			broken := broken + 1.
+			Transcript show: 'seed ' , seed printString , ': ' , case problems asArray printString; cr ].
+		again := again + case repeats ].
+	^ { broken. again }
+]
+
+{ #category : #initialization }
+TesseraRestorationByChanceTest >> setNumber: aNumber [
+	number := aNumber.
+	dice := TesseraSeededRandom seed: aNumber.
+	away := Set new.
+	counts := Array new: 2 withAll: 5.
+	declared := false.
+	problems := OrderedCollection new
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> homeCount [
+	^ 2
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> seed [
+	^ number
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> setUp [
+	"The tests make a case for each of their seeds; only those set a group up."
+	number isNil ifFalse: [ super setUp ]
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> tearDown [
+	number isNil ifFalse: [ super tearDown ]
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> problems [
+	^ problems
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> repeats [
+	"How many fences and baselines the log holds beyond the two of each home."
+	^ self controlKinds size - 4
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> problemsOfRun [
+	[ self setUp.
+	self run ] on: Error, TestFailure do: [ :e | e return: (problems add: e class name asString , ': ' , e messageText printString) ].
+	[ self tearDown ] on: Error, TestFailure do: [ :e | e return: (problems add: 'at the end: ' , e messageText printString) ].
+	^ problems
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> run [
+	| fresh |
+	#(1 2) do: [ :home | self assert: (self deliver: #replenish: with: #(5) token: 'r1' as: alice home: home at: self leader) isCommitted ].
+	self backUp.
+	#(1 2) do: [ :home | self assert: (self deliver: #replenish: with: #(5) token: 'r2' as: alice home: home at: self leader) isCommitted ].
+	self restore.
+	dave := self sessionOf: 'dave'.
+	self runFor: (self minutes: 10).
+	fresh := (1 to: 40) collect: [ :i | self round: i ].
+	self fault: #(#heal) asReadOnlyCopy.
+	away copy do: [ :each | self fault: { #restart. each } asReadOnlyCopy ].
+	self runFor: (self minutes: 2).
+	self declareIfAllowed.
+	self runFor: (self minutes: 1).
+	declared ifFalse: [ problems add: 'no baseline' ].
+	#(1 2) do: [ :home |
+		(self ask: 'r1' as: alice home: home at: self leader) = #committed ifFalse: [ problems add: 'r1 at home ' , home printString ] ].
+	fresh do: [ :each | each notNil ifTrue: [ self settle: each ] ].
+	#(1 2) do: [ :home | self checkHome: home ]
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> round: aNumber [
+	"A fault, a request, and what it was told; answers { token. home. kind } of a request of dave's, or nil."
+	| home node token |
+	self faultByChance.
+	self declareIfAllowed.
+	home := (dice nextBelow: 2) + 1.
+	node := (dice nextBelow: 3) + 1.
+	(dice nextBelow: 3) = 0 ifTrue: [
+		self check: (self ask: 'r1' as: alice home: home at: node) in: #(#committed #outcomeUnknown) of: 'r1' round: aNumber.
+		^ nil ].
+	(dice nextBelow: 3) = 0 ifTrue: [
+		self check: (self ask: (#('r2' 'x') at: (dice nextBelow: 2) + 1) as: alice home: home at: node) in: #(#outcomeUnknown) of: 'a lost key' round: aNumber.
+		^ nil ].
+	token := 'd' , aNumber printString.
+	^ { token. home. self ask: token as: dave home: home at: node }
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> check: aKind in: someKinds of: aText round: aNumber [
+	"A caller may also be sent on, or hear nothing."
+	(aKind isNil or: [ aKind = #redirect or: [ someKinds includes: aKind ] ]) ifFalse: [
+		problems add: 'round ' , aNumber printString , ': ' , aText , ' was answered ' , aKind printString ]
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> ask: aToken as: aSession home: anIndex at: aNode [
+	| response |
+	response := self deliver: #replenish: with: #(5) token: aToken as: aSession home: anIndex at: aNode.
+	^ response isNil ifTrue: [ nil ] ifFalse: [ response kind ]
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> settle: aRequest [
+	"In the end dave's key commits, whatever dave was told before: by its first evaluation or by this one."
+	(self ask: aRequest first as: dave home: (aRequest at: 2) at: self leader) = #committed ifFalse: [ problems add: aRequest printString , ' does not commit' ].
+	counts at: (aRequest at: 2) put: (counts at: (aRequest at: 2)) + 5
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> checkHome: anIndex [
+	"What the requests added up to, and three equal replicas. A follower hears of the last entries with the leader's next heartbeat, and ticks go on meanwhile, so that they are compared for a minute until they agree."
+	| home replies var tries |
+	home := (configurations at: anIndex) home.
+	replies := SharedQueue new: 4.
+	(world request: #invoke:operation:node:home:at:replyTo: withArguments: { TesseraTce encode: (TesseraRecords queryReceiver: (TesseraQualifiedReference timeline: 1 oid: (targets at: anIndex) oid) operation: (TesseraRecords sendOperation: #count) arguments: #() declared: #()). #query:. self leader. home. self now. replies reference } asReadOnlyCopy) observation value.
+	self runFor: 20000.
+	(self responseOn: replies) result = (counts at: anIndex) ifFalse: [ problems add: 'the count of home ' , anIndex printString ].
+	tries := 0.
+	[ (self replicasAgreeAt: home) or: [ tries >= 12 ] ] whileFalse: [
+		tries := tries + 1.
+		self runFor: 5000 ].
+	tries >= 12 ifTrue: [ problems add: 'the replicas of home ' , anIndex printString , ' differ' ]
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> replicasAgreeAt: aHome [
+	| digests |
+	digests := ((self ask: #roles) collect: [ :each | ((world request: #homeOf:home: withArguments: { each first. aHome } asReadOnlyCopy) observation value request: #stateDigest) observation value ]) asArray.
+	^ digests size = 3 and: [ digests allSatisfy: [ :each | each = digests first ] ]
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> declareIfAllowed [
+	"The authority refuses while a lease of the old lineage may be in force, and while a machine has not shown its storage for a minute."
+	declared ifTrue: [ ^ self ].
+	(self refusalOf: [ self declareBaseline ]) isNil ifTrue: [ declared := true ]
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> faultByChance [
+	"One machine at a time is away or cut off."
+	| kind node |
+	kind := dice nextBelow: 7.
+	node := (dice nextBelow: 3) + 1.
+	away notEmpty ifTrue: [
+		kind < 4 ifTrue: [
+			away copy do: [ :each |
+				self fault: { #restart. each } asReadOnlyCopy.
+				away remove: each ] ].
+		^ self ].
+	kind = 0 ifTrue: [ ^ self fault: { #partition. { { node } asReadOnlyCopy. (#(1 2 3) reject: [ :each | each = node ]) asArray asReadOnlyCopy } asReadOnlyCopy } asReadOnlyCopy ].
+	kind = 1 ifTrue: [ ^ self fault: { #lose. node. node \\ 3 + 1 } asReadOnlyCopy ].
+	kind < 4 ifTrue: [ ^ self fault: #(#heal) asReadOnlyCopy ].
+	kind = 4 ifTrue: [ ^ #(1 2 3) do: [ :each |
+		self fault: { #crash. each } asReadOnlyCopy.
+		self fault: { #restart. each } asReadOnlyCopy ] ].
+	away add: node.
+	self fault: { #crash. node } asReadOnlyCopy
+]
+
+{ #category : #helpers }
+TesseraRestorationByChanceTest >> assertSeeds: someNumbers [
+	someNumbers do: [ :each | | found |
+		found := (self class selector: #testSeedsA) setNumber: each; problemsOfRun.
+		self assert: found isEmpty description: 'seed ' , each printString , ': ' , found asArray printString ]
+]
+
+{ #category : #tests }
+TesseraRestorationByChanceTest >> testSeedsA [
+	self assertSeeds: #(1 2)
+]
+
+{ #category : #tests }
+TesseraRestorationByChanceTest >> testSeedsB [
+	self assertSeeds: #(3 4)
+]
+
+{ #category : #tests }
+TesseraRestorationByChanceTest >> testSeedsC [
+	self assertSeeds: #(5 6)
+]
+
+{ #category : #tests }
+TesseraRestorationByChanceTest >> testSeedsD [
+	self assertSeeds: #(7 8)
+]

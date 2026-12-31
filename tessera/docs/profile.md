@@ -313,7 +313,7 @@ to have arrived, and otherwise after 328 heartbeats, about 33 seconds, then afte
 to eight times that.
 
 **Fencing** (§6.4.3). Mechanisms 2 and 3 are recorded for the lineage when it is created; restore
-activation is disabled. Under mechanism 3: leases of 60 minutes (a run across processes uses 20
+activation is disabled (`restoreActivation`), also while the simulated runs can restore a group. Under mechanism 3: leases of 60 minutes (a run across processes uses 20
 seconds, difference 20), one for each of the group's three voters, at most 3 grants in one
 transition, a holder asking again when 30 minutes remain, Δ_guard 62 minutes (`leaseDurationMicros`,
 `leasesPerGroup`, `grantsPerTransition`, `leaseMarginMicros`, `leaseGuardMicrosFor:`).
@@ -371,7 +371,8 @@ record is ADR-T01 (its section G, and the notes of each milestone).
 15. A **query key** is the digest of the query's canonical form: strict queries carry no caller's
     identity yet.
 16. On a simulated group a leader receives a delivery between its home's turns.
-17. **One recovery lineage:** a stale read names lineage 1; restoration is not built.
+17. **One recovery lineage:** a stale read names lineage 1. A group is restored from a backup in the simulated runs
+   alone; no node takes part in it, and the authority refuses it.
 18. **Private keys are files** (version 6; decision T69), unencrypted, in a directory that its owner
    alone may read; no hardware module holds one. Until version 5 this entry was the trust layer's
    part of 0a, which TM7 built. The cryptographic modules are crates in pure Rust without a

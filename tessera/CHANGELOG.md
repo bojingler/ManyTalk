@@ -86,10 +86,13 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - **A home knows what a restoration leaves it ignorant of.** Restored from a backup, it answers nothing until its fence is
   installed, and admits nothing until its recovered baseline is declared. A request of before that it has no record of is
   `#outcomeUnknown` from then on, never "not admitted" and never run again, until something proves what became of it. Until the
-  return to service new requests and reads get the reason `Unreconciled`. No group is restored yet.
+  return to service new requests and reads get the reason `Unreconciled`.
 
 - **A backup of a group can be made and checked, and a new machine can begin from it,** as objects in the image: no command makes
-  one yet, and no group starts from one.
+  one yet.
+
+- **In simulated time a whole group is restored from its backup,** while the old one runs on until its leases end, and with machines
+  that fail in between. Real nodes cannot do it yet.
 
 ### The runs across machines
 

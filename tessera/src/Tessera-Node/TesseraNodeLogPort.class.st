@@ -126,7 +126,7 @@ TesseraNodeLogPort >> holdsEntryOf: aHome after: anIndex except: someTypes [
 
 { #category : #reservations }
 TesseraNodeLogPort >> wantRange: aRequest [
-	"Have the loop ask the identity authority's process for a further range of the home's reservations, aRequest { home. kind. number } (TesseraHome askForFurtherRanges; TM4's slice 4f5), its answer sent to the home as rangeGranted:; nobody waits for it. Nothing when the loop is gone."
+	"Have the loop ask the identity authority's process for a further range of the home's reservations, aRequest { home. kind. number. allocation incarnation } (TesseraHome askForFurtherRanges; TM4's slice 4f5), its answer sent to the home as rangeGranted:; nobody waits for it. Nothing when the loop is gone."
 	self isGone ifTrue: [ ^ self ].
 	inbox nextPut: { #wantRange. { aRequest } asReadOnlyCopy. nil } asReadOnlyCopy
 ]

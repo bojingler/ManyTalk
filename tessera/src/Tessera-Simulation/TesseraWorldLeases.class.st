@@ -1,6 +1,6 @@
 "I carry a simulated group's leases of fencing mechanism 3 (§6.4.3; TM4's slice 4f3, T41): a plain object a TesseraWorld owns once it is told to use an identity authority (useAuthority:seed:timing:), which talks to the authority actor as a home talks to its log, by a request answered within the world's turn — the authority never calls the world. Each voter incarnation gets a TesseraLeaseHolder at its boot, which becomes its voter's fence before the voter starts, so that the fence holds from its first durable write (L1659); its timer is the voter's (the world's readingOf:), brought up to date before the world calls the voter (advance:). After every call the world makes of a voter I service its holder (service:): the validations it was told of go to the oracle, and once the holder's next due time has come (dues; at boot, and after each full service its nextDueReading, with a wake set then, #leaseDue) a request it has due goes to the authority — so that the many events between cost only the drain. The authority's traffic is the world's events — { #leaseRequest. node. incarnation. request } arriving after a network delay, { #leasePropose. epoch } after the batch ticks, { #leaseGrants. epoch. token } once the transition's record is written, { #leaseGrant. node. statement } arriving back, { #leaseDue. node. incarnation. tick } — on the authority's own clock (the world's #authority timer) and with delays drawn from a seeded generator of my own, so that a group's schedule draws nothing more from the world's. timing is { delayMin. delayMax. writeTicks. batchTicks }: a waiting request is proposed after the batch ticks, with every request that arrived meanwhile in one transition (L3366: at most three), and its grants are given out writeTicks after the proposal; an answer the authority refuses is noted in my log and lost.
 
-A home's requests for further ranges travel the same way (TM4's slice 4f5; TesseraHome askForFurtherRanges): want:replica:incarnation: sends { #rangeRequest. replica. incarnation. { home. kind. number } } to the authority after a network delay, which answers the range of that number (TesseraAuthority range:of:for:incarnation:), and { #rangeGrant. replica. incarnation. { kind. number. range } } arrives back at the replica that asked (TesseraHome worldRangeGranted:) after another, the replica named by its key { node. home } (TesseraWorld replicaOf:home:; TM5's slice 5a2); a refusal — the authority down, a number past the next — is noted with the replica's node and lost, and the home asks again before its next turn.
+A home's requests for further ranges travel the same way (TM4's slice 4f5; TesseraHome askForFurtherRanges): want:replica:incarnation: sends { #rangeRequest. replica. incarnation. { home. kind. number. allocation incarnation } } to the authority after a network delay, which answers the range of that number (TesseraAuthority range:of:for:incarnation:), and { #rangeGrant. replica. incarnation. { kind. number. range } } arrives back at the replica that asked (TesseraHome worldRangeGranted:) after another, the replica named by its key { node. home } (TesseraWorld replicaOf:home:; TM5's slice 5a2); a refusal — the authority down, a number past the next — is noted with the replica's node and lost, and the home asks again before its next turn.
 
 So do a staging leader's lookups at the identity authority (§1.2 rule 5, 'An OID that no home holds'; TM5's slice 5e4a; TesseraHome requestLookups): lookUp:token:replica:incarnation: sends { #lookupRequest. replica. incarnation. { oids. token } } to the authority after a network delay, drawn from a generator of their own (lookupRandom), so that a case that makes lookups draws nothing more from the leases'; the authority answers each OID from its committed state as it arrives (TesseraAuthority homeOfOid:), and { #lookedUp. replica. incarnation. answer. token } arrives back after another, the answer a TesseraLookupAnswer under the authority's credential (TesseraHome worldLookedUp:token:). A lookup that reaches the authority while it is down, or while lookups are withheld (withholdLookups:, §7.2 L2302's case: the authority cannot be reached), is held (heldLookups) and answered once they are no longer withheld, or at the next lookup that reaches it up: the attempt waits at its position meanwhile. answerLookupsAs: has the machine of a voter answer in the authority's place, under its own machine credential (TesseraWorld supplierCredentialOf:home:; L2295: an answer from a machine not in the role of identity authority is refused). lookupLog notes { time. #lookupAnswered or #lookupHeld. node. number of OIDs } for each.
 
@@ -193,6 +193,18 @@ TesseraWorldLeases >> proposeSoon [
 	world schedule: { #leasePropose. epoch } asReadOnlyCopy after: (timing at: 4)
 ]
 
+{ #category : #accessing }
+TesseraWorldLeases >> groupNumber [
+	"The number of the group whose leases I hold, as the authority gave it when I was made."
+	^ facts first
+]
+
+{ #category : #accessing }
+TesseraWorldLeases >> machineOf: aNode [
+	"The identity of the machine that runs voter aNode."
+	^ (facts at: 3) at: aNode
+]
+
 { #category : #authority }
 TesseraWorldLeases >> reading [
 	"The authority's clock: the world's #authority timer, in microseconds."
@@ -204,7 +216,7 @@ TesseraWorldLeases >> requestArrives: anEvent [
 	"{ #leaseRequest. node. incarnation. request } at the authority, its first arrival numbered for the oracle (arrivals): waiting for a transition, which is proposed after the batch ticks; a repeat of a granted request answered with its statement; a refusal noted and lost."
 	| answer |
 	sequence := sequence + 1.
-	(arrivals includesKey: (anEvent at: 4) last) ifFalse: [ arrivals at: (anEvent at: 4) last put: sequence ].
+	(arrivals includesKey: ((anEvent at: 4) at: 3)) ifFalse: [ arrivals at: ((anEvent at: 4) at: 3) put: sequence ].
 	answer := [ self ask: #requestLease:at: with: { anEvent at: 4. self reading } ]
 		on: TesseraAuthorityRefused
 		do: [ :e |
@@ -218,7 +230,7 @@ TesseraWorldLeases >> requestArrives: anEvent [
 { #category : #holders }
 TesseraWorldLeases >> service: aNode [
 	"After the world called the voter: drain its holder's validations into the oracle; once its next due time has come (dues), send the request it has due, noting which incarnation sent it first (senders), and set a wake for when it next has one. Between, nothing it answers can change but by a grant, which only moves its due time later, or a new boot, which clears it."
-	| holder due request tick |
+	| holder due var request tick |
 	holder := holders at: aNode ifAbsent: [ ^ self ].
 	holder now: (world readingOf: aNode).
 	holder hasValidations ifTrue: [ holder takeValidations do: [ :each | self check: each node: aNode ] ].
@@ -228,6 +240,7 @@ TesseraWorldLeases >> service: aNode [
 	request ifNotNil: [
 		self count: 1.
 		(senders includesKey: (request at: 3)) ifFalse: [ senders at: (request at: 3) put: { aNode. world incarnationOf: aNode } ].
+		(world storageOf: aNode) ifNotNil: [ :storage | request := (request , { storage }) asReadOnlyCopy ].
 		world schedule: { #leaseRequest. aNode. world incarnationOf: aNode. request } asReadOnlyCopy after: self delay ].
 	tick := world tickOf: holder nextDueReading node: aNode.
 	dues at: aNode put: tick.
@@ -403,11 +416,11 @@ TesseraWorldLeases >> broken: aVariant at: aNode [
 
 { #category : #ranges }
 TesseraWorldLeases >> rangeRequestArrives: anEvent [
-	"{ #rangeRequest. replica. incarnation. { home. kind. number } } at the authority: the range of that number for the home's first incarnation (TesseraAuthority range:of:for:incarnation:), sent back to the replica that asked as { #rangeGrant. replica. incarnation. { kind. number. range } } after a network delay; withheld (withholdRanges:), or refused — the authority down, a number past the next —, noted with the replica's node and lost. A range granted is noted in the world's log as the authority's reservation (TesseraWorld noteReservation:, once per range), for the history's reservation events."
+	"{ #rangeRequest. replica. incarnation. { home. kind. number. allocation incarnation } } at the authority: the range of that number for the home's allocation incarnation (TesseraAuthority range:of:for:incarnation:), sent back to the replica that asked as { #rangeGrant. replica. incarnation. { kind. number. range } } after a network delay; withheld (withholdRanges:), or refused — the authority down, a number past the next —, noted with the replica's node and lost. A range granted is noted in the world's log as the authority's reservation (TesseraWorld noteReservation:, once per range), for the history's reservation events."
 	| request range |
 	request := anEvent at: 4.
 	withholdsRanges ifTrue: [ ^ log add: { world now. #rangeWithheld. (anEvent at: 2) first. request } asReadOnlyCopy ].
-	range := [ self ask: #range:of:for:incarnation: with: { request at: 3. request at: 2. request first. 1 } ]
+	range := [ self ask: #range:of:for:incarnation: with: { request at: 3. request at: 2. request first. request at: 4 } ]
 		on: TesseraAuthorityRefused
 		do: [ :e |
 			log add: { world now. #rangeRefused. (anEvent at: 2) first. e messageText } asReadOnlyCopy.

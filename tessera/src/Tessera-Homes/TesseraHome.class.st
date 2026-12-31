@@ -4,7 +4,7 @@ A home restored from a backup holds in its applied state what the restoration le
 Class {
 	#name : #TesseraHome,
 	#superclass : #IdentityObject,
-	#instVars : [ 'configuration', 'log', 'table', 'codec', 'revision', 'completions', 'sessions', 'versionBytes', 'root', 'suite', 'signers', 'floor', 'nextEffect', 'effectLimit', 'outbox', 'blocks', 'appliedTerm', 'leaderTerm', 'appliedIndex', 'queue', 'answered', 'quarantined', 'creditedTime', 'lastTick', 'delays', 'waiting', 'tickEpoch', 'tickOffset', 'waitProbe', 'pendingCopy', 'storedCut', 'qualified', 'restoreChecked', 'captured', 'retired', 'includedRevision', 'checkpointWaiting', 'closed', 'sessionKeys', 'markers', 'records', 'recordStats', 'furtherRanges', 'slotEntries', 'lastWasPublication', 'rangeClosures', 'coverage', 'certifier', 'retiredRanges', 'dispatcher', 'verified', 'turnKey', 'evaluating', 'underWay', 'recovery' ],
+	#instVars : [ 'configuration', 'log', 'table', 'codec', 'revision', 'completions', 'sessions', 'versionBytes', 'root', 'suite', 'signers', 'floor', 'nextEffect', 'effectLimit', 'outbox', 'blocks', 'appliedTerm', 'leaderTerm', 'appliedIndex', 'queue', 'answered', 'quarantined', 'creditedTime', 'lastTick', 'delays', 'waiting', 'tickEpoch', 'tickOffset', 'waitProbe', 'pendingCopy', 'storedCut', 'qualified', 'restoreChecked', 'captured', 'retired', 'includedRevision', 'checkpointWaiting', 'closed', 'sessionKeys', 'markers', 'records', 'recordStats', 'furtherRanges', 'slotEntries', 'lastWasPublication', 'rangeClosures', 'coverage', 'certifier', 'retiredRanges', 'dispatcher', 'verified', 'turnKey', 'evaluating', 'underWay', 'recovery', 'fencesWord' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -182,8 +182,9 @@ TesseraHome >> open [
 	refused := self refusedClasses.
 	refused isEmpty ifFalse: [ ^ TesseraEncodingError new signal: 'the home''s class ' , refused first first , ' defines ' , refused first last printString , ', which the home sends to the objects a turn publishes, freezes or copies with its step limit paused: a class of a home may not define it (TesseraObjectCodec walkSelectors)' ].
 	root ifNotNil: [ ^ TesseraEncodingError new signal: 'the home is open already' ].
-	self ensureReady ifNil: [ ^ TesseraEncodingError new signal: 'only the leader of its group opens a home' ].
-	self isBehindItsFence ifTrue: [ ^ TesseraEncodingError new signal: 'the home is of recovery lineage ' , configuration lineage printString , ', whose fences are not installed in it yet' ].
+	self ensureReady ifNil: [
+		self isBehindItsFence ifFalse: [ ^ TesseraEncodingError new signal: 'only the leader of its group opens a home' ].
+		^ TesseraEncodingError new signal: 'the home is of recovery lineage ' , configuration lineage printString , ', whose fences are not installed in it yet' ].
 	root ifNotNil: [ ^ TesseraEncodingError new signal: 'the home is open already' ].
 	entry := [ Transaction atomic: [ self leaveWithGenesis ] ] on: TesseraTurnLeft do: [ :e | e return: e entry ].
 	self commit: entry type: #placementControl.
@@ -294,9 +295,9 @@ TesseraHome >> setConfiguration: aConfiguration log: aLogReference [
 { #category : #accessing }
 TesseraHome >> stateDigest [
 	"H over the applied state: the revision, the blocks committed, every object's version, every completion's receipt and every outbox item with its state, each in the order of its key's bytes, the ledger of elapsed time with its delays, the qualifying checkpoint known, the revisions captured and included, every retired key with its disposition, the session records, the sessions closed alone with their closures, each session's completed keys, the SessionRetired markers, the records of dispositions and what the bound did to them, the range closures and the certified coverage (TM6's slice 6a), and the retired ranges (TM6's slice 6d). Replicas that applied the same prefix answer the same digest (§2.2); the leader's counters and its schedule of ticks are its own and not in it."
-	| content |
+	| content state |
 	content := self checkpointContent.
-	^ TesseraRecords digestOf: {
+	state := {
 		revision.
 		blocks asArray.
 		content at: 10.
@@ -314,7 +315,8 @@ TesseraHome >> stateDigest [
 		content at: 23.
 		content at: 26.
 		content at: 27.
-		content at: 28 }
+		content at: 28 }.
+	^ TesseraRecords digestOf: (recovery isNil ifTrue: [ state ] ifFalse: [ state , { recovery tce } ])
 ]
 
 { #category : #serving }
@@ -818,7 +820,7 @@ TesseraHome >> commitBlock [
 
 { #category : #allocating }
 TesseraHome >> ensureReady [
-	"Leader readiness (§2.1) before state-dependent admission: the term this replica leads in, from its port, or nil when it leads none. A term it holds no block of yet gets one, its readiness entry (§1.1.1: a new leader commits a block of its own before it allocates anything), applied — with every entry before it — before it answers anything; where something waits on elapsed time then, waiting begins (§1.5; keepsTicking), where the reservations run low a further range is asked for (askForFurtherRanges, TM4's slice 4f5), the identity authority is asked for the runs of sessions closed there unless the leader asked at its election in this term already, the count of closures starting from that request (§1.5 L882: a new leader asks once at the start of its term; certifier beginTerm:, which keeps what the election began, askForCertificationIfDue; TM6's slices 6c and 6n), and the dispatch of the outbox is taken up afresh, from the applied state and the journal (dispatcher beginTerm, dispatchDue; TM6's slice 6h). The block lies above every block of the home in the voter's log: the replica first applies what its voter knows committed, then asks it for the blocks after that (blocksOf:after:), entries of earlier terms that commit with its own first entry although the new leader does not know it yet, so that the block is disjoint from every earlier one by the committed order of the blocks (§1.1.1; tessera_nodes.rs found two blocks of one range under load, 2026-12-03). A voter whose log dropped those entries meanwhile (#compacted) leaves the replica unready this time. A block the voter's store has no room for in the readiness reserve (TesseraLogExhausted, §2.4) leaves the replica unready, and the refusal goes on. The leader's cache of verified objects and facts is lost when a replica that led finds it leads none, and when it comes to lead in another term (TesseraAttemptQueue forgetCache; §1.2 rule 8, 'A leader change may lose everything staged'; TM5's slice 5f). The port's leader ticks only once it is ready; under the ledger options #ticksAtItsStart and #anchorsAtTheNewLeadersFirstTick it also ticks at its start, before its block, as §1.5 allows ('A commit': a new leader's first tick, whose committed position does not cover a compaction that commits with it; §7.3 L2537; TM6's slice 6n; TesseraHomeConfiguration ledgerVariant) — once the home exists: a tick before the home's creation is no entry of it (§1.1.2, §2.1; the oracle rejects one)."
+	"Leader readiness (§2.1) before state-dependent admission: the term this replica leads in, from its port, or nil when it leads none. A term it holds no block of yet gets one, its readiness entry (§1.1.1: a new leader commits a block of its own before it allocates anything), applied — with every entry before it — before it answers anything; where something waits on elapsed time then, waiting begins (§1.5; keepsTicking), where the reservations run low a further range is asked for (askForFurtherRanges, TM4's slice 4f5), the identity authority is asked for the runs of sessions closed there unless the leader asked at its election in this term already, the count of closures starting from that request (§1.5 L882: a new leader asks once at the start of its term; certifier beginTerm:, which keeps what the election began, askForCertificationIfDue; TM6's slices 6c and 6n), and the dispatch of the outbox is taken up afresh, from the applied state and the journal (dispatcher beginTerm, dispatchDue; TM6's slice 6h). The block lies above every block of the home in the voter's log: the replica first applies what its voter knows committed, then asks it for the blocks after that (blocksOf:after:), entries of earlier terms that commit with its own first entry although the new leader does not know it yet, so that the block is disjoint from every earlier one by the committed order of the blocks (§1.1.1; tessera_nodes.rs found two blocks of one range under load, 2026-12-03). A voter whose log dropped those entries meanwhile (#compacted) leaves the replica unready this time. A block the voter's store has no room for in the readiness reserve (TesseraLogExhausted, §2.4) leaves the replica unready, and the refusal goes on. The leader's cache of verified objects and facts is lost when a replica that led finds it leads none, and when it comes to lead in another term (TesseraAttemptQueue forgetCache; §1.2 rule 8, 'A leader change may lose everything staged'; TM5's slice 5f). The port's leader ticks only once it is ready; under the ledger options #ticksAtItsStart and #anchorsAtTheNewLeadersFirstTick it also ticks at its start, before its block, as §1.5 allows ('A commit': a new leader's first tick, whose committed position does not cover a compaction that commits with it; §7.3 L2537; TM6's slice 6n; TesseraHomeConfiguration ledgerVariant) — once the home exists: a tick before the home's creation is no entry of it (§1.1.2, §2.1; the oracle rejects one). A home behind its fence (isBehindItsFence; TM9's slice 9c) is not ready, whoever leads it: it commits its fence (installFence:) and nothing else, no block, closure, tick or checkpoint, since only the fence says which sessions are incomplete, and what is compacted before it would be taken for complete. Where the voter's log holds entries of the home that the leader does not know to be committed, the fence may be among them, as after a restart of the whole group: a NoOp of the leader's own term settles it."
 	| term pending |
 	quarantined ifNotNil: [ ^ nil ].
 	term := log leaderTermFor: leaderTerm.
@@ -835,8 +837,10 @@ TesseraHome >> ensureReady [
 	quarantined ifNotNil: [ ^ nil ].
 	pending := log blocksOf: configuration home after: appliedIndex.
 	pending = #compacted ifTrue: [ ^ nil ].
+	self isBehindItsFence ifTrue: [
+		(log holdsEntryOf: configuration home after: appliedIndex except: #()) ifTrue: [ self commitNoOp ].
+		self isBehindItsFence ifTrue: [ ^ nil ] ].
 	leaderTerm := term.
-	self isBehindItsFence ifTrue: [ ^ term ].
 	(root notNil and: [ #(#ticksAtItsStart #anchorsAtTheNewLeadersFirstTick) includes: configuration ledgerVariant ]) ifTrue: [ self proposeTick ].
 	[ self commitBlockAbove: blocks asArray , (pending collect: [ :each | ((TesseraTce decode: each) copyFrom: 3 to: 7) asArray ]) asArray ]
 		on: TesseraLogExhausted
@@ -958,7 +962,9 @@ TesseraHome >> receive: aDelivery [
 	| request operation key binding keyDigest kind |
 	request := aDelivery first.
 	operation := aDelivery at: 2.
-	self admitsNothing ifTrue: [ ^ self answerUnreconciled: aDelivery ].
+	self admitsNothing ifTrue: [
+		self worldReady.
+		self admitsNothing ifTrue: [ ^ self answerUnreconciled: aDelivery ] ].
 	operation = #query: ifTrue: [ ^ self place: aDelivery kind: #query key: (TesseraSha384 digestOf: request) digest: nil ].
 	operation = #closeSession: ifTrue: [ ^ self receiveClose: aDelivery ].
 	operation = #observePublication: ifTrue: [ ^ self holdPublicationRequest: aDelivery ].
@@ -1113,7 +1119,9 @@ TesseraHome >> worldServe: someDeliveries [
 					strict do: [ :each | self receive: each ].
 					self serveNext ]
 				ifFalse: [
-					strict do: [ :each | self answer: (each at: 3) with: (TesseraResponse redirect: log leaderHint) ].
+					self leadsBehindItsFence
+						ifTrue: [ strict do: [ :each | self answerUnreconciled: each ] ]
+						ifFalse: [ strict do: [ :each | self answer: (each at: 3) with: (TesseraResponse redirect: log leaderHint) ] ].
 					self redirectQueue ] ].
 		log yieldServing: self hasWork ]
 		on: TesseraCrash
@@ -1272,7 +1280,7 @@ TesseraHome >> lostLeadershipResponseFor: aGroup [
 { #category : #serving }
 TesseraHome >> openIfLeading [
 	"The root's reference once the home is open; opened here (open) when this replica leads and finds no root after its readiness; nil when it leads no term, nothing done. So the nodes of a group, each asking its own replica, open the home once, on whichever leads (slice 3c). A leadership lost while the opening's entry waits answers nil: if the entry committed, the next leader's readiness applies it; so does an entry the voter's store has no room for (§2.4), which is asked for again."
-	root ifNotNil: [ ^ self rootReference ].
+	(root notNil and: [ self isBehindItsFence not ]) ifTrue: [ ^ self rootReference ].
 	^ [ self ensureReady isNil
 			ifTrue: [ nil ]
 			ifFalse: [ root isNil ifTrue: [ self open ] ifFalse: [ self rootReference ] ] ]
@@ -1382,6 +1390,7 @@ TesseraHome >> wake: aToken [
 	aToken first = #staging ifTrue: [ ^ self stagingDeadline: aToken last ].
 	aToken first = #probe ifTrue: [ ^ self probeDeadline: aToken last ].
 	aToken first = #certify ifTrue: [ ^ self certifyWake: aToken last ].
+	aToken first = #fences ifTrue: [ ^ self followFences ].
 	aToken first = #dispatch ifTrue: [ ^ self dispatchWake: aToken last ].
 	(waiting and: [ aToken first = tickEpoch ]) ifFalse: [ ^ self ].
 	(leaderTerm notNil and: [ (log leaderTermFor: leaderTerm) = leaderTerm and: [ self keepsTicking ] ])
@@ -1397,6 +1406,9 @@ TesseraHome >> wake: aToken [
 TesseraHome >> led [
 	"This replica's voter was elected. Where something waits, or the home dispatches its outbox and holds items (TM6's slice 6h), or its voter's log holds entries of the home that it cannot know to be committed and after which something may wait (holdsUndecidedWork), the new leader becomes ready at once — its readiness entry, with which the entries before it are committed and applied (§2.1), then waiting begins (§1.5: at the start of a term where something waits then) and the dispatch is taken up —; where it holds a copy of a cut not yet known to qualify it asks after the copies (qualify:); where completions or closures wait for inclusion it cuts a checkpoint within half the inclusion lag bound (scheduleCheckpoint); and it asks the identity authority for the runs closed there, ready or not (askForCertificationAtElection; §1.5 L882; TM6's slice 6n); otherwise nothing changes until a delivery needs readiness. The broken variant #doublesFromTheTermsStart becomes ready, and ticks, at once whatever waits (keepsTicking)."
 	quarantined ifNotNil: [ ^ self ].
+	self admitsNothing ifTrue: [
+		self worldReady.
+		self followFences ].
 	(self keepsTicking or: [ (configuration dispatchesItems and: [ outbox notEmpty ]) or: [ self holdsUndecidedWork ] ]) ifTrue: [ self worldReady ].
 	storedCut > (qualified ifNil: [ 0 ] ifNotNil: [ :known | known first ]) ifTrue: [
 		self worldReady ifTrue: [ self qualify: storedCut ] ].
@@ -2102,7 +2114,7 @@ TesseraHome >> askForFurtherRanges [
 	  { #effectIds. 5. configuration blockEffects. configuration lowEffect <= configuration highEffect } } do: [ :each | | high |
 		high := blocks inject: 0 into: [ :max :block | max max: (block at: (each at: 2)) ].
 		((each at: 4) and: [ (self unusedOf: each first above: high) < ((each at: 3) * TesseraProfile furtherRangeBlocks) ])
-			ifTrue: [ log wantRange: { configuration home. each first. (self rangesOf: each first) size + 1 } asReadOnlyCopy ] ]
+			ifTrue: [ log wantRange: { configuration home. each first. (self rangesOf: each first) size + 1. configuration incarnation } asReadOnlyCopy ] ]
 ]
 
 { #category : #allocating }
@@ -2133,7 +2145,7 @@ TesseraHome >> commitRange: aGrant [
 			ifTrue: [ nil ]
 			ifFalse: [
 				number = ((self rangesOf: kind) size + 1)
-					ifTrue: [ self commit: (TesseraTce encode: (TesseraHomeEntries rangeHome: configuration home kind: kind incarnation: 1 number: number range: (aGrant at: 3))) type: #rangeReservation ]
+					ifTrue: [ self commit: (TesseraTce encode: (TesseraHomeEntries rangeHome: configuration home kind: kind incarnation: configuration incarnation number: number range: (aGrant at: 3))) type: #rangeReservation ]
 					ifFalse: [ nil ] ] ]
 		on: TesseraLeadershipLost, TesseraLogExhausted
 		do: [ :e | e return: nil ]
@@ -4204,6 +4216,13 @@ TesseraHome >> isBehindItsFence [
 ]
 
 { #category : #restoration }
+TesseraHome >> leadsBehindItsFence [
+	"Whether this replica leads its group and is not ready for want of the fence alone (ensureReady, told before): it may commit the fence, and it answers that it knows nothing yet (answerUnreconciled:). Not where the home's checkpoint cannot be read."
+	(quarantined notNil or: [ (log leaderTermFor: leaderTerm) = #notLeader ]) ifTrue: [ ^ false ].
+	^ self isBehindItsFence and: [ (log blocksOf: configuration home after: appliedIndex) ~= #compacted ]
+]
+
+{ #category : #restoration }
 TesseraHome >> admitsNothing [
 	"Whether the home waits for its fence or for its recovered baseline (§6.4.3, steps 3 to 6)."
 	^ self isBehindItsFence or: [ recovery notNil and: [ recovery isDeclared not ] ]
@@ -4211,18 +4230,19 @@ TesseraHome >> admitsNothing [
 
 { #category : #restoration }
 TesseraHome >> answerUnreconciled: aDelivery [
-	"What a home answers before its recovered baseline, committing nothing and looking at nothing that it holds (the decision T94): a strict read Unavailable(Unreconciled); a request that changes something, and a request to close a session, NotAdmitted(Unreconciled) under a session above the fence, which no earlier lineage can have admitted; the same under an older session, and every status lookup, also of a key whose answer the restored state holds, OutcomeUnknown. Before the fence is installed the home cannot tell the two apart, and all of these are OutcomeUnknown. A request for an observation of publication is sent again (a redirect); a key or a close that is malformed is answered so."
+	"What a home answers before its recovered baseline, committing nothing and looking at nothing that it holds (the decision T94): a strict read Unavailable(Unreconciled); a request that changes something, and a request to close a session, NotAdmitted(Unreconciled) under a session above the fence, which no earlier lineage can have admitted; the same under an older session, and every status lookup, also of a key whose answer the restored state holds, OutcomeUnknown. Before the fence is installed the home cannot tell the two apart, and all of these are OutcomeUnknown. A request for an observation of publication is sent again (a redirect); a key or a close that is malformed is answered so. After the fence the leader alone answers, once it is ready: another replica may not have applied the baseline yet, and what its leader admitted since."
 	| request operation delivery session |
 	request := aDelivery first.
 	operation := aDelivery at: 2.
 	delivery := aDelivery at: 3.
 	operation = #query: ifTrue: [ ^ self answer: delivery with: (TesseraResponse unavailable: #Unreconciled) ].
-	operation = #observePublication ifTrue: [ ^ self answer: delivery with: (TesseraResponse redirect: log leaderHint) ].
+	operation = #observePublication: ifTrue: [ ^ self answer: delivery with: (TesseraResponse redirect: log leaderHint) ].
 	(self isBehindItsFence or: [ operation = #lookUp: ]) ifTrue: [ ^ self answer: delivery with: TesseraResponse outcomeUnknown ].
 	session := operation = #closeSession:
 		ifTrue: [ request session ]
 		ifFalse: [ (self keyFrom: request key) ifNotNil: [ :key | key at: 5 ] ].
 	session isInteger ifFalse: [ ^ self answer: delivery with: (TesseraResponse malformed: 'a key that is malformed, past the key bound or not of this home, or a close that names no session') ].
+	leaderTerm isNil ifTrue: [ ^ self answer: delivery with: (TesseraResponse redirect: log leaderHint) ].
 	self answer: delivery with: (session <= recovery lastFence ifTrue: [ TesseraResponse outcomeUnknown ] ifFalse: [ TesseraResponse notAdmitted: #Unreconciled ])
 ]
 
@@ -4235,6 +4255,41 @@ TesseraHome >> isIncompleteSession: aSession [
 { #category : #restoration }
 TesseraHome >> isIncomplete: aKey [
 	^ self isIncompleteSession: (aKey at: 5)
+]
+
+{ #category : #restoration }
+TesseraHome >> fencesStated: someBytes [
+	"The machine of this replica has the identity authority's statement of the fences, someBytes (type 4), which it asks for from its start until the lineage is in service (the approved formats, 7), and hands it to each home that it runs. Kept in memory while this home still needs it, by a follower too, which may lead later; then followed (followFences)."
+	self admitsNothing ifFalse: [ ^ self ].
+	fencesWord := someBytes.
+	self followFences
+]
+
+{ #category : #restoration }
+TesseraHome >> followFences [
+	"Where this replica leads a home that waits for its fence or its baseline, commit what the authority's last statement allows: the fence first (installFence:), and the baseline once it says that the lineage is in service (declareBaseline:); §6.4.3, steps 3 and 6. Tried again after a second where the entry found no room or the leadership was in doubt, since the statement is not sent again. A statement that is none of my lineage's is dropped: the machine asks for the next one."
+	fencesWord isNil ifTrue: [ ^ self ].
+	[ (self ensureReady isNil and: [ self leadsBehindItsFence ]) ifTrue: [ self installFence: fencesWord ].
+	(leaderTerm notNil and: [ self admitsNothing and: [ ((self fenceStatement: fencesWord) body at: 2) = 1 ] ]) ifTrue: [ self declareBaseline: fencesWord ] ]
+		on: TesseraTrustRefused, TesseraLeadershipLost, TesseraLogExhausted
+		do: [ :e |
+			(e isKindOf: TesseraTrustRefused)
+				ifTrue: [ fencesWord := nil ]
+				ifFalse: [
+					leaderTerm := nil.
+					waiting := false.
+					log wakeAfter: 1000000 token: { #fences } asReadOnlyCopy ].
+			e return: nil ].
+	self admitsNothing ifFalse: [ fencesWord := nil ]
+]
+
+{ #category : #world }
+TesseraHome >> worldFences: someBytes [
+	"The authority's statement of the fences, as a simulated world delivers it (fencesStated:), then the baton given back; a crash point ends the turn."
+	[ self fencesStated: someBytes.
+		log yieldServing: self hasWork ]
+		on: TesseraCrash
+		do: [ :e | e return: log crashed ]
 ]
 
 { #category : #restoration }
@@ -4251,11 +4306,11 @@ TesseraHome >> fenceStatement: someBytes [
 TesseraHome >> installFence: someBytes [
 	"Install the fences that the authority's statement someBytes lists into this home, before it answers anything (§6.4.3, step 3; SFN, TM9's slice 9c), and then make this leader ready, whose first block lies in the new allocation incarnation. They must hold the lineage of the applied state, unless the home begins here, and extend those that a restoration before installed. Refused with TesseraTrustRefused otherwise; nothing to do where the state is of my group's lineage. Answers the revision, or a redirect where this replica leads nothing."
 	| statement fences held isNew |
-	self ensureReady ifNil: [ ^ TesseraResponse redirect: log leaderHint ].
-	self isBehindItsFence ifFalse: [ ^ revision ].
+	self ensureReady ifNotNil: [ ^ revision ].
+	self leadsBehindItsFence ifFalse: [ ^ TesseraResponse redirect: log leaderHint ].
 	statement := self fenceStatement: someBytes.
 	fences := statement body first.
-	isNew := revision = 0.
+	isNew := configuration lowSerial = 1.
 	held := recovery ifNil: [ #() ] ifNotNil: [ :its | its fences ].
 	((isNew or: [ fences anySatisfy: [ :each | each first = self lineage ] ])
 		and: [ fences size > held size and: [ (fences copyFrom: 1 to: held size) asArray = held asArray ] ])
@@ -4270,7 +4325,6 @@ TesseraHome >> installFence: someBytes [
 			evidence: (TesseraSha384 digestOf: someBytes)
 			isNew: isNew))
 		type: #sessionControl.
-	leaderTerm := nil.
 	self ensureReady ifNil: [ ^ TesseraResponse redirect: log leaderHint ].
 	^ revision
 ]
@@ -4279,8 +4333,9 @@ TesseraHome >> installFence: someBytes [
 TesseraHome >> declareBaseline: someBytes [
 	"The authority's statement someBytes says that my lineage is in service: the recovered baseline is declared at this home, and it admits requests from now on (§6.4.3, step 6; BAS). Refused with TesseraTrustRefused where the statement does not say so, or lists other fences than the ones installed here. Answers the revision of the baseline, the first one where it is declared already."
 	| statement |
-	self ensureReady ifNil: [ ^ TesseraResponse redirect: log leaderHint ].
-	self isBehindItsFence ifTrue: [ ^ TesseraTrustRefused new signal: 'the fences are not installed yet' ].
+	self ensureReady ifNil: [
+		self isBehindItsFence ifTrue: [ ^ TesseraTrustRefused new signal: 'the fences are not installed yet' ].
+		^ TesseraResponse redirect: log leaderHint ].
 	recovery ifNil: [ ^ TesseraTrustRefused new signal: 'this home was not restored' ].
 	recovery isDeclared ifTrue: [ ^ recovery baseline ].
 	statement := self fenceStatement: someBytes.
@@ -4320,8 +4375,10 @@ TesseraHome >> proveNotAdmitted: someKeyBytes issuedIn: aLineage evidence: aDige
 { #category : #restoration }
 TesseraHome >> checkReconciling [
 	"nil where this replica leads a restored home whose fences are installed; the redirect to answer, or TesseraTrustRefused, otherwise."
-	self ensureReady ifNil: [ ^ TesseraResponse redirect: log leaderHint ].
-	(self isBehindItsFence or: [ recovery isNil ]) ifTrue: [ ^ TesseraTrustRefused new signal: 'this home has no fence installed' ].
+	self ensureReady ifNil: [
+		self isBehindItsFence ifTrue: [ ^ TesseraTrustRefused new signal: 'this home has no fence installed' ].
+		^ TesseraResponse redirect: log leaderHint ].
+	recovery isNil ifTrue: [ ^ TesseraTrustRefused new signal: 'this home was not restored' ].
 	^ nil
 ]
 
@@ -4333,8 +4390,9 @@ TesseraHome >> checkIssuer: aLineage of: aSession [
 
 { #category : #restoration }
 TesseraHome >> applyRecovery: anEntry [
-	"SFN, RCN and BAS (TesseraHomeEntries): what a restoration changes in the home's control state."
+	"SFN, RCN and BAS (TesseraHomeEntries): what a restoration changes in the home's control state. A leader that does not know its predecessor's SFN or BAS to be committed proposes one of its own, and requests may stand between the two in the log: the second changes nothing, or it would take the return to service back."
 	anEntry first = 106 ifTrue: [ ^ self applyFence: anEntry ].
+	(anEntry first = 108 and: [ recovery isDeclared ]) ifTrue: [ ^ revision ].
 	revision := revision + 1.
 	anEntry first = 108
 		ifTrue: [ recovery := recovery declaredAt: revision ]
@@ -4348,6 +4406,7 @@ TesseraHome >> applyRecovery: anEntry [
 TesseraHome >> applyFence: anEntry [
 	"SFN: the home is of the entry's lineage from this revision on. Every session at or below the last fence is closed against new admission, those not closed yet by one range closure, which is no certified coverage: that comes from the authority as ever. Their table is incomplete but for what an earlier restoration settled (TesseraRecovery), or complete for every one of them where the home begins here: nothing can have been admitted at it before (§6.4.3, 'The session fence'). The reservations of the old allocation incarnation are abandoned."
 	| fences fresh |
+	(recovery notNil and: [ recovery lineage >= (anEntry at: 3) ]) ifTrue: [ ^ revision ].
 	fences := anEntry at: 4.
 	revision := revision + 1.
 	fresh := (TesseraIdRuns from: 1 to: fences last last) difference: self closedOrRetiredRuns.

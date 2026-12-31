@@ -152,10 +152,10 @@ TesseraBackup >> statement: someBytes type: aType lineage: aLineage signer: aCre
 
 { #category : #restoring }
 TesseraBackup >> copiesAtMyEndFor: someConfigurations [
-	"{ home. cut. C. content } of each of my homes as of my position: its copy, with every entry after it applied as a replica applies it (§2.2). someConfigurations are the homes' (TesseraHomeConfiguration), which name their classes. The same bytes come out wherever this is done, so that the new voters begin alike. TesseraTrustRefused where an entry does not apply: what a group committed always does."
+	"{ home. cut. C. content } of each of my homes as of my position: its copy, with every entry after it applied as a replica applies it (§2.2). someConfigurations are the homes' (TesseraHomeConfiguration), which name their classes; the entries are applied under the name of the log they come from, which stands in the identifiers of their transitions. The same bytes come out wherever this is done, so that the new voters begin alike. TesseraTrustRefused where an entry does not apply: what a group committed always does."
 	^ (copies collect: [ :copy | | configuration home content |
 		configuration := someConfigurations detect: [ :each | each home = copy first ] ifNone: [ ^ TesseraTrustRefused new signal: 'home ' , copy first printString , ' of the backup has no configuration here' ].
-		home := TesseraHome newActorBehaviour: { configuration. TesseraBackupLog of: self }.
+		home := TesseraHome newActorBehaviour: { (entries isEmpty ifTrue: [ configuration ] ifFalse: [ configuration inGroup: (self class entryFrom: entries first) group ]). TesseraBackupLog of: self }.
 		home applyThrough: description position first.
 		content := home checkpointBytes.
 		((TesseraTce decode: content) at: 3) = description position first ifFalse: [
@@ -169,7 +169,7 @@ TesseraBackup >> install: someCopies in: aStore by: aWriter [
 	| index term |
 	index := description position first.
 	term := description position last.
-	(aStore base = index and: [ (aStore termAt: index) = term ]) ifTrue: [ ^ index ].
+	(self isInstalled: someCopies in: aStore) ifTrue: [ ^ index ].
 	(aStore base = 0
 		and: [ aStore lastIndex = 0
 		and: [ aStore isRestoring not
@@ -180,6 +180,16 @@ TesseraBackup >> install: someCopies in: aStore by: aWriter [
 	aStore termAndVote first = term ifFalse: [ aStore setTerm: term vote: nil by: aWriter ].
 	aStore installSnapshot: someCopies cut: index term: term by: aWriter.
 	^ index
+]
+
+{ #category : #restoring }
+TesseraBackup >> isInstalled: someCopies in: aStore [
+	"Whether aStore is as install:in:by: leaves it: a log that begins after my position and holds nothing, my position's term and no vote, no record of eligibility, which a voter writes once it has a lease, and exactly someCopies. An old voter's store may begin at the same position, and is none."
+	| held |
+	(aStore base = description position first and: [ aStore lastIndex = aStore base and: [ (aStore termAt: aStore base) = description position last ] ]) ifFalse: [ ^ false ].
+	(aStore termAndVote asArray = { description position last. nil } and: [ aStore eligibility isNil and: [ aStore isRestoring not ] ]) ifFalse: [ ^ false ].
+	held := aStore snapshotCopies.
+	^ (held collect: [ :each | (each copyFrom: 1 to: 3) asArray ]) asArray = (someCopies collect: [ :each | (each copyFrom: 1 to: 3) asArray ]) asArray
 ]
 
 { #category : #initialization }

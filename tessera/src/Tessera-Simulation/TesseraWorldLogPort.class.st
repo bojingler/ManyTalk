@@ -124,7 +124,7 @@ TesseraWorldLogPort >> holdsEntryOf: aHome after: anIndex except: someTypes [
 
 { #category : #reservations }
 TesseraWorldLogPort >> wantRange: aRequest [
-	"Have the world ask the identity authority for a further range of the home's reservations, aRequest { home. kind. number } (TesseraHome askForFurtherRanges; TM4's slice 4f5), its answer delivered to this replica as worldRangeGranted:; nobody waits for it."
+	"Have the world ask the identity authority for a further range of the home's reservations, aRequest { home. kind. number. allocation incarnation } (TesseraHome askForFurtherRanges; TM4's slice 4f5), its answer delivered to this replica as worldRangeGranted:; nobody waits for it."
 	world send: #wantRange:replica:incarnation: withArguments: { aRequest. replica. incarnation } asReadOnlyCopy
 ]
 

@@ -482,3 +482,18 @@ TesseraLineagesTest >> testARestoredHomeHasNewRanges [
 	self assert: new first equals: old first last + 1.
 	self assert: (authority homeOfOid: (TesseraOids oidOfHome: 1 serial: 5)) equals: 1
 ]
+
+{ #category : #tests }
+TesseraLineagesTest >> testNoHomeIsLeftBehindUnsaidByTheFence [
+	"The reservation's answer names the homes that would be lost. One that was created after it, and one that a backup registered since holds, are in no answer: the fence is refused, and a new reservation says it."
+	| authority digest fence |
+	authority := self readyToFence.
+	digest := (self backupOf: #(1) group: 1 lineage: 1 at: 5) digest.
+	fence := [ :key | self refusalOf: [ authority fenceLineage: 1 caller: self operator key: (self bytes: key) ] ].
+	authority createHome.
+	self assert: ((fence value: 2) includesSubstring: 'home 2 was created since the reservation').
+	self assert: (authority reserveLineageFor: 1 groups: { { 2. self machinesOf: 2. digest } } caller: self operator key: (self bytes: 3)) last asArray equals: { 2 }.
+	self register: (self backupOf: #(2) group: 1 lineage: 1 at: 9) at: authority.
+	self assert: ((fence value: 2) includesSubstring: 'home 2 stands in a registered backup').
+	self assert: authority lineage equals: 1
+]

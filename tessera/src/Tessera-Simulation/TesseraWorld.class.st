@@ -18,11 +18,13 @@ Renewals and a rise of the floor (TM5's slice 5e4b; §6.5.3; §1.2 rule 5, 'When
 
 The test journal and recipient of NonProduction mode (TM6's slice 6h; §6.4.1, §6.4.2, §6.4.5): told to use them (useDispatch:seed:, the recipient #idempotent, #nonIdempotent or #seenBeforeCreate), a world holds a TesseraWorldDispatch (dispatch), which keeps a TesseraTestJournal and a TesseraTestRecipient as the world's own objects — mutable, they never cross to the test —, kept across every crash and restart of the homes, as a journal outside image rollback is. A leader's request to either (its port's wantDispatch:, carried by wantDispatch:replica:incarnation:) arrives after a network delay from the component's own seeded generator ({ #dispatchCall. replica. incarnation. request. sent }), is performed there and noted in the world's log for the history ({ time. #dispatch. home. target. operation. arguments. answer }, the format's journal and recipient events, version 9; a call to the recipient with its attempt and the time it was sent, version 12), and its answer goes back after another delay ({ #dispatched. replica. incarnation. { token. answer } }, worldDispatched:). Faults are events: { #journal. #unavailable } and #available, #loseReply and #ambiguous for the next answer, the same for { #recipient. ... }, { #recipient. #crashBetweenSeenAndCreate } for the defect's recipient, and { #reconcile. effectId. #resolve or #another }, the test as the operator (§6.4.5 L1796). dispatchReport, journalRecordOf: and ordersOf: read the component for the cases. Without it a leader's requests go nowhere, as in Phase 0a.
 
-Leaders that do not stay (TM6's slice 6d2b; §7.3 L2525 to L2530): a voter's timer starts at its boot base, 0 unless timerBase:node: set another while the voter was down (bootBaseOf:; a clock is { origin. reading. rate } and, once a base was set or the voter booted, { origin. reading. rate. bootBase }), so that each new leader's timer may start far above or far below the last one's without a running timer ever jumping, which a lease holder measuring on its voter's timer could not bear. A replica's wake runs on its voter's timer, as a real home's runs on the oscillator its timer reads (wake:incarnation:afterReading:token:, through tickOf:node:): before, a leader fast by the rate bound ticked a hundredth late by its own timer. The log notes each tick a leader appends, { time. node. #tickProposed. home. index. term. reading }, and a voter's timer reading whenever it steps down, stops or crashes, { time. node. #reading. reading }, from which a run reads each term's waiting tail on the leader's own timer (TesseraChurnCase tails). A delayed anchor (§7.3 L2532 to L2537): { #holdOnProposal. code. kind. ticks } arms a hold that starts as the first group's leader appends an entry whose record's code is code — 76 for a session's compaction (SRT), 73 for an inclusion record (INC) —: every other voter of the group has its validation stalled for ticks (kind #validation: no majority holds the entry eligible until then, a late commit), or its acknowledgments slowed by ticks for that long (#acks: a majority holds it eligible at once, and the leader learns of it ticks later, late knowledge), or its eligibility held from the entry's index on for that long while it votes, campaigns and may lead (#eligibility: L2537's late commit across a change of leader, no majority holding the entry or any after it eligible in its term or the next; TesseraRaftNode holdEligibilityFrom:, lifted by the event { #releaseEligibility. node. incarnation }, endEligibilityHold:; TM6's slice 6n). holds keeps the armed ones by code until they fire, once each, and the log notes { time. #fault. #holdOnProposal. code. index. kind } as one fires (fireHoldFor:payload:at:)."
+Leaders that do not stay (TM6's slice 6d2b; §7.3 L2525 to L2530): a voter's timer starts at its boot base, 0 unless timerBase:node: set another while the voter was down (bootBaseOf:; a clock is { origin. reading. rate } and, once a base was set or the voter booted, { origin. reading. rate. bootBase }), so that each new leader's timer may start far above or far below the last one's without a running timer ever jumping, which a lease holder measuring on its voter's timer could not bear. A replica's wake runs on its voter's timer, as a real home's runs on the oscillator its timer reads (wake:incarnation:afterReading:token:, through tickOf:node:): before, a leader fast by the rate bound ticked a hundredth late by its own timer. The log notes each tick a leader appends, { time. node. #tickProposed. home. index. term. reading }, and a voter's timer reading whenever it steps down, stops or crashes, { time. node. #reading. reading }, from which a run reads each term's waiting tail on the leader's own timer (TesseraChurnCase tails). A delayed anchor (§7.3 L2532 to L2537): { #holdOnProposal. code. kind. ticks } arms a hold that starts as the first group's leader appends an entry whose record's code is code — 76 for a session's compaction (SRT), 73 for an inclusion record (INC) —: every other voter of the group has its validation stalled for ticks (kind #validation: no majority holds the entry eligible until then, a late commit), or its acknowledgments slowed by ticks for that long (#acks: a majority holds it eligible at once, and the leader learns of it ticks later, late knowledge), or its eligibility held from the entry's index on for that long while it votes, campaigns and may lead (#eligibility: L2537's late commit across a change of leader, no majority holding the entry or any after it eligible in its term or the next; TesseraRaftNode holdEligibilityFrom:, lifted by the event { #releaseEligibility. node. incarnation }, endEligibilityHold:; TM6's slice 6n). holds keeps the armed ones by code until they fire, once each, and the log notes { time. #fault. #holdOnProposal. code. index. kind } as one fires (fireHoldFor:payload:at:).
+
+A group restored from a backup (TM9's slice 9d; §6.4.3): restore:homes:storages:at:quota: begins my first group from a TesseraBackup in place of start, in a later recovery lineage, my time going on from that of the old lineage's world, which runs beside me over the same authority. A TesseraWorldRestoration (restoration) shows the voters' storages to the authority until the lineage is in service, and each statement of the fences that comes back goes to every replica of the voter as { #fences. replica. incarnation. bytes } (TesseraHome worldFences:); { #withholdFences. aBoolean } loses those statements. backupFrom: makes a backup of my first group from a voter's store."
 Class {
 	#name : #TesseraWorld,
 	#superclass : #IdentityObject,
-	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'groupNames', 'perGroup', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'configurations', 'homeOrder', 'directory', 'silent', 'slow', 'signsEach', 'fetches', 'observing', 'observationLog', 'slowAcks', 'deferred', 'heldObservations', 'heldFetches', 'dispatch', 'holds', 'lost', 'paused', 'once' ],
+	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'groupNames', 'perGroup', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'configurations', 'homeOrder', 'directory', 'silent', 'slow', 'signsEach', 'fetches', 'observing', 'observationLog', 'slowAcks', 'deferred', 'heldObservations', 'heldFetches', 'dispatch', 'holds', 'lost', 'paused', 'once', 'restoration' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -58,6 +60,7 @@ TesseraWorld >> boot: aNode [
 	node isToldOfLosses: once.
 	nodes at: aNode put: node.
 	(leases notNil and: [ number = 1 ]) ifTrue: [ leases boot: aNode node: node incarnation: incarnation ].
+	restoration ifNotNil: [ restoration boot: aNode ].
 	(self homesOfGroup: number) do: [ :each | self spawnHome: each on: aNode ].
 	actions := OrderedCollection new.
 	node start: time random: random into: actions.
@@ -146,6 +149,8 @@ TesseraWorld >> handle: anEvent [
 	anEvent first = #observed ifTrue: [ ^ self tellHome: anEvent selector: #worldObserved:token: arguments: { anEvent at: 4. anEvent at: 5 } ].
 	anEvent first = #lookedUp ifTrue: [ ^ self tellHome: anEvent selector: #worldLookedUp:token: arguments: { anEvent at: 4. anEvent at: 5 } ].
 	anEvent first = #floor ifTrue: [ ^ self tellHome: anEvent selector: #worldRaiseFloor: arguments: { anEvent at: 4 } ].
+	anEvent first = #fences ifTrue: [ ^ self tellHome: anEvent selector: #worldFences: arguments: { anEvent at: 4 } ].
+	(restoration notNil and: [ #(#showStorage #storageShown #fencesWord) includes: anEvent first ]) ifTrue: [ ^ restoration handle: anEvent ].
 	anEvent first = #probe ifTrue: [ ^ self probe: (anEvent at: 3) at: (anEvent at: 2) ].
 	anEvent first = #rate ifTrue: [ ^ self setRate: (anEvent at: 3) of: (anEvent at: 2) ].
 	anEvent first = #checkpoint ifTrue: [ ^ self checkpointAt: (anEvent at: 2) ].
@@ -175,6 +180,7 @@ TesseraWorld >> inject: aFault [
 		((homes includesKey: replica) and: [ self isUp: (aFault at: 2) ]) ifFalse: [ ^ self ].
 		busy := replica.
 		^ (homes at: replica) send: #worldDiverge: withArguments: { aFault at: 3 } asReadOnlyCopy ].
+	(restoration notNil and: [ aFault first = #withholdFences ]) ifTrue: [ ^ restoration withhold: (aFault at: 2) ].
 	aFault first = #rebuild ifTrue: [
 		self crash: (aFault at: 2).
 		(stores at: (aFault at: 2)) rebuild.
@@ -780,6 +786,53 @@ TesseraWorld >> retainedVoters [
 	^ (voters collect: [ :each | TesseraRetainedVoter node: each store: (stores at: each) ]) asArray asReadOnlyCopy
 ]
 
+{ #category : #restoration }
+TesseraWorld >> backupFrom: aNode [
+	"A backup of the first group (TesseraBackup; §6.4.3; TM9's slice 9d) through what its voter aNode knows to be committed, as a replica there makes it from the voter's store, asked while no run is under way."
+	| issuer |
+	issuer := TesseraCredential fromSigned: configuration credential.
+	^ TesseraBackup of: (stores at: aNode) through: (nodes at: aNode) commitIndex deployment: issuer deployment lineage: configuration lineage group: leases groupNumber timeline: configuration timeline suite: issuer suiteNumber
+]
+
+{ #category : #restoration }
+TesseraWorld >> restore: aBackup homes: someConfigurations storages: someStorages at: aTime quota: aByteCount [
+	"In place of start, after useAuthority:seed:timing:, whose authority has fenced the lineage before: begin the first group from aBackup (§6.4.3, step 3; TM9's slice 9d). My time goes on from aTime, the time of the old lineage's world, so that the two may run side by side over one authority; each voter's store takes the state at the backup's end (TesseraBackup install:in:by:); someConfigurations are those of its homes in the new lineage, which my directory records at a placement generation above any of the old one's; and someStorages, 16 bytes a voter, are the storages that the authority confirmed the backup to. Then the voters start, none of them leased before the authority's wait has ended (TesseraWorldRestoration)."
+	| copies |
+	time := aTime.
+	horizon := aTime.
+	clocks at: #authority put: { aTime. aTime * 1000. 1 }.
+	configuration := someConfigurations first.
+	groupNames := { configuration group }.
+	directory inLineage: configuration lineage.
+	someConfigurations do: [ :each |
+		directory record: each home group: each group serials: { each lowSerial. each highSerial }.
+		configurations at: each home put: each.
+		homeOrder add: each home ].
+	copies := aBackup copiesAtMyEndFor: someConfigurations.
+	restoration := TesseraWorldRestoration world: self leases: leases storages: someStorages.
+	voters do: [ :each | | store |
+		store := TesseraMemoryStore node: each quota: aByteCount.
+		store attach: 0.
+		aBackup install: copies in: store by: 0.
+		store detach: 0.
+		stores at: each put: store ].
+	seen := aBackup description position first.
+	voters do: [ :each | self boot: each ].
+	^ voters size
+]
+
+{ #category : #restoration }
+TesseraWorld >> storageOf: aNode [
+	"The storage that the authority confirmed the voter's backup to, which its requests for leases name; nil in a world that was not restored."
+	^ restoration ifNotNil: [ :its | its storageOf: aNode ]
+]
+
+{ #category : #restoration }
+TesseraWorld >> restorationLog [
+	"What the voters asked the authority for until their lineage was in service (TesseraWorldRestoration log)."
+	^ restoration isNil ifTrue: [ #() ] ifFalse: [ restoration log ]
+]
+
 { #category : #leases }
 TesseraWorld >> storeOf: aNode [
 	"The voter's store, which a crash keeps."
@@ -824,8 +877,8 @@ TesseraWorld >> putOffForSuspension: anEvent [
 TesseraWorld >> nodeOfEvent: anEvent [
 	"The voter an event is for — a message's destination, the voter named by a timer or a holder's event, or the voter of the replica an event for a replica names — or nil for the world's own (faults, callers' replies, the authority's traffic, the journal's and the recipient's calls)."
 	anEvent first = #net ifTrue: [ ^ anEvent at: 3 ].
-	(#(#timer #leaseGrant #leaseDue #validate #releaseEligibility) includes: anEvent first) ifTrue: [ ^ anEvent at: 2 ].
-	(#(#deliver #arm #apply #answer #serve #probe #wake #checkpoint #led #rangeGrant #fetched #observed #lookedUp #floor #dispatched) includes: anEvent first) ifTrue: [ ^ (anEvent at: 2) first ].
+	(#(#timer #leaseGrant #leaseDue #validate #releaseEligibility #showStorage #fencesWord) includes: anEvent first) ifTrue: [ ^ anEvent at: 2 ].
+	(#(#deliver #arm #apply #answer #serve #probe #wake #checkpoint #led #rangeGrant #fetched #observed #lookedUp #floor #fences #dispatched) includes: anEvent first) ifTrue: [ ^ (anEvent at: 2) first ].
 	^ nil
 ]
 
@@ -1060,7 +1113,8 @@ TesseraWorld >> reply: aResponse delivery: anId replica: aReplica incarnation: a
 { #category : #homes }
 TesseraWorld >> spawnHome: aHome on: aNode [
 	"The replica of aHome on a voter's current incarnation, which reaches the voter through its world address."
-	homes at: (self replicaOf: aNode home: aHome) put: (TesseraHome spawnWith: (configurations at: aHome) log: (TesseraWorldAddress world: Actor current node: aNode home: aHome incarnation: (incarnations at: aNode)))
+	homes at: (self replicaOf: aNode home: aHome) put: (TesseraHome spawnWith: (configurations at: aHome) log: (TesseraWorldAddress world: Actor current node: aNode home: aHome incarnation: (incarnations at: aNode))).
+	restoration ifNotNil: [ restoration spawned: (self replicaOf: aNode home: aHome) ]
 ]
 
 { #category : #ports }
@@ -1093,7 +1147,7 @@ TesseraWorld >> storedCheckpointOf: aHome replica: aReplica incarnation: anIncar
 
 { #category : #homes }
 TesseraWorld >> wantRange: aRequest replica: aReplica incarnation: anIncarnation [
-	"A replica's request for a further range of its home's reservations, { home. kind. number } (TesseraHome askForFurtherRanges; TM4's slice 4f5): carried to the identity authority with the leases' traffic (TesseraWorldLeases want:replica:incarnation:), its answer delivered to the replica as worldRangeGranted:. The replica keeps the baton. Nothing for a replica whose incarnation is gone, or in a world without an authority."
+	"A replica's request for a further range of its home's reservations, { home. kind. number. allocation incarnation } (TesseraHome askForFurtherRanges; TM4's slice 4f5): carried to the identity authority with the leases' traffic (TesseraWorldLeases want:replica:incarnation:), its answer delivered to the replica as worldRangeGranted:. The replica keeps the baton. Nothing for a replica whose incarnation is gone, or in a world without an authority."
 	(self isCurrent: aReplica incarnation: anIncarnation) ifFalse: [ ^ self ].
 	leases ifNil: [ ^ self ].
 	leases want: aRequest replica: aReplica incarnation: anIncarnation
@@ -1253,7 +1307,8 @@ TesseraWorld >> setSeed: aSeed groups: aGroupCount voters: aCount timing: aTimin
 	slowAcks := Dictionary new.
 	heldObservations := Set new.
 	heldFetches := Dictionary new.
-	once := false
+	once := false.
+	restoration := nil
 ]
 
 { #category : #groups }

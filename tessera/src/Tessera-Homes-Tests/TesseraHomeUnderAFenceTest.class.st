@@ -337,12 +337,9 @@ TesseraHomeUnderAFenceTest >> testRestoringOnceMore [
 { #category : #tests }
 TesseraHomeUnderAFenceTest >> testAHomeThatBeginsInTheNewLineage [
 	"§7.6 L2705: it did not exist before, so that its table is complete for every session of an earlier lineage: a key under one was never admitted there."
-	| ranges |
-	ranges := self tell: #rangesOf: with: { 2 }.
-	configuration := self configurationOf: 2 oids: ranges first effects: ranges last.
-	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
-	home := TesseraHome spawnWith: configuration log: log.
+	self beginHome: 3.
 	self should: [ self ask: #open ] raise: TesseraEncodingError.
+	self assert: (self ask: #openIfLeading) isNil.
 	self ask: #installFence: with: { fence }.
 	rootRef := self ask: #open.
 	self ask: #declareBaseline: with: { self inService }.
@@ -460,4 +457,223 @@ TesseraHomeUnderAFenceTest >> testARestoredHomeDispatchesNothing [
 	self shouldnt: [ replica dispatchDue ] raise: Error.
 	replica instVarNamed: 'recovery' put: nil.
 	self should: [ replica dispatchDue ] raise: Error
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testAFenceOrABaselineCommittedAgainChangesNothing [
+	"A leader that does not know yet that its predecessor's fence, or its baseline, is committed proposes its own: the second entry stands in the log behind requests that the home admitted meanwhile. It takes nothing back, and the revision stays."
+	| again before |
+	self serve.
+	self assert: (self stock: 't1' as: dave) isCommitted.
+	before := self ask: #revision.
+	again := (((log request: #entriesFrom: with: 1) observation value) select: [ :each | #(106 108) includes: (TesseraTce decode: each payload) first ]) asArray.
+	self assert: again size equals: 2.
+	again do: [ :each | (log request: #propose:home:payload: withArguments: { #sessionControl. 1. each payload } asReadOnlyCopy) observation value ].
+	home := TesseraHome spawnWith: configuration log: log.
+	self ask: #recover.
+	self assert: (self ask: #revision) equals: before.
+	self assert: (self stock: 't2' as: dave) isCommitted.
+	self assert: self count result equals: 15.
+	self assert: (self stock: 'new' as: alice) kind equals: #outcomeUnknown
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testALeaderWhoseFenceWasItsPredecessorsTakesABlockOfItsOwn [
+	"§1.1.1. The leader answered while it was behind its fence. Then the fence that a leader before it had proposed is committed with an entry of another home, and applied. The leader still has to commit a block of its own term before it runs anything."
+	| written kinds |
+	self assert: (self ask: #ensureReady) isNil.
+	self assert: self count text equals: #Unreconciled.
+	written := TesseraTce encode: (TesseraHomeEntries
+		fenceHome: 1
+		lineage: 2
+		fences: (TesseraStatement fromSigned: fence) body first
+		serials: { configuration lowSerial. configuration highSerial }
+		effects: { configuration lowEffect. configuration highEffect }
+		evidence: (TesseraSha384 digestOf: fence)
+		isNew: false).
+	(log request: #propose:home:payload: withArguments: { #sessionControl. 1. written } asReadOnlyCopy) observation value.
+	self ask: #applyThrough: with: { self entries }.
+	self ask: #declareBaseline: with: { self inService }.
+	self assert: (self stock: 't1' as: dave) isCommitted.
+	kinds := (((log request: #entriesFrom: with: 1) observation value) collect: [ :each | (TesseraTce decode: each payload) first ]) asArray.
+	self assert: (kinds copyFrom: (kinds indexOf: 106) to: kinds size) asArray equals: { 106. 68. 108. 64 }
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> beginHome: aHome [
+	"home is the first replica of aHome, which the authority knows in the present lineage, over a log of its own."
+	| ranges |
+	self tell: #ensureGenesisHomes: with: { aHome }.
+	ranges := self tell: #rangesOf: with: { aHome }.
+	configuration := self configurationOf: aHome oids: ranges first effects: ranges last.
+	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
+	home := TesseraHome spawnWith: configuration log: log
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> startAgain [
+	"home is a replica of a group whose every machine started again: its log holds what it held, and its voter knows none of it to be committed until an entry of its own is."
+	home := TesseraHome spawnWith: configuration log: (TesseraUndecidedAddress log: log decided: 0).
+	self ask: #led
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> passADay: aBoolean [
+	"What a leader does by itself once closures were committed: the authority's certification of the closed runs is committed, and where aBoolean says so a checkpoint is cut and included, more than a day is credited, and the compaction is due."
+	| token cut |
+	self ask: #ensureReady.
+	self ask: #askForCertificationAtElection.
+	token := (self ask: #certificationReport) last.
+	self ask: #certified: with: { { token. (self tell: #closedRunsFrom:limit: with: { 1001. 10 }) first. false } }.
+	aBoolean ifFalse: [ ^ self ].
+	cut := self entries.
+	self ask: #checkpoint.
+	self ask: #commit:type: with: { TesseraTce encode: (TesseraHomeEntries inclusionHome: 1 cut: cut sum: #[1] holders: #(1 2) committed: cut + 1 reading: 0). #tick }.
+	self ask: #commit:type: with: { TesseraTce encode: (TesseraHomeEntries tickHome: 1 committed: cut + 2 reading: 200000000000). #tick }.
+	self ask: #compactDue
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testALeaderBehindItsFenceCommitsNothingElse [
+	"Only the fence says which sessions are incomplete. A session that was closed, certified and compacted before it would be taken for complete, and a key that the old lineage ran under it be answered as one that never ran. (Found by an independent reader.)"
+	| before |
+	before := self entries.
+	self passADay: false.
+	self ask: #checkpoint.
+	self assert: self entries equals: before
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testNoIncompleteSessionIsCompactedOnceTheFenceIsInstalled [
+	"§6.4.4: 'A session whose table is incomplete MUST NOT be compacted'."
+	self ask: #installFence: with: { fence }.
+	self passADay: true.
+	self ask: #declareBaseline: with: { self inService }.
+	{ alice. carol } do: [ :each | self assert: (self lookUp: 'lost' as: each) kind equals: #outcomeUnknown ]
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testAHomeWhoseStateIsLostIsNoNewOne [
+	"Home 2 existed in lineage 1 and stands in no backup. The deployment was told so and went on. The home begins empty, and what was admitted at it nobody knows: OutcomeUnknown, where a home that never existed says ClosedSession. The authority gave it its first reservations before, so that these are not its first."
+	self beginHome: 2.
+	self passADay: false.
+	self ask: #installFence: with: { fence }.
+	rootRef := self ask: #open.
+	self ask: #declareBaseline: with: { self inService }.
+	{ alice. carol } do: [ :each | self assert: (self lookUp: 't1' as: each) kind equals: #outcomeUnknown ].
+	self assert: (self stock: 't1' as: dave) isCommitted
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testARequestForAnObservationIsSentAgain [
+	"Before the fence and before the baseline: the observer is sent back to the group's leader, and asks again."
+	| request |
+	request := TesseraObservationRequest requester: 7 timeline: 1 oids: { rootRef oid }.
+	self assert: (self ask: #alone:operation: with: { request. #observePublication: }) kind equals: #redirect.
+	self ask: #installFence: with: { fence }.
+	self assert: (self ask: #alone:operation: with: { request. #observePublication: }) kind equals: #redirect
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testNothingComesOutAsTheHomeIsOpened [
+	"openIfLeading is what a node asks until it has an answer, and hands to callers as the home's root."
+	self assert: (self ask: #openIfLeading) isNil.
+	self ask: #installFence: with: { fence }.
+	self assert: (self ask: #openIfLeading) oid equals: rootRef oid
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testAGroupThatStartsAgainServesAsBefore [
+	"Fence, baseline and dave's request are committed, and every machine starts again: the leader does not know that its own fence is committed. An entry of its term settles that, and nobody has to install anything."
+	| before baseline |
+	self serve.
+	baseline := (self ask: #recovery) baseline.
+	self assert: (self stock: 't1' as: dave) isCommitted.
+	before := self entries.
+	self startAgain.
+	self assert: (self stock: 't1' as: dave) isCommitted.
+	self assert: (self stock: 'new' as: alice) kind equals: #outcomeUnknown.
+	self assert: { (self ask: #recovery) baseline. self entries - before } equals: { baseline. 3 }.
+	self startAgain.
+	self ask: #installFence: with: { fence }.
+	self assert: (self stock: 't1' as: dave) isCommitted.
+	self assert: (self lookUp: 'lost' as: carol) kind equals: #outcomeUnknown.
+	self assert: (self ask: #recovery) baseline equals: baseline
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testOnlyALeaderThatIsReadyAnswersBeforeTheBaseline [
+	"NotAdmitted is proof. A replica that has not applied the baseline yet may not have applied dave's request either, which its leader answered; it sends the caller on."
+	self ask: #installFence: with: { fence }.
+	home := TesseraHome spawnWith: configuration log: (TesseraUndecidedAddress log: log following: self entries).
+	self ask: #recover.
+	self assert: { (self stock: 't1' as: dave) kind. (self close: dave) kind } equals: { #redirect. #redirect }.
+	self assert: (self stock: 't1' as: carol) kind equals: #redirect.
+	home := TesseraHome spawnWith: configuration log: log.
+	self ask: #recover.
+	self assert: { (self stock: 't1' as: dave) kind. (self stock: 't1' as: carol) kind } equals: { #notAdmitted. #outcomeUnknown }
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testTheStateDigestCoversWhatTheRestorationLeft [
+	"Two replicas that hold other proofs answer callers otherwise."
+	| replicas |
+	replicas := { { 1001. 1004 }. { 1007. 1007 } } collect: [ :run | self replicaUnder: configuration after: {
+		self fencedThrough: 1010.
+		TesseraHomeEntries reconciledHome: 1 lineage: 2 kind: 2 issuer: 1 content: { run } evidence: self evidence } ].
+	self deny: ((replicas at: 1) isIncompleteSession: 1001) = ((replicas at: 2) isIncompleteSession: 1001).
+	self deny: (replicas at: 1) stateDigest = (replicas at: 2) stateDigest
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> replicaOn: aPort [
+	"A replica in this process, whose port the test holds."
+	| replica |
+	replica := TesseraHome newActorBehaviour: { configuration. log }.
+	replica instVarNamed: 'log' put: aPort.
+	^ replica
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testTheStatementIsFollowedAgainWhereAnEntryWasRefused [
+	"The log has no room for the fence, or for the baseline, or the leadership is lost while the entry waits. The machine does not send a statement again that says the lineage is in service: the home keeps it, and tries again after a second."
+	| word |
+	word := self inService.
+	{ TesseraLogExhausted. TesseraLeadershipLost } do: [ :each | | port replica |
+		log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
+		port := (TesseraUndecidedPort on: log) decided: 0 follows: false; yourself.
+		replica := self replicaOn: port.
+		port refuseNext: each.
+		replica fencesStated: word.
+		self assert: { replica isBehindItsFence. port wakes } equals: { true. { { #fences } } }.
+		replica wake: #(#fences).
+		self deny: replica admitsNothing ]
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testNoFenceIsInstalledOverAStateThatCannotBeRead [
+	"The log begins after a prefix, and the checkpoint that stands in for it is not there: the home must not begin empty under a fence."
+	| port replica before |
+	port := (TesseraUndecidedPort on: log) decided: 0 follows: false; yourself.
+	port drop.
+	replica := self replicaOn: port.
+	before := self entries.
+	self assert: (replica installFence: fence) kind equals: #redirect.
+	replica fencesStated: fence.
+	self assert: { self entries. replica isBehindItsFence } equals: { before. true }
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testAFollowerKeepsTheStatementAndCommitsNothing [
+	"It may lead later, and follows the statement then."
+	| port replica before |
+	before := self entries.
+	port := (TesseraUndecidedPort on: log) decided: before follows: true; yourself.
+	replica := self replicaOn: port.
+	replica recover.
+	replica fencesStated: fence.
+	self assert: { replica leadsBehindItsFence. self entries. port wakes isEmpty } equals: { false. before. true }.
+	port decided: before follows: false.
+	replica led.
+	self deny: replica isBehindItsFence
 ]

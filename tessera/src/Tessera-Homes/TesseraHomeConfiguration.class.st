@@ -3,8 +3,8 @@ Class {
 	#name : #TesseraHomeConfiguration,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch, #stagedBytes, #stagingPlaces, #stagingDeadline, #observationOids, #cacheBytes, #dependencySet, #privateObjects, #certificationEvery, #certificationCount, #openSessions, #dispatchMode, #ledgerVariant, #groupOutboxQuota, #suite, #issuerKey, #lineage ],
-	#equalityKey : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch, #stagedBytes, #stagingPlaces, #stagingDeadline, #observationOids, #cacheBytes, #dependencySet, #privateObjects, #certificationEvery, #certificationCount, #openSessions, #dispatchMode, #ledgerVariant, #groupOutboxQuota, #suite, #issuerKey, #lineage ],
+	#fields : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch, #stagedBytes, #stagingPlaces, #stagingDeadline, #observationOids, #cacheBytes, #dependencySet, #privateObjects, #certificationEvery, #certificationCount, #openSessions, #dispatchMode, #ledgerVariant, #groupOutboxQuota, #suite, #issuerKey, #lineage, #incarnation ],
+	#equalityKey : [ #home, #timeline, #group, #rootClass, #classNames, #lowSerial, #highSerial, #lowEffect, #highEffect, #manifest, #credential, #floor, #blockSerials, #blockEffects, #reserveSerials, #reserveEffects, #queuePositions, #groupBound, #tickInterval, #rateBound, #retireAfter, #inclusionLag, #dispositionPeriod, #dispositionBound, #outboxQuota, #maxBatch, #stagedBytes, #stagingPlaces, #stagingDeadline, #observationOids, #cacheBytes, #dependencySet, #privateObjects, #certificationEvery, #certificationCount, #openSessions, #dispatchMode, #ledgerVariant, #groupOutboxQuota, #suite, #issuerKey, #lineage, #incarnation ],
 	#category : 'Tessera-Homes'
 }
 
@@ -125,7 +125,8 @@ TesseraHomeConfiguration >> setHome: aHome timeline: aTimeline group: aGroup roo
 	ledgerVariant := nil.
 	suite := TesseraOpenSuite open.
 	issuerKey := nil.
-	lineage := 1
+	lineage := 1.
+	incarnation := 1
 ]
 
 { #category : #copying }
@@ -281,7 +282,8 @@ TesseraHomeConfiguration >> copyWith: aBlock [
 		setDispatchMode: dispatchMode;
 		setLedgerVariant: ledgerVariant;
 		setSuite: suite issuerKey: issuerKey;
-		setLineage: lineage.
+		setLineage: lineage;
+		setIncarnation: incarnation.
 	aBlock value: copy.
 	^ copy complete
 ]
@@ -560,4 +562,32 @@ TesseraHomeConfiguration >> setLineage: aNumber [
 TesseraHomeConfiguration >> inLineage: aNumber [
 	"This configuration in recovery lineage aNumber (TM9's slice 9c): its reservations, its credential and its floor are that lineage's."
 	^ self copyWith: [ :copy | copy setLineage: aNumber ]
+]
+
+{ #category : #accessing }
+TesseraHomeConfiguration >> incarnation [
+	"The home's allocation incarnation, whose first reservations my serials and effect IDs are (§1.1.1): 1, and another in each later lineage, since a restoration abandons what the one before had reserved. A leader names it as it asks for a further range (TesseraHome askForFurtherRanges)."
+	^ incarnation
+]
+
+{ #category : #initialization }
+TesseraHomeConfiguration >> setIncarnation: aNumber [
+	incarnation := aNumber
+]
+
+{ #category : #copying }
+TesseraHomeConfiguration >> inLineage: aNumber incarnation: anIncarnation [
+	"This configuration in recovery lineage aNumber (inLineage:), its reservations those of the home's allocation incarnation anIncarnation (TesseraAuthority incarnationOf:)."
+	^ self copyWith: [ :copy | copy setLineage: aNumber; setIncarnation: anIncarnation ]
+]
+
+{ #category : #copying }
+TesseraHomeConfiguration >> inGroup: aGroupName [
+	"This configuration over another group's log: what a backup is replayed with, whose entries make identifiers of transitions out of the log's name (TesseraBackup copiesAtMyEndFor:)."
+	^ self copyWith: [ :copy | copy setGroup: aGroupName ]
+]
+
+{ #category : #initialization }
+TesseraHomeConfiguration >> setGroup: aGroupName [
+	group := aGroupName
 ]

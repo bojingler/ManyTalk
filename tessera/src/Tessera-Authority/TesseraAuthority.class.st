@@ -16,14 +16,15 @@ addToOutstanding: is a broken variant for the tests (§7.6 L2730, its first): a 
 Class {
 	#name : #TesseraAuthority,
 	#superclass : #IdentityObject,
-	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'openSessions', 'openOrder', 'closedSessions', 'openSessionsBound', 'sessionRate', 'issuedLately', 'issuedTo', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded', 'stopped', 'addsToOutstanding', 'rangeSizes', 'kept', 'keptUnder', 'lineages', 'restores', 'restorers', 'relinquishers' ],
+	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'openSessions', 'openOrder', 'closedSessions', 'openSessionsBound', 'sessionRate', 'issuedLately', 'issuedTo', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded', 'stopped', 'addsToOutstanding', 'rangeSizes', 'kept', 'keptUnder', 'lineages', 'restores', 'restorers', 'relinquishers', 'reservedAt' ],
 	#category : 'Tessera-Authority'
 }
 
 { #category : #'instance creation' }
 TesseraAuthority class >> newActorBehaviour: aDeployment [
-	"No image carries an identity authority (TesseraImageGuard)."
-	^ TesseraImageGuard standIn: (self new setDeployment: aDeployment)
+	"aDeployment is the deployment's name, or { name. the lease's duration in microseconds } for a gate run's scaled lease (T39). No image carries an identity authority (TesseraImageGuard)."
+	aDeployment isArray ifFalse: [ ^ TesseraImageGuard standIn: (self new setDeployment: aDeployment) ].
+	^ TesseraImageGuard standIn: (self new setDeployment: aDeployment first machines: self defaultMachines lease: aDeployment last journal: TesseraAuthorityJournal inMemory)
 ]
 
 { #category : #homes }
@@ -231,6 +232,7 @@ TesseraAuthority >> setDeployment: aDeployment machines: someMachineIds lease: a
 	nextToken := 1.
 	grants := Dictionary new.
 	lineages := nil.
+	reservedAt := 0.
 	lastGrantReading := nil.
 	keptUnder := nil.
 	self forgetSigned.
@@ -910,9 +912,11 @@ TesseraAuthority >> homesLostWith: someGroups [
 
 { #category : #restoring }
 TesseraAuthority >> fenceLineage: aLineage caller: aCallerIdentity key: aKey [
-	"End aLineage, the present one, for good, and begin the one reserved in its place (§6.4.3, step 2), an act that cannot be taken back (§6.3). It is one record: from it on I issue no session and give no lease in aLineage, every session it issued is closed against new execution, and the highest session ID it issued is its fence S_fence. Answers my statement of the fences (fenceStatement)."
+	"End aLineage, the present one, for good, and begin the one reserved in its place (§6.4.3, step 2), an act that cannot be taken back (§6.3). It is one record: from it on I issue no session and give no lease in aLineage, every session it issued is closed against new execution, and the highest session ID it issued is its fence S_fence. Refused where a home was created, or registered in a backup, since the reservation, whose answer did not name it among the lost ones. Answers my statement of the fences (fenceStatement)."
 	self checkRestorer: aCallerIdentity.
-	(lineages fenceOf: aLineage at: nextSession - 1 caller: aCallerIdentity key: aKey at: clock) ifNotNil: [ :record | self record: record ].
+	(lineages fenceOf: aLineage at: nextSession - 1 caller: aCallerIdentity key: aKey at: clock) ifNotNil: [ :record |
+		nextHome > reservedAt ifTrue: [ ^ TesseraAuthorityRefused new signal: 'home ' , reservedAt printString , ' was created since the reservation, which does not say what becomes of it: reserve again' ].
+		self record: record ].
 	^ self fenceStatement
 ]
 
@@ -998,6 +1002,7 @@ TesseraAuthority >> applyLineage: aRecord [
 	guard := self guardEndsAt.
 	self observe: (aRecord at: 2).
 	lineages apply: aRecord guardEndsAt: guard.
+	aRecord first = 122 ifTrue: [ reservedAt := nextHome ].
 	aRecord first = 123 ifTrue: [ self passTo: lineages current fencing: (aRecord at: 7) ]
 ]
 

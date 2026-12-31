@@ -253,3 +253,79 @@ TesseraBackupTest >> testTheAuthoritysWordAloneAdmitsABackup [
 	service := self tell: #declareBaselineOf:accepting:caller:key: with: { 2. #(). 'operator' utf8Encoded. #[3] }.
 	self assert: (check value: backup value: 2 value: 2 value: service) equals: 'lineage 2 is in service: no backup is installed any more'
 ]
+
+{ #category : #tests }
+TesseraBackupTest >> testAnOldVotersStoreIsNoNewOne [
+	"§6.4.3, step 3: 'Do not start stale replica files as current Raft state', nor over them. The backup is made at the cut of the voter's own checkpoint, through which it dropped its log; it goes on, votes in a later term and takes one more entry. Then the backup is installed in that same store. (Found by an independent reader, as the next one.)"
+	| store backup ends last entry |
+	copies := (#(1 2) collect: [ :home | self checkpointOf: home ]) asArray.
+	store := self voterOn: self newStore with: copies.
+	store compactThrough: self last by: 1.
+	backup := self backupOf: store.
+	last := self last.
+	self stock: 1 at: 1 token: 'after the backup'.
+	entry := ((log request: #entriesFrom: with: last + 1) observation value) first.
+	store setTerm: entry term + 1 vote: 2 by: 1.
+	store append: entry by: 1.
+	ends := backup copiesAtMyEndFor: configurations.
+	self assert: { store base. store lastIndex > last. store termAndVote last } equals: { last. true. 2 }.
+	self assert: ((self refusalOf: [ backup install: ends in: store by: 1 ]) notNil and: [ store base = last ])
+]
+
+{ #category : #tests }
+TesseraBackupTest >> testAStoreThatAVoterHasUsedIsNoFreshInstallation [
+	"What install:in:by: left is taken for installed, and anything that a voter did with it since is not: a vote, a record of what it may report, an entry."
+	| backup ends |
+	backup := self backup.
+	ends := backup copiesAtMyEndFor: configurations.
+	{ [ :store | nil ].
+	[ :store | store setTerm: self term vote: 2 by: 1 ].
+	[ :store | store setTerm: self term + 1 vote: nil by: 1 ].
+	[ :store | store recordEligibility: { self last. self term. self term. nil } committed: self last by: 1 ].
+	[ :store | store append: (TesseraLogEntry group: 'group-2' utf8Encoded term: self term + 1 index: self last + 1 home: 1 type: #noOp payload: #[1]) by: 1 ] } doWithIndex: [ :use :i | | store |
+		store := self newStore.
+		store attach: 1.
+		backup install: ends in: store by: 1.
+		use value: store.
+		self assert: (self refusalOf: [ backup install: ends in: store by: 1 ]) isNil = (i = 1) description: 'use ' , i printString ]
+]
+
+{ #category : #tests }
+TesseraBackupTest >> testAnotherBackupThatEndsAtTheSamePosition [
+	"A store in which one backup was installed is none that has another, where both end at one index and term."
+	| backup ends others store |
+	backup := self backup.
+	ends := backup copiesAtMyEndFor: configurations.
+	others := (ends collect: [ :each | | fields content |
+		fields := (TesseraTce decode: each last) asArray copy.
+		fields at: 5 put: (fields at: 5) + 1.
+		content := TesseraTce encode: fields.
+		{ each first. each at: 2. (TesseraSha384 digestOf: content) copyFrom: 1 to: 16. content } asReadOnlyCopy ]) asArray asReadOnlyCopy.
+	store := self newStore.
+	store attach: 1.
+	backup install: others in: store by: 1.
+	self assert: (self refusalOf: [ backup install: others in: store by: 1 ]) isNil.
+	self assert: (self refusalOf: [ backup install: ends in: store by: 1 ]) notNil
+]
+
+{ #category : #fixtures }
+TesseraBackupTest >> ship [
+	| statement root |
+	statement := TesseraStatement fromSigned: session.
+	root := ((homes at: 1) request: #rootReference) observation value.
+	self assert: ((homes at: 1) request: #submit: with: (TesseraAttempt
+		key: (TesseraTce encode: (TesseraRecords keyTimeline: 1 home: 1 caller: 'alice' utf8Encoded session: statement body first token: 'ship' utf8Encoded))
+		binding: (TesseraTce encode: (TesseraRecords bindingReceiver: root operation: (TesseraRecords sendOperation: #ship:of:) arguments: { 1. 'widget' } preconditions: #() declared: (TesseraRecords declared: #())))
+		statement: session
+		attempt: 1)) observation value isCommitted
+]
+
+{ #category : #tests }
+TesseraBackupTest >> testTheEntriesAreReplayedUnderTheirOwnLogsName [
+	"The order that home 1 committed after its copy was cut: its outbox item names the transition of the old group's log, under which the old lineage registered it with the journal. The new group has another name."
+	| backup other |
+	self ship.
+	backup := self backup.
+	other := (configurations collect: [ :each | each inGroup: 'group-2' utf8Encoded ]) asArray.
+	self assert: (backup copiesAtMyEndFor: other) first last = (self stateOf: 1) description: 'another state under the new group''s name'
+]
