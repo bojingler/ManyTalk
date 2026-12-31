@@ -630,6 +630,19 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
 - **Why a node ended** is on its standard error: an error nothing handled ends the process with
   a line `Unhandled <class>: <text>`. Keep each node's standard error in a file.
 
+## Updating to a newer version
+
+**There is no way back.** A node that ran a newer version does not start with ManyTalk 0.11 again. It ends with
+`Unhandled TesseraLogFault: the record of eligibility of node 3 fails its checksum: it stops`. Nothing is damaged
+then: start it with the newer version, and delete nothing. So keep the newer version's folder once a node ran it.
+
+- **Update one process after another,** the three nodes and the identity authority, in any order. End one, start it over the
+  same directories with the new version, and wait for its `ready` line before you go on to the next. The group goes on
+  meanwhile, with nodes of both versions in it.
+- Callers of both versions reach a group of either, and a request of before the update is answered with the same receipt.
+- This was tried from 0.11.0 with a group of three nodes and one home, in both orders. Leave the group in a mixed state for
+  no longer than the update takes, and add no home before every node ran the new version ("Giving a deployment its keys").
+
 ## Backups of a group
 
 **A group cannot be brought back from its backups yet** ("Limits"; [restoring.md](restoring.md) says what that will need). A node can make them already, and has the identity

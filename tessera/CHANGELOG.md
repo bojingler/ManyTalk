@@ -11,6 +11,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### Updating from ManyTalk 0.11 (2026-12-31)
+
+- **A group is updated one process after another and goes on meanwhile, but a node cannot go back.** Its voter keeps on disk how far its
+  log is committed, which 0.11 does not know: started with 0.11 again, the node says that a record fails its checksum, and
+  ends. Nothing is damaged; it starts with the newer version. [docs/deploying.md](docs/deploying.md) says how to update.
+
 ### The log of a node with several homes (2026-12-31)
 
 - **It is shortened as far as every home's checkpoint reaches.** Until now a node with two or more homes often dropped nothing, because
