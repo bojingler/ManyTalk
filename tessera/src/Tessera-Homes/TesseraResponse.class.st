@@ -320,3 +320,9 @@ TesseraResponse >> isLate [
 	"Whether the request completed in an earlier recovery lineage, and the home's state does not contain its change: it was restored from a backup that was made before (T93). It does not run again; whoever wants the work done has to decide so, as a new request."
 	^ late notNil
 ]
+
+{ #category : #lineages }
+TesseraResponse >> lacksChange [
+	"Whether I am late and the request had changed something: not where it was rejected, though its result may be discarded by now."
+	^ self isLate and: [ kind = #committed or: [ self disposition = #WasCommitted ] ]
+]

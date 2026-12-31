@@ -25,8 +25,8 @@ TesseraRetainedKeys >> completed [
 
 { #category : #accessing }
 TesseraRetainedKeys >> sessionOf: aKeyDigest [
-	"The session of a key that some log's entry carries, or nil: a checkpoint names a completed key by its digest alone."
-	^ sessions at: aKeyDigest ifAbsent: [ nil ]
+	"The session of a key that some log's entry carries, or that a checkpoint shows completed: beside the completions, which it names by the key's digest alone, it lists the keys of every session that is not compacted, those among them whose results are discarded."
+	^ sessions at: aKeyDigest
 ]
 
 { #category : #accessing }
@@ -66,12 +66,13 @@ TesseraRetainedKeys >> positionsOf: aKeyDigest [
 
 { #category : #initialization }
 TesseraRetainedKeys >> readCopy: someBytes [
-	"The keys and the sessions that a checkpoint's content tells of (CKC, TesseraHome checkpointContent): the completions at position 11, the retired keys at 17, the sessions' markers at 21 and the retired ranges at 28, each where the content has it."
+	"The keys and the sessions that a checkpoint's content tells of (CKC, TesseraHome checkpointContent): the completions at position 11, the retired keys at 17, each session's keys at 20, the sessions' markers at 21 and the retired ranges at 28, each where the content has it."
 	| content |
 	content := TesseraTce decode: someBytes.
 	(content first = 71 and: [ (content at: 2) = home ]) ifFalse: [ ^ TesseraEncodingError new signal: 'not a checkpoint of home ' , home printString ].
 	(content at: 11) do: [ :each | completed add: each first ].
 	content size >= 17 ifTrue: [ (content at: 17) do: [ :each | completed add: each first ] ].
+	content size >= 20 ifTrue: [ (content at: 20) do: [ :each | each last do: [ :digest | sessions at: digest put: each first ] ] ].
 	content size >= 21 ifTrue: [ retiredSessions := retiredSessions union: (TesseraIdRuns fromRuns: ((content at: 21) collect: [ :each | { each first. each first } ])) ].
 	content size >= 28 ifTrue: [ retiredSessions := retiredSessions union: (TesseraIdRuns fromRuns: (content at: 28)) ]
 ]

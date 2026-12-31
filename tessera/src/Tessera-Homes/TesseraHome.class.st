@@ -1032,7 +1032,7 @@ TesseraHome >> responsesFor: aGroup [
 { #category : #queue }
 TesseraHome >> submitFor: aGroup [
 	"The key's attempt in progress, evaluated on the binding kept with the group's staging (evaluateAttempt:staging:): its completion answers every member by its digest — the recorded response, or RequestIdConflict for another binding (§1.4) —; an attempt that proposed nothing answers each member of its digest as it is answered and the others NotAdmitted(BindingNotRetained), their bindings not kept (§6.2, 'What remains of a group'); a key the applied state records by then is answered by an observation."
-	| result |
+	| result session |
 	result := self evaluateAttempt: aGroup head first staging: aGroup staging.
 	result == #recorded ifTrue: [ ^ self observeFor: aGroup ].
 	(result isKindOf: TesseraResponse) ifTrue: [
@@ -1041,7 +1041,9 @@ TesseraHome >> submitFor: aGroup [
 			(each last = aGroup headDigest or: [ result kind == #redirect ])
 				ifTrue: [ result ]
 				ifFalse: [ TesseraResponse notAdmitted: #BindingNotRetained ] } ] ].
-	^ aGroup members collect: [ :each | { each first. self beside: (self withReferences: (result responseFor: each last)) key: aGroup keyDigest session: ((self keyFrom: aGroup head first key) at: 5) } ]
+	recovery isNil ifTrue: [ ^ aGroup members collect: [ :each | { each first. self withReferences: (result responseFor: each last) } ] ].
+	session := (self keyFrom: aGroup head first key) at: 5.
+	^ aGroup members collect: [ :each | { each first. self beside: (self withReferences: (result responseFor: each last)) key: aGroup keyDigest session: session } ]
 ]
 
 { #category : #queue }
@@ -4334,6 +4336,7 @@ TesseraHome >> installFence: someBytes [
 			evidence: (TesseraSha384 digestOf: someBytes)
 			isNew: isNew))
 		type: #sessionControl.
+	self scheduleCheckpoint.
 	self ensureReady ifNil: [ ^ TesseraResponse redirect: log leaderHint ].
 	^ revision
 ]
@@ -4443,6 +4446,7 @@ TesseraHome >> recordLate: aFinding issuedIn: aLineage evidence: aDigest [
 	content := TesseraTce encode: (TesseraHomeEntries reconciledHome: configuration home lineage: self lineage kind: 3 issuer: aLineage content: { key. aFinding at: 2. aFinding at: 3. aFinding at: 4. aFinding at: 5. aFinding at: 6 } evidence: aDigest).
 	content size <= TesseraProfile entryBound ifFalse: [ ^ TesseraTrustRefused new signal: 'the finding fits no entry: ' , content size printString , ' bytes' ].
 	self commit: content type: #sessionControl.
+	self scheduleCheckpoint.
 	^ revision
 ]
 

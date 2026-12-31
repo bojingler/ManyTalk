@@ -107,9 +107,9 @@ TesseraNodeLogPort >> proposeInclusion: someFields [
 
 { #category : #checkpoints }
 TesseraNodeLogPort >> compactThrough: aCut [
-	"Have the voter's store drop its log's prefix through aCut, an inclusion record's cut, as far as its own verified copy covers it (§2.4, §5.1; TesseraFileStore compactThrough:by:); nobody waits. Nothing when the loop is gone."
+	"Have the voter's store drop its log's prefix through aCut, an inclusion record's cut, as far as the verified copy of my home and those of the group's others cover it (§2.4, §5.1; TesseraFileStore compactThrough:home:by:); nobody waits. Nothing when the loop is gone."
 	self isGone ifTrue: [ ^ self ].
-	inbox nextPut: { #compactThrough. { aCut } asReadOnlyCopy. nil } asReadOnlyCopy
+	inbox nextPut: { #compactThrough. { aCut. home } asReadOnlyCopy. nil } asReadOnlyCopy
 ]
 
 { #category : #reading }

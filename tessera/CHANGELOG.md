@@ -11,6 +11,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### The log of a node with several homes (2026-12-31)
+
+- **It is shortened as far as every home's checkpoint reaches.** Until now a node with two or more homes often dropped nothing, because
+  another home's checkpoint was a little older, and its log grew until the storage was nearly full. No data was lost.
+
 ### A home that is added later (2026-12-31)
 
 - **A home added to a deployment that has run for a while opens.** Once the group had compacted its log, the replicas of a new home

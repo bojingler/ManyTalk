@@ -7,7 +7,7 @@ Class {
 
 { #category : #requests }
 Tessera class >> answerOf: aResponse [
-	(aResponse isLate and: [ aResponse isRejected not ]) ifTrue: [ self signalLost: aResponse ].
+	aResponse lacksChange ifTrue: [ self signalLost: aResponse ].
 	aResponse isCommitted ifTrue: [ ^ aResponse value ].
 	aResponse isRejected ifTrue: [ ^ (TesseraRejected outcome: aResponse outcome) signal: 'the request is recorded as rejected' ].
 	aResponse kind == #requestIdConflict ifTrue: [ ^ TesseraRequestIdConflict new signal: 'the request ID completed under another binding (TESSERA §1.4)' ].

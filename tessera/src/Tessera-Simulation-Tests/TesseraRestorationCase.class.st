@@ -327,7 +327,7 @@ TesseraRestorationCase >> recoverReading: someNodes [
 	self runFor: (self minutes: 12).
 	self tell: #advanceTo: with: { self now * 1000 }.
 	voters := (self ask: #retainedVoters) collect: [ :each | (someNodes includes: each node) ifTrue: [ each ] ifFalse: [ TesseraRetainedVoter node: each node unread: #notRetained ] ].
-	reconciliation := TesseraReconciliation of: backup verdicts: (TesseraVerdicts of: voters mechanism: 3) lineage: lineage - 1 group: lineage - 1 configurations: configurations.
+	reconciliation := TesseraReconciliation of: backup verdicts: (TesseraVerdicts of: voters mechanism: 3 beganAt: ((origins at: lineage - 1) ifNil: [ 0 ] ifNotNil: [ :origin | (origin at: 2) first ])) lineage: lineage - 1 group: lineage - 1 configurations: configurations.
 	backup := reconciliation recovered.
 	digest := self tell: #recoverGroup:in:from:caller:key: with: { lineage. lineage. backup description bytes. 'operator' utf8Encoded. { 4. lineage } }.
 	self assert: digest equals: backup description digest
@@ -361,7 +361,7 @@ TesseraRestorationCase >> readLater: someNodes [
 	| voters |
 	installed := backup.
 	voters := (self inOld: [ self ask: #retainedVoters ]) collect: [ :each | (someNodes includes: each node) ifTrue: [ each ] ifFalse: [ TesseraRetainedVoter node: each node unread: #notRetained ] ].
-	reconciliation := TesseraReconciliation of: backup verdicts: (TesseraVerdicts of: voters mechanism: 3) lineage: lineage - 1 group: lineage - 1 configurations: configurations
+	reconciliation := TesseraReconciliation of: backup verdicts: (TesseraVerdicts of: voters mechanism: 3 beganAt: ((origins at: lineage - 1) ifNil: [ 0 ] ifNotNil: [ :origin | (origin at: 2) first ])) lineage: lineage - 1 group: lineage - 1 configurations: configurations
 ]
 
 { #category : #helpers }

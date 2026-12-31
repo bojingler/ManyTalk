@@ -8,7 +8,7 @@ The acts of an operator are keyed requests of a caller (§6.3): the repeat of on
 Class {
 	#name : #TesseraLineages,
 	#superclass : #IdentityObject,
-	#instVars : [ 'lineages', 'current', 'reserved', 'nextNumber', 'backups', 'storages', 'shown', 'acts' ],
+	#instVars : [ 'lineages', 'current', 'reserved', 'nextNumber', 'backups', 'storages', 'shown', 'acts', 'replaced' ],
 	#category : 'Tessera-Authority'
 }
 
@@ -28,7 +28,8 @@ TesseraLineages >> setFirst: aLineage [
 	backups := Dictionary new.
 	storages := Dictionary new.
 	shown := Dictionary new.
-	acts := Dictionary new
+	acts := Dictionary new.
+	replaced := Dictionary new
 ]
 
 { #category : #accessing }
@@ -217,18 +218,22 @@ TesseraLineages >> recoveryOf: aGroup in: aNumber from: aBackup caller: aCallerI
 
 { #category : #restoring }
 TesseraLineages >> is: aBackup of: anOrigin [
-	"Whether aBackup is a state of the group that anOrigin names, { lineage. group. digest }, or of a group that began from that same backup: a lineage may be given up before a backup of its own was made."
-	| group |
+	"Whether aBackup is a state of the group that anOrigin names, { lineage. group. digest }, or of a group that began from that same backup, or from a state that a reconciliation recovered in its place: a lineage may be given up before a backup of its own was made."
+	| group var digest |
 	(aBackup lineage = anOrigin first and: [ aBackup group = (anOrigin at: 2) ]) ifTrue: [ ^ true ].
 	(lineages includesKey: aBackup lineage) ifFalse: [ ^ false ].
 	group := (self at: aBackup lineage) groupNumbered: aBackup group.
-	^ group notNil and: [ (group at: 3) notNil and: [ ((group at: 3) at: 3) = (anOrigin at: 3) ] ]
+	(group isNil or: [ (group at: 3) isNil ]) ifTrue: [ ^ false ].
+	digest := (group at: 3) at: 3.
+	[ digest notNil and: [ digest ~= (anOrigin at: 3) ] ] whileTrue: [ digest := replaced at: digest ifAbsent: [ nil ] ].
+	^ digest notNil
 ]
 
 { #category : #journal }
 TesseraLineages >> applyRecovery: aRecord [
 	| its |
 	its := lineages at: (aRecord at: 5).
+	((its groupNumbered: (aRecord at: 6)) at: 3) last = (aRecord at: 7) ifFalse: [ replaced at: (aRecord at: 7) put: ((its groupNumbered: (aRecord at: 6)) at: 3) last ].
 	backups at: (aRecord at: 7) put: { nil. aRecord at: 10. aRecord at: 11. aRecord at: 8. (aRecord at: 9) collect: [ :each | each asReadOnlyCopy ]. false } asReadOnlyCopy.
 	lineages at: (aRecord at: 5) put: (its withGroup: (aRecord at: 6) from: { aRecord at: 10. aRecord at: 11. aRecord at: 7 } asReadOnlyCopy).
 	self noteAct: { 127. aRecord at: 5. aRecord at: 6. aRecord at: 7 } of: aRecord

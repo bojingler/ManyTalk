@@ -752,3 +752,26 @@ TesseraRequestsTest >> testAFailureIsRecordedAsWhatItIs [
 		self assert: first equals: { #signal. #TesseraFailureFixture. pair last }.
 		self should: [ self on: root request: 'f-' , pair first send: #failWith: with: { pair first } ] raise: TesseraRejected ]
 ]
+
+{ #category : #'review-tm9d' }
+TesseraRequestsTest >> testARetiredRejectionFoundLateLacksNoChange [
+	"The result of a rejection found late was discarded meanwhile: RetiredRequest(WasRejected) with LATE. Nothing was carried out, and no change is missing (the approved formats, 5)."
+	| late answer |
+	late := TesseraTce encode: (TesseraRecords lateKey: { 10. 1. 7. 'alice' utf8Encoded. 1001. 'B' utf8Encoded } lineage: 1 record: #[1] serving: 2 revision: 9).
+	answer := [ Tessera answerOf: ((TesseraResponse retired: #WasRejected revision: 9) from: 1 serving: 2 late: late) ] on: Error do: [ :e | e return: { e class name asString. e messageText } ].
+	self assert: answer first equals: 'TesseraRequestRetired'
+]
+
+{ #category : #'review-tm9d' }
+TesseraRequestsTest >> lostOutOfATransaction: aResponse [
+	^ [ Transaction atomic: [ Tessera answerOf: aResponse ] ] on: Error, TransactionFailure do: [ :e | e return: { e class name asString. e messageText } ]
+]
+
+{ #category : #'review-tm9d' }
+TesseraRequestsTest >> testALostChangeLeavesATransaction [
+	"The class has an escape schema, so that it can leave a transaction: with a result, and for a retired request, which has none."
+	| late |
+	late := TesseraTce encode: (TesseraRecords lateKey: { 10. 1. 7. 'alice' utf8Encoded. 1001. 'B' utf8Encoded } lineage: 1 record: #[1] serving: 2 revision: 9).
+	self assert: (self lostOutOfATransaction: ((TesseraResponse committed: (TesseraTce encode: (TesseraRecords result: 41)) receipt: #[1] revision: 3) from: 1 serving: 2 late: late)) first equals: 'TesseraChangeLost'.
+	self assert: (self lostOutOfATransaction: ((TesseraResponse retired: #WasCommitted revision: 9) from: 1 serving: 2 late: late)) first equals: 'TesseraChangeLost'
+]

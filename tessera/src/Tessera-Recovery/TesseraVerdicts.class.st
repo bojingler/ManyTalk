@@ -29,6 +29,14 @@ TesseraVerdicts class >> of: someVoters mechanism: aMechanism witnesses: someTra
 ]
 
 { #category : #'instance creation' }
+TesseraVerdicts class >> of: someVoters mechanism: aMechanism beganAt: anIndex [
+	"someVoters of a group that began from a backup which ends at anIndex, 0 for a group that began with nothing. A machine whose log begins before that never installed the backup, and took part in nothing: its empty store is no evidence of what the group lacks (§6.4.3: wiped is not empty), and counts as a voter that was not read."
+	^ self
+		of: (someVoters collect: [ :each | (each isRead and: [ each base < anIndex ]) ifTrue: [ TesseraRetainedVoter node: each node unread: #notInstalled ] ifFalse: [ each ] ])
+		mechanism: aMechanism
+]
+
+{ #category : #'instance creation' }
 TesseraVerdicts >> withWitness: aPosition [
 	"I, with one more entry shown committed, { index. term }: where a backup ends (TesseraReconciliation), whose maker knew that entry to be committed."
 	^ self class of: voters mechanism: mechanism witnesses: (witnesses copyWith: aPosition)

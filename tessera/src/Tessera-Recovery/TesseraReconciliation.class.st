@@ -14,7 +14,7 @@ Class {
 
 { #category : #'instance creation' }
 TesseraReconciliation class >> of: aBackup verdicts: someVerdicts lineage: aLineage group: aGroup configurations: someConfigurations [
-	"someVerdicts judge the voters of group aGroup of lineage aLineage: the group that aBackup was made of, or one that began from it, where a lineage is given up before a backup of its own was made. TesseraEvidenceConflict where aBackup and the voters contradict each other, and where someConfigurations leave out a home that they show."
+	"someVerdicts judge the voters of group aGroup of lineage aLineage: the group that aBackup was made of, or one that began from it, where a lineage is given up before a backup of its own was made (TesseraVerdicts class of:mechanism:beganAt:). TesseraEvidenceConflict where aBackup and the voters contradict each other, and where someConfigurations leave out a home that they show."
 	^ self new setBackup: aBackup verdicts: someVerdicts origin: { aLineage. aGroup } configurations: someConfigurations asArray
 ]
 
@@ -167,7 +167,7 @@ TesseraReconciliation >> configurationOf: aHome [
 
 { #category : #settling }
 TesseraReconciliation >> settledRunsOf: aHome from: low through: high [
-	"The runs of sessions from low to high, those that the old lineage issued, whose table in the recovered state of aHome is complete, { low. high } each: all but the open ones, and none where that state holds no such home. Where recovered is not whole, also without those of which the voters show a completed key or a compaction that the state lacks, and none at all where nobody can tell the session of such a key."
+	"The runs of sessions from low to high, those that the old lineage issued, whose table in the recovered state of aHome is complete, { low. high } each: all but the open ones, and none where that state holds no such home. Where recovered is not whole, also without those of which the voters show a completed key or a compaction that the state lacks."
 	| open keys home var unsettled |
 	open := verdicts openSessionsOf: aHome.
 	home := homes at: aHome ifAbsent: [ nil ].
@@ -175,7 +175,7 @@ TesseraReconciliation >> settledRunsOf: aHome from: low through: high [
 	keys := verdicts keysOf: aHome.
 	unsettled := TesseraIdRuns fromRuns: (open collect: [ :each | { each. each } ]).
 	self isWhole ifFalse: [
-		(keys completed anySatisfy: [ :digest | (keys sessionOf: digest) isNil and: [ (home records: digest) not ] ]) ifTrue: [ ^ #() asArray ].
+		(keys completed reject: [ :digest | home records: digest ]) do: [ :digest | unsettled := unsettled union: (TesseraIdRuns from: (keys sessionOf: digest) to: (keys sessionOf: digest)) ].
 		keys carried do: [ :each |
 			((verdicts verdictOnDigest: each first session: each last in: keys) = #completed and: [ (home records: each first) not ])
 				ifTrue: [ unsettled := unsettled union: (TesseraIdRuns from: each last to: each last) ] ].
@@ -196,7 +196,7 @@ TesseraReconciliation >> provedKeysOf: aHome [
 
 { #category : #settling }
 TesseraReconciliation >> reportOn: aHome issuedIn: aLineage from: low through: high evidence: aDigest since: anInstalledBackupOrNil [
-	"What the restored aHome commits of me (TesseraHome reconcileBy:): { aLineage, which issued the sessions from low to high. the settled runs. the KEYs proved never admitted. aDigest. the completions that it lacks. the keys of every settled session (tablesOf:in:) }. nil says that the group began with what I recovered, so that it lacks none; otherwise the group began with anInstalledBackupOrNil and has gone on since, and what I show beyond that can only be told of its key (latesOf:since:)."
+	"What the restored aHome commits of me (TesseraHome reconcileBy:): { aLineage, which issued the sessions from low to high. the settled runs. the KEYs proved never admitted. aDigest. the completions that it lacks. the keys of every settled session (tablesOf:in:) }. nil says that the group began with what I recovered, so that it lacks none; otherwise the group began with anInstalledBackupOrNil and has gone on since, and what I show beyond that can only be told of its key (latesOf:since:from:through:)."
 	| settled runs |
 	settled := self settledRunsOf: aHome from: low through: high.
 	runs := anInstalledBackupOrNil isNil ifTrue: [ settled ] ifFalse: [ self runs: settled of: aHome since: anInstalledBackupOrNil ].
@@ -204,7 +204,7 @@ TesseraReconciliation >> reportOn: aHome issuedIn: aLineage from: low through: h
 	runs.
 	self provedKeysOf: aHome.
 	aDigest.
-	anInstalledBackupOrNil isNil ifTrue: [ #() asArray ] ifFalse: [ self latesOf: aHome since: anInstalledBackupOrNil ].
+	anInstalledBackupOrNil isNil ifTrue: [ #() asArray ] ifFalse: [ self latesOf: aHome since: anInstalledBackupOrNil from: low through: high ].
 	self tablesOf: aHome in: runs }
 ]
 
@@ -219,8 +219,8 @@ TesseraReconciliation >> tablesOf: aHome in: someRuns [
 ]
 
 { #category : #late }
-TesseraReconciliation >> latesOf: aHome since: aBackup [
-	"Every completion of aHome in the state that I recovered and not in aBackup, from which the group began: { KEY as bytes. the binding's digest. the outcome. the receipt. the effects not resolved yet, { effect ID. outbox item } each. the binding's bytes, or nil } (TesseraHome recordLate:issuedIn:evidence:)."
+TesseraReconciliation >> latesOf: aHome since: aBackup from: low through: high [
+	"Every completion of aHome in the state that I recovered and not in aBackup, from which the group began, whose session is one from low to high, those of the lineage that the report is about: a home that was restored before may hold findings about an earlier one, whose own voters tell of them. { KEY as bytes. the binding's digest. the outcome. the receipt. the effects not resolved yet, { effect ID. outbox item } each. the binding's bytes, or nil } (TesseraHome recordLate:issuedIn:evidence:)."
 	| content known items keys |
 	content := self contentOf: aHome in: recovered.
 	content isNil ifTrue: [ ^ #() asArray ].
@@ -228,7 +228,7 @@ TesseraReconciliation >> latesOf: aHome since: aBackup [
 	keys := verdicts keysOf: aHome.
 	items := Dictionary new.
 	(content at: 13) do: [ :each | items at: each first put: (each at: 3) ].
-	^ (((content at: 11) reject: [ :each | known includes: each first ]) collect: [ :each | | receipt |
+	^ (((content at: 11) select: [ :each | (known includes: each first) not and: [ (((TesseraTce decode: (each at: 5)) at: 2) at: 5) between: low and: high ] ]) collect: [ :each | | receipt |
 		receipt := TesseraTce decode: (each at: 5).
 		{ TesseraTce encode: (receipt at: 2).
 		each at: 2.
@@ -249,15 +249,15 @@ TesseraReconciliation >> bindingOf: aKeyDigest in: someKeys [
 
 { #category : #late }
 TesseraReconciliation >> runs: someRuns of: aHome since: aBackup [
-	"someRuns, settled in the state that I recovered, without the sessions of which it shows something that no finding can tell a group that began from aBackup: a key whose result was discarded since, or a compaction. None at all where nobody knows such a key's session."
-	| content before keys var left |
+	"someRuns, settled in the state that I recovered, without the sessions of which it shows something that no finding can tell a group that began from aBackup: a key whose result was discarded since, or a compaction."
+	| content before discarded var left |
 	content := self contentOf: aHome in: recovered.
 	content isNil ifTrue: [ ^ someRuns ].
 	before := self contentOf: aHome in: aBackup.
-	keys := verdicts keysOf: aHome.
+	discarded := (((content at: 17) collect: [ :each | each first ]) reject: [ :each | (self keysIn: before) includes: each ]) asSet.
 	left := TesseraIdRuns fromRuns: someRuns.
-	((content at: 17) reject: [ :each | (self keysIn: before) includes: each first ]) do: [ :each |
-		(keys sessionOf: each first) ifNil: [ ^ #() asArray ] ifNotNil: [ :session | left := left difference: (TesseraIdRuns from: session to: session) ] ].
+	((content at: 20) select: [ :each | each last anySatisfy: [ :digest | discarded includes: digest ] ]) do: [ :each |
+		left := left difference: (TesseraIdRuns from: each first to: each first) ].
 	^ (left difference: ((self retiredIn: content) difference: (self retiredIn: before))) runs
 ]
 

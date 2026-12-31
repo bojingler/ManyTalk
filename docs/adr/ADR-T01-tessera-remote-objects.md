@@ -8084,3 +8084,29 @@ An independent reader forced ten faults in slices whose own tests were green. No
   stop before anybody is answered.
 - **A world remembers how far each group was ever known to be committed.** Its voters forget it when they start again and hear no leader,
   and the history would then end before the truth does.
+
+## Implementation notes on a third reading (TM9; 2026-12-31)
+
+Another independent reader took the repairs and the late findings, asking first whether a deployment that was never restored is worse off.
+What changed:
+
+- **A node of several homes shortens its log as far as all of their checkpoints reach** (`compactThrough:home:by:`, as the simulated world
+  always asked). The loop asked for its own checkpoint's cut alone, and where another home's was older nothing went: with checkpoints in
+  turn the log stayed whole until the store was nearly full. A fault since nodes have several homes, 0.11 among them.
+- **A leader that may send no checkpoint sees so before it reads one**, at every heartbeat; and a request at a home that was never restored
+  decodes its key once less.
+- **A report is about the sessions of one lineage.** What a home of lineage 2 had found late about lineage 1 is no part of the report on
+  lineage 2; named there, it had the home refuse all of it.
+- **A checkpoint does tell a completed key's session:** beside the completions it lists the keys of every session (element 20), those
+  whose results are discarded too. So one discarded result keeps its own session open, and no longer every one.
+- **What a restoration commits is included in time** (§1.5 L812): a leader cuts a checkpoint after a fence and after a late finding, as after
+  a request.
+- **A lineage given up before a backup of its own was made** may have begun from a recovered state (record 127): the next one is
+  reserved from the backup that a machine made, and may still begin from what its voters show.
+- **A machine that never installed the backup was no voter** (`TesseraVerdicts of:mechanism:beganAt:`). Its empty store would have
+  contradicted the machine that had.
+- **`TesseraChangeLost` is for a change:** a rejection found late, its result discarded since, is a retired request as any other.
+- **Tested** by the reader's cases and three more; 16 deliberate breaks of it, all noticed, and the earlier ones repeated.
+- **Left as it is:** an entry of a deposed leader keeps its session open for good where voters have compacted past it, although their
+  checkpoint shows that its key never completed. The specification does not name a checkpoint as proof that an entry was not committed
+  (§6.4.4); 2 of 240 schedules by chance came to it. The answer stays `OutcomeUnknown`, which is true.

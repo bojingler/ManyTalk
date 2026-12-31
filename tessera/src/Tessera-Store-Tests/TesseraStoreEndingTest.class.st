@@ -546,3 +546,59 @@ TesseraStoreEndingTest >> testABaseOfAnEarlierVersionBesideAnUntoldHome [
 	store homes: #(2).
 	self assert: { store baseHomes. store startOf: 3 } equals: { nil. nil }
 ]
+
+{ #category : #'review-tm9d' }
+TesseraStoreEndingTest >> basesWith: aBlock [
+	"Two homes checkpoint in turn, each inclusion record applied before the next checkpoint is cut; aBlock drops the prefix as a node's loop or as the simulated world does. The bases after each."
+	| store |
+	store := self storeOn: TesseraMemoryDisk empty.
+	store homes: #(2 3).
+	store attach: #w.
+	^ ((1 to: 12) collect: [ :i | | home |
+		home := i \\ 2 + 2.
+		1 to: 5 do: [ :k | store append: (self entry: i - 1 * 5 + k home: home) by: #w ].
+		store putCheckpoint: #[1 2 3] home: home cut: i * 5 by: #w.
+		aBlock value: store value: i * 5 value: home.
+		store base ]) asArray
+]
+
+{ #category : #'review-tm9d' }
+TesseraStoreEndingTest >> testALeaderThatMaySendNothingReadsNoCheckpoint [
+	"The base record of an earlier version and a home added with the update: no checkpoint goes to a follower that lacks the prefix, since it would take the new home's absence for its beginning. The leader sees that before it reads and verifies one, at every heartbeat."
+	| disk var store node reads |
+	disk := TesseraCountingDisk empty.
+	store := self storeOn: disk.
+	store homes: #(2).
+	store attach: #w.
+	1 to: 4 do: [ :i | store append: (self entry: i home: 2) by: #w ].
+	store putCheckpoint: #[1 2 3] home: 2 cut: 3 by: #w.
+	store compactThrough: 3 by: #w.
+	disk replace: 'raft/base' bytes: (TesseraFileStore recordOf: (TesseraTce encode: { 3. 1 })).
+	store := self storeOn: disk.
+	store homes: #(2 3).
+	node := TesseraRaftNode id: 1 peers: #(2 3) group: 'g' utf8Encoded store: store incarnation: #w timing: #(150 300 50 64).
+	reads := disk checkpointReads.
+	1 to: 10 do: [ :i | | actions |
+		actions := OrderedCollection new.
+		node sendSnapshotTo: 2 into: actions.
+		self assert: actions isEmpty ].
+	self assert: disk checkpointReads - reads <= 1 description: (disk checkpointReads - reads) printString , ' reads of a checkpoint in ten heartbeats, and none sent'
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testNoCheckpointsGoWhereOneFailsItsChecksum [
+	"The file of home 3's checkpoint is damaged while the leader runs. Home 2's alone would cost the follower what it holds of home 3."
+	| disk store node actions |
+	disk := TesseraMemoryDisk empty.
+	store := self storeOn: disk.
+	store homes: #(2 3).
+	store attach: #w.
+	1 to: 4 do: [ :i | store append: (self entry: i home: 2) by: #w ].
+	#(2 3) do: [ :home | store putCheckpoint: #[1 2 3] home: home cut: 3 by: #w ].
+	store compactThrough: 3 by: #w.
+	node := TesseraRaftNode id: 1 peers: #(2 3) group: 'g' utf8Encoded store: store incarnation: #w timing: #(150 300 50 64).
+	disk damage: 'raft/checkpoints/' , (store checkpointNameOf: 3) at: 20.
+	actions := OrderedCollection new.
+	[ node sendSnapshotTo: 2 into: actions ] on: TesseraLogFault do: [ :e | e return: nil ].
+	self assert: actions isEmpty
+]

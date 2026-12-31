@@ -347,3 +347,25 @@ TesseraNodeLoopTest >> testANodeOfOneHomeTellsItsStore [
 	store := TesseraNodeMain storeOf: 1 homes: { 1. 2 } on: disk.
 	self assert: { store baseHomes. store startOf: 2 } equals: { { 1 }. 3 }
 ]
+
+{ #category : #'review-tm9d' }
+TesseraNodeLoopTest >> testTheLogOfTwoHomesThatCheckpointInTurnIsShortened [
+	"Each home's inclusion record is applied before the other one cuts its next checkpoint, so that one copy is always older. What both cover goes."
+	| store loop bases |
+	store := TesseraFileStore node: 1 disk: TesseraMemoryDisk empty quota: 10000000.
+	loop := TesseraNodeLoop
+		address: (TesseraNodeAddress node: 1 inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife)
+		peers: #(2 3)
+		group: 'g' utf8Encoded
+		store: store
+		homes: { { 2. nil }. { 3. nil } }
+		timing: TesseraNodeLoop defaultTiming.
+	bases := (1 to: 12) collect: [ :i | | home |
+		home := i \\ 2 + 2.
+		1 to: 5 do: [ :k | store append: (TesseraLogEntry group: 'g' utf8Encoded term: 1 index: i - 1 * 5 + k home: home type: #noOp payload: #[1 2 3]) by: 1 ].
+		store putCheckpoint: #[1 2 3] home: home cut: i * 5 by: 1.
+		loop answer: { #compactThrough. { i * 5. home }. nil } into: OrderedCollection new.
+		store base ].
+	self assert: store coveredCut equals: 55.
+	self assert: bases last = 55 description: 'the bases ' , bases asArray printString
+]

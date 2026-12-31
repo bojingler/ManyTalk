@@ -852,3 +852,27 @@ TesseraHomeUnderAFenceTest >> testAReportAboutAnotherStateLeavesTheSessionsOpen 
 	self assert: (self lookUp: 'new' as: alice) kind equals: #outcomeUnknown.
 	self assert: (self lookUp: 'lost' as: carol) kind equals: #closedSession
 ]
+
+{ #category : #'review-tm9d' }
+TesseraHomeUnderAFenceTest >> wakesAfter: aBlock [
+	"The kinds of the wakes that a leader's replica asks for while aBlock works on it."
+	| port replica |
+	port := (TesseraUndecidedPort on: log) decided: self entries follows: false; yourself.
+	replica := self replicaOn: port.
+	replica recover.
+	aBlock value: replica.
+	^ { (port wakes collect: [ :each | each first ]) asArray. replica awaitsInclusion }
+]
+
+{ #category : #'review-tm9d' }
+TesseraHomeUnderAFenceTest >> testWhatARestorationCommitsAsksForACheckpoint [
+	"A completion found late, and the sessions that a fence closes, wait for their verified inclusion as every other (§1.5 L812), from which retirement and compaction run. So the leader cuts a checkpoint within half the bound, as after a request."
+	| finding word late fenced ordinary |
+	word := self inService.
+	finding := self findingOf: #stock:count: with: { 'widget'. 5 } token: 'lost' as: carol.
+	fenced := self wakesAfter: [ :replica | replica fencesStated: word ].
+	late := self wakesAfter: [ :replica | replica recordLate: finding issuedIn: 1 evidence: self evidence ].
+	ordinary := self wakesAfter: [ :replica | replica submit: (self attempt: #stock:count: with: { 'widget'. 5 } token: 'd1' as: dave) ].
+	self assert: (ordinary first includes: #checkpoint) & ordinary last description: 'an ordinary request asks for one'.
+	self assert: ((late first includes: #checkpoint) and: [ fenced first includes: #checkpoint ]) description: 'fence ' , fenced printString , ', finding ' , late printString , ', ordinary ' , ordinary printString
+]

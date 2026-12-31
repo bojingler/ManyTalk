@@ -133,7 +133,9 @@ The journal's machine and each caller's take the last three steps as a node does
 run, `beginIssuer:…` adds the further homes. After an update from ManyTalk 0.11 or earlier start every node
 once before you add one, so that it records which homes it has. Then start the nodes with the new number, one
 after the other if you like. One that still runs without the new home keeps the group's whole log from that
-home's first entry on, and its storage grows: do not leave it so for long.
+home's first entry on, and its storage grows: do not leave it so for long. If you were adding a home under
+0.11 or earlier when the update came, start every node with it before you update any: a node that never
+heard of the home may have let its entries go, and cannot know that afterwards.
 
 - **Compare two digests by eye.** `makeRoot` prints the digest of the trust root's public key, and
   every step that takes `root.pub` prints it again: they must be the same, since a machine

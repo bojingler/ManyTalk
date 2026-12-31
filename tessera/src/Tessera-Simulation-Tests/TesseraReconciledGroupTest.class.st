@@ -230,3 +230,39 @@ TesseraReconciledGroupTest >> testRestoredTwiceFromOneBackup [
 	self assert: (self lookUp: 'never sent' as: carol) kind equals: #closedSession.
 	self assert: (self lookUp: 'never sent' as: alice) kind equals: #outcomeUnknown
 ]
+
+{ #category : #'review-tm9d' }
+TesseraReconciledGroupTest >> secondLineageThatFoundR2Late [
+	"Lineage 1 commits r2 after its backup. Lineage 2 begins from that, takes a backup of its own, and then finds lineage 1's voters: it records r2 as found late, and commits carol's c1. Answers c1's receipt and carol."
+	| first old firstWorld carol receipt |
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	first := backup.
+	old := configurations asArray.
+	firstWorld := world.
+	self assert: (self replenish: 5 token: 'r2' as: alice) isCommitted.
+	self restore.
+	self activate.
+	carol := self sessionOf: 'carol'.
+	self backUp.
+	reconciliation := TesseraReconciliation of: first verdicts: (TesseraVerdicts of: (firstWorld request: #retainedVoters) observation value mechanism: 3) lineage: 1 group: 1 configurations: old.
+	installed := first.
+	self reconcile.
+	self assert: (self replenish: 5 token: 'r2' as: alice) isLate.
+	receipt := (self replenish: 7 token: 'c1' as: carol) receipt.
+	self runFor: 20000.
+	^ { receipt. carol }
+]
+
+{ #category : #'review-tm9d' }
+TesseraReconciledGroupTest >> testAFindingOfTheLineageBeforeIsNoneOfTheReport [
+	"Lineage 2 made its backup, found lineage 1's r2 late, and committed c1. Lineage 3 begins from that backup, and then lineage 2's voters are found: the report about their lineage tells of c1, and not of r2, whose session another lineage issued (§6.4.4, 'Restoring more than once')."
+	| found again |
+	found := self secondLineageThatFoundR2Late.
+	self restoreReading: #().
+	self activate.
+	self readLater: #(1 2 3).
+	self reconcile.
+	again := self replenish: 7 token: 'c1' as: found last.
+	self assert: { again isCommitted. again isLate } equals: { true. true }
+]
