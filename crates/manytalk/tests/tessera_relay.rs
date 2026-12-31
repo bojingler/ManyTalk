@@ -52,8 +52,9 @@ const RELAYED: [(&str, &str); 5] = [
 const CROWD: &str = "((1 to: 16) collect: [ :i | TesseraTrustRecords caller: ('crowd-' , \
                      i printString , (String new: 230 withAll: $a)) utf8Encoded ]) asArray";
 
-/// How long a process may take to say something, for a case's sake.
-const SOON: Duration = Duration::from_secs(60);
+/// How long a process may take to say something, for a case's sake. On four processors that twenty
+/// groups shared, every group made its first commit, after 52 to 66 seconds.
+const SOON: Duration = Duration::from_secs(180);
 
 /// How long a side that wrote waits for any sign of the other before it gives the channel up, and at
 /// most a second more (`TesseraChannelLink silenceMicros`).
@@ -347,6 +348,11 @@ fn the_relay_does_what_it_is_told() {
     let link = relay.links()[0].clone();
     assert_eq!(link.recorded(Way::Up), all);
     assert_eq!(link.recorded(Way::Down), b"plain");
+    // The relay counts a byte after it gave it, so that its reader may be sooner than the count.
+    let began = Instant::now();
+    while link.passed(Way::Up) < all.len() as u64 && began.elapsed() < SOON {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     assert_eq!(link.passed(Way::Up), all.len() as u64);
     assert_eq!(relay.open().len(), 1);
 
@@ -407,6 +413,31 @@ fn the_relay_does_what_it_is_told() {
     assert_eq!(take(&mut far, two.len()).unwrap(), two);
     assert!(began.elapsed() >= Duration::from_millis(40), "eight pauses");
     relay.pieces(0, Duration::ZERO);
+
+    // Slower once the channel is open: what opens it would take half a minute at a byte a second.
+    let (mut near, mut far) = pair();
+    for end in [&near, &far] {
+        let patience = Some(Duration::from_secs(10));
+        end.set_read_timeout(patience).unwrap();
+    }
+    relay.slow_once_open(1);
+    for part in [&one, &two] {
+        near.write_all(part).unwrap();
+        assert_eq!(take(&mut far, part.len()).unwrap(), *part);
+    }
+    for part in [&one, &two] {
+        far.write_all(part).unwrap();
+        assert_eq!(take(&mut near, part.len()).unwrap(), *part);
+    }
+    relay.slow_once_open(200);
+    let began = Instant::now();
+    near.write_all(&three).unwrap();
+    assert_eq!(take(&mut far, three.len()).unwrap(), three);
+    assert!(
+        began.elapsed() >= Duration::from_millis(50),
+        "10 bytes at 200 a second"
+    );
+    relay.slow(Duration::ZERO, 0);
 
     // Nobody passes: a connection ends as soon as it is made; those there are, when they are cut.
     relay.refuse(true);
@@ -1680,12 +1711,14 @@ fn a_checkpoint_slower_than_an_election_arrives_and_the_leader_stays() {
     a_voter_returns("throttled", rate, Duration::from_secs(40));
 }
 
-/// A follower is away while the group commits, cuts a checkpoint `cut` after its first commit, and
-/// drops the log that the follower lacks; it returns over paths of `rate` bytes a second. It must
-/// catch up before the next checkpoint, `cut` later, and the leader must stay. Reported: the rate,
-/// the checkpoint's size and how often it was sent, the time to catch up, commits a second and
-/// elections. The nodes' inclusion lag bound is scaled to twice `cut`, their ticks to 6.4 s, and
-/// `T_retire` is 60 s (Appendix A).
+/// A follower is away while the group commits, cuts a checkpoint some `cut` after its first commit, and
+/// drops the log that the follower lacks; then it returns over paths of `rate` bytes a second. It must
+/// catch up with one checkpoint, or one more for each that the group cuts meanwhile, and the leader
+/// must stay. Each step waits for what the next one needs and not for a time, and the paths are slow
+/// once a channel is open ([`Relay::slow_once_open`]): at 8,000 bytes a second its opening alone took 8
+/// of its 10 seconds, so that on a busy machine none was ever done in time. Reported: the rate, the checkpoint's size and how often it was sent, the time to catch up,
+/// commits a second and elections. The nodes' inclusion lag bound is scaled to twice `cut`, their ticks
+/// to 6.4 s, and `T_retire` is 60 s (Appendix A).
 fn a_voter_returns(name: &str, rate: u64, cut: Duration) {
     let Some((corpus, tessera)) = roots() else {
         return;
@@ -1713,11 +1746,24 @@ fn a_voter_returns(name: &str, rate: u64, cut: Duration) {
         let first = Instant::now();
         let alone = (leader + 1) % 3;
         kill_node(&mut group.processes, alone + 1);
-        while first.elapsed() < cut + Duration::from_secs(2) {
+        // What the voter that is away holds, and where the logs of the others begin.
+        let record = |node: usize, name: &str| {
+            let data = directories(dir, &format!("node-{}", node + 1)).0;
+            voters_record(&data, name).and_then(|fields| *fields.first()?)
+        };
+        let held = record(alone, "eligible").expect("the log of the voter that is away");
+        let lacks = |node: usize| record(node, "base").is_some_and(|base| base > held);
+        while !(0..3).all(|node| node == alone || lacks(node)) {
+            assert!(
+                first.elapsed() < cut * 10,
+                "the logs were not cut beyond entry {held}: {:?}\n{}",
+                (0..3).map(|node| record(node, "base")).collect::<Vec<_>>(),
+                errors(dir)
+            );
             group.commits(5);
         }
         for relay in around(&group, alone).1 {
-            relay.slow(Duration::ZERO, rate);
+            relay.slow_once_open(rate);
         }
         // The records of the messages that the leader sends it, of which a checkpoint takes several.
         let sent = Arc::new(Mutex::new(Vec::new()));
@@ -1728,10 +1774,18 @@ fn a_voter_returns(name: &str, rate: u64, cut: Duration) {
             }
             Act::Pass
         });
+        group.processes.0[alone] = Some(group.again(alone + 1, how));
+        let processes = &mut group.processes.0;
+        wait_until_ready(
+            &group.received,
+            &mut group.seen,
+            processes,
+            &[alone + 1],
+            dir,
+        );
         let from = made(&group);
         let began = Instant::now();
-        group.processes.0[alone] = Some(group.again(alone + 1, how));
-        while !group.holds(alone + 1) && began.elapsed() < cut * 4 / 5 {
+        while !group.holds(alone + 1) && began.elapsed() < cut * 8 {
             group.commits(1);
         }
         let (caught, took) = (group.holds(alone + 1), began.elapsed());
@@ -1742,7 +1796,11 @@ fn a_voter_returns(name: &str, rate: u64, cut: Duration) {
         let sent = sent.lock().unwrap().clone();
         // Heartbeats come before it, and no entries: the voter lacks what they would follow.
         let starts = sent.iter().position(|length| *length == FULL);
-        let of_it = &sent[starts.expect("a checkpoint")..];
+        let Some(starts) = starts else {
+            let channels = group.peers[leader][alone].links().len();
+            panic!("no checkpoint in {took:?}, over {channels} connections; sent: {sent:?}");
+        };
+        let of_it = &sent[starts..];
         let ends = of_it.iter().position(|length| *length < FULL);
         let checkpoint = &of_it[..=ends.expect("the end of the checkpoint")];
         let copies = sent
@@ -1767,6 +1825,16 @@ fn a_voter_returns(name: &str, rate: u64, cut: Duration) {
         assert_eq!(terms[from - 1], terms[to - 1], "the leader did not stay");
         // One more where the first did not reach it: the leader sent it on a channel of before.
         assert!(copies <= 2, "the checkpoint went {copies} times");
+        // Every checkpoint that was sent, this one or a later one: each has records that are full.
+        let is_full = |at: usize| sent[at] == FULL;
+        let checkpoints = (0..sent.len())
+            .filter(|at| is_full(*at) && (*at == 0 || !is_full(at - 1)))
+            .count();
+        let cut_meanwhile = (took.as_secs_f64() / cut.as_secs_f64()).ceil() as usize;
+        assert!(
+            checkpoints <= 2 + cut_meanwhile,
+            "{checkpoints} checkpoints went in {took:?}"
+        );
         let _ = std::fs::remove_dir_all(dir);
     });
 }

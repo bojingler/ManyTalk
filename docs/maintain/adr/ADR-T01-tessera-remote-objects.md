@@ -8407,3 +8407,16 @@ one was reserved with an earlier backup, a kept disk could not be read from the 
   in an earlier run one home of 105 groups fell silent. With it, in 0 of 180 groups, and the lead changed twice in 14.
 - Brought about in the published 0.11.0 by a path of 1.2 s each way between the two nodes that were left, for some seconds: left alone for five minutes, the home stayed silent, for a request that it had answered long before too. A
   request to the group's other home, the leading node started again, or every node started again in turn ended it, each time with the right answers and receipts.
+
+## Implementation notes on a path too slow to open a channel (2026-12-31)
+
+- **Opening a channel between two nodes takes some 64,000 bytes**, by the relay's records 32,053 from the side that opens
+  it and 32,312 back, one way after the other; nearly all of it is the two opening messages with their chains and
+  proofs. The opening deadline is ten seconds. So a path of fewer than some 6,500 bytes a second each way opens no
+  channel at all, and one of 8,000 leaves two seconds for the work of both sides.
+- **Where an opening is not done in time, the side that made it ends it and begins anew**, for as long as it takes. The
+  group goes on with its majority; the voter behind that path hears nothing, and gets no checkpoint.
+- The case of the returning voter (M2-12, slices 7l and 7p) went over 8,000 bytes a second from the first byte on. It failed on a
+  machine with four processors for several test programs: no checkpoint had gone. With 28 of the cases on four
+  processors every opening ran out of its ten seconds, one after another, for minutes. The case now slows the path once
+  the channel is open, which is what it is about, and waits for events in place of a duration.

@@ -85,7 +85,6 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use tessera_harness::*;
-use tessera_support::tce::Tce;
 
 /// The tag of the lines of a party that asks for the caller's credential with a copy of its secret.
 const THIEF: usize = 6;
@@ -1050,21 +1049,11 @@ fn replenish(
     )
 }
 
-/// What the voter whose data directory is `data` recorded of its log (the file `eligible`,
-/// `TesseraFileStore class >> bodyOfEligibility:committed:`): the last entry that it vouched for,
-/// and the last that it knew to be committed. `None` without such a record.
+/// What the voter whose data directory is `data` recorded of its log: the last entry that it vouched
+/// for, and the last that it knew to be committed. `None` without such a record.
 fn recorded_log(data: &Path) -> Option<(i128, i128)> {
-    let record = std::fs::read(data.join("raft").join("eligible")).ok()?;
-    // A header of 12 bytes before the body, and a checksum of 16 after it.
-    let body = record.get(12..record.len().checked_sub(16)?)?;
-    let record = tessera_support::tce::decode(body).ok()?;
-    let Tce::Array(fields) = &record else {
-        return None;
-    };
-    match (fields.first(), fields.get(4)) {
-        (Some(Tce::Int(last)), Some(Tce::Int(committed))) => Some((*last, *committed)),
-        _ => None,
-    }
+    let fields = voters_record(data, "eligible")?;
+    Some(((*fields.first()?)?, (*fields.get(4)?)?))
 }
 
 /// TM9's slice 9g3: a group is brought back from a backup onto three new machines (§6.4.3), each step

@@ -3,7 +3,7 @@
 //! M2-01 to M2-10 of TM7's slice 7l). It listens on a port of its own and connects each connection
 //! it takes to one port ([`Relay::to`]); what a process sends it passes on, a record of the carrier
 //! at a time, and meanwhile it counts, records ([`Link::recorded`]), and, told to, delays, throttles
-//! ([`Relay::slow`]), cuts into pieces ([`Relay::pieces`]), stalls ([`Relay::stall`]), and alters,
+//! ([`Relay::slow`], [`Relay::slow_once_open`]), cuts into pieces ([`Relay::pieces`]), stalls ([`Relay::stall`]), and alters,
 //! repeats, exchanges and cuts ([`Relay::rule`]).
 //!
 //! It reads no more than an adversary can: the outside of a TLS record, five bytes that give its
@@ -197,6 +197,8 @@ struct Told {
     refusing: AtomicBool,
     delay_micros: AtomicU64,
     bytes_per_second: AtomicU64,
+    /// Whether the limit is for protocol messages alone, not for what opens a channel.
+    once_open: AtomicBool,
     piece: AtomicUsize,
     pause_micros: AtomicU64,
     rule: Mutex<Option<Rule>>,
@@ -233,6 +235,7 @@ impl Relay {
             refusing: AtomicBool::new(false),
             delay_micros: AtomicU64::new(0),
             bytes_per_second: AtomicU64::new(0),
+            once_open: AtomicBool::new(false),
             piece: AtomicUsize::new(0),
             pause_micros: AtomicU64::new(0),
             rule: Mutex::new(None),
@@ -292,6 +295,16 @@ impl Relay {
     pub fn slow(&self, delay: Duration, bytes_per_second: u64) {
         let micros = delay.as_micros() as u64;
         self.told.delay_micros.store(micros, SeqCst);
+        self.told.once_open.store(false, SeqCst);
+        self.told.bytes_per_second.store(bytes_per_second, SeqCst);
+    }
+
+    /// At most `bytes_per_second` bytes of protocol messages go on, as [`Relay::slow`] has it; what
+    /// opens a channel goes on as it comes. Opening one takes some 64,000 bytes, half of them each way
+    /// and one way after the other, and the nodes give it ten seconds.
+    pub fn slow_once_open(&self, bytes_per_second: u64) {
+        self.told.delay_micros.store(0, SeqCst);
+        self.told.once_open.store(true, SeqCst);
         self.told.bytes_per_second.store(bytes_per_second, SeqCst);
     }
 
@@ -460,7 +473,10 @@ fn carry(told: &Told, link: &Link, way: Way) -> std::io::Result<()> {
                 }
                 let delay = Duration::from_micros(told.delay_micros.load(SeqCst));
                 last = last.max(Instant::now() + delay);
-                let rate = told.bytes_per_second.load(SeqCst);
+                let rate = match told.once_open.load(SeqCst) && stage != Stage::Messages {
+                    true => 0,
+                    false => told.bytes_per_second.load(SeqCst),
+                };
                 if let Some(micros) = (record.len() as u64 * 1_000_000).checked_div(rate) {
                     last += Duration::from_micros(micros);
                 }

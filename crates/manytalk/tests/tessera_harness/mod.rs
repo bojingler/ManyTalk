@@ -459,6 +459,26 @@ pub fn copy_of_running(from: &Path, to: &Path) -> usize {
     panic!("no copy in fifty tries: {whys:#?}");
 }
 
+/// The fields of a record that the voter with the data directory `data` keeps in the file `name` of its
+/// log's directory (`TesseraFileStore class >> recordOf:`), the numbers among them: of `eligible` the
+/// first is the last entry that it vouched for, and the fifth the last that it knew to be committed; of
+/// `base` the first is the entry after which its log begins. `None` without such a record.
+pub fn voters_record(data: &Path, name: &str) -> Option<Vec<Option<i128>>> {
+    use crate::tessera_support::tce::{Tce, decode};
+    let record = std::fs::read(data.join("raft").join(name)).ok()?;
+    // A header of 12 bytes before the body, and a checksum of 16 after it.
+    let body = record.get(12..record.len().checked_sub(16)?)?;
+    let record = decode(body).ok()?;
+    let Tce::Array(fields) = &record else {
+        return None;
+    };
+    let number = |field: &Tce| match field {
+        Tce::Int(number) => Some(*number),
+        _ => None,
+    };
+    Some(fields.iter().map(number).collect())
+}
+
 /// Copies the directory `from` to `to`, or says which file could not be copied, and why.
 fn try_copy(from: &Path, to: &Path) -> Result<(), String> {
     let said = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
