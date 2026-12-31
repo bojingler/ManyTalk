@@ -188,10 +188,9 @@ session they configure; any other command refuses them (a usage error)
                             compiled code, and `--jit on` with it is an error;
                             compiled for arm64 on macOS and x86-64 on Windows, inside a
                             transaction's attempt too, elsewhere interpreted; a notice that the JIT
-                            is off where --jit on or MANYTALK_JIT=on asked for it, or where a system
-                            it is built for refused it; beside --level0 (either form) nothing
-                            compiled, no code region and no notice, --jit on included; default
-                            MANYTALK_JIT, else on
+                            is off where --jit on or MANYTALK_JIT=on asked for it and there is none;
+                            beside --level0 (either form) nothing compiled, no code region and no
+                            notice, --jit on included; default MANYTALK_JIT, else on
   --jit-code-limit <size>   the size the JIT's code region grows up to (the same commands and
                             `mcp`): it starts at 64M; full, it is flushed at once when most of its
                             code is dead, doubles when the code it refused shows the working set
@@ -4358,8 +4357,8 @@ mod tests {
     /// `verify --fixpoint`, before the command and after it; `on` needs the parallel executor,
     /// which `run` and `serve` have by default (D269) — with the reference executor, the others'
     /// default or `--reference`, a usage error. Since slice
-    /// WS-J5a the parallel executor runs the JIT by default, and C.1's notice follows
-    /// `jit_refusal_reported`; under either Level 0 form no session runs it, and so none makes a
+    /// WS-J5a the parallel executor runs the JIT by default, and C.1's notice is for a session that
+    /// asked for it (`jit_asked`); under either Level 0 form no session runs it, and so none makes a
     /// code region (D.4 (b); slice WS-J5a's review).
     #[test]
     fn the_jit_setting_is_parsed_and_needs_the_parallel_executor() {
@@ -4455,25 +4454,13 @@ mod tests {
                 "on since slice WS-J5a, the candidate of J5's go/no-go (ADR-036 F, D164 (2))"
             )
         };
-        // C.1's notice where the system gives no code region (D164 (5); slice WS-J5a): where the
-        // session asked for the JIT, or where the build makes regions (the system refused);
-        // silent under the default where the build makes none.
-        use crate::session::jit_refusal_reported;
-        assert!(
-            jit_refusal_reported(true, true),
-            "asked, a system's refusal"
-        );
-        assert!(
-            jit_refusal_reported(true, false),
-            "asked, no region built here"
-        );
-        assert!(
-            jit_refusal_reported(false, true),
-            "the default, a system's refusal"
-        );
-        assert!(
-            !jit_refusal_reported(false, false),
-            "the default, no region built here"
+        // C.1's notice where there is no code region is for a session that asked for the JIT.
+        assert!(runtime_of(&["run", "--eval", "3", "--jit", "on"]).jit_asked());
+        assert!(!runtime_of(&["run", "--eval", "3", "--jit", "off"]).jit_asked());
+        assert_eq!(
+            runtime_of(&["run", "--eval", "3"]).jit,
+            None,
+            "the default asks for nothing"
         );
         for word in ["yes", "ON", "1", ""] {
             let error = parse(&args(&["run", "--eval", "3", "--jit", word])).unwrap_err();

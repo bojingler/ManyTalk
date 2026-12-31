@@ -497,14 +497,69 @@ fn session(command: &str, args: &[&str], env: &[(&str, &str)]) -> (String, Strin
     )
 }
 
+/// Where the system refuses executable memory — a sandbox that forbids generated code here, a virtual
+/// machine elsewhere — a plain `run` runs interpreted without a word, since nobody asked for compiled
+/// code. `--jit on` and `MANYTALK_JIT=on` ask, and are told. `RuntimeDiagnostics jit` answers `#off`
+/// in each case.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_system_that_refuses_code_is_named_to_those_who_asked_for_it() {
+    const SANDBOX: &str = "/usr/bin/sandbox-exec";
+    const PROFILE: &str = "(version 1)(allow default)(deny dynamic-code-generation)";
+    let sandboxed = |program: &str| {
+        let mut command = std::process::Command::new(SANDBOX);
+        command.args(["-p", PROFILE, program]);
+        command
+    };
+    if !sandboxed("/usr/bin/true")
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        println!("skipped: this process may start no sandbox");
+        return;
+    }
+    let run = |options: &[&str], environment: Option<&str>| {
+        let mut command = sandboxed(env!("CARGO_BIN_EXE_manytalk"));
+        command
+            .args(["run", "--image", image().to_str().unwrap()])
+            .args(options)
+            .args(["--eval", "RuntimeDiagnostics jit first"])
+            .env_remove("MANYTALK_JIT");
+        if let Some(value) = environment {
+            command.env("MANYTALK_JIT", value);
+        }
+        let output = command.output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{options:?}: {stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "#off\n",
+            "{options:?}"
+        );
+        stderr
+    };
+    for options in [&[][..], &["--parallel"], &["--jit", "off"]] {
+        assert_eq!(run(options, None), "", "{options:?}");
+    }
+    for (options, environment) in [(&["--jit", "on"][..], None), (&[], Some("on"))] {
+        let stderr = run(options, environment);
+        assert!(stderr.starts_with("manytalk: the JIT is off: "), "{stderr}");
+        assert!(
+            stderr.ends_with("; the program runs interpreted\n"),
+            "{stderr}"
+        );
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    }
+}
+
 /// ADR-036 F, the administrator's decision D164 (2) (slice WS-J5a, the candidate J5's go/no-go
 /// reads): with neither `--jit` nor `MANYTALK_JIT`, the parallel executor — `run`'s default too
 /// (D269) — runs the JIT — a loop and an attempt compiled and entered, where the JIT compiles (macOS
 /// on arm64, Windows on x86-64) —, while the reference executor runs none, with no error and no
 /// notice; `--jit off` and `MANYTALK_JIT=off` are the opt-outs, the option before the environment;
 /// `MANYTALK_JIT=on` beside the reference executor is ignored, as before. Where the JIT is not
-/// built the default runs interpreted without a word (D164 (5): `jit_refusal_reported`), and an
-/// explicit `--jit on` still gives C.1's notice. `manytalk test` takes the same default.
+/// built the default runs interpreted without a word (D164 (5)), and an explicit `--jit on` gives
+/// C.1's notice. `manytalk test` takes the same default.
 #[test]
 fn the_default_compiles_under_the_parallel_executor_alone() {
     let doit = "| var s | s := 0. 1 to: 3000 do: [ :i | s := s + i ]. \

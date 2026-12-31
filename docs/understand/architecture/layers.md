@@ -122,8 +122,9 @@ B.1; WS-J1a, WS-J1b, WS-J1c, WS-J2a, WS-J3b1, WS-J3b2, WS-J3b3, WS-J5a).
   (`session::DEFAULT_JIT`; WS-J5a), which `run` and `serve` take without an option.
 - **The reference executor**, the default of `test`, `mcp` and `verify --fixpoint`, never compiles. It is
   the JIT's oracle (B.8; see [the oracle](#the-oracle-and-the-gates) below).
-- **No region.** Where this build makes no region (`mt_platform::JIT_BUILT` false), the default
-  runs interpreted without C.1's notice, which only a session that asked for the JIT gets. A
+- **No region.** Where this build makes no region (`mt_platform::JIT_BUILT` false) or the system
+  refuses one, the default runs interpreted without C.1's notice, which only a session that asked for the
+  JIT gets. A
   session under either Level 0 form makes no region (`RuntimeOptions::jit` false).
 - **Level 0 stays interpreted** (D.4 (b); WS-J4). `run_for` gives a `--level0` session's quanta
   to Level 0's modes before it tests the JIT, `run_jit` being the only way into compiled code; the

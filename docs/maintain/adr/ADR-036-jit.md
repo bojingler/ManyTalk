@@ -4873,3 +4873,11 @@ same date), so they run compiled code where the build makes any, and interpreted
 
 A plain session now makes the code region (A.4): 1 GiB of address space, of which pages are committed as code is written
 (macOS), or a section of 64 MiB at first in the system's commit charge (Windows). `--jit off` makes none.
+
+**The notice is for those who asked.** C.1's notice that the JIT is off appeared under the default too where the system refused
+the region, as some virtual machines do. With the default of D269 that was a line on every start of every program there. It is
+printed only where the session asked for the JIT, by `--jit on` or `MANYTALK_JIT=on`, and says that the program runs interpreted.
+`RuntimeDiagnostics jit` answers `#off` in any case, and the System view shows it. `scripts/check.sh` asks with `--jit on`; the
+release gate's step `jit-default` reads the counts, which are 0 where the region was refused.
+
+Test: `a_system_that_refuses_code_is_named_to_those_who_asked_for_it`, in a sandbox that forbids generated code.

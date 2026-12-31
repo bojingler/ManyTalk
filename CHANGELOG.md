@@ -365,6 +365,8 @@ them now: rename yours.
   collection's children. Together with those of the outermost failure they are at most sixteen, and a description that
   lacks some says so. `isTruncated` is also true now where a failure of the operation itself is left out, and in what
   `FailureDescription of:` answers for a failure with children, which it leaves out.
+- **A plain `run` says nothing about compiled code** where the system allows none, a virtual machine for instance. The notice
+  that the JIT is off is for those who asked with `--jit on`, and says that the program runs interpreted.
 - **`serve --parallel` and `mcp --parallel --web-port` hold their port to its rule** (ADR-011's amendment; ADR-035 C.5). A
   connection reaches the image only once it has sent a request, and a fixed number of others may wait. With `--parallel` or
   `--workers`, in 0.11.0 and before, the port was often open before that rule was set. Then a local program that connected

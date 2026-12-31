@@ -613,16 +613,6 @@ fn env_gc_stress() -> Option<u32> {
 /// whatever this says (B.8): a plain `test`, `mcp` or `verify --fixpoint` stays interpreted.
 pub const DEFAULT_JIT: bool = true;
 
-/// Whether the session reports, on standard error, that the system gave no code region (ADR-036
-/// C.1, D164 (5); slice WS-J5a): where the session asked for the JIT (`asked`: `--jit on` or
-/// `MANYTALK_JIT=on`), or where this build makes regions (`built`, [`mt_platform::JIT_BUILT`]), so
-/// that the refusal is the system's (Arbitrary Code Guard, a hardened runtime). Silent where the
-/// JIT runs by default only and the build makes no region (Linux, Windows on arm64): a property
-/// of the build, not a refusal.
-pub fn jit_refusal_reported(asked: bool, built: bool) -> bool {
-    asked || built
-}
-
 /// `--jit on|off`'s and `MANYTALK_JIT`'s value (ADR-036 B.1; slice WS-J1a): `on` runs the `Plain`
 /// mode's bytecodes as compiled code where it can, `off` the interpreter alone.
 pub fn parse_jit(text: &str) -> Result<bool, String> {
@@ -1195,7 +1185,9 @@ impl RuntimeOptions {
     }
 
     /// Whether the session asked for the JIT itself (slice WS-J5a): `--jit on`, else
-    /// `MANYTALK_JIT=on` where `--jit` is absent — not the default ([`jit_refusal_reported`]).
+    /// `MANYTALK_JIT=on` where `--jit` is absent — not the default. Such a session is told when the
+    /// system gives it no code region (ADR-036 C.1); one that runs the JIT by default runs
+    /// interpreted without a word.
     pub fn jit_asked(&self) -> bool {
         self.jit.or_else(env_jit) == Some(true)
     }
@@ -1993,20 +1985,22 @@ impl Session {
         interp.set_scheduler(Arc::clone(&sched));
         interp.set_ledger(Arc::clone(&ledger));
         // ADR-036 B.1, C.1 (slice WS-J1a): the session's JIT, its region made before anything
-        // runs; where the system refuses executable memory the session runs interpreted, with one
-        // notice a process — since slice WS-J5a, the JIT on by default, only where the session
-        // asked for it or the build makes regions (`jit_refusal_reported`).
+        // runs; where the system refuses executable memory, or the build makes no region, the
+        // session runs interpreted, with one notice a process where it asked for the JIT
+        // (`jit_asked`). `RuntimeDiagnostics jit` answers `#off` then in any case.
         let (code_size, code_limit) = options.jit_code_size();
         if options.jit()
             && let Err(refused) =
                 interp
                     .world
                     .enable_jit(options.jit_stress(), code_size, code_limit)
-            && jit_refusal_reported(options.jit_asked(), mt_platform::JIT_BUILT)
+            && options.jit_asked()
         {
             static NOTICE: std::sync::Once = std::sync::Once::new();
             // ADR-036 C.1.
-            NOTICE.call_once(|| errln!("manytalk: the JIT is off: {refused}"));
+            NOTICE.call_once(|| {
+                errln!("manytalk: the JIT is off: {refused}; the program runs interpreted")
+            });
         }
         // ADR-023 B.2, C (slice WS-W2.1): the collection hooks — the tag census and the weak
         // policy — eagerly, the scheduler being final, before anything runs or collects.

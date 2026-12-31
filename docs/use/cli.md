@@ -324,7 +324,7 @@ The last of `--reference`, `--parallel` and `--workers N` counts, and each of th
   transactions and expects the first one to be the first to commit. With one worker this may have gone
   well every time.
 - **More threads and a little more memory.** On a Mac with 16 hardware threads `run --eval '3 + 4'`
-  takes 4 ms longer than with `--reference`, 60 ms instead of 56, and a server that has just started has
+  takes 4 ms longer than with `--reference`, 63 ms instead of 59, and a server that has just started has
   4 MiB more, 79 instead of 75.
 - **The report of a deadlock** ends in `(parallel)` instead of the seed.
 
@@ -876,12 +876,13 @@ server. Under either Level 0 form nothing is compiled (below).
 What it changes for a program: nothing it may observe — the answers, the exceptions and the step
 counts are the interpreter's (B.3) — but its speed. The JIT compiles on macOS on arm64 and, since
 slice WS-J2a, on Windows on x86-64. Where the session gets no executable memory it runs
-interpreted. **The notice** `manytalk: the JIT is off: …` (C.1), once a process on standard
-error, says so where a system refuses it — a binary re-signed with the hardened runtime and no
-`allow-jit` entitlement (C.5 item 6), a Windows process whose Arbitrary Code Guard prohibits dynamic
-code (C.3) —, under the default too; where this release builds no JIT — Windows on arm64, macOS on
-x86-64, Linux — it appears only when the session asked for the JIT (`--jit on`, `MANYTALK_JIT=on`),
-and the default runs interpreted without a word (D164 (5); slice WS-J5a).
+interpreted. That is so where a system refuses it — some virtual machines and sandboxes, a binary
+re-signed with the hardened runtime and no `allow-jit` entitlement (C.5 item 6), a Windows process whose
+Arbitrary Code Guard prohibits dynamic code (C.3) —, and where this release builds no JIT: Windows on arm64,
+macOS on x86-64, Linux. **The notice** `manytalk: the JIT is off: …; the program runs interpreted` (C.1), once
+a process on standard error, is for a session that asked for the JIT (`--jit on`, `MANYTALK_JIT=on`). The default
+asks for nothing and runs interpreted without a word. `RuntimeDiagnostics jit first` answers `#off` then, and the
+System view of the browser shows it.
 
 **Its memory.** A session that runs the JIT — every parallel session by default — makes its code region before anything runs: since slice WS-K80 (the administrator's
 decision D185) the address space of its limit, **`--jit-code-limit <size>`** (1 GiB by default),
