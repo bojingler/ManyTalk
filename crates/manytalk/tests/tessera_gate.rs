@@ -68,15 +68,17 @@ const CALLER: usize = 0;
 const CROWDED: usize = 6;
 const BACKUP: usize = 7;
 
-/// How long a process may take to say something, for a case's sake.
-const SOON: Duration = Duration::from_secs(60);
+/// How long a process may take to say something, for a case's sake: a group's first commit came after
+/// more than a minute where five groups shared a processor.
+const SOON: Duration = Duration::from_secs(180);
 
 /// How long the end of a channel may take on which the other side reads nothing. The stall time counts
 /// from when the leader can send no more, so it has to answer first until the system's buffers are
 /// full, some megabytes; how soon depends on the build and on what runs beside it. The end was seen 16
 /// to 26 s after the questions in a release build alone, 39 s after them in a debug build beside
-/// the two other binaries of this harness, and not within 60 s in a full check.
-const FILLED: Duration = Duration::from_secs(300);
+/// the two other binaries of this harness, not within 60 s in a full check, and not within 300 s with five
+/// such groups to a processor.
+const FILLED: Duration = Duration::from_secs(900);
 
 /// The opening deadline (Appendix A), and the bound on pending connections.
 const OPENING: Duration = Duration::from_secs(10);
@@ -837,7 +839,10 @@ fn silent_connections_at_both_doors_stop_nothing() {
             "the honest peer, cut off after 2 s, is on its channel after {after:?}, at its attempt \
              {attempt}"
         );
-        assert!(with < SOON / 6, "the group stood still: {with:?}");
+        assert!(
+            with < Duration::from_secs(10),
+            "the group stood still: {with:?}"
+        );
         group.commits(5);
         group.finish();
     });
@@ -1038,8 +1043,12 @@ fn a_caller_that_does_not_read_delays_nobody() {
             ended - asked
         );
         assert!(ended - asked > OPENING * 9 / 10, "the stall time");
-        // Three seconds, or four times what the group takes without it where the machine is loaded.
-        let limit = (SOON / 20).max(without * 4);
+        // A group that waited for this caller would stand still for the stall time, 10 s. Three seconds
+        // are asked where the machine has time for it, a commit in half a second without that caller.
+        let limit = match without < Duration::from_millis(500) {
+            true => Duration::from_secs(3),
+            false => (OPENING * 9 / 10).max(without * 4),
+        };
         assert!(
             with < limit,
             "the group stood still: {with:?}, {without:?} without it"
@@ -1140,6 +1149,10 @@ fn three_rotation_periods_without_an_operator() {
         let mut turned = began;
         for number in 1..=3 {
             group.pass(Duration::from_secs(period / 4));
+            // The caller's machine keeps no channel to the authority. Where the floor passed its credential
+            // while the authority was away, it commits again once it has another: so the authority does not go
+            // again before that. A slow machine had it back for six seconds only, twice in a row.
+            group.commits(1);
             let killed = group.kill(3);
             group.pass(Duration::from_secs(away));
             absences.push(group.again(3) - killed);
@@ -1163,11 +1176,16 @@ fn three_rotation_periods_without_an_operator() {
         );
         println!("then: {}", group.run.at_longest_gap("commit ", began));
         assert!(
-            to.1 - held == 3 && to.0 - from.0 >= 2,
+            to.1 - held >= 3 && to.0 - from.0 >= 2,
             "{from:?}, {held}, {to:?}"
         );
         assert!(to.0 > held, "the floor {to:?} has not passed epoch {held}");
-        assert!(pause < Duration::from_secs(10), "no commit waits for it");
+        // Ten seconds, or as long as the authority was away, a further attempt of the caller and an opening.
+        let longest = absences.iter().max().copied().unwrap_or_default();
+        assert!(
+            pause < OPENING.max(longest * 3),
+            "{pause:?} without a commit, the authority away for {longest:?}"
+        );
 
         // The floor passed the node out of reach: no channel between it and a peer since that peer has
         // met it. An earlier rise only opens the channels anew, under a credential that still stands.

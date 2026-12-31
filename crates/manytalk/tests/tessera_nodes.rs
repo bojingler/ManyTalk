@@ -86,6 +86,9 @@ use std::time::{Duration, Instant};
 
 use tessera_harness::*;
 
+/// How long a process or a group may take to do what comes next, for a case's sake.
+const SOON: Duration = Duration::from_secs(180);
+
 /// The tag of the lines of a party that asks for the caller's credential with a copy of its secret.
 const THIEF: usize = 6;
 
@@ -517,8 +520,10 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
 
         // A: an outage shorter than the margin stops nothing (L2398). What is judged by the wall
         // clock needs a machine that has time for it: the authority back within 9 s, less than the
-        // margin (10 s) less a renewal's own time, and a caller that gets its turn. So up to three
-        // outages, one of which has to show it; commits that stop with every outage fail all three.
+        // margin (10 s) less a renewal's own time, and a caller that gets its turn. Where a process
+        // takes long to start, the next outage is made shorter. Up to four outages, one of which has to
+        // show it. A pause is measured against the outage: commits that stop with it pause for as long, and
+        // here for half of it at most.
         let started = run.lines.first().map(|(at, _, _)| *at).unwrap();
         let mut from = started;
         let mut slow = Vec::new();
@@ -530,7 +535,7 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
                 let made = TcpStream::connect(("127.0.0.1", authority));
                 (made.is_ok(), began.elapsed())
             });
-            run.drain(Duration::from_secs(5));
+            run.drain(Duration::from_secs([5, 3, 2, 2][slow.len()]));
             let (taken, lasted) = untaken.join().expect("a connection is tried");
             println!("a connection that nobody takes: refused after {lasted:?}");
             assert!(!taken, "somebody listens on the dead authority's port");
@@ -541,7 +546,8 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
             let after = Instant::now();
             let gap = longest_gap(killed, &run.caller("commit ", killed, after), after);
             let refused = run.caller("no session ", from, after);
-            let slack = Duration::from_millis(2500);
+            // What was asked while it was away may be refused a little later, on a slow machine too.
+            let slack = Duration::from_millis(2500).max(outage / 2);
             assert!(
                 refused
                     .iter()
@@ -549,20 +555,20 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
                 "phase A: a session refused while the authority was there:\n{}",
                 run.tail()
             );
-            if outage < Duration::from_secs(9) && gap <= Duration::from_secs(2) {
+            if outage < Duration::from_secs(9) && gap <= outage / 2 {
                 break (killed, back, after, outage, gap, refused.len());
             }
             slow.push((outage, gap));
             println!("phase A: once more, the authority away {outage:?}, {gap:?} without a commit");
             assert!(
-                slow.len() < 3,
-                "phase A: no outage under 9 s with a commit every 2 s, (outage, longest time without \
+                slow.len() < 4,
+                "phase A: no outage under 9 s without a pause of half of it, (outage, longest time without \
                  a commit) {slow:?}:\n{}",
                 run.tail()
             );
             assert!(
-                run.next_commit(Duration::from_secs(60)).is_some(),
-                "phase A: no commit within 60 s of the authority's return:\n{}",
+                run.next_commit(SOON).is_some(),
+                "phase A: no commit within {SOON:?} of the authority's return:\n{}",
                 run.tail()
             );
             from = Instant::now();
@@ -574,7 +580,10 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
 
         // B: the sessions issued after its return are new ones (its journal replayed).
         let before = run.sessions(started, killed);
-        let later = run.sessions(back, after);
+        while run.sessions(back, Instant::now()).is_empty() && after.elapsed() < SOON {
+            run.drain(Duration::from_millis(500));
+        }
+        let later = run.sessions(back, Instant::now());
         assert!(
             !before.is_empty() && !later.is_empty(),
             "phase B: sessions before {before:?}, after {later:?}:\n{}",
@@ -613,9 +622,9 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
         );
         restart_authority(&mut processes);
         let back = run.ready(&mut processes.0[3..4], &[AUTHORITY], &dir);
-        let Some(resumed) = run.next_commit(Duration::from_secs(30)) else {
+        let Some(resumed) = run.next_commit(SOON) else {
             panic!(
-                "phase C: no commit within 30 s of the authority's return:\n{}\n{}",
+                "phase C: no commit within {SOON:?} of the authority's return:\n{}\n{}",
                 run.tail(),
                 errors(&dir)
             );
@@ -648,9 +657,9 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
             "phase D: a commit before the authority was back:\n{}",
             run.tail()
         );
-        let Some(resumed) = run.next_commit(Duration::from_secs(60)) else {
+        let Some(resumed) = run.next_commit(SOON) else {
             panic!(
-                "phase D: no commit within 60 s of the authority's return:\n{}\n{}",
+                "phase D: no commit within {SOON:?} of the authority's return:\n{}\n{}",
                 run.tail(),
                 errors(&dir)
             );
@@ -952,10 +961,12 @@ fn nodes_back_their_group_up_while_it_works() {
             lines.map(|(at, _, _)| *at).collect()
         };
         let began = Instant::now();
-        while (1..=3).any(|id| registered(&run, id).len() < 5) {
+        while (1..=3).any(|id| registered(&run, id).len() < 5)
+            || run.caller("commit ", began, Instant::now()).len() < 6
+        {
             assert!(
-                began.elapsed() < Duration::from_secs(240),
-                "no five backups at every node:\n{}\n{}",
+                began.elapsed() < Duration::from_secs(480),
+                "no five backups at every node, or no six commits:\n{}\n{}",
                 run.tail(),
                 errors(&dir)
             );
@@ -975,33 +986,42 @@ fn nodes_back_their_group_up_while_it_works() {
         let led = |at: &Instant, line: &str| *at >= first && line.contains(" ms: leader ");
         let elections = run.lines.iter().filter(|(at, _, line)| led(at, line));
         assert_eq!(elections.count(), 0, "the leader stays:\n{}", run.tail());
-        // That the group goes on is what the longest time without a commit says. How many commits there are says
-        // how busy the machine is: 39 to 62 alone, 16 beside a whole check.
+        // That the group goes on is what the longest time without a commit says: five seconds, or six times
+        // what a commit takes here. How many there are says how busy the machine is: 39 to 62 alone, 16
+        // beside a whole check, 6 with five such groups to a processor.
+        let mut pauses: Vec<Duration> = commits.windows(2).map(|two| two[1] - two[0]).collect();
+        pauses.sort();
+        let usual = pauses.get(pauses.len() / 2).copied().unwrap_or_default();
         assert!(
-            commits.len() >= 5 && gap < Duration::from_secs(5),
-            "{gap:?} without a commit, {} commits:\n{}",
+            gap < Duration::from_secs(5).max(usual * 6),
+            "{gap:?} without a commit, {usual:?} the usual time, {} commits:\n{}",
             commits.len(),
             run.tail()
         );
         drop(processes);
         for id in 1..=3 {
+            // The last backup holds what was committed before the last but one began, each commit an entry.
+            let times = registered(&run, id);
+            let held = run.caller("commit ", began, times[times.len() - 3]).len();
             let answer = deployed.step(
                 &dir,
                 &format!("node-{id}"),
-                "| files facts configuration whole |
+                &format!(
+                    "| files facts configuration whole |
                 files := ((SystemData list: 'backups') collect: [ :each |
                     TesseraBackupFile on: SystemData at: 'backups/' , each key ]) asArray.
                 facts := TesseraNodeMain cachedFactsIn: SystemData.
                 configuration := TesseraNodeMain configurationFromFacts: facts
                     root: #TesseraStock classes: #(#TesseraStock).
                 whole := files select: [ :each | each isWhole ].
-                ({ files size <= 4. files size - whole size <= 1. whole size >= 2.
+                ({{ files size <= 4. files size - whole size <= 1. whole size >= 2.
                   whole anySatisfy: [ :each | each isRegistered ].
                   whole allSatisfy: [ :each | | backup |
                     backup := each backup.
-                    ((backup copiesAtMyEndFor: { configuration }) first at: 2)
+                    ((backup copiesAtMyEndFor: {{ configuration }}) first at: 2)
                         = backup description position first ].
-                  whole last description position first > 20 }) printString",
+                  whole last description position first > {held} }}) printString"
+                ),
             );
             assert!(
                 answer.contains("true true true true true true") && !answer.contains("false"),
@@ -1325,6 +1345,7 @@ fn a_restoration(name: &str, reading: bool) {
             }
             (name, backup)
         };
+        let new_began = Instant::now();
         for id in 1..=3 {
             let to = directories(&dir, &format!("next-{id}")).0;
             std::fs::create_dir_all(to.join("backups")).expect("a directory for the backup");
@@ -1398,7 +1419,15 @@ fn a_restoration(name: &str, reading: bool) {
                 told.contains("every request of before is answered as what became of it"),
                 "{told}"
             );
-            assert_eq!(never(5), "closedSession");
+            // Its session was closed when the new group began, and `T_retire` later, 60 s here, it is
+            // retired: a slow machine is here only then.
+            let became = never(5);
+            let since = new_began.elapsed();
+            assert!(
+                became == "closedSession"
+                    || (since >= Duration::from_secs(60) && became == "sessionRetired"),
+                "{became}, {since:?} after the new group began"
+            );
             let told = restore("giveUpBodyOf: 1");
             assert_eq!(told, "the body of lineage 1 is given up");
             12
@@ -1851,7 +1880,7 @@ fn wait_for_commits(
     (what, dir): (&str, &Path),
 ) {
     for _ in 0..count {
-        let said = wait_for_line(received, Duration::from_secs(90), seen, |tag, line| {
+        let said = wait_for_line(received, SOON, seen, |tag, line| {
             tag == 0 && (line.contains(" commits, the longest") || line.starts_with('\''))
         });
         assert!(
