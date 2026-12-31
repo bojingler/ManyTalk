@@ -109,11 +109,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
    reads the report of a deadlock finds `(parallel)` at its end instead of `(seed 1)`. Several processes on one machine, nodes
    for instance, each take all cores now: divide them with `--workers N`. `manytalk test` and `manytalk mcp` are as before.
 
-11. **An endless loop in a script's `manytalk run` no longer ends by itself.** *Without an error.* `run` ended every evaluation
+12. **An endless loop in a script's `manytalk run` no longer ends by itself.** *Without an error.* `run` ended every evaluation
    after 200 million steps, with `step budget exhausted` and exit status 1. It has no such limit any more. Give a script that
    may meet an endless loop a time limit of its own, or `--reference`, which keeps the old limit.
 
-12. **The result of `manytalk run` begins a line of its own.** *Without an error.* `Transcript show: 'abc'. 7` prints `abc` and `7`
+13. **The result of `manytalk run` begins a line of its own.** *Without an error.* `Transcript show: 'abc'. 7` prints `abc` and `7`
    on two lines, with `--reference` too, where it printed `abc7`. A script that splits such a line at its end reads the last
    line instead. A program that means the text to stand alone writes `cr` after it, as before, and prints the same.
 
