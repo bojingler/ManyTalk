@@ -233,8 +233,8 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn(job["part"], PARTS)
             self.assertLessEqual(int(job["minutes"]), 60, job)
         self.assertEqual(sorted(on["Linux"]), sorted(set(PARTS) - {"jit"}), "the JIT compiles for the others alone")
-        for system in ("macOS", "Windows"):
-            self.assertIn("jit", on[system])
+        self.assertEqual(sorted(on["Windows"]), ["jit", "suite"])
+        self.assertEqual(on["macOS"], ["suite"], "the JIT is off on GitHub's Macs, which are virtual machines")
         self.assertIn("scripts/check.sh --part", self.text)
         self.assertEqual(self.text.count("runs-on:"), self.text.count("timeout-minutes:"))
 

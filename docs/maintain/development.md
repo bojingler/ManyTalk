@@ -360,7 +360,7 @@ command on your own machine to repeat what a job did.
 | `suite` | the image suite under the reference executor, under the parallel one interpreted, and with `--low-latency` | Linux, macOS, Windows |
 | `verify` | the image suite under the verifying binary, interpreted | Linux |
 | `tessera` | TESSERA's suite under three executors, and its two peers | Linux |
-| `jit` | the JIT's gates: the image suite with the JIT on, against the reference executor's run | macOS, Windows |
+| `jit` | the JIT's gates: the image suite with the JIT on, against the reference executor's run | Windows |
 
 The parts together are the whole check: `tools/tests/test_check_parts.py` runs the script over stand-ins for its
 programs, once whole and once for each part, and compares every command. It also fails when a part has no job. So a new
@@ -372,7 +372,9 @@ step of the check goes into a part, and a new part gets a job.
   measures nothing;
 - the soaks over many seeds, the fault injection, the collector at many threads, the checks in a browser, the quickstart
   and the archive;
-- the Rust tests on macOS and Windows, where at GitHub only `suite` and `jit` run.
+- the JIT on macOS: GitHub's Macs are virtual machines, where macOS doesn't offer the switch that protects compiled code, so
+  ManyTalk interprets there and says so;
+- the Rust tests on macOS and Windows, where at GitHub only `suite` and, on Windows, `jit` run.
 
 `scripts/release-gate.sh` holds those, on the machines that releases are made for. And a push to `main` still follows a
 whole `scripts/check.sh` on one of our own machines (D137); the run at GitHub comes after it.

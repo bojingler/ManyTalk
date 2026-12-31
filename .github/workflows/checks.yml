@@ -6,7 +6,7 @@
 #     scripts/check.sh --part NAME          (--parts lists the names, --help says what each holds)
 #
 # On Linux every part but `jit`, since the JIT generates code for macOS on arm64 and Windows on x86-64
-# alone; on those two `jit` and `suite`: the image suite with the JIT on and interpreted, under the
+# alone; `suite` on those two and `jit` on Windows: the image suite with the JIT on and interpreted, under the
 # reference executor and the parallel one. The machines are GitHub's standard ones for public repositories
 # (https://docs.github.com/en/actions/reference/runners/github-hosted-runners, read 2026-12-31):
 # 4 processors and 16 GB for Linux and Windows, 3 and 7 GB for macOS, 14 GB of disk for each.
@@ -59,12 +59,13 @@ jobs:
           - { system: Linux, runner: ubuntu-26.04, part: solo, minutes: 60 }
           - { system: Linux, runner: ubuntu-26.04, part: features, minutes: 60 }
           - { system: Linux, runner: ubuntu-26.04, part: level0, minutes: 30 }
-          - { system: Linux, runner: ubuntu-26.04, part: suite, minutes: 60, at_once: 3 }
+          - { system: Linux, runner: ubuntu-26.04, part: suite, minutes: 60, at_once: 4 }
           - { system: Linux, runner: ubuntu-26.04, part: verify, minutes: 60, at_once: 2 }
           - { system: Linux, runner: ubuntu-26.04, part: tessera, minutes: 60 }
+          # Not `jit`: GitHub's Macs are virtual machines, where macOS does not offer the switch that protects
+          # compiled code (2026-12-31's second run), so that ManyTalk interprets there and says so.
           - { system: macOS, runner: macos-26, part: suite, minutes: 60, at_once: 2 }
-          - { system: macOS, runner: macos-26, part: jit, minutes: 60, at_once: 2 }
-          - { system: Windows, runner: windows-2025, part: suite, minutes: 60, at_once: 3 }
+          - { system: Windows, runner: windows-2025, part: suite, minutes: 60, at_once: 4 }
           - { system: Windows, runner: windows-2025, part: jit, minutes: 60, at_once: 2 }
     defaults:
       run:
