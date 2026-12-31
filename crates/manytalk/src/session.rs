@@ -162,9 +162,10 @@ pub fn checkout_corpus(exe_dir: &Path) -> Option<PathBuf> {
 }
 
 /// Interpreter steps one run may take before it is declared an endless loop: every step the
-/// running worker takes ([`Session::run_bounded`]), under `manytalk run` the evaluating
-/// process's own ([`Session::run_own_bounded`]; ADR-028 O.4 item 3) unless `run
-/// --no-step-limit` lifts it ([`Session::run_own_unbounded`]; ADR-T01 F row H12), and under
+/// running worker takes ([`Session::run_bounded`]), under `manytalk run --reference` the evaluating
+/// process's own ([`Session::run_own_bounded`]; ADR-028 O.4 item 3) unless
+/// `--no-step-limit` lifts it ([`Session::run_own_unbounded`]; ADR-T01 F row H12) — `run` on
+/// several workers has none (D271) —, and under
 /// `manytalk test` those of the test's process and of every process begun after it
 /// ([`Session::run_since`]; slice WS-K77), multiplied by the image's scale (`test::Limits`).
 pub const STEP_BUDGET: u64 = 200_000_000;
@@ -2264,7 +2265,7 @@ impl Session {
     }
 
     /// Runs `pid` with the step budget counting its own steps only and no wall-clock limit
-    /// (`manytalk run`; ADR-028 O.4 item 3, slice WS-K12): the quanta its worker runs for
+    /// (`manytalk run --reference`; ADR-028 O.4 item 3, slice WS-K12): the quanta its worker runs for
     /// other work while it waits — the children of a `parallelCollect:`, a helped producer —
     /// spend none of it, and its own count on every worker (`Executor::run_until_own`), so a long
     /// parallel doit answers instead of ending at the budget (ADR-024's notes of slice N2.1,
@@ -2276,9 +2277,8 @@ impl Session {
     }
 
     /// [`run_own_bounded`](Self::run_own_bounded) without the step budget: `pid` runs until it
-    /// settles, every process is parked (a deadlock) or the process is stopped (`manytalk run
-    /// --no-step-limit`, the evaluation of a long-running node; ADR-T01 F row H12, TESSERA's
-    /// decision T28).
+    /// settles, every process is parked (a deadlock) or the process is stopped (`manytalk run`,
+    /// D271; with `--reference` under `--no-step-limit`, ADR-T01 F row H12, TESSERA's decision T28).
     pub fn run_own_unbounded(&mut self, pid: Pid) -> Outcome {
         self.executor().run_until_own(pid, None, None).into()
     }

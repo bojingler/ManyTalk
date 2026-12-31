@@ -336,7 +336,9 @@ scheduling decision drawn from a seed (default 1), so a run replays exactly; sle
 virtual clock. `--seed N` replays another interleaving, `--seeds 1..100` explores many (the worst
 outcome counts) and `--parallel` runs on real workers. `manytalk run` and `serve` run on real workers
 without an option: their order differs between runs; `--reference` (or `--seed N` alone) makes it
-repeat. A run in which every process waits ends
+repeat. Without one of these two `manytalk run` has no step limit: an endless loop runs until it is
+stopped, so start one that may loop under a time limit; with them an evaluation ends after 200 million
+steps (`step budget exhausted`). A run in which every process waits ends
 with a `deadlock:` report naming the wait chains. To force one interleaving, code passes named
 points (`Checkpoint reach: #name`, a no-op until a script declares the name) and a test installs a
 `ScheduleScript` with `runSchedule:during:` — `manytalk:testing` covers both. In the live image

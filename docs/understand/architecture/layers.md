@@ -90,8 +90,8 @@ the one writer of code modification (parts [7](syntax-sources-image.md) and
 
 **The command's grants** (ADR-T01 F rows H4, H5, H8 and H12; TESSERA's
 decisions T28, T32, T48, T69 and T70). `manytalk run` takes seven options for a node that serves
-until it is stopped. `--no-step-limit` runs the evaluation without the step budget
-(`Session::run_own_unbounded`) until it answers, fails, deadlocks or a signal's default action stops
+until it is stopped. `--no-step-limit` runs the evaluation without the step budget under the reference executor
+too (`Session::run_own_unbounded`; the parallel one has none, D271) until it answers, fails, deadlocks or a signal's default action stops
 the process, and keeps no copy of its Transcript. `--project … --build-dir <dir>` builds the
 project's image into `<dir>` ([part
 7](syntax-sources-image.md#packages-declarations-and-the-image-format)). `--connect <port>`,

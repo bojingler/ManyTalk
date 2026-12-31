@@ -17,12 +17,12 @@
 //! than on the virtual clock of `manytalk test`, on which a sleep with nothing else to run would end
 //! at once. When a sleep ends is the clock's, not the seed's.
 //!
-//! The step budget ([`STEP_BUDGET`](crate::session::STEP_BUDGET), 200 million) counts the
-//! evaluating process's own steps under either executor ([`Session::run_own_bounded`]; ADR-028
-//! O.4 item 3, slice WS-K12): the work its worker runs for others while it waits — a
-//! `parallelCollect:`'s children, a helped producer — spends none of it, so a long parallel doit
-//! answers. An endless loop of the doit's own ends at the budget ("step budget exhausted"); one in
-//! a process it waits for runs until the command is stopped.
+//! **How long it runs.** Until it answers, fails or is parked for good, or until the command is
+//! stopped (the administrator's decision D271). Under the reference executor alone an evaluation
+//! ends after [`STEP_BUDGET`](crate::session::STEP_BUDGET) steps of its own as well, 200 million
+//! ("step budget exhausted"), so that a run that repeats also ends in the same place each time
+//! ([`Session::run_own_bounded`]; ADR-028 O.4 item 3, slice WS-K12): the work its worker runs for
+//! others while it waits, a `parallelCollect:`'s children or a helped producer, spends none of it.
 //!
 //! # Long-running processes (ADR-T01 F row H12; TESSERA's decision T28)
 //!
@@ -31,11 +31,10 @@
 //! the executor (the parallel one, or with `--reference` the other), the Transcript echoed
 //! to standard output as it is written and drained before a result line, the exit statuses.
 //!
-//! - **`--no-step-limit`** runs the evaluation without the step budget
-//!   ([`Session::run_own_unbounded`]): it ends when it answers, when it fails, at a deadlock, or
-//!   when the process is stopped, never with "step budget exhausted". Such a process keeps no copy
-//!   of its Transcript in memory ([`crate::host::HostSettings::discard_transcript`]); the echo
-//!   on standard output is unchanged.
+//! - **`--no-step-limit`** lifts the step budget under the reference executor too
+//!   ([`Session::run_own_unbounded`]); the parallel one has none. A process without the budget keeps
+//!   no copy of its Transcript in memory ([`crate::host::HostSettings::discard_transcript`]); the
+//!   echo on standard output is unchanged.
 //! - **`--build-dir <dir>`**, under `--project` alone, builds the project's image into
 //!   `<dir>/<name>.mtimage` ([`crate::project::ResolvedProject::image_in`]; the directory made
 //!   when it is missing) instead of `<project>/build/<name>.mtimage`, so that processes started
@@ -111,8 +110,8 @@ pub struct RunArgs {
     /// The runtime flags (`--seed`, ...); by default [`RuntimeOptions::on_all_cores`].
     pub runtime: RuntimeOptions,
     /// `--no-step-limit` (ADR-T01 F row H12, TESSERA's decision T28): the evaluation runs
-    /// without [`STEP_BUDGET`](crate::session::STEP_BUDGET), until it answers or the process is
-    /// stopped.
+    /// without [`STEP_BUDGET`](crate::session::STEP_BUDGET) under the reference executor too, until
+    /// it answers or the process is stopped.
     pub no_step_limit: bool,
     /// `--build-dir <dir>` (H12, T28): under `--project`, the directory the project's image is
     /// built into instead of `<project>/build/`.
@@ -216,8 +215,9 @@ pub fn run(args: &RunArgs) -> ExitCode {
         }
     };
     session.warn_if_pre_boot("run");
-    if args.no_step_limit {
-        // A process that runs until it is stopped keeps no copy of its Transcript: the host's
+    let limited = !args.no_step_limit && !args.runtime.is_parallel();
+    if !limited {
+        // A process that may run until it is stopped keeps no copy of its Transcript: the host's
         // buffer, which nothing under `run` reads, would grow with every line (H12).
         session.settings.discard_transcript.set(true);
     }
@@ -267,10 +267,10 @@ pub fn run(args: &RunArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let outcome = if args.no_step_limit {
-        session.run_own_unbounded(pid)
-    } else {
+    let outcome = if limited {
         session.run_own_bounded(pid)
+    } else {
+        session.run_own_unbounded(pid)
     };
     let printed = match &outcome {
         Outcome::Step(Step::Done(value)) => Some(session.print_string(pid, *value)),

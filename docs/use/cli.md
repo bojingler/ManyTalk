@@ -49,7 +49,7 @@ manytalk --help | -h | --version | -V
 | `build` | Compiles the corpus into an image: lower, run the boot phase (`Smalltalk bootstrap`), save; with further roots or `--project`, an application's image ([below](#application-projects)) | `<corpus-dir> [<root>…] -o <image>`, `--project <dir>` | [ADR-009](../maintain/adr/ADR-009-bootstrap-phases-and-native-corpus.md), [ADR-035 B](../maintain/adr/ADR-035-claude-code-mcp.md) |
 | `inspect` | Describes an image (header, segments, classes, primitives, …) or, given a directory, the corpus's packages and their policies | `<image>` or `<corpus-dir>` | ADR-012 §6, ADR-014 §6, ADR-021 G.2 |
 | `verify` | Recompiles the corpus and compares it with the image's header; with `--fixpoint` the bootstrap fixpoint | `<corpus-dir> [<root>…] <image>`, `--project <dir>` | [ADR-021 B.4, B.5](../maintain/adr/ADR-021-m7-first-outcome.md), ADR-035 B.3 |
-| `run` | Evaluates an expression, or the image's entry point, in a fresh process and prints the result; with `--no-step-limit` an evaluation that serves until the process is stopped ([below](#run)) | `--eval <expression>`, `[--image] <image>`, `--project <dir>` (with `--build-dir <dir>`), `--no-step-limit`, `--connect <port>`, `--connect <address>:<port>`, `--listen <address>:<port>`, `--data-dir <dir>`, `--keys-dir <dir>`, `--secrets-dir <dir>` | [ADR-011 A](../maintain/adr/ADR-011-m2-runtime-interfaces.md), [ADR-T01 F rows H5, H8, H12](../maintain/adr/ADR-T01-tessera-remote-objects.md) |
+| `run` | Evaluates an expression, or the image's entry point, in a fresh process and prints the result; a program runs until it ends or is stopped ([below](#run)) | `--eval <expression>`, `[--image] <image>`, `--project <dir>` (with `--build-dir <dir>`), `--no-step-limit`, `--connect <port>`, `--connect <address>:<port>`, `--listen <address>:<port>`, `--data-dir <dir>`, `--keys-dir <dir>`, `--secrets-dir <dir>` | [ADR-011 A](../maintain/adr/ADR-011-m2-runtime-interfaces.md), [ADR-T01 F rows H5, H8, H12](../maintain/adr/ADR-T01-tessera-remote-objects.md) |
 | `test` | Runs the image's SUnit tests, one process per test and seed, the run granted a scratch data directory and scratch key directories of its own ([below](#test)); with `--jobs N` in N sessions side by side ([below](#sessions-side-by-side---jobs)) | `--filter`, `--seeds`, `--coverage -o`, `--jobs`, `--timings` | ADR-011 A.1, ADR-022 J row 8, ADR-T01 F rows H5, H8 |
 | `serve` | Serves the browser tools on 127.0.0.1 and prints their URL; with `--mcp` also the image's MCP endpoint at `/mcp` over Streamable HTTP, with a token of its own ([below](#the-mcp-endpoint-at-mcp)) | `--port`, `--open`, `--sources-dir`, `--token-file`, `--mcp` (with `--mcp-token-file`, `--mcp-tools`, `--watch`, `--approval`) | [ADR-008](../maintain/adr/ADR-008-web-protocol-and-security.md), ADR-021 D.6, G.4, [ADR-035 C.5, D.3](../maintain/adr/ADR-035-claude-code-mcp.md) |
 | `mcp` | Serves the image's MCP endpoint over standard input and standard output, for Claude Code or another MCP client; with a project, its image built afresh and its sources root the endpoint's write grant ([below](#mcp)); `mcp header` prints the `Authorization` header of a `serve --mcp` for a client's headers helper | `--project <dir>` or `--image <image>`, `--web-port`, `--token-file`, `--open`, `--browser`, `--trace-file`, `--mcp-tools`, `--watch`, `--approval`, `--list-tools`; `header --token-file <file>` or `header --port <n>` | [ADR-035 C.3, D.3](../maintain/adr/ADR-035-claude-code-mcp.md), D127 |
@@ -1070,7 +1070,7 @@ with compiled code; `--reference` runs it on one, in an order that repeats
 | `--image <image>`, or the image as the one positional argument | The image to load |
 | `--project <dir>`, `--kernel <dir>` | Builds the application project's image afresh and runs in it ([application projects](#application-projects)); not with `--image` |
 | `--build-dir <dir>` | With `--project`: builds the project's image into `<dir>/<name>.mtimage`, the directory made when it is missing, instead of `<project>/build/<name>.mtimage`; with `--image` or without `--project` a usage error ([ADR-T01 F row H12](../maintain/adr/ADR-T01-tessera-remote-objects.md)) |
-| `--no-step-limit` | Runs the evaluation without the step budget: it ends when it answers, fails or deadlocks, or when the process is stopped ([below](#a-long-running-process)) |
+| `--no-step-limit` | With `--reference` or a `--seed` alone: runs the evaluation without the limit of 200 million steps ([below](#how-long-a-program-runs)). Without them there is no limit, and the option changes nothing |
 | `--connect <port>` | Grants `netConnect` the loopback port `<port>`, 1 to 65535; repeatable. Without a grant the image connects only to the ports its own open listeners are bound to, and every other port signals `NetError` before any attempt; any other value is a usage error, and no other command takes the option ([below](#connecting-out)) |
 | `--connect <address>:<port>` | Grants a connection to `<port>` at the address of another machine; repeatable. The address is a literal IPv4 or IPv6 one, `192.0.2.7:7401` or `[2001:db8::7]:7401`; anything else is a usage error before the image loads ([below](#beyond-loopback)) |
 | `--listen <address>:<port>` | Grants a listener on `<port>` of one address of this machine, written as for `--connect`; repeatable. Without it the image listens on loopback alone. No other command takes it ([below](#beyond-loopback)) |
@@ -1082,16 +1082,23 @@ with compiled code; `--reference` runs it on one, in an order that repeats
 `Transcript` output is drained before the result is printed, so it comes first, complete and
 ordered per sender. An unhandled exception prints its report on standard error and exits 1; so does
 a deadlock (every process parked), with `deadlock: parked at #x waiting for #y` and the seed, or
-`(parallel)`; so does an expression that does not finish, `step budget exhausted` after 200 million
-steps of its own process (`session::STEP_BUDGET`), on whichever worker they ran — the work of other
-processes while it waits, a `parallelCollect:`'s children, counts none (ADR-028 O.4 item 3) —, unless
-`--no-step-limit` lifts the budget. Without `--eval`, an image with no entry point prints so and
+`(parallel)`. Without `--eval`, an image with no entry point prints so and
 exits 2. On a pre-boot image `run` warns that global services are uninitialised.
+
+#### How long a program runs
+
+A program runs until it answers, fails or waits for ever, or until you stop it, with Ctrl+C for instance. An
+endless loop doesn't end by itself: a script that may meet one needs a time limit of its own.
+
+With `--reference`, or a `--seed` alone, a run repeats, and so does its end: an expression ends after 200 million
+steps of its own process (`session::STEP_BUDGET`) with `step budget exhausted` and exit status 1. The work of other
+processes while it waits, a `parallelCollect:`'s children for instance, doesn't count (ADR-028 O.4 item 3).
+`--no-step-limit` lifts this limit too.
 
 #### A long-running process
 
 A process whose evaluation serves until it is stopped — a node of TESSERA's TM3 — is started with
-both options ([ADR-T01 F row H12](../maintain/adr/ADR-T01-tessera-remote-objects.md), TESSERA's decision
+these options ([ADR-T01 F row H12](../maintain/adr/ADR-T01-tessera-remote-objects.md), TESSERA's decision
 T28):
 
 ```
@@ -1101,11 +1108,10 @@ manytalk run --project <dir> --kernel <corpus> --build-dir <node-dir> --no-step-
     [--secrets-dir <node-secrets>] --eval '<serve>'
 ```
 
-- **`--no-step-limit`** lifts the budget of 200 million steps of the evaluating process's own;
-  nothing else about `run` changes: the executor (the parallel one, or with `--reference` the other),
-  the Transcript echoed to standard output as it is written, a result printed
-  after it, the exit statuses. The process keeps no copy of its Transcript in memory, which would
-  otherwise grow with every line.
+- **`--no-step-limit`** matters with `--reference` alone ([how long a program runs](#how-long-a-program-runs));
+  with it the same command serves under either executor. Nothing else about `run` changes: the Transcript echoed to
+  standard output as it is written, a result printed after it, the exit statuses. A process without a
+  limit keeps no copy of its Transcript in memory, which would otherwise grow with every line.
 - **`--build-dir <dir>`** gives each process an image of its own, so that processes started
   together on one project neither write nor load one another's image, and nothing lands in
   `<project>/build/`; `run` takes no lock — `<project>/build/mcp.lock` is `mcp`'s and `serve

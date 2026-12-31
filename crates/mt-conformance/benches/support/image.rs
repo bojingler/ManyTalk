@@ -769,7 +769,8 @@ pub const STEP_BUDGET_EXHAUSTED: &str = "step budget exhausted";
 /// (Found 5) — answers nothing, so none of its tests is counted: its tests are each run in a run of
 /// their own, as `manytalk test` would give them, and counted from those, the pass counting every
 /// selected test and naming how many ran apart. A run that fails otherwise is not counted, as
-/// before; the rows of a pass where no class ran apart are the earlier sections'.
+/// before; the rows of a pass where no class ran apart are the earlier sections'. `run` on several
+/// workers has no step budget any more (D271), so there no class ends this way.
 pub fn soak_pass(
     classes: usize,
     mut run: impl FnMut(SoakRun) -> Result<Vec<f64>, String>,

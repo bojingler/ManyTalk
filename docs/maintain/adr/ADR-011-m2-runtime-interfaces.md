@@ -5318,3 +5318,18 @@ Tests: `run_and_serve_take_all_cores_by_default` and `the_jit_setting_is_parsed_
 `the_default_compiles_under_the_parallel_executor_alone`, `futures_run_and_deadlocks_are_reported_under_either_executor`,
 and `serve`'s tests of silent connections and of a server without descriptors, which failed until the order of the amendment
 above was right. The release gate's step `jit-default` reads the default itself.
+
+## Amendment (`run` has no step limit on several workers, 2026-12-31)
+
+The administrator's decision D271. Until now `manytalk run` ended every evaluation after 200 million steps of its own
+(`STEP_BUDGET`; ADR-028 O.4 item 3). With compiled code, the default of D269, an empty loop was there after 0.1 s, start of
+the command included, where the interpreter took 1.1 s: a short program met "step budget exhausted". Under the parallel executor `run` gives no budget any more: a program
+ends when it ends, or a signal's default action stops it. Under the reference executor, `--reference` or a `--seed` alone,
+the budget stays, since a run that repeats is to end in the same place too. `--no-step-limit` (ADR-T01 F row H12) lifts it
+there and is accepted everywhere. No option sets a limit. A run without the budget keeps no copy of its Transcript, as under
+`--no-step-limit` before. `test`, `mcp`, `serve` and the boot phase keep their limits.
+
+`Executor::run_until_own` counts as the amendment "an evaluation's own steps count on every worker" says. `run` is its only
+caller, so no command gives it a budget with several workers now.
+
+Tests: `only_the_reference_executor_ends_an_evaluation_after_its_steps`, `a_serving_evaluation_runs_until_a_signal_stops_it`.

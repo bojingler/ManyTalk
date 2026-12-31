@@ -190,7 +190,8 @@ told stands before `; run`, the same for every node: `homes:` for several homes,
 - **The facts are kept**: a node caches them in its data directory (the file `deployment`) and
   starts again from that copy while the authority is down; a damaged copy, or one of another
   deployment, keeps it from starting.
-- **`--no-step-limit`**: a node runs until it is stopped, without the evaluation's step budget.
+- **`--no-step-limit`**: a node runs until it is stopped; needed with `--reference` alone, whose runs
+  end after 200 million steps.
 - **Scaled intervals, for a gate run only**: `scaled: #(6400000 60000000 12800000)` gives every node
   of the group a tick interval, `T_retire` and an inclusion lag bound of its own, in microseconds,
   so that a completion retires within the run; report them, and keep `T_retire` at 60 s or more.

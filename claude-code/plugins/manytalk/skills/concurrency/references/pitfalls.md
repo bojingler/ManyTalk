@@ -40,7 +40,7 @@ the same under both executors.
 | `value` of a failed or cancelled fork | `NoResult` | read `outcome`, or handle `NoResult` |
 | A non-associative block in `parallelReduce:initial:` | a wrong, tree-shaped answer | `inject:into:` |
 | Reading an aggregate as every failure | its failures depend on the schedule, at most 16 | answer verdicts as data (lessons.md) |
-| A consumer waiting on a queue whose producer ended | it polls until its step budget is spent | check the producer's `Future` between polls; `close` a `Generator` |
+| A consumer waiting on a queue whose producer ended | it polls for ever: `manytalk run` has no step limit without `--reference` | check the producer's `Future` between polls; `close` a `Generator` |
 | A live evaluation uses a `Task` or `ActorControl` from an earlier one | `OwnershipError: only the principal of a task may cancel it` | keep `observation`, `cancellation`, `reference`; or one evaluation |
 
 ## Refused at the boundary

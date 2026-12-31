@@ -421,7 +421,8 @@ a node is told stands before `; run`, the same for every node of the group.
   them as it judges a peer, keeps a copy in its data directory (the file `deployment`), and starts
   again from that copy while the authority is down. A copy that is damaged and facts of another
   deployment are refused: the node does not start.
-- **`--no-step-limit`** lets the node run without the evaluation's step budget.
+- **`--no-step-limit`** lets a node with `--reference` run without the evaluation's step budget; any
+  other has none.
 - **Scaled intervals** for a gate run: `scaled: #(6400000 60000000 12800000)` starts the node with a
   tick interval, `T_retire` and an inclusion lag bound of its own, in microseconds, in place of the
   profile's (60 s, 1 hour, 1 hour), so that a completion is included and retired within the run.

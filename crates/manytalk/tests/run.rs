@@ -827,35 +827,44 @@ fn without_the_step_limit_run_answers_as_before() {
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
-/// ADR-011's amendment of 2026-12-31: an endless evaluation ends at its step budget, also after a
-/// wait, from which it may go on on another worker, and the report is the same under every executor.
+/// The administrator's decision D271: an evaluation of more than 200 million steps of its own ends
+/// there under the reference executor, however it was asked for, and answers on several workers and
+/// on one worker of the parallel executor.
 #[test]
-fn an_endless_evaluation_ends_at_its_budget_under_every_executor() {
-    let Some(image) = kernel("endless") else {
+fn only_the_reference_executor_ends_an_evaluation_after_its_steps() {
+    let Some(image) = kernel("many-steps") else {
         return;
     };
-    for executor in ["--reference", "--parallel"] {
-        let output = manytalk(&[
-            "run",
-            executor,
-            "--image",
-            image.to_str().unwrap(),
+    let run = |options: &[&str]| {
+        let mut args = vec!["run", "--image", image.to_str().unwrap()];
+        args.extend(options);
+        args.extend([
             "--eval",
-            "[ 3 + 4 ] future value. [ true ] whileTrue: [ ]",
+            "| var n | n := 0. 1 to: 50000000 do: [ :i | n := n + i ]. n",
         ]);
-        assert_eq!(output.status.code(), Some(1), "{executor}");
+        manytalk(&args)
+    };
+    for options in [&["--reference"][..], &["--seed", "2"]] {
+        let output = run(options);
+        assert_eq!(output.status.code(), Some(1), "{options:?}");
         assert_eq!(
             stderr(&output),
             "manytalk run: step budget exhausted; the expression does not finish\n",
-            "{executor}"
+            "{options:?}"
         );
+    }
+    for options in [&[][..], &["--workers", "1"], &["--no-step-limit"]] {
+        let output = run(options);
+        assert!(output.status.success(), "{options:?}: {}", stderr(&output));
+        assert_eq!(stdout(&output), "1250000025000000\n", "{options:?}");
     }
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
 /// ADR-T01 F row H12 (T28): an evaluation that serves runs until the process is stopped, its
 /// Transcript on standard output while it runs; `SIGTERM` and `SIGINT` stop it with their default
-/// action (`run` installs no handler), under either executor.
+/// action (`run` installs no handler), under either executor. The second is a loop that never
+/// waits, without an option, as somebody at a terminal stops it with Ctrl+C (D271).
 #[cfg(unix)]
 #[test]
 fn a_serving_evaluation_runs_until_a_signal_stops_it() {
@@ -865,18 +874,21 @@ fn a_serving_evaluation_runs_until_a_signal_stops_it() {
     let Some(image) = kernel("serving") else {
         return;
     };
-    for (signal, number, executor) in [("-TERM", 15, None), ("-INT", 2, Some("--parallel"))] {
+    let waits = "[ true ] whileTrue: [ SystemClock sleepMillis: 20 ]";
+    let reference = &["--reference", "--no-step-limit"][..];
+    for (signal, number, options, goes_on) in [
+        ("-TERM", 15, reference, waits),
+        ("-INT", 2, &[][..], "[ true ] whileTrue: [ ]"),
+    ] {
         let mut node = common::manytalk_command()
             .args([
                 "run",
-                "--no-step-limit",
                 "--image",
                 image.to_str().unwrap(),
                 "--eval",
-                "Transcript show: 'node up'; cr. \
-                 [ true ] whileTrue: [ SystemClock sleepMillis: 20 ]",
+                &format!("Transcript show: 'node up'; cr. {goes_on}"),
             ])
-            .args(executor)
+            .args(options)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()

@@ -109,6 +109,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
    reads the report of a deadlock finds `(parallel)` at its end instead of `(seed 1)`. Several processes on one machine, nodes
    for instance, each take all cores now: divide them with `--workers N`. `manytalk test` and `manytalk mcp` are as before.
 
+11. **An endless loop in a script's `manytalk run` no longer ends by itself.** *Without an error.* `run` ended every evaluation
+   after 200 million steps, with `step budget exhausted` and exit status 1. It has no such limit any more. Give a script that
+   may meet an endless loop a time limit of its own, or `--reference`, which keeps the old limit.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -211,6 +215,11 @@ them now: rename yours.
   still works and changes nothing for these two. `test`, `mcp` and `verify --fixpoint` keep the order that repeats. The start
   takes a few milliseconds more: `run --eval '3 + 4'` 63 instead of 59 on a Mac with 16 hardware threads. [What a program sees
   of it](docs/use/cli.md#executors-seeds-and-the-clock), and "What to change in a program of 0.11".
+- **`manytalk run` lets a program run until it ends** (the administrator's decision D271; ADR-011's amendment). The limit of
+  200 million steps, which compiled code reaches in a fraction of a second, holds with `--reference` or a `--seed` alone,
+  where a run repeats and ends in the same place each time. `--no-step-limit` lifts it there and changes nothing elsewhere.
+  With `--parallel`, in 0.11.0 and before, the limit also came late or not at all when an evaluation had waited for a future:
+  only the steps counted that the first worker had run.
 - **Messages speak to whoever writes a program** and name no architecture record, decision or work slice any more: those of
   the command line with its help, of the compiler and the reader of class files, of the build, of the browser and the
   MCP endpoint, and the errors that the runtime signals. Many say now what to do: `#future inside a transaction: it could
@@ -356,11 +365,6 @@ them now: rename yours.
   collection's children. Together with those of the outermost failure they are at most sixteen, and a description that
   lacks some says so. `isTruncated` is also true now where a failure of the operation itself is left out, and in what
   `FailureDescription of:` answers for a failure with children, which it leaves out.
-- **`manytalk run` ends an endless evaluation after the same number of steps at any number of workers** (ADR-011's amendment).
-  An evaluation ends after 200 million steps of its own. With `--parallel` or `--workers`, in 0.11.0 and before, only the
-  steps counted that the first worker had run. So an endless loop after a wait for a future went on for many seconds more,
-  and an evaluation just over the limit was stopped in one run and answered in the next. `--no-step-limit` lifts the limit,
-  as before.
 - **`serve --parallel` and `mcp --parallel --web-port` hold their port to its rule** (ADR-011's amendment; ADR-035 C.5). A
   connection reaches the image only once it has sent a request, and a fixed number of others may wait. With `--parallel` or
   `--workers`, in 0.11.0 and before, the port was often open before that rule was set. Then a local program that connected

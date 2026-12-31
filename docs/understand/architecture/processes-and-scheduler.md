@@ -196,9 +196,10 @@ See: ADR-011, "Implementation notes (M2 exit)".
   a push wakes it, one worker per push.
 - **Global locks.** The slot table is sharded, the ledger's child records live in 16 shards with
   atomic admission, and no shared lock remains on the allocation fast path.
-- **A budget of steps.** `manytalk run` ends an evaluation that has run 200 million steps of its own.
-  They count on whichever worker runs it (`Scheduler::meter`, `Executor::run_until_own`), so the same
-  evaluation ends, or answers, at any number of workers.
+- **A budget of steps.** `manytalk run --reference` ends an evaluation that has run 200 million steps of
+  its own; on several workers `run` has no such limit (D271). A host that gives one gets the same end at
+  any number of workers: the steps count on whichever runs the process (`Scheduler::meter`,
+  `Executor::run_until_own`).
 - **Base priority.** `Task priority:` changes a child's band wherever the child is, and children
   inherit their creator's band (§6.2, §8.11.6).
 - **Pools.** `--secondary-pool N` adds a second pool with workers of its own, which a task reaches

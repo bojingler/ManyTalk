@@ -354,6 +354,9 @@ processes run at the same time, so their order, and that of what they print, may
 every run. With --reference one worker runs them in turn, in an order that repeats: the one of
 --seed 1, or of the seed that is given.
 
+A program runs until it ends or is stopped (Ctrl+C). With --reference its evaluation ends after 200
+million steps of its own as well, unless --no-step-limit is given.
+
 Options:
   --eval <expression>        the expression to evaluate
   --image <image>            the image to load
@@ -363,9 +366,9 @@ Options:
   --build-dir <dir>          with --project: build the image into <dir>/<name>.mtimage instead of
                              <project>/build/, so that processes started together on one project
                              each have their own
-  --no-step-limit            run the evaluation without the step budget of 200 million of its own
-                             steps, until it answers or the process is stopped (SIGINT, SIGTERM: the
-                             signal's default); its Transcript is not kept in memory, only printed
+  --no-step-limit            with --reference or --seed: run the evaluation without the limit of 200
+                             million steps, until it answers or the process is stopped (SIGINT,
+                             SIGTERM: the signal's default); without them there is no limit
   --connect <port>           grant netConnect the loopback port <port> (1-65535; repeatable): a
                              node's peers, a caller's server. Without it the image connects only to
                              the ports its own open listeners are bound to; every other port signals
