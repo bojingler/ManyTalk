@@ -3825,6 +3825,88 @@ fn a_deadlock_is_reported_when_the_last_timer_fires_for_nobody() {
     }
 }
 
+/// A host that notes when the Transcript was written to.
+struct ClockHost(Arc<Mutex<Option<std::time::Instant>>>);
+
+impl Host for ClockHost {
+    fn transcript_write(&mut self, _bytes: &[u8]) {
+        *self.0.lock().unwrap() = Some(std::time::Instant::now());
+    }
+
+    fn report_unhandled(&mut self, _report: &str) {}
+
+    fn compile_and_install(
+        &mut self,
+        _heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        _source: &str,
+        _request: CompileRequest,
+    ) -> Result<Oop, HostError> {
+        Err(HostError::Unsupported)
+    }
+
+    fn net_operation(
+        &mut self,
+        _heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        _op: &str,
+        _args: &[Oop],
+    ) -> Result<Oop, HostError> {
+        Err(HostError::Unsupported)
+    }
+}
+
+/// ADR-011, "An idle worker sleeps until it is woken": the worker that kept a deadline runs the
+/// process it wakes, for longer than the host looks, and the process parks for good then. The host
+/// hears of it from that worker, or is that worker itself, and doesn't sleep out its second.
+#[test]
+fn a_deadlock_after_a_timer_and_a_long_run_is_reported_at_once() {
+    for workers in [1, 2, 4] {
+        let parked = Arc::new(Mutex::new(None));
+        let (mut s, pool) =
+            open_parallel_with(workers, |_, _| Box::new(ClockHost(Arc::clone(&parked))));
+        for _ in 0..3 {
+            let pid = s.admit(
+                "SystemClock sleepMillis: 100. 1 to: 3000000 do: [ :i | i * i ]. \
+                 Transcript primWrite: 'parks'. Checkpoint await: #never",
+            );
+            let run = s.run(pid);
+            assert!(matches!(run, Run::Deadlock(_)), "{run:?}");
+            let late = parked.lock().unwrap().take().unwrap().elapsed();
+            assert!(late.as_millis() < 500, "{workers} workers: {late:?} later");
+        }
+        drop(pool);
+    }
+}
+
+/// §16.8.2: the process that the host waits for was the last that ran, so nothing can run from its
+/// end on, and a pause that stands ends. The host leaves its loop without a look at that; the other
+/// worker sleeps, and is woken for it, by the settlement and by the host as it leaves.
+#[test]
+fn a_pause_ends_when_the_host_leaves_beside_a_sleeping_worker() {
+    use mt_authority::precedence::{Answer, HOLD_AFTER};
+    let (mut s, pool) = open_parallel(2);
+    let precedence = Arc::clone(s.interp.authority.precedence());
+    let asks = Arc::clone(&precedence);
+    s.sched.clear_trace();
+    let sched = Arc::clone(&s.sched);
+    let transaction = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let age = mt_core::AttemptId(1 << 40);
+        assert_eq!(asks.ask(age, Pid(u64::MAX), HOLD_AFTER), Answer::Holds);
+        sched.pass_if_unscripted("paused");
+    });
+    assert_eq!(s.int("ConformanceProgressTest waitForPass: #paused. 1"), 1);
+    let begun = std::time::Instant::now();
+    while !precedence.pauses().none() {
+        let stood = begun.elapsed();
+        assert!(stood.as_millis() < 500, "the pause stands for {stood:?}");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    transaction.join().unwrap();
+    drop(pool);
+}
+
 /// A process that writes to the reader that does not read.
 const WRITES: &str = "Transcript primWrite: 'waits'. ConformanceProgressTest note: #returned";
 

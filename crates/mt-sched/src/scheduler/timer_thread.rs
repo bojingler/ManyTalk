@@ -65,6 +65,8 @@ pub(super) struct TimerThread {
 pub(super) struct Control {
     /// Set when the scheduler is dropped: the thread ends at its next look.
     stop: AtomicBool,
+    /// Set when the thread has ended, for whatever reason: the deadlines are the workers' again.
+    pub(super) ended: AtomicBool,
     /// The waits the thread has begun (this crate's tests: the thread waits for the deadline it
     /// armed), and of them those for a signal alone, no deadline pending.
     #[cfg(test)]
@@ -82,6 +84,7 @@ impl TimerThread {
             timer: OnceLock::new(),
             control: Arc::new(Control {
                 stop: AtomicBool::new(false),
+                ended: AtomicBool::new(false),
                 #[cfg(test)]
                 waits: AtomicUsize::new(0),
                 #[cfg(test)]
@@ -105,7 +108,7 @@ impl TimerThread {
 
     /// Whether the thread runs, which fires every sleep's deadline: no worker wakes for one then.
     pub(super) fn fires(&self) -> bool {
-        self.timer.get().is_some_and(Option::is_some)
+        self.timer.get().is_some_and(Option::is_some) && !self.control.ended.load(Ordering::SeqCst)
     }
 
     /// Starts the thread over a new timer; `None` when the scheduler was not shared through
@@ -138,6 +141,17 @@ impl TimerThread {
 /// wait for a signal, until the scheduler is gone or stops the thread. A failed wait — impossible
 /// with the timer's own handles — ends the thread, and the waits are as without one.
 fn run(me: &Weak<Scheduler>, timer: &HighResolutionTimer, control: &Control) {
+    /// However the thread ends, by a panic too: a sleeping worker is woken to read the deadlines.
+    struct Ends<'a>(&'a Weak<Scheduler>, &'a Control);
+    impl Drop for Ends<'_> {
+        fn drop(&mut self) {
+            self.1.ended.store(true, Ordering::SeqCst);
+            if let Some(sched) = self.0.upgrade() {
+                sched.look_again();
+            }
+        }
+    }
+    let _ends = Ends(me, control);
     while !control.stop.load(Ordering::Acquire) {
         let due = {
             let Some(sched) = me.upgrade() else {

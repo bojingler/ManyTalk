@@ -206,6 +206,8 @@ See: ADR-011, "Implementation notes (M2 exit)".
   host beside a pause. The scheduler counts these stirs, and an executor that has seen an older count
   doesn't sleep. That a sleep ends after a second at the latest is a backstop alone; the test build
   `idle-events-only` puts it at ten minutes and leaves out the 16 looks.
+- **A host between two runs** (`Scheduler::leave_loop`, `enter_loop`) hands on what it was woken for, and its
+  deque counts as a stalled worker's until it comes back. In each loop it looks once before it sleeps for long.
 - **Global locks.** The slot table is sharded, the ledger's child records live in 16 shards with
   atomic admission, and no shared lock remains on the allocation fast path.
 - **A budget of steps.** `manytalk run --reference` ends an evaluation that has run 200 million steps of

@@ -834,7 +834,10 @@ struct IdleWorkers {
     sleeping: Box<[AtomicBool]>,
     /// The worker's idle waits in a row that slept to their end without being claimed or finding
     /// work. From the first on it sleeps at once instead of polling, so a worker idle for long
-    /// costs no spinning; from [`IDLE_LOOKS`] on it sleeps until it is woken.
+    /// costs no spinning; from [`IDLE_LOOKS`] on it sleeps until it is woken. Whatever the worker
+    /// finds takes the count back, in the wait or at a pick after it
+    /// ([`Scheduler::back_to_work`]): the hosts are told of a possible deadlock by a worker that
+    /// comes to the end of its looks, so every worker that ran something has to come there again.
     fruitless: Box<[AtomicU32]>,
     /// Workers of each pool (by `PoolId`) in their long sleep, or about to begin it.
     asleep: Padded<[AtomicUsize; 2]>,
@@ -1773,10 +1776,23 @@ impl Scheduler {
     /// pool has to take the process, and a sleeping one is woken for it. The pusher published the
     /// deque's length (the lock guard's drop) before it reads the mark here, both sequentially
     /// consistent; [`mark_stalled`](Self::mark_stalled) sets the mark and then reads the length. So at least one of the two sees what the other wrote, and wakes.
+    ///
+    /// The same where `target` has begun to run something else by now and a worker is in its long
+    /// sleep: the length and the word of its run are the pair here, which
+    /// [`begin_run`](Self::begin_run) writes and reads in the other order.
     fn wake_beside(&self, target: usize, pool: PoolId) {
-        if self.stalled.is_marked(target) {
+        if self.stalled.is_marked(target)
+            || self.idle.asleep(pool).load(Ordering::SeqCst) > 0 && self.runs_something(target)
+        {
             self.wake_one(pool, Some(target));
         }
+    }
+
+    /// Whether worker `w` is in a run.
+    fn runs_something(&self, w: usize) -> bool {
+        self.runs
+            .get(w)
+            .is_some_and(|run| run.turn.load(Ordering::SeqCst) & TURN == RUNS)
     }
 
     /// The index of the current thread's worker in parallel mode, if it has a deque.
@@ -2019,23 +2035,16 @@ impl Scheduler {
         let tick = deque.ticks.fetch_add(1, Ordering::Relaxed);
         if tick % INJECTOR_EVERY == 0 {
             let stalled_first = tick / INJECTOR_EVERY % 2 == 1;
-            let mut picked = None;
-            if stalled_first {
-                picked = self.steal_stalled(me, pool, tick);
+            if stalled_first && let Some(pid) = self.steal_stalled(me, pool, tick) {
+                return Some(pid);
             }
-            if picked.is_none() && injector.len() > 0 {
-                picked = self.take_injected(injector, me);
+            if injector.len() > 0
+                && let Some(pid) = self.take_injected(injector, me)
+            {
+                return Some(pid);
             }
-            if picked.is_none() && !stalled_first {
-                picked = self.steal_stalled(me, pool, tick);
-            }
-            if picked.is_some() {
-                // What the own deque holds may be a process that was requeued alone, for which
-                // nobody was woken since this worker was to run it next.
-                if self.idle.asleep(pool).load(Ordering::SeqCst) > 0 && deque.queue.len() > 0 {
-                    self.wake_one(pool, Some(me));
-                }
-                return picked;
+            if !stalled_first && let Some(pid) = self.steal_stalled(me, pool, tick) {
+                return Some(pid);
             }
         }
         if deque.queue.len() > 0 {
@@ -3485,6 +3494,19 @@ impl Scheduler {
         Some(next.min(UNATTENDED - 1))
     }
 
+    /// The current worker has waited, or registered a sleep, and its pick has found something to run:
+    /// it doesn't count as one that looks in vain any more, whatever it was that it found, a
+    /// process, a driver or a helper's entry, and whoever pushed it; and the deadlines go to others
+    /// ([`hand_deadlines_on`](Self::hand_deadlines_on)).
+    pub fn back_to_work(&self) {
+        if let Some(w) = self.current_worker()
+            && !self.is_reference()
+        {
+            self.idle.fruitless[w].store(0, Ordering::Relaxed);
+            self.hand_deadlines_on();
+        }
+    }
+
     /// The current worker turns to other things than waiting: to a process it has found, or out of
     /// its loop. A deadline that nobody else wakes for, one it kept or would have seen until now or
     /// a sleep it has just registered, goes to a sleeping worker, which is woken for it. Nothing
@@ -3515,17 +3537,34 @@ impl Scheduler {
         }
     }
 
-    /// The current worker leaves its loop, a host's between two runs: what waits in its deque and
-    /// the deadlines it kept go to the others.
+    /// The current worker, a host's, begins its loop. It serves its deque itself again, and
+    /// whatever it found in vain in its last loop, it looks once before it sleeps for long, and for a
+    /// deadlock then: what it is to wait for may have run, and all may be parked, before it came.
+    pub fn enter_loop(&self) {
+        if let Some(w) = self.current_worker()
+            && !self.is_reference()
+        {
+            self.stalled.clear(w);
+            self.idle.fruitless[w].fetch_min(HOST_LOOKS - 1, Ordering::Relaxed);
+        }
+    }
+
+    /// The current worker, a host's, leaves its loop. Until it comes back nobody but thieves serves
+    /// its deque, as that of a worker that waits in a call of the host, so it is marked as one
+    /// ([`mark_stalled`](Self::mark_stalled)). A push may have woken this worker for something it
+    /// leaves without having picked, in its own deque or in any queue of the pool; the deadlines it
+    /// kept, or was woken for, need another; and another host may count on its looks.
     pub fn leave_loop(&self) {
         if self.is_reference() {
             return;
         }
         if let Some(w) = self.current_worker() {
-            if self.deques[w].queue.len() > 0 {
+            self.stalled.mark(w);
+            if self.has_work_for(w) {
                 self.wake_one(self.deques[w].pool, Some(w));
             }
             self.hand_deadlines_on();
+            self.idle.rouse_hosts(Some(w));
         }
     }
 
@@ -4652,11 +4691,23 @@ impl Scheduler {
     /// `worker` has picked something and is about to run it. Before it looks whether a transaction
     /// runs alone (`Precedence::pauses_ordered`): the transaction writes that state and then reads
     /// this word, so one of the two sees the other.
+    ///
+    /// What waits in its deque meanwhile may have woken nobody, or somebody who came too early: a
+    /// process that was requeued alone, since this worker was to run it next; one that came with
+    /// others from another queue; one that a spawn handed to this worker as it polled. So a worker
+    /// in its long sleep is woken for it. One load of the own deque's length where nothing waits.
     #[inline]
     pub fn begin_run(&self, worker: WorkerId) {
-        if let Some(run) = self.runs.get(worker.0 as usize) {
+        let w = worker.0 as usize;
+        if let Some(run) = self.runs.get(w) {
             let word = run.turn.load(Ordering::Relaxed);
             run.turn.store(runs_after(word), Ordering::SeqCst);
+        }
+        if let Some(deque) = self.deques.get(w)
+            && deque.queue.len() > 0
+            && self.idle.asleep(deque.pool).load(Ordering::SeqCst) > 0
+        {
+            self.wake_one(deque.pool, Some(w));
         }
     }
 
@@ -6947,21 +6998,26 @@ mod tests {
         std::thread::spawn(move || {
             sched.enter_worker(WorkerId(w));
             let mut waits = 0;
+            let mut rested = true;
             let mut seen = sched.stirs(false);
             while !stop.load(Ordering::SeqCst) {
                 sched.fire_timers();
                 if let Some(pid) = sched.pick(WorkerId(w)) {
-                    sched.hand_deadlines_on();
+                    if std::mem::take(&mut rested) {
+                        sched.back_to_work();
+                    }
+                    sched.begin_run(WorkerId(w));
                     let process = sched.take(pid).unwrap();
                     taken.fetch_add(1, Ordering::SeqCst);
                     while !free.load(Ordering::SeqCst) {
                         std::thread::sleep(Duration::from_millis(1));
                     }
                     sched.terminal(pid, Some(process));
+                    sched.rest(WorkerId(w));
                     continue;
                 }
                 waits += 1;
-                sched.wait_for_work(seen, None, false);
+                rested |= sched.wait_for_work(seen, None, false) != Waited::Polled;
                 seen = sched.stirs(false);
             }
             waits
@@ -7127,7 +7183,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pick_past_the_own_deque_wakes_a_sleeping_worker_for_what_waits_there() {
+    fn what_waits_in_a_deque_when_its_worker_begins_something_else_wakes_a_sleeping_one() {
         let loops = Loops::asleep(1);
         let sched = &loops.sched;
         CURRENT_WORKER.with(|w| w.set(Some(0)));
@@ -7143,6 +7199,7 @@ mod tests {
         sched.push_parallel(injected, &slot, false);
         CURRENT_WORKER.with(|w| w.set(Some(0)));
         assert_eq!(sched.pick(WorkerId(0)), Some(injected));
+        sched.begin_run(WorkerId(0));
         soon(Duration::from_millis(500), "the own one runs", || {
             loops.taken.load(Ordering::SeqCst) == 1
         });
@@ -7218,6 +7275,288 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         host.join().unwrap();
+    }
+
+    /// Runs `body` as worker 0's thread, beside `loops`.
+    fn as_worker_0(body: impl FnOnce()) {
+        CURRENT_WORKER.with(|w| w.set(Some(0)));
+        body();
+        CURRENT_WORKER.with(|w| w.set(None));
+    }
+
+    /// `n` of the loops' workers have taken a process each, before a sleep's backstop ends.
+    fn taken_soon(loops: &Loops, n: usize) {
+        soon(
+            Duration::from_millis(500),
+            "a sleeping worker takes it",
+            || loops.taken.load(Ordering::SeqCst) == n,
+        );
+    }
+
+    #[test]
+    fn the_last_worker_that_polls_and_finds_work_wakes_a_sleeping_one() {
+        let loops = Loops::asleep(2);
+        let sched = &loops.sched;
+        // Two processes come while worker 0 polls: it is to find them, and nobody is woken.
+        sched.idle.announce(0);
+        let polling = sched.idle.spinners(PoolId::DEFAULT);
+        polling.fetch_add(1, Ordering::SeqCst);
+        spawn_n(sched, 2, 1);
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(loops.taken.load(Ordering::SeqCst), 0, "nobody was woken");
+        polling.fetch_sub(1, Ordering::SeqCst);
+        as_worker_0(|| {
+            assert!(sched.poll_for_work(0));
+            assert!(sched.pick(WorkerId(0)).is_some(), "it takes one of the two");
+        });
+        taken_soon(&loops, 1);
+        loops.end();
+    }
+
+    #[test]
+    fn what_was_set_aside_wakes_sleeping_workers_when_it_comes_back() {
+        let loops = Loops::asleep(2);
+        let sched = &loops.sched;
+        for _ in 0..2 {
+            let pid = sched.next_pid().expect("a pid");
+            let (pid, _, _) = sched.install(process(pid), 1, PoolId::DEFAULT);
+            assert!(sched.put_aside(pid, || true));
+        }
+        // From a thread that is no worker, as from a pool thread: both go to the injection queue.
+        sched.take_back();
+        taken_soon(&loops, 2);
+        loops.end();
+    }
+
+    #[test]
+    fn a_completion_for_a_vanished_process_wakes_a_sleeping_host() {
+        let sched = Scheduler::shared(parallel(2));
+        let woken = Arc::new(AtomicUsize::new(0));
+        let end = Arc::new(AtomicBool::new(false));
+        let host = {
+            let (sched, woken, end) = (Arc::clone(&sched), Arc::clone(&woken), Arc::clone(&end));
+            std::thread::spawn(move || {
+                sched.enter_worker(WorkerId(0));
+                while !end.load(Ordering::SeqCst) {
+                    let seen = sched.stirs(true);
+                    sched.wait_for_work(seen, None, true);
+                    woken.fetch_add(1, Ordering::SeqCst);
+                }
+            })
+        };
+        let pid = Pid(sched.next_pid().expect("a pid"));
+        sched.install_running(pid, 1, PoolId::DEFAULT);
+        sched.register_service(ServiceId(77), pid);
+        sched.forget_settled(pid);
+        soon(Duration::from_secs(10), "the host sleeps", || {
+            sched.idle.asleep(PoolId::DEFAULT).load(Ordering::SeqCst) == 1
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        let before = woken.load(Ordering::SeqCst);
+        sched.service_completed(ServiceId(77));
+        soon(Duration::from_millis(500), "the host looks", || {
+            woken.load(Ordering::SeqCst) > before
+        });
+        end.store(true, Ordering::SeqCst);
+        while !host.is_finished() {
+            sched.wake_workers();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        host.join().unwrap();
+    }
+
+    #[test]
+    fn a_host_that_leaves_its_loop_wakes_another_that_counts_on_its_looks() {
+        let sched = Scheduler::shared(parallel(3));
+        let woken = Arc::new(AtomicUsize::new(0));
+        let end = Arc::new(AtomicBool::new(false));
+        let other = {
+            let (sched, woken, end) = (Arc::clone(&sched), Arc::clone(&woken), Arc::clone(&end));
+            std::thread::spawn(move || {
+                sched.enter_worker(WorkerId(1));
+                while !end.load(Ordering::SeqCst) {
+                    let seen = sched.stirs(true);
+                    sched.wait_for_work(seen, None, true);
+                    woken.fetch_add(1, Ordering::SeqCst);
+                }
+            })
+        };
+        soon(Duration::from_secs(10), "the other host sleeps", || {
+            sched.idle.asleep(PoolId::DEFAULT).load(Ordering::SeqCst) == 1
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        let before = woken.load(Ordering::SeqCst);
+        as_worker_0(|| sched.leave_loop());
+        soon(Duration::from_millis(500), "the other host looks", || {
+            woken.load(Ordering::SeqCst) > before
+        });
+        end.store(true, Ordering::SeqCst);
+        while !other.is_finished() {
+            sched.wake_workers();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        other.join().unwrap();
+    }
+
+    #[test]
+    fn a_host_that_was_woken_for_a_push_and_leaves_its_loop_wakes_another() {
+        let loops = Loops::asleep(2);
+        let sched = &loops.sched;
+        // The host waits as well, and a push from elsewhere wakes it, of the three.
+        sched.idle.announce(0);
+        sched.idle.rotor.store(0, Ordering::SeqCst);
+        spawn_n(sched, 1, 1);
+        assert!(!sched.idle.is_announced(0), "the host was woken");
+        // Its target has settled, or its time is over: it leaves before it picks.
+        as_worker_0(|| sched.leave_loop());
+        taken_soon(&loops, 1);
+        loops.end();
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_deadline_handed_to_a_polling_worker_that_takes_other_work_is_kept() {
+        let loops = Loops::asleep(2);
+        let sched = &loops.sched;
+        // Worker 0 polls, announced and not asleep, and is claimed for the deadline.
+        sched.idle.announce(0);
+        sched.idle.rotor.store(0, Ordering::SeqCst);
+        sleeper(sched, 60);
+        sched.hand_deadlines_on();
+        assert!(!sched.idle.is_announced(0), "the polling one was claimed");
+        // It finds other work at its pick, and hands no deadline on after its polling.
+        as_worker_0(|| assert!(sched.poll_for_work(0)));
+        taken_soon(&loops, 1);
+        loops.end();
+    }
+
+    #[test]
+    fn a_spawn_handed_to_a_polling_worker_that_has_found_other_work_is_taken() {
+        let loops = Loops::asleep(2);
+        let sched = &loops.sched;
+        // Worker 0 polls. Another worker, its place taken by this thread, begins a process and
+        // claims it; worker 0 has just taken something else, which it computes for long.
+        sched.idle.announce(0);
+        CURRENT_WORKER.with(|w| w.set(Some(1)));
+        let pid = sched.next_pid().expect("a pid");
+        sched.spawn(process(pid), 1, PoolId::DEFAULT);
+        assert_eq!(sched.deques[0].queue.len(), 1, "in the claimed one's deque");
+        as_worker_0(|| assert!(sched.poll_for_work(0)));
+        taken_soon(&loops, 1);
+        loops.end();
+    }
+
+    #[test]
+    fn a_spawn_into_the_deque_of_a_worker_that_begins_something_else_meanwhile_is_taken() {
+        let loops = Loops::asleep(2);
+        let sched = Arc::clone(&loops.sched);
+        sched.idle.announce(0);
+        let begins = Arc::clone(&sched);
+        PAUSE.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move |at| {
+                if matches!(at, Pause::Claimed) {
+                    // Its deque is still empty when it looks there.
+                    begins.begin_run(WorkerId(0));
+                }
+            }));
+        });
+        CURRENT_WORKER.with(|w| w.set(Some(1)));
+        let pid = sched.next_pid().expect("a pid");
+        sched.spawn(process(pid), 1, PoolId::DEFAULT);
+        CURRENT_WORKER.with(|w| w.set(None));
+        PAUSE.with(|slot| *slot.borrow_mut() = None);
+        taken_soon(&loops, 1);
+        loops.end();
+    }
+
+    #[test]
+    fn processes_that_came_along_from_the_injection_queue_wake_a_sleeping_worker() {
+        let loops = Loops::asleep(1);
+        let sched = &loops.sched;
+        // Four processes whose wakes are spent: worker 0 takes one and another along.
+        for _ in 0..4 {
+            let pid = sched.next_pid().expect("a pid");
+            let (pid, _, slot) = sched.install(process(pid), 1, PoolId::DEFAULT);
+            sched.push_parallel(pid, &slot, false);
+        }
+        as_worker_0(|| {
+            assert!(sched.pick(WorkerId(0)).is_some());
+            assert_eq!(sched.deques[0].queue.len(), 1, "one came along");
+            sched.begin_run(WorkerId(0));
+        });
+        taken_soon(&loops, 1);
+        loops.end();
+    }
+
+    #[test]
+    fn a_worker_that_ran_what_its_deadline_woke_tells_the_host_when_it_is_done() {
+        // The waits of a worker that kept a deadline, ran what woke, and has nothing now.
+        let sched = parallel(2);
+        sched.enter_worker(WorkerId(1));
+        let limit = Some(Duration::from_millis(1));
+        let wait_until_asleep = || {
+            for _ in 0..=IDLE_LOOKS {
+                sched.wait_for_work(sched.stirs(false), limit, false);
+            }
+        };
+        wait_until_asleep();
+        // The timer fires at its next look, and it picks and runs the process, which parks for good.
+        let pid = sched.next_pid().expect("a pid");
+        let (pid, _, slot) = sched.install(process(pid), 1, PoolId::DEFAULT);
+        sched.push_parallel(pid, &slot, true);
+        assert_eq!(sched.pick(WorkerId(1)), Some(pid));
+        sched.back_to_work();
+        let ran = sched.take(pid).unwrap();
+        sched.park(pid, ran, WaitReason::Precedence);
+        let hosts = sched.idle.host_stirs.load(Ordering::SeqCst);
+        wait_until_asleep();
+        assert!(
+            sched.idle.host_stirs.load(Ordering::SeqCst) > hosts,
+            "nobody told the host that nothing runs"
+        );
+        CURRENT_WORKER.with(|w| w.set(None));
+    }
+
+    #[test]
+    fn a_host_looks_once_in_each_loop_before_it_sleeps_for_long() {
+        let sched = parallel(2);
+        sched.enter_worker(WorkerId(0));
+        let limit = Some(Duration::from_millis(1));
+        for _ in 0..HOST_LOOKS + 3 {
+            sched.wait_for_work(sched.stirs(true), limit, true);
+        }
+        sched.leave_loop();
+        // What it waits for next has run and parked for good before it comes back, on a worker that
+        // told the hosts so while it was away.
+        sched.enter_loop();
+        let started = Instant::now();
+        assert_eq!(
+            sched.wait_for_work(sched.stirs(true), None, true),
+            Waited::Nothing
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "it slept before it looked for a deadlock"
+        );
+        CURRENT_WORKER.with(|w| w.set(None));
+    }
+
+    #[test]
+    fn the_deque_of_a_host_outside_its_loop_is_served_beside_a_process_that_never_ends() {
+        let sched = parallel(2);
+        let endless = queue_at(&sched, 1, 1)[0];
+        let behind = queue_at(&sched, 0, 3);
+        assert_eq!(beside_an_endless(&sched, 1, endless, 64), []);
+        sched.enter_worker(WorkerId(0));
+        sched.leave_loop();
+        assert_eq!(beside_an_endless(&sched, 1, endless, 64), behind);
+        // Back in its loop it serves the deque itself.
+        let behind = queue_at(&sched, 0, 3);
+        sched.enter_worker(WorkerId(0));
+        sched.enter_loop();
+        assert_eq!(beside_an_endless(&sched, 1, endless, 64), []);
+        assert_eq!(sched.deques[0].queue.len(), behind.len());
+        CURRENT_WORKER.with(|w| w.set(None));
     }
 
     #[test]
@@ -8221,6 +8560,23 @@ mod tests {
                     }
                 }
             }
+        }
+
+        #[test]
+        fn the_deadlines_are_the_workers_again_when_the_thread_has_ended() {
+            let sched = Scheduler::shared(parallel(2));
+            let pid = Pid(sched.next_pid().expect("a pid"));
+            sched.install_running(pid, 1, PoolId::DEFAULT);
+            let deadline = sched.deadline_in(60_000);
+            sched.park(pid, process(pid.0), WaitReason::Sleep(deadline));
+            assert!(sched.timer_thread.fires());
+            assert_eq!(sched.next_deadline(), None, "the thread fires it");
+            sched
+                .timer_thread
+                .control
+                .ended
+                .store(true, Ordering::SeqCst);
+            assert_eq!(sched.next_deadline(), Some(deadline.0 * 1_000_000));
         }
 
         #[test]

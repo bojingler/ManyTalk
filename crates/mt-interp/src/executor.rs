@@ -353,9 +353,10 @@ pub struct Executor<'vm> {
     seen: u64,
     /// When a host's run ends at the latest; no idle wait lasts longer.
     until: Option<Instant>,
-    /// Parallel mode: this worker has slept, or registered a sleep's deadline, since it last looked
-    /// whether a deadline needs another worker to wake for it (`Scheduler::hand_deadlines_on`).
-    look_at_deadlines: Cell<bool>,
+    /// Parallel mode: this worker has waited, or registered a sleep's deadline, since it last found
+    /// something to run (`Scheduler::back_to_work`). So from the start: a host's executor is made for
+    /// each of its runs, and its worker may have waited in the last one.
+    rested: Cell<bool>,
 }
 
 /// Which quanta a host's step budget counts ([`Executor::run_until`] and its two variants).
@@ -399,7 +400,25 @@ impl<'vm> Executor<'vm> {
             ran: None,
             seen: 0,
             until: None,
-            look_at_deadlines: Cell::new(false),
+            rested: Cell::new(true),
+        }
+    }
+
+    /// A host's loop begins, to end by `deadline`.
+    fn enter_loop(&mut self, deadline: Option<Instant>) {
+        self.until = deadline;
+        self.see_stirs();
+        self.sched.enter_loop();
+    }
+
+    /// A host's loop ends. What this worker was woken for goes to the others
+    /// (`Scheduler::leave_loop`); so does the look whether nothing can run beside a pause or a debt
+    /// (§16.8.2, [`nothing_runs`](Self::nothing_runs)), which a worker makes when it finds nothing to
+    /// pick, and this one may have been the last that ran something.
+    fn leave_loop(&self) {
+        self.sched.leave_loop();
+        if self.is_parallel() && !self.interp.authority.precedence().pauses_ordered().none() {
+            self.sched.look_again();
         }
     }
 
@@ -501,7 +520,7 @@ impl<'vm> Executor<'vm> {
                 .idle(&mut roots, || sched.wait_for_work(seen, limit, host));
             self.see_stirs();
             if waited != Waited::Polled {
-                self.look_at_deadlines.set(true);
+                self.rested.set(true);
             }
             return waited != Waited::Nothing;
         };
@@ -783,8 +802,7 @@ impl<'vm> Executor<'vm> {
         if own {
             self.sched.meter(Some(target), budget);
         }
-        self.until = deadline;
-        self.see_stirs();
+        self.enter_loop(deadline);
         let run = loop {
             let settled = match self.sched.slot(target) {
                 None => break Run::Missing,
@@ -845,7 +863,7 @@ impl<'vm> Executor<'vm> {
         if own {
             self.sched.meter(None, None);
         }
-        self.sched.leave_loop();
+        self.leave_loop();
         (run, steps)
     }
 
@@ -862,8 +880,7 @@ impl<'vm> Executor<'vm> {
     /// a slice ends at most one quantum or one idle wait after it.
     pub fn run_all_until(&mut self, budget: Option<u64>, deadline: Option<Instant>) -> Run {
         let mut steps = 0u64;
-        self.until = deadline;
-        self.see_stirs();
+        self.enter_loop(deadline);
         let run = loop {
             if deadline.is_some_and(|d| Instant::now() >= d) {
                 break Run::Timeout;
@@ -880,7 +897,7 @@ impl<'vm> Executor<'vm> {
                 Progress::Quiescent => break Run::Done(self.interp.nil),
             }
         };
-        self.sched.leave_loop();
+        self.leave_loop();
         run
     }
 
@@ -1019,7 +1036,7 @@ impl<'vm> Executor<'vm> {
         }
         let _ = self.sched.park(pid, process, reason);
         if matches!(reason, WaitReason::Sleep(_)) {
-            self.look_at_deadlines.set(true);
+            self.rested.set(true);
         }
     }
 
@@ -1095,8 +1112,8 @@ impl<'vm> Executor<'vm> {
             self.idle_wait();
             return Progress::Idle;
         };
-        if self.look_at_deadlines.replace(false) {
-            self.sched.hand_deadlines_on();
+        if self.rested.replace(false) {
+            self.sched.back_to_work();
         }
         // §16.8.2: the run is published before the look at the pause, so that a transaction that
         // begins to run alone sees this worker or is seen by it.

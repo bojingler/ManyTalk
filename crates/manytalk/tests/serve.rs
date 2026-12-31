@@ -2242,9 +2242,6 @@ fn an_unhandled_callback_error_reaches_the_transcript_not_standard_error() {
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
-/// A port that somebody has: `serve` and `mcp --web-port` end with 1 and one line that names the port and
-/// what to do, without the image's report and its stack; a ManyTalk that has it is told from another
-/// program. The port is free again for whoever has it: the question to it leaves its server serving.
 /// The processor time that process `pid` has taken so far.
 #[cfg(unix)]
 fn processor_time(pid: u32) -> Duration {
@@ -2295,6 +2292,9 @@ fn an_idle_server_costs_next_to_nothing_with_many_workers() {
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
+/// A port that somebody has: `serve` and `mcp --web-port` end with 1 and one line that names the port and
+/// what to do, without the image's report and its stack; a ManyTalk that has it is told from another
+/// program. The port is free again for whoever has it: the question to it leaves its server serving.
 #[test]
 fn a_taken_port_is_said_in_one_line() {
     let Some(image) = kernel("taken-port") else {

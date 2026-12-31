@@ -5366,7 +5366,9 @@ Until now an idle worker of the parallel executor slept in slices of 2 ms (A.2, 
 cores by default (D269) an idle server took 7 % of a core with 15 workers, 29 % with 63 and 59 % with 127.
 
 **Who needed the slices.** Pushes and wakes have always unparked a worker. What follows had not, and was found at the next
-slice. It was read from the source and then confirmed by a build without the slices, which found one more, the budget.
+slice. It was read from the source and then confirmed by a build without the slices, which found one more, the budget. Two
+reviews and a second reading found the rest: each flag that says "I looked in vain" or "somebody is awake", and every place
+where it has to be taken back.
 
 | What | Now |
 |---|---|
@@ -5374,15 +5376,17 @@ slice. It was read from the source and then confirmed by a build without the sli
 | a deadline that a busy worker registers before it turns to other work, or that its keeper leaves behind when it finds work | `hand_deadlines_on`, at the next pick after a sleep or a registration: a sleeping worker is woken for it |
 | a stop, a host's process settled, the last process gone, between a worker's look at them and its sleep | the stirs: `rouse_all` counts, and `wait_for_work` doesn't sleep when the count that its executor saw is out of date |
 | a host's own deadline | the wait's `limit` |
-| a deadlock, when the last process parks on another worker | the last worker that stops looking wakes the hosts |
+| a deadlock, when the last process parks on another worker | the last worker that stops looking wakes the hosts; whatever a worker's pick finds takes its count of vain waits back (`back_to_work`), so that it comes to that place again after each run |
+| a deadlock that stood before a host began its loop | a host looks once in each of its loops before it sleeps for long (`enter_loop`) |
 | the same after a timer that fires, or a completion that comes, for a process that is gone | both wake the hosts |
 | a host's budget of its target's own steps, spent on another worker | the worker that counts the last step wakes the hosts |
-| a pause of §16.8.2, which ends when nothing else can run, so from the moment the last running worker goes into a call of the host | that worker wakes one that looks (`look_again`) |
+| a pause of §16.8.2, which ends when nothing else can run, so from the moment the last running worker goes into a call of the host, or leaves its loop | that worker wakes one that looks (`look_again`) |
 | low space left through the idle trigger's own collection | announced by the worker that collected, before it sleeps |
 | processes pushed while a worker polls: the pushes wake nobody, the poller takes one and wakes one worker, which woke nobody | a worker that finds more than it takes after its sleep wakes the next (`wake_beyond`) |
-| a process requeued alone, for which nobody is woken, when the worker's next pick is from the injection queue or a stalled worker's deque | that pick wakes a sleeping worker |
+| what waits in a worker's deque when it begins something else: a process requeued alone, one that came along from another queue, one that a spawn handed to it as it polled | the worker that begins a run wakes a sleeping one (`begin_run`); a spawn that fills the deque after that does (`wake_beside`) |
 | the injection queue's processes, behind a worker that runs on because "an idle worker takes them" (`may_run_on`) | follows from the two before |
-| what waits in a host's deque when it leaves its loop | `leave_loop` wakes one for it |
+| what a host leaves behind with its loop: work that it was woken for or that waits in its deque, a deadline, another host that counts on its looks | `leave_loop` wakes one for each; until it comes back its deque counts as a stalled worker's |
+| the deadlines on Windows, should the timer thread end | they are the workers' again, and one is woken |
 
 **The rule.** A worker without work polls as before. Its first 16 waits in a row that bring nothing (`IDLE_LOOKS`) are the
 slices of before, so that a busy image, whose workers are idle for moments, runs the same code as it did. After them it sleeps
@@ -5396,10 +5400,20 @@ after all would cost, at one look a second for each worker.
 **The proof.** The test build `idle-events-only` leaves out the 16 looks, but for a host's first, after which it looks for a
 deadlock, and makes the backstop ten minutes, so that a lost wake is a hang. In it passed: the tests of `mt-sched` and
 `mt-interp`, the image's suite at 2, 5 and 127 workers (at 2 but for one test, which fails now and then without this change
-too), TESSERA's suite at 5, and the stage-6 gate's soak selection over the seeds 1 to 40 at 5 and 127. `scripts/check.sh` runs
+too), TESSERA's suite at 5, and the stage-6 gate's soak selection over the seeds 1 to 40 at 5 and 127. After the reviews'
+repairs the tests ran in it again, with those of `serve`, `run` and `mcp` and the image's suite at 5, 15 and 127 workers; the
+soak selection and TESSERA's suite did not, nor were the times below taken again. `scripts/check.sh` runs
 the tests of the scheduler, the executor and the transactions in it. In the shipped build each event has a test that waits for
-less than the backstop, and each was seen to fail with its event switched off, but for two events without a test of their
-own: the low space, and a completion for a process that is gone.
+less than the backstop, and each was seen to fail with its event switched off, but for three: the low space, which has no
+test; a pause beside a host whose time is over at the moment its last process parks, which rests on reading; and the end of the
+timer thread on Windows, whose test covers who has the deadlines then and not the wake.
+
+**What that build shows, and what it doesn't.** It shows work, a deadline or a report that nobody ever comes to. It doesn't
+show lost parallelism: a process that waits while a worker sleeps is taken in the end by a worker that has finished something
+else, and the test passes, later. Nor does it show much under `serve` and `mcp`, whose hosts come round every 100 and 20 ms and
+take what waits, fire what is due and look for a deadlock. So each wake that brings a second worker has a test of its own, which
+waits for less than the first worker computes. A stress over random schedules was to find what no such test names. It didn't
+find the wakes that were switched off for it, on either build, and was left out: its silence said nothing.
 
 **Measured** on machines in use, processor time of an idle `serve` over 20 s: with 16 hardware threads 1.43 s before and 0.05 s
 now with 15 workers, 5.79 s and 0.05 s with 63, 11.87 s and 0.08 s with 127; the reference executor takes 0.03 s. With 128
