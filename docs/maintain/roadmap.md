@@ -155,7 +155,7 @@ alone, and after it the debugger.
   - open: a review of the memory, the compiler and the transactions by somebody from outside: it needs a person whom we don't have yet;
 - the record of a region that a process has released goes while the process lives on: today it stays until the process
   has ended, 1.2 KB each;
-- **the known deviations of stage 10** ([the statement](conformance.md#the-known-deviations-stage-10) has their 96 rows), what
+- **the known deviations of stage 10** ([the statement](conformance.md#the-known-deviations-stage-10) has their 95 rows), what
   is left of the ten cases that D221 put off, in this order (D265), each part with an estimate of its cost before it begins:
   1. a changed class layout reaches the instances that exist (§28.3; 8 rows);
   2. transfers, each step built on the one before: a transfer judged by its whole unit (§4.17; 22), a message that

@@ -110,6 +110,41 @@ ConformanceInitializationRuleTest >> testAStructuredChildOfTheRuleIsPartOfItsEva
 ]
 
 { #category : #'tests - recursion' }
+ConformanceInitializationRuleTest >> testAChildOfAHandlerAroundTheReadIsPartOfTheEvaluation [
+	<conforms: 'F-34.3-478'>
+	"§4.9.4: 'The structured descendants that the evaluating process creates during the evaluation are part of it,
+	because they settle before the rule completes. A read of the binding by such a descendant is a nested read.' So
+	whoever creates them: here the block of a handler around the read, or its exception selector, asked for a signal
+	of the rule or by isNested in a handler of the rule. In 0.11.0 the children of the first two evaluated the
+	rule themselves."
+	| run |
+	run := [ :way :w | | var answers read answer |
+		answers := nil.
+		read := [ answers := (#(1 2) parallelCollect: [ :each |
+			(#(1) parallelCollect: [ :inner | ConformanceInitializationRuleTest refusalOf: [ w value ] ]) first ]) asArray ].
+		answer := [ w value ]
+			on: (way == #block
+				ifTrue: [ Warning ]
+				ifFalse: [ ConformanceSelectingBlock selecting: [ :e | e class == Warning and: [ read value. true ] ] ])
+			do: [ :e |
+				way == #block ifTrue: [ read value ].
+				e return: 'own' ].
+		{ answers. answer } ].
+	#(#block #selector #isNested) do: [ :way |
+		#(false true) do: [ :atomic | | w result |
+			w := way == #isNested
+				ifTrue: [ self once: [ [ Warning signal ] on: Warning do: [ :e | e return: e isNested printString ] ] ]
+				ifFalse: [ self once: [ Warning signal. 'went' ] ].
+			result := atomic
+				ifTrue: [ Transaction atomic: [ (run value: way value: w) printString ] ]
+				ifFalse: [ (run value: way value: w) printString ].
+			self
+				assert: { #(#RecursiveInitialization #RecursiveInitialization) asArray. way == #isNested ifTrue: [ 'true' ] ifFalse: [ 'own' ] } printString
+				equals: result.
+			self assert: way == #isNested equals: w isBound ] ]
+]
+
+{ #category : #'tests - recursion' }
 ConformanceInitializationRuleTest >> testAnotherProcessEvaluatesTheRuleItself [
 	<conforms: 'F-34.3-478'>
 	"A second process reads the binding while the first evaluates the rule: it is no part of that

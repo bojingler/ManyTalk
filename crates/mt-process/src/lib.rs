@@ -644,9 +644,10 @@ pub struct Process {
     /// Process-local storage: `(ProcessLocal object, value)` (§6.4).
     pub proc_local: Vec<(Oop, Oop)>,
     /// The write-once facilities whose rules were being evaluated by the creator of this
-    /// structured child (§4.9.4: a rule's structured descendants are part of its evaluation), set
-    /// when the child materialises; empty for every other process.
-    pub rules: Vec<Oop>,
+    /// structured child (§4.9.4: a rule's structured descendants are part of its evaluation), each
+    /// with whether the rule held the creator to its restriction and so holds the child (§4.9.5;
+    /// [`Process::rule_restricts`]). Set when the child materialises; empty for every other process.
+    pub rules: Vec<(Oop, bool)>,
     /// Active handler activations, innermost last.
     pub handlers: Vec<HandlerActivation>,
     /// The id of the attempt the process runs in (`None` outside transactions): the one-load
@@ -2436,7 +2437,9 @@ impl Process {
             visitor(k);
             visitor(v);
         }
-        self.rules.iter_mut().for_each(&mut *visitor);
+        for (facility, _) in &mut self.rules {
+            visitor(facility);
+        }
         for h in &mut self.handlers {
             visitor(&mut h.exception);
         }

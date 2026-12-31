@@ -302,9 +302,9 @@
 //! `uncounted: aBlock key: aKey` (its method body runs the end in an `ensure:` block): the live
 //! meters carrying the key count none of its steps and end no attempt, and at its end they count
 //! again, their limits moved by the steps it took (`mt_process::Attempt::pause_meters`,
-//! `resume_pauses`). A handler search that moves below a pause's activation ends it there
-//! (`Process::end_pauses_above`, from `crate::unwind`'s search step), so that nothing outside the
-//! pause runs uncounted. [`prim_transaction_step_charge`] lowers the limits of the meters carrying
+//! `resume_pauses`). A handler search that moves below a pause's activation ends it there, that of
+//! `isNested` too (`Process::end_pauses_above`, from `crate::unwind`'s search steps), so that nothing
+//! outside the pause runs uncounted. [`prim_transaction_step_charge`] lowers the limits of the meters carrying
 //! its key and, when one is reached, ends the attempt at the charge by
 //! `Interpreter::abort_step_limit`. Each meter keeps the least limit of the counting meters at or
 //! below it (`mt_process::StepMeter::floor`), so `Process::step_limit` is still one load and one

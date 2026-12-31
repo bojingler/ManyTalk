@@ -26,10 +26,10 @@ impl Process {
     }
 
     /// Whether an evaluation of `facility`'s rule is in progress in the process (§4.9.4, §6.4): one
-    /// it began, or a write-once rule's that created it as a structured child. A process-local
-    /// rule is not handed on: the child has a binding of its own.
+    /// it began, or a write-once rule's during which it was created as a structured child. A
+    /// process-local rule is not handed on: the child has a binding of its own.
     pub fn evaluates(&self, facility: Oop) -> bool {
-        self.rules.contains(&facility)
+        self.rules.iter().any(|&(of, _)| of == facility)
             || self.frames.iter().any(|f| {
                 matches!(
                     f.kind,
@@ -39,10 +39,13 @@ impl Process {
     }
 
     /// Makes the process, a structured child being materialised, part of the evaluation of
-    /// `facility`'s write-once rule (§4.9.4).
-    pub fn join_rule(&mut self, facility: Oop) {
-        self.rules.push(facility);
-        self.kind = ProcessKind::Rule;
+    /// `facility`'s write-once rule (§4.9.4). With `restricts` the rule holds it to what a
+    /// transaction may do (§4.9.5), as it holds what created the child.
+    pub fn join_rule(&mut self, facility: Oop, restricts: bool) {
+        self.rules.push((facility, restricts));
+        if restricts {
+            self.kind = ProcessKind::Rule;
+        }
     }
 
     /// Whether the running code belongs to a write-once rule, so that an operation a transaction
@@ -54,18 +57,36 @@ impl Process {
         self.kind == ProcessKind::Rule && self.walk_rules(&mut |_| true)
     }
 
-    /// Visits the write-once facilities whose rules the running code belongs to, those the
-    /// process's creator handed it included: what a structured child inherits (§4.9.4).
-    pub fn rules_in_progress(&self, visit: &mut dyn FnMut(Oop)) {
+    /// Visits the write-once facilities whose rules are being evaluated in the process, those its
+    /// creator handed it included, each with whether the rule holds the running code to what a
+    /// transaction may do ([`rule_restricts`](Self::rule_restricts)): what a structured child
+    /// inherits. The child is part of every one of the evaluations, whatever code creates it, also a
+    /// handler block or a `handles:` test that is not the rule's (§4.9.4: "the structured descendants
+    /// that the evaluating process creates during the evaluation are part of it").
+    pub fn rules_in_progress(&self, visit: &mut dyn FnMut(Oop, bool)) {
+        let mut restricting = Vec::new();
         self.walk_rules(&mut |facility| {
-            visit(facility);
+            restricting.push(facility);
             false
         });
+        for frame in self.frames.iter().rev() {
+            if let FrameKind::Native(NativeKind::RuleExtent {
+                facility,
+                scope: RuleScope::WriteOnce,
+                ..
+            }) = frame.kind
+            {
+                visit(facility, restricting.contains(&facility));
+            }
+        }
+        for &(facility, _) in &self.rules {
+            visit(facility, restricting.contains(&facility));
+        }
     }
 
     /// Walks from the running activation outwards along the activations it belongs to, and
     /// answers whether `stop` answered true for a write-once rule among them. At the bottom come
-    /// the evaluations the process was created in.
+    /// the evaluations the process was created in, but for those that did not hold its creator.
     fn walk_rules(&self, stop: &mut dyn FnMut(Oop) -> bool) -> bool {
         let mut i = self.frames.len();
         while i > 0 {
@@ -93,7 +114,7 @@ impl Process {
                 _ => {}
             }
         }
-        self.rules.iter().any(|&facility| stop(facility))
+        (self.rules.iter()).any(|&(facility, restricts)| restricts && stop(facility))
     }
 }
 
@@ -102,7 +123,7 @@ mod tests {
     use mt_authority::{AuthorityContext, RegionId, SubdivisionId};
 
     use super::*;
-    use crate::{FrameRef, RunsFor};
+    use crate::{FrameRef, RunsFor, SearchBy};
 
     fn process() -> Process {
         Process::new(
@@ -166,20 +187,58 @@ mod tests {
         assert!(p.rule_restricts());
         rule(&mut p, 0, RuleScope::Deferred);
         assert!(!p.rule_restricts());
+        // A child is part of both evaluations, and held to neither rule.
         let mut inherited = Vec::new();
-        p.rules_in_progress(&mut |f| inherited.push(f));
-        assert!(inherited.is_empty());
+        p.rules_in_progress(&mut |f, restricts| inherited.push((f, restricts)));
+        assert_eq!(inherited, [(facility(2), false), (facility(1), false)]);
+    }
+
+    #[test]
+    fn a_child_of_a_handler_or_a_selector_outside_the_rule_is_part_of_the_evaluation() {
+        // §4.9.4: who creates the child does not matter. What holds its creator holds it (§4.9.5).
+        let mut p = process();
+        let outside = native(&mut p, NativeKind::Level0Without);
+        rule(&mut p, 1, RuleScope::WriteOnce);
+        let run = NativeKind::HandlerRun {
+            exception: Oop::NULL,
+            handler: outside,
+            signal: RunsFor::PassedSignal,
+        };
+        let asks = |begun_by| NativeKind::HandlerSearch {
+            exception: Oop::NULL,
+            cursor: outside.index,
+            begun_by,
+            resumable: Some(true),
+            asking: true,
+        };
+        for kind in [run, asks(SearchBy::Signal), asks(SearchBy::IsNested)] {
+            native(&mut p, kind);
+            assert!(!p.rule_restricts() && p.evaluates(facility(1)));
+            let mut inherited = Vec::new();
+            p.rules_in_progress(&mut |f, restricts| inherited.push((f, restricts)));
+            assert_eq!(inherited, [(facility(1), false)]);
+            p.pop_frame();
+        }
+        let mut child = process();
+        child.join_rule(facility(1), false);
+        assert!(child.evaluates(facility(1)) && !child.rule_restricts());
+        assert_eq!(child.kind, ProcessKind::Logical);
+        // It hands the evaluation on, also from within a rule of its own, which holds its children.
+        rule(&mut child, 6, RuleScope::WriteOnce);
+        let mut inherited = Vec::new();
+        child.rules_in_progress(&mut |f, restricts| inherited.push((f, restricts)));
+        assert_eq!(inherited, [(facility(6), true), (facility(1), false)]);
     }
 
     #[test]
     fn a_child_born_in_a_rule_belongs_to_it() {
         let mut p = process();
-        p.join_rule(facility(4));
+        p.join_rule(facility(4), true);
         assert!(p.rule_restricts() && p.evaluates(facility(4)));
         rule(&mut p, 5, RuleScope::WriteOnce);
         let mut inherited = Vec::new();
-        p.rules_in_progress(&mut |f| inherited.push(f));
-        assert_eq!(inherited, [facility(5), facility(4)]);
+        p.rules_in_progress(&mut |f, restricts| inherited.push((f, restricts)));
+        assert_eq!(inherited, [(facility(5), true), (facility(4), true)]);
         p.pop_frame();
         assert_eq!(p.kind, ProcessKind::Rule);
         p.empty();

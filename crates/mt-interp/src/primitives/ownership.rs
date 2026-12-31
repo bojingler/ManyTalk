@@ -3487,7 +3487,7 @@ pub fn lease_return(
 /// structured child that is part of the evaluation holds leases of the evaluation instead, as a
 /// member of a transaction's family does, and uses them as outside.
 fn holds_outer_lease_in_rule(process: &Process) -> bool {
-    process.rules.is_empty() && process.rule_restricts()
+    !process.rules.iter().any(|&(_, restricts)| restricts) && process.rule_restricts()
 }
 
 /// `AllocationLease >> temporaryDisjointRangesOf:specifications:`, `temporarySlotsOf:indices:`

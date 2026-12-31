@@ -689,6 +689,85 @@ ConformanceHandlerSearchTest >> testWhatASelectorThatIsNestedAsksDoesToTheExcept
 	self assert: #late equals: (run value: [ :e | e isResumable ])
 ]
 
+{ #category : #fixtures }
+ConformanceHandlerSearchTest class >> askBy: aSelector during: aBlock [
+	"A handler asks by aSelector, #outer or #isNested. aBlock stands in the exception selector outside it, which answers
+	false when it is asked again."
+	| var first |
+	first := true.
+	^ [ [ [ { #signalled. [ self inner signal ] on: ConformanceAskedException do: [ :e | { #asked. e perform: aSelector } ] } ]
+		on: ZeroDivide
+		do: [ :e | e return: #between ] ]
+			on: (ConformanceSelectingBlock selecting: [ :e | first and: [ first := false. aBlock value: e ] ])
+			do: [ :e | e return: #own ] ]
+				on: ZeroDivide
+				do: [ :e | e return: #around ]
+]
+
+{ #category : #'tests - the exception selector' }
+ConformanceHandlerSearchTest >> testIsNestedLetsASelectorDoWhatOuterLetsItDo [
+	"Each row is what the selector does, then what comes of it: the same for both ways of asking, or #took where it
+	takes the exception, or #declined where it does not."
+	{
+		[ :e | e return: 5 ] -> { #signalled. 5 }.
+		[ :e | e retryUsing: [ 6 ] ] -> { #signalled. 6 }.
+		[ :e | e retry ] -> #declined.
+		[ :e | e pass ] -> { #signalled. nil }.
+		[ :e | e resignalAs: Notification new ] -> { #signalled. nil }.
+		[ :e | e outer isNil ] -> #took.
+		[ :e | e isNested not ] -> #took.
+		[ :e | Processor yield. true ] -> #took.
+		[ :e | [ true ] future value ] -> #took.
+		[ :e | (#(1 2) parallelCollect: [ :each | each ]) size = 2 ] -> #took.
+		[ :e | TaskScope run: [ :scope | (scope fork: [ true ]) value ] ] -> #took.
+		[ :e | Transaction atomic: [ true ] ] -> #took.
+		[ :e | Transaction atomic: [ ZeroDivide signal ] ] -> #around.
+		[ :e | [ ZeroDivide signal ] ensure: [ [ Warning signal ] on: Warning do: [ :w | w return: w isNested ] ] ] -> #around
+	} doWithIndex: [ :row :index |
+		#(#outer #isNested) do: [ :asking | | var expected |
+			expected := row value.
+			expected == #took ifTrue: [
+				expected := asking == #outer ifTrue: [ #own ] ifFalse: [ { #signalled. { #asked. true } } ] ].
+			expected == #declined ifTrue: [
+				expected := { #signalled. { #asked. asking == #outer ifTrue: [ nil ] ifFalse: [ false ] } } ].
+			self
+				assert: { index. asking. expected } printString
+				equals: { index. asking. self class askBy: asking during: row key } printString ] ]
+]
+
+{ #category : #'tests - the exception selector' }
+ConformanceHandlerSearchTest >> testACancellationWhileASelectorIsAsked [
+	"The cleanup block of the selector runs once, and no handler takes anything."
+	#(#outer #isNested) do: [ :asking | | cell task |
+		cell := SharedStorage size: 3 initial: 0.
+		task := Task execute: [
+			ConformanceHandlerSearchTest askBy: asking during: [ :e |
+				[ cell at: 1 put: 1. [ true ] whileTrue: [ Processor yield ] ] ensure: [ cell at: 2 put: (cell at: 2) + 1 ] ].
+			cell at: 3 put: 1 ].
+		[ (cell at: 1) = 1 ] whileFalse: [ Processor yield ].
+		task cancel.
+		self assert: task awaitOutcome isCancelled.
+		self assert: { 1. 1. 0 } equals: { cell at: 1. cell at: 2. cell at: 3 } ]
+]
+
+{ #category : #'tests - the exception selector' }
+ConformanceHandlerSearchTest >> testAConflictWhileASelectorIsAsked [
+	"Transactions whose conflict comes while the selector is asked are recovered, and none of its writes is lost."
+	| cell |
+	cell := SharedStorage size: 1 initial: 0.
+	TaskScope run: [ :scope |
+		1 to: 4 do: [ :child |
+			scope fork: [
+				10 timesRepeat: [
+					Transaction atomic: [
+						ConformanceHandlerSearchTest askBy: #isNested during: [ :e | | before |
+							before := cell at: 1.
+							Processor yield.
+							cell at: 1 put: before + 1.
+							true ] ] ] ] ] ].
+	self assert: 40 equals: (cell at: 1)
+]
+
 { #category : #'tests - a later signal' }
 ConformanceHandlerSearchTest >> testAResumptionConcernsTheLaterSignal [
 	"§5.5.5, of outer: 'while it lasts, it is the signal of the exception. resume:, invokeRestart: #resume with:, and

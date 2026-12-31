@@ -243,8 +243,9 @@ exception, or `false` at the bottom or at a boundary that holds the exception. I
 crosses no boundary and asks no answer plan. It signals nothing, so the frame is no signal frame (B): what the selector does
 to the exception concerns the signal and the handler that it had. Three rules hold for its questions with that, as for those of
 a signal: a `^` of the selector is one of its handler (§10.8; `return_stops_at`), a selector runs for its `on:do:` and not for the
-initialization rule that asks (§4.9.5; `rule_restricts`), and only `true` takes the exception. A mark on the activation that
-sends `handles:` would have needed a place in the frame and a second reader in each of these walks. A selector that sends
+initialization rule that asks (§4.9.5; `rule_restricts`), and only `true` takes the exception. It also ends the pauses of step
+meters above the `on:do:` that it asks (`Process::end_pauses_above`; ADR-019 B.12), and the block that goes on after the answer
+is counted. A mark on the activation that sends `handles:` would have needed a place in the frame and a second reader in each of these walks. A selector that sends
 `isNested` to an exception it is asked about can ask itself, without an end; that is the program's own recursion and
 stays one. `exceptionEnclosingSelectors` stays until the next runtime layout, for the kernel of an image that 0.11 built.
 

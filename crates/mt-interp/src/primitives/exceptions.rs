@@ -449,7 +449,8 @@ pub fn exception_is_nested(
     Ok(PrimResult::Pushed)
 }
 
-/// `Exception >> enclosingHandlerSelectors` (slice WS-L1a; `isNested` of an image that 0.11 built): the
+/// `Exception >> enclosingHandlerSelectors` (slice WS-L1a). Kept until the next runtime layout for the
+/// `isNested` of an image that 0.11 built: without this primitive it would signal `CannotReturn`. The
 /// exception selectors of the handler frames below the receiver's active handler that its `outer`
 /// search would ask, innermost first, as a read-only Array — the walk of the search itself
 /// (`Interpreter::step_handler_search`; `Process::search_frames_below`), stopping where the search

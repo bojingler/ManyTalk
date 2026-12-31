@@ -1067,6 +1067,8 @@ impl Interpreter {
     /// at the first that takes the exception. `false` without one: at the bottom, at the boundary of a
     /// transaction or a layer (§18.2) and, for an `Error`, at that of a task scope (§10.8). It runs no
     /// handler and no default action, crosses no boundary and asks no answer plan, for it signals nothing.
+    /// The pauses of step meters above the handler that it asks end, as for a signal
+    /// (`Process::end_pauses_above`): the selector is not the paused block's.
     fn step_is_nested<M: Mode>(
         &mut self,
         heap: &mut Heap,
@@ -1089,7 +1091,9 @@ impl Interpreter {
         });
         match next {
             Some((handler, true)) => {
-                self.ask_handler::<M>(heap, process, index, exception, handler)
+                let ended = process.end_pauses_above(handler);
+                let step = self.ask_handler::<M>(heap, process, index, exception, handler);
+                paused_end(ended, step)
             }
             _ => self.return_from_top(heap, process, self.false_object),
         }

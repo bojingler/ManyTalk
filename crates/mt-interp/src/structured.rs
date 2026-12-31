@@ -194,13 +194,14 @@ fn failure_class(kind: ScopeKind) -> usize {
 impl Interpreter {
     /// What every structured child of the owner starts from (ADR-018 E.9: the scope snapshots it
     /// once), as a runtime-protected Array: the number of the owner's dynamic bindings, their
-    /// key/value pairs, then the write-once facilities whose rules create the children (§4.9.4).
-    /// `nil` when there is neither.
+    /// key/value pairs, then the write-once facilities during whose rules the children are created
+    /// (§4.9.4), each with 1 where the rule holds them to its restriction and 0 where it does not
+    /// (§4.9.5; `Process::rules_in_progress`). `nil` when there is neither.
     fn binding_snapshot(&mut self, heap: &mut Heap, process: &mut Process) -> Result<Oop, VmError> {
         let n = process.dyn_bindings.len();
         let mut rules = 0;
-        if process.kind == ProcessKind::Rule {
-            process.rules_in_progress(&mut |_| rules += 1);
+        if process.kind == ProcessKind::Rule || !process.rules.is_empty() {
+            process.rules_in_progress(&mut |_, _| rules += 1);
         }
         if n + rules == 0 {
             return Ok(self.nil);
@@ -209,7 +210,7 @@ impl Interpreter {
         let snapshot = self.alloc(
             heap,
             process,
-            AllocRequest::pointers(class, 1 + 2 * n + rules)
+            AllocRequest::pointers(class, 1 + 2 * (n + rules))
                 .with_tag(Tag::RUNTIME)
                 .in_class(AllocationClass::Admission),
         )?;
@@ -221,9 +222,13 @@ impl Interpreter {
         if rules != 0 {
             // The allocation may have moved the facilities: read them again.
             let mut facilities = Vec::with_capacity(rules);
-            process.rules_in_progress(&mut |facility| facilities.push(facility));
-            for (i, facility) in facilities.into_iter().enumerate() {
-                rt_set_slot(heap, snapshot, 1 + 2 * n + i, facility)?;
+            process.rules_in_progress(&mut |facility, restricts| {
+                facilities.push((facility, restricts));
+            });
+            for (i, (facility, restricts)) in facilities.into_iter().enumerate() {
+                let at = 1 + 2 * (n + i);
+                rt_set_slot(heap, snapshot, at, facility)?;
+                rt_set_slot(heap, snapshot, at + 1, small(i64::from(restricts)))?;
             }
         }
         Ok(snapshot)
@@ -257,8 +262,9 @@ impl Interpreter {
                 child.bind(key, value);
             }
         }
-        for i in 1 + 2 * n..heap.len(snapshot) {
-            child.join_rule(rt_slot(heap, snapshot, i)?);
+        for i in (1 + 2 * n..heap.len(snapshot)).step_by(2) {
+            let restricts = rt_slot(heap, snapshot, i + 1)? == small(1);
+            child.join_rule(rt_slot(heap, snapshot, i)?, restricts);
         }
         Ok(())
     }

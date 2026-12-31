@@ -9599,7 +9599,10 @@ F.1's `once` form follows the Foundation's new §4.9.3 to §4.9.5. Five points c
    and fails into the body that signals. The search runs only when a rule is about to be evaluated.
    No flag in the facility can say this: it would be shared by every process, and a retry or an
    abort would have to clear it. A structured child of the rule is born with the evaluations in
-   progress (ADR-018's amendment).
+   progress (ADR-018's amendment). *Since 2026-12-31* so is one that a handler block or a `handles:` test of point 5
+   creates, for the text says that every structured descendant created during the evaluation is part of it; up to 0.11.0
+   such a child evaluated the rule itself. It is handed each evaluation with whether the rule held its creator, and only
+   then the rule holds the child (`Process::rules_in_progress`).
 4. **The rule does what a transaction may do** (§4.9.5), whoever reads first. Inside a transaction
    the effect gate says so already. Outside one the process is of kind `ProcessKind::Rule` for the
    extent and runs in the mode `InRule` (ADR-019's amendment); no ordinary send, access or

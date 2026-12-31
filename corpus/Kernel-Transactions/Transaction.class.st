@@ -448,7 +448,8 @@ Transaction class >> uncounted: aBlock key: aKey [
 	stood (ADR-019 B.12 as amended again for ADR-T01 H3, T47). Limits without the key — one the
 	code inside opened itself, one of another key — count as before, and pauses nest. A handler
 	search that leaves aBlock for a handler, a boundary or the bottom of the stack ends the pause
-	there, so no handler outside runs uncounted; the owner handles inside aBlock what it signals.
+	there, and so does isNested where it asks a handler outside, so none of them runs uncounted; the
+	owner handles inside aBlock what it signals.
 	The owner's obligation: inside aBlock run only code you control — no message that may reach
 	an application's method (class, =, hash, size, do:, ...), which would run uncounted — and
 	count your work afterwards with chargeSteps:key:. Outside a transaction, or with no live

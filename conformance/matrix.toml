@@ -4463,7 +4463,7 @@ text = "a structured child created by an initialization rule and reading the rul
 source = "spec/foundation_specification.md:15197"
 class = "B"
 stage = 1
-tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testAStructuredChildOfTheRuleIsPartOfItsEvaluation", "Conformance-Transactions.ConformanceInitializationRuleTest>>testAnotherProcessEvaluatesTheRuleItself"]
+tests = ["Conformance-Transactions.ConformanceInitializationRuleTest>>testAChildOfAHandlerAroundTheReadIsPartOfTheEvaluation", "Conformance-Transactions.ConformanceInitializationRuleTest>>testAStructuredChildOfTheRuleIsPartOfItsEvaluation", "Conformance-Transactions.ConformanceInitializationRuleTest>>testAnotherProcessEvaluatesTheRuleItself"]
 status = "passing"
 
 [[requirement]]

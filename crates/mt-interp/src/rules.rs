@@ -15,7 +15,9 @@
 //! an attempt admits and then refuses in part ask [`Process::rule_restricts`] themselves.
 //!
 //! What is not the rule's runs unrestricted ([`Process::rule_restricts`]): the handlers around
-//! the read, and an `afterCommit:` block, which a transaction would run after its commit.
+//! the read, and an `afterCommit:` block, which a transaction would run after its commit. A structured
+//! child is part of every evaluation in progress all the same, whoever creates it (§4.9.4), and is held to
+//! the rules that hold its creator ([`Process::rules_in_progress`]).
 
 use std::marker::PhantomData;
 

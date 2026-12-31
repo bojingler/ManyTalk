@@ -107,6 +107,25 @@ TransactionStepChargeTest >> testTheStepsAfterAPauseAreCounted [
 ]
 
 { #category : #tests }
+TransactionStepChargeTest >> testASelectorOutsideAPauseIsCounted [
+	"A search for a handler that leaves a pause ends it, and so does isNested, which asks in the same way: the walk of
+	an exception selector outside the pause meets the limit. That of one inside doesn't."
+	#(#outer #isNested) do: [ :asking |
+		| key walks ask |
+		key := IdentityObject new.
+		walks := ConformanceSelectingBlock selecting: [ :e | self spin: 2000. true ].
+		ask := [ [ Notification signal ] on: Notification do: [ :e | e perform: asking. e return: #asked ] ].
+		self assert: #stepLimit equals: (self outcomeOf: [
+			Transaction atomic: [
+				Transaction stepLimit: 300 key: key during: [
+					[ Transaction uncounted: ask key: key ] on: walks do: [ :e | e return: #own ] ] ] ]).
+		self assert: (asking == #outer ifTrue: [ #own ] ifFalse: [ #asked ]) equals: (self outcomeOf: [
+			Transaction atomic: [
+				Transaction stepLimit: 300 key: key during: [
+					Transaction uncounted: [ ask on: walks do: [ :e | e return: #own ] ] key: key ] ] ]) ]
+]
+
+{ #category : #tests }
 TransactionStepChargeTest >> testAPauseOfAnotherKeyIsCounted [
 	"A pause lifts only the limits carrying its key: under another key the walk meets the limit."
 	| key other |
