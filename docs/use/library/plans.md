@@ -1,6 +1,6 @@
 # Plans: what a child may use
 
-*Library reference. Learn it first: [4. Lending an object](../../learn/04-lending-an-object.md).
+*Library reference. Learn it first: [5. Lending an object](../../learn/05-lending-an-object.md).
 Exact rules: [specification §4](../../../spec/foundation_specification.md).*
 
 *This page is a beginning: what isn't here may exist all the same. Not covered yet: answer plans and supervision, parts of

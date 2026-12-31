@@ -1246,9 +1246,12 @@ def _normalise(text: str) -> list[str]:
 
 def same_output(actual: list[str], expected: list[str]) -> bool:
     """Whether the lines are those an example shows. A line shown with `…` at its end is the
-    beginning of the actual one."""
+    beginning of the actual one. One shown with `, for example` at its end is the answer of one run,
+    with times in it: every number may be another."""
     def same(line: str, shown: str) -> bool:
         shown = shown.rstrip()
+        if shown.endswith(", for example"):
+            return re.sub(r"\d+", "0", line) == re.sub(r"\d+", "0", shown.removesuffix(", for example"))
         return line == shown or (shown.endswith("…") and line.startswith(shown[:-1].rstrip()))
     return len(actual) == len(expected) and all(map(same, actual, expected))
 

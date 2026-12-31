@@ -1,7 +1,7 @@
-# 7. Transactions
+# 8. Transactions
 
-*Learn, for whoever begins with ManyTalk. About ten minutes. You need:
-[6. When something goes wrong](06-when-something-goes-wrong.md). Next: [8. Actors](08-actors.md).*
+*Learn, for whoever begins with ManyTalk. About fifteen minutes. You need:
+[7. When something goes wrong](07-when-something-goes-wrong.md). Next: [9. Actors](09-actors.md).*
 
 In this step several values change together, or not at all, even if many processes work on them.
 
@@ -81,8 +81,17 @@ Do it afterwards, with the answer of the transaction.
 ## Try it yourself
 
 Let a transaction answer the sum of two places that hold 100 each.
-*(One way: `| accounts | accounts := SharedStorage size: 2 initial: 100. Transaction atomic: [ (accounts at: 1) +
-(accounts at: 2) ]`. It answers 200.)*
+
+<details><summary>One way</summary>
+
+```smalltalk
+| accounts |
+accounts := SharedStorage size: 2 initial: 100.
+Transaction atomic: [ (accounts at: 1) + (accounts at: 2) ]
+"=> 200"
+```
+
+</details>
 
 ## What you know now
 

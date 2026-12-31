@@ -1,7 +1,7 @@
-# 8. Actors
+# 9. Actors
 
-*Learn, for whoever begins with ManyTalk. About ten minutes. You need: [7. Transactions](07-transactions.md).
-Next: [9. Your own application, with tests](09-your-own-application.md).*
+*Learn, for whoever begins with ManyTalk. About fifteen minutes. You need: [8. Transactions](08-transactions.md).
+Next: [10. Your own application, with tests](10-your-own-application.md).*
 
 In this step an object works by itself, and everybody may send it messages.
 
@@ -22,7 +22,7 @@ a shopping list. What you hold is its `reference`, an address. You write to it i
 - `send:` puts a message into the letterbox, and you go on. Nothing comes back.
 - `request:` does the same, and answers something like a future. Its `value` waits for the reply.
 
-The message's name begins with `#`. Its argument follows after `with:`.
+The message is named by a symbol, `#add:`. Its argument follows after `with:`.
 
 ## Many may write
 
@@ -52,7 +52,7 @@ list send: #add: with: 'milk'.
 "=> #('bread' 'milk')"
 ```
 
-With `#asArray` you would ask for a list that can change, and get a `BoundaryViolation`, as in step 3.
+With `#asArray` you would ask for a list that can change, and get a `BoundaryViolation`.
 
 ## When something goes wrong
 
@@ -73,16 +73,25 @@ After a `send:` nobody waits for it, and the transcript reports it. In both case
 
 | The object is needed | Take |
 |---|---|
-| by a few processes, for one piece of work | a loan (step 4) |
-| by many, and several values change together | a transaction (step 7) |
+| by a few processes, for one piece of work | a loan (step 5) |
+| by many, and several values change together | a transaction (step 8) |
 | by many, for a long time, with a behaviour of its own | an actor |
 
 ## Try it yourself
 
-Ask an actor made from `OrderedCollection` whether it holds `'milk'`.
-*(One way: `((Actor spawn: OrderedCollection) reference request: #includes: with: 'milk') value`. It answers false.)*
+Make your `Account` from [step 2](02-your-first-class.md) an actor, and let ten processes pay in 10 each.
 
-If your `Account` from step 2 is still there, make it an actor, and let several processes pay in.
+<details><summary>One way</summary>
+
+```smalltalk
+| account |
+account := (Actor spawn: Account) reference.
+(1 to: 10) parallelDo: [ :i | account send: #deposit: with: 10 ].
+(account request: #balance) value
+"=> 100"
+```
+
+</details>
 
 ## What you know now
 

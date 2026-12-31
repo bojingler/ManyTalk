@@ -127,8 +127,8 @@ them now: rename yours.
 - **`manytalk new <path>` makes the folder of a new project** (ADR-035 B.2). `manytalk new bank` makes `bank` with
   `project.st`, the package `Bank`, the package `Bank-Tests` for its tests and a `.gitignore` for `build/`, and prints
   the commands that open it and test it. No class is in it. It refuses a folder that has something in it and a name that
-  no package can have or that is the kernel's (`Kernel-…`, `System`, `SUnit`), and leaves nothing behind when it fails. Step 9 of [Learn](docs/learn/09-your-own-application.md)
-  and the guide for Claude Code use it.
+  no package can have or that is the kernel's (`Kernel-…`, `System`, `SUnit`), and leaves nothing behind when it fails. Step 10 of
+  [Learn](docs/learn/10-your-own-application.md) and the guide for Claude Code use it.
 - **The owner of a task scope waits for whichever child settles next** (§10.3, §10.5; F-34.3-871 to
   F-34.3-883; ADR-018's amendment). `scope nextSettled` answers the children one after the other in the
   order in which they settled: the same `ScopedResult` that the fork answered, each once, also of a child
@@ -240,8 +240,8 @@ them now: rename yours.
   with 1.
 - **The documents have moved into four layers** (D264, D268): `docs/learn/`, `docs/use/`, `docs/understand/` and `docs/maintain/`;
   [docs/README.md](docs/README.md) says what is where. A short page at each well-known old address names the new one, until 1.0.
-- **ManyTalk is learned in ten short steps** (`docs/learn/`, D264, D268), in place of the one long *Getting started*: from the first
-  expression to an application with tests, and to Claude Code. Two of them are new, on errors and on actors. What the old page held for
+- **ManyTalk is learned in eleven short steps** (`docs/learn/`, D264, D268), in place of the one long *Getting started*: from the first
+  expression to an application with tests, and to Claude Code. Three of them are new, on everyday words, on errors and on actors. What the old page held for
   looking up is in new references, [the language](docs/use/language.md) and [the library](docs/README.md#use), which are a beginning and
   say what they don't cover yet, and in the pages on installing, the command line and the browser tools. `scripts/check.sh` runs every
   example of the steps and the references (`tools/page_examples.py`), and `tools/docs_check.py` keeps dates, decision numbers and the

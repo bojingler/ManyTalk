@@ -11,7 +11,8 @@ What a page may hold:
 
 - **an example**: a fenced block ```` ```smalltalk ```` that ends in ``"=> …"`` lines, what the
   workspace shows for it: the result's printString, or the text of the error. A line that ends in
-  ``…`` shows the beginning. A ``smalltalk`` block without such a line is a failure, unless it is one
+  ``…`` shows the beginning, and one that ends in ``, for example`` a time that differs from run to
+  run. A ``smalltalk`` block without such a line is a failure, unless it is one
   of the following three;
 - **a class**: a ``smalltalk`` block that begins with ``Class {``, and **a project**, one that begins
   with ``Project {``: the text a reader puts into the browser's class pane or into ``project.st``;
@@ -22,8 +23,9 @@ What a page may hold:
   their tests pass;
 - **commands**: a block ```` ```console ````, whose ``$ ./manytalk …`` lines run in a folder beside the
   project's, each followed by what it prints. ``./manytalk new ../bank`` names the reader's project from
-  there on;
-- **a solution** in the text: ``One way: `code`. It answers X.`` (the answer in backquotes or not).
+  there on.
+
+A solution folded away between ``<details>`` and ``</details>`` holds the same blocks.
 
 ``sh`` and ``powershell`` blocks do not run (they start servers, install or open something); the tool
 counts them. A page has at least one example, a class with its method, or such a block.
@@ -57,7 +59,6 @@ STEPS = "docs/learn/*.md"
 REFERENCES = ("docs/use/language.md", "docs/use/library/*.md")
 # The languages of blocks that a reader types and this tool does not run.
 NOT_RUN = ("sh", "powershell")
-SOLUTION_RE = re.compile(r"One way: (`+)(?P<code>.+?)\1\. It answers (`?)(?P<answer>.+?)\3\.\)", re.DOTALL)
 CLASS_NAME_RE = re.compile(r"#name\s*:\s*#?'?([A-Za-z0-9_-]+)")
 CATEGORY_RE = re.compile(r"#category\s*:\s*#?'?([A-Za-z0-9_-]+)")
 NEW_RE = re.compile(r"^\$ \./manytalk new (?:\S*/)?([A-Za-z0-9_-]+)$", re.MULTILINE)
@@ -156,15 +157,8 @@ def read_pages(root: Path) -> Pages:
         rel = path.relative_to(root).as_posix()
         text = path.read_text(encoding="utf-8")
         pages.files += 1
-        # A solution stands in the prose; its place among the blocks is its line.
-        found = [(text.count("\n", 0, match.start()) + 1, "solution", match) for match in SOLUTION_RE.finditer(text)]
-        found += [(line, info, body) for info, body, line in fenced_blocks(text)]
-        for line, info, body in sorted(found, key=lambda each: each[0]):
+        for info, body, line in fenced_blocks(text):
             where = f"{rel}:{line}"
-            if info == "solution":
-                code = " ".join(body.group("code").split())
-                pages.shown.append(Shown(Example(rel, line, "run", code, [body.group("answer")]), project))
-                continue
             language, _, rest = info.partition(" ")
             if language in NOT_RUN:
                 pages.not_run += 1

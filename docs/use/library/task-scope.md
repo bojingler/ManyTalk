@@ -1,6 +1,6 @@
 # TaskScope
 
-*Library reference. Learn it first: [5. A group of tasks](../../learn/05-a-group-of-tasks.md).
+*Library reference. Learn it first: [6. A group of tasks](../../learn/06-a-group-of-tasks.md).
 Exact rules: [specification §10](../../../spec/foundation_specification.md).*
 
 *This page is a beginning: what isn't here may exist all the same. Not covered yet: answer plans for the children, what a

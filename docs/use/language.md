@@ -1,13 +1,17 @@
 # The language, beside standard Smalltalk
 
-*Use. For whoever writes ManyTalk. Learn it first: [the ten steps](../README.md#learn). Coming from another Smalltalk: the
+*Use. For whoever writes ManyTalk. Learn it first: [the eleven steps](../README.md#learn). Coming from another Smalltalk: the
 [compatibility plan](compatibility-plan.md). Exact rules: the [specification](../../spec/foundation_specification.md).*
 
 *This page is a beginning: what isn't here may exist all the same. Not covered yet: value classes, the class header in full,
 packages and their settings, new versions of a class, array literals.*
 
-ManyTalk reads Smalltalk as you know it. This page has what differs: temporaries, class-side state, weak references, and errors
-that let a program go on. What crosses into another process is on the pages of the [library](library/plans.md).
+**If you don't know Smalltalk,** this page is not the place to begin. The
+[first three steps](../learn/01-the-first-expression.md) have what it takes for granted: how a message is written and which one
+goes first, classes and methods, blocks, lists and dictionaries. From there you can read on here.
+
+**If you know Smalltalk,** ManyTalk reads as you are used to. This page has what differs: temporaries, class-side state, weak
+references, and errors that let a program go on. What crosses into another process is on the pages of the [library](library/plans.md).
 
 ## Temporaries
 

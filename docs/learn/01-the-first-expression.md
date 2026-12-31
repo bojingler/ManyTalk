@@ -1,6 +1,6 @@
 # 1. The first expression
 
-*Learn, for whoever begins with ManyTalk. About ten minutes. You need: ManyTalk, unpacked
+*Learn, for whoever begins with ManyTalk. About fifteen minutes. You need: ManyTalk, unpacked
 ([Installing](../use/installing.md)). Next: [2. Your first class](02-your-first-class.md).*
 
 In this step you start ManyTalk and write your first messages. You should know some programming language, but no
@@ -18,7 +18,8 @@ again.
 | a checkout, after `cargo build --release` | `target/release/manytalk serve --open` |
 
 Your web browser shows ManyTalk's tools. If it doesn't, copy the address from the terminal into Safari or Chrome. If the
-terminal says `cannot listen`, add `--port 0`. Leave the terminal open; `stop`, typed there, ends ManyTalk.
+terminal says `cannot listen`, it says what to do; to choose a port yourself, add `--port 8766`. Leave the terminal open.
+`stop`, typed there, ends ManyTalk.
 
 What runs now is an [image](../use/glossary.md#image): all of ManyTalk's objects and classes, alive, and you work inside it.
 
@@ -31,7 +32,8 @@ Press **Workspace** at the top. Type `3 + 4`, select it, and press **Print it**:
 "=> 7"
 ```
 
-The answer appears behind your text. On these pages it stands after `=>`, in a comment that you may leave out.
+The answer appears behind your text. On these pages it stands after `=>`, in a comment that you may leave out. **Do it**
+shows the answer below the text instead, and **Inspect it** opens it as an object that you can look into.
 
 ## Everything is a message
 
@@ -51,55 +53,54 @@ Elsewhere you might write `"hello".size()`. If the message takes something along
 
 This is one message, `copyFrom:to:`, with two arguments. Counting begins at 1.
 
-`+` is a message too, so ManyTalk reads from left to right. Use parentheses:
+## Which message goes first
+
+Now ask for the size of that part:
 
 ```smalltalk
-{ 3 + 4 * 2. 3 + (4 * 2) }
-"=> #(14 11)"
+'hello' copyFrom: 1 to: 3 size
+"=> Message not understood: size"
 ```
 
-Braces make a list of the results. A full stop separates expressions.
+Nothing is inserted. The error stands under the workspace: `3` was asked for its size. There is an order:
 
-## Code as an argument
+1. what stands in parentheses
+2. names without a colon: `size`
+3. signs: `+`, `*`, `,`
+4. names with a colon: `copyFrom:to:`
+
+So `3 size` came first. Parentheses put it right:
 
 ```smalltalk
-#(3 1 2) collect: [ :n | n * n ]
-"=> #(9 1 4)"
+('hello' copyFrom: 1 to: 3) size
+"=> 3"
 ```
 
-`#( )` is a list too. The square brackets hold a *block*, code that you hand over. `collect:` runs it once for each
-element, which it calls `n`.
-
-## Names
+Of two messages of the same kind the left one goes first, also with signs:
 
 ```smalltalk
-| words |
-words := 'to be or not to be' substrings.
-words size
-"=> 6"
+3 + 4 * 2
+"=> 14"
 ```
 
-The bars declare a name, and `:=` gives it its value, once. A name whose value changes is declared with `| var words |`.
-The last expression is the answer. Select all three lines before you press **Print it**.
-
-## When it fails
-
-```smalltalk
-'hello' shout
-"=> Message not understood: shout"
-```
-
-Nothing is inserted now. The error stands under the workspace.
+If you mean 11, write `3 + (4 * 2)`.
 
 ## Try it yourself
 
-How many digits has `100 factorial`? *(One way: `100 factorial printString size`. It answers 158.)*
+Every object answers `printString`, itself as a text: `42 printString` is `'42'`. How many digits has `100 factorial`?
+
+<details><summary>One way</summary>
+
+```smalltalk
+100 factorial printString size
+"=> 158"
+```
+
+</details>
 
 ## What you know now
 
 - You write the object first, then the message.
-- Messages are read from left to right.
-- A block is code in square brackets.
+- First come parentheses, then names without a colon, then signs, then names with a colon.
 
-*Look it up: [the workspace](../use/web-tools.md#the-workspace-and-the-transcript),
-[temporaries](../use/language.md#temporaries).*
+*Look it up: [the workspace](../use/web-tools.md#the-workspace-and-the-transcript).*

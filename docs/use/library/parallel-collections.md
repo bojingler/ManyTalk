@@ -1,6 +1,6 @@
 # Parallel collections
 
-*Library reference. Learn it first: [3. Several things at once](../../learn/03-several-things-at-once.md).
+*Library reference. Learn it first: [4. Several things at once](../../learn/04-several-things-at-once.md).
 Exact rules: [specification §11](../../../spec/foundation_specification.md).*
 
 *This page is a beginning: what isn't here may exist all the same. Not covered yet: `parallelReduceFixed:initial:`, answer

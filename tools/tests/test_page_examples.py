@@ -1,6 +1,6 @@
 """Tests for tools/page_examples.py (D264, D268): the forms of a page for readers — an example with its
-result, an error in the workspace's words, a class with its methods, a project, commands with what they
-print, a solution in the text —, each failure the check must report, and the order in which a reader has
+result, an error in the workspace's words, a time, a class with its methods, a project, commands with what
+they print, a solution folded away —, each failure the check must report, and the order in which a reader has
 the classes. The binary is a stand-in, a Python script that answers from a table; the repository's own
 pages are read, and run by ``scripts/check.sh`` against the build."""
 
@@ -113,10 +113,16 @@ class PageExamplesTests(ToolCase):
         self.assertIn("01-a.md:1: an example that shows no result", out)
         self.assertIn("01-a.md:5: `smalltalk perhaps` is no form", out)
 
-    def test_a_solution_in_the_text(self):
-        self.page("docs/learn/01-a.md", "Add. *(One way: `(1 to: 2)\ninject`. It answers `#(3)`.)*\n")
-        self.assertEqual(self.run_tool({"(1 to: 2) inject": [0, "#(3)\n", ""]})[0], 0)
-        self.assertEqual(self.run_tool({"(1 to: 2) inject": [0, "#(4)\n", ""]})[0], 1)
+    def test_a_solution_folded_away_runs_too(self):
+        self.page("docs/learn/01-a.md", "<details><summary>One way</summary>\n\n```smalltalk\nx\n\"=> 3\"\n```\n\n</details>\n")
+        self.assertEqual(self.run_tool({"x": [0, "3\n", ""]})[0], 0)
+        self.assertEqual(self.run_tool({"x": [0, "4\n", ""]})[0], 1)
+
+    def test_a_time_differs_from_run_to_run_and_the_form_does_not(self):
+        self.page("docs/learn/01-a.md", '```smalltalk\nx\n"=> #(500 70), for example"\n```\n')
+        self.assertEqual(self.run_tool({"x": [0, "#(1234 5)\n", ""]})[0], 0)
+        self.assertEqual(self.run_tool({"x": [0, "#(1234 nil)\n", ""]})[0], 1)
+        self.assertEqual(self.run_tool({"x": [0, "#(1 2 3)\n", ""]})[0], 1)
 
     def test_classes_stay_for_the_later_steps_and_not_for_the_references(self):
         self.page("docs/learn/01-a.md", '```smalltalk\nx\n"=> 1"\n```\n' + ACCOUNT)
@@ -177,7 +183,7 @@ class RepositoryPagesTests(unittest.TestCase):
         shown = {Path(each.example.file).name for each in pages.shown}
         steps = {path.name for path in (REPO / "docs" / "learn").glob("[0-9][0-9]-*.md")}
         # The last step is a conversation with Claude Code, which no check starts.
-        self.assertEqual(steps - shown, {"10-working-with-claude-code.md"})
+        self.assertEqual({name[3:] for name in steps - shown}, {"working-with-claude-code.md"})
 
 
 if __name__ == "__main__":

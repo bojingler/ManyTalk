@@ -1,6 +1,6 @@
 # Transactions
 
-*Library reference. Learn it first: [7. Transactions](../../learn/07-transactions.md).
+*Library reference. Learn it first: [8. Transactions](../../learn/08-transactions.md).
 Exact rules: [specification §16 to §20](../../../spec/foundation_specification.md).*
 
 *This page is a beginning: what isn't here may exist all the same. Not covered yet: how a class declares the way its errors cross,

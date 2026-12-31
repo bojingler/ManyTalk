@@ -1,6 +1,6 @@
 # Actors
 
-*Library reference. Learn it first: [8. Actors](../../learn/08-actors.md).
+*Library reference. Learn it first: [9. Actors](../../learn/09-actors.md).
 Exact rules: [specification §13 to §15](../../../spec/foundation_specification.md).*
 
 *This page is a beginning: what isn't here may exist all the same. Not covered yet: priorities and pools, a reporter of your own for

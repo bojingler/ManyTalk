@@ -1,9 +1,9 @@
-# 5. A group of tasks
+# 6. A group of tasks
 
-*Learn, for whoever begins with ManyTalk. About ten minutes. You need:
-[4. Lending an object](04-lending-an-object.md). Next: [6. When something goes wrong](06-when-something-goes-wrong.md).*
+*Learn, for whoever begins with ManyTalk. About fifteen minutes. You need:
+[5. Lending an object](05-lending-an-object.md). Next: [7. When something goes wrong](07-when-something-goes-wrong.md).*
 
-In this step you start processes that belong together: they end together, and if one fails, the others stop.
+In this step you start processes that belong together: if one fails, the others stop.
 
 ## Start a group
 
@@ -20,7 +20,7 @@ TaskScope run: [ :scope |
 A [`TaskScope`](../use/glossary.md#task-scope) is the group. `fork:` starts a process in it, a *child*, and `join` waits
 for all of them. `value` answers the result of one child. The last line gives the answer of the whole.
 
-When `run:` answers, no child is still running, whatever happened inside. A `future` may still be.
+When `run:` answers, no child is still running. A `future` may still be.
 
 ## One fails, the others stop
 
@@ -35,8 +35,8 @@ When `run:` answers, no child is still running, whatever happened inside. A `fut
 ```
 
 The first child would never end: `whileTrue:` repeats its block, and `Processor yield` lets others go first. But the
-second child fails, and so the group stops the first. You get one error for the whole, a `ScopeFailure`. Its
-`failures` say what went wrong in each child.
+second fails, so the group stops it. You get one error for the whole, a `ScopeFailure`. Its `failures` are a list with an
+entry for each child that failed. The handler takes the `first`, and asks for the `className` of its error.
 
 ## Stop when you have enough
 
@@ -52,8 +52,7 @@ TaskScope run: [ :scope |
 "=> #(42 #cancelled)"
 ```
 
-`quick value` waits for this child alone. `scope cancel` asks the others to stop, and `join` waits until they have. You
-go on with your answer.
+`quick value` waits for this child alone. `scope cancel` asks the others to stop, and `join` waits until they have.
 
 ## Which one when
 
@@ -63,11 +62,13 @@ go on with your answer.
 | the same work for each element of a list | `parallelCollect:` |
 | different pieces of work that belong together | `TaskScope` |
 
-The last two can take a loan along, as in step 4. A `future` can't, because nobody knows when it ends.
+The last two can take a loan along, as in step 5. A `future` can't, because nobody knows when it ends.
 
 ## Try it yourself
 
-Start three children that answer 1, 2 and 3, and add up their results. One way:
+Start three children that answer 1, 2 and 3, and add up their results.
+
+<details><summary>One way</summary>
 
 ```smalltalk
 TaskScope run: [ :scope |
@@ -77,6 +78,8 @@ TaskScope run: [ :scope |
     children inject: 0 into: [ :sum :child | sum + child value ] ]
 "=> 6"
 ```
+
+</details>
 
 ## What you know now
 

@@ -1,21 +1,14 @@
 # Installing ManyTalk
 
 How to unpack the release archive on macOS and Windows, what the systems say to an unsigned program, and how
-`manytalk` finds its image. Then begin with [the first expression](../learn/01-the-first-expression.md). To build from the sources instead, follow the [README](../../README.md#quickstart).
+`manytalk` finds its image. To build from the sources instead, follow the [README](../../README.md#quickstart).
 
 ## The archive for macOS
 
 ManyTalk 0.11 for macOS on Apple Silicon comes as `manytalk-0.11.0-macos-arm64.tar.gz`, with its SHA-256 beside
-it, on the page of the repository's release `v0.11.0`: the `manytalk` binary, a `kernel.mtimage` built from the
-`corpus/` it also carries, this documentation and the third-party notice — no installer, nothing to build.
-
-**Coming from 0.10, rebuild your images.** 0.11 reads image format 4 (runtime layout 16), where 0.10 wrote
-format 3. Every command refuses an older image and names the remedy; none converts it, since the
-sources can always rebuild it. Rebuild an image you keep with `manytalk build`, or `manytalk build
---project <dir>` for an application's, with the `corpus/` that comes with 0.11. A checkout's
-`build/kernel.mtimage` counts too: in that directory it takes precedence over the archive's image, so
-rebuild it or remove it. The commands with `--project` build the project's image afresh at every start and
-need nothing. The [CHANGELOG](../../CHANGELOG.md) says what to change in a program.
+it, on the page of the repository's release `v0.11.0`. There is no installer, and nothing to build. In it are the program,
+`manytalk`; the *image* `kernel.mtimage`, the file from which it loads all its classes; their sources in `corpus/`; and
+these documents.
 
 ```sh
 shasum -a 256 -c manytalk-0.11.0-macos-arm64.tar.gz.sha256   # "manytalk-0.11.0-macos-arm64.tar.gz: OK"
@@ -25,8 +18,10 @@ xattr -dr com.apple.quarantine .                            # only if a browser 
 ./manytalk --version                                        # manytalk 0.11.0 (image format 4, bytecode 2, runtime layout 16)
 ./manytalk run --eval '3 + 4'                               # 7 — the image is found next to the executable, no --image needed
 ./manytalk verify corpus kernel.mtimage                     # "ok: kernel.mtimage matches corpus": the image was built from these sources
-./manytalk serve                                            # the browser tools, as above
+./manytalk serve --open                                     # opens ManyTalk's tools in your web browser; type stop to stop
 ```
+
+Then go on with [the first expression](../learn/01-the-first-expression.md).
 
 ### Gatekeeper
 
@@ -51,8 +46,10 @@ cd manytalk-0.11.0-windows-x86_64
 .\manytalk.exe --version                                                   # manytalk 0.11.0 (image format 4, bytecode 2, runtime layout 16)
 .\manytalk.exe run --eval '3 + 4'                                          # 7
 .\manytalk.exe verify corpus kernel.mtimage                                # "ok: kernel.mtimage matches corpus"
-.\manytalk.exe serve                                                       # the browser tools, as above; type stop to stop
+.\manytalk.exe serve --open                                                # opens ManyTalk's tools in your web browser; type stop to stop
 ```
+
+Then go on with [the first expression](../learn/01-the-first-expression.md).
 
 ### SmartScreen
 
@@ -74,6 +71,16 @@ without reinstalling it.
   `[Console]::OutputEncoding`, the console's code page unless you set it to UTF-8.
 - **Windows on ARM64:** ManyTalk builds there from source and is not tested. The x86_64 archive under Windows' x64
   emulation is not supported.
+
+## If you had 0.10 before
+
+Rebuild your images. 0.11 reads image format 4 (runtime layout 16), where 0.10 wrote
+format 3. Every command refuses an older image and names the remedy; none converts it, since the
+sources can always rebuild it. Rebuild an image you keep with `manytalk build`, or `manytalk build
+--project <dir>` for an application's, with the `corpus/` that comes with 0.11. A checkout's
+`build/kernel.mtimage` counts too: in that directory it takes precedence over the archive's image, so
+rebuild it or remove it. The commands with `--project` build the project's image afresh at every start and
+need nothing. The [CHANGELOG](../../CHANGELOG.md) says what to change in a program.
 
 ## Where `manytalk` finds its image
 

@@ -16,18 +16,19 @@ address says where to go, until ManyTalk 1.0.
 
 ## Learn
 
-Ten steps of about ten minutes, each building on the one before. You should know some programming language, but no Smalltalk.
+Eleven steps of 15 to 25 minutes, each building on the one before. You should know some programming language, but no Smalltalk.
 
 1. [The first expression](learn/01-the-first-expression.md)
 2. [Your first class](learn/02-your-first-class.md)
-3. [Several things at once](learn/03-several-things-at-once.md)
-4. [Lending an object](learn/04-lending-an-object.md)
-5. [A group of tasks](learn/05-a-group-of-tasks.md)
-6. [When something goes wrong](learn/06-when-something-goes-wrong.md)
-7. [Transactions](learn/07-transactions.md)
-8. [Actors](learn/08-actors.md)
-9. [Your own application, with tests](learn/09-your-own-application.md)
-10. [Working with Claude Code](learn/10-working-with-claude-code.md)
+3. [Everyday words](learn/03-everyday-words.md)
+4. [Several things at once](learn/04-several-things-at-once.md)
+5. [Lending an object](learn/05-lending-an-object.md)
+6. [A group of tasks](learn/06-a-group-of-tasks.md)
+7. [When something goes wrong](learn/07-when-something-goes-wrong.md)
+8. [Transactions](learn/08-transactions.md)
+9. [Actors](learn/09-actors.md)
+10. [Your own application, with tests](learn/10-your-own-application.md)
+11. [Working with Claude Code](learn/11-working-with-claude-code.md)
 
 ## Use
 

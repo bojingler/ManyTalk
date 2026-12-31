@@ -1,7 +1,7 @@
-# 10. Working with Claude Code
+# 11. Working with Claude Code
 
 *Learn, for whoever begins with ManyTalk. About fifteen minutes. You need:
-[9. Your own application, with tests](09-your-own-application.md) and [Claude Code](https://code.claude.com/docs), installed
+[10. Your own application, with tests](10-your-own-application.md) and [Claude Code](https://code.claude.com/docs), installed
 and signed in. This is the last step.*
 
 In this step Claude Code works on your `bank` in a running image, and you watch it in the browser.
@@ -35,8 +35,8 @@ claude plugin install manytalk@manytalk --scope project --config manytalk="$MT" 
 ```
 
 In a checkout, `MT` is `$PWD/target/release/manytalk`. The first line is needed once on each computer, the last one once for
-each project. `browser=on` opens ManyTalk's tools beside Claude. Leave the unpacked folder where it is: Claude Code uses the plugin
-and the program from there.
+each project. `browser=on` opens ManyTalk's tools beside Claude; the [guide](../use/claude-code.md#2-the-plugin) explains
+`watch` and `writer`. Leave the unpacked folder where it is: Claude Code uses the plugin and the program from there.
 
 ## Ask for something
 
@@ -51,7 +51,7 @@ Claude's words and its code differ from time to time, so this page doesn't show 
 
 ## Check it yourself
 
-Leave Claude Code with `/exit`. Go back to the folder that you unpacked, and run the tests from the files, as in step 9:
+Leave Claude Code with `/exit`. Go back to the folder that you unpacked, and run the tests from the files, as in step 10:
 
 ```sh
 ./manytalk test --project ../bank
