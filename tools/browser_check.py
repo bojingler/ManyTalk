@@ -1027,7 +1027,11 @@ def single_tab(page_url, shot_path):
         pass
     return summary
 
-LONG_DOIT = "[ 1 to: 20000000 do: [:i | i * i ] ] value. 'long done'"
+# Busy by the clock, not by a count of steps: compiled code runs any count in no time.
+LONG_DOIT = (
+    "| end | end := SystemClock monotonicMillis + 5000. "
+    "[ SystemClock monotonicMillis < end ] whileTrue: [ 1 to: 1000 do: [ :i | i * i ] ]. 'long done'"
+)
 
 def show_workspace(cdp):
     click_element(cdp, "document.querySelector('.mt-menu [data-view=\"workspace\"]')")
