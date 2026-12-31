@@ -142,7 +142,7 @@ class PartsTests(unittest.TestCase):
         self.assertNotIn("not run on this system", done.stdout)
         whole, asked = self.pairs(calls)
         self.assertGreater(len(whole), 80)
-        self.assertEqual(len(asked), 7, "four legs paired, three of them counted")
+        self.assertEqual(len(asked), 8, "four legs paired, one of them in two shards; all but the stress leg counted")
         together, asked_together = Counter(), set()
         for part in PARTS:
             with self.subTest(part=part):

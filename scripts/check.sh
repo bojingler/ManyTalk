@@ -969,19 +969,37 @@ tail_compact_noregion() {
 # ADR-037 H, ADR-034's amendment of the slice): space 3 marked in place and evacuated to the
 # semispace's tail, the A.2 check before every slide and the heap verifier after every compaction,
 # paired and counted as the others; the interpreter's copying leg stays (the review RV-Y4's S1).
-# The tail's wall time is its longest leg's, the stress leg's (160 s on the Mac); this one takes
-# about the copying leg's (90 s alone, untimed).
 # MANYTALK_LOCAL_VERIFY looks through the whole heap at each local collection, so that a test which has many of them takes
 # thirty times as long as without, and a minute where the machine has more to do: the limit, which is there for a test that
-# hangs, is 240 s in these legs.
-tail_low_latency_reference() {
-    step "the image suite with --low-latency, the reference executor (ADR-037 F.3; D195 (2))"
-    rm -f "$check_dir/low-latency-reference.stats" "$check_dir/low-latency-reference.local"
-    MANYTALK_JIT_STATS="$check_dir/low-latency-reference.stats" MANYTALK_LOCAL_VERIFY=1 \
-        MANYTALK_LOCAL_REPORT="$check_dir/low-latency-reference.local" \
+# hangs, is 240 s in these legs. The reference executor's leg, the tail's longest on 2026-12-31 (403 to 426 s, and 724 s with
+# the tests of waiting evaluations), runs in two shards since, a process each and each with a smaller heap to look through,
+# together the whole suite (tools/suite_shards.py, planned below).
+shard_filters=()
+# read_shard FILE: the shard's --filter arguments, one a line, into shard_filters.
+read_shard() {
+    local line
+    shard_filters=()
+    while IFS= read -r line; do
+        shard_filters+=("${line%$'\r'}")
+    done < "$1"
+}
+# low_latency_reference SHARD
+low_latency_reference() {
+    local name=low-latency-reference-$1
+    read_shard "$check_dir/low-latency-plan/shard-$1.args"
+    step "the image suite with --low-latency, the reference executor, shard $1 of 2 (ADR-037 F.3; D195 (2))"
+    rm -f "$check_dir/$name.stats" "$check_dir/$name.local"
+    MANYTALK_JIT_STATS="$check_dir/$name.stats" MANYTALK_LOCAL_VERIFY=1 \
+        MANYTALK_LOCAL_REPORT="$check_dir/$name.local" \
         ./target/release/manytalk test --image "$image" --low-latency --timeout 240 \
-        --coverage -o "$check_dir/low-latency-reference.json"
+        --coverage -o "$check_dir/$name.json" "${shard_filters[@]}"
     step "done"
+}
+tail_low_latency_reference_1() {
+    low_latency_reference 1
+}
+tail_low_latency_reference_2() {
+    low_latency_reference 2
 }
 
 tail_low_latency_interp() {
@@ -1091,11 +1109,16 @@ if on jit; then
         python3 -B tools/suite_shards.py plan --tests "$check_dir/reference.json" --shards 2 --out "$jit_dir/stress-plan"
     fi
 fi
+if on suite; then
+    # The --low-latency reference leg's two shards, planned as the exit stress's.
+    python3 -B tools/suite_shards.py plan --tests "$check_dir/reference.json" --shards 2 --out "$check_dir/low-latency-plan"
+fi
 # The tail's runs in the order they are printed, each with the part it belongs to.
 tail_runs=()
 for run in legs:level0 parallel:suite verify_reference:verify verify_workers:verify \
     often_reference:verify often_workers:verify compact_region:verify compact_noregion:verify \
-    low_latency_reference:suite low_latency_interp:verify low_latency_compact:verify low_latency_stress:suite \
+    low_latency_reference_1:suite low_latency_reference_2:suite \
+    low_latency_interp:verify low_latency_compact:verify low_latency_stress:suite \
     tessera_reference:tessera tessera_workers:tessera tessera_parallel:tessera tessera_peers:tessera \
     jit_stress_1:jit jit_stress_2:jit jit_verify:jit jit_differential:jit jit_low_latency:jit; do
     if on "${run#*:}" && [[ $run != *:jit || $jit_compiles -eq 1 ]]; then
@@ -1129,13 +1152,10 @@ jit_suite() {
 # jit_stress SHARD: the exit stress's run over the shard's classes (tools/suite_shards.py's
 # --filter arguments, one a line).
 jit_stress() {
-    local filters=() line
-    while IFS= read -r line; do
-        filters+=("${line%$'\r'}")
-    done < "$jit_dir/stress-plan/shard-$1.args"
+    read_shard "$jit_dir/stress-plan/shard-$1.args"
     step "the JIT's exit stress, shard $1 of 2 (ADR-036 B.1, A.4, B.2)"
     jit_suite "stress-$1" "$jit_release" MANYTALK_JIT_STRESS=exit MANYTALK_JIT_CODE_BUDGET=1M \
-        MANYTALK_GC_STRESS=10000 -- --parallel --gc-frozen-code off --timeout 60 "${filters[@]}"
+        MANYTALK_GC_STRESS=10000 -- --parallel --gc-frozen-code off --timeout 60 "${shard_filters[@]}"
     step "done"
 }
 tail_jit_stress_1() {
@@ -1241,13 +1261,18 @@ fi
 low_latency_legs=()
 low_latency_pairs=()
 if on suite; then
-    low_latency_legs+=(reference stress)
+    low_latency_legs+=(reference-1 reference-2 stress)
+    # The two shards together ran the whole suite.
+    low_latency_pairs+=(--complete-pair "$check_dir/reference.json"
+        "$check_dir/low-latency-reference-1.json,$check_dir/low-latency-reference-2.json")
 fi
 if on verify; then
     low_latency_legs+=(interp compact)
 fi
 for leg in ${low_latency_legs[@]+"${low_latency_legs[@]}"}; do
-    low_latency_pairs+=(--complete-pair "$check_dir/reference.json" "$check_dir/low-latency-$leg.json")
+    if [[ $leg != reference-* ]]; then
+        low_latency_pairs+=(--complete-pair "$check_dir/reference.json" "$check_dir/low-latency-$leg.json")
+    fi
     # The stress leg writes no such counts.
     if [[ $leg != stress ]]; then
         low_latency_pairs+=(--jit-count "$check_dir/low-latency-$leg.stats" low_latency_quanta 1)

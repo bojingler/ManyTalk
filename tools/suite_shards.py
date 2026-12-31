@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A run of the image suite split into shards, side by side (slice WS-K85): ``scripts/check.sh``'s
-JIT exit stress in two. Standard library only.
+JIT exit stress in two, and since 2026-12-31 its ``--low-latency`` leg of the reference executor. Standard
+library only.
 
 ``manytalk test`` runs its tests one at a time, about a core, and the exit stress's run is the
 longest of the check's suites (WS-PF2: 156 s against 56 s for the reference form). This tool plans

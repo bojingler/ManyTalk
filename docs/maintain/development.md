@@ -265,7 +265,8 @@ and pass criteria as when they ran one after another.
   the JIT's gates (ADR-036 B.8): the exit stress in two shards, a process each, planned by class
   from the oracle (`tools/suite_shards.py`; WS-PF2's runs: 79.0 and 76.3 s of its 155.3 s), the
   verifying binary with the JIT on, and the differential, whose `level0_diff.py` workloads and rows
-  run eight at once (`--jobs 8`, the report as at one). Each suite runs its tests one at a time, a
+  run eight at once (`--jobs 8`, the report as at one), and the `--low-latency` legs, the reference executor's in
+  two shards too, since its checks look through the whole heap at every local collection. Each suite runs its tests one at a time, a
   core or two (WS-PF2's hold C: the shape in 127.6 s, against 674 s one after another). Then the
   pairing: the stress's shards as one flagged side (`--complete-pair ORACLE A.json,B.json`), each
   shard asked for the counts calibrated for one process (methods compiled and entered, 1 000
