@@ -287,7 +287,7 @@ Run one collection and answer its pause and the heap before and after.
 Mark the end of a piece of work: the image closes its unit at the next moment no call is in flight, with a snapshot of the project's files that recovery and rewind_image go back to. Call it when a task is done. With backgroundTasks (a count, the list or its JSON text) work still running in the background holds the close until a later checkpoint without it. Answers no content.
 
 - `accept` (boolean; optional): Optional: true asks the user, in a dialog the image shows, whether the unit may close with the project's files as they are while they differ from the image; only the user's answer accepts them, never this argument.
-- `backgroundTasks` (['integer', 'array', 'string']; optional): Optional: the background tasks still running, a count, their list or a JSON text of either; any holds the close.
+- `backgroundTasks` (integer or array or string; optional): Optional: the background tasks still running, a count, their list or a JSON text of either; any holds the close.
 - `intent` (one of `checkpoint`, `stop`, `prompt`; optional): Optional: what calls: checkpoint (a skill, the default), stop or prompt (the plugin's hooks).
 - `label` (string; optional): Optional: a label for the eye, kept with the unit this checkpoint closes (one closes even when nothing changed since the last); its first line is kept, cut at 80 characters.
 

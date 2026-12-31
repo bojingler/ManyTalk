@@ -1551,8 +1551,10 @@ python3 -B tools/plugin_check.py --static           # the checks that need no bi
   `manytalk run --eval` over the fresh image — a fenced block ```` ```smalltalk run ```` ends with
   its expected standard output, one `"=> <line>"` comment a line (a `"` inside doubled); a block
   ```` ```smalltalk refused ```` must fail with each `"=> <text>"` in standard error; a block
-  ```` ```tonel ```` must read (`manytalk inspect` over a package of its own). Other fences are not
-  run;
+  ```` ```tonel ```` must read (`manytalk inspect` over a package of its own). A block
+  ```` ```tools run ```` holds calls of the image's tools, `<tool> {arguments}` a line: they are made in one
+  workspace of `manytalk mcp --project` over a copy of `examples/shapes`, and the `=> <line>` after each are
+  lines of its reply. Other fences are not run;
 - **instructions**: the server's instructions, as `initialize` answers them under `--project`,
   within E.9's 1 500 characters and whole, naming `manytalk:workflow`;
 - **scratch** and **evals**: the evals' scratch project (below) the rendering of

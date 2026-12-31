@@ -42,8 +42,11 @@ and ``docs/use/claude-code.md`` in the same change") that a tool can see:
   --eval`` to the result it shows — a fenced block ```` ```smalltalk run ```` whose trailing lines
   ``"=> <line>"`` are its expected standard output (exit status 0), or ```` ```smalltalk refused
   ```` whose ``"=> <text>"`` lines must appear in standard error (exit status not 0) —, and every
-  Tonel example (```` ```tonel ````) reads: ``manytalk inspect`` over a package of its own. An
-  expected line that ends in ``…`` shows the beginning. ``tools/page_examples.py`` runs the examples
+  Tonel example (```` ```tonel ````) reads: ``manytalk inspect`` over a package of its own. A
+  fenced block ```` ```tools run ```` is a session with the image's tools: each line
+  ``<tool> {arguments}`` is called in a workspace of ``manytalk mcp --project`` over a copy of
+  ``examples/shapes``, and the lines ``=> <line>`` after it are lines of the reply's text, in their
+  order. An expected line that ends in ``…`` shows the beginning. ``tools/page_examples.py`` runs the examples
   of the pages for readers with the same functions;
 - **instructions**: the server's instructions, as ``initialize`` answers them under ``--project``,
   within E.9's bound of 1 500 characters and whole (ending with the toolset), naming the plugin's
@@ -75,6 +78,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import contextlib
 import json
 import os
 import posixpath
@@ -83,6 +87,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -184,6 +189,7 @@ FENCE_RE = re.compile(r"^(\s*)(`{3,}|~{3,})(.*)$")
 CODE_SPAN_RE = re.compile(r"(`+)(.+?)\1")
 LINK_RE = re.compile(r"\]\(([^)\s]+)\)")
 EXPECT_RE = re.compile(r'^\s*"=> ?(.*)"\s*$')
+CALL_RE = re.compile(r"([a-z][a-z0-9_]*) (\{.*\})")
 WORKSPACE_VERSION_RE = re.compile(r"Toolset (\d+)\.\s*$")
 
 
@@ -516,8 +522,9 @@ def _type(spec: dict) -> str:
         return "one of " + ", ".join(f"`{value}`" for value in spec["enum"])
     kind = spec.get("type", "any")
     if kind == "array":
-        item = spec.get("items", {})
-        return f"array of {item.get('type', 'object')}"
+        return f"array of {_type(spec.get('items', {'type': 'object'}))}"
+    if isinstance(kind, list):
+        return " or ".join(kind)
     return kind
 
 
@@ -1125,13 +1132,14 @@ def check_scratch(root: Path, write: bool) -> tuple[list[str], str]:
 class Example:
     file: str
     line: int
-    kind: str  # run, refused, tonel
+    kind: str  # run, refused, tonel, tools
     source: str
     expected: list[str]
 
 
 def examples_in(root: Path) -> list[Example]:
-    """The examples the skills mark: ```smalltalk run```, ```smalltalk refused```, ```tonel```."""
+    """The examples the skills mark: ```smalltalk run```, ```smalltalk refused```, ```tonel```,
+    ```tools run```."""
     found = []
     for path in skill_files(root):
         rel = path.relative_to(root).as_posix()
@@ -1145,7 +1153,90 @@ def examples_in(root: Path) -> list[Example]:
                 found.append(Example(rel, line, words[1], "\n".join(lines).strip(), expected))
             elif words[:1] == ["tonel"]:
                 found.append(Example(rel, line, "tonel", body, []))
+            elif words[:2] == ["tools", "run"]:
+                found.append(Example(rel, line, "tools", body, []))
     return found
+
+
+def calls_in(body: str) -> list[tuple[str, dict, list[str]]]:
+    """The calls of a ```tools run``` example: each tool, its arguments and the lines shown of its
+    reply. ValueError for a line that is neither."""
+    calls: list[tuple[str, dict, list[str]]] = []
+    for line in body.split("\n"):
+        call = CALL_RE.fullmatch(line.strip())
+        if line.startswith("=>") and calls:
+            calls[-1][2].append(line[2:].removeprefix(" "))
+        elif call:
+            calls.append((call.group(1), json.loads(call.group(2)), []))
+        elif line.strip():
+            raise ValueError(f"{line!r} is no call, `<tool> {{arguments}}`, and no `=> ` line")
+    if not any(shown for _, _, shown in calls):
+        raise ValueError("a `tools run` example shows no `=> ` line")
+    return calls
+
+
+def shows(reply: list[str], shown: list[str]) -> str | None:
+    """The first of the lines ``shown`` that ``reply`` lacks after the ones before it, or None."""
+    lines = iter(reply)
+    for wanted in shown:
+        if not any(same_output([line], [wanted]) for line in lines):
+            return wanted
+    return None
+
+
+def run_calls(binary: Binary, kernel: Path, root: Path, example: Example,
+              scratch: Path) -> str | None:
+    """None when the image answers the calls of a ```tools run``` example as it shows. Each example
+    has a server and a copy of the example project of its own, and one workspace, which every call
+    is given that names none."""
+    where = f"{example.file}:{example.line}"
+    try:
+        calls = calls_in(example.source)
+    except ValueError as error:
+        return f"{where}: {error}"
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", where)
+    project = scratch / f"tools-{slug}"
+    shutil.copytree(root / SCRATCH_SOURCE, project, ignore=shutil.ignore_patterns("build"))
+    env = {key: value for key, value in os.environ.items() if key != "MANYTALK_IMAGE"}
+    errors = scratch / f"tools-{slug}.err"
+    with errors.open("wb") as stderr:
+        server = subprocess.Popen(
+            binary.command("mcp", "--project", str(project), "--kernel", str(kernel)),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, env=env)
+    late = threading.Timer(180, server.kill)
+    late.start()
+
+    def call(number: int, tool: str, arguments: dict) -> dict:
+        request = {"jsonrpc": "2.0", "id": number, "method": "tools/call", "params": {
+            "name": tool, "arguments": arguments, "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {}}}}
+        server.stdin.write((json.dumps(request) + "\n").encode("utf-8"))
+        server.stdin.flush()
+        for line in server.stdout:
+            message = json.loads(line)
+            if message.get("id") == number:
+                return message.get("result") or {"content": [{"text": json.dumps(message)}]}
+        raise RuntimeError(f"manytalk mcp ended: {errors.read_text('utf-8', 'replace')[-400:]}")
+
+    try:
+        opened = call(1, "open_workspace", {})
+        workspace = opened.get("structuredContent", {}).get("workspace")
+        for number, (tool, arguments, shown) in enumerate(calls, start=2):
+            reply = call(number, tool, {"workspace": workspace, **arguments})
+            text = _normalise(reply["content"][0]["text"])
+            missing = shows(text, shown)
+            if missing is not None:
+                return f"{where}: {tool} answered {text!r}, which lacks {missing!r}"
+        return None
+    except (RuntimeError, OSError, ValueError) as error:
+        return f"{where}: {error}"
+    finally:
+        with contextlib.suppress(OSError):
+            server.stdin.close()
+        server.wait()
+        late.cancel()
+        server.stdout.close()
 
 
 def _normalise(text: str) -> list[str]:
@@ -1205,16 +1296,22 @@ def run_example(binary: Binary, image: Path, example: Example, scratch: Path) ->
     return None
 
 
-def check_examples(root: Path, binary: Binary, image: Path, scratch: Path,
+def check_examples(root: Path, binary: Binary, image: Path, kernel: Path, scratch: Path,
                    jobs: int) -> tuple[list[str], str]:
     examples = examples_in(root)
+
+    def run(example: Example) -> str | None:
+        if example.kind == "tools":
+            return run_calls(binary, kernel, root, example, scratch)
+        return run_example(binary, image, example, scratch)
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-        results = list(pool.map(lambda e: run_example(binary, image, e, scratch), examples))
+        results = list(pool.map(run, examples))
     problems = [result for result in results if result]
     counts = {kind: sum(1 for e in examples if e.kind == kind)
-              for kind in ("run", "refused", "tonel")}
+              for kind in ("run", "refused", "tonel", "tools")}
     return problems, (f"ok ({counts['run']} run, {counts['refused']} refused, "
-                      f"{counts['tonel']} Tonel examples)")
+                      f"{counts['tonel']} Tonel examples, {counts['tools']} of tool calls)")
 
 
 def check_instructions(root: Path, facts: ServerFacts) -> tuple[list[str], str, int]:
@@ -1462,7 +1559,8 @@ def main(argv: list[str] | None = None) -> int:
         report.add("instructions", problems, note)
         report.add("generated", *check_generated(root, listing, facts, toolset, args.write))
         report.add("tools", *check_tools(root, listing))
-        report.add("examples", *check_examples(root, binary, image, scratch, args.jobs))
+        report.add("examples", *check_examples(root, binary, image, kernel, scratch,
+                                                     args.jobs))
         report.add("scratch", *check_scratch(root, args.write))
         report.add("evals", *check_evals(root, binary, kernel, scratch))
         report.add("validate", *check_validate(root))

@@ -78,10 +78,15 @@ STUB = textwrap.dedent('''
             elif message["method"] == "resources/list":
                 result = {"resources": [{"uri": "manytalk://image", "name": "image",
                                          "description": "What image_info answers."}]}
+            elif message["method"] == "tools/call":
+                name, arguments = message["params"]["name"], message["params"]["arguments"]
+                text = config["calls"].get(name, "") + arguments.get("workspace", "")
+                result = {"content": [{"type": "text", "text": text}],
+                          "structuredContent": {"workspace": "w1"}}
             else:
                 result = {"resourceTemplates": [{"uriTemplate": "manytalk://class/{name}",
                                                  "name": "class", "title": "A class's text"}]}
-            print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}))
+            print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
         sys.exit(0)
     if args[:1] == ["inspect"]:
         broken = any("BROKEN" in p.read_text(encoding="utf-8")
@@ -168,6 +173,7 @@ class Fixture:
         self.write("corpus/Kernel-Objects/package.st", "Package { #name : #'Kernel-Objects' }\n")
         self.stub = self.write("stub/manytalk.py", STUB)
         self.config = {"listing": LISTING, "instructions": INSTRUCTIONS, "version": "0.6.0",
+                       "calls": {},
                        "evals": {"3 + 4": [0, "7\n", ""],
                                  "McpEndpoint stdioTimeoutMaximum": [0, "1500\n", ""]}}
         self.save_config()
@@ -509,6 +515,26 @@ class PluginCheckTest(unittest.TestCase):
         out = self.assertFails("evaluated (exit 0, '7'); the example shows it refused")
         self.assertIn("the Tonel example does not read", out)
         self.assertEqual(out.count("details.md:"), 2, out)
+
+    def test_examples_of_tool_calls(self):
+        self.fixture.generate()
+        details = f"{plugin_check.SKILLS_DIR.as_posix()}/workflow/references/details.md"
+        example = ('# Details\n\n```tools run\nsave_method {"source": "a ^ 1"}\n=> the first line\n'
+                   '=>   the th…\nexport_tonel {}\n=> w1\n```\n')
+        self.fixture.write(details, example)
+        self.fixture.config["calls"] = {"save_method": "the first line\nthe second\n  the third\n"}
+        self.fixture.save_config()
+        status, out = self.fixture.check()
+        self.assertEqual(status, 0, out)
+        self.assertIn("1 of tool calls", out)
+        # In their order, and each call given the workspace.
+        self.fixture.config["calls"] = {"save_method": "  the third\nthe first line\n"}
+        self.fixture.save_config()
+        self.assertFails("which lacks '  the th…'")
+        self.fixture.write(details, "# Details\n\n```tools run\nsave_method\n=> a\n```\n")
+        self.assertFails("'save_method' is no call")
+        self.fixture.write(details, "# Details\n\n```tools run\nsave_method {}\n```\n")
+        self.assertFails("shows no `=> ` line")
 
     def test_an_example_without_a_result_fails(self):
         self.fixture.generate()
