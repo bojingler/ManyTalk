@@ -1,4 +1,4 @@
-# The history format of TESSERA's gate runs (version 12)
+# The history format of TESSERA's gate runs (version 13)
 
 The image's gate runs (milestone TM2 onward) write what happened in each run as a **history**, and
 a checker written apart from the implementation reads it (TESSERA §7.1: "a checker written
@@ -9,7 +9,7 @@ and this format, never from the Smalltalk.
 ## Versions
 
 The header's `version` names the version a history is written in. The checker reads versions 1
-to 12, and refuses in a history what its version does not know. A history keeps the meaning of its
+to 13, and refuses in a history what its version does not know. A history keeps the meaning of its
 version: nothing below changes a record, a response or a field of an earlier version.
 
 **What version 2 changes from version 1** (milestone TM4: retirement, session closure and
@@ -260,6 +260,69 @@ did and version 11 could not say, and a count it had wrong):
   entries. Versions 1 to 11 state `c`; no history of the port in those versions holds one that
   committed.
 - `"version": 12`. Everything else is version 11's.
+
+**What version 13 changes from version 12** (TM9, 2026-12: a group restored from a backup in a new
+recovery lineage while the old one may still run; TESSERA §6.4.3, §6.4.4, §2.3 'Across a
+restoration', and what the administrator decided for the edition after 18):
+
+- **The header**: `"version": 13`, and `groups` lists the groups of every lineage, ascending by
+  number: `{"group", "lineage", "voters", "homes", "from"}`. A group belongs to one lineage, and its
+  number never comes back. `from` is `null` for a group that began with nothing, and otherwise
+  `{"group": g, "position": [index, term]}`: the group began with the state that group `g`, of an
+  earlier lineage, had once it had applied its log through that position. A backup ends there, or
+  what the old voters still showed (§6.4.3, steps 3 and 5). `g` may have gone on after it.
+- **A home may stand in a group of each lineage**, under the same number. In a restored group its
+  `initial` is `null` where `g` had created it by the position: its objects, revision, completions,
+  sessions, retirements and effects are then those of `g`'s home at the position. Otherwise it begins
+  as `initial` says, and is created by an entry as ever. Its `oids` and `effectIds` are the first
+  reservations of its allocation in this lineage; everything reserved to it in an earlier one, and not
+  published by the position, is spent (§1.1.1: no allocation goes on from an abandoned incarnation's range).
+- **The entries of a restored group** begin at the index after the position's, in terms not below
+  the position's.
+- **An `invoke` and a `fault` name the lineage** whose machine they reached: `"lineage": n`, which with
+  the home names the group. Several lineages' machines can answer at one time. A `reservation` names its
+  `group`. A connection's number is used once in the whole history.
+- **The event `lineage`**, a step that the identity authority recorded:
+  - `{"kind": "lineage", "act": "fenced", "lineage": 1, "session": 1002, "by": 2}`: lineage 1 is
+    fenced, and lineage 2 takes its place. `session` is `S_fence`, the highest session issued by then:
+    every session up to it and above the fence before was issued in lineage 1, and every one after it
+    in a later lineage. The machines of a fenced lineage may go on until their leases end (§6.4.3,
+    mechanism 3).
+  - `{"kind": "lineage", "act": "inService", "lineage": 2}`: the authority declares the return to
+    service (step 6). No machine of an earlier lineage holds a lease from then on.
+- **Six more `sessionControl` records**, in a restored group alone. Each advances its home's revision
+  by one, except a `fence` or an `inService` that the home has committed already, which changes nothing:
+  - `{"control": "fence", "lineage": 2, "fences": [[1, 1002]], "oids": [low, high], "effectIds": [low,
+    high], "new": false}`: every fence before this lineage, `[lineage, S_fence]` ascending, installed in
+    the home; the first reservations as in the header; `new` says that the home begins in this lineage, so
+    that nothing can have been admitted at it before. Every session at or below the last fence is closed
+    at the home from here on.
+  - `{"control": "inService", "lineage": 2}`: the home admits work from here on.
+  - `{"control": "complete", "issuer": 1, "runs": [[low, high], ...]}`: proof that the home holds all
+    that was admitted under these sessions, which lineage `issuer` issued.
+  - `{"control": "notAdmitted", "issuer": 1, "session": n, "key": {"hex": "<digest>"}}`: proof that
+    this one key was never admitted.
+  - `{"control": "late", "issuer": 1, "key": {...}, "binding": {"hex": "<H(TCE(BIND))>"}, "outcome":
+    {...}, "receipt": {"hex": ...}, "effects": ["<effect ID>", ...]}`: the key completed in lineage
+    `issuer`, with this outcome and receipt, and this home's state lacks the change. It is evidence for that
+    key alone: no object changes, and the effects are held here and never dispatched.
+  - `{"control": "decided", "key": {"hex": "<digest>"}}`: a person has decided about such a finding.
+- **An answer from a restored home names lineages** (§2.3): `committed`, `rejected` and `retiredRequest`
+  carry `"lineages": [completed, serving]`, the lineage that completed the request, in which its receipt's
+  revision counts, and the one that answers; `read` carries `[null, serving]`. They carry `"late"` too,
+  `null` or `{"hex": ...}`, the canonical bytes of
+
+  ```text
+  LATE = [51, KEY, lineage, H(TCE(record)), [servingLineage, homeRevision]]
+  ```
+
+  where `lineage` completed the request, `record` is the receipt beside a commit and the `REJ` beside a
+  rejection, and `homeRevision` is that of the `late` entry. `LATE` stands beside every answer about a key
+  that a `late` entry names, after its retirement too. The `revision` of such an answer is that of the
+  `late` entry, and the receipt's is the old one. A home that was never restored writes neither field.
+- **A reason**: a restored home that is not in service yet answers a request under a session of its own
+  lineage `notAdmitted` with `"Unreconciled"`, and a query `unavailable`.
+- `"version": 13`. Everything else is version 12's.
 
 Since TM6's slice 6o every history a simulated run writes is of version 12 (from slice 6m until
 then, version 11; from slice 6j, version 10; from slice 6h, version 9; from slice 6d, version 8;
