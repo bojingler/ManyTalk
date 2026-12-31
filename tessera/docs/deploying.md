@@ -583,7 +583,9 @@ root) and to which it delivers requests (`submit:`), status lookups (`lookUp:`) 
 (`query:references:`). `TesseraNodeExample exchangeWithNode:port:authorityPort:` is a whole caller
 in one method. A machine may be admitted for several callers; each speaks over a channel in its own
 role. A node that does not lead answers a request with a **redirect** naming the leader's node id;
-the caller sends it there, or to the next node when the hint is empty or gone. `TesseraNodeCaller`
+the caller sends it there at once, or after a short wait to the next node when the hint is empty or
+gone. A second redirect in a row waits too: while a leader is elected two nodes can name each other.
+The next request begins at the node that answered last, which spares it the redirect. `TesseraNodeCaller`
 is such a caller, and it keeps what it sends and receives as the checker's history
 ([testing.md](testing.md)).
 

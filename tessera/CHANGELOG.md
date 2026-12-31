@@ -11,6 +11,13 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### A caller goes to the node that leads (2026-12-31)
+
+- **`TesseraNodeCaller` begins a request at the node that answered last**, and follows a redirect to the leader without a wait. It began
+  each one at node 1 and waited 100 ms after a redirect, so that a commit took 146 ms where another node led, and 33 where node 1 did;
+  it takes 32 now whichever leads (a Linux machine, three nodes, 100 commits in a row by one caller). A node that is out of reach is
+  tried once, and not at every request. Only a second redirect in a row waits, since two nodes can name each other during an election.
+
 ### A leader that stood against itself (2026-12-31)
 
 - **A home no longer stops answering after an election under load.** On a slow machine a node could be elected, and at once stand for the next term, since it had asked for that before the votes came.

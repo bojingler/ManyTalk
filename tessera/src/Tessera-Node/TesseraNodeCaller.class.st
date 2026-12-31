@@ -2,7 +2,7 @@
 
 I speak as the machine whose trust store and keys this process's directories hold (ports:authorityPort:), over channels (§6.5.4; TM7's slice 7d). The machine is certified for several callers, each a role of its own: what one caller asks goes over a channel in that caller's role, to the authority (sessionFor:, closeAtAuthority:, a channel each time) and to the nodes (clientTo:as:, a channel for each caller and node, kept until it breaks or its credentials are behind); what concerns no caller, in the role of the first (callers). The deployment's facts, asked of the authority once (deployment), name the nodes' machines and give the configuration that the nodes built (configurationOf:root:classes:).
 
-Every delivery (deliver:operation:request:to:as:) is recorded as an invocation at its node once there is a channel to it, and the answer, when one comes, as its reply; a delivery that finds no node is not recorded, since nothing reached the group. One sent on a channel whose other end had just gone stays an invocation without a reply, which the checker reads as it is: nobody knows what became of it. factsWithin: and sessionFor: ask for the home's facts and a caller's session (not recorded; sessions holds one statement per caller's name). submit:with:token:as:within: delivers a keyed request to the nodes in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome; query:within: a strict query of the root until a node reads it; leader is the node that answered last with authority. submitWithoutReply:with:token:as: sends a request there and closes its channel without reading the answer: §8's lost reply, recorded as an invocation and a dropped reply. waitUntilGone:within: and waitUntilBack:within: note, for the reader, the end and the return of a node they see. writeHistory:configuration:entries: writes the history on the Transcript between a line '>>> tessera-history <name>' and a line '<<< tessera-history': the header from the deployment's configuration, my events in the order I saw them, then the committed entries a node gave (entriesFrom:), which it gives where it was told to (TesseraNodeMain givesEvidence:). A run whose nodes compact their logs collects the committed entries while it runs (collectEntriesFrom:, collected, merged by index), so that the history holds the whole log although a node's log begins after its base (TM4's slice 4g).
+Every delivery (deliver:operation:request:to:as:) is recorded as an invocation at its node once there is a channel to it, and the answer, when one comes, as its reply; a delivery that finds no node is not recorded, since nothing reached the group. One sent on a channel whose other end had just gone stays an invocation without a reply, which the checker reads as it is: nobody knows what became of it. factsWithin: and sessionFor: ask for the home's facts and a caller's session (not recorded; sessions holds one statement per caller's name). submit:with:token:as:within: delivers a keyed request to the node that answered last with authority, then to the others in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome; query:within: a strict query of the root until a node reads it; leader is the node that answered last with authority. submitWithoutReply:with:token:as: sends a request there and closes its channel without reading the answer: §8's lost reply, recorded as an invocation and a dropped reply. waitUntilGone:within: and waitUntilBack:within: note, for the reader, the end and the return of a node they see. writeHistory:configuration:entries: writes the history on the Transcript between a line '>>> tessera-history <name>' and a line '<<< tessera-history': the header from the deployment's configuration, my events in the order I saw them, then the committed entries a node gave (entriesFrom:), which it gives where it was told to (TesseraNodeMain givesEvidence:). A run whose nodes compact their logs collects the committed entries while it runs (collectEntriesFrom:, collected, merged by index), so that the history holds the whole log although a node's log begins after its base (TM4's slice 4g).
 
 My machine's credential is refreshed when I find the channels refused (refresh, keeper:; slice 7g): I run no loop that would hear of it. Where a home cannot verify my session (SessionUnverified), because the floor refuses the credential that signed its statement, the authority states it anew (attestSessionOf:; §6.5.5, 'Re-attestation'), and the request goes out again under its key; attestations counts these.
 
@@ -69,8 +69,35 @@ TesseraNodeCaller >> historyLinesFor: aConfiguration entries: someEntries [
 { #category : #delivering }
 TesseraNodeCaller >> nodeAfter: aNode response: aResponse [
 	"The node a redirect names, else the next one in turn."
+	^ (self namedIn: aResponse) ifNil: [ aNode \\ ports size + 1 ]
+]
+
+{ #category : #delivering }
+TesseraNodeCaller >> namedIn: aResponse [
+	"The node that aResponse names as the leader, a redirect with a hint (§2.3); else nil."
 	(aResponse notNil and: [ aResponse kind = #redirect and: [ aResponse text isInteger and: [ aResponse text between: 1 and: ports size ] ] ]) ifTrue: [ ^ aResponse text ].
-	^ aNode \\ ports size + 1
+	^ nil
+]
+
+{ #category : #delivering }
+TesseraNodeCaller >> firstNode [
+	"The node that a request goes to first: the one that answered last with authority, else node 1. Beginning at node 1 each time cost a redirect for every request while another node led, and a deadline for every one while node 1 was out of reach."
+	^ leader ifNil: [ 1 ]
+]
+
+{ #category : #delivering }
+TesseraNodeCaller >> follows: aResponse from: aNode after: aBoolean [
+	"Whether the delivery after aResponse of node aNode goes at once, since it names another node to go to, and not after a pause; aBoolean tells whether the one that got aResponse went at once itself. A second redirect in a row waits: while a leader is elected two nodes can name each other."
+	| named |
+	aBoolean ifTrue: [ ^ false ].
+	named := self namedIn: aResponse.
+	^ named notNil and: [ named ~= aNode ]
+]
+
+{ #category : #delivering }
+TesseraNodeCaller >> pause [
+	"What lies between two deliveries of a request that no node has answered."
+	SystemClock sleepMillis: 100
 ]
 
 { #category : #accessing }
@@ -333,26 +360,29 @@ TesseraNodeCaller >> homeId [
 
 { #category : #delivering }
 TesseraNodeCaller >> query: aSelector with: someArguments within: someMillis [
-	"A strict query of the root with someArguments delivered to the nodes in turn, following redirects, until one reads it (§2.3): { node. response }; nil when none does in someMillis."
-	| bytes var node deadline |
+	"A strict query of the root with someArguments delivered to the node that answered last with authority, then to the others in turn, following redirects, until one reads it (§2.3): { node. response }; nil when none does in someMillis."
+	| bytes var node var followed deadline |
 	bytes := TesseraNodeClient queryFor: facts send: aSelector with: someArguments.
-	node := 1.
+	node := self firstNode.
+	followed := false.
 	deadline := SystemClock monotonicMillis + someMillis.
 	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | response |
 		response := self deliver: [ :client | client query: bytes references: #() ] operation: #query: request: bytes to: node as: self callers first.
 		(response notNil and: [ response kind = #read ]) ifTrue: [
 			leader := node.
 			^ { node. response } ].
+		followed := self follows: response from: node after: followed.
 		node := self nodeAfter: node response: response.
-		SystemClock sleepMillis: 100 ].
+		followed ifFalse: [ self pause ] ].
 	^ nil
 ]
 
 { #category : #delivering }
 TesseraNodeCaller >> submit: aSelector with: someArguments reading: someReferences token: aToken as: aCallerName within: someMillis [
-	"Deliver a keyed request of the send form to the root, its binding declaring someReferences for reading, under aCallerName's session and aToken, to the nodes in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome — committed, rejected, a request ID conflict, a retired request (TM4's slice 4c) —: { node. response }; nil when none does in someMillis."
-	| var node deadline |
-	node := 1.
+	"Deliver a keyed request of the send form to the root, its binding declaring someReferences for reading, under aCallerName's session and aToken, to the node that answered last with authority, then to the others in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome — committed, rejected, a request ID conflict, a retired request (TM4's slice 4c) —: { node. response }; nil when none does in someMillis."
+	| var node var followed deadline |
+	node := self firstNode.
+	followed := false.
 	deadline := SystemClock monotonicMillis + someMillis.
 	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | attempt response |
 		attempt := self attemptFor: aSelector with: someArguments reading: someReferences token: aToken as: aCallerName.
@@ -361,8 +391,9 @@ TesseraNodeCaller >> submit: aSelector with: someArguments reading: someReferenc
 			leader := node.
 			^ { node. response } ].
 		(self isUnattested: response) ifTrue: [ self attestSessionOf: aCallerName ].
+		followed := self follows: response from: node after: followed.
 		node := self nodeAfter: node response: response.
-		SystemClock sleepMillis: 100 ].
+		followed ifFalse: [ self pause ] ].
 	^ nil
 ]
 
@@ -470,8 +501,9 @@ TesseraNodeCaller class >> retirementOf: caller log: aQueue root: aRootName clas
 { #category : #delivering }
 TesseraNodeCaller >> submitOrRefusal: aSelector with: someArguments token: aToken as: aCallerName within: someMillis [
 	"Deliver a keyed request declaring nothing as submit:with:reading:token:as:within: does, until one node answers with a recorded outcome or refuses to admit it (NotAdmitted, §6.2: the outbox quota reached, TM6's slice 6k2): { node. response }; nil when none does in someMillis."
-	| var node deadline |
-	node := 1.
+	| var node var followed deadline |
+	node := self firstNode.
+	followed := false.
 	deadline := SystemClock monotonicMillis + someMillis.
 	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | attempt response |
 		attempt := self attemptFor: aSelector with: someArguments reading: #() token: aToken as: aCallerName.
@@ -482,8 +514,9 @@ TesseraNodeCaller >> submitOrRefusal: aSelector with: someArguments token: aToke
 		(response notNil and: [ response kind = #notAdmitted and: [ response text asString = 'OutboxBacklogExceeded' ] ]) ifTrue: [
 			leader := node.
 			^ { node. response } ].
+		followed := self follows: response from: node after: followed.
 		node := self nodeAfter: node response: response.
-		SystemClock sleepMillis: 100 ].
+		followed ifFalse: [ self pause ] ].
 	^ nil
 ]
 
