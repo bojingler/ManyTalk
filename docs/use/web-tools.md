@@ -781,7 +781,7 @@ on, fields for values, and the time left](images/web-tools/workspace-waiting.png
 The result then appears where it always does: in the status line, in your text for **Print it**, in the Inspector for
 **Inspect it**. The evaluation may also meet its next error and wait there.
 
-Try it with `10 + (1 / 0)`: tick the box, press **Print it**, type `5` and press Return.
+Try it with `10 + (1 / 0)`: tick the box, press **Print it**, type `5` into the field and press Return.
 
 Meanwhile you can use every other view, but nothing else can be evaluated or inspected in this tab. If you reload the
 page, the question is there again. If you close the tab, or the page loses its connection for as long, the evaluation

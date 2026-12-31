@@ -1308,7 +1308,7 @@ if (waitBanner) {
 
 { #category : #assets }
 WebAssets class >> mtTranscriptJs [
-	"web/mt-transcript.js, 2818 bytes."
+	"web/mt-transcript.js, 3239 bytes."
 	^ '// <mt-transcript>: shows the image''s Transcript output pushed as ''transcript.output'' events
 // ({ "text": "..." }), auto-scrolls while the view is at the bottom, and can be cleared.
 // The text method is appendText, not append: a method named append would shadow the DOM''s
@@ -1322,6 +1322,7 @@ const MAX_CHARACTERS = 200_000;
 
 class MtTranscript extends HTMLElement {
   #output = null;
+  #afterReturn = false;
   #unsubscribe = [];
 
   connectedCallback() {
@@ -1352,11 +1353,18 @@ class MtTranscript extends HTMLElement {
     this.#unsubscribe = [];
   }
 
-  /** Appends text, keeping the view pinned to the bottom unless the reader scrolled up. */
-  appendText(text) {
-    if (!text) {
+  /**
+   * Appends text, keeping the view pinned to the bottom unless the reader scrolled up. `Transcript cr`
+   * writes a carriage return, which ends a line here as in a terminal; a page alone would show none.
+   */
+  appendText(added) {
+    if (!added) {
       return;
     }
+    // A pair of return and line feed is one line end, even where it comes in two parts.
+    const rest = this.#afterReturn && added.startsWith(''\n'') ? added.slice(1) : added;
+    this.#afterReturn = added.endsWith(''\r'');
+    const text = rest.replace(/\r\n?/g, ''\n'');
     const output = this.#output;
     const atBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 8;
     let content = output.textContent + text;
@@ -13414,7 +13422,7 @@ customElements.define(''mt-system'', MtSystem);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 45316 bytes, in 6 literals of at most 8192 bytes."
+	"web/style.css, 45466 bytes, in 6 literals of at most 8192 bytes."
 	^ (self join: {
 		'/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
@@ -13453,6 +13461,13 @@ WebAssets class >> styleCss [
 
 * {
   box-sizing: border-box;
+}
+
+/* The page''s own colours for what is selected: a browser shows a selection grey while the keyboard is
+   elsewhere, and on the dark page light text cannot be read on that. */
+::selection {
+  background: var(--mt-accent);
+  color: var(--mt-accent-fg);
 }
 
 html,
@@ -13797,7 +13812,8 @@ mt-inspector[data-waiting="true"] .mt-button {
   overflow: auto;
 }
 
-.mt-workspace-stack[hidden] {
+'.
+		'.mt-workspace-stack[hidden] {
   display: none;
 }
 
@@ -13806,8 +13822,7 @@ mt-inspector[data-waiting="true"] .mt-button {
 }
 
 /* "Wait at errors" and an evaluation that waits at its error (D243, D267): under the error a line that
-'.
-		'   says so, then a row for each thing to choose. The editor keeps its height meanwhile and what is below
+   says so, then a row for each thing to choose. The editor keeps its height meanwhile and what is below
    it grows downwards, scrolling where the pane ends, so that nothing moves under the pointer. */
 mt-workspace .mt-toolbar {
   flex-wrap: wrap;
@@ -13909,11 +13924,6 @@ mt-workspace .mt-button[aria-disabled="true"] {
 
 .mt-workspace-choice-field[aria-invalid="true"] {
   border-color: var(--mt-error);
-}
-
-.mt-workspace-choice-field::selection {
-  background: var(--mt-accent);
-  color: var(--mt-accent-fg);
 }
 
 .mt-workspace-choice-refusal {
@@ -14223,15 +14233,15 @@ mt-workspace .mt-button[aria-disabled="true"] {
 }
 
 .mt-browser-heading[data-changed="elsewhere"]::after {
-  content: "  ·  changed elsewhere";
+'.
+		'  content: "  ·  changed elsewhere";
   color: var(--mt-warn);
 }
 
 .mt-browser-marker {
   margin: 0;
   padding: 6px 12px;
-'.
-		'  border-top: 1px solid var(--mt-border);
+  border-top: 1px solid var(--mt-border);
   background: color-mix(in srgb, var(--mt-error) 10%, transparent);
   color: var(--mt-error);
   font: 13px/1.5 var(--mt-mono);
@@ -14564,14 +14574,14 @@ mt-workspace .mt-button[aria-disabled="true"] {
   padding: 14px 16px 12px;
   border: 1px solid var(--mt-border);
   border-radius: 6px;
-  background: var(--mt-pane);
+'.
+		'  background: var(--mt-pane);
   color: var(--mt-fg);
   box-shadow: 0 8px 28px rgb(0 0 0 / 0.25);
 }
 
 .mt-browser-dialog::backdrop {
-'.
-		'  background: rgb(0 0 0 / 0.25);
+  background: rgb(0 0 0 / 0.25);
 }
 
 .mt-browser-dialog-title {
@@ -14982,7 +14992,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
 }
 
 .mt-chain,
-.mt-chain-empty {
+'.
+		'.mt-chain-empty {
   padding: 4px 10px;
   border-bottom: 1px solid var(--mt-border);
 }
@@ -14991,8 +15002,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
   color: var(--mt-muted);
 }
 
-'.
-		'.mt-chain-head {
+.mt-chain-head {
   font-weight: 600;
 }
 
@@ -15389,7 +15399,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
 }
 
 /* The Changes view: the filter and Follow, the list of the stream newest first, the chosen
-   change''s difference to the version before. */
+'.
+		'   change''s difference to the version before. */
 .mt-changes {
   display: flex;
   flex-direction: column;
@@ -15398,8 +15409,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
 }
 
 .mt-changes-bar {
-'.
-		'  align-items: center;
+  align-items: center;
   gap: 12px;
   padding: 6px 12px;
   border-bottom: 1px solid var(--mt-border);

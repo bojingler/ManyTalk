@@ -108,7 +108,7 @@ def verdict(flag: str, summary: dict) -> list[str]:
             "the line on where to begin, until the first evaluation (begin.ok)": bool((summary.get("begin") or {}).get("ok")),
             "3 + 4 answered 7": (summary.get("doIt") or {}).get("kind") == "result"
                                 and (summary.get("doIt") or {}).get("result") == "7",
-            "the transcript shows the output": "hi from the browser" in str((summary.get("doIt") or {}).get("transcript")),
+            "the transcript shows the output, its cr a line's end": "hi from the browser\n" in str((summary.get("doIt") or {}).get("transcript")),
             "the Do it click answered 42": (summary.get("click") or {}).get("kind") == "result"
                                            and (summary.get("click") or {}).get("result") == "42",
             "1 / 0 reported as an error": (summary.get("error_case") or {}).get("kind") == "error",

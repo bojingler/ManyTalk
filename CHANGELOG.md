@@ -305,6 +305,9 @@ them now: rename yours.
   cancelled. Now a handler around the `on:do:` gets the `MessageNotUnderstood`, or the process fails with it. The same
   holds for what a `handles:` method of a program signals. Handlers between the `on:do:` and the signal are not asked,
   as for an error in a handler's block. A block that signals nothing still answers its value.
+- **`Transcript cr` ends the line in the browser too.** The transcript in the page ran the lines together, in 0.11.0 and before;
+  the terminal showed them right. And what is selected in the page has colours that can be read, also on a dark page and while
+  the keyboard is elsewhere.
 - **`tearDown` hides no error of the test.** When the test had ended by an error and its `tearDown` then failed an assertion or
   skipped, `manytalk test` and `run_tests` counted a failure or a skip, in 0.11.0 and before. It is an error now, and the
   message names both: `ZeroDivide: division by zero; in tearDown: failed assertion: …`.

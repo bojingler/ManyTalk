@@ -11,6 +11,7 @@ const MAX_CHARACTERS = 200_000;
 
 class MtTranscript extends HTMLElement {
   #output = null;
+  #afterReturn = false;
   #unsubscribe = [];
 
   connectedCallback() {
@@ -41,11 +42,18 @@ class MtTranscript extends HTMLElement {
     this.#unsubscribe = [];
   }
 
-  /** Appends text, keeping the view pinned to the bottom unless the reader scrolled up. */
-  appendText(text) {
-    if (!text) {
+  /**
+   * Appends text, keeping the view pinned to the bottom unless the reader scrolled up. `Transcript cr`
+   * writes a carriage return, which ends a line here as in a terminal; a page alone would show none.
+   */
+  appendText(added) {
+    if (!added) {
       return;
     }
+    // A pair of return and line feed is one line end, even where it comes in two parts.
+    const rest = this.#afterReturn && added.startsWith('\n') ? added.slice(1) : added;
+    this.#afterReturn = added.endsWith('\r');
+    const text = rest.replace(/\r\n?/g, '\n');
     const output = this.#output;
     const atBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 8;
     let content = output.textContent + text;
