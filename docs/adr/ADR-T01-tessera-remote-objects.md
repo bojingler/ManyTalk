@@ -8250,3 +8250,51 @@ An independent reader took slice 9g2, asking first what makes a running group wo
   the operator takes the steps of slice 9g1 from a process of their own, three new machines enroll and begin, and are in service 15 s after the last of
   them started, most of it the wait for the old leases. 30 deliberate breaks, all noticed.
 - **Not yet:** what the old machines still show (slices 9g4 and 9g5), so everything after the backup is unknown; several groups on nodes; the guide.
+
+## Implementation notes: the record of what was kept (TM9, slice 9g4; 2026-12-31)
+
+- **Authority journal record 128** `[128, reading, caller, key, lineage, group, machine, kind, storage, digest]`: the state of that old voter is retained in place (1), as a
+  copy (2), or not (0). It is an act of whoever may order a restoration. A later one takes the place of an earlier one, since a disk may be found, or a voter
+  started by mistake while a copy exists. Once the body of the lineage is given up every voter counts as not retained and nothing more is recorded.
+- **Not before the old leases have run out** on the authority's clock: what the voter still wrote would be missing. The operator's command asks and waits for the same.
+- **`digest` covers every file of the voter's store** by name, size and content (`TesseraKeptDirectory`). A voter that is started again writes its term and its vote, so
+  its directory is another one and is not read, without any counter of starts. What it cannot tell is whether a voter was started, or a copy made too early,
+  before the record: that is the operator's word, as the specification has it.
+- **`storage` is the one on which the authority gave that voter its leases.** A directory of another storage is refused, and so is a voter that never had a lease: it
+  acknowledged nothing.
+- **A voter of which nothing was said yet** is told apart from one that is not kept. The operator sees both (`TesseraRestorer standing`).
+- **A directory is named by one name** under the data directory of the operator's process, since a path there has four names at most and the store needs three.
+- **Tested** with 32 deliberate breaks, all noticed.
+
+## Implementation notes: what the old voters show beyond the backup (TM9, slice 9g5, first half; 2026-12-31)
+
+- **`TesseraGroupRecovery`** reads the backup's file and the kept directories, all in the data directory of an operator's process, has `TesseraReconciliation` bring the
+  state as far as they show it committed, and writes that state into a file. Only then does the authority hear of it (record 127), so that it never names a
+  state that nobody has. The new machines begin from that file in the backup's place.
+- **It concludes nothing where the operator can still settle something:** a lease that may be in force, a voter of which nothing was said, one that is recorded as
+  kept and was not given or is not what was recorded. A voter that cannot be read is never passed over in silence.
+- **It may be run again,** with a voter more, from the file that it wrote, until a machine of the group has begun. If that file is lost, the same voters and
+  the file before it bring back the same bytes.
+- **The homes are told as to the group's nodes,** by a `TesseraNodeMain` that does not run. The present lineage's configurations replay the old entries, under the name
+  of the log that they come from.
+- **Which voters belong to a backup** is found from the lineages: the group that the backup was made of, or the group of the lineage that ended last that began from it.
+- **Tested** over the real authority, and with processes: of three killed nodes two are read, the request answered after the backup is answered with its old receipt, and
+  the group goes on from there.
+- **Not yet:** what the evidence settles about old sessions is not handed to the homes (the second half), so a request that never ran still counts as unknown.
+
+## Implementation notes on a sixth reading (TM9; 2026-12-31)
+
+An independent reader took slice 9g3. What changed:
+
+- **A restored home takes its own objects of before the backup for its own.** After the fence it knew the ranges of its present allocation incarnation alone: a request that
+  declares an older object was looked up at the authority each time, never admitted where the object's closure reaches another home, and an old OID with nothing
+  under it was called not published yet, though it is spent. Every OID of the home below the present incarnation is one range now (`TesseraHome ownRangeOf:`).
+- **Facts are cached in a later lineage once the store has begun,** and asked for again where they name fewer homes than the node was told of. A node that was started too
+  early had kept what the group began from at that time, and refused the right file for good. The second case holds in the first lineage too: a node did
+  not start after a home was added.
+- **A voter that has stopped** neither shows its storage nor asks for a lease. The operator would have been told of no empty place.
+- **An authority that restores no more answers `show`.** The return to service would else have reached no node that asked after it.
+- **The refusal of a step names the step,** so that a refused `show` does not end a registration.
+- **A store that has stopped or is being rebuilt is left alone** when its node starts in a later lineage.
+- **The confirmation is asked for last,** since it is given once and the group begins from nothing else after it.
+- **Tested** by the reader's cases, turned round, and 32 deliberate breaks of this and of the recovery, all noticed.

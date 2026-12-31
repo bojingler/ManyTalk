@@ -1055,19 +1055,35 @@ fn replenish(
 /// of the old lineage, install the fence, and serve once the baseline is declared. The request of
 /// before the backup is answered with the receipt that it had, the later one as unknown, since
 /// nothing was reconciled, and a new one commits on the state that the backup held. One of the new
-/// nodes is started again without the file, and joins its group.
+/// nodes is started again without the file; another is killed then, so that the group commits with
+/// the one that came back or not at all.
 ///
 /// Restoring is disabled in the profile: the authority is started for a test (T94).
 #[test]
 fn a_group_is_brought_back_from_a_backup() {
+    a_restoration("restoration", false);
+}
+
+/// TM9's slice 9g5: [`a_group_is_brought_back_from_a_backup`], and two of the three old machines'
+/// directories were found (§6.4.3, step 5). The operator says what became of each, and has the
+/// group begin from what those two show beyond the backup: the later request too is answered with
+/// the receipt that it had, and a new one commits on top of it. A node that was started before
+/// that, without a file, ended and said so, and starts with the recovered state then.
+#[test]
+fn a_group_takes_up_what_its_old_machines_show() {
+    a_restoration("reconciliation", true);
+}
+
+/// The two cases above, `reading` the old machines or not.
+fn a_restoration(name: &str, reading: bool) {
     const OPERATOR: &str = "{ TesseraTrustRecords caller: 'operator' utf8Encoded }";
     let Some((corpus, tessera)) = roots() else {
         return;
     };
     let mut machines: Vec<(&str, &str)> = (MACHINES[..3]).to_vec();
     machines.extend([("caller", CALLERS), ("operator", OPERATOR)]);
-    let deployed = Deployed::enrolling(&tessera, &corpus, "restored", 3, &machines);
-    with_fresh_ports_on_a_taken_port("restoration", |dir| {
+    let deployed = Deployed::enrolling(&tessera, &corpus, &format!("{name}-made"), 3, &machines);
+    with_fresh_ports_on_a_taken_port(name, |dir| {
         let dir = dir.to_path_buf();
         deployed.equip(&dir);
         for part in ["root-data", "root-keys"] {
@@ -1154,10 +1170,15 @@ fn a_group_is_brought_back_from_a_backup() {
             told
         };
         let restore = |act: &str| operate(&format!("(TesseraRestorer at: {authority}) {act}"));
-        let standing = operate(&format!(
-            "(TesseraRestorer at: {authority}) standing
-                collect: [ :each | each isSeparator ifTrue: [ Character space ] ifFalse: [ each ] ]"
-        ));
+        let stands = || {
+            let act = format!(
+                "(TesseraRestorer at: {authority}) standing
+                    collect: [ :each | each isSeparator ifTrue: [ Character space ] ifFalse: [ each ] ]"
+            );
+            ask_authority(&deployed, &dir, "operator", authority, &act)
+        };
+        let standing = stands();
+        println!("{standing}");
         let digest = standing
             .split_once(&format!(
                 ", by node-1, lineage 1, group 1, through entry {entry}, "
@@ -1216,6 +1237,47 @@ fn a_group_is_brought_back_from_a_backup() {
             let places = Places::direct(new);
             start_node_as(&deployed, &dir, (&machine, id), id, &places, how, &lines)
         };
+        let (name, backup) = if reading {
+            let mut early = start_new(1, None);
+            let ended = early.wait().expect("the node ends");
+            let why = errors(&dir);
+            assert!(
+                !ended.success() && why.contains("was not told where its file is"),
+                "{why}"
+            );
+            // The old machines may commit until their last lease has run out, by the authority's
+            // clock; what they held is read after that.
+            let began = Instant::now();
+            while stands().contains("a lease of a fenced lineage may last") {
+                assert!(began.elapsed() < Duration::from_secs(120), "a lease lasts");
+                run.drain(Duration::from_secs(1));
+            }
+            let operator = directories(&dir, "operator").0;
+            std::fs::copy(&backup, operator.join("carried")).expect("the backup carried");
+            for old in ["node-1", "node-2"] {
+                copy_directory(&directories(&dir, old).0, &operator.join(old));
+                let told = restore(&format!(
+                    "keep: '{old}' of: 1 lineage: 1 in: '{old}' copied: true"
+                ));
+                assert!(told.contains(" is kept as a copy: its log from"), "{told}");
+            }
+            restore("lost: 'node-3' of: 1 lineage: 1");
+            let told = restore(&format!(
+                "recover: 2 from: 'carried' reading: {{ 'node-1' -> 'node-1'. 'node-2' -> 'node-2' }} \
+                 like: ((TesseraNodeMain node: 1 peerPorts: #(1 2 3) clientPorts: #(4 5 6) \
+                 authorityPort: {authority}) root: #TesseraStock classes: #(#TesseraStock); \
+                 scaled: {RETIREMENT_SCALE})"
+            ));
+            let recovered = told
+                .split_once("group 2 begins from ")
+                .and_then(|(_, rest)| rest.split_once(','))
+                .map(|(file, _)| file.to_string())
+                .unwrap_or_else(|| panic!("nothing recovered: {told}"));
+            let file = operator.join(&recovered);
+            (recovered, file)
+        } else {
+            (name, backup)
+        };
         for id in 1..=3 {
             let to = directories(&dir, &format!("next-{id}")).0;
             std::fs::create_dir_all(to.join("backups")).expect("a directory for the backup");
@@ -1262,10 +1324,19 @@ fn a_group_is_brought_back_from_a_backup() {
         let again = replenish((new.1, authority), ("before", 5), Some(&before[2]), 60);
         let again = ask(new, &again);
         assert_eq!(again[..2], before[..2], "the outcome and its receipt");
-        let unknown = replenish((new.1, authority), ("after", 7), Some(&after[2]), 5);
-        assert_eq!(ask(new, &unknown)[0], "outcomeUnknown");
+        let later = |patience| {
+            let eval = replenish((new.1, authority), ("after", 7), Some(&after[2]), patience);
+            ask(new, &eval)
+        };
+        let count = if reading {
+            assert_eq!(later(60)[..2], after[..2], "the later one's receipt");
+            12
+        } else {
+            assert_eq!(later(5)[0], "outcomeUnknown");
+            5
+        };
         let anew = replenish((new.1, authority), ("anew", 1), None, 60);
-        assert_eq!(ask(new, &anew)[0], "committed 6");
+        assert_eq!(ask(new, &anew)[0], format!("committed {}", count + 1));
 
         kill_slot(&mut processes, 2);
         run.drain(Duration::from_millis(500));
@@ -1274,6 +1345,9 @@ fn a_group_is_brought_back_from_a_backup() {
         processes.0[2] = Some(start_new(3, None));
         run.ready(&mut processes.0[2..3], &[3], &dir);
         hear(&mut run, &[3], from);
+        kill_slot(&mut processes, 1);
+        let with_it = replenish((new.1, authority), ("with it", 1), None, 60);
+        assert_eq!(ask(new, &with_it)[0], format!("committed {}", count + 2));
         drop(processes);
         case_ends(&deployed, &dir);
     });

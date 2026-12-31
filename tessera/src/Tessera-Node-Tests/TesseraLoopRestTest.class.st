@@ -109,6 +109,11 @@ TesseraLoopRestTest >> testTheRegistrationOfABackupComesToAnEnd [
 	cells := { ask value }.
 	loop authorityAnswered: { #refused. nil. 'no such group' }.
 	self assert: cells first next equals: 'no such group'.
+	cells := { ask value }.
+	loop authorityAnswered: { #refused. TesseraAuthorityWire nameOfStep: #show. 'of another step' }.
+	self assert: cells first isEmpty.
+	loop authorityAnswered: { #refused. TesseraAuthorityWire nameOfStep: #register. 'no such group' }.
+	self assert: cells first next equals: 'no such group'.
 	self assert: (loop wordOnBackup: backup bytes) notNil.
 	{ { 'another'. 1. 1 }. { 'rest'. 2. 1 }. { 'rest'. 1. 2 } } do: [ :its |
 		self assert: (loop wordOnBackup: (TesseraBackupRecord suite: 0 profile: 'MT' deployment: its first utf8Encoded lineage: (its at: 2) group: its last base: { 0. 0 } position: { 5. 1 } homes: { { 1. 1. 5. 5. digest } } entriesDigest: digest) bytes) isNil ].
@@ -116,6 +121,31 @@ TesseraLoopRestTest >> testTheRegistrationOfABackupComesToAnEnd [
 	connections trust instVarNamed: 'suite' put: (TesseraKeyRingSuite over: Set new).
 	self assert: (loop wordOnBackup: backup bytes) isNil.
 	self assert: ask value next equals: #unreachable
+]
+
+{ #category : #tests }
+TesseraLoopRestTest >> testAStoppedVoterDoesNotSayThatItRuns [
+	"Its disk is full, say: it writes and votes no more. It does not show its storage, by which the authority takes its place for one that is filled, and asks for no lease, which shows as much."
+	| var link actions |
+	self leaseOf: 100000000.
+	link := TesseraOpenLinkStub answering: [ nil ].
+	loop instVarNamed: 'authority' put: link.
+	timer at: 1 put: timer first + 60000000.
+	loop instVarNamed: 'leaseDueAt' put: 0.
+	loop serviceLease.
+	self assert: link written notNil description: 'it asks for the next lease while it runs'.
+	link := TesseraOpenLinkStub answering: [ nil ].
+	loop instVarNamed: 'authority' put: link.
+	timer at: 1 put: timer first + 20000000.
+	loop showing: (ByteBuffer new: 16 withAll: 7) asByteArray.
+	loop raft store stopWith: 'the disk is full'.
+	actions := OrderedCollection new.
+	loop raft stopInto: actions.
+	loop perform: actions.
+	self assert: loop raft role equals: #stopped.
+	loop instVarNamed: 'leaseDueAt' put: 0.
+	loop showStorage; serviceLease.
+	self assert: link written isNil
 ]
 
 { #category : #tests }

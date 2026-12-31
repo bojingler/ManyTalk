@@ -365,6 +365,54 @@ TesseraLineagesTest >> testAKeyNamesOneAct [
 ]
 
 { #category : #tests }
+TesseraLineagesTest >> testWhatWasKeptOfAnOldVoterIsRecorded [
+	"§6.4.3, 'A record of what was kept': by whoever may order a restoration, once no lease of the old lineage can be in force; what is said later takes the place of what was said before; a restart rebuilds it; and once the body is given up every voter counts as not retained, and nothing more is recorded."
+	| var authority digest keep rows node size |
+	digest := TesseraSha384 digestOf: 'a directory' utf8Encoded.
+	node := self machine: 1 of: 1.
+	keep := [ :place :kind :bytes :key | self refusalOf: [ authority keep: place last of: place first in: 1 as: kind digest: bytes caller: self operator key: (self bytes: key) ] ].
+	rows := [ (authority lineages keptOf: 1) collect: [ :each | each copyFrom: 3 to: 5 ] ].
+	authority := self readyToFence.
+	self assert: (keep value: { 1. node } value: 1 value: digest value: 30) equals: 'lineage 1 is not fenced'.
+	authority fenceLineage: 1 caller: self operator key: (self bytes: 2).
+	self assert: (keep value: { 1. node } value: 1 value: digest value: 30) equals: 'a lease of lineage 1 may still be in force, and its voter still write'.
+	self assert: (keep value: { 1. node } value: 0 value: nil value: 30) equals: 'a lease of lineage 1 may still be in force, and its voter still write'.
+	authority advanceTo: authority lineages activationAt - 1.
+	self assert: (keep value: { 1. node } value: 1 value: digest value: 30) notNil.
+	authority advanceTo: authority lineages activationAt.
+	self assert: (self refusalOf: [ authority keep: node of: 1 in: 1 as: 1 digest: digest caller: self keeper key: (self bytes: 30) ]) equals: 'this caller is not authorized to order a restoration'.
+	self assert: (keep value: { 1. self machine: 1 of: 2 } value: 1 value: digest value: 30) equals: 'no such place in lineage 1'.
+	self assert: (keep value: { 2. node } value: 1 value: digest value: 30) equals: 'no such place in lineage 1'.
+	self assert: (keep value: { 1. self machine: 2 of: 1 } value: 1 value: digest value: 30) equals: 'that voter never had a lease, and nothing that it holds shows anything'.
+	{ { 0. digest }. { 1. nil }. { 2. nil }. { 3. digest }. { 1. #[1 2 3] } } do: [ :bad |
+		self assert: ((keep value: { 1. node } value: bad first value: bad last value: 30) beginsWith: 'a voter is kept in place or as a copy') ].
+	self assert: (self refusalOf: [ authority keep: node of: 1 in: 7 as: 1 digest: digest caller: self operator key: (self bytes: 30) ]) equals: 'no lineage 7'.
+	size := authority journal size.
+	self assert: rows value asArray equals: { { self bytes: 1. nil. nil }. { nil. nil. nil }. { nil. nil. nil } }.
+	self assert: (keep value: { 1. node } value: 1 value: digest value: 30) isNil.
+	self assert: (keep value: { 1. node } value: 1 value: digest value: 30) isNil.
+	self assert: (keep value: { 1. node } value: 1 value: digest value: 31) isNil.
+	self assert: authority journal size - size equals: 1.
+	self assert: (keep value: { 1. node } value: 2 value: digest value: 30) equals: 'the key names another request'.
+	self assert: (keep value: { 1. self machine: 2 of: 1 } value: 0 value: nil value: 32) isNil.
+	authority := self authority.
+	self assert: rows value asArray equals: { { self bytes: 1. 1. digest }. { nil. 0. nil }. { nil. nil. nil } }.
+	self assert: (keep value: { 1. node } value: 0 value: nil value: 33) isNil.
+	self assert: (keep value: { 1. node } value: 1 value: digest value: 30) isNil.
+	self assert: rows value first asArray equals: { self bytes: 1. 0. nil }.
+	self assert: (keep value: { 1. node } value: 2 value: digest value: 34) isNil.
+	self assert: rows value first asArray equals: { self bytes: 1. 2. digest }.
+	1 to: 3 do: [ :each | authority confirmBackupTo: (self machine: each of: 2) in: 2 storage: (self bytes: 20 + each) ].
+	self showAll: authority.
+	authority declareBaselineOf: 2 accepting: #() caller: self operator key: (self bytes: 3).
+	authority giveUpBodyOf: 1 caller: self keeper key: (self bytes: 4).
+	self assert: rows value asArray equals: { { self bytes: 1. 0. nil }. { nil. 0. nil }. { nil. 0. nil } }.
+	self assert: (keep value: { 1. node } value: 1 value: digest value: 35) equals: 'the body of lineage 1 is given up'.
+	authority := self authority.
+	self assert: rows value first asArray equals: { self bytes: 1. 0. nil }
+]
+
+{ #category : #tests }
 TesseraLineagesTest >> testABodyIsGivenUpByItsOwnRightAndNotBeforeTheBaseline [
 	"§6.4.3, 'Giving the body up': an act of its own, refused before the restoration has declared its baseline; the fence outlives it, and no backup of the lineage is registered any more."
 	| var authority give late |
@@ -394,6 +442,7 @@ TesseraLineagesTest >> testRestoringOnceMoreFromTheSameBackup [
 	self assert: (self refusalOf: [ authority destroyBackup: digest caller: self operator key: (self bytes: 12) ]) equals: 'a lineage that is not in service yet starts from that backup'.
 	statement := TesseraStatement fromSigned: (authority fenceLineage: 2 caller: self operator key: (self bytes: 13)).
 	self assert: statement body equals: { { { 1. 1. 1002 }. { 2. 2. 1002 } }. 0 }.
+	self assert: (((authority standingOfLineages at: 10) collect: [ :each | { each first. (each at: 3) asArray } ]) asArray collect: [ :each | TesseraTce encode: each ]) equals: { TesseraTce encode: { 1. { { 1. 0 } } }. TesseraTce encode: { 2. { { 2. 5 } } } }.
 	authority issueSessionTo: 'carol' utf8Encoded.
 	self assert: (authority lineageOfSession: 1002) equals: 1.
 	self assert: (authority lineageOfSession: 1003) equals: 3.

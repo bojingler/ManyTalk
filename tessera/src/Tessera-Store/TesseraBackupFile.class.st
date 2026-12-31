@@ -128,13 +128,13 @@ TesseraBackupFile >> isRegistered [
 { #category : #reading }
 TesseraBackupFile >> description [
 	"What I am a backup of (TesseraBackupRecord). TesseraStoreRefused where my first record does not say."
-	^ self head isNil ifTrue: [ self refuse: 'its first record is not that of a backup' ] ifFalse: [ head first ]
+	^ self head isNil ifTrue: [ self refuse: ((disk sizeOf: path) isNil ifTrue: [ 'there is no such file' ] ifFalse: [ 'its first record is not that of a backup' ]) ] ifFalse: [ head first ]
 ]
 
 { #category : #reading }
 TesseraBackupFile >> madeAt [
 	"Milliseconds of the wall clock of the machine that made me."
-	^ self head isNil ifTrue: [ self refuse: 'its first record is not that of a backup' ] ifFalse: [ head last ]
+	^ self head isNil ifTrue: [ self refuse: ((disk sizeOf: path) isNil ifTrue: [ 'there is no such file' ] ifFalse: [ 'its first record is not that of a backup' ]) ] ifFalse: [ head last ]
 ]
 
 { #category : #reading }

@@ -20,9 +20,15 @@ TesseraRestoredStoreTest >> setUp [
 	asked := 0.
 	self write: made at: 'backups/mine'.
 	self register: made.
+	self goOn.
 	self tell: #reserveLineageFor:groups:caller:key: with: { 1. { { 2. { 'node-4' utf8Encoded }. made description digest } }. 'operator' utf8Encoded. #[1] }.
 	self tell: #fenceLineage:caller:key: with: { 1. 'operator' utf8Encoded. #[2] }.
 	self tell: #ensureGenesisHomes: with: { 2 }
+]
+
+{ #category : #running }
+TesseraRestoredStoreTest >> goOn [
+	"What the old group does between its backup and its end: nothing here."
 ]
 
 { #category : #fixtures }
@@ -123,6 +129,8 @@ TesseraRestoredStoreTest >> testTheFactsMakeTheConfigurationsOfTheLineage [
 	self tell: #abandonIncarnationOf: with: { 2 }.
 	self tell: #ensureGenesisHomes: with: { 2 }.
 	facts := self facts.
+	self assert: (TesseraNodeMain homesNamedIn: facts) equals: 2.
+	self assert: (TesseraNodeMain homesNamedIn: ((facts copyFrom: 1 to: 11) , { #(). facts last }) asArray) equals: 1.
 	self assert: { facts at: 8. facts at: 9. (facts at: 10) asArray } equals: { 2. 2. { 'node-4' utf8Encoded } }.
 	its := self configurationsFrom: facts.
 	self assert: (its collect: [ :each | { each home. each lineage. each incarnation. each group } ]) asArray equals: { { 1. 2. 2. 'group deployment-1.l2' utf8Encoded }. { 2. 2. 3. 'group deployment-1.l2' utf8Encoded } }.
@@ -178,10 +186,12 @@ TesseraRestoredStoreTest >> testAnEmptyStoreTakesTheBackupOnce [
 { #category : #tests }
 TesseraRestoredStoreTest >> testItNeverBeginsEmpty [
 	"Without the file, without a file at the place told, with half of it, with that of another backup; with a store that has stopped; and where the authority does not say that this machine may. The store is as empty as before, and takes the right one then."
-	| store var later bytes |
+	| store later bytes |
 	store := self storeOnDisk.
 	self assert: ((self refusalOf: [ self begin: store from: nil ]) endsWith: 'the node was not told where its file is (beginningFrom:)').
-	self assert: ((self refusalOf: [ self begin: store from: 'backups/none' ]) includesSubstring: 'is not that of a backup').
+	self assert: ((self refusalOf: [ self begin: store from: 'backups/none' ]) endsWith: 'there is no such file').
+	disk put: 'backups/other' bytes: #[1 2 3].
+	self assert: ((self refusalOf: [ self begin: store from: 'backups/other' ]) endsWith: 'its first record is not that of a backup').
 	bytes := disk bytesOf: 'backups/mine'.
 	disk put: 'backups/half' bytes: (bytes copyFrom: 1 to: bytes size - 1).
 	self assert: ((self refusalOf: [ self begin: store from: 'backups/half' ]) endsWith: 'it is not whole').
@@ -193,11 +203,52 @@ TesseraRestoredStoreTest >> testItNeverBeginsEmpty [
 	self assert: (self refusalOf: [ self begin: store from: 'backups/mine' hearing: [ :answer | TesseraAuthorityRefused new signal: 'no such place in lineage 2' ] ]) equals: 'no such place in lineage 2'.
 	self assert: ((self refusalOf: [ self begin: store from: 'backups/mine' hearing: [ :answer | { answer last. answer last } ] ]) beginsWith: 'no statement of type 15').
 	self assert: { store base. store lastIndex. store checkpointHomes size } equals: { 0. 0. 0 }.
-	store stopWith: 'damaged'.
-	later := asked.
-	self assert: (self refusalOf: [ self begin: store from: 'backups/mine' ]) equals: 'damaged'.
-	self assert: asked equals: later.
 	self assert: (self begin: self storeOnDisk from: 'backups/mine')
+]
+
+{ #category : #tests }
+TesseraRestoredStoreTest >> testAStoreThatStoppedOrIsRebuiltIsLeftAlone [
+	"One that has stopped is said by the node's loop, which runs on, as in the first lineage; nothing is put into it. One that the voter's peers rebuild has an empty log, and no backup belongs there: its process starts again before the first entry has come."
+	| var store |
+	store := self storeOnDisk.
+	store stopWith: 'damaged'.
+	self deny: (self begin: store from: 'backups/mine').
+	self assert: { asked. store lastIndex. store checkpointHomes size } equals: { 0. 0. 0 }.
+	self begin: self storeOnDisk from: 'backups/mine'.
+	store := self storeOnDisk.
+	store stopWith: 'damaged'.
+	store rebuild.
+	store := self storeOnDisk.
+	self assert: { store isStopped. store isRestoring. store lastIndex } equals: { false. true. 0 }.
+	{ nil. 'backups/mine' } do: [ :path | self deny: (self begin: self storeOnDisk from: path) ].
+	self assert: asked equals: 1
+]
+
+{ #category : #tests }
+TesseraRestoredStoreTest >> testTheConfirmationIsAskedForLast [
+	"It is given to one storage once, and the group begins from nothing else after it. A node that was not told of a home of the backup asks for none."
+	| facts restored |
+	facts := self facts.
+	restored := TesseraRestoredStore store: self storeOnDisk facts: facts trust: self trust.
+	self assert: ((self refusalOf: [ restored
+		beginFrom: (TesseraBackupFile on: disk at: 'backups/mine')
+		homes: { (self configurationsFrom: facts) first }
+		asking: [ :step :argument | asked := asked + 1 ] ]) endsWith: 'home 2 of the backup has no configuration here').
+	self assert: asked equals: 0
+]
+
+{ #category : #tests }
+TesseraRestoredStoreTest >> testAStorageIsShownToAnAuthorityThatRestoresNoMore [
+	"The lineage is in service, and the authority's process is an ordinary one again: a machine that shows its storage has the statement of the fences, which a home added later needs."
+	| store shown |
+	store := self storeOnDisk.
+	self begin: store from: 'backups/mine'.
+	shown := [ self tell: #showStorage:of:in: with: { store storageId. 'node-4' utf8Encoded. 2 } ].
+	shown value.
+	self tell: #declareBaselineOf:accepting:caller:key: with: { 2. #(). 'operator' utf8Encoded. #[9] }.
+	self tell: #restores: with: { TesseraProfile restoreActivation }.
+	self assert: (TesseraStatement fromSigned: shown value) body last equals: 1.
+	self assert: (self refusalOf: [ self begin: (TesseraFileStore node: 1 disk: TesseraMemoryDisk empty quota: 1000000) from: 'backups/mine' ]) notNil
 ]
 
 { #category : #tests }

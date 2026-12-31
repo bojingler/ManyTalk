@@ -586,13 +586,13 @@ TesseraNodeLoop >> readAuthority [
 
 { #category : #lease }
 TesseraNodeLoop >> serviceLease [
-	"After the voter's actions: the holder's validations taken (counted; no oracle reads them in a process), my channel to the authority seen to, then, once its due time has come, the request the holder has due sent on it — asked of it only while the channel is open — and its next due time noted (nextDueReading)."
+	"After the voter's actions: the holder's validations taken (counted; no oracle reads them in a process), my channel to the authority seen to, then, once its due time has come, the request the holder has due sent on it — asked of it only while the channel is open — and its next due time noted (nextDueReading). A voter that has stopped asks for none."
 	| request |
 	holder isNil ifTrue: [ ^ self ].
 	holder hasValidations ifTrue: [ validations := validations + holder takeValidations size ].
 	authority stepAt: self now.
 	authority isOpen ifFalse: [ ^ self ].
-	holder readTimer < leaseDueAt ifTrue: [ ^ self ].
+	(raft role == #stopped or: [ holder readTimer < leaseDueAt ]) ifTrue: [ ^ self ].
 	request := holder requestDue.
 	request isNil ifFalse: [ authority write: (TesseraAuthorityWire leaseRequest: (request , { raft store storageId }) asArray) ].
 	leaseDueAt := holder nextDueReading
@@ -612,7 +612,8 @@ TesseraNodeLoop >> showing: aStorageId [
 
 { #category : #restoration }
 TesseraNodeLoop >> showStorage [
-	(showing isNil or: [ self now < showDueAt or: [ authority isNil or: [ authority isOpen not ] ] ]) ifTrue: [ ^ self ].
+	"A voter that has stopped, on a full disk say, does not run: its place is one that the deployment is told of."
+	(showing isNil or: [ raft role == #stopped or: [ self now < showDueAt or: [ authority isNil or: [ authority isOpen not ] ] ] ]) ifTrue: [ ^ self ].
 	showDueAt := self now + self class showingMillis.
 	self toAuthority: (TesseraAuthorityWire stepRequest: #show argument: { groupNumber. showing } key: ByteArray new)
 ]
@@ -920,7 +921,7 @@ TesseraNodeLoop >> authorityAnswered: anAnswer [
 		(registering notNil and: [ anAnswer last = registering first ]) ifTrue: [ self registeredWith: #registered ].
 		(anAnswer at: 2) == #show ifTrue: [ self fencesStated: anAnswer last ] ].
 	kind = #refused ifTrue: [
-		(registering notNil and: [ (anAnswer at: 2) isNil ]) ifTrue: [ self registeredWith: (anAnswer at: 3) ].
+		(registering notNil and: [ (anAnswer at: 2) isNil or: [ (anAnswer at: 2) = (TesseraAuthorityWire nameOfStep: #register) ] ]) ifTrue: [ self registeredWith: (anAnswer at: 3) ].
 		self note: { ((anAnswer at: 3) beginsWith: TesseraAuthority otherStorage) ifTrue: [ #otherStorage ] ifFalse: [ #authorityRefused ]. anAnswer at: 3 }.
 		holder isNil ifFalse: [ holder refused: (anAnswer at: 2) ] ]
 ]

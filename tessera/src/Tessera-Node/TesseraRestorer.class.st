@@ -2,6 +2,8 @@
 
 In their order: standing says what there is, the usable backups with their digests among it; reserve:lineage: names the new groups, the machines of each and the backup it starts from, and answers which homes no backup holds; makeIssuer writes the request for the trust root on the authority's machine, and beginIssuer takes what the root certified there; endLineage:for: fences the present lineage. That cannot be taken back, so it names both lineages, as standing and reserve:lineage: gave them, and is refused where another was reserved since. It ends every channel, mine too: the authority provisions this machine for the new lineage in the same step, and its answer names the two files that are carried here (TesseraTrustSetup takeIn:) before anything else is asked.
 
+keep:of:lineage:in:copied: and lost:of:lineage: say of each old voter what became of its state, once no old lease can be in force: a reconciliation reads what was recorded so, and nothing else. recover:from:reading:like: brings back with it what the backup lacks, and has the new group begin from that.
+
 Then, once the machines of the new groups have their backups and run, returnToService:accepting: declares the baseline, with the empty places by name; and at the end giveUpBodyOf:, by a right of its own, says that what the old voters retained is no longer kept.
 
 Each answers lines for the operator, and may be asked again: a request's key is a digest of what it asks, and reserve:lineage: orders nothing where the very same is reserved (reserveAgain:lineage: does). What the authority refuses is signalled with its reason (TesseraAuthorityRefused)."
@@ -60,10 +62,21 @@ TesseraRestorer >> putLineage: aLineage of: aStanding on: aStream [
 	(aLineage at: 6) do: [ :group |
 		aStream nextPutAll: '  group '; nextPutAll: group first printString; nextPutAll: ' on '; nextPutAll: (self listOf: ((group at: 2) collect: [ :each | each utf8Decoded ])).
 		group last isNil ifFalse: [ aStream nextPutAll: ', from '; nextPutAll: (TesseraTce hexOf: group last) ].
+		((aLineage at: 3) notNil and: [ aLineage at: 5 ]) ifTrue: [ self putKeptOf: group first lineage: number of: aStanding on: aStream ].
 		number = aStanding first ifTrue: [ | empty |
 			empty := ((aStanding at: 6) select: [ :each | each first = group first ]) collect: [ :each | each last utf8Decoded ].
 			((aLineage at: 4) not and: [ empty notEmpty ]) ifTrue: [ aStream nextPutAll: '; not running yet: '; nextPutAll: (self listOf: empty) ] ].
 		aStream cr ]
+]
+
+{ #category : #private }
+TesseraRestorer >> putKeptOf: aGroup lineage: aNumber of: aStanding on: aStream [
+	"What the deployment said of each old voter of the group, the ones that it has said nothing of last."
+	| rows |
+	rows := (((aStanding at: 10) detect: [ :each | each first = aNumber ]) at: 2) select: [ :each | each first = aGroup ].
+	#(1 2 0 nil) with: #('; kept in place: ' '; kept as a copy: ' '; not kept: ' '; nothing said yet of ') do: [ :kind :words | | names |
+		names := (rows select: [ :each | (each at: 4) = kind ]) collect: [ :each | (each at: 2) utf8Decoded ].
+		names isEmpty ifFalse: [ aStream nextPutAll: words; nextPutAll: (self listOf: names) ] ]
 ]
 
 { #category : #private }
@@ -97,12 +110,82 @@ TesseraRestorer >> groupsFrom: someGroups [
 { #category : #steps }
 TesseraRestorer >> reserveAgain: someGroups lineage: aLineage [
 	"reserve:lineage: though the very same is reserved: another lineage takes its place, with an issuer of its own, which the trust root certifies anew. For a next issuer whose key pair was lost, since the root certifies no second key for one lineage."
-	| groups random answer |
+	| groups answer |
 	groups := self groupsFrom: someGroups.
-	random := Random new.
-	answer := self step: #reserve argument: { aLineage. groups } key: (ByteArray withAll: ((1 to: 16) collect: [ :each | (random nextInt: 256) - 1 ])).
+	answer := self step: #reserve argument: { aLineage. groups } key: self newKey.
 	^ 'lineage ' , answer first printString , ' is reserved to take the place of lineage ' , aLineage printString
 		, (answer last isEmpty ifTrue: [ '; every home is in a backup named' ] ifFalse: [ '; IN NO BACKUP NAMED, AND LOST WITH IT: homes ' , (self listOf: answer last) ])
+]
+
+{ #category : #private }
+TesseraRestorer >> newKey [
+	"For an act that may be ordered again later and mean something then."
+	| random |
+	random := Random new.
+	^ ByteArray withAll: ((1 to: 16) collect: [ :each | (random nextInt: 256) - 1 ])
+]
+
+{ #category : #steps }
+TesseraRestorer >> keep: aName of: aGroup lineage: aLineage in: aDirectory copied: aBoolean [
+	"The state of the voter aName of group aGroup of the fenced lineage aLineage is retained: aDirectory, a name directly under this process's data directory, is the node's own, on the disk that it had (aBoolean false), or a copy of it (true) that was made after the wait which standing names. Whether that is so, and that nobody has started the node since, is the operator's word: neither can be seen in the files. I read the directory here, and refuse one that does not read whole; what stands in it now is what the reconciliation reads later, or it reads nothing of that voter."
+	^ self keep: aName of: aGroup lineage: aLineage on: SystemData at: (TesseraGroupRecovery pathIn: aDirectory lineage: aLineage) copied: aBoolean
+]
+
+{ #category : #private }
+TesseraRestorer >> keep: aName of: aGroup lineage: aLineage on: aDisk at: aPath copied: aBoolean [
+	| what row directory voter |
+	what := self step: #standing argument: nil.
+	(what at: 8) > 0 ifTrue: [ ^ TesseraAuthorityRefused new signal: 'a lease of a fenced lineage may last another ' , ((what at: 8) + 999999 // 1000000) printString , ' s: what its voter writes until then would be missing' ].
+	row := self rowOf: aName of: aGroup lineage: aLineage in: what.
+	directory := TesseraKeptDirectory on: aDisk at: aPath node: row first.
+	voter := directory voterOn: (row last at: 3).
+	voter isRead ifFalse: [ ^ TesseraAuthorityRefused new signal: aPath , ' does not hold what ' , aName , ' left: ' , (self wordsFor: voter reason) ].
+	self step: #keep argument: { aLineage. aGroup. aName utf8Encoded. aBoolean ifTrue: [ 2 ] ifFalse: [ 1 ]. directory digest } key: self newKey.
+	^ aName , ' of group ' , aGroup printString , ' is kept ' , (aBoolean ifTrue: [ 'as a copy' ] ifFalse: [ 'in place' ])
+		, ': its log from entry ' , (voter base + 1) printString , ' to ' , voter lastIndex printString
+]
+
+{ #category : #steps }
+TesseraRestorer >> lost: aName of: aGroup lineage: aLineage [
+	"The state of the voter aName of group aGroup of the fenced lineage aLineage is not retained: its disk is gone, it was started again, or the only copy was made too early. What it alone could have shown stays unknown for good. Where it is found after all, keep:of:lineage:in:copied: takes the place of this."
+	self step: #keep argument: { aLineage. aGroup. aName utf8Encoded. 0. nil } key: self newKey.
+	^ aName , ' of group ' , aGroup printString , ' is not kept'
+]
+
+{ #category : #steps }
+TesseraRestorer >> recover: aGroup from: aFileName reading: someDirectories like: aNode [
+	"The new group aGroup begins from what the old voters show beyond its backup (TesseraGroupRecovery). aFileName, the backup's file, and the directories of someDirectories, { the old machine's name -> its node's directory } each, lie in this process's data directory; aNode is told what the group's nodes are told (TesseraNodeMain), of which I take the homes. It may be asked again, with a voter more, from the file that it named, until a machine of the group has begun."
+	^ self recover: aGroup from: aFileName reading: someDirectories like: aNode on: SystemData trust: connections trust
+]
+
+{ #category : #private }
+TesseraRestorer >> recover: aGroup from: aFileName reading: someDirectories like: aNode on: aDisk trust: aTrust [
+	| what facts recovery |
+	what := self step: #standing argument: nil.
+	facts := TesseraNodeMain facts: (self asking: [ :client | client facts ]) judgedBy: aTrust.
+	recovery := TesseraGroupRecovery of: aGroup standing: what disk: aDisk.
+	recovery from: aFileName reading: someDirectories homes: (aNode configurationsFrom: facts trust: aTrust).
+	recovery isNews ifTrue: [ self step: #recover argument: { aGroup. what first. recovery recovered description bytes } ].
+	^ recovery account
+]
+
+{ #category : #private }
+TesseraRestorer >> rowOf: aName of: aGroup lineage: aLineage in: aStanding [
+	"{ the voter's number in its group. its row }, as aStanding tells them (TesseraLineages keptOf:)."
+	(aStanding at: 10) do: [ :each | each first = aLineage ifTrue: [ | rows |
+		rows := ((each at: 2) select: [ :row | row first = aGroup ]) asArray.
+		1 to: rows size do: [ :i | ((rows at: i) at: 2) utf8Decoded = aName ifTrue: [ ^ { i. rows at: i } ] ] ] ].
+	^ TesseraAuthorityRefused new signal: 'no fenced lineage ' , aLineage printString , ' with ' , aName , ' in its group ' , aGroup printString
+]
+
+{ #category : #private }
+TesseraRestorer >> wordsFor: aReason [
+	"Why a directory could not be read as that voter's (TesseraRetainedVoter reason), for the operator."
+	aReason == #wiped ifTrue: [ ^ 'no voter wrote there' ].
+	aReason == #anotherStorage ifTrue: [ ^ 'it is another storage than the one that the authority gave leases to' ].
+	aReason == #homesUnknown ifTrue: [ ^ 'an earlier version shortened its log and did not record which homes it held' ].
+	aReason == #termsFall ifTrue: [ ^ 'the terms in its log fall, so the storage is damaged or the program has a fault' ].
+	^ 'a file of it is damaged, missing or another node''s'
 ]
 
 { #category : #steps }

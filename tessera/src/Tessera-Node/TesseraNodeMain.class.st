@@ -136,15 +136,29 @@ TesseraNodeMain class >> holderFor: anId facts: someFacts suite: aSuite [
 ]
 
 { #category : #'deployment facts' }
-TesseraNodeMain class >> deploymentFactsAt: aPort machine: aMachineId role: aRole over: someConnections disk: aDisk [
-	"The deployment's facts (TM4's slice 4f4) for a machine with someConnections: those cached in aDisk's file deployment (cachedFactsIn:standingFor:), else asked, in the role aRole, of the identity authority on the machine aMachineId, which listens on aPort, until it answers (askFactsAt:machine:role:over:), and then cached, the record written whole and synced, so that a node starts again while the authority is down (§7.2 L2401). Both are judged (facts:judgedBy:): a disk is no better witness than a channel. A cache that is damaged or does not read, and facts of another deployment, are refused (TesseraAuthorityRefused): the node does not start."
+TesseraNodeMain class >> deploymentFactsAt: aPort machine: aMachineId role: aRole over: someConnections disk: aDisk homes: aCount [
+	"The deployment's facts (TM4's slice 4f4) for a machine with someConnections: those cached in aDisk's file deployment (cachedFactsIn:standingFor:), else asked, in the role aRole, of the identity authority on the machine aMachineId, which listens on aPort, until it answers (askFactsAt:machine:role:over:), and then cached (keep:on:), so that a node starts again while the authority is down (§7.2 L2401). Cached facts that name fewer than the aCount homes that the node was told are older than a home that was added, and are asked for again. In a later recovery lineage they are cached only once the node's store has begun: until then the group may be given something else to begin from. Both are judged (facts:judgedBy:): a disk is no better witness than a channel. A cache that is damaged or does not read, and facts of another deployment, are refused (TesseraAuthorityRefused): the node does not start."
 	| trust cached facts |
 	trust := someConnections trust.
 	cached := self cachedFactsIn: aDisk standingFor: trust.
-	cached isNil ifFalse: [ ^ cached ].
+	(cached notNil and: [ (self homesNamedIn: cached) >= aCount ]) ifTrue: [ ^ cached ].
 	facts := self facts: (self askFactsAt: aPort machine: aMachineId role: aRole over: someConnections) judgedBy: trust.
-	aDisk replace: self factsPath bytes: (TesseraFileStore recordOf: (TesseraAuthorityWire factsBytes: facts)).
+	(self lineageOf: facts) = 1 ifTrue: [ self keep: facts on: aDisk ].
 	^ facts
+]
+
+{ #category : #'deployment facts' }
+TesseraNodeMain class >> homesNamedIn: someFacts [
+	^ someFacts size > 11 ifTrue: [ 1 + (someFacts at: 12) size ] ifFalse: [ 1 ]
+]
+
+{ #category : #'deployment facts' }
+TesseraNodeMain class >> keep: someFacts on: aDisk [
+	"Cache someFacts, the record written whole and synced, where aDisk does not hold the very same."
+	| record size |
+	record := TesseraFileStore recordOf: (TesseraAuthorityWire factsBytes: someFacts).
+	size := aDisk sizeOf: self factsPath.
+	(size = record size and: [ (aDisk read: self factsPath from: 0 count: size) = record ]) ifFalse: [ aDisk replace: self factsPath bytes: record ]
 ]
 
 { #category : #'deployment facts' }
@@ -362,7 +376,7 @@ TesseraNodeMain >> runOn: aDisk suite: aSuite [
 	keeper := TesseraCredentialKeeper startOn: aDisk suite: aSuite at: authorityPort staying: true telling: [ :why | Transcript show: 'tessera node ' , id printString , ': ' , why; cr ].
 	trust := keeper trust.
 	connections := keeper connections.
-	facts := self class deploymentFactsAt: authorityPort machine: keeper store issuerMachine role: (self class replicaRoleOf: trust) over: connections disk: aDisk.
+	facts := self class deploymentFactsAt: authorityPort machine: keeper store issuerMachine role: (self class replicaRoleOf: trust) over: connections disk: aDisk homes: homes size.
 	self checkVoter: facts trust: trust.
 	configurations := self configurationsFrom: facts trust: trust.
 	named := homes size > 1.
@@ -377,6 +391,7 @@ TesseraNodeMain >> runOn: aDisk suite: aSuite [
 		beginFrom: (origin ifNotNil: [ :path | TesseraBackupFile on: aDisk at: path ])
 		homes: configurations
 		asking: [ :step :argument | self class ask: step argument: argument at: authorityPort machine: keeper store issuerMachine role: (self class replicaRoleOf: trust) over: connections ].
+	self class keep: facts on: aDisk.
 	loop := TesseraNodeLoop
 		address: base
 		peers: ((1 to: peerPorts size) reject: [ :each | each = id ])

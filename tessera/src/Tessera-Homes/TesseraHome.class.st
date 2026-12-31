@@ -3435,10 +3435,11 @@ TesseraHome >> rangeOf: anOid [
 
 { #category : #lookups }
 TesseraHome >> ownRangeOf: anOid [
-	"{ this home. low. high } of the range of this home's reservations, as its applied state holds them (rangesOf:; §1.1.1: the first and every range a committed RSV added), that holds anOid, or nil (§1.2 rule 5, L453, L456: 'the ranges of its own home from the home's state'; TESSERA v1.6, slice 5m). The port reserves a home's OIDs under its key (ADR-T01 B.4)."
+	"{ this home. low. high } of the range of this home's reservations, as its applied state holds them (rangesOf:; §1.1.1: the first and every range a committed RSV added), that holds anOid, or nil (§1.2 rule 5, L453, L456: 'the ranges of its own home from the home's state'; TESSERA v1.6, slice 5m). The port reserves a home's OIDs under its key (ADR-T01 B.4). After a restoration every OID below the present allocation incarnation is this home's too, spent (isSpent:) or published under before the backup: one range, whatever reservations it was."
 	| serial |
 	(TesseraOids homeOf: anOid) = configuration home ifFalse: [ ^ nil ].
 	serial := TesseraOids serialOf: anOid.
+	(recovery notNil and: [ serial between: 1 and: recovery lowSerial - 1 ]) ifTrue: [ ^ { configuration home. 1. recovery lowSerial - 1 } asReadOnlyCopy ].
 	(self rangesOf: #oids) do: [ :each | (serial between: each first and: each last) ifTrue: [ ^ { configuration home. each first. each last } asReadOnlyCopy ] ].
 	^ nil
 ]

@@ -1,6 +1,6 @@
 "I am what the identity authority records of a deployment's recovery lineages and of its registered backups (TESSERA §6.4.3, §6.4.4, §6.5.5; TM9's slice 9a2), and the rules by which one lineage takes the place of another. I judge and remember; the authority checks who asks, makes my records durable before it applies them, signs, and gives out sessions and leases. Replaying the records with apply: rebuilds me.
 
-One lineage is current: the one in which sessions and leases are given out. A restoration goes in steps, each a record: a backup registered when it is made [120, reading, machine, lineage, group, digest, position, homes], and destroyed [121, reading, caller, key, lineage, group, digest]; a new lineage reserved, with the backup that each of its groups starts from [122, reading, caller, key, new lineage, lineage it replaces, mechanisms, serving epoch, groups, leaseMillis], a later reservation taking the place of the standing one; the current lineage fenced for it [123, reading, caller, key, lineage, serving epoch, S_fence, successor], which cannot be taken back; a machine's empty storage confirmed for its place in a new group, once [126, reading, machine, storage, new lineage, new group, digest]; the baseline declared, with the places accepted as empty [124, reading, caller, key, lineage, places]; and the body of a fenced lineage given up [125, reading, caller, key, lineage], which cannot be taken back either. Between the fence and the first confirmation the state that a reconciliation recovered for a new group may take the place of its backup [127, reading, caller, key, new lineage, new group, digest, position, homes, the lineage and the group that it is a state of]. A fence is kept for the life of the deployment, and nothing drops one.
+One lineage is current: the one in which sessions and leases are given out. A restoration goes in steps, each a record: a backup registered when it is made [120, reading, machine, lineage, group, digest, position, homes], and destroyed [121, reading, caller, key, lineage, group, digest]; a new lineage reserved, with the backup that each of its groups starts from [122, reading, caller, key, new lineage, lineage it replaces, mechanisms, serving epoch, groups, leaseMillis], a later reservation taking the place of the standing one; the current lineage fenced for it [123, reading, caller, key, lineage, serving epoch, S_fence, successor], which cannot be taken back; a machine's empty storage confirmed for its place in a new group, once [126, reading, machine, storage, new lineage, new group, digest]; the baseline declared, with the places accepted as empty [124, reading, caller, key, lineage, places]; and the body of a fenced lineage given up [125, reading, caller, key, lineage], which cannot be taken back either. Between the fence and the first confirmation the state that a reconciliation recovered for a new group may take the place of its backup [127, reading, caller, key, new lineage, new group, digest, position, homes, the lineage and the group that it is a state of]. Once no lease of a fenced lineage can be in force any more, the deployment says of each of its voters whether its state is retained, in place (1) or as a copy (2), or not (0) [128, reading, caller, key, lineage, group, machine, kind, storage, digest], as often as that changes, until the body is given up (keptOf:). A fence is kept for the life of the deployment, and nothing drops one.
 
 A place is a voter of a group, { group. machine }. It is taken while its machine has shown, a minute ago at most, that it runs on the storage confirmed for it (isShown:at:); that alone is kept in memory only, so that after a start of the authority each voter shows it again.
 
@@ -8,7 +8,7 @@ The acts of an operator are keyed requests of a caller (§6.3): the repeat of on
 Class {
 	#name : #TesseraLineages,
 	#superclass : #IdentityObject,
-	#instVars : [ 'lineages', 'current', 'reserved', 'nextNumber', 'backups', 'storages', 'shown', 'acts', 'replaced' ],
+	#instVars : [ 'lineages', 'current', 'reserved', 'nextNumber', 'backups', 'storages', 'shown', 'acts', 'replaced', 'kept' ],
 	#category : 'Tessera-Authority'
 }
 
@@ -29,7 +29,8 @@ TesseraLineages >> setFirst: aLineage [
 	storages := Dictionary new.
 	shown := Dictionary new.
 	acts := Dictionary new.
-	replaced := Dictionary new
+	replaced := Dictionary new.
+	kept := Dictionary new
 ]
 
 { #category : #accessing }
@@ -305,6 +306,46 @@ TesseraLineages >> baselineOf: aNumber accepting: somePlaces caller: aCallerIden
 ]
 
 { #category : #restoring }
+TesseraLineages >> keepingOf: aPlace in: aNumber as: aKind digest: aDigestOrNil caller: aCallerIdentity key: aKey at: aReading [
+	"The record that says whether the state of the voter aPlace, { group. machine }, of the fenced lineage aNumber is retained (§6.4.3, 'A record of what was kept'): aKind 1 in place, 2 as a copy, 0 not; aDigestOrNil is its directory's (TesseraKeptDirectory digest), by which it is known again. nil for a repeat, and where the same is recorded. A later record takes the place of an earlier one: a copy that was made first stands in for a voter that somebody started again.
+
+	Refused before the last lease of that lineage has surely run out, since what the voter still wrote would be missing from it; for a voter that never had a lease, which acknowledged nothing; and once the body is given up."
+	| its group row storage |
+	row := { aKind. aDigestOrNil }.
+	(self isDone: { 128. aNumber. aPlace first. aPlace last. row } caller: aCallerIdentity key: aKey) ifTrue: [ ^ nil ].
+	its := self at: aNumber.
+	its isFenced ifFalse: [ ^ self refuse: 'lineage ' , aNumber printString , ' is not fenced' ].
+	its hasBody ifFalse: [ ^ self refuse: 'the body of lineage ' , aNumber printString , ' is given up' ].
+	(its guardEndsAt notNil and: [ aReading < its guardEndsAt ]) ifTrue: [ ^ self refuse: 'a lease of lineage ' , aNumber printString , ' may still be in force, and its voter still write' ].
+	group := its groupNumbered: aPlace first.
+	(group notNil and: [ (group at: 2) includes: aPlace last ]) ifFalse: [ ^ self refuse: 'no such place in lineage ' , aNumber printString ].
+	(aKind = 0 ifTrue: [ aDigestOrNil isNil ] ifFalse: [ (aKind = 1 or: [ aKind = 2 ]) and: [ aDigestOrNil class == ByteArray and: [ aDigestOrNil size = 48 ] ] ])
+		ifFalse: [ ^ self refuse: 'a voter is kept in place or as a copy, with the digest of its directory, or not' ].
+	storage := storages at: { aNumber. aPlace first. aPlace last } ifAbsent: [ nil ].
+	(aKind > 0 and: [ storage isNil ]) ifTrue: [ ^ self refuse: 'that voter never had a lease, and nothing that it holds shows anything' ].
+	(kept at: { aNumber. aPlace first. aPlace last } ifAbsent: [ nil ]) = row ifTrue: [ ^ nil ].
+	^ { 128. aReading. aCallerIdentity. aKey. aNumber. aPlace first. aPlace last. aKind. storage. aDigestOrNil }
+]
+
+{ #category : #restoring }
+TesseraLineages >> keptOf: aNumber [
+	"What a reconciliation may read of lineage aNumber: { group. machine. the storage on which it had its leases, or nil. kind. digest or nil } of each voter, the kind nil where the deployment has not said yet what became of it, and 0 for every voter once the body is given up (§6.4.3)."
+	| its |
+	its := self at: aNumber.
+	^ (its places collect: [ :place | | row |
+		row := its hasBody
+			ifTrue: [ kept at: { aNumber. place first. place last } ifAbsent: [ { nil. nil } ] ]
+			ifFalse: [ { 0. nil } ].
+		{ place first. place last. storages at: { aNumber. place first. place last } ifAbsent: [ nil ]. row first. row last } asReadOnlyCopy ]) asArray
+]
+
+{ #category : #restoring }
+TesseraLineages >> beginningOf: aGroup [
+	"The index after which the log of aGroup, { number. machines. origin } of a lineage, begins: 0, or where the backup ends that it began from."
+	^ (aGroup at: 3) isNil ifTrue: [ 0 ] ifFalse: [ ((self backupOf: ((aGroup at: 3) at: 3)) at: 4) first ]
+]
+
+{ #category : #restoring }
 TesseraLineages >> surrenderOf: aNumber caller: aCallerIdentity key: aKey at: aReading [
 	"The record that gives up the body of the fenced lineage aNumber, or nil for a repeat (§6.4.3, 'Giving the body up'). It cannot be taken back; refused before a lineage that came after it has declared its baseline. Its fence stays."
 	| its |
@@ -340,6 +381,7 @@ TesseraLineages >> apply: aRecord guardEndsAt: aReadingOrNil [
 	number = 125 ifTrue: [ ^ self applySurrender: aRecord ].
 	number = 126 ifTrue: [ ^ self applyConfirmation: aRecord ].
 	number = 127 ifTrue: [ ^ self applyRecovery: aRecord ].
+	number = 128 ifTrue: [ ^ self applyKeeping: aRecord ].
 	^ TesseraLogFault new signal: 'no record of a lineage ' , number printString
 ]
 
@@ -380,6 +422,14 @@ TesseraLineages >> applyFence: aRecord guardEndsAt: aReadingOrNil [
 TesseraLineages >> applyBaseline: aRecord [
 	lineages at: (aRecord at: 5) put: (lineages at: (aRecord at: 5)) withBaseline.
 	self noteAct: { 124. aRecord at: 5. aRecord at: 6 } of: aRecord
+]
+
+{ #category : #journal }
+TesseraLineages >> applyKeeping: aRecord [
+	| row |
+	row := { aRecord at: 8. aRecord at: 10 } asReadOnlyCopy.
+	kept at: { aRecord at: 5. aRecord at: 6. aRecord at: 7 } asReadOnlyCopy put: row.
+	self noteAct: { 128. aRecord at: 5. aRecord at: 6. aRecord at: 7. row } of: aRecord
 ]
 
 { #category : #journal }

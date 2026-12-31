@@ -175,7 +175,7 @@ TesseraBackupFileTest >> testWhatWasAnsweredOutlastsALossOfPower [
 TesseraBackupFileTest >> testNoFileIsNoBackup [
 	self deny: self file isWhole.
 	self deny: self file isRegistered.
-	self assert: (self refusalOf: [ self file description ]) equals: 'the backup backups/one: its first record is not that of a backup'.
+	self assert: (self refusalOf: [ self file description ]) equals: 'the backup backups/one: there is no such file'.
 	self assert: (self refusalOf: [ self file backup ]) equals: 'the backup backups/one: it is not whole'.
 	disk put: 'backups/one' bytes: (ByteArray withAll: (1 to: 100) asArray).
 	self deny: self file isWhole.

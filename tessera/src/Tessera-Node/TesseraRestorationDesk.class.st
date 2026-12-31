@@ -60,6 +60,7 @@ TesseraRestorationDesk >> carryOut: aName with: anArgument key: aKey by: aCaller
 	aName == #fence ifTrue: [ ^ self fence: anArgument first for: anArgument last caller: aCaller key: aKey on: aChannel ].
 	aName == #recover ifTrue: [ ^ authority recoverGroup: anArgument first in: (anArgument at: 2) from: anArgument last caller: aCaller key: aKey ].
 	aName == #declare ifTrue: [ ^ authority declareBaselineOf: anArgument first accepting: anArgument last caller: aCaller key: aKey ].
+	aName == #keep ifTrue: [ ^ authority keep: (anArgument at: 3) of: (anArgument at: 2) in: anArgument first as: (anArgument at: 4) digest: anArgument last caller: aCaller key: aKey ].
 	^ authority destroyBackup: anArgument caller: aCaller key: aKey
 ]
 

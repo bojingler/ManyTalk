@@ -10,7 +10,7 @@ Every act that changes my state is one record of my journal (TesseraAuthorityJou
 
 A simulated world stops me and starts me again in place, so that the references to me stay good (TM4's slice 4f3; §7.2 L2402, §7.6 L2722, L2726): crash detaches my journal, what it holds staying, forgets what waits and what is outstanding, and refuses every act with TesseraAuthorityUnavailable until restart (checkAvailable), which starts me on my journal's store under its writer's next incarnation (TesseraAuthorityJournal reopened) and replays it; isStopped says which. What only inspects me (my clock, my journal, the counts, the trust and lease values a world already holds) stays answered while I am down. leaseFacts answers what a world needs of my genesis to hold my leases: { groupNumber. servingEpoch. machines. leaseDuration. leaseGuard }.
 
-I keep the deployment's recovery lineages and its registered backups (TesseraLineages; TM9's slices 9a2 and 9e2; records 120 to 127), and my own lineage, serving epoch, group and lease are the current one's of them. registerBackup:statement:credential: registers a backup when it is made. A restoration (§6.4.3) is reserveLineageFor:groups:caller:key:, fenceLineage:caller:key:, which passes to the new lineage in one record (passTo:fencing:), confirmBackupTo:in:storage: for each machine, and declareBaselineOf:accepting:caller:key:; giveUpBodyOf:caller:key: ends the retention of what an old lineage's voters hold. The profile disables it (checkRestores), and nobody may order it unless named (restoredBy:bodiesGivenUpBy:).
+I keep the deployment's recovery lineages and its registered backups (TesseraLineages; TM9's slices 9a2 and 9e2; records 120 to 128), and my own lineage, serving epoch, group and lease are the current one's of them. registerBackup:statement:credential: registers a backup when it is made. A restoration (§6.4.3) is reserveLineageFor:groups:caller:key:, fenceLineage:caller:key:, which passes to the new lineage in one record (passTo:fencing:), confirmBackupTo:in:storage: for each machine, and declareBaselineOf:accepting:caller:key:; giveUpBodyOf:caller:key: ends the retention of what an old lineage's voters hold. The profile disables it (checkRestores), and nobody may order it unless named (restoredBy:bodiesGivenUpBy:).
 
 addToOutstanding: is a broken variant for the tests (§7.6 L2730, its first): a request that arrives while a transition is outstanding is added to it, which the run's oracle must catch."
 Class {
@@ -278,7 +278,7 @@ TesseraAuthority >> apply: aRecord [
 	number = 89 ifTrue: [ rangeSizes := { aRecord at: 2. aRecord at: 3 } asReadOnlyCopy. ^ self ].
 	number = 90 ifTrue: [ openSessionsBound := aRecord at: 2. ^ self ].
 	number = 105 ifTrue: [ sessionRate := aRecord at: 2. ^ self ].
-	(number between: 120 and: 127) ifTrue: [ ^ self applyLineage: aRecord ].
+	(number between: 120 and: 128) ifTrue: [ ^ self applyLineage: aRecord ].
 	^ TesseraLogFault new signal: 'no authority record ' , number printString
 ]
 
@@ -980,10 +980,9 @@ TesseraAuthority >> confirmBackupTo: aMachineId in: aGroup storage: aStorage [
 
 { #category : #restoring }
 TesseraAuthority >> showStorage: aStorage of: aMachineId in: aGroup [
-	"The machine says that it runs on aStorage, as it does while its lineage waits for its baseline (the approved formats, 7), and is answered with my statement of the fences, from which it learns that the lineage is in service. Nothing is recorded. Refused for another storage than the one confirmed for its place."
+	"The machine says that it runs on aStorage, as it does while its lineage waits for its baseline (the approved formats, 7), and is answered with my statement of the fences, from which it learns that the lineage is in service. Nothing is recorded, and nothing restored: an authority that restores no more once the lineage is in service answers too, since a home that was added later has its fence from here. Refused for another storage than the one confirmed for its place."
 	| place |
 	self checkAvailable.
-	self checkRestores.
 	place := { aGroup. aMachineId }.
 	(aStorage notNil and: [ (lineages storageOf: place) = aStorage ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'that storage is not the one confirmed for the place' ].
 	lineages show: place at: clock.
@@ -1003,6 +1002,14 @@ TesseraAuthority >> declareBaselineOf: aLineage accepting: somePlaces caller: aC
 	self checkRestorer: aCallerIdentity.
 	(lineages baselineOf: aLineage accepting: somePlaces caller: aCallerIdentity key: aKey at: clock) ifNotNil: [ :record | self record: record ].
 	^ self fenceStatement
+]
+
+{ #category : #restoring }
+TesseraAuthority >> keep: aMachineId of: aGroup in: aLineage as: aKind digest: aDigestOrNil caller: aCallerIdentity key: aKey [
+	"The deployment says whether the state of that voter of the fenced lineage aLineage is retained (TesseraLineages keepingOf:in:as:digest:caller:key:at:): only what is recorded so is read by a reconciliation (§6.4.3, 'A record of what was kept'). An act of whoever may order a restoration. Answers aMachineId."
+	self checkRestorer: aCallerIdentity.
+	(lineages keepingOf: { aGroup. aMachineId } in: aLineage as: aKind digest: aDigestOrNil caller: aCallerIdentity key: aKey at: clock) ifNotNil: [ :record | self record: record ].
+	^ aMachineId
 ]
 
 { #category : #restoring }
@@ -1031,7 +1038,7 @@ TesseraAuthority >> lineages [
 
 { #category : #journal }
 TesseraAuthority >> applyLineage: aRecord [
-	"A record of the lineages, 120 to 127, is theirs to apply; with 123 my own state passes from the lineage it fences to the one that takes its place."
+	"A record of the lineages, 120 to 128, is theirs to apply; with 123 my own state passes from the lineage it fences to the one that takes its place."
 	| guard |
 	guard := self guardEndsAt.
 	self observe: (aRecord at: 2).
@@ -1075,13 +1082,13 @@ TesseraAuthority >> lineageBegan [
 
 { #category : #restoring }
 TesseraAuthority >> standingOfLineages [
-	"What an operator is told before and between the steps of a restoration: { my lineage. the one reserved, or nil. every lineage { number. serving epoch. fence or nil. whether its baseline is declared. whether its body is kept. its groups { number. machines. digest of the backup it starts from, or nil } each }. the usable backups, the newest at most that number (TesseraLineages usableBackups). how many there are. the empty places of my lineage, { group. machine } each. the homes that no usable backup holds. how many microseconds it takes until nothing of a fenced lineage can hold a lease. whether a fence for the reserved lineage would not be refused for a home created since the reservation }."
+	"What an operator is told before and between the steps of a restoration: { my lineage. the one reserved, or nil. every lineage { number. serving epoch. fence or nil. whether its baseline is declared. whether its body is kept. its groups { number. machines. digest of the backup it starts from, or nil } each }. the usable backups, the newest at most that number (TesseraLineages usableBackups). how many there are. the empty places of my lineage, { group. machine } each. the homes that no usable backup holds. how many microseconds it takes until nothing of a fenced lineage can hold a lease. whether a fence for the reserved lineage would not be refused for a home created since the reservation. of each fenced lineage, ascending, { number. what is kept of its voters (TesseraLineages keptOf:). { group. the index after which its log began } each } }."
 	| usable held |
 	self checkAvailable.
 	usable := lineages usableBackups.
 	held := Set new.
 	usable do: [ :each | held addAll: each last ].
-	^ {
+	^ self readOnly: {
 		lineage.
 		lineages reserved.
 		(lineages all collect: [ :each | {
@@ -1096,7 +1103,14 @@ TesseraAuthority >> standingOfLineages [
 		(lineages emptyPlacesAt: clock) asArray.
 		(incarnations keys reject: [ :each | held includes: each ]) asArray sorted: [ :a :b | a <= b ].
 		0 max: lineages activationAt - clock.
-		lineages reserved notNil and: [ self reservationIsCurrent ] }
+		lineages reserved notNil and: [ self reservationIsCurrent ].
+		(lineages fenced collect: [ :each | { each number. lineages keptOf: each number. (each groups collect: [ :group | { group first. lineages beginningOf: group } ]) asArray } ]) asArray }
+]
+
+{ #category : #private }
+TesseraAuthority >> readOnly: aStructure [
+	"aStructure read-only at every level, as an answer has to be to leave an actor."
+	^ aStructure isArray ifTrue: [ (aStructure collect: [ :each | self readOnly: each ]) asArray asReadOnlyCopy ] ifFalse: [ aStructure ]
 ]
 
 { #category : #restoring }

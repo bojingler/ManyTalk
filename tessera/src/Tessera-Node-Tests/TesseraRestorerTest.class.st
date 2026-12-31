@@ -59,6 +59,77 @@ TesseraRestorerTest >> grantALease [
 ]
 
 { #category : #helpers }
+TesseraRestorerTest >> grantALeaseOn: aStorage [
+	"node-2, a voter of lineage 1, is given a lease for its log on aStorage."
+	| store link |
+	self expect: 'node-2'.
+	store := self storeOf: 'node-2' number: 1.
+	self ask: store.
+	link := self channelOf: store.
+	link write: (TesseraAuthorityWire leaseRequest: { 'node-2' utf8Encoded. 1. ByteArray new: 16. aStorage }).
+	self stepUntil: [ link nextPayload notNil ]
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> testWhatIsKeptOfTheOldVotersIsSaid [
+	"Once no old lease can be in force, the operator says of each old voter what became of its state; what does not read whole, or is another voter's, is not taken for kept."
+	| kept old link var chief var words path refusal |
+	self prepare; backUp.
+	kept := TesseraMemoryDisk empty.
+	path := 'node-2/raft'.
+	old := TesseraFileStore node: 2 disk: kept prefix: path segmentBytes: 400 quota: 1000000.
+	old homes: #(1); attach: 1.
+	1 to: 5 do: [ :i | old append: (TesseraLogEntry group: #[7 7] term: 1 index: i home: 1 type: #noOp payload: #[1]) by: 1 ].
+	TesseraFileStore node: 3 disk: kept prefix: 'node-3/raft' segmentBytes: 400 quota: 1000000.
+	self grantALeaseOn: old storageId.
+	link := self callerNamed: 'chief'.
+	chief := self restorerOver: link.
+	refusal := [ :name :lineage :where | [ chief keep: name of: 1 lineage: lineage on: kept at: where copied: false ] on: TesseraAuthorityRefused do: [ :e | e return: e messageText ] ].
+	self upToTheFence: chief.
+	self assert: (refusal value: 'node-2' value: 1 value: path) equals: 'no fenced lineage 1 with node-2 in its group 1'.
+	self deny: (chief standing includesSubstring: 'nothing said yet').
+	chief endLineage: 1 for: 2.
+	self untilEnded: link.
+	chief := self restorerOver: (self nextNamed: 'chief' roles: nil).
+	words := refusal value: 'node-2' value: 1 value: path.
+	self assert: (words beginsWith: 'a lease of a fenced lineage may last another ') description: words.
+	loop letPass: 20000000.
+	words := chief standing.
+	self assert: (words includesSubstring: '  group 1 on node-1, node-2, node-3; nothing said yet of node-1, node-2, node-3') description: words.
+	self assert: (refusal value: 'node-9' value: 1 value: path) equals: 'no fenced lineage 1 with node-9 in its group 1'.
+	self assert: (refusal value: 'node-2' value: 2 value: path) equals: 'no fenced lineage 2 with node-2 in its group 1'.
+	words := refusal value: 'node-2' value: 1 value: 'node-3/raft'.
+	self assert: (words endsWith: 'a file of it is damaged, missing or another node''s') description: words.
+	TesseraFileStore node: 2 disk: kept prefix: 'emptied/raft' segmentBytes: 400 quota: 1000000.
+	words := refusal value: 'node-2' value: 1 value: 'emptied/raft'.
+	self assert: (words endsWith: 'it is another storage than the one that the authority gave leases to') description: words.
+	words := refusal value: 'node-2' value: 1 value: 'node-2/other'.
+	self assert: (words endsWith: 'no voter wrote there') description: words.
+	words := refusal value: 'node-3' value: 1 value: 'node-3/raft'.
+	self assert: (words endsWith: 'it is another storage than the one that the authority gave leases to') description: words.
+	kept damage: path , '/log/' , (kept list: path , '/log') first key at: 40.
+	words := refusal value: 'node-2' value: 1 value: path.
+	self assert: (words endsWith: 'a file of it is damaged, missing or another node''s') description: words.
+	words := chief standing.
+	self assert: (words includesSubstring: 'nothing said yet of node-1, node-2, node-3') description: words.
+	kept damage: path , '/log/' , (kept list: path , '/log') first key at: 40.
+	words := chief keep: 'node-2' of: 1 lineage: 1 on: kept at: path copied: false.
+	self assert: words equals: 'node-2 of group 1 is kept in place: its log from entry 1 to 5'.
+	self assert: (chief lost: 'node-1' of: 1 lineage: 1) equals: 'node-1 of group 1 is not kept'.
+	words := chief standing.
+	self assert: (words includesSubstring: '; kept in place: node-2; not kept: node-1; nothing said yet of node-3') description: words.
+	self assert: ((TesseraKeptDirectory on: kept at: path node: 2) voterRecordedAs: ((authority lineages keptOf: 1) at: 2)) isRead.
+	chief lost: 'node-2' of: 1 lineage: 1.
+	self assert: ((TesseraKeptDirectory on: kept at: path node: 2) voterRecordedAs: ((authority lineages keptOf: 1) at: 2)) reason equals: #notRetained.
+	chief keep: 'node-2' of: 1 lineage: 1 on: kept at: path copied: false.
+	words := chief standing.
+	self assert: (words includesSubstring: '; kept in place: node-2; not kept: node-1') description: 'said, taken back, and said again: ' , words.
+	chief keep: 'node-2' of: 1 lineage: 1 on: kept at: path copied: true.
+	words := chief standing.
+	self assert: (words includesSubstring: '; kept as a copy: node-2; not kept: node-1; nothing said yet of node-3') description: words
+]
+
+{ #category : #helpers }
 TesseraRestorerTest >> newGroup [
 	^ { { 2. #('node-4' 'node-5' 'node-6'). TesseraTce hexOf: digest } }
 ]
@@ -159,7 +230,7 @@ TesseraRestorerTest >> testNobodyElseTakesAStep [
 	size := authority journal size.
 	steps := {
 		{ #reserve. { 1. #() } }. { #makeIssuer. nil }. { #beginIssuer. nil }. { #fence. { 1. 2 } }. { #recover. { 2. 2. #[1] } }.
-		{ #declare. { 2. #() } }. { #destroy. digest }. { #standing. nil } }.
+		{ #declare. { 2. #() } }. { #destroy. digest }. { #standing. nil }. { #keep. { 1. 1. #[1]. 0. nil } } }.
 	steps do: [ :each |
 		self assert: (self step: each first argument: each last on: ops) equals: 'this caller is not authorized to order a restoration'.
 		self assert: (self step: each first argument: each last on: keeper) equals: 'this caller is not authorized to order a restoration'.
@@ -170,7 +241,12 @@ TesseraRestorerTest >> testNobodyElseTakesAStep [
 	replica := 'a step that only a machine of that group takes'.
 	self assert: (self step: #confirm argument: { 1. self storageOf: 'ops' } on: ops) equals: replica.
 	self assert: (self step: #show argument: { 1. self storageOf: 'ops' } on: keeper) equals: replica.
-	self assert: { authority journal size - size. authority lineage. authority lineages reserved } equals: { 0. 1. nil }
+	self assert: { authority journal size - size. authority lineage. authority lineages reserved } equals: { 0. 1. nil }.
+	{ ops. node } do: [ :link | | var answer |
+		link write: (TesseraAuthorityWire stepRequest: #standing argument: nil key: #[]).
+		answer := nil.
+		self stepUntil: [ (answer := link nextPayload) notNil ].
+		self assert: ((TesseraAuthorityWire answerFrom: answer) copyFrom: 1 to: 2) equals: { #refused. 'standing' utf8Encoded } ]
 ]
 
 { #category : #tests }

@@ -38,7 +38,7 @@ TesseraAuthorityLoop >> answerTo: aPayload from: aLink [
 	refusal := TesseraWireRoles refusalOfAuthorityRequest: request over: aLink channel group: self group.
 	refusal isNil ifFalse: [
 		self note: { #refused. aLink peerMachine. selector }.
-		^ TesseraAuthorityWire refusedBytes: (selector = #lease: ifTrue: [ (request at: 2) first at: 3 ] ifFalse: [ nil ]) text: refusal ].
+		^ TesseraAuthorityWire refusedBytes: (selector = #lease: ifTrue: [ (request at: 2) first at: 3 ] ifFalse: [ selector = #step: ifTrue: [ TesseraAuthorityWire nameOfStep: (request at: 2) first first ] ifFalse: [ nil ] ]) text: refusal ].
 	selector = #deployment ifTrue: [ ^ self refusing: nil during: [ TesseraAuthorityWire factsBytes: ((request at: 2) isEmpty ifTrue: [ self facts ] ifFalse: [ authority lineageFactsOf: home ]) ] ].
 	selector = #renew ifTrue: [ ^ self renew: aLink staying: ((request at: 2) notEmpty and: [ (request at: 2) first ]) rotating: (request at: 2) size = 2 ].
 	argument := (request at: 2) first.
@@ -526,7 +526,7 @@ TesseraAuthorityLoop >> speakOver: someConnections [
 TesseraAuthorityLoop >> step: aStep from: aLink [
 	"The answer to a step of a restoration, asked on aLink, my clock moved on first (TesseraRestorationDesk)."
 	self note: { #step. aLink peerMachine. aStep first }.
-	^ self refusing: nil during: [
+	^ self refusing: (TesseraAuthorityWire nameOfStep: aStep first) during: [
 		authority closeExpiredAt: self reading.
 		(TesseraRestorationDesk
 			authority: authority

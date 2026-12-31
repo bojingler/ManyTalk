@@ -216,7 +216,7 @@ TesseraAuthorityLoopTest >> waitUntil: aBlock millis: milliseconds [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testTheDeploymentsFactsAreCachedForANodesRestart [
-	"A node asks the authority's process for the deployment's facts once and caches them in its data directory (TesseraNodeMain deploymentFactsAt:machine:role:over:disk:), so that it starts again while the authority is down (§7.2 L2401); a cache of another deployment and a damaged one are refused."
+	"A node asks the authority's process for the deployment's facts once and caches them in its data directory (TesseraNodeMain deploymentFactsAt:machine:role:over:disk:homes:), so that it starts again while the authority is down (§7.2 L2401); a cache of another deployment and a damaged one are refused."
 	| disk facts connections |
 	disk := TesseraMemoryDisk empty.
 	connections := TesseraTestDeployment connectionsOf: 'node-1' deployment: 'tessera-loop'.
@@ -228,6 +228,20 @@ TesseraAuthorityLoopTest >> testTheDeploymentsFactsAreCachedForANodesRestart [
 	self should: [ self factsOver: (TesseraTestDeployment connectionsOf: 'node-1' deployment: 'another') disk: disk ] raise: TesseraAuthorityRefused.
 	disk damage: TesseraNodeMain factsPath at: 30.
 	self should: [ self factsOver: connections disk: disk ] raise: TesseraAuthorityRefused
+]
+
+{ #category : #tests }
+TesseraAuthorityLoopTest >> testFactsOlderThanAHomeAreAskedForAgain [
+	"A home was added, and the node is told of one more than its cached facts name (the guide, 'Adding a home'): it asks the authority again, and keeps what it hears. The cache differs from what the authority says in the leases' duration, by which I tell them apart."
+	| disk facts connections older |
+	disk := TesseraMemoryDisk empty.
+	connections := TesseraTestDeployment connectionsOf: 'node-1' deployment: 'tessera-loop'.
+	facts := self factsOver: connections disk: disk.
+	older := ((1 to: facts size) collect: [ :i | i = 11 ifTrue: [ 77 ] ifFalse: [ facts at: i ] ]) asArray.
+	TesseraNodeMain keep: older on: disk.
+	self assert: ((self factsOver: connections disk: disk homes: 1) at: 11) equals: 77.
+	self assert: ((self factsOver: connections disk: disk homes: 2) at: 11) equals: (facts at: 11).
+	self assert: ((self factsOver: connections disk: disk homes: 1) at: 11) equals: (facts at: 11)
 ]
 
 { #category : #tests }
@@ -327,13 +341,19 @@ TesseraAuthorityLoopTest >> testNobodyAsksForAnother [
 
 { #category : #helpers }
 TesseraAuthorityLoopTest >> factsOver: someConnections disk: aDisk [
-	"The deployment's facts as node-1 takes them at its start."
+	^ self factsOver: someConnections disk: aDisk homes: 1
+]
+
+{ #category : #helpers }
+TesseraAuthorityLoopTest >> factsOver: someConnections disk: aDisk homes: aCount [
+	"The deployment's facts as node-1, told of so many homes, takes them at its start."
 	^ TesseraNodeMain
 		deploymentFactsAt: self port
 		machine: TesseraTestDeployment authorityMachine
 		role: (TesseraTestDeployment roleOf: 'node-1')
 		over: someConnections
 		disk: aDisk
+		homes: aCount
 ]
 
 { #category : #tests }
