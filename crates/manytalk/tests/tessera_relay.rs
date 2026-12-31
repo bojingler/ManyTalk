@@ -315,16 +315,21 @@ fn record(kind: u8, payload: &[u8]) -> Vec<u8> {
 }
 
 /// The relay itself: it passes both directions on and records them, and does each thing it is told.
+///
+/// No machine is too slow for it. What must come is waited for ([`SOON`]); what the relay counts or
+/// notices after it gave something is waited for too; that nothing came follows from what came after
+/// it; and of a time only the least is asked, which a busy machine makes longer.
 #[test]
 fn the_relay_does_what_it_is_told() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
     let relay = Relay::to(listener.local_addr().unwrap().port());
     let pair = || {
         let near = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
-        let (far, _) = listener.accept().unwrap();
+        let (far, _) = within(SOON, "the relay's connection", || listener.accept().ok());
+        far.set_nonblocking(false).unwrap();
         for end in [&near, &far] {
-            end.set_read_timeout(Some(Duration::from_millis(300)))
-                .unwrap();
+            end.set_read_timeout(Some(SOON)).unwrap();
         }
         (near, far)
     };
@@ -348,26 +353,25 @@ fn the_relay_does_what_it_is_told() {
     let link = relay.links()[0].clone();
     assert_eq!(link.recorded(Way::Up), all);
     assert_eq!(link.recorded(Way::Down), b"plain");
-    // The relay counts a byte after it gave it, so that its reader may be sooner than the count.
-    let began = Instant::now();
-    while link.passed(Way::Up) < all.len() as u64 && began.elapsed() < SOON {
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    // It records a byte before it gives it, and counts it afterwards: its reader may be sooner.
+    let counted = |bytes: usize| (link.passed(Way::Up) >= bytes as u64).then_some(());
+    within(SOON, "the count of what went on", || counted(all.len()));
     assert_eq!(link.passed(Way::Up), all.len() as u64);
     assert_eq!(relay.open().len(), 1);
 
-    // A stall of one direction leaves the other, holds what comes and tells nobody of an end.
+    // A stall of one direction leaves the other, holds what comes and tells nobody of an end. It holds
+    // whatever is written after it was told. One thread carries a direction and notices its end: when
+    // it has noticed that, it had the record before, and would have counted it had it gone on. The end
+    // was not told either, or the record could not arrive after the release.
     relay.stall(&[Way::Up]);
-    std::thread::sleep(Duration::from_millis(50));
     near.write_all(&one).unwrap();
-    assert!(take(&mut far, 1).is_err());
     far.write_all(b"still").unwrap();
     assert_eq!(take(&mut near, 5).unwrap(), b"still");
     drop(near);
-    assert!(
-        take(&mut far, 1).is_err_and(|error| error.kind() != std::io::ErrorKind::UnexpectedEof)
-    );
-    assert_eq!(link.ended().map(|(way, _)| way), Some(Way::Up));
+    let (way, _) = within(SOON, "the end of a side", || link.ended());
+    assert_eq!(way, Way::Up);
+    assert_eq!(link.recorded(Way::Up), [&all[..], &one].concat());
+    assert_eq!(link.passed(Way::Up), all.len() as u64, "it is held");
     relay.release();
     assert_eq!(take(&mut far, one.len()).unwrap(), one);
     assert_eq!(far.read(&mut [0]).unwrap(), 0, "and then the end");
@@ -382,11 +386,13 @@ fn the_relay_does_what_it_is_told() {
         let (mut near, mut far) = pair();
         near.write_all(&[&one[..], &two].concat()).unwrap();
         assert_eq!(take(&mut far, wanted.len()).unwrap(), wanted, "{act:?}");
-        assert_eq!(
-            matches!(far.read(&mut [0]), Ok(0)),
-            act == Act::Cut(6),
-            "{act:?}"
-        );
+        if act == Act::Cut(6) {
+            assert_eq!(far.read(&mut [0]).unwrap(), 0, "{act:?}: and then the end");
+        } else {
+            // Nothing more came, and no end: what comes next is the next record.
+            near.write_all(&three).unwrap();
+            assert_eq!(take(&mut far, three.len()).unwrap(), three, "{act:?}");
+        }
     }
     relay.rule(|_, bytes| {
         bytes[5] ^= 1;
@@ -414,18 +420,16 @@ fn the_relay_does_what_it_is_told() {
     assert!(began.elapsed() >= Duration::from_millis(40), "eight pauses");
     relay.pieces(0, Duration::ZERO);
 
-    // Slower once the channel is open: what opens it would take half a minute at a byte a second.
+    // Slower once the channel is open: at a byte a second each part of what opens it, more than a
+    // thousand bytes, would take far longer than its reader waits.
     let (mut near, mut far) = pair();
-    for end in [&near, &far] {
-        let patience = Some(Duration::from_secs(10));
-        end.set_read_timeout(patience).unwrap();
-    }
     relay.slow_once_open(1);
-    for part in [&one, &two] {
+    let parts = [record(23, &[1; 1000]), record(23, &[2; 1000])];
+    for part in &parts {
         near.write_all(part).unwrap();
         assert_eq!(take(&mut far, part.len()).unwrap(), *part);
     }
-    for part in [&one, &two] {
+    for part in &parts {
         far.write_all(part).unwrap();
         assert_eq!(take(&mut near, part.len()).unwrap(), *part);
     }
@@ -442,7 +446,12 @@ fn the_relay_does_what_it_is_told() {
     // Nobody passes: a connection ends as soon as it is made; those there are, when they are cut.
     relay.refuse(true);
     let mut refused = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
-    assert!(matches!(refused.read(&mut [0]), Ok(0) | Err(_)));
+    refused.set_read_timeout(Some(SOON)).unwrap();
+    let end = refused.read(&mut [0]);
+    assert!(
+        matches!(&end, Ok(0)) || end.as_ref().is_err_and(was_ended),
+        "{end:?}"
+    );
     relay.cut();
     assert!(matches!(far.read(&mut [0]), Ok(0)));
 }
@@ -1136,8 +1145,13 @@ fn a_node_that_only_listens_finds_a_forgotten_path() {
     with_group("listening", |mut group| {
         let node = (group.call() + 1) % 3;
         let relay = &group.authority[node + 1];
-        let (before, held) = (relay.links().len(), relay.open().len());
-        assert_eq!(held, 2, "node {} at the authority", node + 1);
+        // The keeper's channel and the lease's, each once it carries messages.
+        within(SOON, "both channels to the authority", || {
+            let open = relay.open();
+            let used = open.iter().filter(|link| link.carried_messages());
+            (used.count() == 2).then_some(())
+        });
+        let before = relay.links().len();
         relay.stall_present(&Way::BOTH);
         let since = Instant::now();
         let quiet = Duration::from_secs(30);
@@ -1280,10 +1294,10 @@ fn a_large_opening_in_pieces_succeeds_or_ends_at_the_deadline() {
             assert!(end.rest().is_empty(), "nothing was answered");
             let lasted = within(SOON, "its end", || link.lasted());
             println!("the largest message in pieces of {size}: {lasted:?}");
-            assert!(
-                sent.is_some() && link.passed(Way::Up) > u64::from(bound),
-                "read whole"
-            );
+            assert!(sent.is_some(), "sent whole");
+            within(SOON, "all of it read", || {
+                (link.passed(Way::Up) > u64::from(bound)).then_some(())
+            });
             assert!(lasted < OPENING * 9 / 10, "{lasted:?}: before the deadline");
         }
         // 1,460 bytes at a time, 600 ms apart: the opening message alone would take 14 s.
