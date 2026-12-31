@@ -134,7 +134,7 @@ what 0.10.0 leaves; and the extensions last.
   on: a restart, a value, the message sent again after its method is defined, or giving up (D243);
 - a failed assertion in a child counted as a failure of the test, a real error beside it as an error (D245), and results
   that name the child and its error;
-- **the known deviations of stage 10** ([the statement](conformance.md#the-known-deviations-stage-10) has their 95 rows), what
+- **the known deviations of stage 10** ([the statement](conformance.md#the-known-deviations-stage-10) has their 96 rows), what
   is left of the ten cases that D221 put off, in this order (D265), each part with an estimate of its cost before it begins:
   1. a changed class layout reaches the instances that exist (§28.3; 8 rows);
   2. transfers, each step built on the one before: a transfer judged by its whole unit (§4.17; 22), a message that

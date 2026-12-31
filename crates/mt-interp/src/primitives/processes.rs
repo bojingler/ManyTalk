@@ -201,8 +201,8 @@ pub fn process_set_name(
     let receiver = call.receiver(process);
     // Another worker reads the name without a lock: it finds the copy's bytes behind the slot.
     fence(Ordering::Release);
-    // C.11 bookkeeping: the running process's own name, per-process state that the entry
-    // checkpoint copies and a retry or an abort restores wholesale (ADR-019 C.4), never undo-logged.
+    // C.11 bookkeeping: the running process's own name, a label for diagnosis (§4.9). It is no part of the
+    // transactional state: never undo-logged, nor held by the entry checkpoint, so it stays after an abort.
     rt_set_bookkeeping_slot(heap, receiver, process_object::NAME, copy)?;
     ret(receiver)
 }
