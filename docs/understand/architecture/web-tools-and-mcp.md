@@ -425,8 +425,7 @@ The endpoint's loop (`serveFrom:`, `McpHttp >> serveRound`) and each workspace's
   the session's backstops) and allocates nothing; until 0.8.1 it woke 37 to 90 times a second and
   allocated 240 to 306 million words an hour (ADR-035's notes of the slice).
 
-A browser tab's session and an HTTP exchange's connection task still poll their sockets, and an
-idle parallel executor still looks for work every 2 ms.
+A browser tab's session and an HTTP exchange's connection task still poll their sockets.
 
 ### The stdio host
 

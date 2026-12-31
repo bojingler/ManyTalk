@@ -106,6 +106,40 @@ const IDLE_SPINS: u32 = 512;
 /// measurements showed).
 const SPINNERS_MAX: usize = 4;
 
+/// Parallel mode: how long a worker that ran out of work waits between two looks while it still
+/// looks ([`IDLE_LOOKS`]), and the least wait for the idle trigger's decision.
+const IDLE_SLICE: Duration = Duration::from_millis(2);
+
+/// Parallel mode: the looks a worker makes, one each [`IDLE_SLICE`], before it sleeps until it is
+/// woken (ADR-011, "An idle worker sleeps until it is woken"): some 32 ms, so that a busy system,
+/// whose workers are idle for moments, meets nothing but these. None in the test build
+/// `idle-events-only`, where every wait is the long one from the first on.
+const IDLE_LOOKS: u32 = if cfg!(feature = "idle-events-only") {
+    0
+} else {
+    16
+};
+
+/// [`IDLE_LOOKS`] for a host's worker, which looks for a deadlock after a wait that brought nothing:
+/// one in the test build, since the others may have gone to sleep before it.
+const HOST_LOOKS: u32 = if cfg!(feature = "idle-events-only") {
+    1
+} else {
+    IDLE_LOOKS
+};
+
+/// Parallel mode: the longest sleep of a worker that nobody wakes. A backstop alone: whatever gives
+/// a worker something to do wakes one. Minutes in the test build `idle-events-only`, so that a
+/// wake that is lost shows as a hang and not as a second lost.
+const IDLE_BACKSTOP: Duration = if cfg!(feature = "idle-events-only") {
+    Duration::from_secs(600)
+} else {
+    Duration::from_secs(1)
+};
+
+/// [`IdleWorkers::attended`]: nobody has a deadline to wake for.
+const UNATTENDED: u64 = u64::MAX;
+
 /// [`ProcessSlot::queue_at`]: the process sits in its pool's injection queue.
 const AT_INJECTOR: u32 = u32::MAX;
 /// [`ProcessSlot::queue_at`]: the process is in no queue the scheduler recorded.
@@ -686,7 +720,7 @@ struct RunQueue {
 }
 
 /// The locked [`RunQueue`]; dropping it publishes the length (sequentially consistent, the
-/// half of the lost-wake protocol a pusher contributes: see [`Scheduler::idle_parallel`]).
+/// half of the lost-wake protocol a pusher contributes: see [`Scheduler::wait_for_work`]).
 struct RunQueueGuard<'a> {
     guard: MutexGuard<'a, Queues>,
     len: &'a AtomicUsize,
@@ -790,13 +824,35 @@ impl WorkDeque {
 /// spins: a spinning worker finds the pushed process itself. The last spinner that finds work
 /// wakes one sleeper to spin in its place, so the wake is paid off the pusher's path (the
 /// spinning-thread chain of work-stealing runtimes).
+///
+/// **How long a worker sleeps** ([`Scheduler::wait_for_work`]). Its first [`IDLE_LOOKS`] waits in a
+/// row that bring nothing are slices of 2 ms. After them it sleeps until it is woken, and only the
+/// one that keeps the earliest deadline ([`attended`](Self::attended)) sets itself a time. So an
+/// image that rests costs next to nothing, with any number of workers.
 struct IdleWorkers {
     bits: Box<[AtomicU64]>,
     sleeping: Box<[AtomicBool]>,
-    /// Whether the worker's last idle wait slept its whole slice without being claimed or
-    /// finding work: it then sleeps at once next time instead of polling first, so a worker idle
-    /// for long costs no spinning.
-    dozing: Box<[AtomicBool]>,
+    /// The worker's idle waits in a row that slept to their end without being claimed or finding
+    /// work. From the first on it sleeps at once instead of polling, so a worker idle for long
+    /// costs no spinning; from [`IDLE_LOOKS`] on it sleeps until it is woken.
+    fruitless: Box<[AtomicU32]>,
+    /// Workers of each pool (by `PoolId`) in their long sleep, or about to begin it.
+    asleep: Padded<[AtomicUsize; 2]>,
+    /// Workers that wait for a slice and look again after it (none while a worker polls: a busy
+    /// system pays nothing for the count).
+    looking: Padded<AtomicUsize>,
+    /// The earliest deadline a waiting worker will wake for, in nanoseconds after the scheduler's
+    /// origin; [`UNATTENDED`] for none. A worker that goes to sleep and finds an earlier one keeps
+    /// that; one that wakes takes its own away ([`Scheduler::hand_deadlines_on`]).
+    attended: AtomicU64,
+    /// Raised before workers are woken for something that no queue shows: a stop, a host's process
+    /// settled, the last process gone, a deadlock to look for. A worker's executor reads it, looks
+    /// at those then, and doesn't sleep when it has changed meanwhile.
+    stirs: AtomicU64,
+    /// The same for the hosts' workers alone, which look for a deadlock.
+    host_stirs: AtomicU64,
+    /// The workers whose loop is a host's, which looks for a deadlock when a wait brought nothing.
+    hosts: Box<[AtomicBool]>,
     threads: Box<[OnceLock<Thread>]>,
     rotor: Padded<AtomicUsize>,
     /// Workers of each pool (by `PoolId`) polling for work right now.
@@ -810,7 +866,13 @@ impl IdleWorkers {
                 .map(|_| AtomicU64::new(0))
                 .collect(),
             sleeping: (0..workers).map(|_| AtomicBool::new(false)).collect(),
-            dozing: (0..workers).map(|_| AtomicBool::new(false)).collect(),
+            fruitless: (0..workers).map(|_| AtomicU32::new(0)).collect(),
+            asleep: Padded([AtomicUsize::new(0), AtomicUsize::new(0)]),
+            looking: Padded(AtomicUsize::new(0)),
+            attended: AtomicU64::new(UNATTENDED),
+            stirs: AtomicU64::new(0),
+            host_stirs: AtomicU64::new(0),
+            hosts: (0..workers).map(|_| AtomicBool::new(false)).collect(),
             threads: (0..workers).map(|_| OnceLock::new()).collect(),
             rotor: Padded(AtomicUsize::new(0)),
             spinning: Padded([AtomicUsize::new(0), AtomicUsize::new(0)]),
@@ -819,6 +881,16 @@ impl IdleWorkers {
 
     fn spinners(&self, pool: PoolId) -> &AtomicUsize {
         &self.spinning[usize::from(pool.0.min(1))]
+    }
+
+    /// The pool's workers in their long sleep.
+    fn asleep(&self, pool: PoolId) -> &AtomicUsize {
+        &self.asleep[usize::from(pool.0.min(1))]
+    }
+
+    /// Whether any worker is in its long sleep, or about to begin it.
+    fn any_asleep(&self) -> bool {
+        self.asleep.iter().any(|n| n.load(Ordering::SeqCst) > 0)
     }
 
     fn bit(w: usize) -> (usize, u64) {
@@ -886,8 +958,19 @@ impl IdleWorkers {
         }
     }
 
+    /// Unparks the hosts' workers that sleep (a deadlock is theirs to report).
+    fn rouse_hosts(&self, except: Option<usize>) {
+        self.host_stirs.fetch_add(1, Ordering::SeqCst);
+        for (w, host) in self.hosts.iter().enumerate() {
+            if Some(w) != except && host.load(Ordering::SeqCst) {
+                self.rouse(w);
+            }
+        }
+    }
+
     /// Unparks every registered worker (shutdown, quiescence, a host's process settled).
     fn rouse_all(&self) {
+        self.stirs.fetch_add(1, Ordering::SeqCst);
         for (w, thread) in self.threads.iter().enumerate() {
             if self.sleeping[w].load(Ordering::SeqCst)
                 && let Some(thread) = thread.get()
@@ -954,6 +1037,23 @@ impl StalledWorkers {
     /// Whether any worker in `range` is marked: the look (one relaxed load per 64 workers).
     fn any_in(&self, range: std::ops::Range<usize>) -> bool {
         any_bit_in(range, |word| self.bits[word].load(Ordering::Relaxed))
+    }
+}
+
+/// How a worker's idle wait ended ([`Scheduler::wait_for_work`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waited {
+    /// It polled and found work, or was handed some.
+    Polled,
+    /// It slept, or was about to, and there is work now.
+    Woken,
+    /// It slept, or was about to, and there is no work.
+    Nothing,
+}
+
+impl Waited {
+    fn slept(work: bool) -> Waited {
+        if work { Waited::Woken } else { Waited::Nothing }
     }
 }
 
@@ -1301,6 +1401,8 @@ pub struct Scheduler {
     metered: Padded<AtomicU64>,
     /// The steps the metered process has run since.
     metered_steps: Padded<AtomicU64>,
+    /// The count at which the host that waits for the metered process is woken.
+    metered_budget: AtomicU64,
     /// Windows' timer thread (ADR-026 B.4; the owner's decision D62): started at the first
     /// deadline a park registers on the monotonic clock of a scheduler shared through
     /// [`Scheduler::shared`], ended and joined when the scheduler is dropped (`timer_thread`).
@@ -1446,6 +1548,7 @@ impl Scheduler {
             }),
             metered: Padded(AtomicU64::new(0)),
             metered_steps: Padded(AtomicU64::new(0)),
+            metered_budget: AtomicU64::new(u64::MAX),
             #[cfg(windows)]
             timer_thread: timer_thread::TimerThread::new(),
             quiet: None,
@@ -1916,16 +2019,23 @@ impl Scheduler {
         let tick = deque.ticks.fetch_add(1, Ordering::Relaxed);
         if tick % INJECTOR_EVERY == 0 {
             let stalled_first = tick / INJECTOR_EVERY % 2 == 1;
-            if stalled_first && let Some(pid) = self.steal_stalled(me, pool, tick) {
-                return Some(pid);
+            let mut picked = None;
+            if stalled_first {
+                picked = self.steal_stalled(me, pool, tick);
             }
-            if injector.len() > 0
-                && let Some(pid) = self.take_injected(injector, me)
-            {
-                return Some(pid);
+            if picked.is_none() && injector.len() > 0 {
+                picked = self.take_injected(injector, me);
             }
-            if !stalled_first && let Some(pid) = self.steal_stalled(me, pool, tick) {
-                return Some(pid);
+            if picked.is_none() && !stalled_first {
+                picked = self.steal_stalled(me, pool, tick);
+            }
+            if picked.is_some() {
+                // What the own deque holds may be a process that was requeued alone, for which
+                // nobody was woken since this worker was to run it next.
+                if self.idle.asleep(pool).load(Ordering::SeqCst) > 0 && deque.queue.len() > 0 {
+                    self.wake_one(pool, Some(me));
+                }
+                return picked;
             }
         }
         if deque.queue.len() > 0 {
@@ -2350,10 +2460,13 @@ impl Scheduler {
 
     /// Counts the steps of `pid` from now on, whichever worker runs it
     /// ([`count_steps`](Self::count_steps)), from 0; `None` counts no process's. One process at a
-    /// time: the one a host waits for with a budget of its own steps (`Executor::run_until_own`).
-    pub fn meter(&self, pid: Option<Pid>) {
+    /// time: the one a host waits for with a `budget` of its own steps (`Executor::run_until_own`).
+    /// The worker that counts the last of them wakes the host.
+    pub fn meter(&self, pid: Option<Pid>, budget: Option<u64>) {
         self.metered.store(0, Ordering::Relaxed);
         self.metered_steps.store(0, Ordering::Relaxed);
+        self.metered_budget
+            .store(budget.unwrap_or(u64::MAX), Ordering::Relaxed);
         self.metered
             .store(pid.map_or(0, |pid| pid.0), Ordering::Relaxed);
     }
@@ -2363,7 +2476,11 @@ impl Scheduler {
     /// process, so whoever sees it settled sees all its steps.
     pub fn count_steps(&self, pid: Pid, steps: u64) {
         if self.metered.load(Ordering::Relaxed) == pid.0 {
-            self.metered_steps.fetch_add(steps, Ordering::Relaxed);
+            let before = self.metered_steps.fetch_add(steps, Ordering::Relaxed);
+            let budget = self.metered_budget.load(Ordering::Relaxed);
+            if before < budget && before.saturating_add(steps) >= budget {
+                self.idle.rouse_hosts(self.current_worker());
+            }
         }
     }
 
@@ -2424,7 +2541,8 @@ impl Scheduler {
                 timers.push(Reverse((deadline, pid)));
                 earliest
             };
-            self.timer_count.fetch_add(1, Ordering::AcqRel);
+            // Before the look at who sleeps (`hand_deadlines_on`), in the one order.
+            self.timer_count.fetch_add(1, Ordering::SeqCst);
             #[cfg(windows)]
             if self.clock == Clock::Monotonic {
                 self.timer_thread.registered(earliest);
@@ -3245,56 +3363,244 @@ impl Scheduler {
                 .any(|v| self.deques[v].queue.len() > 0)
     }
 
-    /// Parallel mode's idle wait (ADR-011 A.2, the lost-wake protocol): the worker announces
-    /// itself idle, polls for work for a few tens of microseconds, then sleeps on its own thread
-    /// until a push claims and unparks it or `timeout` passes (the 2 ms slice in which timers
-    /// fire). The announcement and a pusher's queue length are both sequentially consistent:
-    /// either the worker's last look sees the pushed process, or the pusher sees the
-    /// announcement and wakes the worker, and an unpark that comes before the park makes the
-    /// park return at once.
-    fn idle_parallel(&self, w: usize, timeout: Duration) -> bool {
-        let pool = self.deques[w].pool;
-        self.idle.announce(w);
-        let spinners = self.idle.spinners(pool);
-        if !self.idle.dozing[w].load(Ordering::Relaxed)
-            && spinners.fetch_add(1, Ordering::SeqCst) >= SPINNERS_MAX
+    /// The scheduler's stirs so far, for a `host`'s loop or another's. An executor reads them before
+    /// it looks at what no queue shows — its stop bit, whether its target has settled, whether all
+    /// are parked — and gives them to [`wait_for_work`](Self::wait_for_work).
+    pub fn stirs(&self, host: bool) -> u64 {
+        let stirs = self.idle.stirs.load(Ordering::SeqCst);
+        if !host {
+            return stirs;
+        }
+        // Both only grow, so their sum changes when either does.
+        stirs + self.idle.host_stirs.load(Ordering::SeqCst)
+    }
+
+    /// The idle wait of a worker's loop in parallel mode: whether there is work to look at.
+    ///
+    /// The first 16 waits in a row (`IDLE_LOOKS`) that bring nothing last 2 ms each, later ones until
+    /// the worker is woken. None lasts beyond `limit`, the time to a host's own deadline, nor beyond
+    /// the image's next deadline, a sleep's or the idle trigger's, unless another worker keeps that
+    /// one. None begins when the scheduler was stirred since `seen` ([`stirs`](Self::stirs)).
+    /// `host`: the loop is a host's, which looks for a deadlock after a wait that brought nothing.
+    pub fn wait_for_work(&self, seen: u64, limit: Option<Duration>, host: bool) -> Waited {
+        let Some(w) = self.current_worker() else {
+            let slice = limit.map_or(IDLE_SLICE, |limit| limit.min(IDLE_SLICE));
+            return Waited::slept(self.wait_for_runnable(slice));
+        };
+        let idle = &self.idle;
+        if idle.hosts[w].load(Ordering::Relaxed) != host {
+            idle.hosts[w].store(host, Ordering::SeqCst);
+        }
+        let fruitless = idle.fruitless[w].load(Ordering::Relaxed);
+        idle.announce(w);
+        if fruitless == 0 && self.poll_for_work(w) {
+            return Waited::Polled;
+        }
+        // Counted before it reads the queues, the deadlines and who keeps them. Whoever queues
+        // something without a wake, brings a deadline or stops keeping one does that first and reads
+        // the counts then: one of the two sees the other.
+        let looks = if host { HOST_LOOKS } else { IDLE_LOOKS };
+        let counted = if fruitless < looks {
+            &*idle.looking
+        } else {
+            idle.asleep(self.deques[w].pool)
+        };
+        counted.fetch_add(1, Ordering::SeqCst);
+        idle.sleeping[w].store(true, Ordering::SeqCst);
+        if fruitless == looks && idle.looking.load(Ordering::SeqCst) == 0 {
+            // This worker is done with all it had and nobody looks any more: a host may find now
+            // that nothing can run. Who still looks comes to this place, or has work.
+            idle.rouse_hosts(Some(w));
+        }
+        let wait = if fruitless < looks {
+            IDLE_SLICE
+        } else {
+            IDLE_BACKSTOP
+        };
+        let wait = limit.map_or(wait, |limit| limit.min(wait));
+        let (wait, kept) = self.keep_a_deadline(wait);
+        let sleeps = idle.is_announced(w) && !self.has_work_for(w) && seen == self.stirs(host);
+        if sleeps {
+            std::thread::park_timeout(wait);
+        }
+        idle.sleeping[w].store(false, Ordering::SeqCst);
+        if let Some(kept) = kept {
+            // Where another worker keeps an earlier one by now, that stays.
+            let _ = idle.attended.compare_exchange(
+                kept,
+                UNATTENDED,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            );
+        }
+        counted.fetch_sub(1, Ordering::SeqCst);
+        // Still announced: nobody claimed this worker (a timeout or a spurious return).
+        let unclaimed = idle.is_announced(w);
+        idle.retract(w);
+        let work = self.has_work_for(w);
+        if work || !unclaimed {
+            idle.fruitless[w].store(0, Ordering::Relaxed);
+        } else if sleeps || fruitless == looks {
+            idle.fruitless[w].store(fruitless.saturating_add(1), Ordering::Relaxed);
+        }
+        if work {
+            self.wake_beyond(w);
+        }
+        Waited::slept(work)
+    }
+
+    /// A worker is about to sleep for `wait`: for how long it sleeps, and the deadline it keeps, if
+    /// the image's next one comes before that and no other worker wakes for it or an earlier one.
+    fn keep_a_deadline(&self, wait: Duration) -> (Duration, Option<u64>) {
+        let Some(next) = self.next_deadline() else {
+            return (wait, None);
+        };
+        let until = Duration::from_nanos(next).saturating_sub(self.origin.elapsed());
+        if until >= wait || self.idle.attended.fetch_min(next, Ordering::SeqCst) <= next {
+            return (wait, None);
+        }
+        (until, Some(next))
+    }
+
+    /// The image's next deadline that a worker has to wake for, in nanoseconds after the
+    /// scheduler's origin: the earliest sleep's, on Windows only where no timer thread fires it
+    /// (ADR-026 B.4), or the idle trigger's next decision
+    /// ([`idle_decision_at`](Self::idle_decision_at)).
+    fn next_deadline(&self) -> Option<u64> {
+        #[cfg(windows)]
+        let fired = self.timer_thread.fires();
+        #[cfg(not(windows))]
+        let fired = false;
+        let sleep = if fired
+            || self.clock != Clock::Monotonic
+            || self.timer_count.load(Ordering::SeqCst) == 0
         {
+            None
+        } else {
+            lock(&self.timers)
+                .peek()
+                .map(|Reverse((deadline, _))| deadline.0.saturating_mul(1_000_000))
+        };
+        let next = sleep.into_iter().chain(self.idle_decision_at()).min()?;
+        Some(next.min(UNATTENDED - 1))
+    }
+
+    /// The current worker turns to other things than waiting: to a process it has found, or out of
+    /// its loop. A deadline that nobody else wakes for, one it kept or would have seen until now or
+    /// a sleep it has just registered, goes to a sleeping worker, which is woken for it. Nothing
+    /// while no worker is in its long sleep, and nothing while another looks every slice: that one
+    /// reads the deadlines before it sleeps again.
+    pub fn hand_deadlines_on(&self) {
+        if self.is_reference()
+            || !self.idle.any_asleep()
+            || self.idle.looking.load(Ordering::SeqCst) > 0
+        {
+            return;
+        }
+        if self
+            .next_deadline()
+            .is_some_and(|next| next < self.idle.attended.load(Ordering::SeqCst))
+        {
+            self.look_again();
+        }
+    }
+
+    /// Something that an idle worker decides from has changed, and no queue shows it: one that
+    /// waits, in any pool, goes round its loop.
+    pub fn look_again(&self) {
+        self.idle.stirs.fetch_add(1, Ordering::SeqCst);
+        let all = 0..self.deques.len();
+        if let Some(w) = self.idle.claim(all, self.current_worker(), false) {
+            self.idle.rouse(w);
+        }
+    }
+
+    /// The current worker leaves its loop, a host's between two runs: what waits in its deque and
+    /// the deadlines it kept go to the others.
+    pub fn leave_loop(&self) {
+        if self.is_reference() {
+            return;
+        }
+        if let Some(w) = self.current_worker() {
+            if self.deques[w].queue.len() > 0 {
+                self.wake_one(self.deques[w].pool, Some(w));
+            }
+            self.hand_deadlines_on();
+        }
+    }
+
+    /// Whether at least two processes wait in the queues of `pool`.
+    fn two_queued(&self, pool: PoolId) -> bool {
+        let mut queued = self.injector(pool).len();
+        queued >= 2
+            || self.pool_range(pool).any(|v| {
+                queued += self.deques[v].queue.len();
+                queued >= 2
+            })
+    }
+
+    /// Worker `w` found work after a sleep and takes one process. Where more waits and a worker of
+    /// the pool is in its long sleep, it wakes the next: a push wakes nobody while a worker polls,
+    /// and that one finds one process and wakes one worker, however many were pushed meanwhile. One
+    /// load while none sleeps for long.
+    fn wake_beyond(&self, w: usize) {
+        let pool = self.deques[w].pool;
+        if self.idle.asleep(pool).load(Ordering::SeqCst) > 0 && self.two_queued(pool) {
+            self.wake_one(pool, Some(w));
+        }
+    }
+
+    /// The announced worker `w` polls for work for a few tens of microseconds, unless enough of its
+    /// pool do; whether it found some, or was handed some. It isn't announced any more then.
+    fn poll_for_work(&self, w: usize) -> bool {
+        let pool = self.deques[w].pool;
+        let spinners = self.idle.spinners(pool);
+        if spinners.fetch_add(1, Ordering::SeqCst) >= SPINNERS_MAX {
             spinners.fetch_sub(1, Ordering::SeqCst);
-        } else if !self.idle.dozing[w].load(Ordering::Relaxed) {
-            let mut found = false;
-            for spin in 0..IDLE_SPINS {
-                if !self.idle.is_announced(w) || self.has_work_for(w) {
-                    found = true;
-                    break;
-                }
-                if spin % 64 == 63 {
-                    std::thread::yield_now();
-                } else {
-                    std::hint::spin_loop();
-                }
+            return false;
+        }
+        let mut found = false;
+        for spin in 0..IDLE_SPINS {
+            if !self.idle.is_announced(w) || self.has_work_for(w) {
+                found = true;
+                break;
             }
-            let last = spinners.fetch_sub(1, Ordering::SeqCst) == 1;
-            if found {
-                self.idle.retract(w);
-                // The last spinner leaves to work: another worker takes over the polling, so
-                // the next push finds a spinner instead of paying a wake itself.
-                if last {
-                    self.wake_one(pool, Some(w));
-                }
-                return true;
+            if spin % 64 == 63 {
+                std::thread::yield_now();
+            } else {
+                std::hint::spin_loop();
             }
+        }
+        let last = spinners.fetch_sub(1, Ordering::SeqCst) == 1;
+        if found {
+            self.idle.retract(w);
+            // The last spinner leaves to work: another worker takes over the polling, so
+            // the next push finds a spinner instead of paying a wake itself.
+            if last {
+                self.wake_one(pool, Some(w));
+            }
+        }
+        found
+    }
+
+    /// Parallel mode's idle wait for a fixed time (ADR-011 A.2, the lost-wake protocol; that of
+    /// [`wait_for_work`](Self::wait_for_work) too): the worker announces itself idle, polls for
+    /// work, then sleeps on its own thread until a push claims and unparks it or `timeout` passes.
+    /// The announcement and a pusher's queue length are both sequentially consistent: either the
+    /// worker's last look sees the pushed process, or the pusher sees the announcement and wakes
+    /// the worker, and an unpark that comes before the park makes the park return at once.
+    fn idle_parallel(&self, w: usize, timeout: Duration) -> bool {
+        self.idle.announce(w);
+        if self.poll_for_work(w) {
+            return true;
         }
         self.idle.sleeping[w].store(true, Ordering::SeqCst);
         if self.idle.is_announced(w) && !self.has_work_for(w) {
             std::thread::park_timeout(timeout);
         }
         self.idle.sleeping[w].store(false, Ordering::SeqCst);
-        // Still announced: nobody claimed this worker (a timeout or a spurious return).
-        let unclaimed = self.idle.is_announced(w);
         self.idle.retract(w);
-        let work = self.has_work_for(w);
-        self.idle.dozing[w].store(unclaimed && !work, Ordering::Relaxed);
-        work
+        self.has_work_for(w)
     }
 
     /// Wakes every worker waiting in [`wait_for_runnable`](Self::wait_for_runnable) (the
@@ -3509,8 +3815,13 @@ impl Scheduler {
                 }
             }
         };
-        self.wake_by(pid, WokenBy::ServicePool, false);
+        let woken = self.wake_by(pid, WokenBy::ServicePool, false);
         lock(&self.services).waiting.remove(&id);
+        if !woken {
+            // Nobody runs for it, and one operation fewer is pending: a host may find now that
+            // nothing can run.
+            self.idle.rouse_hosts(None);
+        }
         Some(pid)
     }
 
@@ -3588,10 +3899,14 @@ impl Scheduler {
             };
             match next {
                 Some(Reverse((_, pid))) => {
-                    self.wake_by(pid, by, false);
+                    let woken = self.wake_by(pid, by, false);
                     #[cfg(windows)]
                     if by == WokenBy::TimerThread {
                         self.timer_thread.in_hand.fetch_sub(1, Ordering::SeqCst);
+                    }
+                    if !woken {
+                        // As in `service_completed`: one timer fewer, and nobody runs for it.
+                        self.idle.rouse_hosts(None);
                     }
                     fired += 1;
                 }
@@ -6615,6 +6930,294 @@ mod tests {
 
     fn reference_has_no_secondary() -> bool {
         reference(1).has_pool(PoolId::SECONDARY)
+    }
+
+    /// The loop of worker `w` as the executor makes it, on a thread of its own, until `stop`: it
+    /// fires timers, takes what it finds and waits. Each process taken goes to `taken` and occupies
+    /// the worker until `free` is set. Answers the waits it made.
+    fn worker_loop(
+        sched: &Arc<Scheduler>,
+        w: u32,
+        stop: &Arc<AtomicBool>,
+        taken: &Arc<AtomicUsize>,
+        free: &Arc<AtomicBool>,
+    ) -> std::thread::JoinHandle<usize> {
+        let (sched, stop) = (Arc::clone(sched), Arc::clone(stop));
+        let (taken, free) = (Arc::clone(taken), Arc::clone(free));
+        std::thread::spawn(move || {
+            sched.enter_worker(WorkerId(w));
+            let mut waits = 0;
+            let mut seen = sched.stirs(false);
+            while !stop.load(Ordering::SeqCst) {
+                sched.fire_timers();
+                if let Some(pid) = sched.pick(WorkerId(w)) {
+                    sched.hand_deadlines_on();
+                    let process = sched.take(pid).unwrap();
+                    taken.fetch_add(1, Ordering::SeqCst);
+                    while !free.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    sched.terminal(pid, Some(process));
+                    continue;
+                }
+                waits += 1;
+                sched.wait_for_work(seen, None, false);
+                seen = sched.stirs(false);
+            }
+            waits
+        })
+    }
+
+    /// Waits until `holds` does; fails after `limit`.
+    fn soon(limit: Duration, what: &str, holds: impl Fn() -> bool) {
+        let started = Instant::now();
+        while !holds() {
+            assert!(started.elapsed() < limit, "{what}: not after {limit:?}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Several workers' loops and what they share.
+    struct Loops {
+        sched: Arc<Scheduler>,
+        stop: Arc<AtomicBool>,
+        taken: Arc<AtomicUsize>,
+        free: Arc<AtomicBool>,
+        threads: Vec<std::thread::JoinHandle<usize>>,
+    }
+
+    impl Loops {
+        /// The loops of workers `1..=workers`, all of them in their long sleep.
+        fn asleep(workers: u32) -> Loops {
+            let sched = Scheduler::shared(parallel(workers + 1));
+            let (stop, free) = (Arc::default(), Arc::default());
+            let taken = Arc::default();
+            let threads = (1..=workers)
+                .map(|w| worker_loop(&sched, w, &stop, &taken, &free))
+                .collect();
+            let loops = Loops {
+                sched,
+                stop,
+                taken,
+                free,
+                threads,
+            };
+            loops.wait_until_asleep(workers as usize);
+            loops
+        }
+
+        fn wait_until_asleep(&self, workers: usize) {
+            soon(Duration::from_secs(10), "asleep", || {
+                self.sched
+                    .idle
+                    .asleep(PoolId::DEFAULT)
+                    .load(Ordering::SeqCst)
+                    == workers
+            });
+        }
+
+        /// Ends the loops, whose stop no queue shows: their waits.
+        fn end(self) -> Vec<usize> {
+            self.free.store(true, Ordering::SeqCst);
+            self.stop.store(true, Ordering::SeqCst);
+            self.sched.wake_workers();
+            self.threads
+                .into_iter()
+                .map(|t| t.join().unwrap())
+                .collect()
+        }
+    }
+
+    #[test]
+    fn a_worker_without_work_looks_a_few_times_and_sleeps_until_it_is_woken() {
+        let loops = Loops::asleep(3);
+        std::thread::sleep(Duration::from_millis(200));
+        // A hundred slices later nobody has looked again, and a stop still ends all at once.
+        let started = Instant::now();
+        let waits = loops.end();
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "the stop waited"
+        );
+        for waits in waits {
+            assert!(waits <= IDLE_LOOKS as usize + 3, "{waits} waits");
+        }
+    }
+
+    #[test]
+    fn one_wake_brings_as_many_sleeping_workers_as_processes_wait() {
+        let loops = Loops::asleep(3);
+        // Three processes and one wake for them, as when a polling worker took the pushes' wakes.
+        for _ in 0..3 {
+            let pid = loops.sched.next_pid().expect("a pid");
+            let (pid, _, slot) = loops.sched.install(process(pid), 1, PoolId::DEFAULT);
+            loops.sched.push_parallel(pid, &slot, false);
+        }
+        loops.sched.wake_one(PoolId::DEFAULT, None);
+        soon(Duration::from_millis(500), "all three run at once", || {
+            loops.taken.load(Ordering::SeqCst) == 3
+        });
+        loops.end();
+    }
+
+    /// A process that sleeps for `millis` from now, registered by worker 0.
+    fn sleeper(sched: &Scheduler, millis: u64) {
+        let pid = sched.next_pid().expect("a pid");
+        // In worker 0's hands from the start: a push would wake the loops.
+        sched.install_running(Pid(pid), 1, PoolId::DEFAULT);
+        let (pid, process) = (Pid(pid), process(pid));
+        sched.park(pid, process, WaitReason::Sleep(sched.deadline_in(millis)));
+    }
+
+    #[test]
+    fn a_busy_workers_new_deadline_is_kept_by_a_sleeping_one() {
+        let loops = Loops::asleep(3);
+        CURRENT_WORKER.with(|w| w.set(Some(0)));
+        // Worker 0 registers a sleep and turns to other work, which it doesn't come back from.
+        let started = Instant::now();
+        sleeper(&loops.sched, 60);
+        loops.sched.hand_deadlines_on();
+        soon(Duration::from_millis(500), "the sleep ends", || {
+            loops.taken.load(Ordering::SeqCst) == 1
+        });
+        assert!(started.elapsed() >= Duration::from_millis(60));
+        CURRENT_WORKER.with(|w| w.set(None));
+        loops.end();
+    }
+
+    // On Windows the timer thread fires a sleep's deadline, and no worker keeps it.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_worker_that_kept_a_deadline_and_is_given_work_hands_it_on() {
+        let loops = Loops::asleep(2);
+        CURRENT_WORKER.with(|w| w.set(Some(0)));
+        sleeper(&loops.sched, 250);
+        loops.sched.hand_deadlines_on();
+        loops.wait_until_asleep(2);
+        soon(Duration::from_millis(200), "kept", || {
+            loops.sched.idle.attended.load(Ordering::SeqCst) != UNATTENDED
+        });
+        // Whichever of the two gets this one: the other has the deadline, or is given it.
+        let pid = loops.sched.next_pid().expect("a pid");
+        loops.sched.spawn(process(pid), 1, PoolId::DEFAULT);
+        soon(Duration::from_millis(700), "the other fires it", || {
+            loops.taken.load(Ordering::SeqCst) == 2
+        });
+        CURRENT_WORKER.with(|w| w.set(None));
+        loops.end();
+    }
+
+    #[test]
+    fn a_host_that_leaves_its_loop_leaves_nothing_behind() {
+        let loops = Loops::asleep(1);
+        CURRENT_WORKER.with(|w| w.set(Some(0)));
+        // Requeued alone, for which nobody is woken: worker 0 would run it next.
+        let pid = loops.sched.next_pid().expect("a pid");
+        let (pid, _, slot) = loops.sched.install(process(pid), 1, PoolId::DEFAULT);
+        loops.sched.push_parallel(pid, &slot, false);
+        assert_eq!(loops.sched.deques[0].queue.len(), 1);
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(loops.taken.load(Ordering::SeqCst), 0, "nobody looks");
+        loops.sched.leave_loop();
+        soon(Duration::from_millis(500), "taken", || {
+            loops.taken.load(Ordering::SeqCst) == 1
+        });
+        CURRENT_WORKER.with(|w| w.set(None));
+        loops.end();
+    }
+
+    #[test]
+    fn a_pick_past_the_own_deque_wakes_a_sleeping_worker_for_what_waits_there() {
+        let loops = Loops::asleep(1);
+        let sched = &loops.sched;
+        CURRENT_WORKER.with(|w| w.set(Some(0)));
+        // The next pick of worker 0 looks at the injection queue first.
+        let ticks = &sched.deques[0].ticks;
+        ticks.store(INJECTOR_EVERY, Ordering::Relaxed);
+        let own = sched.next_pid().expect("a pid");
+        let (own, _, slot) = sched.install(process(own), 1, PoolId::DEFAULT);
+        sched.push_parallel(own, &slot, false);
+        CURRENT_WORKER.with(|w| w.set(None));
+        let injected = sched.next_pid().expect("a pid");
+        let (injected, _, slot) = sched.install(process(injected), 1, PoolId::DEFAULT);
+        sched.push_parallel(injected, &slot, false);
+        CURRENT_WORKER.with(|w| w.set(Some(0)));
+        assert_eq!(sched.pick(WorkerId(0)), Some(injected));
+        soon(Duration::from_millis(500), "the own one runs", || {
+            loops.taken.load(Ordering::SeqCst) == 1
+        });
+        CURRENT_WORKER.with(|w| w.set(None));
+        loops.end();
+    }
+
+    #[test]
+    fn a_stir_before_the_wait_is_not_slept_through() {
+        let sched = parallel(2);
+        sched.enter_worker(WorkerId(1));
+        // As many waits as bring the worker to its long sleep, none of them interrupted.
+        let limit = Some(Duration::from_millis(1));
+        for _ in 0..=IDLE_LOOKS {
+            assert_eq!(
+                sched.wait_for_work(sched.stirs(true), limit, true),
+                Waited::Nothing
+            );
+        }
+        for stir in [
+            Scheduler::wake_workers,
+            Scheduler::look_again,
+            |s: &Scheduler| s.idle.rouse_hosts(None),
+        ] {
+            let seen = sched.stirs(true);
+            stir(&sched);
+            let started = Instant::now();
+            assert_eq!(sched.wait_for_work(seen, None, true), Waited::Nothing);
+            assert!(started.elapsed() < Duration::from_millis(500), "it slept");
+        }
+        // The hosts' own stir is none of a pool worker's.
+        let seen = sched.stirs(false);
+        sched.idle.rouse_hosts(None);
+        assert_eq!(seen, sched.stirs(false));
+        CURRENT_WORKER.with(|w| w.set(None));
+    }
+
+    #[test]
+    fn a_host_asleep_is_woken_when_the_last_worker_goes_to_sleep() {
+        let sched = Scheduler::shared(parallel(2));
+        let woken = Arc::new(AtomicUsize::new(0));
+        let host = {
+            let (sched, woken) = (Arc::clone(&sched), Arc::clone(&woken));
+            std::thread::spawn(move || {
+                sched.enter_worker(WorkerId(0));
+                // Asleep for long, until something is stirred.
+                let mut seen = sched.stirs(true);
+                while woken.load(Ordering::SeqCst) < 2 {
+                    sched.wait_for_work(seen, None, true);
+                    let now = sched.stirs(true);
+                    if now != seen {
+                        woken.fetch_add(1, Ordering::SeqCst);
+                    }
+                    seen = now;
+                }
+            })
+        };
+        let asleep = sched.idle.asleep(PoolId::DEFAULT);
+        soon(Duration::from_secs(10), "the host sleeps", || {
+            asleep.load(Ordering::SeqCst) == 1
+        });
+        let before = woken.load(Ordering::SeqCst);
+        sched.enter_worker(WorkerId(1));
+        for _ in 0..=IDLE_LOOKS {
+            sched.wait_for_work(sched.stirs(false), Some(Duration::from_millis(1)), false);
+        }
+        soon(Duration::from_millis(500), "the host looks", || {
+            woken.load(Ordering::SeqCst) > before
+        });
+        CURRENT_WORKER.with(|w| w.set(None));
+        while !host.is_finished() {
+            sched.wake_workers();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        host.join().unwrap();
     }
 
     #[test]

@@ -196,8 +196,16 @@ See: ADR-011, "Implementation notes (M2 exit)".
   wait until a worker runs out of work.
 - **Spawning into idle workers.** A spawn goes into a polling idle worker's deque, or into the
   pool's injection queue.
-- **Idle workers.** An idle worker polls for a few tens of µs, then sleeps on its own thread until
-  a push wakes it, one worker per push.
+- **Idle workers** (ADR-011's amendment "An idle worker sleeps until it is woken"). An idle worker polls
+  for a few tens of µs, then waits on its own thread until a push wakes it, one worker per push. Its first
+  16 waits in a row that bring nothing last 2 ms each, later ones until it is woken
+  (`Scheduler::wait_for_work`). One of the sleeping workers keeps the image's next deadline: a sleep's, or
+  the idle trigger's. So an idle image costs next to nothing with any number of workers.
+- **What no queue shows** wakes a worker too: a stop, a host's process settled or its budget spent, the last
+  worker gone to sleep (the host looks for a deadlock then), a timer that fired for nobody, a call of the
+  host beside a pause. The scheduler counts these stirs, and an executor that has seen an older count
+  doesn't sleep. That a sleep ends after a second at the latest is a backstop alone; the test build
+  `idle-events-only` puts it at ten minutes and leaves out the 16 looks.
 - **Global locks.** The slot table is sharded, the ledger's child records live in 16 shards with
   atomic admission, and no shared lock remains on the allocation fast path.
 - **A budget of steps.** `manytalk run --reference` ends an evaluation that has run 200 million steps of

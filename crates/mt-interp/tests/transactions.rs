@@ -3728,6 +3728,103 @@ fn alone_beside_a_waiting_call(
     (published, trace, transcript)
 }
 
+/// A host whose output waits until no pause stands; how long that took.
+struct PausedHost {
+    precedence: Arc<OnceLock<Arc<mt_authority::precedence::Precedence>>>,
+    waited: Arc<Mutex<Option<std::time::Duration>>>,
+}
+
+impl Host for PausedHost {
+    fn transcript_write(&mut self, _bytes: &[u8]) {
+        let precedence = self.precedence.get().expect("the session is open");
+        let begun = std::time::Instant::now();
+        while !precedence.pauses().none() && begun.elapsed().as_secs() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        *self.waited.lock().unwrap() = Some(begun.elapsed());
+    }
+
+    fn report_unhandled(&mut self, _report: &str) {}
+
+    fn compile_and_install(
+        &mut self,
+        _heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        _source: &str,
+        _request: CompileRequest,
+    ) -> Result<Oop, HostError> {
+        Err(HostError::Unsupported)
+    }
+
+    fn net_operation(
+        &mut self,
+        _heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        _op: &str,
+        _args: &[Oop],
+    ) -> Result<Oop, HostError> {
+        Err(HostError::Unsupported)
+    }
+}
+
+/// §16.8.2 (ADR-011, "An idle worker sleeps until it is woken"): a pause ends when nothing else can
+/// run, which is so from the moment the last process that runs goes into a call of the host. The
+/// other worker sleeps by then, and is woken to see it.
+#[test]
+fn a_pause_ends_beside_a_sleeping_worker_when_the_last_process_calls_the_host() {
+    use mt_authority::precedence::{Answer, HOLD_AFTER};
+    let precedence = Arc::new(OnceLock::new());
+    let waited = Arc::new(Mutex::new(None));
+    let (mut s, pool) = open_parallel_with(2, |_, _| {
+        Box::new(PausedHost {
+            precedence: Arc::clone(&precedence),
+            waited: Arc::clone(&waited),
+        })
+    });
+    let stands = Arc::clone(s.interp.authority.precedence());
+    assert!(precedence.set(Arc::clone(&stands)).is_ok());
+    s.sched.clear_trace();
+    let sched = Arc::clone(&s.sched);
+    let transaction = std::thread::spawn(move || {
+        // Long enough for the other worker to go to sleep: the process below runs meanwhile.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let age = mt_core::AttemptId(1 << 40);
+        let answer = stands.ask(age, Pid(u64::MAX), HOLD_AFTER);
+        assert_eq!(answer, Answer::Holds);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(!stands.pauses().none(), "a process runs");
+        sched.pass_if_unscripted("paused");
+    });
+    let program = "ConformanceProgressTest waitForPass: #paused. Transcript primWrite: 'waits'. 1";
+    assert_eq!(s.int(program), 1);
+    transaction.join().unwrap();
+    drop(pool);
+    let waited = waited.lock().unwrap().expect("the host was called");
+    assert!(waited.as_millis() < 500, "the pause stood for {waited:?}");
+}
+
+/// ADR-011, "An idle worker sleeps until it is woken": a timer of a process that has ended is the
+/// last thing the host's worker waits for. It fires for nobody, on whichever worker keeps the
+/// deadline, and the deadlock is reported then.
+#[test]
+fn a_deadlock_is_reported_when_the_last_timer_fires_for_nobody() {
+    // Which worker keeps the deadline is chance; where it is the host's own, nobody has to wake it.
+    for _ in 0..6 {
+        let (mut s, pool) = open_parallel(3);
+        let pid = s.admit(
+            "| sleeper | sleeper := Task execute: [ SystemClock sleepMillis: 500 ]. \
+             SystemClock sleepMillis: 50. sleeper cancel. Checkpoint await: #never",
+        );
+        let begun = std::time::Instant::now();
+        let run = s.run(pid);
+        let elapsed = begun.elapsed().as_millis();
+        assert!(matches!(run, Run::Deadlock(_)), "{run:?}");
+        // The backstop of a sleep would end it after a second.
+        assert!((450..850).contains(&elapsed), "after {elapsed} ms");
+        drop(pool);
+    }
+}
+
 /// A process that writes to the reader that does not read.
 const WRITES: &str = "Transcript primWrite: 'waits'. ConformanceProgressTest note: #returned";
 

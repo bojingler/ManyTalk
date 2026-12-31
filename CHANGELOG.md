@@ -219,6 +219,10 @@ them now: rename yours.
   still works and changes nothing for these two. `test`, `mcp` and `verify --fixpoint` keep the order that repeats. The start
   takes a few milliseconds more: `run --eval '3 + 4'` 63 instead of 59 on a Mac with 16 hardware threads. [What a program sees
   of it](docs/use/cli.md#executors-seeds-and-the-clock), and "What to change in a program of 0.11".
+- **An idle server costs next to nothing** (ADR-011's amendment). With several workers each looked for work every 2 ms, also
+  when nothing happened: 7 % of a core for a `serve --parallel` on a laptop, 60 % with 127 workers. A worker without work
+  looks for some 32 ms now and then sleeps until there is something to do. An idle `serve` takes 0.25 % of a core with 15
+  workers and 0.4 % with 127.
 - **`manytalk run` lets a program run until it ends** (the administrator's decision D271; ADR-011's amendment). The limit of
   200 million steps, which compiled code reaches in a fraction of a second, holds with `--reference` or a `--seed` alone,
   where a run repeats and ends in the same place each time. `--no-step-limit` lifts it there and changes nothing elsewhere.

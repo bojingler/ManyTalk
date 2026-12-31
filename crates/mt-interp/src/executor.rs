@@ -113,6 +113,7 @@
 //! settlement and primitives the effect gate refuses inside an attempt (`childCreate`,
 //! `actorSend`, the structured operations, `taskCancel`; H.1–H.2).
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -136,7 +137,7 @@ use mt_process::{
     DropCause, Failed, FrameKind, Level0Phase, Level0Ref, Level0State, Level0Table, NativeKind,
     Process, Termination, WaitReason,
 };
-use mt_sched::{IdleKind, IdleOutcome, IdleSetting, Reach, Scheduler, SlotState};
+use mt_sched::{IdleKind, IdleOutcome, IdleSetting, Reach, Scheduler, SlotState, Waited};
 
 use crate::runtime::{publish_receiver_slot, rt_bytes, rt_set_slot, rt_slot, small};
 use crate::structured::ResultRule;
@@ -225,11 +226,6 @@ enum Assembled {
 /// on the monotonic clock it waits at most until the earliest deadline
 /// (`Scheduler::until_next_timer`), so a sleep ends on time.
 const IDLE_SLICE: Duration = Duration::from_millis(20);
-
-/// The idle slice of a parallel worker: short, because a requeue wakes nobody unless there is
-/// surplus work (`Scheduler::requeue`), so an idle worker finds the rest of the work by looking
-/// again, and because parallel mode runs timers on the real clock.
-const PARALLEL_IDLE_SLICE: Duration = Duration::from_millis(2);
 
 /// Parallel mode: most consecutive quanta a process runs on without returning to the loop
 /// (`Scheduler::may_run_on`), counted in the scheduler's quanta: a quantum the JIT scales counts
@@ -352,6 +348,14 @@ pub struct Executor<'vm> {
     /// driver's inline invocations, a helper's attempt, a settlement released from a hold, an
     /// idle wait —: what [`run_until_since`](Self::run_until_since) counts (slice WS-K77).
     ran: Option<Pid>,
+    /// Parallel mode: the scheduler's stirs (`Scheduler::stirs`), read before this loop last looked
+    /// at what no queue shows: its stop bit, its target, a deadlock.
+    seen: u64,
+    /// When a host's run ends at the latest; no idle wait lasts longer.
+    until: Option<Instant>,
+    /// Parallel mode: this worker has slept, or registered a sleep's deadline, since it last looked
+    /// whether a deadline needs another worker to wake for it (`Scheduler::hand_deadlines_on`).
+    look_at_deadlines: Cell<bool>,
 }
 
 /// Which quanta a host's step budget counts ([`Executor::run_until`] and its two variants).
@@ -393,7 +397,15 @@ impl<'vm> Executor<'vm> {
             pool_worker: false,
             deferred_wake: None,
             ran: None,
+            seen: 0,
+            until: None,
+            look_at_deadlines: Cell::new(false),
         }
+    }
+
+    /// The executor's look at the scheduler's stirs, before it looks at what they are about.
+    fn see_stirs(&mut self) {
+        self.seen = self.sched.stirs(!self.pool_worker);
     }
 
     /// The executor of a pool worker thread (ADR-011 A.2): [`Executor::run_worker`] is its loop.
@@ -411,6 +423,7 @@ impl<'vm> Executor<'vm> {
     /// unparks the registered thread while it holds the worker, so that it joins the copy.
     pub fn run_worker(&mut self) {
         self.heap.register_idle_thread();
+        self.see_stirs();
         loop {
             if self.heap.worker_slot().stop_requested() {
                 return;
@@ -479,7 +492,18 @@ impl<'vm> Executor<'vm> {
                 .until_next_timer()
                 .map_or(IDLE_SLICE, |until| until.min(IDLE_SLICE))
         } else {
-            PARALLEL_IDLE_SLICE
+            let limit = self
+                .until
+                .map(|until| until.saturating_duration_since(Instant::now()));
+            let (seen, host) = (self.seen, !self.pool_worker);
+            let waited = self
+                .heap
+                .idle(&mut roots, || sched.wait_for_work(seen, limit, host));
+            self.see_stirs();
+            if waited != Waited::Polled {
+                self.look_at_deadlines.set(true);
+            }
+            return waited != Waited::Nothing;
         };
         self.heap
             .idle(&mut roots, || sched.wait_for_runnable(slice))
@@ -559,6 +583,10 @@ impl<'vm> Executor<'vm> {
             return;
         };
         self.sched.note_collected(self.heap.shared().collections());
+        // This worker goes to sleep now, not to its next decision: what the collection changed of the
+        // heap's low space is announced here.
+        self.sched
+            .low_space_poll(self.heap.low_space_signals(), self.heap.low_space_changes());
         if backstop {
             self.sched.note_idle(IdleOutcome::Backstopped {
                 actual: collected.pause,
@@ -753,8 +781,10 @@ impl<'vm> Executor<'vm> {
         };
         let own = counted == Counted::Own;
         if own {
-            self.sched.meter(Some(target));
+            self.sched.meter(Some(target), budget);
         }
+        self.until = deadline;
+        self.see_stirs();
         let run = loop {
             let settled = match self.sched.slot(target) {
                 None => break Run::Missing,
@@ -813,8 +843,9 @@ impl<'vm> Executor<'vm> {
             }
         };
         if own {
-            self.sched.meter(None);
+            self.sched.meter(None, None);
         }
+        self.sched.leave_loop();
         (run, steps)
     }
 
@@ -831,22 +862,26 @@ impl<'vm> Executor<'vm> {
     /// a slice ends at most one quantum or one idle wait after it.
     pub fn run_all_until(&mut self, budget: Option<u64>, deadline: Option<Instant>) -> Run {
         let mut steps = 0u64;
-        loop {
+        self.until = deadline;
+        self.see_stirs();
+        let run = loop {
             if deadline.is_some_and(|d| Instant::now() >= d) {
-                return Run::Timeout;
+                break Run::Timeout;
             }
             match self.run_one() {
                 Progress::Ran(n) => {
                     steps += n;
                     if budget.is_some_and(|b| steps >= b) {
-                        return Run::Looped;
+                        break Run::Looped;
                     }
                 }
                 Progress::Idle => {}
-                Progress::Deadlock(report) => return Run::Deadlock(report),
-                Progress::Quiescent => return Run::Done(self.interp.nil),
+                Progress::Deadlock(report) => break Run::Deadlock(report),
+                Progress::Quiescent => break Run::Done(self.interp.nil),
             }
-        }
+        };
+        self.sched.leave_loop();
+        run
     }
 
     /// Forgets a settled host process that will not be re-armed: its raw outcome, its host mark
@@ -983,6 +1018,9 @@ impl<'vm> Executor<'vm> {
             self.end_pause_of(pid, &process);
         }
         let _ = self.sched.park(pid, process, reason);
+        if matches!(reason, WaitReason::Sleep(_)) {
+            self.look_at_deadlines.set(true);
+        }
     }
 
     /// `process` is about to wait for somebody outside its family: the pause ends if its transaction
@@ -1057,6 +1095,9 @@ impl<'vm> Executor<'vm> {
             self.idle_wait();
             return Progress::Idle;
         };
+        if self.look_at_deadlines.replace(false) {
+            self.sched.hand_deadlines_on();
+        }
         // §16.8.2: the run is published before the look at the pause, so that a transaction that
         // begins to run alone sees this worker or is seen by it.
         self.sched.begin_run(self.worker);

@@ -510,6 +510,10 @@ lane_l() {
         --features mt-heap/level0-bound,mt-authority/level0-bound,mt-interp/level0-bound,manytalk/level0-bound \
         --quiet -- -D warnings
 
+    step "cargo clippy --features idle-events-only (ADR-011's test build of the idle wait, never shipped)"
+    ${low[@]+"${low[@]}"} cargo clippy -p mt-sched -p mt-interp -p manytalk --all-targets \
+        --features mt-sched/idle-events-only,manytalk/idle-events-only --quiet -- -D warnings
+
     # Slice WS-RC2d: compact-budget retired (ADR-034 B.3, D116: `auto` took its meaning).
     step "cargo clippy --features gc-log (ADR-031 I.1's measuring build, never shipped)"
     ${low[@]+"${low[@]}"} cargo clippy -p mt-heap -p manytalk --all-targets \
@@ -748,6 +752,12 @@ lane_f() {
     step "cargo test --features level0-bound (the census: its unit tests and the fresh test end to end)"
     features_test -p mt-interp --lib --features mt-interp/level0-bound -- level0_bound
     features_test -p manytalk --test level0_bound --features manytalk/level0-bound
+
+    # ADR-011, "An idle worker sleeps until it is woken": no look every 2 ms and no backstop, so that a
+    # wake that is lost is a test that hangs.
+    step "cargo test --features idle-events-only (the idle wait: every wake has its event)"
+    features_test -p mt-sched --lib --features mt-sched/idle-events-only
+    features_test -p mt-interp --test executor --test transactions --features mt-sched/idle-events-only
 
     step "cargo test --features interp-stats (J0's measuring build's unit tests; slice WS-J0A), mt-interp's"
     features_test -p mt-interp --lib --features mt-interp/interp-stats -- interp_stats

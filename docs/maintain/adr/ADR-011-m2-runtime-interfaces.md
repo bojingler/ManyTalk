@@ -5359,3 +5359,52 @@ Tests: `a_result_and_the_lines_before_it_are_whole_beside_processes_that_never_e
 `what_waits_in_the_deques_of_ended_workers_runs_beside_an_endless_process`,
 `a_spawn_into_the_deque_of_a_worker_that_ends_at_that_moment_is_not_left_behind` and, with real threads,
 `nothing_is_left_behind_however_the_workers_end`.
+
+## Amendment (an idle worker sleeps until it is woken, 2026-12-31)
+
+Until now an idle worker of the parallel executor slept in slices of 2 ms (A.2, `PARALLEL_IDLE_SLICE`). With `serve` on all
+cores by default (D269) an idle server took 7 % of a core with 15 workers, 29 % with 63 and 59 % with 127.
+
+**Who needed the slices.** Pushes and wakes have always unparked a worker. What follows had not, and was found at the next
+slice. It was read from the source and then confirmed by a build without the slices, which found one more, the budget.
+
+| What | Now |
+|---|---|
+| a sleep's deadline (on Windows the timer thread's, ADR-026 B.4), the idle trigger's T and its backstop (ADR-032 E.10) | one waiting worker keeps the earliest (`IdleWorkers::attended`) and sleeps until then |
+| a deadline that a busy worker registers before it turns to other work, or that its keeper leaves behind when it finds work | `hand_deadlines_on`, at the next pick after a sleep or a registration: a sleeping worker is woken for it |
+| a stop, a host's process settled, the last process gone, between a worker's look at them and its sleep | the stirs: `rouse_all` counts, and `wait_for_work` doesn't sleep when the count that its executor saw is out of date |
+| a host's own deadline | the wait's `limit` |
+| a deadlock, when the last process parks on another worker | the last worker that stops looking wakes the hosts |
+| the same after a timer that fires, or a completion that comes, for a process that is gone | both wake the hosts |
+| a host's budget of its target's own steps, spent on another worker | the worker that counts the last step wakes the hosts |
+| a pause of §16.8.2, which ends when nothing else can run, so from the moment the last running worker goes into a call of the host | that worker wakes one that looks (`look_again`) |
+| low space left through the idle trigger's own collection | announced by the worker that collected, before it sleeps |
+| processes pushed while a worker polls: the pushes wake nobody, the poller takes one and wakes one worker, which woke nobody | a worker that finds more than it takes after its sleep wakes the next (`wake_beyond`) |
+| a process requeued alone, for which nobody is woken, when the worker's next pick is from the injection queue or a stalled worker's deque | that pick wakes a sleeping worker |
+| the injection queue's processes, behind a worker that runs on because "an idle worker takes them" (`may_run_on`) | follows from the two before |
+| what waits in a host's deque when it leaves its loop | `leave_loop` wakes one for it |
+
+**The rule.** A worker without work polls as before. Its first 16 waits in a row that bring nothing (`IDLE_LOOKS`) are the
+slices of before, so that a busy image, whose workers are idle for moments, runs the same code as it did. After them it sleeps
+until it is woken. Each of the pairs above is a store followed by a load on both sides, all sequentially consistent: a worker
+counts itself among the sleepers and then reads the queues, the deadlines and the stirs; whoever changes one of these does it
+first and reads the sleepers then. So one of the two sees the other.
+
+**The backstop.** A sleep ends after a second at the latest. No event depends on it. It bounds what a wake that is lost
+after all would cost, at one look a second for each worker.
+
+**The proof.** The test build `idle-events-only` leaves out the 16 looks, but for a host's first, after which it looks for a
+deadlock, and makes the backstop ten minutes, so that a lost wake is a hang. In it passed: the tests of `mt-sched` and
+`mt-interp`, the image's suite at 2, 5 and 127 workers (at 2 but for one test, which fails now and then without this change
+too), TESSERA's suite at 5, and the stage-6 gate's soak selection over the seeds 1 to 40 at 5 and 127. `scripts/check.sh` runs
+the tests of the scheduler, the executor and the transactions in it. In the shipped build each event has a test that waits for
+less than the backstop, and each was seen to fail with its event switched off, but for two events without a test of their
+own: the low space, and a completion for a process that is gone.
+
+**Measured** on machines in use, processor time of an idle `serve` over 20 s: with 16 hardware threads 1.43 s before and 0.05 s
+now with 15 workers, 5.79 s and 0.05 s with 63, 11.87 s and 0.08 s with 127; the reference executor takes 0.03 s. With 128
+hardware threads and 127 workers 4.70 s and 0.17 s, the reference executor 0.12 s. In a busy image nothing moved: futures one
+after the other, chains of them and `parallelCollect:` took 0.99 to 1.01 of their time. 200 sleeps of 1 ms take 0.78, since
+their deadline's keeper wakes for it and not at the end of a slice. The first 100 tasks after 80 ms of rest take 1.04 (the
+pairs' quartiles 0.96 and 1.09). With 127 workers the first future after such a rest takes 90 µs, where it took 69: the
+processors sleep now too. Indicative, not a baseline's readings.

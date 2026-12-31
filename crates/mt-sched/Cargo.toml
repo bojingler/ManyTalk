@@ -10,6 +10,12 @@ description = "The scheduler: process slots, priority bands, park and wake, seed
 [lints]
 workspace = true
 
+[features]
+# A test binary, never shipped (ADR-011, "An idle worker sleeps until it is woken"): an idle worker
+# of the parallel executor makes no look every 2 ms and its longest sleep is ten minutes, so that a
+# wake that is lost shows as a hang.
+idle-events-only = []
+
 [dependencies]
 mt-core = { path = "../mt-core" }
 mt-heap = { path = "../mt-heap" }

@@ -133,5 +133,5 @@ pub use schedule::{
 pub use scheduler::{
     BANDS, Clock, DEFAULT_BAND, DEFAULT_QUANTUM, DEFAULT_WEIGHTS, FrameContext, HELPER_IDS,
     Level0Claim, Level0Reach, Mode, Parked, PoolWorkers, ProcessInfo, ProcessSlot, Reach,
-    Scheduler, ScriptStatus, SlotKind, SlotState, Stalled, WorkerRunInfo,
+    Scheduler, ScriptStatus, SlotKind, SlotState, Stalled, Waited, WorkerRunInfo,
 };

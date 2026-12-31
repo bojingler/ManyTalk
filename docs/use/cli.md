@@ -697,7 +697,7 @@ command's default: on under `serve` and `mcp`, whose images wait for requests in
 under `run`, `test` and `verify --fixpoint`, whose collections stay where allocation puts them.
 Another value is a usage error, exit status 2.
 
-- **Quiet** — no worker stepping a process (an idle worker's wake every 2 ms is none), no runnable
+- **Quiet** — no worker stepping a process (an idle worker's look for work is none), no runnable
   process, no request in progress, for T; and then no actor with a message queued or a sender
   waiting behind a turn. A request in progress is the supervisor's word: `mcp` and `serve
   --project --mcp` count the client's requests the image owes an answer, an approval waiting in
@@ -2009,6 +2009,7 @@ and what it measures). The default build compiles none of them.
 | `timer-period` | measuring, Windows | Nothing to give: a 1 ms system timer for the process's life; changes nothing elsewhere | ADR-025 V3 |
 | `zeroed-semispaces` | measuring, Windows | Nothing to give: the zeroed semispaces always (the option `--zeroed-semispaces` asks for them per run), and with the region formed the frozen code region's whole reservation as a zeroed allocation, at least 64 MiB committed at once (slice WS-FC2), where the shipped build commits the region's words alone; changes nothing elsewhere | ADR-025 V4 |
 | `worker-groups` | measuring, Windows | `MANYTALK_WORKER_GROUPS`: the workers' processor groups by a rule of the reading's, the only build that sets them (D123); changes nothing elsewhere | ADR-024 (the workers' groups) |
+| `idle-events-only` | test | Nothing to give: an idle worker of the parallel executor sleeps until an event wakes it, without looking every 2 ms first, and for ten minutes where it is a second otherwise, so that a wake that is lost shows as a hang | ADR-011 (an idle worker sleeps until it is woken) |
 | `copier-oracle` | test | `--gc-threads 0` and `MANYTALK_GC_THREADS=0`: every collection, the save and the load copied by the serial copy, the collector's oracle | ADR-032 A.2, G.4 |
 | `heap-verify` | test | `MANYTALK_SLIDE_ORACLE=1`; the heap verifier after every collection, a fault a panic naming it | ADR-034 E.4, ADR-033 D.4 |
 | `barrier-verify` | test | Nothing to give: each collection checks that no oop slot changed without the store site; one line on standard error as the command returns | ADR-033 B.8 |

@@ -14,6 +14,10 @@ workspace = true
 # A development binary whose `RuntimeFaultInjection failAt:class:operation:nth:during:` installs
 # a governor (ADR-011 G; `docs/maintain/development.md`); production binaries answer `#notAvailable`.
 fault-injection = ["mt-interp/fault-injection"]
+# A test binary (ADR-011, "An idle worker sleeps until it is woken"; never shipped): idle workers of
+# the parallel executor sleep until an event wakes them, without a look every 2 ms and without the
+# backstop of a second, so that a wake that is lost shows as a hang.
+idle-events-only = ["mt-sched/idle-events-only"]
 # A measuring binary (ADR-021 E.4 a, slice WS-P1.2; never shipped): the access barrier counts its
 # protected accesses and slow-path entries by cause, and `main` reports them as the command
 # returns when `MANYTALK_BARRIER_STATS` is set (`1` or `stderr`: standard error; else a file to

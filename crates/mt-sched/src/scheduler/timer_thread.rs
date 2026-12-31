@@ -3,7 +3,8 @@
 //!
 //! On Windows the standard library's `park_timeout` and `Condvar::wait_timeout` end on the
 //! system's timer tick, 15.6 ms by default, so a sleep's deadline was noticed only when a worker
-//! next woke — the parallel executor's idle workers park for 2 ms (`Scheduler::idle_parallel`),
+//! next woke — the parallel executor's idle workers parked for 2 ms, and look every 2 ms still
+//! before they sleep (`Scheduler::wait_for_work`),
 //! the reference executor waits on its condition variable up to the deadline
 //! (`Scheduler::wait_for_runnable`), and both ended on the tick: `SystemClock sleepMillis: 1`
 //! lasted about 15.8 ms (ADR-024 B.8, the notes of slice N2.1). Asking Windows for a 1 ms tick
@@ -100,6 +101,11 @@ impl TimerThread {
             // the deadline at the timer it waits for, and the executors at their next look.
             let _ = timer.signal();
         }
+    }
+
+    /// Whether the thread runs, which fires every sleep's deadline: no worker wakes for one then.
+    pub(super) fn fires(&self) -> bool {
+        self.timer.get().is_some_and(Option::is_some)
     }
 
     /// Starts the thread over a new timer; `None` when the scheduler was not shared through

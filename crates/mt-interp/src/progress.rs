@@ -56,9 +56,17 @@ struct Away<'a> {
 
 impl<'a> Away<'a> {
     /// `worker` is, from here on until [`back`](Self::back).
+    ///
+    /// While a pause or a debt stands this may be the moment from which nothing can run, which ends
+    /// it (`Executor::nothing_runs`). The others look for that when they find nothing to pick, and
+    /// may be asleep: one is woken for it.
     fn new(sched: &'a Scheduler, precedence: &'a Precedence, worker: WorkerId) -> Away<'a> {
+        let ran = sched.go_away(worker);
+        if !precedence.pauses_ordered().none() {
+            sched.look_again();
+        }
         Away {
-            ran: sched.go_away(worker),
+            ran,
             sched,
             precedence,
             worker,

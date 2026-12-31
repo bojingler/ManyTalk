@@ -638,6 +638,42 @@ fn an_own_budget_counts_the_targets_steps_on_every_worker() {
         executor.run_until_own(endless, Some(OWN_BUDGET), deadline()),
         Run::Looped
     );
+    // The host's worker is asleep when a longer budget is spent, and is woken for it (ADR-011, "An
+    // idle worker sleeps until it is woken").
+    let budget = 30_000_000;
+    let sched = Arc::clone(&s.sched);
+    // When the budget was spent, or `None` where the host was faster than the look at the count,
+    // which starts again from 0 once the host waits no longer.
+    let watch = std::thread::spawn(move || {
+        let mut spent = None;
+        let mut counts = false;
+        loop {
+            match sched.metered_steps() {
+                0 if counts => return spent,
+                0 => {}
+                steps => {
+                    counts = true;
+                    if steps >= budget && spent.is_none() {
+                        spent = Some(std::time::Instant::now());
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(
+        executor.run_until_own(endless, Some(budget), deadline()),
+        Run::Looped
+    );
+    let ended = std::time::Instant::now();
+    if let Some(spent) = watch.join().unwrap() {
+        let late = ended.saturating_duration_since(spent);
+        assert!(
+            late < Duration::from_millis(500),
+            "{late:?} after it was spent"
+        );
+    }
     // Nothing is counted once nobody waits: the loop goes on until the pool ends.
     assert_eq!(s.sched.metered_steps(), 0);
     drop(pool);

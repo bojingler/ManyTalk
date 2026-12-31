@@ -410,10 +410,9 @@ Each is recorded in the documents for the stream that next works there:
 - **The JIT's baseline templates for the bit operations** (D188; WS-PF5): `bitShift:`, `bitAnd:`,
   `bitOr:`, `bitXor:` (443 000 calls in the suite, through a primitive) and a `highBit` primitive,
   each within the baseline instruction set.
-- **The executor's idle wait** (WS-AVL): about 6.5 M voluntary context switches a parallel run in
-  every parking mode, the system time parking leaves; a lever of its own. Since WS-K89 the parallel
-  executors' idle slice of 2 ms is an idle endpoint's main cost, about 39 s of processor time an
-  hour at four workers.
+- **The executor's idle wait in a busy image** (WS-AVL): about 6.5 M voluntary context switches a
+  parallel run in every parking mode, the system time parking leaves; a lever of its own. The workers
+  of an idle image sleep until they are woken (ADR-011's amendment); a busy one's still look every 2 ms.
 - **The remaining pollers** (WS-K89): a browser tab's session (`hasInput:` every 20 ms),
   `McpHttpExchange >> await` (every 20 ms an exchange in flight), `ConnectionTask >>
   awaitRequestHead`, `McpEndpoint >> awaitClosing` (at a stop only), the host loop's 20 ms slices,

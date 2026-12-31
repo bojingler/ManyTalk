@@ -2245,6 +2245,56 @@ fn an_unhandled_callback_error_reaches_the_transcript_not_standard_error() {
 /// A port that somebody has: `serve` and `mcp --web-port` end with 1 and one line that names the port and
 /// what to do, without the image's report and its stack; a ManyTalk that has it is told from another
 /// program. The port is free again for whoever has it: the question to it leaves its server serving.
+/// The processor time that process `pid` has taken so far.
+#[cfg(unix)]
+fn processor_time(pid: u32) -> Duration {
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        // After the name in parentheses: user and system time, in hundredths of a second.
+        let fields: Vec<&str> = stat[stat.rfind(')').unwrap() + 2..].split(' ').collect();
+        let ticks = |field: usize| fields[field].parse::<u64>().unwrap();
+        return Duration::from_millis((ticks(11) + ticks(12)) * 10);
+    }
+    let ps = std::process::Command::new("ps")
+        .args(["-o", "time=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&ps.stdout).trim().replace(',', ".");
+    let seconds = text
+        .split(':')
+        .fold(0.0, |sum, part| sum * 60.0 + part.parse::<f64>().unwrap());
+    Duration::from_secs_f64(seconds)
+}
+
+/// ADR-011, "An idle worker sleeps until it is woken": the workers of an idle server don't look for
+/// work. Before, 63 of them took a second of processor time in four, looking every 2 ms.
+#[cfg(unix)]
+#[test]
+fn an_idle_server_costs_next_to_nothing_with_many_workers() {
+    let Some(image) = kernel("idle") else {
+        return;
+    };
+    let server = Server::start(&image, &["--workers", "63"]);
+    // Something happens, and then nothing: the server answers a request.
+    let mut socket = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    write!(
+        socket,
+        "GET /nothing HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+        server.port
+    )
+    .unwrap();
+    let mut answer = String::new();
+    let _ = socket.read_to_string(&mut answer);
+    assert!(answer.starts_with("HTTP/1.1 "), "{answer}");
+    // Past the idle collection, half a second after that.
+    std::thread::sleep(Duration::from_millis(1500));
+    let before = processor_time(server.child.id());
+    std::thread::sleep(Duration::from_secs(4));
+    let taken = processor_time(server.child.id()) - before;
+    assert!(taken < Duration::from_millis(400), "{taken:?} in 4 s");
+    drop(server);
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
 #[test]
 fn a_taken_port_is_said_in_one_line() {
     let Some(image) = kernel("taken-port") else {

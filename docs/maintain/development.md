@@ -659,8 +659,9 @@ Every option and environment variable below is listed with its value, default an
 - **Parallel mode (ADR-011 A.2, M2 slice 2).** `--parallel` (or `--workers N`) runs N worker
   threads — default cores − 1 — over one shared heap: per-worker TLABs, a stop-the-world
   collector under the safepoint handshake, per-worker deques with batch stealing, spawns handed
-  to spinning idle workers, idle workers that poll briefly and then sleep until a push wakes one
-  of them, the real clock. Nothing is drawn from the seed (a seed labels a repetition),
+  to spinning idle workers, idle workers that poll briefly, look every 2 ms for some 32 ms and then
+  sleep until something wakes them (the test build `idle-events-only` leaves the looks out), the
+  real clock. Nothing is drawn from the seed (a seed labels a repetition),
   installed scripts are honoured, a suspected deadlock is confirmed with the world stopped, and a
   test is limited to 10 s by default. `--secondary-pool N` adds a secondary pool with N workers
   of its own (`Task execute:on: #secondary`). A parallel failure reproduces as a loop: `manytalk

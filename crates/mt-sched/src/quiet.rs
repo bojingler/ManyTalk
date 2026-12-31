@@ -7,8 +7,7 @@
 //! - *A worker is busy* from a scheduling decision that found a process to the next that found
 //!   none ([`Scheduler::note_pick`]): the executor reports every decision, and only a change of
 //!   the worker's state touches anything shared, so a worker running process after process, or one
-//!   waiting idle slice after idle slice — the parallel executor's 2 ms `PARALLEL_IDLE_SLICE` —,
-//!   costs one relaxed load a decision. An idle worker's wake is no work: the image stays quiet.
+//!   that looks for work again and again without finding any, costs one relaxed load a decision. An idle worker's wake is no work: the image stays quiet.
 //! - *A request in progress* is the host's word ([`Scheduler::set_requests_in_progress`]): `manytalk
 //!   mcp`'s supervising process knows its client's requests the image owes an answer, and its
 //!   child hands the count on between two slices. A request waiting for nothing the scheduler
@@ -483,6 +482,32 @@ impl Scheduler {
             mark,
             previous,
         })
+    }
+
+    /// When the next decision of this gap comes due, in nanoseconds after the scheduler's origin, for
+    /// the worker that sleeps until then: T after the image turned quiet, the backstop after its own
+    /// quiet, `None` while the image is busy or both are decided. A decision that is due already may
+    /// have been put off, so the answer is at least two milliseconds away.
+    pub(crate) fn idle_decision_at(&self) -> Option<u64> {
+        const LEAST: Duration = Duration::from_millis(2);
+        let quiet = self.quiet.as_deref()?;
+        if quiet.busy_count.load(Ordering::SeqCst) != 0
+            || quiet.requests.load(Ordering::SeqCst) != 0
+        {
+            return None;
+        }
+        let at = if quiet.decided.load(Ordering::Acquire) != quiet.gap.load(Ordering::Acquire) {
+            let since = quiet.since.load(Ordering::Acquire);
+            since.saturating_add(nanos(quiet.setting.quiet))
+        } else {
+            let from = quiet.backstop_from.load(Ordering::Acquire);
+            let after = quiet.setting.backstop?;
+            if quiet.backstopped.load(Ordering::Acquire) == from {
+                return None;
+            }
+            from.saturating_add(nanos(after))
+        };
+        Some(at.max(self.quiet_now().saturating_add(nanos(LEAST))))
     }
 
     /// Claims `due`'s decision for the calling worker: one worker decides a gap. `false` when
