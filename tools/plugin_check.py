@@ -1256,8 +1256,22 @@ def same_output(actual: list[str], expected: list[str]) -> bool:
     return len(actual) == len(expected) and all(map(same, actual, expected))
 
 
-def run_example(binary: Binary, image: Path, example: Example, scratch: Path) -> str | None:
-    """None when the example shows what the binary does, else the difference."""
+def run_example(binary: Binary, image: Path, example: Example, scratch: Path,
+                times: int = 1) -> str | None:
+    """None when the example shows what the binary does, else the difference. A program's processes
+    run at the same time, so an answer that depends on their order may be the one shown in most runs:
+    an example that is evaluated runs up to ``times`` times, until one run differs."""
+    if example.kind not in ("run", "refused"):
+        return run_once(binary, image, example, scratch)
+    for turn in range(1, times + 1):
+        problem = run_once(binary, image, example, scratch)
+        if problem:
+            return problem if times == 1 else f"{problem} (run {turn} of {times})"
+    return None
+
+
+def run_once(binary: Binary, image: Path, example: Example, scratch: Path) -> str | None:
+    """One run of an example: None when it shows what the binary does, else the difference."""
     where = f"{example.file}:{example.line}"
     if example.kind in ("run", "refused"):
         if not example.expected:
@@ -1300,13 +1314,13 @@ def run_example(binary: Binary, image: Path, example: Example, scratch: Path) ->
 
 
 def check_examples(root: Path, binary: Binary, image: Path, kernel: Path, scratch: Path,
-                   jobs: int) -> tuple[list[str], str]:
+                   jobs: int, times: int = 1) -> tuple[list[str], str]:
     examples = examples_in(root)
 
     def run(example: Example) -> str | None:
         if example.kind == "tools":
             return run_calls(binary, kernel, root, example, scratch)
-        return run_example(binary, image, example, scratch)
+        return run_example(binary, image, example, scratch, times)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
         results = list(pool.map(run, examples))
@@ -1513,6 +1527,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--write", action="store_true")
     parser.add_argument("--static", action="store_true")
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--times", type=int, default=1,
+                        help="how often each evaluated example runs (an order that is not sure shows then)")
     args = parser.parse_args(argv)
     root = args.root.resolve()
     report = Report()
@@ -1563,7 +1579,7 @@ def main(argv: list[str] | None = None) -> int:
         report.add("generated", *check_generated(root, listing, facts, toolset, args.write))
         report.add("tools", *check_tools(root, listing))
         report.add("examples", *check_examples(root, binary, image, kernel, scratch,
-                                                     args.jobs))
+                                                     args.jobs, args.times))
         report.add("scratch", *check_scratch(root, args.write))
         report.add("evals", *check_evals(root, binary, kernel, scratch))
         report.add("validate", *check_validate(root))

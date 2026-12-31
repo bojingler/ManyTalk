@@ -14,6 +14,7 @@ import io
 import json
 import os
 import stat
+import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -200,6 +201,37 @@ class Fixture:
     def generate(self) -> None:
         status, out = self.check("--write")
         assert "generated: written" in out, out
+
+
+class RepeatedExampleTest(unittest.TestCase):
+    """An example whose answer depends on the order of its processes: most runs show the answer."""
+
+    class Binary:
+        """Answers ``7``, but ``other`` in one of the runs."""
+
+        def __init__(self, other_in: int, other: str) -> None:
+            self.runs, self.other_in, self.other = 0, other_in, other
+
+        def run(self, *_args, **_keywords) -> subprocess.CompletedProcess:
+            self.runs += 1
+            printed = self.other if self.runs == self.other_in else "7"
+            return subprocess.CompletedProcess([], 0, printed + "\n", "")
+
+    def problem(self, binary: "RepeatedExampleTest.Binary", times: int) -> str | None:
+        example = plugin_check.Example("SKILL.md", 3, "run", "3 + 4", ["7"])
+        return plugin_check.run_example(binary, Path("image"), example, Path("scratch"), times)
+
+    def test_the_run_that_differs_is_named_and_ends_the_runs(self) -> None:
+        binary = self.Binary(5, "8")
+        self.assertIsNone(self.problem(binary, 4))
+        binary = self.Binary(5, "8")
+        self.assertEqual(self.problem(binary, 20),
+                         "SKILL.md:3: printed ['8'], the example shows ['7'] (run 5 of 20)")
+        self.assertEqual(binary.runs, 5)
+
+    def test_one_run_is_reported_as_before(self) -> None:
+        self.assertEqual(self.problem(self.Binary(1, "8"), 1),
+                         "SKILL.md:3: printed ['8'], the example shows ['7']")
 
 
 class PluginCheckTest(unittest.TestCase):

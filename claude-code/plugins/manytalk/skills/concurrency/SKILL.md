@@ -131,16 +131,21 @@ returns once they have settled, and the owner is not cancelled. Where the first 
 will do, the owner sends `scope keepSettled` before the first fork and asks `scope nextSettled`, which
 answers the `ScopedResult` of whichever child settles next.
 
-A failing child cancels its unfinished siblings (their `ensure:` blocks run) and the join signals
-a `ScopeFailure` whose `failures` describe the children's failures by position:
+A failing child cancels its unfinished siblings and the join signals a `ScopeFailure` whose
+`failures` describe the children's failures by position. The `ensure:` blocks that a sibling has
+entered run; one that is cancelled before its body began runs none of it, so the second child waits
+here until the first is under way:
 
 ```smalltalk run
 | log |
-log := SharedStorage size: 1 initial: #running.
+log := SharedStorage size: 1 initial: #waiting.
 [ TaskScope run: [ :scope |
     scope fork: [
-        [ [ true ] whileTrue: [ Processor yield ] ] ensure: [ log at: 1 put: #cleanedUp ] ].
-    scope fork: [ Error signal: 'the second child fails' ].
+        [ log at: 1 put: #running.
+          [ true ] whileTrue: [ Processor yield ] ] ensure: [ log at: 1 put: #cleanedUp ] ].
+    scope fork: [
+        [ (log at: 1) == #running ] whileFalse: [ Processor yield ].
+        Error signal: 'the second child fails' ].
     scope join ] ]
     on: ScopeFailure
     do: [ :failure | failure return: { failure positions asArray. log at: 1 } ]

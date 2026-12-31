@@ -232,19 +232,19 @@ def run_console(binary: Binary, example: Example, folder: Path) -> str | None:
     return None
 
 
-def run_shown(binary: Binary, image: Path, folder: Path, shown: Shown, scratch: Path) -> str | None:
+def run_shown(binary: Binary, image: Path, folder: Path, shown: Shown, scratch: Path, times: int = 1) -> str | None:
     """None when the page shows what the binary does, else the difference."""
     if shown.example.kind == "console":
         return run_console(binary, shown.example, folder)
-    problem = run_example(binary, image, shown.example, scratch)
+    problem = run_example(binary, image, shown.example, scratch, times)
     if problem is None or len(shown.example.expected) != 1:
         return problem
-    second = run_example(binary, image, as_error(shown.example), scratch)
+    second = run_example(binary, image, as_error(shown.example), scratch, times)
     return None if second is None else f"{problem}; as an error: {second}"
 
 
 def check(root: Path, binary: Binary, kernel: Path, image: Path, scratch: Path, jobs: int,
-          verbose: bool = False) -> tuple[list[str], str]:
+          verbose: bool = False, times: int = 1) -> tuple[list[str], str]:
     """Every problem of the pages, and the summary."""
     pages = read_pages(root)
     problems = list(pages.problems)
@@ -269,7 +269,8 @@ def check(root: Path, binary: Binary, kernel: Path, image: Path, scratch: Path, 
                                f"build: {built.stderr.strip()[-600:]}"], ""
         states[shown.project] = (directory / "build" / f"{shown.project.name}.mtimage", folder)
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-        results = list(pool.map(lambda each: run_shown(binary, *states[each.project], each, scratch), pages.shown))
+        results = list(pool.map(lambda each: run_shown(binary, *states[each.project], each, scratch, times),
+                                pages.shown))
     if pages.last.classes:
         directory = pages.last.write(scratch / "last")
         command = "test" if any("#TestCase" in header for _, header in pages.last.classes) else "build"
@@ -294,6 +295,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--kernel", type=Path)
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--times", type=int, default=1, help="how often each evaluated example runs")
     args = parser.parse_args(argv)
     root = args.root.resolve()
     named = (args.manytalk or root / "target" / "debug" / "manytalk").resolve()
@@ -311,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
             if built.returncode != 0:
                 print(f"page_examples: building a fresh image failed: {built.stderr.strip()[-500:]}", file=sys.stderr)
                 return 2
-        problems, summary = check(root, binary, kernel, image, scratch, args.jobs, args.verbose)
+        problems, summary = check(root, binary, kernel, image, scratch, args.jobs, args.verbose, args.times)
     for problem in problems:
         print(f"page_examples: {problem}", file=sys.stderr)
     if problems:
