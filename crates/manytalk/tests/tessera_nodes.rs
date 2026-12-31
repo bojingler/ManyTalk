@@ -85,6 +85,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use tessera_harness::*;
+use tessera_support::tce::Tce;
 
 /// The tag of the lines of a party that asks for the caller's credential with a copy of its secret.
 const THIEF: usize = 6;
@@ -1049,6 +1050,23 @@ fn replenish(
     )
 }
 
+/// What the voter whose data directory is `data` recorded of its log (the file `eligible`,
+/// `TesseraFileStore class >> bodyOfEligibility:committed:`): the last entry that it vouched for,
+/// and the last that it knew to be committed. `None` without such a record.
+fn recorded_log(data: &Path) -> Option<(i128, i128)> {
+    let record = std::fs::read(data.join("raft").join("eligible")).ok()?;
+    // A header of 12 bytes before the body, and a checksum of 16 after it.
+    let body = record.get(12..record.len().checked_sub(16)?)?;
+    let record = tessera_support::tce::decode(body).ok()?;
+    let Tce::Array(fields) = &record else {
+        return None;
+    };
+    match (fields.first(), fields.get(4)) {
+        (Some(Tce::Int(last)), Some(Tce::Int(committed))) => Some((*last, *committed)),
+        _ => None,
+    }
+}
+
 /// TM9's slice 9g3: a group is brought back from a backup onto three new machines (§6.4.3), each step
 /// an operator's process. Node 1 made backups, one of which is carried away, and one request was
 /// answered after it; then every node is gone. The next lineage is reserved with that backup, its issuer certified by the
@@ -1163,6 +1181,24 @@ fn a_restoration(name: &str, reading: bool) {
         let entry: u64 = entry.expect("the entry at which it ends");
         let after = ask(old, &replenish((old.1, authority), ("after", 7), None, 60));
         assert_eq!(after[0], "committed 12");
+        // The caller has its answer when a majority holds the entry. That may be nodes 1 and 3 before
+        // node 2 has it, and node 3 is lost below: what nodes 1 and 2 left would not show then that it
+        // was committed, and the answer would rightly be that nobody knows. One of the two is of that
+        // majority, so once each has recorded all its log as committed, one of them shows it.
+        for id in 1..=2 {
+            let data = directories(&dir, &format!("node-{id}")).0;
+            let began = Instant::now();
+            while !recorded_log(&data).is_some_and(|(last, committed)| committed == last) {
+                assert!(
+                    began.elapsed() < Duration::from_secs(60),
+                    "node {id} records no commit of its last entry: {:?}\n{}\n{}",
+                    recorded_log(&data),
+                    run.tail(),
+                    errors(&dir)
+                );
+                run.drain(Duration::from_millis(100));
+            }
+        }
         for slot in 0..3 {
             kill_slot(&mut processes, slot);
         }
