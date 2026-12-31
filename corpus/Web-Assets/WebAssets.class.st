@@ -1405,7 +1405,7 @@ customElements.define(''mt-transcript'', MtTranscript);
 
 { #category : #assets }
 WebAssets class >> mtWorkspaceJs [
-	"web/mt-workspace.js, 31440 bytes, in 4 literals of at most 8192 bytes."
+	"web/mt-workspace.js, 33861 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-workspace>: a textarea whose selection (or current line) is evaluated by the image.
 // "Do it" (Ctrl/Cmd-D) shows the result''s printString in the status line; "Print it"
@@ -1442,8 +1442,9 @@ WebAssets class >> mtWorkspaceJs [
 // Print it and Inspect it do with the evaluation''s end what they always do, however often it has waited.
 // While it waits nothing else can be evaluated in the session: whoever tries is told so and led here.
 // The editor keeps a fixed height from the first wait until the next evaluation or edit, so that what
-// comes and goes below it moves nothing above. And the end of a wait never puts the focus into the editor,
-// where the evaluated text is still selected: whoever types on, or presses Return twice, would replace it.
+// comes and goes below it moves nothing above. And no key that was meant for something else changes the
+// text or the evaluation: a wait''s end puts the focus on the status line and never into the editor, whose
+// selection it reduces to its end, and after a field Tab leads to the button that sends its value.
 
 import { client, selectedView, selectView, timeLeft } from ''./app.js'';
 import { inspectedObject } from ''./mt-inspector.js'';
@@ -1521,6 +1522,7 @@ class MtWorkspace extends HTMLElement {
   #goingOn = 0;
   #printAt = null;
   #returnFocus = false;
+  #focusDue = false;
   #buttons = [];
   #unsubscribe = [];
 
@@ -1551,9 +1553,9 @@ class MtWorkspace extends HTMLElement {
   }
 
   #onAttached(session) {
-    if (session && session.resumed && session.evaluating && client.waiting === null) {
 '.
-		'      this.#setStatus(''Evaluating: the evaluation started before this page connected runs on; its answer shows here.'', ''busy'');
+		'    if (session && session.resumed && session.evaluating && client.waiting === null) {
+      this.#setStatus(''Evaluating: the evaluation started before this page connected runs on; its answer shows here.'', ''busy'');
     }
   }
 
@@ -1591,6 +1593,7 @@ class MtWorkspace extends HTMLElement {
     const result = await this.#evaluate(selection.text, ''do'');
     if (result) {
       this.#setStatus(result.printString, ''result'');
+      this.#focusEnd();
     }
   }
 
@@ -1603,10 +1606,27 @@ class MtWorkspace extends HTMLElement {
     if (!result) {
       return;
     }
-    this.#insertPrint(result.printString, selection.end);
     if (this.#shownWait === null) {
+      this.#insertPrint(result.printString, selection.end);
       this.#textarea.focus();
+      return;
     }
+    this.#printAfterWait(result.printString, selection.end);
+  }
+
+  /** Print it''s result where nobody is in the editor: not selected there, and told in the status line. */
+  #printAfterWait(printString, at) {
+    this.#insertPrint(printString, at);
+    this.#collapseSelection();
+    this.#setStatus(`${printString} — printed in the text`, ''result'');
+    this.#focusEnd();
+  }
+
+  /** The caret at the end of what is selected: a key that comes into the editor replaces nothing. */
+  #collapseSelection() {
+    const end = this.#textarea.selectionEnd;
+    this.#textarea.setSelectionRange(end, end);
+    this.#remember();
   }
 
   /** Print it''s result after the evaluated text, selected. */
@@ -1639,6 +1659,7 @@ class MtWorkspace extends HTMLElement {
   #openInInspector(result) {
     if (!Number.isInteger(result.object)) {
       this.#setStatus(`${result.printString} — no state to inspect`, ''result'');
+      this.#focusEnd();
       return;
     }
     this.#setStatus(`${result.printString} — opened in the Inspector`, ''result'');
@@ -1649,6 +1670,7 @@ class MtWorkspace extends HTMLElement {
     if (this.#shownWait === null || selectedView() === ''workspace'') {
       selectView(''inspector'');
     }
+    this.#focusEnd();
   }
 
   /** `printAt`: where Print it''s result goes, which a reloaded page has to know as well. */
@@ -1665,6 +1687,7 @@ class MtWorkspace extends HTMLElement {
       this.#remember();
     }
     this.#shownWait = null;
+    this.#focusDue = false;
     try {
       const result = await client.request(''eval.evaluate'', args);
       this.#setStatus('''', ''idle'');
@@ -1687,6 +1710,7 @@ class MtWorkspace extends HTMLElement {
     if (error && error.details && typeof error.details.note === ''string'') {
       this.#setLead(sentence(error.details.note));
     }
+    this.#focusEnd();
   }
 
   /** The outcome of an evaluation an earlier page of this tab started (eval.completed after a reload). */
@@ -1696,10 +1720,10 @@ class MtWorkspace extends HTMLElement {
     }
     if (data.error) {
       const error = data.error;
-      this.#showProblem({ tag: error.tag, message: error.text, warnings: error.warnings, details: error });
       if (data.waitEnded) {
         this.#onWaitEnded(data.waitEnded);
       }
+      this.#showProblem({ tag: error.tag, message: error.text, warnings: error.warnings, details: error });
       return;
     }
     const result = data.result && typeof data.result.printString === ''string'' ? data.result : { printString: String(data.result) };
@@ -1710,11 +1734,11 @@ class MtWorkspace extends HTMLElement {
       return;
     }
     if (data.purpose === ''print'' && this.#printAt !== null) {
-      this.#insertPrint(result.printString, this.#printAt);
-      this.#setStatus('''', ''idle'');
+      this.#printAfterWait(result.printString, this.#printAt);
       return;
     }
     this.#setStatus(`${result.printString} — the answer of the evaluation started before this page connected`, ''result'');
+    this.#focusEnd();
   }
 
   #setBusy(on) {
@@ -1751,16 +1775,15 @@ class MtWorkspace extends HTMLElement {
       const active = document.activeElement;
       // Where the keys went until now: a control that goes, one that went as the choice was made, or the
       // editor, which was closed to them.
-      const loses = this.#waitChoices.contains(active) || active === this.#waitLead || active === this.#textarea
+      this.#focusDue = this.#waitChoices.contains(active) || active === this.#waitLead || active === this.#textarea
         || (this.#returnFocus && active === document.body);
+'.
+		'      this.#returnFocus = false;
       this.#waitChoices.replaceChildren();
       this.#waitChoices.hidden = true;
       this.#setLead('''');
       this.#setStack([]);
-      if (loses) {
-        this.#focusStatus();
-      }
-      this.#returnFocus = false;
+      this.#collapseSelection();
       return;
     }
     this.#waitChoices.disabled = wait.choosing || !client.isConnected;
@@ -1770,6 +1793,9 @@ class MtWorkspace extends HTMLElement {
         this.#setLead('''');
         this.#setStack([]);
         this.#setStatus(''Evaluating'', ''busy'');
+        if (this.#returnFocus && document.activeElement === document.body) {
+          this.#focusStatus();
+        }
       }, GOING_ON_MS);
       return;
     }
@@ -1779,15 +1805,15 @@ class MtWorkspace extends HTMLElement {
     }
     this.#keepRoom(true);
     this.#setStatus(wait.text, ''error'');
-'.
-		'    this.#setStack(Array.isArray(wait.stack) ? wait.stack : []);
+    this.#setStack(Array.isArray(wait.stack) ? wait.stack : []);
     this.#setWarnings([]);
     this.#waitChoices.hidden = false;
     this.#setLead(WAIT_LEAD);
     this.#waitTimeNote.hidden = false;
     this.#showTime(wait);
-    if (this.#returnFocus) {
+    if (this.#returnFocus || this.#focusDue) {
       this.#returnFocus = false;
+      this.#focusDue = false;
       this.#waitLead.focus();
     }
   }
@@ -1797,12 +1823,32 @@ class MtWorkspace extends HTMLElement {
     if (reason === ''sessionEnded'' || reason === ''takenOver'') {
       this.#setStack([]);
       this.#setStatus(evaluationProblem({ tag: reason }), ''error'');
+      this.#focusEnd();
     }
   }
 
+  /** The end of an evaluation that waited is shown: the focus goes there, if the wait''s end took it from its place. */
+  #focusEnd() {
+    const active = document.activeElement;
+    if (this.#focusDue && (active === document.body || active === this.#waitLead || active === this.#textarea)) {
+      this.#focusStatus();
+    }
+    this.#focusDue = false;
+  }
+
+  /**
+   * The focus on the status line. A screen reader reads what stands there then, with the sentence of a
+   * wait''s end, so that the change itself is not read out as well (#setStatus lets the next one be read).
+   */
   #focusStatus() {
     this.#status.tabIndex = -1;
     this.#status.focus({ preventScroll: true });
+    if (document.activeElement !== this.#status) {
+      return;
+    }
+    this.#status.setAttribute(''aria-live'', ''off'');
+    this.#waitLead.setAttribute(''aria-live'', ''off'');
+    this.#status.setAttribute(''aria-labelledby'', this.#waitLead.textContent === '''' ? this.#status.id : `${this.#status.id} ${this.#waitLead.id}`);
     // What an input method or a dictation commits goes to the selection, which stays in the editor.
     getSelection()?.removeAllRanges();
   }
@@ -1940,7 +1986,8 @@ class MtWorkspace extends HTMLElement {
   }
 
   #valueRow() {
-    const row = this.#choiceRow(''value'', ''Go on with this value'', ''The value takes the place of what failed'', () => ({ choice: ''value'', sources: [field.value] }));
+'.
+		'    const row = this.#choiceRow(''value'', ''Go on with this value'', ''The value takes the place of what failed'', () => ({ choice: ''value'', sources: [field.value] }));
     const field = this.#field(row, ''The value to go on with'');
     return row;
   }
@@ -1963,6 +2010,7 @@ class MtWorkspace extends HTMLElement {
     this.#rowCount += 1;
     refusal.id = `mt-workspace-refusal-${this.#rowCount}`;
     refusal.setAttribute(''role'', ''alert'');
+    // A field comes before the button (#field): Tab leads from a value to what sends it, not past it to Give up.
     row.append(button, refusal);
     row.addEventListener(''submit'', (event) => {
       event.preventDefault();
@@ -1981,7 +2029,7 @@ class MtWorkspace extends HTMLElement {
     field.setAttribute(''autocapitalize'', ''off'');
     field.setAttribute(''aria-label'', `${label}: a number, or a text in single quotes`);
     field.setAttribute(''aria-describedby'', row.lastChild.id);
-    row.insertBefore(field, row.lastChild);
+    row.insertBefore(field, row.querySelector(''button''));
     return field;
   }
 
@@ -1996,8 +2044,7 @@ class MtWorkspace extends HTMLElement {
     this.#returnFocus = this.#waitChoices.contains(document.activeElement);
     try {
       await client.choose(choice);
-'.
-		'    } catch (error) {
+    } catch (error) {
       if (!row.isConnected) {
         return;
       }
@@ -2050,8 +2097,13 @@ class MtWorkspace extends HTMLElement {
   }
 
   #setStatus(text, kind) {
-    this.#status.textContent = text;
     this.#status.dataset.kind = kind;
+    if (this.#status.textContent !== text) {
+      this.#status.removeAttribute(''aria-labelledby'');
+      this.#status.removeAttribute(''aria-live'');
+      this.#waitLead.removeAttribute(''aria-live'');
+      this.#status.textContent = text;
+    }
   }
 
   /** Keeps the text and its selection in the tab''s sessionStorage. */
@@ -2093,6 +2145,8 @@ class MtWorkspace extends HTMLElement {
 
   #build() {
     this.classList.add(''mt-tool'');
+    // On the whole workspace: after a wait the focus is on the status line, and the keys are the same there.
+    this.addEventListener(''keydown'', (event) => this.#onKeyDown(event));
     const bar = document.createElement(''div'');
     bar.className = ''mt-toolbar'';
     this.#buttons = [
@@ -2115,7 +2169,6 @@ class MtWorkspace extends HTMLElement {
     this.#textarea.spellcheck = false;
     this.#textarea.placeholder = ''Smalltalk expressions, for example:  3 + 4'';
     this.#textarea.setAttribute(''aria-label'', ''Workspace text'');
-    this.#textarea.addEventListener(''keydown'', (event) => this.#onKeyDown(event));
     this.#textarea.addEventListener(''input'', () => {
       this.#keepRoom(false);
       this.#printAt = null;
@@ -2133,13 +2186,15 @@ class MtWorkspace extends HTMLElement {
 
     this.#status = document.createElement(''div'');
     this.#status.className = ''mt-workspace-status'';
+    this.#status.id = ''mt-workspace-status'';
     this.#status.setAttribute(''role'', ''status'');
     this.#status.dataset.kind = ''idle'';
 
     this.#warnings = document.createElement(''ul'');
     this.#warnings.className = ''mt-workspace-warnings'';
     this.#warnings.setAttribute(''aria-label'', ''Compiler warnings'');
-    this.#warnings.hidden = true;
+'.
+		'    this.#warnings.hidden = true;
 
     this.#stack = document.createElement(''ol'');
     this.#stack.className = ''mt-workspace-stack'';

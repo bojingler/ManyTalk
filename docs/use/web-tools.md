@@ -4976,13 +4976,15 @@ with **Wait at errors**:
   longer than the image waits, and together with the reply to a choice;
 - somebody who types as the evaluation ends, or presses Return twice: the text in the editor stays, and so does the
   class editor in the Browser;
+- the next key: Tab after a value leads to the button that sends it, Shift-Tab and Return after the end replace
+  nothing and can be undone, Ctrl-D works on the status line, and a screen reader is given the end once;
 - twenty waits, an error of 20,000 characters, markup in a program's texts, loans, a double click, an empty entry and an
   object that the session has dropped;
 - the ends without a choice: the time, set to 2 seconds, seen in the Workspace, from another view and by a page whose
   workspace loads only after the end; and a cancel from the second tab;
 - the missing method, written in the Browser while the evaluation waits, with what **Do it**, the Browser's own evaluation,
   the Inspector and the Regions view say meanwhile, and the notice that leads back;
-- the keyboard alone: the box, the choices in their order, a value sent with Return, the focus back in the editor;
+- the keyboard alone: the box, the choices in their order, a value sent with Return, the focus on the status line;
 - the look: at 1,280 and at 400 pixels every control within reach, nothing moving while the time runs, no request sent
   meanwhile, and four screenshots, light and dark (`build/wait-light-1280.png` and its like).
 

@@ -6743,6 +6743,63 @@ def wait_leave(cdp, page_url, seconds):
     attach_wait(cdp)
     show_workspace(cdp)
 
+def focused_as_read(cdp):
+    """What a screen reader is given for the element that has the focus: its name, which it reads as the
+    focus comes, and how its changes are read out as well: 'polite' for a status line, None for not at all."""
+    for node in cdp.call("Accessibility.getFullAXTree")["nodes"]:
+        properties = {each["name"]: each["value"].get("value") for each in node.get("properties", [])}
+        if properties.get("focused") and node.get("role", {}).get("value") != "RootWebArea":
+            return {"name": node.get("name", {}).get("value"), "live": properties.get("live")}
+    return None
+
+def wait_next_key_steps(cdp, out):
+    """--wait's keys around the end: Tab after a value leads to the button that sends it and not past it to
+    Give up; Shift-Tab and a key after the end replace nothing, and what they write can be undone; the
+    shortcuts work where the end has put the focus; and what stands there is read out once."""
+    cdp.evaluate("document.querySelector('mt-inspector').releaseObject()", await_promise=True)  # no object is offered
+    wait_evaluate(cdp, "1 + (6 / 0)")
+    opened = wait_opens(cdp)
+    wait_type(cdp, "5", "value")
+    press_plain(cdp, "Tab", 9)
+    reached = cdp.evaluate("document.activeElement.textContent")
+    press_plain(cdp, "Enter", 13, "\r")
+    ended = wait_ends(cdp)
+    out["value_tab_return"] = {"rows": [row["choice"] for row in opened["rows"]], "reached": reached, "status": ended["status"],
+                               "ok": [row["choice"] for row in opened["rows"]] == ["value", "giveUp"] and reached == "Go on with this value"
+                                     and ended["status"] == "6"}
+    out["read_once"] = {"done": focused_as_read(cdp)}
+    press_key(cdp, "d", "KeyD", 68)
+    again = wait_opens(cdp, 3.0)
+    out["shortcut_after"] = {"shown": again["shown"], "ok": again["shown"] and again["lead"] == WAIT_LEAD}
+    wait_give_up(cdp)
+    wait_evaluate(cdp, "10 + (6 / 0)", "Print it")
+    wait_opens(cdp)
+    wait_type(cdp, "5", "value")
+    press_plain(cdp, "Enter", 13, "\r")
+    printed = wait_ends(cdp)
+    out["read_once"]["printed"] = focused_as_read(cdp)
+    source = "| rate |\nrate := 6 / 0.\nrate + 1"
+    run_doit(cdp, "Smalltalk at: #EvaluationWaitSeconds put: 2")
+    try:
+        wait_evaluate(cdp, source)
+        wait_opens(cdp)
+        wait_type(cdp, "5", "value")
+        wait_ends(cdp)
+    finally:
+        out["read_once"]["time_up"] = focused_as_read(cdp)
+        press_plain(cdp, "Tab", 9, modifiers=8)
+        press_plain(cdp, "Enter", 13, "\r")
+        written = wait_view(cdp)
+        cdp.call("Input.dispatchKeyEvent", type="keyDown", key="z", code="KeyZ", windowsVirtualKeyCode=90, modifiers=4, commands=["undo"])
+        undone = wait_view(cdp)
+        run_doit(cdp, "Smalltalk at: #EvaluationWaitSeconds put: 600")
+    out["shift_tab_return"] = {"focus": written["focus"], "text": written["text"], "undone": undone["text"],
+                               "ok": written["focus"] == "mt-workspace-text" and written["text"] == source + "\n" and undone["text"] == source}
+    read = out["read_once"]
+    read["ok"] = (read["done"] == {"name": "6", "live": None} and printed["text"] == "10 + (6 / 0) 15"
+                  and read["printed"] == {"name": "15 — printed in the text", "live": None}
+                  and read["time_up"] == {"name": f"division by zero {WAIT_TIME_UP}", "live": None})
+
 def wait_keystroke_steps(cdp, out):
     """--wait's end while somebody types: the keys that were meant for a field, or a Return pressed twice,
     change nothing in the editor, whose evaluated text is still selected; nor does the end of an Inspect it
@@ -7053,7 +7110,7 @@ def wait_method_steps(cdp, suffix, out, shot):
 
 def wait_keyboard_steps(cdp, out):
     """--wait by the keyboard alone: the box, the evaluation, the choices in their order, a value typed and
-    sent by Enter, and the focus back in the editor."""
+    sent by Enter, and the focus on the status line at the end."""
     focus = "document.activeElement.textContent.trim() || document.activeElement.getAttribute('aria-label') || ''"
     show_workspace(cdp)
     set_workspace_text(cdp, WAIT_SOURCE, 0, len(WAIT_SOURCE))
@@ -7081,8 +7138,8 @@ def wait_keyboard_steps(cdp, out):
     cdp.call("Input.insertText", text="12")
     press_plain(cdp, "Enter", 13, "\r")
     ended = wait_ends(cdp)
-    names = ["Use another value", "Argument of “Use another value”: a number, or a text in single quotes", "Answer nothing", "Go on with this value",
-             "The value to go on with: a number, or a text in single quotes"]
+    names = ["Argument of “Use another value”: a number, or a text in single quotes", "Use another value", "Answer nothing",
+             "The value to go on with: a number, or a text in single quotes", "Go on with this value"]
     places = [reached.index(name) if name in reached else -1 for name in names + ["Give up"]]
     out["keyboard"] = {"box": held, "path": reached, "status": ended["status"], "focus": ended["focus"],
                        "ok": held == [True, True, False, True] and -1 not in places and places == sorted(places) and ended["status"] == "12"
@@ -7162,6 +7219,7 @@ def wait_leg(page_url, shot_path):
         first.call("Page.addScriptToEvaluateOnNewDocument", source=KEEP_SOCKETS)
         wait_purposes_steps(first, result)  # reloads the page
         wait_going_on_steps(first, result)
+        wait_next_key_steps(first, result)
         wait_keystroke_steps(first, result)
         wait_away_steps(first, result)
         wait_purpose_after_steps(first, page_url, result)
