@@ -41,6 +41,10 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   (`docs/understand/architecture/`), rustdoc, corpus class comments, and `docs/use/cli.md` for a command, an
   option, an environment variable or a measuring feature's command-line effect. Generated documents
   (`docs/maintain/coverage.md`) are never hand-edited.
+- **The documents have four layers** (D264, D268), and a page belongs to one: `docs/learn/`, short steps that build on each other;
+  `docs/use/`, references to look up; `docs/understand/`, why it is as it is; `docs/maintain/`, the records. The first three describe
+  the present, without dates, decision numbers or work slices, and each fact has one home, to which other pages link. The skills in
+  `claude-code/` and `tessera/claude-code/` are no layer of them: they are made for a coding agent and keep their dense form.
 - **So are the pages for readers:** `README.md`, `SECURITY.md`, `docs/understand/what-is-different.md`,
   `docs/learn/getting-started.md`, `docs/use/installing.md`, `docs/use/glossary.md`, `docs/use/web-tools.md`,
   `docs/use/claude-code.md`, `docs/use/compatibility-plan.md`, `docs/understand/programming-model/`, `corpus/README.md` and the

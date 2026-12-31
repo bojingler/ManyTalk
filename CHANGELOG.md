@@ -101,6 +101,9 @@ them now: rename yours.
 
 ### Changed
 
+- **The documents have moved into four layers** (D264, D268): `docs/learn/`, `docs/use/`, `docs/understand/` and `docs/maintain/`;
+  [docs/README.md](docs/README.md) says what is where. A short page at each well-known old address names the new one, until 1.0. Nothing
+  else about the pages has changed yet.
 - **A division by zero can be resumed from outside its process, and a supervised child waits at it** (§19.12.2,
   §19.12.3; ADR-041 C; D244). The escape schema of `ZeroDivide` declares the kind of its resumption value, `#scalar`: a
   number, a character, `nil`, `true` or `false`. An answer plan gives the division its value, and no restart is needed
