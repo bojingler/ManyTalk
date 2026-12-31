@@ -2239,8 +2239,9 @@ impl Session {
     /// Runs `pid` with the step budget counting its own steps only and no wall-clock limit
     /// (`manytalk run`; ADR-028 O.4 item 3, slice WS-K12): the quanta its worker runs for
     /// other work while it waits — the children of a `parallelCollect:`, a helped producer —
-    /// spend none of it (`Executor::run_until_own`), so a long parallel doit answers instead of
-    /// ending at the budget (ADR-024's notes of slice N2.1, finding 6).
+    /// spend none of it, and its own count on every worker (`Executor::run_until_own`), so a long
+    /// parallel doit answers instead of ending at the budget (ADR-024's notes of slice N2.1,
+    /// finding 6), and an endless one ends.
     pub fn run_own_bounded(&mut self, pid: Pid) -> Outcome {
         self.executor()
             .run_until_own(pid, Some(STEP_BUDGET), None)

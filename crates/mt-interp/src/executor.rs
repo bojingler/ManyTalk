@@ -350,8 +350,7 @@ pub struct Executor<'vm> {
     deferred_wake: Option<WaitList>,
     /// The process whose quanta the last `run_one` ran, `None` after a run of anything else — a
     /// driver's inline invocations, a helper's attempt, a settlement released from a hold, an
-    /// idle wait —: what [`run_until_own`](Self::run_until_own) and
-    /// [`run_until_since`](Self::run_until_since) count (slices WS-K12, WS-K77).
+    /// idle wait —: what [`run_until_since`](Self::run_until_since) counts (slice WS-K77).
     ran: Option<Pid>,
 }
 
@@ -360,7 +359,8 @@ pub struct Executor<'vm> {
 enum Counted {
     /// Every quantum this worker runs, any process's.
     Every,
-    /// The target's own quanta alone (`run_until_own`).
+    /// The target's own quanta alone, whichever worker runs them (`run_until_own`;
+    /// `Scheduler::meter`).
     Own,
     /// The quanta of the processes whose pid is at least this one — a test's process and every
     /// process begun after it — and the quanta this worker runs for no one process (a driver's
@@ -720,8 +720,11 @@ impl<'vm> Executor<'vm> {
     /// (`manytalk run --eval`; ADR-028 O.4 item 3, slice WS-K12, as ADR-011's amendment of
     /// 2026-11-08 says): the quanta this worker runs for other work while the target waits —
     /// the children it helps (B.5), a `parallelCollect:`'s invocations, a helper's attempt —
-    /// spend none of it, under either executor. An endless loop of the target's own still ends
-    /// at the budget; one in a process the target waits for runs until the deadline, if any.
+    /// spend none of it, under either executor, and the target's own quanta count on every worker
+    /// that runs them (ADR-011's amendment of 2026-12-31): so the same doit ends at the budget, or
+    /// answers, under both executors and at any number of workers. An endless loop of the target's
+    /// own still ends at the budget; one in a process the target waits for runs until the deadline,
+    /// if any.
     pub fn run_until_own(
         &mut self,
         target: Pid,
@@ -748,13 +751,24 @@ impl<'vm> Executor<'vm> {
             Counted::Since(_) => budget.map(|b| b.saturating_mul(SINCE_CAP)),
             Counted::Every | Counted::Own => None,
         };
+        let own = counted == Counted::Own;
+        if own {
+            self.sched.meter(Some(target));
+        }
         let run = loop {
-            match self.sched.slot(target) {
+            let settled = match self.sched.slot(target) {
                 None => break Run::Missing,
-                Some(slot) if slot.state() == SlotState::Terminal => {
-                    break self.outcome(target);
+                Some(slot) => slot.state() == SlotState::Terminal,
+            };
+            if own {
+                // Read after the state: a settled target's steps are all counted.
+                steps = self.sched.metered_steps();
+                if budget.is_some_and(|b| steps >= b) {
+                    break Run::Looped;
                 }
-                Some(_) => {}
+            }
+            if settled {
+                break self.outcome(target);
             }
             if deadline.is_some_and(|d| Instant::now() >= d) {
                 break Run::Timeout;
@@ -763,7 +777,8 @@ impl<'vm> Executor<'vm> {
                 Progress::Ran(n) => {
                     let counts = match counted {
                         Counted::Every => true,
-                        Counted::Own => self.ran == Some(target),
+                        // Counted where the target ran, asked at the loop's top.
+                        Counted::Own => false,
                         Counted::Since(first) => self.ran.is_none_or(|pid| pid.0 >= first.0),
                     };
                     if counts {
@@ -797,6 +812,9 @@ impl<'vm> Executor<'vm> {
                 }
             }
         };
+        if own {
+            self.sched.meter(None);
+        }
         (run, steps)
     }
 
@@ -1111,6 +1129,7 @@ impl<'vm> Executor<'vm> {
         let before = process.steps;
         let step = self.run_quanta(&mut process, RUN_ON_QUANTA);
         let ran = process.steps.saturating_sub(before);
+        self.sched.count_steps(pid, ran);
         self.end_run(pid, process, step);
         self.ran = Some(pid);
         Progress::Ran(ran)

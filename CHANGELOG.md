@@ -325,6 +325,11 @@ them now: rename yours.
   collection's children. Together with those of the outermost failure they are at most sixteen, and a description that
   lacks some says so. `isTruncated` is also true now where a failure of the operation itself is left out, and in what
   `FailureDescription of:` answers for a failure with children, which it leaves out.
+- **`manytalk run` ends an endless evaluation after the same number of steps at any number of workers** (ADR-011's amendment).
+  An evaluation ends after 200 million steps of its own. With `--parallel` or `--workers`, in 0.11.0 and before, only the
+  steps counted that the first worker had run. So an endless loop after a wait for a future went on for many seconds more,
+  and an evaluation just over the limit was stopped in one run and answered in the next. `--no-step-limit` lifts the limit,
+  as before.
 - **A deadlock report says "waiting on an offer" and "waiting on an access"** (§19.12.8, §4.14.2; ADR-011 A.1). It said
   "a offer" and "a access", in 0.11.0 and before.
 - **`scripts/check.sh` runs through on Linux.** Three of its lanes failed there, in 0.11.0 and before, because of the tools

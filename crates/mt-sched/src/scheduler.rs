@@ -1293,6 +1293,12 @@ pub struct Scheduler {
     /// slice WS-E9.2): one record per worker thread — the default pool's, then the secondary
     /// pool's; one in reference mode —, read by the diagnostics only.
     runs: Box<[WorkerRun]>,
+    /// The pid of the process whose steps a host's budget counts on every worker
+    /// ([`Scheduler::meter`]); 0, no pid, while none does. Read once a run of a process, written
+    /// as a host begins and ends such a wait.
+    metered: Padded<AtomicU64>,
+    /// The steps the metered process has run since.
+    metered_steps: Padded<AtomicU64>,
     /// Windows' timer thread (ADR-026 B.4; the owner's decision D62): started at the first
     /// deadline a park registers on the monotonic clock of a scheduler shared through
     /// [`Scheduler::shared`], ended and joined when the scheduler is dropped (`timer_thread`).
@@ -1436,6 +1442,8 @@ impl Scheduler {
                 Mode::Reference { .. } => 1,
                 Mode::Parallel { workers } => workers.max(1) as usize,
             }),
+            metered: Padded(AtomicU64::new(0)),
+            metered_steps: Padded(AtomicU64::new(0)),
             #[cfg(windows)]
             timer_thread: timer_thread::TimerThread::new(),
             quiet: None,
@@ -2299,6 +2307,30 @@ impl Scheduler {
         } else {
             self.quantum_max
         }
+    }
+
+    /// Counts the steps of `pid` from now on, whichever worker runs it
+    /// ([`count_steps`](Self::count_steps)), from 0; `None` counts no process's. One process at a
+    /// time: the one a host waits for with a budget of its own steps (`Executor::run_until_own`).
+    pub fn meter(&self, pid: Option<Pid>) {
+        self.metered.store(0, Ordering::Relaxed);
+        self.metered_steps.store(0, Ordering::Relaxed);
+        self.metered
+            .store(pid.map_or(0, |pid| pid.0), Ordering::Relaxed);
+    }
+
+    /// `pid` has run `steps`: counted where it is the metered process ([`meter`](Self::meter)). One
+    /// relaxed load a run of any other. A worker counts before it publishes where the run left the
+    /// process, so whoever sees it settled sees all its steps.
+    pub fn count_steps(&self, pid: Pid, steps: u64) {
+        if self.metered.load(Ordering::Relaxed) == pid.0 {
+            self.metered_steps.fetch_add(steps, Ordering::Relaxed);
+        }
+    }
+
+    /// The steps counted since [`meter`](Self::meter).
+    pub fn metered_steps(&self) -> u64 {
+        self.metered_steps.load(Ordering::Relaxed)
     }
 
     /// Takes the process out of its slot (the worker about to run it).

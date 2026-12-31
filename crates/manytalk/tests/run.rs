@@ -811,6 +811,32 @@ fn without_the_step_limit_run_answers_as_before() {
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
+/// ADR-011's amendment of 2026-12-31: an endless evaluation ends at its step budget, also after a
+/// wait, from which it may go on on another worker, and the report is the same under every executor.
+#[test]
+fn an_endless_evaluation_ends_at_its_budget_under_every_executor() {
+    let Some(image) = kernel("endless") else {
+        return;
+    };
+    for executor in ["--reference", "--parallel"] {
+        let output = manytalk(&[
+            "run",
+            executor,
+            "--image",
+            image.to_str().unwrap(),
+            "--eval",
+            "[ 3 + 4 ] future value. [ true ] whileTrue: [ ]",
+        ]);
+        assert_eq!(output.status.code(), Some(1), "{executor}");
+        assert_eq!(
+            stderr(&output),
+            "manytalk run: step budget exhausted; the expression does not finish\n",
+            "{executor}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
 /// ADR-T01 F row H12 (T28): an evaluation that serves runs until the process is stopped, its
 /// Transcript on standard output while it runs; `SIGTERM` and `SIGINT` stop it with their default
 /// action (`run` installs no handler), under either executor.

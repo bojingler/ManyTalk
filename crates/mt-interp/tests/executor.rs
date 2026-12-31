@@ -615,6 +615,34 @@ fn an_own_budget_spends_the_targets_steps_not_the_work_it_waits_for() {
     );
 }
 
+#[test]
+fn an_own_budget_counts_the_targets_steps_on_every_worker() {
+    // ADR-011's amendment of 2026-12-31: the count took the quanta that the host's own worker ran,
+    // so an evaluation that went on on another worker after a wait spent nothing there, and its
+    // endless loop ended when it happened to come back. Here it can't come back: the target is a
+    // Task of the secondary pool, whose one worker is not the host's. Without the repair this waits
+    // for the deadline.
+    let (mut s, pool) = open_parallel_on(
+        Scheduler::new(Mode::Parallel { workers: 1 }).with_secondary_pool(1),
+        || Box::new(mt_interp::NullHost::default()),
+    );
+    let deadline = || Some(std::time::Instant::now() + Duration::from_secs(60));
+    let maker = s.admit("Task execute: [ [ true ] whileTrue ] on: #secondary. 7");
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(
+        executor.run_until(maker, None, deadline()),
+        Run::Done(Oop::small_integer(7).unwrap())
+    );
+    let endless = Pid(maker.0 + 1);
+    assert_eq!(
+        executor.run_until_own(endless, Some(OWN_BUDGET), deadline()),
+        Run::Looped
+    );
+    // Nothing is counted once nobody waits: the loop goes on until the pool ends.
+    assert_eq!(s.sched.metered_steps(), 0);
+    drop(pool);
+}
+
 /// The budget of the next test: more than the target's own steps, fewer than its own and four
 /// endless processes' together.
 const SINCE_BUDGET: u64 = 1_000_000;
@@ -3535,12 +3563,22 @@ fn open_parallel_with(
     workers: u32,
     hosts: impl Fn() -> Box<dyn Host + Send>,
 ) -> (Session, WorkerPool) {
+    open_parallel_on(Scheduler::new(Mode::Parallel { workers }), hosts)
+}
+
+/// [`open_parallel_with`] over `sched`, whose worker threads, a secondary pool's among them, it
+/// starts.
+fn open_parallel_on(
+    sched: Scheduler,
+    hosts: impl Fn() -> Box<dyn Host + Send>,
+) -> (Session, WorkerPool) {
+    let workers = sched.worker_threads();
     let opened =
         open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
     let persisted = opened.roots.clone();
     let heap = opened.heap;
     let values = Arc::new(opened.values);
-    let sched = Arc::new(Scheduler::new(Mode::Parallel { workers }));
+    let sched = Arc::new(sched);
     let mut interp = Interpreter::new(&heap);
     interp.set_registry(registry());
     mt_facilities::install(&mut interp);

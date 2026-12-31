@@ -5254,3 +5254,24 @@ error the program then handled where it asked for the value.
   command waits for, for a one-way message and for the turn that makes an actor, whose errors nobody else receives.
   No report is delayed or left out.
 - A class's own side has its name in the stack, `Error class>>signal`, where `?>>signal` stood.
+
+## Amendment (an evaluation's own steps count on every worker, 2026-12-31)
+
+`manytalk run` ends an evaluation after 200 million steps of its own (`STEP_BUDGET`; ADR-028 O.4 item 3). The count was
+kept by the host's worker, worker 0, from the quanta that it ran itself. Under the parallel executor an evaluation goes
+on on another worker after almost any wait, and what it ran there spent nothing. So an endless loop after a wait ended
+only once enough of it had come back to worker 0: after 3, 15 and 23 seconds in three tries with 15 workers, where the
+reference executor took 2. An evaluation of a little more than the budget was stopped in some runs and answered in others.
+
+**The rule.** The steps of the process that the host waits for count wherever it runs. `Scheduler::meter` names the process,
+the worker that ran it adds its steps before it publishes where the run left the process (`count_steps`: a relaxed load
+for every run of any other process, none for a send), and the host's worker asks the sum before each decision
+(`Executor::run_until_own`). It looks at the state first and at the sum then: a settled process's steps are all counted.
+So the same evaluation ends at the budget, or answers, under both executors and at any number of workers. The host's worker
+notices the end at its next look, one idle wait later at most.
+
+*Not changed:* `run_until` and `run_until_since`, the counts of `manytalk test` and of the boot phase, are the worker's own.
+Under the parallel executor a test is bounded by its wall-clock limit (A.1).
+
+Test: `an_own_budget_counts_the_targets_steps_on_every_worker` (`mt-interp`), with an endless process of the secondary pool,
+which the host's worker never runs. With the former count it waits for its deadline.
