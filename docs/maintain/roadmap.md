@@ -129,27 +129,28 @@ What is released from `main` from now on is **0.12**. The 0.11 series is repaire
 - a process that names itself inside a transaction keeps the name (§4.9), and it is settled who is asked for an error in a
   cleanup block of a failing scope or in the exception selector of a handler (§§5.5.5, 10.8);
 - TESSERA: a request without an answer sent again under its key by the restart `#sendAgain`, backups of a running group, and
-  the repair of the six faults that 0.11's release page names. A group is not brought back from a backup yet: that works in tests alone and is switched off.
+  the repair of the six faults that 0.11's release page names, and of a home that stayed silent after a change of the leading node. A group is not
+  brought back from a backup yet: that works in tests alone and is switched off;
+- an evaluation, in the workspace or over MCP, that waits at its error on request until somebody chooses how it goes on: a restart, a
+  value, the message sent again after its method is defined, or giving up (D243, D267);
+- a failed assertion in a child counted as a failure of the test, a real error beside it as an error (D245);
+- the first minutes: `manytalk new` (D270), a page that says where to begin, and messages that name no internal document (D269);
+- checks that run at GitHub, where everybody sees them, on Linux, macOS and Windows (D269).
 
-What follows, in this order (D258, D262, D269): two more features that the administrator had decided for 0.11, D243 and D245; the rest
-of what 0.10.0 leaves; the extensions; then one version with repairs alone, and after it the debugger.
+What follows, in this order (D258, D262, D269): the rest of what 0.10.0 leaves; the extensions; then one version with repairs
+alone, and after it the debugger.
 - **what the independent assessment suggested** (D269):
   - in 0.12, `run` and `serve` on all cores and with compiled code by default, where today both are asked for; `test` keeps the
     reference executor, whose order repeats. The CHANGELOG says what a program sees of it;
   - in 0.12, well-known benchmarks (Richards, DeltaBlue, those of "Are We Fast Yet"), against Pharo on the same machine, with the
     results published whatever they are;
-  - early, checks that run at GitHub, where everybody sees them, on Linux too, for which three tools and the package are not
-    ready yet;
+  - the package for Linux, which the checks at GitHub do not make yet, and their badge in the README once they have been green for a while;
   - after the features that are decided, **one version with repairs alone**; then **the debugger** (§31; it was part of M10),
     before any new feature of the language; then dates and times, files, and a client for HTTP;
   - later, a page that compares ManyTalk with its relatives, once there are numbers to compare;
   - open: a review of the memory, the compiler and the transactions by somebody from outside: it needs a person whom we don't have yet;
 - the record of a region that a process has released goes while the process lives on: today it stays until the process
   has ended, 1.2 KB each;
-- an evaluation, in the workspace or over MCP, that waits at its error on request until somebody chooses how it goes
-  on: a restart, a value, the message sent again after its method is defined, or giving up (D243, D267);
-- a failed assertion in a child counted as a failure of the test, a real error beside it as an error (D245), and results
-  that name the child and its error;
 - **the known deviations of stage 10** ([the statement](conformance.md#the-known-deviations-stage-10) has their 96 rows), what
   is left of the ten cases that D221 put off, in this order (D265), each part with an estimate of its cost before it begins:
   1. a changed class layout reaches the instances that exist (§28.3; 8 rows);
