@@ -42,3 +42,10 @@ CodeGeneratorCounter >> expressionCaptures: aNode names: nameArray inClosure: aB
 	lookedAt := lookedAt + 1.
 	^ super expressionCaptures: aNode names: nameArray inClosure: aBoolean
 ]
+
+{ #category : #inlining }
+CodeGeneratorCounter >> inlineShapeOf: aSendNode [
+	"What makesClosure: looks at: every send in the blocks of a form."
+	lookedAt := lookedAt + 1.
+	^ super inlineShapeOf: aSendNode
+]

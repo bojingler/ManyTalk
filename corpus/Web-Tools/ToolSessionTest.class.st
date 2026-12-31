@@ -4294,6 +4294,7 @@ ToolSessionTest >> testInlinedSelectorsAreTheCompilersInlineForms [
 		at: #whileFalse put: 'p: x | var n | n := 0. [ n := n + 1. n >= x ] whileFalse. ^ n';
 		at: #repeat put: 'p: x | var n | n := 0. [ n := n + 1. n >= x ifTrue: [ ^ n ] ] repeat';
 		at: #to:do: put: 'p: x | var n | n := 0. 1 to: x do: [ :i | n := n + i ]. ^ n';
+		at: #to:by:do: put: 'p: x | var n | n := 0. x to: 1 by: -1 do: [ :i | n := n + i ]. ^ n';
 		at: #value put: 'p: x ^ [ x ] value';
 		at: #value: put: 'p: x ^ [ :a | a ] value: x';
 		at: #value:value: put: 'p: x ^ [ :a :b | a ] value: x value: x';
@@ -4318,6 +4319,7 @@ ToolSessionTest >> testInlinedSelectorsAreTheCompilersInlineForms [
 		at: #whileFalse put: 'p: x q: y ^ x whileFalse';
 		at: #repeat put: 'p: x q: y ^ x repeat';
 		at: #to:do: put: 'p: x q: y ^ 1 to: x do: y';
+		at: #to:by:do: put: 'p: x q: y ^ x to: 1 by: -1 do: y';
 		at: #value put: 'p: x q: y ^ x value';
 		at: #value: put: 'p: x q: y ^ x value: y';
 		at: #value:value: put: 'p: x q: y ^ x value: y value: y';

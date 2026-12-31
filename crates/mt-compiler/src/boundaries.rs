@@ -366,7 +366,7 @@ fn visit<'n>(expression: &'n Expression, f: &mut dyn FnMut(&'n Expression)) {
 }
 
 /// Calls `f` on every expression inside `block`.
-fn visit_block<'n>(block: &'n BlockNode, f: &mut dyn FnMut(&'n Expression)) {
+pub(crate) fn visit_block<'n>(block: &'n BlockNode, f: &mut dyn FnMut(&'n Expression)) {
     for temporary in &block.temporaries {
         if let Some(initialiser) = temporary.initialiser() {
             visit(initialiser, f);

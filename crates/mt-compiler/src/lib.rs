@@ -91,7 +91,9 @@
 //! - `ifTrue:`, `ifFalse:`, `ifTrue:ifFalse:`, `ifFalse:ifTrue:`, `and:`, `or:`,
 //!   `whileTrue:`, `whileFalse:`, `whileTrue`, `whileFalse`, `repeat` and `to:do:` with
 //!   literal blocks compile to jumps, as in every classic Smalltalk compiler; `to:do:`
-//!   answers its receiver, the `while` forms answer nil, `repeat` never completes.
+//!   answers its receiver, the `while` forms answer nil, `repeat` never completes. So does
+//!   `to:by:do:` with a literal step, an Integer or a Float other than zero, when its block makes no
+//!   closure; with one, it is an ordinary send.
 //! - `ifNil:`, `ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:` with literal blocks (the
 //!   not-nil arm without a parameter or with one, the receiver's binding) and a receiver other
 //!   than `super` compile to `dup pushNil sendSpecial ==` and jumps, as in Pharo and VisualWorks

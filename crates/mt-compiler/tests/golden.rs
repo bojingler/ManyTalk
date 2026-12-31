@@ -357,6 +357,10 @@ const CASES: &[Case] = &[
         "ADR-022 J row 3 literal plans of under: forms (standard form)",
         "plans: r | var total var count | total := 1. count := 2. ^ { [ total ] futureUnder: (CapturePlan snapshotting: #(total)). [ total + count ] futureUnder: #(total) asCapturePlan , #(count) }",
     ),
+    immutable(
+        "to:by:do: with a literal step, up, down and by a Float; a step that is no literal, a closure",
+        "steps: n by: k | var sum | sum := 0. 1 to: n by: 2 do: [ :i | sum := sum + i ]. n to: 1 by: -1 do: [ :i | | t := i | sum := sum - t ]. 0.0 to: 1.0 by: 0.25 do: [ :x | sum := sum + x ]. 1 to: n by: k do: [ :i | sum := sum + i ]. n to: 1 by: -1 do: [ :i | sum := sum + ([ i ] value: k) ]. ^ sum",
+    ),
 ];
 
 fn class_context(side: Side, forms: bool) -> ClassContext {

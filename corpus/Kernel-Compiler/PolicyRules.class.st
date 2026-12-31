@@ -227,6 +227,7 @@ PolicyRules >> checkInlinedSend: aSendNode [
 	"Whether the send is one of the forms the code generator inlines (Compiler::inline_form),
 	checked as the generator compiles it: the conditionals and and:/or: with literal blocks
 	without parameters, the while-forms and repeat, to:do: with its loop variable a binding,
+	to:by:do: with a literal step likewise to any receiver but super,
 	the binding blocks of the value:-family and valueWithArguments: of a literal array, and the
 	ifNil:-family to any receiver but super, its nil arms without parameters and its not-nil arms
 	without or with one, a binding, the arms in source order (slice WS-K90)."
@@ -255,6 +256,12 @@ PolicyRules >> checkInlinedSend: aSendNode [
 		self checkExpression: receiver.
 		self checkExpression: arguments first.
 		self checkInlinedBlock: (arguments at: 2) parametersAs: #binding.
+		^ true ].
+	(selector == #to:by:do: and: [ aSendNode isSuperSend not ]) ifTrue: [
+		((CodeGenerator isLiteralStep: (arguments at: 2)) and: [ self isLiteralBlock: (arguments at: 3) arity: 1 ]) ifFalse: [ ^ false ].
+		self checkExpression: receiver.
+		self checkExpression: arguments first.
+		self checkInlinedBlock: (arguments at: 3) parametersAs: #binding.
 		^ true ].
 	(self class bindingBlockSelectors includes: selector) ifTrue: [
 		(self isLiteralBlock: receiver arity: arguments size) ifFalse: [ ^ false ].

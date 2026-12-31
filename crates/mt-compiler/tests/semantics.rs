@@ -228,6 +228,17 @@ fn inlining_decisions() {
         ("foo ^ [ x ] whileFalse", "whileFalse"),
         ("foo [ x ] repeat", "repeat"),
         ("foo ^ 1 to: x do: [ :i | y := i ]", "to:do:"),
+        ("foo ^ 1 to: x by: 2 do: [ :i | y := i ]", "to:by:do:"),
+        ("foo ^ x to: 1 by: -1 do: [ :i | y := i ]", "to:by:do:"),
+        ("foo ^ 0.0 to: x by: 0.25 do: [ :i | y := i ]", "to:by:do:"),
+        (
+            "foo ^ x to: 1 by: -1 do: [ :i | x to: i by: -2 do: [ :j | y := i + j ] ]",
+            "to:by:do:",
+        ),
+        (
+            "foo ^ x to: 1 by: -1 do: [ :i | | t var u | t := i. t = 3 ifTrue: [ ^ t ]. u := t ]",
+            "to:by:do:",
+        ),
         ("foo ^ [ 1 ] value", "value"),
         ("foo ^ [ :a | a ] value: 1", "value:"),
         ("foo ^ [ :a :b | a ] value: 1 value: 2", "value:value:"),
@@ -284,6 +295,33 @@ fn inlining_decisions() {
         ("foo: b ^ 1 to: 3 do: b", "to:do:"),
         ("foo ^ 1 to: 3 do: [ :i :j | i ]", "to:do:"),
         ("foo ^ 1 to: 3 do: [ :i | [ i ] ]", "to:do:"),
+        ("foo: b ^ 3 to: 1 by: -1 do: b", "to:by:do:"),
+        ("foo: b ^ 3 to: 1 by: b do: [ :i | i ]", "to:by:do:"),
+        ("foo ^ 3 to: 1 by: 0 do: [ :i | i ]", "to:by:do:"),
+        ("foo ^ 3 to: 1 by: -0.0 do: [ :i | i ]", "to:by:do:"),
+        ("foo ^ 3 to: 1 by: 1s2 do: [ :i | i ]", "to:by:do:"),
+        (
+            "foo ^ 3 to: 1 by: 4611686018427387904 do: [ :i | i ]",
+            "to:by:do:",
+        ),
+        ("foo ^ 3 to: 1 by: -1 do: [ :i :j | i ]", "to:by:do:"),
+        ("foo ^ 3 to: 1 by: -1 do: [ x ]", "to:by:do:"),
+        ("foo super to: 3 by: 1 do: [ :i | y := i ]", "to:by:do:"),
+        // With a closure in the body it stays a send, also where `to:do:` is inlined: each
+        // iteration has cells of its own.
+        ("foo ^ 3 to: 1 by: -1 do: [ :i | [ i ] ]", "to:by:do:"),
+        (
+            "foo ^ 3 to: 1 by: -1 do: [ :i | y do: [ :e | e ] ]",
+            "to:by:do:",
+        ),
+        (
+            "foo ^ 3 to: 1 by: -1 do: [ :i | | var t | t := i. y add: [ t ] ]",
+            "to:by:do:",
+        ),
+        (
+            "foo ^ 3 to: 1 by: -1 do: [ :i | x ifTrue: [ | var t | t := i. y add: [ t ] ] ]",
+            "to:by:do:",
+        ),
         ("foo: b ^ b value", "value"),
         ("foo ^ [ :a | a ] value", "value"),
         ("foo ^ [ 1 ] value: 2", "value:"),
@@ -803,6 +841,53 @@ fn reexecuted_inlined_blocks_with_captured_bindings_are_real_sends() {
     // Under #classic the same loops stay inlined (the cell is shared, as before ADR-012).
     let method = compile_classic("foo 1 to: 3 do: [ :i | | t | t := i. x add: [ t ] ]");
     assert!(!sends(&method, "to:do:"));
+}
+
+/// Whether a loop is inlined decides if a `var` cell in it is one for all iterations or one for each,
+/// which a closure that keeps the cell can tell. So a loop that is a send for the sake of the block of
+/// a `to:by:do:` in it stays one beside another closure, although that block is none any more; and
+/// where no closure is left, everything is inlined.
+#[test]
+fn a_loop_around_a_loop_with_a_step_is_inlined_as_before() {
+    let sends = |literals: &[Literal], selector: &str| {
+        let is = |l: &Literal| matches!(l, Literal::Symbol(s) if s == selector);
+        literals.iter().any(is)
+    };
+    let real = [
+        (
+            "foo 1 to: 3 do: [ :i | | var t | t := 0. 2 to: 1 by: -1 do: [ :j | t := t + i ]. x add: [ t ] ]",
+            "to:do:",
+        ),
+        (
+            "foo 1 to: 3 do: [ :i | | var t | t := 0. 1 to: 2 do: [ :k | t := t + i. 2 to: 1 by: -1 do: [ :j | t := t + k ] ]. x add: [ t ] ]",
+            "to:do:",
+        ),
+        (
+            "foo [ x ] whileTrue: [ | b var t | b := y. t := 0. 2 to: 1 by: -1 do: [ :j | t := t + b ]. x add: [ t ] ]",
+            "whileTrue:",
+        ),
+    ];
+    for (source, selector) in real {
+        let method = compile(source);
+        assert!(
+            sends(&method.literals, selector),
+            "{source} should send {selector}"
+        );
+        let mut blocks = method.literals.iter().filter_map(Literal::as_block);
+        let body = blocks
+            .find(|block| block.literals.iter().any(|l| l.as_block().is_some()))
+            .expect("the loop's block makes a closure");
+        assert!(!sends(&body.literals, "to:by:do:"), "{source}");
+    }
+    for source in [
+        "foo 1 to: 3 do: [ :i | | var t | t := 0. 2 to: 1 by: -1 do: [ :j | t := t + i ]. x add: t ]",
+        "foo 1 to: 3 do: [ :i | | t | t := i. 1 to: 2 do: [ :k | 2 to: 1 by: -1 do: [ :j | y := t + i + k + j ] ] ]",
+        "foo [ x ] whileTrue: [ | b | b := y. [ :c | 2 to: 1 by: -1 do: [ :j | y := b + c ] ] value: b ]",
+    ] {
+        let method = compile(source);
+        let closure = method.literals.iter().any(|l| l.as_block().is_some());
+        assert!(!closure, "{source} makes no closure");
+    }
 }
 
 /// In an inlined block every temporary without an initialiser is reset before any initialiser

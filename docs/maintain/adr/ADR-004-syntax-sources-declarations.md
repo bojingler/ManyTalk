@@ -892,3 +892,53 @@ Tests: `crates/mt-compiler/tests/nesting.rs` (every way to nest, at the bound an
 `a_limit_on_the_captures_of_a_method` in its `policy.rs`, and `CodeGeneratorTest` for the image's compiler;
 the tests with small stacks in `mt-bytecode`; `DeepSourceTest` in `Kernel-Compiler-Tests` under every
 executor.
+
+## Amendment (slice WS-FL: `to:by:do:` with a literal step is inlined, 2026-12-31)
+
+`start to: limit by: step do: [ :i | body ]` is compiled as `to:do:` is, into a loop in the method's own frame,
+when these things hold:
+
+- the step is a literal, a SmallInteger or a Float, and not zero. Its sign decides between `<=` and `>=`,
+  which `Number >> to:by:do:` decides when it runs;
+- the block is a literal with one parameter;
+- the block makes no closure: every block in it is a block of an inline form;
+- the receiver is not `super`, as for `ifNil:`.
+
+Everything else is a send as before. Standard Smalltalk is unchanged: there is no new syntax, and for a Number
+the loop answers its receiver, evaluates the limit once and adds the step as the method does.
+
+**A class with a `to:by:do:` of its own** is not asked from such a site: the receiver gets `<=` or `>=`, and
+`+`. That is the rule for every inlined message, `to:do:` and `ifTrue:` among them (the amendment of slice
+WS-K90 says it for an override): an inlined form is a control structure of the language. `thisContext` in the
+block is the method's. The reader finds the rule in `docs/use/language.md`, and the CHANGELOG lists it among
+what may need a change.
+
+**Why the block must make no closure**, which `to:do:` doesn't ask. An inlined body has one set of `var` cells
+for all iterations, and a closure that outlives its iteration can tell: `3 to: 1 by: -1 do: [ :i | | var t |
+t := i. all add: [ t ] ]` keeps three blocks that answer 3, 2 and 1. Inlined as `to:do:` is, they would all
+answer 1. Programs that are written today must not change their answers because the compiler got faster.
+
+**The loops around it.** For the same reason the block of a `to:by:do:` stays a closure to the capture
+analysis, although it may be none any more. In `1 to: 3 do: [ :i | | var t | t := 0. 2 to: 1 by: -1 do: [ :j |
+t := t + i ]. all add: [ t ] ]` it captures `i`, so the outer loop was a send, and each kept block had a cell
+of its own. Without that capture the outer loop would be inlined and all of them would share one. So a form is
+inlined for one of two reasons:
+
+1. its blocks make no closure. Then nobody can tell, and everything in it is inlined as well;
+2. it was inlined before there was this amendment. Whether a form is belongs to what the program means as soon
+   as a closure is in it.
+
+Both compilers decide alike: `Compiler::inline_form`, `form_for_captures` and `makes_closure`, and
+`CodeGenerator >> inlineFormOf:`, `formForCaptures:` and `makesClosure:`. No instruction is new, and
+`BYTECODE_VERSION` stays 2.
+
+*Older, and left as it is:* the same can be seen with `to:do:` and the `while` forms alone. `1 to: 3 do: [ :i | |
+var t | t := i. all add: [ t ] ]` keeps three blocks that all answer 3, for a cell is shared (ADR-012). If any
+closure in the body mentions `i`, the loop is a send, and they answer 1, 2 and 3. With `whileTrue:` it is a
+closure that mentions a binding of the body.
+
+Tests: the golden case `to:by:do: with a literal step …`, the inlining decisions and
+`a_loop_around_a_loop_with_a_step_is_inlined_as_before`, in both compilers; the whole corpus at the fixpoint; in
+`NumberProtocolTest` the loop against the method's, and the variables of each iteration, under every executor.
+Beside them 160,000 generated programs, which nest all inlined forms, sends of loops and closures and capture
+at every level, answered as those of the compiler before.

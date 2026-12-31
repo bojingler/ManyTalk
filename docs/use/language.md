@@ -38,6 +38,30 @@ x
 The first two kinds go along into other processes. A `var` only does so as a copy, which a [plan](library/plans.md#copies-of-temporaries)
 names. `manytalk convert <dir> --in-place` adds the declarations to classic code.
 
+## Messages that the compiler carries out
+
+Some messages are never sent when their blocks stand right there in the code. The compiler makes a test or a loop of them, as other
+Smalltalks do:
+
+- `ifTrue:`, `ifFalse:` and both together, `and:`, `or:`, `ifNil:`, `ifNotNil:` and both together
+- `whileTrue:`, `whileFalse:`, `whileTrue`, `whileFalse`, `repeat`
+- `to:do:`, and `to:by:do:` if the step is a number in the code, such as `2` or `-1`, and the loop's block contains no block that stays
+  one: `ifTrue: [ … ]` in it is fine, `do: [ … ]` is not
+- `value` and its kin, sent to a block in the code: `[ :x | … ] value: 3`
+
+For your own classes this means: **a method of yours with such a name isn't asked there.** A loop asks its start for `<=` instead (for `>=`,
+if the step is negative) and for `+`:
+
+```smalltalk
+[ nil to: 7 by: 2 do: [ :day | day ] ]
+    on: MessageNotUnderstood
+    do: [ :e | e message selector ]
+"=> #'<='"
+```
+
+If your class is to have its own way to loop, give the method another name. A block in a variable gets through to it as well, for then the
+message is sent.
+
 ## Class-side state
 
 A class variable is a constant. The class-side `initialize` sets it, and afterwards every assignment fails with

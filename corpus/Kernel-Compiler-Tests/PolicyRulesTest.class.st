@@ -88,6 +88,8 @@ PolicyRulesTest >> testStoresIntoArgumentsAndBindings [
 	self assertPolicy: 'foo ^ [ :b | b := 2 ] valueWithArguments: #(1)' rule: rule excerpt: 'b'.
 	self assertPolicy: 'foo 1 to: 3 do: [ :i | i := 0 ]' rule: rule excerpt: 'i'.
 	self assertPolicy: 'foo 1 to: 3 do: [ :i | true ifTrue: [ i := 0 ] ]' rule: rule excerpt: 'i'.
+	self assertPolicy: 'foo 3 to: 1 by: -1 do: [ :i | i := 0 ]' rule: rule excerpt: 'i'.
+	self assertPolicy: 'foo: k 3 to: 1 by: k do: [ :i | i := 0 ]' rule: rule excerpt: 'i'.
 	self assertPolicy: 'foo true ifTrue: [ [ :a | a := 1 ] value: 2 ]' rule: rule excerpt: 'a'.
 	error := self violationIn: 'foo: a a := 1'.
 	self assert: error problem equals: 'cannot store into argument a: it keeps its value (§6.8.4); use a temporary of your own'.
@@ -95,6 +97,13 @@ PolicyRulesTest >> testStoresIntoArgumentsAndBindings [
 	self assert: (error problem includesSubstring: 'binding') description: error problem.
 	error := self violationIn: 'foo 1 to: 3 do: [ :i | i := 0 ]'.
 	self assert: (error problem includesSubstring: 'loop variable') description: error problem.
+	error := self violationIn: 'foo 3 to: 1 by: -1 do: [ :i | i := 0 ]'.
+	self assert: (error problem includesSubstring: 'loop variable') description: error problem.
+	"No loop of the compiler's, but a send: the variable is the block's argument."
+	{ 'foo: k 3 to: 1 by: k do: [ :i | i := 0 ]'. 'foo super to: 1 by: -1 do: [ :i | i := 0 ]' } do: [ :source |
+		error := self violationIn: source.
+		self assert: (error problem includesSubstring: 'argument i') description: error problem ].
+	self assertAccepted: 'foo super to: 3 by: 1 do: [ :i | self bar: i ]'.
 	self assertAccepted: 'foo ^ [ :b | | t | t := b. t ] value: 1'.
 	self assertAccepted: 'foo ^ [ :b | | var t | t := b. t := t + 1. t ] value: 1'.
 	"A temporary that shadows an argument is a temporary."

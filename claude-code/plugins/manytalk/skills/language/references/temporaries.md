@@ -181,6 +181,12 @@ blocks := OrderedCollection new.
 Classic Smalltalk would share one cell between those closures; `manytalk convert` marks such a
 temporary `var` to keep the classic behaviour (`manytalk:converting`).
 
+Inlined messages are not sent: the `ifTrue:` and `ifNil:` families, `and:`, `or:`, the `while` forms,
+`repeat`, `to:do:`, the `value` family of a literal block, and `to:by:do:` with a literal step other than 0
+whose block makes no closure (`ifTrue: [ … ]` in it is none, `do: [ … ]` is one). A class's own method of
+such a name is not asked at a literal site; a loop asks its start for `<=` (`>=` for a negative step) and
+`+`. Give the method another name, or pass the block in a variable.
+
 ## Reflection
 
 A binding is immutable through reflection too: `thisContext tempAt:put:` on it fails.

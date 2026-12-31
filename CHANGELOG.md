@@ -91,6 +91,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
    that finds no test, since a folder is missing, say, passes now. Let it look for `0 tests: ` in the output, or give it
    a `--filter`: one that keeps no test still ends with 1.
 
+10. **A `to:by:do:` of a class of your own is not asked where the step is a number in the code**, as a `to:do:` of your
+    own never was. `monday to: sunday by: 2 do: [ :day | … ]` now asks `monday` for `<=` and `+` (for `>=`, if the step is
+    negative). *With an error,* a `MessageNotUnderstood`, if the class lacks them. *Without an error* if it has them: the
+    loop goes by them. This concerns a program only if it defines such a method in a class that is no `Number`, and only
+    loops whose block makes no closure. Give the method another name, or put the block into a variable
+    ([Messages that the compiler carries out](docs/use/language.md#messages-that-the-compiler-carries-out)).
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -100,6 +107,9 @@ them now: rename yours.
   went through two big integers. It now comes from the Float's 64 bits, with the same result: saved images and dictionaries stay
   as they are. In first comparisons of the well-known benchmarks, `NBody` and `Mandelbrot` took 0.52 of the time and `CD` 0.74. These are
   medians of five runs on a machine in use, not measurements by the rule of `RESULTS.md`.
+- **`to:by:do:` with a literal step is a loop in the method**, as `to:do:` is, where the block makes no closure: `n to: 1 by: -1 do:
+  [ :i | … ]`. `Permute` took 0.80 of the time. With another block or step it is a send as before (ADR-004's amendment). For a class
+  with a `to:by:do:` of its own see "What to change in a program of 0.11".
 
 ### Added
 

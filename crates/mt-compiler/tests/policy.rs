@@ -158,6 +158,8 @@ fn stores_into_arguments_and_bindings() {
     policy("foo ^ [ :b :c | c := 2 ] value: 1 value: 2", rule, "c");
     policy("foo ^ [ :b | b := 2 ] valueWithArguments: #(1)", rule, "b");
     policy("foo 1 to: 3 do: [ :i | i := 0 ]", rule, "i");
+    policy("foo 3 to: 1 by: -1 do: [ :i | i := 0 ]", rule, "i");
+    policy("foo: k 3 to: 1 by: k do: [ :i | i := 0 ]", rule, "i");
     policy(
         "foo 1 to: 3 do: [ :i | true ifTrue: [ i := 0 ] ]",
         rule,

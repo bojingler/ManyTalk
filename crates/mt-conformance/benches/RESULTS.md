@@ -60919,6 +60919,12 @@ these rows are reported, no condition of a release.
 | the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): `put: (probe looped: i)` (0 bytes) | reference | P1 | 2136 2.8/3.6, 2122 **7.7/6.6**×2, 2092 4.3/4.2, 2106 **5.1/3.5**×2, 2117 **9.4/3.0**×2 | 2152 3.6/4.6, 2268 **8.2/8.3**×2, 2121 4.2/4.6, 2109 2.9/4.0, 2085 3.0/3.4 |
 | the same loop over a candidate sent from the loop's own frame, its slot freed at each acceptance (slice WS-L1.5's lever 2): `put: (probe looped: i)` (0 bytes) | reference | L1 | 2177 4.6/4.1, 2168 **29.1/13.8**×2, 2228 **5.4/3.4**×2, 2101 2.9/2.9, 2138 3.4/2.7 | 2199 **8.1/3.6**×2, 2222 **6.4/7.9**×2, 2186 3.4/3.3, 2171 3.5/2.9, 2180 2.7/3.1 |
 
+## WS-FL: a Float's hash and `to:by:do:`, no measurement by the rule (2026-12-31)
+
+The slice's comparisons (`NBody` and `Mandelbrot` 0.52 of the time before, `CD` 0.74, `Permute` 0.80, medians of five) ran
+on a machine in use, without a hold and without readings of its load. They stand in the CHANGELOG as first comparisons and
+are no measurements by the rule of this page; the next baseline measures the rows.
+
 ## Commands
 
 ```

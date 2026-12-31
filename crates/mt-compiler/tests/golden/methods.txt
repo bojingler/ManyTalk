@@ -2421,3 +2421,126 @@ method Point>>plans:
           6 sendSpecial 0                       ; #+
           8 returnBlock
 
+=== to:by:do: with a literal step, up, down and by a Float; a step that is no literal, a closure
+steps: n by: k | var sum | sum := 0. 1 to: n by: 2 do: [ :i | sum := sum + i ]. n to: 1 by: -1 do: [ :i | | t := i | sum := sum - t ]. 0.0 to: 1.0 by: 0.25 do: [ :x | sum := sum + x ]. 1 to: n by: k do: [ :i | sum := sum + i ]. n to: 1 by: -1 do: [ :i | sum := sum + ([ i ] value: k) ]. ^ sum
+---
+method Point>>steps:by:
+  arguments 2 temporaries 8 max-stack 4
+  temps n(argument) k(argument) sum(temporary) limit#1(temporary) i(binding) i(binding) t(binding) x(binding)
+  literals
+    0 0
+    1 1
+    2 2
+    3 -1
+    4 0.0
+    5 1.0
+    6 0.25
+    7 <block>
+    8 #to:by:do:
+    9 <block>
+  code
+        0 pushLiteral 0                       ; 0
+        2 popStoreTemporary 2                 ; sum
+        4 pushLiteral 1                       ; 1
+        6 pushTemporary 0                     ; n
+        8 popStoreTemporary 3                 ; limit#1
+       10 dup
+       11 popBindTemporary 4                  ; i
+       13 pushTemporary 4                     ; i
+       15 pushTemporary 3                     ; limit#1
+       17 sendSpecial 8                       ; #<=
+       19 jumpIfFalse 19                      ; -> 41
+       22 pushTemporary 2                     ; sum
+       24 pushTemporary 4                     ; i
+       26 sendSpecial 0                       ; #+
+       28 popStoreTemporary 2                 ; sum
+       30 pushTemporary 4                     ; i
+       32 pushLiteral 2                       ; 2
+       34 sendSpecial 0                       ; #+
+       36 popBindTemporary 4                  ; i
+       38 jumpBackward 28                     ; -> 13
+       41 pop
+       42 pushTemporary 0                     ; n
+       44 dup
+       45 popBindTemporary 5                  ; i
+       47 pushTemporary 5                     ; i
+       49 pushLiteral 1                       ; 1
+       51 sendSpecial 9                       ; #>=
+       53 jumpIfFalse 23                      ; -> 79
+       56 pushTemporary 5                     ; i
+       58 popBindTemporary 6                  ; t
+       60 pushTemporary 2                     ; sum
+       62 pushTemporary 6                     ; t
+       64 sendSpecial 1                       ; #-
+       66 popStoreTemporary 2                 ; sum
+       68 pushTemporary 5                     ; i
+       70 pushLiteral 3                       ; -1
+       72 sendSpecial 0                       ; #+
+       74 popBindTemporary 5                  ; i
+       76 jumpBackward 32                     ; -> 47
+       79 pop
+       80 pushLiteral 4                       ; 0.0
+       82 dup
+       83 popBindTemporary 7                  ; x
+       85 pushTemporary 7                     ; x
+       87 pushLiteral 5                       ; 1.0
+       89 sendSpecial 8                       ; #<=
+       91 jumpIfFalse 19                      ; -> 113
+       94 pushTemporary 2                     ; sum
+       96 pushTemporary 7                     ; x
+       98 sendSpecial 0                       ; #+
+      100 popStoreTemporary 2                 ; sum
+      102 pushTemporary 7                     ; x
+      104 pushLiteral 6                       ; 0.25
+      106 sendSpecial 0                       ; #+
+      108 popBindTemporary 7                  ; x
+      110 jumpBackward 28                     ; -> 85
+      113 pop
+      114 pushLiteral 1                       ; 1
+      116 pushTemporary 0                     ; n
+      118 pushTemporary 1                     ; k
+      120 createBlock 7 0                     ; block 7
+      123 send 8 3                            ; #to:by:do:
+      126 pop
+      127 pushTemporary 0                     ; n
+      129 pushLiteral 1                       ; 1
+      131 pushLiteral 3                       ; -1
+      133 createBlock 9 0                     ; block 9
+      136 send 8 3                            ; #to:by:do:
+      139 pop
+      140 pushTemporary 2                     ; sum
+      142 returnMethod
+  block 7 depth 1
+    arguments 1 temporaries 1 max-stack 2 nlr false
+    temps i(argument)
+    manifest sum (mutable cell, level 1, index 2)
+    literals
+    code
+          0 pushOuterTemporary 1 2              ; sum
+          3 pushTemporary 0                     ; i
+          5 sendSpecial 0                       ; #+
+          7 storeOuterTemporary 1 2             ; sum
+         10 returnBlock
+  block 9 depth 1
+    arguments 1 temporaries 1 max-stack 3 nlr false
+    temps i(argument)
+    manifest k (immutable binding, level 1, index 1); sum (mutable cell, level 1, index 2)
+    literals
+      0 <block>
+      1 #value:
+    code
+          0 pushOuterTemporary 1 2              ; sum
+          3 createBlock 0 0                     ; block 0
+          6 pushOuterTemporary 1 1              ; k
+          9 send 1 1                            ; #value:
+         12 sendSpecial 0                       ; #+
+         14 storeOuterTemporary 1 2             ; sum
+         17 returnBlock
+    block 0 depth 2
+      arguments 0 temporaries 0 max-stack 1 nlr false
+      manifest i (immutable binding, level 1, index 0)
+      literals
+      code
+            0 pushOuterTemporary 1 0              ; i
+            3 returnBlock
+

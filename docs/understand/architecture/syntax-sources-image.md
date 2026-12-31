@@ -23,7 +23,8 @@ Method and block arguments are immutable bindings. An immutable local is a bindi
 `[:x | ...] value: expr`, which the compiler inlines like `ifTrue:`.
 
 The compiler inlines the control messages a classic Smalltalk compiler inlines, with literal
-blocks: the `ifTrue:` family, `and:` and `or:`, the `while` forms and `repeat`, `to:do:`, the
+blocks: the `ifTrue:` family, `and:` and `or:`, the `while` forms and `repeat`, `to:do:`, `to:by:do:`
+with a literal step whose block makes no closure (ADR-004's amendment of slice WS-FL), the
 binding blocks and, since slice WS-K90, the `ifNil:` family — `ifNil:`, `ifNotNil:`,
 `ifNil:ifNotNil:`, `ifNotNil:ifNil:` — as in Pharo and VisualWorks (ADR-004's amendment). An
 inlined `ifNil:` form is an identity test with nil, `dup pushNil sendSpecial ==` and a jump, and

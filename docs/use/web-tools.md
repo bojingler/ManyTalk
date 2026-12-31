@@ -2656,7 +2656,7 @@ protocol }] }`:
 - `kind` is `special` for the fourteen selectors the instruction `sendSpecial` sends (`+ - * / // \\
   < > <= >= = ~= == ~~`, ADR-005: no literal names them, so their senders are not found by
   literals), `inlined` for those the compiler compiles inline where a literal block is their
-  receiver or argument (`ifTrue:` and its kin, `and:`, `or:`, the `while` loops, `repeat`, `to:do:`,
+  receiver or argument (`ifTrue:` and its kin, `and:`, `or:`, the `while` loops, `repeat`, `to:do:`, `to:by:do:`,
   a literal block's `value` family and `valueWithArguments:`, and since slice WS-K90 `ifNil:`,
   `ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:`; `ToolSession class >> inlinedSelectors`),
   `ordinary` otherwise;
