@@ -1286,25 +1286,25 @@ McpEndpointTest >> testCallsInFlightAndQuietPoints [
 
 { #category : #'tests - journal' }
 McpEndpointTest >> testEveryChangeGoesThroughTheJournalsOneSeam [
-	"The change journal's one seam (J.9): with a recorder installed, every change record SystemChangeNotifier publishes while the test runs has its entry — a #codeChange of PackageManager's turn for the tools' changes, an #installed entry for those an evaluation made, taking the method from the record —, every evaluation an #evaluation entry with its workspace, the save's #codeChange carries its prior state and workspace and says whether a files entry follows; nothing reaches the image's code without an entry."
-	| journal records handle entries epochs evaluation save |
+	"The change journal's one seam (J.9): with a recorder installed, every change record SystemChangeNotifier publishes while the test runs has its entry — a #codeChange of PackageManager's turn for the tools' changes, an #installed entry for those an evaluation made, taking the method from the record —, every evaluation an #evaluation entry with its workspace, the save's #codeChange carries its prior state and workspace and says whether a files entry follows; nothing reaches the image's code without an entry. Under selectors of its own in every run: to the workspace of a second seed that of the first is another writer."
+	| journal records handle entries epochs evaluation save saved evaluated |
+	saved := self freshName: 'mcpJournal'.
+	evaluated := self freshName: 'mcpEvaluated'.
 	journal := SharedQueue new: 256 producers: #many consumers: #one.
 	records := SharedQueue new: 256.
-	self removeFixtureSelector: #mcpJournal.
-	self removeFixtureSelector: #mcpEvaluated.
 	handle := self open: 'journal'.
 	SystemChangeNotifier flush.
 	SystemChangeNotifier subscribe: records reference.
 	ChangeJournal install: journal reference.
-	[ self save: 'mcpJournal ^ 1' in: handle base: 'absent'.
-	self evaluate: 'McpEndpointFixture addSelector: #mcpEvaluated withMethod: (Compiler compile: ''mcpEvaluated ^ 2'' in: McpEndpointFixture classified: nil). McpEndpointFixture removeSelector: #mcpEvaluated. 3' in: handle.
-	self call: 'remove_method' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'selector' put: 'mcpJournal'; at: 'base' put: (self baseOf: #mcpJournal in: handle); yourself).
+	[ self save: saved, ' ^ 1' in: handle base: 'absent'.
+	self evaluate: 'McpEndpointFixture addSelector: #', evaluated, ' withMethod: (Compiler compile: ''', evaluated, ' ^ 2'' in: McpEndpointFixture classified: nil). McpEndpointFixture removeSelector: #', evaluated, '. 3' in: handle.
+	self call: 'remove_method' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'selector' put: saved asString; at: 'base' put: (self baseOf: saved in: handle); yourself).
 	SystemChangeNotifier flush ]
 		ensure: [
 			ChangeJournal install: recorder.
 			SystemChangeNotifier unsubscribe: records reference.
-			self removeFixtureSelector: #mcpJournal.
-			self removeFixtureSelector: #mcpEvaluated ].
+			self removeFixtureSelector: saved.
+			self removeFixtureSelector: evaluated ].
 	entries := OrderedCollection new.
 	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
 	epochs := (entries select: [ :each | each kind == #codeChange or: [ each kind == #installed ] ]) collect: [ :each | each epoch ].
@@ -1320,7 +1320,7 @@ McpEndpointTest >> testEveryChangeGoesThroughTheJournalsOneSeam [
 	self assert: handle equals: save workspace.
 	self assert: #absent equals: save prior.
 	self deny: save filesFollow.
-	self assert: (entries anySatisfy: [ :each | each kind == #installed and: [ each change method notNil and: [ each change selector == #mcpEvaluated ] ] ]).
+	self assert: (entries anySatisfy: [ :each | each kind == #installed and: [ each change method notNil and: [ each change selector == evaluated ] ] ]).
 	self assert: (entries select: [ :each | each kind == #installed ]) size >= 2
 ]
 
@@ -1429,22 +1429,22 @@ McpEndpointTest >> testNoChangeRecordIsLostSilently [
 
 { #category : #'tests - journal' }
 McpEndpointTest >> testAPrimitivesChangeIsAnInstalledEntry [
-	"WS-RJ1's seam under K.9 (ADR-035 J.9; slice WS-MV1): what an evaluation changes through a code-modification primitive's own selector — primAddSelector:withMethod:, primRemoveSelector: —, which today's evaluation found by the epoch's advances alone, is announced, so that it becomes an #installed entry naming the method and its writer, the evaluation in the workspace; the evaluation's own entry spans its epochs."
-	| journal handle entries installed evaluation |
+	"WS-RJ1's seam under K.9 (ADR-035 J.9; slice WS-MV1): what an evaluation changes through a code-modification primitive's own selector — primAddSelector:withMethod:, primRemoveSelector: —, which today's evaluation found by the epoch's advances alone, is announced, so that it becomes an #installed entry naming the method and its writer, the evaluation in the workspace; the evaluation's own entry spans its epochs. Under a selector of its own in every run: to the workspace of a second seed that of the first is another writer, whose method an evaluation does not replace (CodeChangeConflict)."
+	| journal handle selector entries installed evaluation |
+	selector := self freshName: 'mcpPrimProbe'.
 	journal := SharedQueue new: 256 producers: #many consumers: #one.
-	self removeFixtureSelector: #mcpPrimProbe.
 	handle := self open: 'prim'.
 	ChangeJournal install: journal reference.
-	[ self evaluate: 'McpEndpointFixture primAddSelector: #mcpPrimProbe withMethod: (Compiler compile: ''mcpPrimProbe ^ 1'' in: McpEndpointFixture classified: nil). McpEndpointFixture primRemoveSelector: #mcpPrimProbe. 0' in: handle ]
+	[ self evaluate: 'McpEndpointFixture primAddSelector: #', selector, ' withMethod: (Compiler compile: ''', selector, ' ^ 1'' in: McpEndpointFixture classified: nil). McpEndpointFixture primRemoveSelector: #', selector, '. 0' in: handle ]
 		ensure: [
 			ChangeJournal install: recorder.
-			self removeFixtureSelector: #mcpPrimProbe ].
+			self removeFixtureSelector: selector ].
 	entries := OrderedCollection new.
 	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
-	installed := entries select: [ :each | each kind == #installed and: [ each change selector == #mcpPrimProbe ] ].
+	installed := entries select: [ :each | each kind == #installed and: [ each change selector == selector ] ].
 	self assert: #(#methodAdded #methodRemoved) asArray equals: (installed collect: [ :each | each change kind ]) asArray.
 	self assert: (installed allSatisfy: [ :each | each writer = ('evaluation in workspace ', handle) and: [ each workspace = handle ] ]).
-	self assert: 'mcpPrimProbe ^ 1' equals: installed first change method sourceCode.
+	self assert: selector, ' ^ 1' equals: installed first change method sourceCode.
 	evaluation := entries detect: [ :each | each kind == #evaluation ].
 	self assert: (installed allSatisfy: [ :each | each epoch > evaluation since and: [ each epoch <= evaluation epoch ] ])
 ]
