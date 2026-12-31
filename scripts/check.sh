@@ -59,8 +59,75 @@
 # on`, and the rest take the default: the Rust tests, which test what ships, and the Level 0 legs,
 # which run interpreted whatever the setting (D.4 (b)). No JIT setting of the caller's shell
 # reaches a run, so the default is the binary's.
+#
+# Parts (decision D269), for a machine that is too small for the whole at once: `--part NAME` runs
+# one part — its builds, its lanes and its runs of the tail, with the commands and the flags they
+# have in the whole —, `--parts` lists the names. The parts together are the whole; what several of
+# them need (the builds, the fresh image, the reference executor's run that others are paired with)
+# each makes for itself. MT_TAIL_JOBS=N lets at most N runs of the tail go at once (all without it).
+#
+# What this system cannot run — the JIT's gates where the JIT does not compile, the Windows targets
+# where Linux has them not installed — is named where it would have run and again at the end, under
+# `not run on this system`, whether the check passed or not.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+usage() {
+    cat << 'END'
+usage: scripts/check.sh [--part NAME]
+       scripts/check.sh --parts
+
+Without an option every check of the repository. The parts, which together are the whole:
+  lint      rustfmt, every clippy run, rustdoc
+  tools     the documents, the conformance matrix and the other Python checks; the tools' tests
+  tests     the workspace's Rust tests, several binaries at once, and the doc tests
+  solo      the Rust tests that time themselves, one binary after another
+  features  the tests of the measuring and test builds
+  level0    lint of the corpus, both plugins, the TESSERA tools' tests, Level 0
+  suite     the image suite: the reference executor, the parallel one interpreted, --low-latency
+  verify    the image suite under the verifying binary, interpreted
+  tessera   TESSERA's suite and its two peers
+  jit       the JIT's gates (macOS on arm64, Windows on x86-64)
+END
+}
+parts=(lint tools tests solo features level0 suite verify tessera jit)
+part=all
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --part)
+            part=
+            for name in "${parts[@]}"; do
+                [[ $name != "${2-}" ]] || part=$name
+            done
+            if [[ -z $part ]]; then
+                echo "check.sh: --part takes one of: ${parts[*]}" >&2
+                exit 2
+            fi
+            shift 2 ;;
+        --parts)
+            printf '%s\n' "${parts[@]}"
+            exit 0 ;;
+        -h | --help)
+            usage
+            exit 0 ;;
+        *)
+            echo "check.sh: unknown argument $1 (see --help)" >&2
+            exit 2 ;;
+    esac
+done
+if [[ ! ${MT_TAIL_JOBS:-1} =~ ^[1-9][0-9]*$ ]]; then
+    echo "check.sh: MT_TAIL_JOBS takes a positive count, not '$MT_TAIL_JOBS'" >&2
+    exit 2
+fi
+# on PART...: whether this run holds one of the parts named; the whole holds every one.
+on() {
+    local name
+    [[ $part != all ]] || return 0
+    for name in "$@"; do
+        [[ $name != "$part" ]] || return 0
+    done
+    return 1
+}
 unset MANYTALK_JIT MANYTALK_JIT_STRESS MANYTALK_JIT_CODE_BUDGET MANYTALK_JIT_CODE_LIMIT MANYTALK_JIT_STATS \
     MANYTALK_JIT_CENSUS MANYTALK_METHOD_CACHE_SETS MT_TEST_KERNEL_IMAGE
 
@@ -311,31 +378,91 @@ fi
 
 check_dir=target/check
 mkdir -p "$check_dir"
+
+# not_run WHAT WHY: a check that this system cannot run, said here and kept for the end's list. In a
+# file, since the lanes and the tail's runs are subshells. The Rust tests say what they leave out on
+# a small machine in a line of the same form, which tools/test_binaries.py --not-run adds to it.
+not_run_list=$check_dir/not-run.txt
+: > "$not_run_list"
+not_run() {
+    printf 'check.sh: not run on this system: %s: %s\n' "$1" "$2"
+    printf '%s: %s\n' "$1" "$2" >> "$not_run_list"
+}
+# skips WHAT COMMAND...: the command, whose line with `: skipped, WHY` says that it checked nothing.
+skips() {
+    local what=$1 text status=0
+    shift
+    text=$("$@" 2>&1) || status=$?
+    printf '%s\n' "$text"
+    if [[ $status -eq 0 && $text == *": skipped, "* ]]; then
+        not_run "$what" "${text#*: skipped, }"
+    fi
+    return $status
+}
+# The end's list, before the verdict.
+name_not_run() {
+    if [[ -s $not_run_list ]]; then
+        step "not run on this system"
+        sed 's/^/  /' "$not_run_list"
+    fi
+}
+
+# Where the JIT runs is the system's, not the binary's word (the review of ee8c30a9, finding 2): on
+# macOS on arm64 and, since slice WS-J2a, on Windows on x86-64 the gates never skip, and C.1's
+# notice there fails the step; elsewhere they skip. Since slice WS-J2b (the review of b404578b,
+# note 5) rustc's host triple decides, the target the gates' binaries are built for: x64 Git
+# emulated on Windows on arm64 says MINGW64_NT-… x86_64 over an arm64 toolchain. A release archive
+# is made for the same two systems, and the third-party notice's list knows no other (D154).
+jit_system=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
+case $jit_system in
+    aarch64-apple-darwin | x86_64-pc-windows-msvc) jit_compiles=1 ;;
+    *) jit_compiles=0 ;;
+esac
+if [[ $part == jit && $jit_compiles -eq 0 ]]; then
+    echo "check.sh: nothing of the part jit runs on $jit_system: the JIT compiles for macOS on arm64 and Windows on x86-64" >&2
+    exit 1
+fi
 image=target/check-level0/kernel.mtimage
 # The measuring and test builds' tests, in a target directory of their own (slice WS-K85).
 features=target/check-features
 
 # --- 1. Serial, failing fast ---------------------------------------------------------------------
 
-step "cargo fmt --check"
-cargo fmt --all --check
+if on lint; then
+    step "cargo fmt --check"
+    cargo fmt --all --check
+fi
 
-step "cargo build"
-cargo build --workspace --quiet
+if on tests solo level0; then
+    step "cargo build"
+    cargo build --workspace --quiet
+fi
 
-step "cargo test --no-run (every test binary of the workspace, compiled once; WS-K22, C1)"
-cargo test --workspace --no-run --message-format=json-render-diagnostics > "$check_dir/test-messages.json"
+if on tests solo; then
+    step "cargo test --no-run (every test binary of the workspace, compiled once; WS-K22, C1)"
+    cargo test --workspace --no-run --message-format=json-render-diagnostics > "$check_dir/test-messages.json"
+fi
 
-step "cargo build --release -p manytalk (the image suite's binary, WS-K14), export.rs's test in release (C2)"
-cargo build --release -p manytalk
-# export.rs's export of ToolSession takes about 460 s on the debug binary and seconds on this one:
-# its test, ignored under debug assertions, is compiled here in --release with the file's other
-# tests and runs in lane T beside the debug binaries.
-cargo test --release -p manytalk --test export --no-run --message-format=json-render-diagnostics \
-    >> "$check_dir/test-messages.json"
+if on tests suite verify tessera jit; then
+    step "cargo build --release -p manytalk (the image suite's binary, WS-K14), export.rs's test in release (C2)"
+    cargo build --release -p manytalk
+fi
+if on tests; then
+    # export.rs's export of ToolSession takes about 460 s on the debug binary and seconds on this
+    # one: its test, ignored under debug assertions, is compiled here in --release with the file's
+    # other tests and runs in lane T beside the debug binaries.
+    cargo test --release -p manytalk --test export --no-run --message-format=json-render-diagnostics \
+        >> "$check_dir/test-messages.json"
+fi
 
-step "a fresh image for the legs (ADR-022 K.5)"
-./target/debug/manytalk build corpus -o "$image"
+# The image is the same whichever binary builds it: the debug one, as ever, where the part has it.
+if on tests solo level0; then
+    step "a fresh image for the legs (ADR-022 K.5)"
+    ./target/debug/manytalk build corpus -o "$image"
+elif on suite verify jit; then
+    step "a fresh image for the suite (ADR-022 K.5), by the release binary"
+    ./target/release/manytalk build corpus -o "$image"
+fi
 # Slice WS-K85: one image per check. The default build's test binaries copy it where they would
 # build the same one (MT_TEST_KERNEL_IMAGE: an absolute path, since each binary runs in its
 # package's directory; crates/manytalk/tests/common/mod.rs, kernel_from_check), and no step writes
@@ -344,14 +471,17 @@ kernel_image=$(python3 -B -c 'import os, sys; print(os.path.abspath(sys.argv[1])
 image_digest() {
     python3 -B -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$image"
 }
-kernel_digest=$(image_digest)
+kernel_digest=
+if on tests solo level0 suite verify jit; then
+    kernel_digest=$(image_digest)
+fi
 
 # --- 2. Five lanes side by side ------------------------------------------------------------------
 
 lane_t() {
     step "cargo test: the test binaries side by side (tools/test_binaries.py; WS-K22, C1)"
     MT_TEST_KERNEL_IMAGE=$kernel_image python3 -B tools/test_binaries.py run --messages "$check_dir/test-messages.json" \
-        --select shared --record target/test-binaries.json --logs "$check_dir/test-binaries"
+        --select shared --record target/test-binaries.json --logs "$check_dir/test-binaries" --not-run "$not_run_list"
     step "cargo test --doc"
     cargo test --workspace --doc
     step "lane T done"
@@ -435,21 +565,29 @@ lane_l() {
 
     step "cargo clippy and cargo doc for Windows, x86_64 and ARM64 (ADR-024 A.5)"
     windows_targets=(x86_64-pc-windows-msvc aarch64-pc-windows-msvc)
+    windows_missing=()
     sysroot="$(rustc --print sysroot)"
     for target in "${windows_targets[@]}"; do
-        if [[ ! -d "$sysroot/lib/rustlib/$target" ]]; then
-            echo "check.sh: the target $target is not installed; contributors install both with" >&2
-            echo "    rustup target add ${windows_targets[*]}" >&2
-            exit 1
-        fi
+        [[ -d "$sysroot/lib/rustlib/$target" ]] || windows_missing+=("$target")
     done
-    for target in "${windows_targets[@]}"; do
-        # Default features and all features: an arm under `cfg(not(feature = …))` compiles only
-        # without the feature.
-        ${low[@]+"${low[@]}"} cargo clippy --workspace --all-targets --target "$target" --quiet -- -D warnings
-        ${low[@]+"${low[@]}"} cargo clippy --workspace --all-targets --all-features --target "$target" --quiet -- -D warnings
-    done
-    RUSTDOCFLAGS="-D warnings" ${low[@]+"${low[@]}"} cargo doc --workspace --no-deps --target "${windows_targets[0]}" --quiet
+    if [[ ${#windows_missing[@]} -gt 0 && $jit_system == *-linux-* ]]; then
+        # Linux is no system that a release is made for, so its contributors may lack the targets;
+        # the push to main is checked where both are installed.
+        not_run "clippy and rustdoc for Windows (ADR-024 A.5)" \
+            "not installed: ${windows_missing[*]} (rustup target add ${windows_targets[*]})"
+    elif [[ ${#windows_missing[@]} -gt 0 ]]; then
+        echo "check.sh: the target ${windows_missing[0]} is not installed; contributors install both with" >&2
+        echo "    rustup target add ${windows_targets[*]}" >&2
+        exit 1
+    else
+        for target in "${windows_targets[@]}"; do
+            # Default features and all features: an arm under `cfg(not(feature = …))` compiles only
+            # without the feature.
+            ${low[@]+"${low[@]}"} cargo clippy --workspace --all-targets --target "$target" --quiet -- -D warnings
+            ${low[@]+"${low[@]}"} cargo clippy --workspace --all-targets --all-features --target "$target" --quiet -- -D warnings
+        done
+        RUSTDOCFLAGS="-D warnings" ${low[@]+"${low[@]}"} cargo doc --workspace --no-deps --target "${windows_targets[0]}" --quiet
+    fi
 
     step "cargo doc (warnings are errors)"
     RUSTDOCFLAGS="-D warnings" ${low[@]+"${low[@]}"} cargo doc --workspace --no-deps --quiet
@@ -483,13 +621,13 @@ lane_p() {
     # ADR-036 A.2 (slice WS-J1a): the JIT's encoder's golden encodings against the system's
     # assembler for arm64, where one is installed (a skip line where none is).
     step "the JIT's golden encodings against the system's assembler (tools/a64_golden_check.py)"
-    python3 -I tools/a64_golden_check.py
+    skips "the JIT's arm64 golden encodings" python3 -I tools/a64_golden_check.py
 
     # ADR-036 J2 (slice WS-J2a): the x86-64 encoder's golden encodings and the templates' golden
     # listing against the system's assembler for x86-64, where one is installed (a skip line
     # where none is).
     step "the JIT's x86-64 goldens and listing against the system's assembler (tools/x64_golden_check.py)"
-    python3 -I tools/x64_golden_check.py
+    skips "the JIT's x86-64 golden encodings and listing" python3 -I tools/x64_golden_check.py
 
     # D161 (slice WS-K52): the tracked THIRD-PARTY-NOTICES.txt is what the generator writes for the
     # toolchain, the list and the records, a failure otherwise; for a toolchain the list is not
@@ -508,7 +646,7 @@ lane_p() {
     step "lane P done"
 }
 
-lane_i() {
+lane_i_checks() {
     step "manytalk lint corpus (capture plans and boundary captures)"
     ./target/debug/manytalk lint corpus
 
@@ -546,7 +684,8 @@ lane_i() {
     step "Conformance-LevelZero and Example 20 under --level0=broad, the reference executor (ADR-028 N.5; slices WS-D9.1, WS-K50)"
     ./target/debug/manytalk test --image "$image" --level0=broad \
         --filter Conformance-LevelZero --filter Example20Level0SuffixRecovery
-
+}
+lane_i_verifying_binary() {
     # The tail's verifying binary, in a target directory of its own (no lock shared with the
     # lanes' cargo runs), under nice as lane L's builds are. Since slice WS-RC1 with heap-verify as
     # well (ADR-034 E.4): the heap verifier after every collection, and the roots' third visit of
@@ -560,7 +699,15 @@ lane_i() {
     CARGO_TARGET_DIR=target/barrier-verify ${low[@]+"${low[@]}"} cargo build --release -p manytalk \
         --config profile.release.debug-assertions=true \
         --features manytalk/barrier-verify,manytalk/heap-verify,manytalk/frozen-verify --quiet
-
+}
+# The verifying binary is the verify part's and, with the JIT on, the jit part's.
+lane_i() {
+    if on level0; then
+        lane_i_checks
+    fi
+    if on verify jit; then
+        lane_i_verifying_binary
+    fi
     step "lane I done"
 }
 
@@ -617,9 +764,24 @@ lane_f() {
     step "lane F done"
 }
 
-step "five lanes side by side: T the test binaries, L clippy and rustdoc, P the Python checks, I the reference legs, F the feature tests"
-side_by_side lane "$check_dir/lane-" lane_ T L P I F
+side_failed=()
+if [[ $part == all ]]; then
+    step "five lanes side by side: T the test binaries, L clippy and rustdoc, P the Python checks, I the reference legs, F the feature tests"
+    side_by_side lane "$check_dir/lane-" lane_ T L P I F
+else
+    lanes=()
+    if on tests; then lanes+=(T); fi
+    if on lint; then lanes+=(L); fi
+    if on tools; then lanes+=(P); fi
+    if on level0 verify jit; then lanes+=(I); fi
+    if on features; then lanes+=(F); fi
+    if [[ ${#lanes[@]} -gt 0 ]]; then
+        step "the part $part's lane: ${lanes[*]}"
+        side_by_side lane "$check_dir/lane-" lane_ "${lanes[@]}"
+    fi
+fi
 if [[ ${#side_failed[@]} -gt 0 ]]; then
+    name_not_run
     step "FAILED: lane(s) ${side_failed[*]}; the tail does not run"
     exit 1
 fi
@@ -629,27 +791,31 @@ fi
 # a. The test binaries whose tests time themselves against an upper bound, one at a time with
 # nothing beside them (tools/test_binaries.py's SOLO; slice WS-K22's second check read the
 # count-up's budget spent beside the others), then lane F's runs of the heap's such binaries.
-step "cargo test: the test binaries that time themselves, each alone (tools/test_binaries.py --select solo)"
-MT_TEST_KERNEL_IMAGE=$kernel_image python3 -B tools/test_binaries.py run --messages "$check_dir/test-messages.json" \
-    --select solo --record target/test-binaries.json --logs "$check_dir/test-binaries"
+if on solo; then
+    step "cargo test: the test binaries that time themselves, each alone (tools/test_binaries.py --select solo)"
+    MT_TEST_KERNEL_IMAGE=$kernel_image python3 -B tools/test_binaries.py run --messages "$check_dir/test-messages.json" \
+        --select solo --record target/test-binaries.json --logs "$check_dir/test-binaries" --not-run "$not_run_list"
+fi
 
-step "cargo test --features gc-log (the per-collection record's unit test; since WS-Z1 the knob's)"
-features_cargo test -p mt-heap --lib --features mt-heap/gc-log -- gc_log nursery
+if on features; then
+    step "cargo test --features gc-log (the per-collection record's unit test; since WS-Z1 the knob's)"
+    features_cargo test -p mt-heap --lib --features mt-heap/gc-log -- gc_log nursery
 
-step "cargo test --features interp-stats (J0's measuring build's unit tests; slice WS-J0A), mt-heap's"
-features_cargo test -p mt-heap --lib --features mt-heap/interp-stats -- interp_stats
+    step "cargo test --features interp-stats (J0's measuring build's unit tests; slice WS-J0A), mt-heap's"
+    features_cargo test -p mt-heap --lib --features mt-heap/interp-stats -- interp_stats
 
-step "cargo test --features gc-census (its unit test)"
-features_cargo test -p mt-heap --lib --features mt-heap/gc-census -- gc_census
+    step "cargo test --features gc-census (its unit test)"
+    features_cargo test -p mt-heap --lib --features mt-heap/gc-census -- gc_census
 
-step "cargo test --features count-up-knobs (the count-up's knobs and the probe, D108)"
-features_cargo test -p mt-heap --lib --features mt-heap/count-up-knobs,mt-heap/gc-log -- count_up gc_log
+    step "cargo test --features count-up-knobs (the count-up's knobs and the probe, D108)"
+    features_cargo test -p mt-heap --lib --features mt-heap/count-up-knobs,mt-heap/gc-log -- count_up gc_log
 
-step "cargo test --features barrier-verify (B.8's seeded defects, the overflow, B.4's thread test)"
-features_cargo test -p mt-heap --lib --features mt-heap/barrier-verify -- barrier_verify
+    step "cargo test --features barrier-verify (B.8's seeded defects, the overflow, B.4's thread test)"
+    features_cargo test -p mt-heap --lib --features mt-heap/barrier-verify -- barrier_verify
 
-step "cargo test --features heap-verify (the heap's property tests, the verifier after every collection; ADR-034 E.4)"
-features_cargo test -p mt-heap --test properties --features mt-heap/heap-verify
+    step "cargo test --features heap-verify (the heap's property tests, the verifier after every collection; ADR-034 E.4)"
+    features_cargo test -p mt-heap --test properties --features mt-heap/heap-verify
+fi
 
 # ADR-032 E.11.8 (slice WS-LS1): a guard on E.11.2's margin. The image suite enters no low-space
 # episode — the reporter writes no line on standard error — at the default ceiling and at
@@ -670,9 +836,11 @@ without_low_space() {
 # b. The whole image suite under the reference executor, alone: its three tests that time
 # themselves and two classes that serve in real time. Since slice WS-J1c with its results file, the
 # oracle of the JIT's differential below. Since slice WS-LS1 under the low-space guard.
-step "the whole image suite, the reference executor, on the release binary (WS-K14; the suite's per-test limits need it)"
-without_low_space "$check_dir/reference.stderr" \
-    ./target/release/manytalk test --image "$image" --coverage -o "$check_dir/reference.json"
+if on suite verify jit; then
+    step "the whole image suite, the reference executor, on the release binary (WS-K14; the suite's per-test limits need it)"
+    without_low_space "$check_dir/reference.stderr" \
+        ./target/release/manytalk test --image "$image" --coverage -o "$check_dir/reference.json"
+fi
 
 # c. Side by side (slice WS-K85), each run as it ran alone, into a log of its own printed whole as
 # it ends; every run goes whatever another answered.
@@ -906,32 +1074,34 @@ mkdir -p "$jit_dir"
 jit_clean=(env -u MANYTALK_JIT -u MANYTALK_JIT_STRESS -u MANYTALK_JIT_CODE_BUDGET -u MANYTALK_JIT_STATS
     -u MANYTALK_JIT_CODE_LIMIT -u MANYTALK_JIT_CENSUS -u MANYTALK_GC_STRESS -u MANYTALK_GC_FROZEN_CODE
     -u MANYTALK_METHOD_CACHE_SETS)
-# Where the JIT runs is the system's, not the binary's word (the review of ee8c30a9, finding 2): on
-# macOS on arm64 and, since slice WS-J2a, on Windows on x86-64 the gates never skip, and C.1's
-# notice there fails the step; elsewhere they skip. Since slice WS-J2b (the review of b404578b,
-# note 5) rustc's host triple decides, the target the gates' binaries are built for: x64 Git
-# emulated on Windows on arm64 says MINGW64_NT-… x86_64 over an arm64 toolchain.
-jit_system=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
-case $jit_system in
-    aarch64-apple-darwin | x86_64-pc-windows-msvc) jit_compiles=1 ;;
-    *) jit_compiles=0 ;;
-esac
-jit_off=$("${jit_clean[@]}" "$jit_release" run --image "$image" --parallel --jit on --eval nil 2>&1 > /dev/null \
-    | grep 'the JIT is off' || true)
-tail_runs=(legs parallel verify_reference verify_workers often_reference often_workers
-    compact_region compact_noregion
-    low_latency_reference low_latency_interp low_latency_compact low_latency_stress
-    tessera_reference tessera_workers tessera_parallel tessera_peers)
-if [[ $jit_compiles -eq 0 ]]; then
-    echo "check.sh: the JIT's gates skip on this system ($jit_system), where --jit on runs interpreted (the JIT compiles for macOS on arm64 and Windows on x86-64): ${jit_off:-no notice}"
-elif [[ -n $jit_off ]]; then
-    echo "check.sh: the JIT's gates FAILED: on $jit_system the JIT must run, and --jit on said: $jit_off"
-    exit 1
-else
-    tail_runs+=(jit_stress_1 jit_stress_2 jit_verify jit_differential jit_low_latency)
-    # The exit stress's two shards: the oracle's classes by their durations, longest first.
-    python3 -B tools/suite_shards.py plan --tests "$check_dir/reference.json" --shards 2 --out "$jit_dir/stress-plan"
+# Whether the JIT runs here is decided above, by the system (jit_compiles); its notice is asked for,
+# since on a system where it compiles C.1's notice fails the step.
+jit_off=
+if on jit; then
+    jit_off=$("${jit_clean[@]}" "$jit_release" run --image "$image" --parallel --jit on --eval nil 2>&1 > /dev/null \
+        | grep 'the JIT is off' || true)
+    if [[ $jit_compiles -eq 0 ]]; then
+        not_run "the JIT's gates (ADR-036 B.8, B.11)" \
+            "on $jit_system --jit on runs interpreted (the JIT compiles for macOS on arm64 and Windows on x86-64): ${jit_off:-no notice}"
+    elif [[ -n $jit_off ]]; then
+        echo "check.sh: the JIT's gates FAILED: on $jit_system the JIT must run, and --jit on said: $jit_off"
+        exit 1
+    else
+        # The exit stress's two shards: the oracle's classes by their durations, longest first.
+        python3 -B tools/suite_shards.py plan --tests "$check_dir/reference.json" --shards 2 --out "$jit_dir/stress-plan"
+    fi
 fi
+# The tail's runs in the order they are printed, each with the part it belongs to.
+tail_runs=()
+for run in legs:level0 parallel:suite verify_reference:verify verify_workers:verify \
+    often_reference:verify often_workers:verify compact_region:verify compact_noregion:verify \
+    low_latency_reference:suite low_latency_interp:verify low_latency_compact:verify low_latency_stress:suite \
+    tessera_reference:tessera tessera_workers:tessera tessera_parallel:tessera tessera_peers:tessera \
+    jit_stress_1:jit jit_stress_2:jit jit_verify:jit jit_differential:jit jit_low_latency:jit; do
+    if on "${run#*:}" && [[ $run != *:jit || $jit_compiles -eq 1 ]]; then
+        tail_runs+=("${run%%:*}")
+    fi
+done
 
 # jit_suite NAME BINARY [VARIABLE=VALUE...] -- OPTIONS...: the image suite with the JIT on, its
 # results file, its JIT counts and its standard error in $jit_dir, no setting of the JIT or the
@@ -1040,7 +1210,7 @@ tail_tessera_peers() {
     # The second peer calls the OpenSSL of Python's own ssl module, 3.5 or later with the
     # post-quantum algorithms, by its functions' names: Python for Windows does not export them.
     if [[ $windows_tree -eq 1 ]]; then
-        step "TESSERA's two peers: not run on Windows, whose Python gives no access to its OpenSSL"
+        not_run "TESSERA's two peers (TESSERA §7.10)" "Python for Windows gives no access to its OpenSSL"
         return 0
     fi
     step "TESSERA's two peers (tessera/tools/two_peer_run.py; TESSERA §7.10)"
@@ -1048,39 +1218,63 @@ tail_tessera_peers() {
         --image "$tessera_image" --jobs 4
     step "done"
 }
-step "the image of the project TESSERA, for its suite and its two peers"
-./target/release/manytalk build --project tessera --kernel corpus -o "$tessera_image"
+if on tessera; then
+    step "the image of the project TESSERA, for its suite and its two peers"
+    ./target/release/manytalk build --project tessera --kernel corpus -o "$tessera_image"
+fi
 
-step "the tail side by side: ${tail_runs[*]} (slice WS-K85; each suite runs its tests one at a time)"
-mkdir -p "$check_dir/tail"
-side_by_side "the tail's run" "$check_dir/tail/" tail_ "${tail_runs[@]}"
-tail_failed=(${side_failed[@]+"${side_failed[@]}"})
+# All at once, or MT_TAIL_JOBS at once where a machine is too small for that: one group after
+# another in the order above.
+tail_failed=()
+if [[ ${#tail_runs[@]} -gt 0 ]]; then
+    step "the tail side by side: ${tail_runs[*]} (slice WS-K85; each suite runs its tests one at a time)"
+    mkdir -p "$check_dir/tail"
+    tail_jobs=${MT_TAIL_JOBS:-${#tail_runs[@]}}
+    for ((next = 0; next < ${#tail_runs[@]}; next += tail_jobs)); do
+        side_by_side "the tail's run" "$check_dir/tail/" tail_ "${tail_runs[@]:next:tail_jobs}"
+        tail_failed+=(${side_failed[@]+"${side_failed[@]}"})
+    done
+fi
 
 # ADR-037 F.3 (slice WS-Y2): the `--low-latency` legs against the reference executor's run, the
 # oracle, whatever a run answered: every test run, every outcome and message equal.
-step "the --low-latency legs' pairing against the reference executor's run" \
-    "(ADR-037 F.3; tools/level0_diff.py results)"
-if ! python3 -B tools/level0_diff.py results \
-    --complete-pair "$check_dir/reference.json" "$check_dir/low-latency-reference.json" \
-    --complete-pair "$check_dir/reference.json" "$check_dir/low-latency-interp.json" \
-    --complete-pair "$check_dir/reference.json" "$check_dir/low-latency-compact.json" \
-    --complete-pair "$check_dir/reference.json" "$check_dir/low-latency-stress.json" \
-    --jit-count "$check_dir/low-latency-reference.stats" low_latency_quanta 1 \
-    --jit-count "$check_dir/low-latency-interp.stats" low_latency_quanta 1 \
-    --jit-count "$check_dir/low-latency-compact.stats" low_latency_quanta 1; then
-    echo "check.sh: the --low-latency legs' pairing FAILED"
-    tail_failed+=(low-latency-pairing)
+low_latency_legs=()
+low_latency_pairs=()
+if on suite; then
+    low_latency_legs+=(reference stress)
+fi
+if on verify; then
+    low_latency_legs+=(interp compact)
+fi
+for leg in ${low_latency_legs[@]+"${low_latency_legs[@]}"}; do
+    low_latency_pairs+=(--complete-pair "$check_dir/reference.json" "$check_dir/low-latency-$leg.json")
+    # The stress leg writes no such counts.
+    if [[ $leg != stress ]]; then
+        low_latency_pairs+=(--jit-count "$check_dir/low-latency-$leg.stats" low_latency_quanta 1)
+    fi
+done
+if [[ ${#low_latency_pairs[@]} -gt 0 ]]; then
+    step "the --low-latency legs' pairing against the reference executor's run" \
+        "(ADR-037 F.3; tools/level0_diff.py results)"
+    if ! python3 -B tools/level0_diff.py results "${low_latency_pairs[@]}"; then
+        echo "check.sh: the --low-latency legs' pairing FAILED"
+        tail_failed+=(low-latency-pairing)
+    fi
 fi
 # ADR-037 H (slice WS-Y3): each leg's local space ran — objects allocated locally — and its
 # checks found no violation (`violations=0` in its counters' line) and no walk of a domain another
 # worker runs (`foreign=0`; the review RV-Y3's F5 (b)).
-step "the --low-latency legs' local spaces: objects allocated locally, no violation (ADR-037 H)"
-local_reports=("$check_dir/low-latency-reference.local" "$check_dir/low-latency-interp.local"
-    "$check_dir/low-latency-compact.local" "$check_dir/low-latency-stress.local")
-if [[ $jit_compiles -eq 1 && -z $jit_off ]]; then
+local_reports=()
+for leg in ${low_latency_legs[@]+"${low_latency_legs[@]}"}; do
+    local_reports+=("$check_dir/low-latency-$leg.local")
+done
+if on jit && [[ $jit_compiles -eq 1 ]]; then
     local_reports+=("$jit_dir/low-latency.local")
 fi
-for report in "${local_reports[@]}"; do
+if [[ ${#local_reports[@]} -gt 0 ]]; then
+    step "the --low-latency legs' local spaces: objects allocated locally, no violation (ADR-037 H)"
+fi
+for report in ${local_reports[@]+"${local_reports[@]}"}; do
     if ! line=$(cat "$report" 2>/dev/null) || [[ ! $line =~ \ violations=0(\ |$) ]] \
         || [[ ! $line =~ \ foreign=0(\ |$) ]] \
         || [[ $line =~ \ objects=0(\ |$) ]] || [[ ! $line =~ \ objects= ]]; then
@@ -1091,14 +1285,16 @@ done
 # Since slice WS-Y4 (the review RV-Y4's delta) the compacting leg shows that it compacted with
 # the local space (a compaction counted under the switch, live words of space 3 taken at the
 # stops), so that a dropped flag or a fall back to copying does not pass as a second copying leg.
-if ! line=$(cat "$check_dir/low-latency-compact.local" 2> /dev/null) \
-    || [[ ! $line =~ \ compactions=[1-9][0-9]*(\ |$) ]] \
-    || [[ ! $line =~ \ stop_words=[1-9][0-9]*(\ |$) ]]; then
-    echo "check.sh: the compacting leg did not compact with the local space: ${line:-no counters}"
-    tail_failed+=(low-latency-compact-count)
+if on verify; then
+    if ! line=$(cat "$check_dir/low-latency-compact.local" 2> /dev/null) \
+        || [[ ! $line =~ \ compactions=[1-9][0-9]*(\ |$) ]] \
+        || [[ ! $line =~ \ stop_words=[1-9][0-9]*(\ |$) ]]; then
+        echo "check.sh: the compacting leg did not compact with the local space: ${line:-no counters}"
+        tail_failed+=(low-latency-compact-count)
+    fi
 fi
 
-if [[ $jit_compiles -eq 1 && -z $jit_off ]]; then
+if on jit && [[ $jit_compiles -eq 1 ]]; then
     # The pairing, whatever a run answered, so that a failure names every disagreement.
     # Each run compiled and entered compiled code; the stress's settings moved their counts —
     # at 1M its flushes number in the tens of thousands, at the 64M default one or two, so 1 000
@@ -1145,11 +1341,12 @@ fi
 # --- 4. The verdict ------------------------------------------------------------------------------
 
 # Slice WS-K85: the image the check shares is the one it built.
-if [[ $(image_digest) != "$kernel_digest" ]]; then
+if [[ -n $kernel_digest && $(image_digest) != "$kernel_digest" ]]; then
     echo "check.sh: $image changed during the check: a step wrote the image the check shares"
     tail_failed+=(image)
 fi
 if [[ ${#tail_failed[@]} -gt 0 ]]; then
+    name_not_run
     step "FAILED: ${tail_failed[*]}"
     exit 1
 fi
@@ -1157,7 +1354,19 @@ fi
 # D154 (slice WS-K48): the third-party notice's list against the toolchain, one warning line and
 # never a failure: rust-toolchain.toml follows stable, and scripts/package.sh refuses a binary of
 # another toolchain until the list is refreshed (tools/third_party_notices.toml's header).
-step "the third-party notice's list against the toolchain (a warning, never a failure; D154)"
-python3 -B tools/third_party_notices.py check --warn
+if on tools; then
+    if [[ $jit_compiles -eq 1 ]]; then
+        step "the third-party notice's list against the toolchain (a warning, never a failure; D154)"
+        python3 -B tools/third_party_notices.py check --warn
+    else
+        # A release is made for the systems the JIT compiles for, and the list knows no other.
+        not_run "the third-party notice's list against the toolchain (D154)" "no release is made for $jit_system"
+    fi
+fi
 
-step "all gates passed"
+name_not_run
+if [[ $part == all ]]; then
+    step "all gates passed"
+else
+    step "the part $part passed (one of: ${parts[*]})"
+fi

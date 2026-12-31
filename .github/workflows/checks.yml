@@ -1,0 +1,111 @@
+# The checks that run at GitHub, where everybody sees them (decision D269; docs/maintain/development.md,
+# "The checks at GitHub").
+#
+# Each job runs one part of scripts/check.sh with the same command as on a developer's machine:
+#
+#     scripts/check.sh --part NAME          (--parts lists the names, --help says what each holds)
+#
+# On Linux every part but `jit`, since the JIT generates code for macOS on arm64 and Windows on x86-64
+# alone; on those two `jit` and `suite`: the image suite with the JIT on and interpreted, under the
+# reference executor and the parallel one. The machines are GitHub's standard ones for public repositories
+# (https://docs.github.com/en/actions/reference/runners/github-hosted-runners, read 2026-12-31):
+# 4 processors and 16 GB for Linux and Windows, 3 and 7 GB for macOS, 14 GB of disk for each.
+#
+# Left out, because a shared machine measures nothing: every benchmark, and the comparison with the
+# recorded baseline (tools/baseline_check.py, scripts/release-gate.sh's step 5). Left out for their
+# length or their needs: the soaks over many seeds and the fault injection (scripts/stage5-gate.sh to
+# stage8-gate.sh), the collector's runs at many threads (tools/gc_checks.py), the checks in a browser
+# (tools/browser_check.py), the quickstart and the archive (scripts/quickstart-check.sh,
+# scripts/package.sh). So a green run is no release gate: that is scripts/release-gate.sh, on the
+# machines the releases are made for.
+#
+# A run changes nothing: it has the right to read the repository and no secret. The one action comes
+# from GitHub, named by the full hash of its commit. There is no cache: a part leaves 0.2 to 8 GB of
+# builds, all of them together more than the 10 GB that a repository may keep.
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request cancels the run of the older one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  # Every build here is the first: what an incremental one would keep only takes disk.
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  check:
+    name: ${{ matrix.part }} (${{ matrix.system }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.minutes }}
+    strategy:
+      # One part's failure says nothing about the others.
+      fail-fast: false
+      matrix:
+        include:
+          - { system: Linux, runner: ubuntu-26.04, part: lint, minutes: 45, targets: x86_64-pc-windows-msvc aarch64-pc-windows-msvc }
+          - { system: Linux, runner: ubuntu-26.04, part: tools, minutes: 20, targets: aarch64-apple-darwin x86_64-pc-windows-msvc }
+          - { system: Linux, runner: ubuntu-26.04, part: tests, minutes: 60 }
+          - { system: Linux, runner: ubuntu-26.04, part: solo, minutes: 60 }
+          - { system: Linux, runner: ubuntu-26.04, part: features, minutes: 60 }
+          - { system: Linux, runner: ubuntu-26.04, part: level0, minutes: 30 }
+          - { system: Linux, runner: ubuntu-26.04, part: suite, minutes: 60, at_once: 3 }
+          - { system: Linux, runner: ubuntu-26.04, part: verify, minutes: 60, at_once: 2 }
+          - { system: Linux, runner: ubuntu-26.04, part: tessera, minutes: 60 }
+          - { system: macOS, runner: macos-26, part: suite, minutes: 60, at_once: 2 }
+          - { system: macOS, runner: macos-26, part: jit, minutes: 60, at_once: 2 }
+          - { system: Windows, runner: windows-2025, part: suite, minutes: 60, at_once: 3 }
+          - { system: Windows, runner: windows-2025, part: jit, minutes: 60, at_once: 2 }
+    defaults:
+      run:
+        shell: bash # on Windows Git Bash
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # tools/architecture_check.py reads the commits since main's; the rest needs one commit.
+          fetch-depth: ${{ matrix.part == 'tools' && '0' || '1' }}
+
+      # The tools read and write UTF-8 without saying so, which is Python's default from 3.15 on
+      # (ADR-024 C.1); the image's own python3 is older.
+      - name: Python 3.15 first on the path
+        if: runner.os == 'Windows'
+        run: |
+          python=$(ls -d "$(cygpath -u "$RUNNER_TOOL_CACHE")"/Python/3.15.*/x64 | tail -1)
+          "$python/python3.exe" --version
+          cygpath -w "$python" >> "$GITHUB_PATH"
+
+      # The toolchain the releases are built with (tools/third_party_notices.toml), so that a new
+      # stable Rust turns no run red by itself.
+      - name: Rust
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          version=$(sed -n 's/^rustc = "rustc \([0-9.]*\) .*/\1/p' tools/third_party_notices.toml)
+          rustup toolchain install "$version" --profile minimal --component clippy --component rustfmt --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+          if [[ -n $TARGETS ]]; then rustup target add --toolchain "$version" $TARGETS; fi
+
+      - name: scripts/check.sh --part ${{ matrix.part }}
+        env:
+          # How many runs of the image suite go at once; empty is all of the part's.
+          MT_TAIL_JOBS: ${{ matrix.at_once }}
+        run: scripts/check.sh --part "${{ matrix.part }}"
+
+      - name: What did not run here
+        if: always()
+        run: |
+          if [[ -s target/check/not-run.txt ]]; then
+            { echo "Not run on this system:"; echo; sed 's/^/- /' target/check/not-run.txt; } >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -24,6 +24,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import re
 import sys
@@ -588,6 +589,34 @@ class NoticeTests(NoticeCase):
         status, stdout, _ = self.combined("--check")
         self.assertEqual(status, 0)
         self.assertIn("WARNING: THIRD-PARTY-NOTICES.txt is not checked: no target of the list is installed", stdout)
+
+    @unittest.skipIf(os.name == "nt", "the stand-in rustc is a shell script")
+    def test_combined_check_without_a_target_of_the_list_asks_rustc_for_the_commit(self):
+        # Decision D269: Linux, for which no release is made, has no target of the list installed;
+        # the records are there, and the toolchain's own rustc says which toolchain it is.
+        tracked = self.workspace / tpn.NOTICE_NAME
+        self.assertEqual(self.combined()[0], 0)
+        shutil.rmtree(self.toolchain.root / "lib" / "rustlib")
+        compiler = self.toolchain.root / "bin" / "rustc"
+        compiler.parent.mkdir()
+
+        def says(commit: str) -> None:
+            compiler.write_text(f"#!/bin/sh\necho 'rustc 1.0.0'\necho 'commit-hash: {commit}'\n", encoding="utf-8")
+            compiler.chmod(0o755)
+
+        says(COMMIT)
+        status, stdout, stderr = self.combined("--check")
+        self.assertEqual((status, stderr), (0, ""))
+        self.assertIn(f"{tpn.NOTICE_NAME} is what the generator writes for rustc 1.99.1", stdout)
+        tracked.write_text(tracked.read_text(encoding="utf-8").replace("2.4 hashbrown", "2.4 hashbrowm"),
+                           encoding="utf-8")
+        status, _, stderr = self.combined("--check")
+        self.assertEqual(status, 1)
+        self.assertRegex(stderr, r"is not what the generator writes \(line \d+ differs\)")
+        says(OTHER_COMMIT)
+        status, stdout, stderr = self.combined("--check")
+        self.assertEqual((status, stderr), (0, ""))
+        self.assertIn(f"WARNING: {tpn.NOTICE_NAME} is not checked: the toolchain is of rustc commit 012345678", stdout)
 
     def test_the_command_line(self):
         command = [sys.executable, "-B", str(TOOLS / "third_party_notices.py"), "write", "--binary", str(self.binary),

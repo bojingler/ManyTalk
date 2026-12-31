@@ -278,6 +278,6 @@ takes it back.
 | `Cargo.lock` · `THIRD-PARTY-NOTICES.txt` · `deny.toml` | Generated: by cargo, and by `tools/third_party_notices.py` (D161); and `cargo deny`'s settings (ADR-007) |
 | `**/*.md` · `docs` · `spec` · `LICENSE` | Documents: the specification, the guides, the records, the corpus's contracts (`PRIMITIVES.md`) and these parts; the plugin's skills and commands are part 10's |
 | `conformance` | The conformance matrix and the stages' plans: data the gates read ([conformance](../maintain/conformance.md)) |
-| `tools` · `scripts` · `.cargo` · `rust-toolchain.toml` · `.gitignore` · `.gitattributes` | The development's tools, gates, scripts and settings ([the development guide](../maintain/development.md)); a tool a part describes is in that part |
+| `tools` · `scripts` · `.github` · `.cargo` · `rust-toolchain.toml` · `.gitignore` · `.gitattributes` | The development's tools, gates, scripts and settings ([the development guide](../maintain/development.md)); a tool a part describes is in that part |
 | `spikes` | Experiments of the design rounds, recorded in their ADRs; nothing of ManyTalk is built from them |
 | `tessera` | TESSERA, an application project in the tree: its own documents and its design record (ADR-T01) describe it; what it adds to the kernel is in the parts |

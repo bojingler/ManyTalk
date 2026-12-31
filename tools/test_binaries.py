@@ -54,6 +54,10 @@ This tool runs **the same executables with the same arguments**, several at once
   every binary and every test and no two binaries' lines interleave; then a summary in cargo's
   order with each binary's status, wall time and peak, every failing binary named again with the
   cargo line that reruns it alone, and the test counts summed from libtest's ``test result:`` lines.
+- **What a test left out** (``--not-run FILE``; decision D269): a test that passes on a machine that cannot
+  show all it asks for says so in a line ``not run on this system: WHAT: WHY`` on standard error itself, since
+  libtest keeps what a passing test prints. The summary names each such line once more, and FILE gets it
+  without its beginning, for the list at check.sh's end.
 - **The record** (``--record``, by default ``target/test-binaries.json``: this checkout's, never
   committed): each binary's wall time and peak memory — the largest process's peak resident size
   (``wait4``) on POSIX, the tree's peak committed memory (its Job Object's) on Windows —, written
@@ -116,6 +120,8 @@ SHARED_TESTS = {
 # The order cargo runs its binaries in: the libraries' unit tests, the binaries', the integration
 # tests, then any other test target (cargo sorts its units by package, then target kind and name).
 KIND_ORDER = {"lib": 0, "proc-macro": 0, "bin": 1, "test": 2, "bench": 3, "example": 4}
+# A line of a test that left something out, wherever libtest's own output lets it begin.
+NOT_RUN = re.compile(r"not run on this system: (\S.*?)\s*$", re.MULTILINE)
 RESULT = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; "
                     r"(\d+) filtered out")
 
@@ -456,8 +462,9 @@ def selected(binaries: list[Binary], select: str) -> list[Binary]:
 
 
 def run(binaries: list[Binary], args: list[str], *, budget: float, jobs: int, unknown: float, record_path: Path,
-        logs: Path, out=sys.stdout, known: dict | None = None) -> int:
-    """Runs ``binaries``: those not in ``SOLO`` side by side, then those in it one at a time, alone."""
+        logs: Path, out=sys.stdout, known: dict | None = None, not_run: Path | None = None) -> int:
+    """Runs ``binaries``: those not in ``SOLO`` side by side, then those in it one at a time, alone.
+    ``not_run``: the file that gets what their tests left out, a line each."""
     record = load_record(record_path)
     shared = [b for b in binaries if not b.solo]
     solo = [b for b in binaries if b.solo]
@@ -509,6 +516,9 @@ def run(binaries: list[Binary], args: list[str], *, budget: float, jobs: int, un
             signal.signal(sig, handler)
     elapsed = time.monotonic() - started
     save_record(record_path, record, outcomes.values())
+    if not_run is not None:
+        with not_run.open("a", encoding="utf-8", newline="\n") as f:
+            f.writelines(f"{line}\n" for line in left_out(outcomes.values()))
     return summary(binaries, outcomes, elapsed, root, out)
 
 
@@ -538,6 +548,11 @@ def save_record(path: Path, record: dict, outcomes) -> None:
         print(f"test_binaries: the record {path} cannot be written: {error}", file=sys.stderr)
 
 
+def left_out(outcomes) -> list[str]:
+    """What the binaries' tests said they left out here, each line once, in the order met."""
+    return list(dict.fromkeys(line for o in outcomes for line in NOT_RUN.findall(o.text)))
+
+
 def summary(binaries: list[Binary], outcomes: dict[str, Outcome], elapsed: float, root: Path, out) -> int:
     print("\ntest_binaries: every binary, in cargo's order:", file=out)
     failed = []
@@ -556,6 +571,8 @@ def summary(binaries: list[Binary], outcomes: dict[str, Outcome], elapsed: float
         print(f"  {b.package} {b.label()}: {verdict}, {o.seconds:.1f} s, peak {gib(o.peak)}", file=out)
     print(f"test_binaries: {len(binaries)} binaries in {elapsed:.1f} s: {totals[0]} passed, {totals[1]} failed, "
           f"{totals[2]} ignored, {totals[3]} measured, {totals[4]} filtered out", file=out)
+    for line in left_out(outcomes[b.key] for b in binaries if b.key in outcomes):
+        print(f"test_binaries: not run on this system: {line}", file=out)
     if failed:
         print(f"test_binaries: FAILED: {len(failed)} binar{'y' if len(failed) == 1 else 'ies'}; each alone:", file=out)
         for b in failed:
@@ -584,6 +601,8 @@ def main(argv: list[str] | None = None) -> int:
                        help="one log per binary (default %(default)s)")
         p.add_argument("--select", choices=("all", "shared", "solo"), default="all",
                        help="all (the default), the binaries not run alone (shared), or those run alone (solo)")
+        p.add_argument("--not-run", default=None, metavar="FILE",
+                       help="append what the tests said they left out on this machine")
         p.add_argument("--save-table", action="store_true",
                        help="after the run, write its wall times and peaks into tools/test_binaries.json (the "
                             "release machine's measured pass)")
@@ -623,7 +642,8 @@ def main(argv: list[str] | None = None) -> int:
                   f"{b.rerun()}")
         return 0
     status = run(binaries, args, budget=budget, jobs=jobs, unknown=unknown, record_path=Path(options.record),
-                 logs=Path(options.logs), known=known)
+                 logs=Path(options.logs), known=known,
+                 not_run=Path(options.not_run) if options.not_run else None)
     if options.save_table:
         entries = load_record(Path(options.record))
         table = load_table()[0]

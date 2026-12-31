@@ -122,6 +122,13 @@ them now: rename yours.
   handler is asked again if the message is still not understood.
 - **`RuntimeDiagnostics leasesIssued`** counts what the running process has lent and not got back (§31).
 
+- **Checks that run at GitHub, on Linux, macOS and Windows** (decision D269). Every push to `main` and every pull
+  request runs `scripts/check.sh` in parts on GitHub's machines, where everybody sees the result: everything but the
+  JIT's gates on Linux, and those with the image suite on macOS and Windows. Nothing is measured there, and a green run is
+  no release gate.
+  `scripts/check.sh --part NAME` runs the same part on your machine
+  ([the development guide](docs/maintain/development.md#the-checks-at-github)).
+
 ### Changed
 
 - **The documents have moved into four layers** (D264, D268): `docs/learn/`, `docs/use/`, `docs/understand/` and `docs/maintain/`;
@@ -241,6 +248,10 @@ them now: rename yours.
   `FailureDescription of:` answers for a failure with children, which it leaves out.
 - **A deadlock report says "waiting on an offer" and "waiting on an access"** (§19.12.8, §4.14.2; ADR-011 A.1). It said
   "a offer" and "a access", in 0.11.0 and before.
+- **`scripts/check.sh` runs through on Linux.** Three of its lanes failed there, in 0.11.0 and before, because of the tools
+  and not of the program: `clippy` for Windows needed two targets that a Linux system seldom has, the packaging script gave
+  `tar` an option that only macOS's knows, and one of the TESSERA tools' tests took the machine for a Mac. A fourth step, the
+  comparison of `THIRD-PARTY-NOTICES.txt`, compared nothing. At its end the check now lists what the system can't run.
 
 ### Known limits
 

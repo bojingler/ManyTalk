@@ -73,7 +73,8 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   `aarch64-pc-windows-msvc`, with the default features and with `--all-features`, and `cargo doc`
   for `x86_64-pc-windows-msvc` (ADR-024 A.5): the Windows version compiles and lints on the Mac at
   every check. A contributor installs the two targets once, `rustup target add
-  x86_64-pc-windows-msvc aarch64-pc-windows-msvc`; building ManyTalk needs neither
+  x86_64-pc-windows-msvc aarch64-pc-windows-msvc`; building ManyTalk needs neither, and on Linux the
+  check runs without them and says at its end that it left this step out
 - `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"`
 - `manytalk lint corpus` (no capture-plan findings and no boundary captures: a block literal sent
   to a boundary operation that captures a `var` cell no plan snapshots or a process-owned `self`;
@@ -103,6 +104,9 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   changes a part's module changes that part or carries `Architecture: unchanged (reason)`; D194)
 - `web/embed.py --check` (the image's embedded copy of `web/` is current)
 - `python3 -B -m unittest discover -s tools/tests` (the Python tools' tests)
+
+The same checks run at GitHub, in parts, for every push to `main` and every pull request
+(`docs/maintain/development.md`, "The checks at GitHub"). `scripts/check.sh --part NAME` repeats one of them.
 
 ## The release
 

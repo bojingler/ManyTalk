@@ -321,6 +321,34 @@ class SplitTests(unittest.TestCase):
                 if status:
                     self.assertIn("ran 1 of its 2 named tests", out.getvalue())
 
+    def test_what_a_test_left_out_is_named_and_kept(self):
+        # Decision D269: a passing test's own line on standard error, whether libtest had begun a
+        # line of its own or not; each once, in the summary and in the file for check.sh's end.
+        tmp = Path(tempfile.mkdtemp(prefix="test-binaries-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        exe = tmp / "target" / "debug" / "deps" / "small-0123456789abcdef"
+        exe.parent.mkdir(parents=True)
+        exe.write_text("#!/usr/bin/env python3\nimport sys\n"
+                       "print('test a ... ', end='', flush=True)\n"
+                       "print('not run on this system: the seats: 15 on 4', file=sys.stderr, flush=True)\n"
+                       "print('ok', flush=True)\n"
+                       "print('not run on this system: the seats: 15 on 4', file=sys.stderr, flush=True)\n"
+                       "print('not run on this system: the other: why', file=sys.stderr, flush=True)\n"
+                       "print('test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; "
+                       "finished in 0.01s')\n", encoding="utf-8", newline="\n")
+        exe.chmod(0o755)
+        (tmp / "crates" / "mt-a").mkdir(parents=True)
+        found = tb.binaries_of(message("mt-a", "test", "small", "tests/small.rs", str(exe), root=str(tmp)))
+        not_run = tmp / "not-run.txt"
+        not_run.write_text("something before\n", encoding="utf-8")
+        out = io.StringIO()
+        self.assertEqual(tb.run(found, [], budget=96 * GIB, jobs=4, unknown=GIB, record_path=tmp / "record.json",
+                                logs=tmp / "logs", out=out, not_run=not_run), 0, out.getvalue())
+        self.assertEqual(not_run.read_text(encoding="utf-8").splitlines(),
+                         ["something before", "the seats: 15 on 4", "the other: why"])
+        self.assertEqual(out.getvalue().count("test_binaries: not run on this system: "), 2)
+
+
 
 class CheckScriptTests(unittest.TestCase):
     def test_check_sh_runs_every_test_binary_through_the_runner_and_the_export_test_in_release(self):
