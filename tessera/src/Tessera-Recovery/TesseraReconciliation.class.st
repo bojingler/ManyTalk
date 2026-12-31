@@ -8,7 +8,7 @@ I am a plain object without actor, clock or wire."
 Class {
 	#name : #TesseraReconciliation,
 	#superclass : #IdentityObject,
-	#instVars : [ 'backup', 'verdicts', 'origin', 'configurations', 'homes', 'recovered' ],
+	#instVars : [ 'backup', 'verdicts', 'origin', 'configurations', 'homes', 'recovered', 'ended' ],
 	#category : 'Tessera-Recovery'
 }
 
@@ -263,10 +263,18 @@ TesseraReconciliation >> runs: someRuns of: aHome since: aBackup [
 
 { #category : #late }
 TesseraReconciliation >> contentOf: aHome in: aBackup [
-	"The checkpoint content of aHome that aBackup holds, or nil."
+	"The checkpoint content of aHome as of aBackup's end, or nil where it holds no such home."
 	| copy |
-	copy := aBackup copies detect: [ :each | each first = aHome ] ifNone: [ ^ nil ].
+	copy := (self copiesAtTheEndOf: aBackup) detect: [ :each | each first = aHome ] ifNone: [ ^ nil ].
 	^ TesseraTce decode: copy last
+]
+
+{ #category : #private }
+TesseraReconciliation >> copiesAtTheEndOf: aBackup [
+	"Its copies, with the entries after them applied: what a running node backs up was cut before the backup's end, and a request that stands in those entries is one that the group began with. Kept, since a report asks several times."
+	aBackup entries isEmpty ifTrue: [ ^ aBackup copies ].
+	(ended notNil and: [ ended first == aBackup ]) ifFalse: [ ended := { aBackup. aBackup copiesAtMyEndFor: configurations } ].
+	^ ended last
 ]
 
 { #category : #late }

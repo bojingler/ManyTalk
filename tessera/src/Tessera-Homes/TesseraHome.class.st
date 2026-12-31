@@ -4421,15 +4421,31 @@ TesseraHome class >> tableDigestOf: someKeyDigests [
 ]
 
 { #category : #world }
-TesseraHome >> worldReconcile: aReport [
-	"A reconciliation's report, as a simulated world hands it to the leader (reconcileBy:), then the baton given back. A leadership lost meanwhile leaves the rest to the next telling, which repeats nothing."
-	[ [ self reconcileBy: aReport ] on: TesseraLeadershipLost do: [ :e |
+TesseraHome >> worldOrdered: someBytes [
+	"An operator's order about what a restoration left open, as my node's loop brings it from the identity authority, which saw to the right (carryOut:; TM9's slice 9g5); my result goes back the same way. A replica that does not lead, or stops leading meanwhile, says nothing: the next leader is given the order again, and what stands is not committed twice."
+	[ | result |
+		result := [ self carryOut: someBytes ] on: TesseraLeadershipLost do: [ :e |
 			leaderTerm := nil.
 			waiting := false.
-			e return: false ].
+			e return: nil ].
+		result isNil ifFalse: [ log settled: { configuration home. TesseraSha384 digestOf: someBytes. result } asReadOnlyCopy ].
 		log yieldServing: self hasWork ]
 		on: TesseraCrash
 		do: [ :e | e return: log crashed ]
+]
+
+{ #category : #restoration }
+TesseraHome >> carryOut: someBytes [
+	"Carry out an order, a TCE-1 item: { 0. any bytes }, tell what is open; { 1. a report }, commit what it settles (reconcileBy:); { 2. a KEY's bytes. a digest }, a person has decided about that late finding (decideLate:evidence:). Answers the bytes of { 1. the runs that a report leaves open because this home holds other keys. lateReport }, or of { 2. why it is refused }; nil where I do not lead."
+	| order |
+	self ensureReady isNil ifTrue: [ ^ nil ].
+	order := TesseraTce decode: someBytes.
+	^ [ | doubtful |
+		doubtful := order first = 1 ifTrue: [ (self reconcileBy: (order at: 2)) ifNil: [ ^ nil ] ] ifFalse: [ #() ].
+		order first = 2 ifTrue: [ self decideLate: (order at: 2) evidence: (order at: 3) ].
+		TesseraTce encode: { 1. doubtful. self lateReport } ]
+		on: TesseraTrustRefused
+		do: [ :e | e return: (TesseraTce encode: { 2. (e messageText ifNil: [ 'refused' ]) utf8Encoded }) ]
 ]
 
 { #category : #restoration }

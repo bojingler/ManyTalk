@@ -12,7 +12,7 @@ My clock (reading) is the authority's clock as its journal's replay left it plus
 Class {
 	#name : #TesseraAuthorityLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'authority', 'home', 'inbox', 'connections', 'port', 'asked', 'origin', 'base', 'stopped', 'events', 'sweptAt', 'desk', 'told', 'announcer', 'staying', 'toldNow', 'heldActs', 'setup', 'reachMicros', 'riseBy', 'coming', 'keyWords', 'place', 'awaitsDoor' ],
+	#instVars : [ 'authority', 'home', 'inbox', 'connections', 'port', 'asked', 'origin', 'base', 'stopped', 'events', 'sweptAt', 'desk', 'told', 'announcer', 'staying', 'toldNow', 'heldActs', 'setup', 'reachMicros', 'riseBy', 'coming', 'keyWords', 'place', 'awaitsDoor', 'orders' ],
 	#category : 'Tessera-Node'
 }
 
@@ -532,6 +532,7 @@ TesseraAuthorityLoop >> step: aStep from: aLink [
 			authority: authority
 			setup: setup
 			provisioning: [ :machine :roles | self expect: machine roles: roles ])
+				orders: (orders ifNil: [ orders := Dictionary new ]);
 				answer: aStep on: aLink channel ]
 ]
 

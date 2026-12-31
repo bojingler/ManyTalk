@@ -2,14 +2,14 @@
 Class {
 	#name : #TesseraLoopRestTest,
 	#superclass : #TestCase,
-	#instVars : [ 'loop', 'inbox', 'connections', 'timer', 'began' ],
+	#instVars : [ 'loop', 'inbox', 'connections', 'timer', 'began', 'address' ],
 	#category : 'Tessera-Node-Tests'
 }
 
 { #category : #running }
 TesseraLoopRestTest >> setUp [
 	"The loop's clock begins at 0, and the voter leads from 200 s on, so that its next heartbeat is due at 250 s and nothing but the look at the channels once a second is due before."
-	| address actions |
+	| actions |
 	address := TesseraNodeAddress node: 1 inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife.
 	inbox := SharedQueue on: address inbox.
 	connections := TesseraConnections trust: (TesseraTestDeployment trustOf: 'node-1' deployment: 'rest').
@@ -146,6 +146,41 @@ TesseraLoopRestTest >> testAStoppedVoterDoesNotSayThatItRuns [
 	loop instVarNamed: 'leaseDueAt' put: 0.
 	loop showStorage; serviceLease.
 	self assert: link written isNil
+]
+
+{ #category : #tests }
+TesseraLoopRestTest >> testTheLeaderAsksForOrders [
+	"In a later lineage, once it is in service: every showingMillis, on the channel to the authority, and while it leads. An order goes to the home that it names, and the home's result back at once, which asks for the next one. (TM9's slice 9g5.)"
+	| link replica digest request |
+	link := TesseraOpenLinkStub answering: [ nil ].
+	loop instVarNamed: 'authority' put: link.
+	request := [ :result | { #step:. { { #orders. { 1. result }. ByteArray new } } } ].
+	loop askForOrders.
+	self assert: link written isNil description: 'there is nothing to order where nothing was restored'.
+	loop showing: (ByteBuffer new: 16 withAll: 7) asByteArray; askForOrders.
+	self assert: link written isNil description: 'not before the lineage is in service'.
+	loop instVarNamed: 'showing' put: nil.
+	loop askForOrders.
+	self assert: (TesseraAuthorityWire requestFrom: link written) equals: (request value: nil).
+	link write: nil.
+	loop askForOrders.
+	self assert: link written isNil.
+	replica := TesseraKeepingReplica spawn.
+	loop instVarNamed: 'homes' put: { { nil. replica } }.
+	loop authorityAnswered: { #step. #orders. nil }.
+	self assert: (replica request: #keptCount) observation value equals: 0.
+	loop authorityAnswered: { #step. #orders. { 1. #[1 2 3] } }.
+	self assert: (replica request: #lastKept) observation value equals: #[1 2 3].
+	digest := TesseraSha384 digestOf: #[1 2 3].
+	address newPort settled: { 1. digest. #[9] } asReadOnlyCopy.
+	loop pass.
+	self assert: (TesseraAuthorityWire requestFrom: link written) equals: (request value: { 1. digest. #[9] }).
+	link write: nil.
+	loop instVarNamed: 'ordersDueAt' put: 0.
+	loop raft store stopWith: 'the disk is full'.
+	loop raft stopInto: OrderedCollection new.
+	loop askForOrders.
+	self assert: link written isNil description: 'it leads no more'
 ]
 
 { #category : #tests }

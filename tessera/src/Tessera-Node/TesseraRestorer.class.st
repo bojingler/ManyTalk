@@ -2,7 +2,7 @@
 
 In their order: standing says what there is, the usable backups with their digests among it; reserve:lineage: names the new groups, the machines of each and the backup it starts from, and answers which homes no backup holds; makeIssuer writes the request for the trust root on the authority's machine, and beginIssuer takes what the root certified there; endLineage:for: fences the present lineage. That cannot be taken back, so it names both lineages, as standing and reserve:lineage: gave them, and is refused where another was reserved since. It ends every channel, mine too: the authority provisions this machine for the new lineage in the same step, and its answer names the two files that are carried here (TesseraTrustSetup takeIn:) before anything else is asked.
 
-keep:of:lineage:in:copied: and lost:of:lineage: say of each old voter what became of its state, once no old lease can be in force: a reconciliation reads what was recorded so, and nothing else. recover:from:reading:like: brings back with it what the backup lacks, and has the new group begin from that.
+keep:of:lineage:in:copied: and lost:of:lineage: say of each old voter what became of its state, once no old lease can be in force: a reconciliation reads what was recorded so, and nothing else. recover:from:reading:like: brings back with it what the backup lacks, and has the new group begin from that. After the return to service settle:from:reading:like: has each home commit what they show about the requests of before.
 
 Then, once the machines of the new groups have their backups and run, returnToService:accepting: declares the baseline, with the empty places by name; and at the end giveUpBodyOf:, by a right of its own, says that what the old voters retained is no longer kept.
 
@@ -160,13 +160,97 @@ TesseraRestorer >> recover: aGroup from: aFileName reading: someDirectories like
 
 { #category : #private }
 TesseraRestorer >> recover: aGroup from: aFileName reading: someDirectories like: aNode on: aDisk trust: aTrust [
-	| what facts recovery |
+	| what recovery |
 	what := self step: #standing argument: nil.
-	facts := TesseraNodeMain facts: (self asking: [ :client | client facts ]) judgedBy: aTrust.
 	recovery := TesseraGroupRecovery of: aGroup standing: what disk: aDisk.
-	recovery from: aFileName reading: someDirectories homes: (aNode configurationsFrom: facts trust: aTrust).
+	recovery from: aFileName reading: someDirectories homes: (self homesOf: aNode trust: aTrust); write.
 	recovery isNews ifTrue: [ self step: #recover argument: { aGroup. what first. recovery recovered description bytes } ].
 	^ recovery account
+]
+
+{ #category : #private }
+TesseraRestorer >> homesOf: aNode trust: aTrust [
+	"The homes' configurations in the present lineage, as the group's nodes make them."
+	^ aNode configurationsFrom: (TesseraNodeMain facts: (self asking: [ :client | client facts ]) judgedBy: aTrust) trust: aTrust
+]
+
+{ #category : #steps }
+TesseraRestorer >> settle: aGroup from: aFileName reading: someDirectories like: aNode [
+	"Once the lineage is in service: each home of the new group aGroup commits what the old voters show about the requests of before (§6.4.4), so that one that never ran is answered so, and no longer as unknown. The same files as for recover:from:reading:like: are read again; aFileName is the one that the group was to begin from before it, or where a voter was found since, the one that it began from. What that voter shows of requests that this group does not know is listed then: their changes are missing, and a person decides about each (decided:of:home:)."
+	^ self settle: aGroup from: aFileName reading: someDirectories like: aNode on: SystemData trust: connections trust
+]
+
+{ #category : #private }
+TesseraRestorer >> settle: aGroup from: aFileName reading: someDirectories like: aNode on: aDisk trust: aTrust [
+	| recovery homes stream |
+	recovery := TesseraGroupRecovery of: aGroup standing: (self step: #standing argument: nil) disk: aDisk.
+	homes := self homesOf: aNode trust: aTrust.
+	recovery from: aFileName reading: someDirectories homes: homes.
+	stream := WriteStream on: String new.
+	homes do: [ :each | | var result var open |
+		open := TesseraIdRuns fromRuns: #().
+		(recovery ordersFor: each home) do: [ :bytes |
+			result := self order: bytes home: each home of: aGroup.
+			result first = 1 ifTrue: [ open := open union: (TesseraIdRuns fromRuns: (result at: 2)) ] ifFalse: [ stream nextPutAll: 'home '; print: each home; nextPutAll: ' refuses: '; nextPutAll: (result at: 2) utf8Decoded; cr ] ].
+		self putSettled: each home open: open late: result on: stream ].
+	^ stream contents
+]
+
+{ #category : #private }
+TesseraRestorer >> putSettled: aHome open: someRuns late: aResult on: aStream [
+	aStream nextPutAll: 'home '; print: aHome; nextPutAll: ' holds what the old machines show'.
+	someRuns isEmpty ifFalse: [ aStream nextPutAll: ', BUT OTHER REQUESTS THAN THEY DO under the sessions '; nextPutAll: (self listOf: (someRuns runs collect: [ :run | run first printString , ' to ' , run last printString ])) ].
+	aStream cr.
+	aResult first = 1 ifTrue: [ self putLate: (aResult at: 3) on: aStream ]
+]
+
+{ #category : #private }
+TesseraRestorer >> putLate: someFindings on: aStream [
+	"The findings that nobody has decided about yet (TesseraHome lateReport)."
+	someFindings do: [ :each | | key |
+		key := (TesseraTce decode: each first) at: 2.
+		aStream
+			nextPutAll: '  carried out, and its change is missing: a request of '; nextPutAll: (key at: 4) utf8Decoded;
+			nextPutAll: ', session '; print: (key at: 5);
+			nextPutAll: ', key '; nextPutAll: (TesseraTce hexOf: (TesseraTce encode: key));
+			nextPutAll: '; effects not sent: '; print: (each at: 4) size; cr ]
+]
+
+{ #category : #steps }
+TesseraRestorer >> late: aGroup home: aHome [
+	"The requests of before that were found carried out after the group had gone on without them, and about which nobody has decided."
+	| stream result |
+	result := self order: (TesseraTce encode: { 0. self newKey }) home: aHome of: aGroup.
+	result first = 1 ifFalse: [ ^ TesseraAuthorityRefused new signal: (result at: 2) utf8Decoded ].
+	stream := WriteStream on: String new.
+	self putLate: (result at: 3) on: stream.
+	^ stream contents
+]
+
+{ #category : #steps }
+TesseraRestorer >> decided: aKeyInHex of: aGroup home: aHome because: aText [
+	"A person has decided about that finding: whether the work is done again as a new request, and that its effects are not sent from here. It leaves the list; its answer stays what it is. aText is for the deployment's own books; its digest stands in the home's log."
+	| result |
+	result := self order: (TesseraTce encode: { 2. TesseraTce bytesFromHex: aKeyInHex. TesseraSha384 digestOf: aText utf8Encoded }) home: aHome of: aGroup.
+	result first = 1 ifFalse: [ ^ TesseraAuthorityRefused new signal: (result at: 2) utf8Decoded ].
+	^ 'decided; still open: ' , (result at: 3) size printString
+]
+
+{ #category : #private }
+TesseraRestorer >> order: someBytes home: aHome of: aGroup [
+	"The result of aHome for the order (TesseraHome carryOut:), asked for until the node that leads the group has brought it, two minutes at most."
+	| deadline key |
+	deadline := SystemClock monotonicMillis + 120000.
+	key := (TesseraSha384 digestOf: someBytes) copyFrom: 1 to: 16.
+	[ SystemClock monotonicMillis < deadline ] whileTrue: [
+		(self step: #settle argument: { aGroup. aHome. someBytes } key: key) ifNotNil: [ :bytes | ^ TesseraTce decode: bytes ].
+		self rest ].
+	^ TesseraAuthorityRefused new signal: 'home ' , aHome printString , ' did not answer: does its group have a leader? What was ordered may be ordered again'
+]
+
+{ #category : #private }
+TesseraRestorer >> rest [
+	SystemClock sleepMillis: 500
 ]
 
 { #category : #private }

@@ -80,7 +80,8 @@ TesseraOldVotersTest >> read: someNumbers from: aPath [
 	recovery
 		from: aPath
 		reading: (someNumbers collect: [ :i | ('node-' , i printString) -> ('node-' , i printString) ])
-		homes: (self configurationsFrom: self facts).
+		homes: (self configurationsFrom: self facts);
+		write.
 	^ recovery
 ]
 
@@ -138,6 +139,62 @@ TesseraOldVotersTest >> testAVoterFoundLaterTakesTheStateFurther [
 	self assert: (third account beginsWith: 'the old voters show nothing beyond the file given, which goes through entry ' , self last printString , ': group 2 begins from it').
 	self assert: (disk list: '') size equals: size.
 	self assert: (self begin: self storeOnDisk from: second path)
+]
+
+{ #category : #tests }
+TesseraOldVotersTest >> testWhatIsOrderedOfTheHomes [
+	"Where the group began with what the voters show, the report lacks nothing: runs and tables alone. Where it began with the backup and they were read later, what they show beyond it is told first. The sessions are those that lineage 1 issued. With one voter alone nothing is shown never to have run."
+	| recovery reports var orders runs |
+	reports := [ :some | some collect: [ :each | (TesseraTce decode: each) last ] ].
+	self keep: #(2 3).
+	recovery := self read: #(2 3).
+	orders := reports value: (recovery ordersFor: 1).
+	self assert: orders size equals: 2.
+	self assert: (orders collect: [ :each | { each first. (each at: 5) size. (each at: 2) isEmpty } ]) asArray equals: { { 1. 1. true }. { 1. 0. false } }.
+	runs := orders last at: 2.
+	self assert: { runs first first. runs last last } equals: { 1. (((self tell: #standingOfLineages with: #()) at: 3) first) at: 3 }.
+	self assert: (orders last at: 6) notEmpty.
+	self assert: (orders collect: [ :each | each at: 4 ]) asSet size equals: 1.
+	self order: recovery.
+	orders := reports value: ((self read: #(2 3)) ordersFor: 1).
+	self assert: orders size equals: 1.
+	orders := reports value: ((self read: #(2 3) from: recovery path) ordersFor: 1).
+	self assert: orders size equals: 1.
+	self assert: orders first last notEmpty.
+	self keep: #(2).
+	orders := reports value: ((self read: #(2) from: recovery path) ordersFor: 1).
+	self assert: (orders first at: 2) isEmpty
+]
+
+{ #category : #tests }
+TesseraOldVotersTest >> testWhatTheReportIsAskedAbout [
+	"The sessions that the old lineage issued, those above the fence of the lineage before it; and what stands for all that was read, which is another for another directory. Each kind of finding comes in an order of its own, the completions first."
+	| standing var recovery stub ask first |
+	standing := [ :kept | {
+		3. nil. { { 1. 1. 9. true. true. { { 1. #(). nil } } }. { 2. 2. 77. true. true. { { 2. #(). nil } } }. { 3. 3. nil. false. true. { { 3. #(). made description digest } } } }.
+		#(). 0. #(). #(). 0. false.
+		{ { 2. { { 2. 'node-1' utf8Encoded. nil. 1. kept } }. { { 2. 0 } } } } } ].
+	stub := TesseraStatedReport report: { 2. { { 10. 77 } }. { #[1]. #[2] }. #[7]. { #[3] }. { { 11. #[4] } } } recovered: made.
+	ask := [ :kept |
+		recovery := TesseraGroupRecovery of: 3 standing: (standing value: kept) disk: disk.
+		recovery instVarNamed: 'backup' put: made; instVarNamed: 'old' put: { 2. 2 }; instVarNamed: 'isAgain' put: false; instVarNamed: 'reconciliation' put: stub.
+		(recovery ordersFor: 5) collect: [ :each | ((TesseraTce decode: each) last copyFrom: 2 to: 6) collect: [ :field | field size ] ] ].
+	self assert: (ask value: #[1]) asArray equals: { { 0. 0. 1. 1. 0 }. { 1. 0. 1. 0. 1 }. { 0. 2. 1. 0. 0 } }.
+	first := stub asked.
+	self assert: (first copyFrom: 1 to: 4) equals: { 5. 2. 10. 77 }.
+	self assert: first last isNil.
+	ask value: #[2].
+	self assert: (stub asked at: 5) ~= (first at: 5)
+]
+
+{ #category : #tests }
+TesseraOldVotersTest >> testALongReportIsCut [
+	| recovery parts |
+	recovery := TesseraGroupRecovery of: 2 standing: #() disk: disk.
+	self assert: (recovery cut: #()) isEmpty.
+	parts := recovery cut: ((1 to: 5) collect: [ :i | ByteArray new: 1500000 ]).
+	self assert: (parts collect: [ :each | each size ]) asArray equals: { 2. 2. 1 }.
+	self assert: (recovery cut: { ByteArray new: 5000000. #[1] }) size equals: 2
 ]
 
 { #category : #tests }
@@ -224,5 +281,5 @@ TesseraOldVotersTest >> testAFileThatDidNotReachTheDiskIsNotNamed [
 	self keep: #(1).
 	files := TesseraLosingDisk over: disk path: 'recovered'.
 	recovery := TesseraGroupRecovery of: 2 standing: (self tell: #standingOfLineages with: #()) disk: files.
-	self assert: ((self refusalOf: [ recovery from: 'backups/mine' reading: { 'node-1' -> 'node-1' } homes: (self configurationsFrom: self facts) ]) includesSubstring: 'is damaged')
+	self assert: ((self refusalOf: [ recovery from: 'backups/mine' reading: { 'node-1' -> 'node-1' } homes: (self configurationsFrom: self facts); write ]) includesSubstring: 'is damaged')
 ]

@@ -413,6 +413,23 @@ TesseraLineagesTest >> testWhatWasKeptOfAnOldVoterIsRecorded [
 ]
 
 { #category : #tests }
+TesseraLineagesTest >> testWhoOrdersWhatAHomeCommits [
+	"Whoever may order a restoration, and nobody by another right; for a home and a group of the present lineage, once it is in service."
+	| authority check |
+	authority := self installed.
+	check := [ :home :group :caller | self refusalOf: [ authority checkOrderFor: home in: group caller: caller ] ].
+	self assert: (check value: 1 value: 2 value: self operator) equals: 'lineage 2 is not in service yet'.
+	self showAll: authority.
+	authority declareBaselineOf: 2 accepting: #() caller: self operator key: (self bytes: 3).
+	self assert: (check value: 1 value: 2 value: self operator) isNil.
+	self assert: (check value: 1 value: 2 value: self keeper) equals: 'this caller is not authorized to order a restoration'.
+	self assert: (check value: 1 value: 1 value: self operator) equals: 'no group 1 of lineage 2 was restored'.
+	self assert: (check value: 7 value: 2 value: self operator) equals: 'no home 7'.
+	authority restores: TesseraProfile restoreActivation.
+	self assert: ((check value: 1 value: 2 value: self operator) beginsWith: 'restoring is disabled')
+]
+
+{ #category : #tests }
 TesseraLineagesTest >> testABodyIsGivenUpByItsOwnRightAndNotBeforeTheBaseline [
 	"§6.4.3, 'Giving the body up': an act of its own, refused before the restoration has declared its baseline; the fence outlives it, and no backup of the lineage is registered any more."
 	| var authority give late |

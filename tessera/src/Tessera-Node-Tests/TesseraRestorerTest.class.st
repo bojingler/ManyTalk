@@ -129,6 +129,63 @@ TesseraRestorerTest >> testWhatIsKeptOfTheOldVotersIsSaid [
 	self assert: (words includesSubstring: '; kept as a copy: node-2; not kept: node-1; nothing said yet of node-3') description: words
 ]
 
+{ #category : #tests }
+TesseraRestorerTest >> testAnOrderReachesAHomeAndItsResultTheOperator [
+	"The operator's order waits at the authority until a machine of the group fetches it, and the home's result until the operator asks again; another order takes its place. Nobody else orders or fetches, and nothing before the lineage is in service. None of it is recorded."
+	| link var chief node var order digest fetch size other |
+	self prepare; backUp.
+	link := self callerNamed: 'chief'.
+	chief := self restorerOver: link.
+	order := [ :home :bytes | self step: #settle argument: { 2. home. bytes } on: link ].
+	self assert: (order value: 1 value: #[1]) equals: 'no group 2 of lineage 1 was restored'.
+	self upToTheFence: chief.
+	chief endLineage: 1 for: 2.
+	self untilEnded: link.
+	other := self nextNamed: 'chief' roles: nil.
+	chief := self restorerOver: other.
+	order := [ :home :bytes | self step: #settle argument: { 2. home. bytes } on: other ].
+	loop letPass: 20000000.
+	node := self nextNamed: 'node-4' roles: { TesseraTrustRecords replicaOfGroup: 2 }.
+	#('node-4' 'node-5' 'node-6') do: [ :each |
+		authority advanceTo: loop reading.
+		authority confirmBackupTo: each utf8Encoded in: 2 storage: (self storageOf: each); showStorage: (self storageOf: each) of: each utf8Encoded in: 2 ].
+	self assert: (order value: 1 value: #[1]) equals: 'lineage 2 is not in service yet'.
+	chief returnToService: 2 accepting: #().
+	size := authority journal size.
+	fetch := [ :result | self step: #orders argument: { 2. result } on: node ].
+	self assert: (fetch value: nil) isNil.
+	self assert: (order value: 9 value: #[1]) equals: 'no home 9'.
+	self assert: (order value: 1 value: #[1 2 3]) isNil.
+	self assert: (fetch value: nil) equals: { 1. #[1 2 3] }.
+	self assert: (fetch value: nil) equals: { 1. #[1 2 3] }.
+	self assert: (order value: 1 value: #[1 2 3]) isNil.
+	digest := TesseraSha384 digestOf: #[1 2 3].
+	self assert: (fetch value: { 1. TesseraSha384 digestOf: #[4]. #[7] }) equals: { 1. #[1 2 3] }.
+	self assert: (fetch value: { 1. digest. #[8] }) isNil.
+	self assert: (order value: 1 value: #[1 2 3]) equals: #[8].
+	self assert: (order value: 1 value: #[4]) isNil.
+	self assert: (fetch value: { 1. digest. #[8] }) equals: { 1. #[4] }.
+	self assert: (self step: #orders argument: { 2. nil } on: other) equals: 'a step that only a machine of that group takes'.
+	self assert: (self step: #orders argument: { 1. nil } on: node) equals: 'a step that only a machine of that group takes'.
+	self assert: (self step: #settle argument: { 2. 1. #[4] } on: node) equals: 'a step that only a caller asks for'.
+	self assert: (self step: #settle argument: { 2. 1. #[4] } on: (self nextNamed: 'ops' roles: { TesseraTrustRecords caller: 'ops' utf8Encoded })) equals: 'this caller is not authorized to order a restoration'.
+	self assert: authority journal size - size <= 2 description: 'the enrollment of ops alone is recorded'
+]
+
+{ #category : #tests }
+TesseraRestorerTest >> testAnOrderIsGivenToItsGroupInItsLineage [
+	"The homes with the lower numbers first; none that another group, or a group of another lineage, is to carry out."
+	| orders desk fetch |
+	self prepare.
+	orders := Dictionary new.
+	desk := (TesseraRestorationDesk authority: authority setup: nil provisioning: nil) orders: orders; yourself.
+	fetch := [ :group | (TesseraAuthorityWire answerFrom: (desk answer: { #orders. { group. nil }. #[] } on: nil)) last ].
+	{ { 1. 5. 4 }. { 1. 5. 3 }. { 1. 6. 1 }. { 2. 5. 1 } } do: [ :each | orders at: each asReadOnlyCopy put: { #[0]. ByteArray withAll: each. nil } ].
+	self assert: (fetch value: 5) equals: { 3. #[1 5 3] }.
+	self assert: (fetch value: 6) equals: { 1. #[1 6 1] }.
+	self assert: (fetch value: 7) isNil
+]
+
 { #category : #helpers }
 TesseraRestorerTest >> newGroup [
 	^ { { 2. #('node-4' 'node-5' 'node-6'). TesseraTce hexOf: digest } }
@@ -230,7 +287,7 @@ TesseraRestorerTest >> testNobodyElseTakesAStep [
 	size := authority journal size.
 	steps := {
 		{ #reserve. { 1. #() } }. { #makeIssuer. nil }. { #beginIssuer. nil }. { #fence. { 1. 2 } }. { #recover. { 2. 2. #[1] } }.
-		{ #declare. { 2. #() } }. { #destroy. digest }. { #standing. nil }. { #keep. { 1. 1. #[1]. 0. nil } } }.
+		{ #declare. { 2. #() } }. { #destroy. digest }. { #standing. nil }. { #keep. { 1. 1. #[1]. 0. nil } }. { #settle. { 1. 1. #[1] } } }.
 	steps do: [ :each |
 		self assert: (self step: each first argument: each last on: ops) equals: 'this caller is not authorized to order a restoration'.
 		self assert: (self step: each first argument: each last on: keeper) equals: 'this caller is not authorized to order a restoration'.

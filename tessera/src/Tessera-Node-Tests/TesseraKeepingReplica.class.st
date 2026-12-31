@@ -20,6 +20,16 @@ TesseraKeepingReplica >> answerNext: aResponse [
 ]
 
 { #category : #restoration }
+TesseraKeepingReplica >> trustIs: aPair [
+	"A home takes over what its machine trusts by now; I keep nothing of it."
+]
+
+{ #category : #restoration }
+TesseraKeepingReplica >> worldOrdered: someBytes [
+	kept add: someBytes
+]
+
+{ #category : #restoration }
 TesseraKeepingReplica >> worldFences: someBytes [
 	kept add: someBytes
 ]

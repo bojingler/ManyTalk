@@ -8,7 +8,7 @@ The fence ends the operator's own channel too, and its machine's credential with
 Class {
 	#name : #TesseraRestorationDesk,
 	#superclass : #IdentityObject,
-	#instVars : [ 'authority', 'setup', 'provisioner' ],
+	#instVars : [ 'authority', 'setup', 'provisioner', 'orders' ],
 	#category : 'Tessera-Node'
 }
 
@@ -25,6 +25,12 @@ TesseraRestorationDesk >> setAuthority: anAuthority setup: aSetupOrNil provision
 	provisioner := aBlock
 ]
 
+{ #category : #initialization }
+TesseraRestorationDesk >> orders: aDictionary [
+	"The orders for homes, kept by whoever makes me for each step: { lineage. group. home } -> { the order's digest. its bytes. the home's result, or nil while there is none }. They live as long as this process: an operator asks again."
+	orders := aDictionary
+]
+
 { #category : #answering }
 TesseraRestorationDesk >> answer: aStep on: aChannel [
 	"The answer to aStep, { name. argument. key }, asked on aChannel. TesseraAuthorityRefused with the reason where it is refused, and nothing is changed then."
@@ -32,7 +38,7 @@ TesseraRestorationDesk >> answer: aStep on: aChannel [
 	name := aStep first.
 	^ TesseraAuthorityWire
 		stepBytes: name
-		result: ([ (#(#register #confirm #show) includes: name)
+		result: ([ (#(#register #confirm #show #orders) includes: name)
 			ifTrue: [ self take: name with: (aStep at: 2) on: aChannel ]
 			ifFalse: [ self carryOut: name with: (aStep at: 2) key: (aStep at: 3) by: (aChannel peerRole at: 2) on: aChannel ] ]
 				on: TesseraTrustRefused
@@ -45,6 +51,7 @@ TesseraRestorationDesk >> take: aName with: anArgument on: aChannel [
 	aName == #register ifTrue: [
 		(TesseraWireRoles isCaller: aChannel peerRole) ifTrue: [ authority checkRestorer: (aChannel peerRole at: 2) ].
 		^ authority registerBackup: anArgument first statement: (anArgument at: 2) credential: anArgument last ].
+	aName == #orders ifTrue: [ ^ self takeResult: anArgument last andOrderFor: anArgument first ].
 	aName == #confirm ifTrue: [ ^ authority confirmBackupTo: aChannel peer machineId in: anArgument first storage: anArgument last ].
 	^ authority showStorage: anArgument last of: aChannel peer machineId in: anArgument first
 ]
@@ -60,8 +67,36 @@ TesseraRestorationDesk >> carryOut: aName with: anArgument key: aKey by: aCaller
 	aName == #fence ifTrue: [ ^ self fence: anArgument first for: anArgument last caller: aCaller key: aKey on: aChannel ].
 	aName == #recover ifTrue: [ ^ authority recoverGroup: anArgument first in: (anArgument at: 2) from: anArgument last caller: aCaller key: aKey ].
 	aName == #declare ifTrue: [ ^ authority declareBaselineOf: anArgument first accepting: anArgument last caller: aCaller key: aKey ].
+	aName == #settle ifTrue: [ ^ self settle: anArgument last home: (anArgument at: 2) group: anArgument first by: aCaller ].
 	aName == #keep ifTrue: [ ^ authority keep: (anArgument at: 3) of: (anArgument at: 2) in: anArgument first as: (anArgument at: 4) digest: anArgument last caller: aCaller key: aKey ].
 	^ authority destroyBackup: anArgument caller: aCaller key: aKey
+]
+
+{ #category : #private }
+TesseraRestorationDesk >> settle: someBytes home: aHome group: aGroup by: aCaller [
+	"The result of the home for the order that someBytes are, or nil: it waits for the node that leads the group to fetch it. Another order for that home takes the place of the one before."
+	| place digest held |
+	authority checkOrderFor: aHome in: aGroup caller: aCaller.
+	place := { authority lineage. aGroup. aHome } asReadOnlyCopy.
+	digest := TesseraSha384 digestOf: someBytes.
+	held := orders at: place ifAbsent: [ nil ].
+	(held notNil and: [ held first = digest ]) ifTrue: [ ^ held last ].
+	orders at: place put: { digest. someBytes. nil }.
+	^ nil
+]
+
+{ #category : #private }
+TesseraRestorationDesk >> takeResult: aResultOrNil andOrderFor: aGroup [
+	"aResultOrNil, { home. an order's digest. the result's bytes }, comes from a machine of the group, and is kept for the operator where that order still stands. Answers { home. its bytes } of an order that has no result yet, or nil."
+	| var waiting |
+	aResultOrNil isNil ifFalse: [ | place held |
+		place := { authority lineage. aGroup. aResultOrNil first } asReadOnlyCopy.
+		held := orders at: place ifAbsent: [ nil ].
+		(held notNil and: [ held first = (aResultOrNil at: 2) ]) ifTrue: [ orders at: place put: { held first. nil. aResultOrNil last } ] ].
+	waiting := orders keys asArray select: [ :each | each first = authority lineage and: [ (each at: 2) = aGroup and: [ (orders at: each) last isNil ] ] ].
+	waiting isEmpty ifTrue: [ ^ nil ].
+	waiting := waiting sorted: [ :a :b | a last <= b last ].
+	^ { waiting first last. (orders at: waiting first) at: 2 }
 ]
 
 { #category : #private }

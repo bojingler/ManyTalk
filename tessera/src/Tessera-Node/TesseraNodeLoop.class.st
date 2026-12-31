@@ -14,7 +14,7 @@ The non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1789): w
 Class {
 	#name : #TesseraNodeLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'connections', 'machines', 'groupNumber', 'ports', 'outgoing', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authority', 'leaseDueAt', 'validations', 'lookups', 'ranges', 'journalLinks', 'paused', 'keeper', 'sharing', 'toldTrust', 'untold', 'teller', 'going', 'arriving', 'number', 'stirredAt', 'registering', 'showing', 'showDueAt' ],
+	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'connections', 'machines', 'groupNumber', 'ports', 'outgoing', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authority', 'leaseDueAt', 'validations', 'lookups', 'ranges', 'journalLinks', 'paused', 'keeper', 'sharing', 'toldTrust', 'untold', 'teller', 'going', 'arriving', 'number', 'stirredAt', 'registering', 'showing', 'showDueAt', 'ordersDueAt' ],
 	#category : 'Tessera-Node'
 }
 
@@ -90,6 +90,7 @@ TesseraNodeLoop >> answer: aQuestion into: someActions [
 	selector = #wake ifTrue: [ ^ self wakeAfter: arguments first token: (arguments at: 2) home: (arguments size > 2 ifTrue: [ arguments at: 3 ] ifFalse: [ nil ]) ].
 	selector = #wantRange ifTrue: [ ^ self askRange: arguments first ].
 	selector = #wantCertification ifTrue: [ ^ self askCertification: arguments first ].
+	selector = #settled ifTrue: [ ^ self fetchOrders: arguments first ].
 	selector = #wantDispatch ifTrue: [ ^ self wantDispatch: arguments first ].
 	selector = #serve ifTrue: [ ^ self tellHome: arguments first selector: #worldServe: arguments: { #() } ].
 	selector = #fetch ifTrue: [ ^ self fetch: arguments ].
@@ -318,6 +319,7 @@ TesseraNodeLoop >> pass [
 	self perform: actions.
 	self serviceLease.
 	self showStorage.
+	self askForOrders.
 	self connectPeers.
 	self sendPieces.
 	self fireWakes.
@@ -599,6 +601,21 @@ TesseraNodeLoop >> serviceLease [
 ]
 
 { #category : #restoration }
+TesseraNodeLoop >> askForOrders [
+	"Every showingMillis, where I lead a group that was restored and is in service: what an operator ordered for one of its homes (TesseraHome worldOrdered:; TM9's slice 9g5). The right to order it is the identity authority's to know."
+	(ordersDueAt isNil or: [ showing notNil or: [ raft isLeader not or: [ self now < ordersDueAt ] ] ]) ifTrue: [ ^ self ].
+	(authority isNil or: [ authority isOpen not ]) ifTrue: [ ^ self ].
+	self fetchOrders: nil
+]
+
+{ #category : #restoration }
+TesseraNodeLoop >> fetchOrders: aResultOrNil [
+	"Bring a home's result, { home. the order's digest. its bytes }, to the identity authority, if there is one, and take the next order. One whose result is lost with my channel comes again."
+	ordersDueAt := self now + self class showingMillis.
+	self toAuthority: (TesseraAuthorityWire stepRequest: #orders argument: { groupNumber. aResultOrNil } key: ByteArray new)
+]
+
+{ #category : #restoration }
 TesseraNodeLoop class >> showingMillis [
 	"How often a node says that it runs until its lineage is in service: a sixth of the time for which the identity authority takes its word (TesseraProfile storageShownForMicros)."
 	^ 10000
@@ -607,7 +624,8 @@ TesseraNodeLoop class >> showingMillis [
 { #category : #restoration }
 TesseraNodeLoop >> showing: aStorageId [
 	"Before I start, where my group began from a backup (§6.4.3; the approved formats, 7; TM9's slice 9g3): I say to the identity authority that my machine runs on the storage aStorageId, every showingMillis until the lineage is in service. It answers with its statement of the fences, which my homes need before they serve."
-	showing := aStorageId
+	showing := aStorageId.
+	ordersDueAt := 0
 ]
 
 { #category : #restoration }
@@ -919,7 +937,8 @@ TesseraNodeLoop >> authorityAnswered: anAnswer [
 	kind = #lookedUp ifTrue: [ self lookedUp: anAnswer ].
 	kind = #step ifTrue: [
 		(registering notNil and: [ anAnswer last = registering first ]) ifTrue: [ self registeredWith: #registered ].
-		(anAnswer at: 2) == #show ifTrue: [ self fencesStated: anAnswer last ] ].
+		(anAnswer at: 2) == #show ifTrue: [ self fencesStated: anAnswer last ].
+		((anAnswer at: 2) == #orders and: [ anAnswer last notNil ]) ifTrue: [ self tellHome: anAnswer last first selector: #worldOrdered: arguments: { anAnswer last last } ] ].
 	kind = #refused ifTrue: [
 		(registering notNil and: [ (anAnswer at: 2) isNil or: [ (anAnswer at: 2) = (TesseraAuthorityWire nameOfStep: #register) ] ]) ifTrue: [ self registeredWith: (anAnswer at: 3) ].
 		self note: { ((anAnswer at: 3) beginsWith: TesseraAuthority otherStorage) ifTrue: [ #otherStorage ] ifFalse: [ #authorityRefused ]. anAnswer at: 3 }.

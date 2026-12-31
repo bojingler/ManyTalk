@@ -217,6 +217,12 @@ TesseraWorldLogPort >> rangeOf: anOid [
 	^ self ask: #rangeOf:replyTo: with: { anOid }
 ]
 
+{ #category : #sending }
+TesseraWorldLogPort >> settled: aResult [
+	"The home carried out an order (TesseraHome worldOrdered:): the world keeps its result."
+	world send: #settled: withArguments: { aResult } asReadOnlyCopy
+]
+
 { #category : #inspecting }
 TesseraWorldLogPort >> wantCertification: aRequest [
 	"Have the world ask the identity authority for the runs of sessions closed there, aRequest { home. low. limit. token } (TesseraHome askForCertificationIfDue; TM6's slice 6c), its answer delivered to this replica as worldCertified: { token. statements. more }, as wantRange: asks for a range."

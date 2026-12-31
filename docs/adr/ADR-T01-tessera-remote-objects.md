@@ -8280,7 +8280,7 @@ An independent reader took slice 9g2, asking first what makes a running group wo
 - **Which voters belong to a backup** is found from the lineages: the group that the backup was made of, or the group of the lineage that ended last that began from it.
 - **Tested** over the real authority, and with processes: of three killed nodes two are read, the request answered after the backup is answered with its old receipt, and
   the group goes on from there.
-- **Not yet:** what the evidence settles about old sessions is not handed to the homes (the second half), so a request that never ran still counts as unknown.
+- **What the evidence settles about old sessions** is the second half, below.
 
 ## Implementation notes on a sixth reading (TM9; 2026-12-31)
 
@@ -8298,3 +8298,21 @@ An independent reader took slice 9g3. What changed:
 - **A store that has stopped or is being rebuilt is left alone** when its node starts in a later lineage.
 - **The confirmation is asked for last,** since it is given once and the group begins from nothing else after it.
 - **Tested** by the reader's cases, turned round, and 32 deliberate breaks of this and of the recovery, all noticed.
+
+## Implementation notes: what the evidence settles, told to the homes (TM9, slice 9g5, second half; 2026-12-31)
+
+- **An operator's order goes over the identity authority** and not over a node's door for callers. Every other step of a restoration does, the right is
+  checked there (`TesseraAuthority checkOrderFor:in:caller:`), and a node believes its authenticated channel to the authority as it does for its leases. So no
+  node has to know who may order what, and nothing is signed that was not signed before.
+- **Two steps on the wire:** `#settle`, an operator's, `{ group. home. the order's bytes }`, answered with the home's result or nil while there is none, and asked again; and
+  `#orders`, a machine's, `{ group. nil or a result }`, answered with the next order. The node that leads its group asks every ten seconds in a later lineage that is in
+  service, and at once when it brings a result. The authority keeps orders in memory alone: what a home commits stands in its log.
+- **An order** (`TesseraHome carryOut:`) is a report to commit, a decision about a late finding, or the question what is open. The leader alone answers. One that is lost on
+  the way is given again, and nothing is committed twice.
+- **A report is cut into parts** that stand by themselves and fit a frame, the completions that the home lacks first (`TesseraGroupRecovery ordersFor:`).
+- **A running node's backup ends after its copies.** What it holds in entries counted as missing when a voter was found later. That left sessions open which the group
+  could have settled; it told nothing false. The copies are brought to the backup's end first (`TesseraReconciliation copiesAtTheEndOf:`).
+- **The operator is told** which sessions stay open because a home holds other requests than the logs show, and of each request that was carried out and whose change is
+  missing (`TesseraRestorer settle:from:reading:like:`, `late:home:`, `decided:of:home:because:`).
+- **Tested** on simulated groups, whose reports all go this way now, over the authority's loop, and with processes: a request that was never sent is unknown before the
+  order, and answered as one that never ran after it. 32 deliberate breaks, all noticed.

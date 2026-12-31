@@ -157,6 +157,13 @@ TesseraReconciledGroupTest >> testWhatIsFoundLateIsAnsweredAndChangesNothing [
 	self assert: (self lookUp: 'never sent' as: alice) kind equals: #closedSession.
 	self assert: ((self homeOf: self leader) request: #lateReport) observation value size equals: 1.
 	((self homeOf: self leader) request: #lateReport) observation value do: [ :each | self assert: { (TesseraTce decode: each first) at: 2. each at: 3. (each at: 4) size. each last } equals: { key. receipt. 0. (self attempt: #replenish: with: #(5) token: 'r2' session: alice attempt: 1) binding } ].
+	self assert: self lastResult first equals: 1.
+	self assert: (self lastResult at: 2) isEmpty.
+	self assert: (self lastResult at: 3) size equals: 1.
+	self assert: (self order: { 2. TesseraTce encode: { 10. 1. 1. 'alice' utf8Encoded. 1. #[9] }. TesseraSha384 digestOf: #[1] }) equals: { 2. 'no finding about that key' utf8Encoded }.
+	self assert: ((self order: { 0. #[1] }) at: 3) size equals: 1.
+	self assert: ((self order: { 2. TesseraTce encode: key. TesseraSha384 digestOf: 'done again by hand' utf8Encoded }) at: 3) isEmpty.
+	self assert: ((self homeOf: self leader) request: #lateReport) observation value isEmpty.
 	self runFor: 20000.
 	self assertReplicasAgree.
 	self assertHistoryTells: { '"version":13'. '"from":{"group":1,"position":['. '"kind":"lineage","act":"fenced","lineage":1,'. '"kind":"lineage","act":"inService","lineage":2'. '"control":"fence","lineage":2,'. '"control":"late","issuer":1,'. '"control":"complete","issuer":1,'. '"control":"inService","lineage":2'. '"lineages":[1,2],"late":{"hex":'. '"lineages":[2,2],"late":null'. '"lineages":[null,2],"late":null' }
@@ -181,7 +188,26 @@ TesseraReconciledGroupTest >> testAReportAboutMoreThanTheGroupBeganWithIsNotBeli
 	self readLater: #(1 2 3).
 	installed := nil.
 	self reconcile.
+	self assert: (((self lastResult at: 2) collect: [ :run | run first ]) includes: alice session) description: 'the operator is told whose requests differ'.
 	self assert: (self lookUp: 'r2' as: alice) kind equals: #outcomeUnknown
+]
+
+{ #category : #helpers }
+TesseraReconciledGroupTest >> lastResult [
+	"What a home answered to the last order (TesseraHome carryOut:)."
+	^ TesseraTce decode: (world request: #settled) observation value last last
+]
+
+{ #category : #helpers }
+TesseraReconciledGroupTest >> order: anOrder [
+	"The first home's result of anOrder; its leader alone answers."
+	| before |
+	before := (world request: #settled) observation value size.
+	(world request: #order:by: withArguments: { 1. TesseraTce encode: anOrder }) observation value.
+	self runFor: 10000.
+	self assert: (world request: #settled) observation value size - before equals: 1.
+	self assert: ((world request: #settled) observation value last copyFrom: 1 to: 2) equals: { 1. TesseraSha384 digestOf: (TesseraTce encode: anOrder) }.
+	^ self lastResult
 ]
 
 { #category : #tests }

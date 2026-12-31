@@ -23,7 +23,7 @@ TesseraGroupRecovery class >> pathIn: aDirectory lineage: aLineage [
 
 { #category : #recovering }
 TesseraGroupRecovery >> from: aFileName reading: someDirectories homes: someConfigurations [
-	"aFileName is the file of what the group begins from as things stand, or the one before that, where the file that I wrote then was lost: the same voters bring back the same bytes. someDirectories are { the old machine's name -> its node's directory } of each voter that is kept; someConfigurations are the homes', in the present lineage. The state that I bring back is written where it goes beyond that file."
+	"aFileName is the file of what the group begins from as things stand, or the one before that, where the file that I wrote then was lost: the same voters bring back the same bytes. someDirectories are { the old machine's name -> its node's directory } of each voter that is kept; someConfigurations are the homes', in the present lineage. write puts what I bring back into a file."
 	self checkWait.
 	backup := (TesseraBackupFile on: disk at: aFileName) backup.
 	isAgain := backup description digest ~= self origin.
@@ -37,7 +37,6 @@ TesseraGroupRecovery >> from: aFileName reading: someDirectories homes: someConf
 		configurations: someConfigurations.
 	(isAgain and: [ self recovered description digest ~= self origin ]) ifTrue: [
 		^ self refuse: 'group ' , group printString , ' begins neither from what ' , aFileName , ' holds nor from what these voters show beyond it, but from ' , (TesseraTce hexOf: self origin) ].
-	self goesFurther ifTrue: [ self write ]
 ]
 
 { #category : #accessing }
@@ -68,6 +67,67 @@ TesseraGroupRecovery >> recovered [
 TesseraGroupRecovery >> path [
 	"The file that I wrote, or nil."
 	^ path
+]
+
+{ #category : #settling }
+TesseraGroupRecovery >> ordersFor: aHome [
+	"The orders by which aHome commits what the old voters show about the sessions of their lineage (TesseraHome carryOut:; TesseraReconciliation reportOn:issuedIn:from:through:evidence:since:), in bytes: a report cut into parts that each fit a frame and stand by themselves. The completions that the home lacks come first, since only with them the tables are complete."
+	| whole parts |
+	whole := reconciliation
+		reportOn: aHome
+		issuedIn: old first
+		from: self firstSession
+		through: self lastSession
+		evidence: self evidence
+		since: ((self goesFurther and: [ isAgain not ]) ifTrue: [ backup ] ifFalse: [ nil ]).
+	parts := OrderedCollection new.
+	(self cut: (whole at: 5)) do: [ :some | parts add: { whole first. #(). #(). whole at: 4. some. #() } ].
+	parts add: { whole first. whole at: 2. #(). whole at: 4. #(). whole at: 6 }.
+	(self cut: (whole at: 3)) do: [ :some | parts add: { whole first. #(). some. whole at: 4. #(). #() } ].
+	^ (parts collect: [ :each | TesseraTce encode: { 1. each } ]) asArray
+]
+
+{ #category : #private }
+TesseraGroupRecovery >> cut: someItems [
+	"someItems in parts whose encodings stay below partBytes, unless a single one is larger."
+	| parts var part var size |
+	parts := OrderedCollection new.
+	part := OrderedCollection new.
+	size := 0.
+	someItems do: [ :each | | bytes |
+		bytes := (TesseraTce encode: each) size.
+		(part notEmpty and: [ size + bytes > self class partBytes ]) ifTrue: [
+			parts add: part asArray.
+			part := OrderedCollection new.
+			size := 0 ].
+		part add: each.
+		size := size + bytes ].
+	part isEmpty ifFalse: [ parts add: part asArray ].
+	^ parts asArray
+]
+
+{ #category : #bounds }
+TesseraGroupRecovery class >> partBytes [
+	"What a part of a report holds at most: a frame takes 16 MiB."
+	^ 4194304
+]
+
+{ #category : #private }
+TesseraGroupRecovery >> lastSession [
+	"S_fence of the old lineage."
+	^ (self rowOf: old first) at: 3
+]
+
+{ #category : #private }
+TesseraGroupRecovery >> firstSession [
+	"The one after S_fence of the lineage that ended before the old one: a session belongs to the lineage that issued it (§6.4.4)."
+	^ ((standing at: 3) inject: 0 into: [ :high :each | (each first < old first and: [ (each at: 3) notNil ]) ifTrue: [ high max: (each at: 3) ] ifFalse: [ high ] ]) + 1
+]
+
+{ #category : #private }
+TesseraGroupRecovery >> evidence [
+	"What stands for all that I read: the digest of { the backup's digest. of each old voter, in order, that of its directory as recorded, or nil }."
+	^ TesseraSha384 digestOf: (TesseraTce encode: { backup description digest. self rows collect: [ :each | each at: 5 ] })
 ]
 
 { #category : #printing }
@@ -110,7 +170,12 @@ TesseraGroupRecovery >> checkWait [
 { #category : #private }
 TesseraGroupRecovery >> groupsOf: aLineage [
 	"{ number. machines. the digest of what it began from, or nil } of each group of aLineage."
-	^ ((standing at: 3) detect: [ :each | each first = aLineage ]) at: 6
+	^ (self rowOf: aLineage) at: 6
+]
+
+{ #category : #private }
+TesseraGroupRecovery >> rowOf: aLineage [
+	^ (standing at: 3) detect: [ :each | each first = aLineage ]
 ]
 
 { #category : #private }
@@ -183,10 +248,11 @@ TesseraGroupRecovery >> voter: aNumber recordedAs: aRow in: someDirectories [
 	^ voter
 ]
 
-{ #category : #private }
+{ #category : #recovering }
 TesseraGroupRecovery >> write [
-	"Whole and read again before I say so. Its name is new, since it goes further than the file that I was given."
+	"Put the state that I brought back into a file, where it goes beyond the one that I was given: whole, and read again before I say so. Its name is new then."
 	| file |
+	self goesFurther ifFalse: [ ^ self ].
 	path := TesseraBackupFile nameOf: 'g' , group printString , '.l' , standing first printString , '.recovered.' through: self recovered description position first.
 	file := TesseraBackupFile on: disk at: path.
 	file write: self recovered word: #[] credential: #[] madeAt: SystemClock wallMillis.

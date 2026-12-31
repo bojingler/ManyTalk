@@ -1068,7 +1068,9 @@ fn a_group_is_brought_back_from_a_backup() {
 /// directories were found (§6.4.3, step 5). The operator says what became of each, and has the
 /// group begin from what those two show beyond the backup: the later request too is answered with
 /// the receipt that it had, and a new one commits on top of it. A node that was started before
-/// that, without a file, ended and said so, and starts with the recovered state then.
+/// that, without a file, ended and said so, and starts with the recovered state then. Once in
+/// service, the home is told what the old logs show (§6.4.4), and a request that was never sent is
+/// no longer answered as unknown.
 #[test]
 fn a_group_takes_up_what_its_old_machines_show() {
     a_restoration("reconciliation", true);
@@ -1225,6 +1227,13 @@ fn a_restoration(name: &str, reading: bool) {
             enroll(machine);
         }
 
+        // What the operator's process reads again for each step that needs the old machines.
+        let found = format!(
+            "2 from: 'carried' reading: {{ 'node-1' -> 'node-1'. 'node-2' -> 'node-2' }} \
+             like: ((TesseraNodeMain node: 1 peerPorts: #(1 2 3) clientPorts: #(4 5 6) \
+             authorityPort: {authority}) root: #TesseraStock classes: #(#TesseraStock); \
+             scaled: {RETIREMENT_SCALE})"
+        );
         // Steps 3 and 4: the new machines begin from the file, wait, and install the fence.
         let start_new = |id: usize, beginning: Option<&str>| {
             let how = Start {
@@ -1262,12 +1271,7 @@ fn a_restoration(name: &str, reading: bool) {
                 assert!(told.contains(" is kept as a copy: its log from"), "{told}");
             }
             restore("lost: 'node-3' of: 1 lineage: 1");
-            let told = restore(&format!(
-                "recover: 2 from: 'carried' reading: {{ 'node-1' -> 'node-1'. 'node-2' -> 'node-2' }} \
-                 like: ((TesseraNodeMain node: 1 peerPorts: #(1 2 3) clientPorts: #(4 5 6) \
-                 authorityPort: {authority}) root: #TesseraStock classes: #(#TesseraStock); \
-                 scaled: {RETIREMENT_SCALE})"
-            ));
+            let told = restore(&format!("recover: {found}"));
             let recovered = told
                 .split_once("group 2 begins from ")
                 .and_then(|(_, rest)| rest.split_once(','))
@@ -1330,6 +1334,19 @@ fn a_restoration(name: &str, reading: bool) {
         };
         let count = if reading {
             assert_eq!(later(60)[..2], after[..2], "the later one's receipt");
+            // A request that was never sent: unknown, until the homes are told what the logs show.
+            let never = |patience| {
+                let eval = replenish((new.1, authority), ("never", 3), Some(&after[2]), patience);
+                ask(new, &eval)[0].clone()
+            };
+            assert_eq!(never(5), "outcomeUnknown");
+            let told = restore(&format!("settle: {found}"));
+            assert!(
+                told.starts_with("home 1 holds what the old machines show")
+                    && !told.contains("BUT"),
+                "{told}"
+            );
+            assert_eq!(never(5), "closedSession");
             12
         } else {
             assert_eq!(later(5)[0], "outcomeUnknown");
@@ -1348,6 +1365,75 @@ fn a_restoration(name: &str, reading: bool) {
         kill_slot(&mut processes, 1);
         let with_it = replenish((new.1, authority), ("with it", 1), None, 60);
         assert_eq!(ask(new, &with_it)[0], format!("committed {}", count + 2));
+        drop(processes);
+        case_ends(&deployed, &dir);
+    });
+}
+
+/// A home is added to a deployment that has run (`tessera/docs/deploying.md`, `beginIssuer:` run
+/// again with a higher number): every node kept the deployment's facts from before, which name one
+/// home. Started with two, each asks the identity authority again; the first home answers a request
+/// of before with the receipt that it had, and the second serves.
+#[test]
+fn a_home_is_added_to_a_deployment_that_ran() {
+    const TWO: &str = "#(#(#TesseraStock #(#TesseraStock)) #(#TesseraStock #(#TesseraStock)))";
+    let Some((corpus, tessera)) = roots() else {
+        return;
+    };
+    let deployed = Deployed::shared(&tessera, &corpus);
+    with_fresh_ports_on_a_taken_port("a-home-more", |dir| {
+        let dir = dir.to_path_buf();
+        deployed.equip(&dir);
+        let ports = free_ports(7);
+        let (peers, rest) = ports.split_at(3);
+        let (clients, authority) = rest.split_at(3);
+        let authority = authority[0];
+        let ports: Ports = (peers, clients, authority);
+        let (lines, received) = std::sync::mpsc::channel();
+        let mut run = Timed {
+            received,
+            lines: Vec::new(),
+        };
+        let start = |homes: Option<&str>| {
+            let mut processes = Processes(Vec::new());
+            for id in 1..=3 {
+                let how = Start {
+                    homes,
+                    ..Start::default()
+                };
+                let child = start_node(&deployed, &dir, id, ports, how, &lines);
+                processes.0.push(Some(child));
+            }
+            let child = start_authority(&deployed, &dir, authority, &lines);
+            processes.0.push(Some(child));
+            processes
+        };
+        let ask = |eval: &str| -> Vec<String> {
+            let granted = [clients, &[authority]].concat();
+            let answer = answer_of(
+                "caller",
+                &asked_over(&deployed, &dir, "caller", &granted, eval),
+            );
+            println!("alice: {}", &answer[..answer.len().min(160)]);
+            answer.split("; ").map(str::to_string).collect()
+        };
+        let mut processes = start(None);
+        run.ready(&mut processes.0, &GROUP, &dir);
+        let first = ask(&replenish((clients, authority), ("first", 5), None, 60));
+        assert_eq!(first[0], "committed 5");
+        for slot in 0..4 {
+            kill_slot(&mut processes, slot);
+        }
+        drop(processes);
+
+        deployed.step(&dir, "authority", &begin_issuer(3, 2));
+        let mut processes = start(Some(TWO));
+        run.ready(&mut processes.0, &GROUP, &dir);
+        let again = replenish((clients, authority), ("first", 5), Some(&first[2]), 60);
+        assert_eq!(ask(&again)[..2], first[..2], "the first home's receipt");
+        let second = replenish((clients, authority), ("second", 7), None, 60)
+            .replace("sessions := caller", "caller atHome: 2. sessions := caller");
+        assert_eq!(ask(&second)[0], "committed 7");
         drop(processes);
         case_ends(&deployed, &dir);
     });

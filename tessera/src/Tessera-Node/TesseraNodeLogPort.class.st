@@ -143,6 +143,13 @@ TesseraNodeLogPort >> storedCheckpointOf: aHome [
 	^ self ask: #storedCheckpoint with: { aHome } otherwise: nil
 ]
 
+{ #category : #sending }
+TesseraNodeLogPort >> settled: aResult [
+	"The home carried out an order, aResult { home. the order's digest. its result's bytes } (TesseraHome worldOrdered:): the loop brings it to the identity authority."
+	self isGone ifTrue: [ ^ self ].
+	inbox nextPut: { #settled. { aResult } asReadOnlyCopy. nil } asReadOnlyCopy
+]
+
 { #category : #backups }
 TesseraNodeLogPort >> wordOnBackup: someBytes [
 	"{ what this node's machine says of the backup that someBytes describe, signed. the credential it is signed under } (TesseraNodeLoop wordOnBackup:); nil without an authority, or when the loop is gone."

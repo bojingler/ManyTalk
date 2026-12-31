@@ -104,7 +104,7 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - **New machines can begin from such a backup,** in a test: three nodes that lost everything give way to three others, which take the backup's
   file (`beginningFrom:`), wait until nothing of the old group can still write, and serve. A request of before the backup is answered as it was, a later
   one honestly as unknown, unless the disks of old machines are left: the operator says what became of each, and the new group begins from what
-  they show committed beyond the backup. **The switch stays off:** a real deployment's authority refuses to restore, and there is no guide for it yet.
+  they show committed beyond the backup, and says of a request that never ran that it did not. **The switch stays off:** a real deployment's authority refuses to restore, and there is no guide for it yet.
 
 - **A node starts again after a home was added.** One that had kept the deployment's facts from before went on naming the old number of homes and
   ended with `the deployment has no home 2`; it asks the identity authority again now.

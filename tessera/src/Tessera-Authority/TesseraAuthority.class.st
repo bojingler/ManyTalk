@@ -1013,6 +1013,17 @@ TesseraAuthority >> keep: aMachineId of: aGroup in: aLineage as: aKind digest: a
 ]
 
 { #category : #restoring }
+TesseraAuthority >> checkOrderFor: aHome in: aGroup caller: aCallerIdentity [
+	"Whether that caller may have aHome, of group aGroup of my lineage, commit what a reconciliation settles, or that a person decided about a late finding (TesseraHome carryOut:): whoever may order a restoration, once the lineage is in service. Nothing is recorded here: what is committed stands in the home's log."
+	| its |
+	self checkRestorer: aCallerIdentity.
+	its := lineages current groupNumbered: aGroup.
+	(its notNil and: [ (its at: 3) notNil ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no group ' , aGroup printString , ' of lineage ' , lineage printString , ' was restored' ].
+	(incarnations includesKey: aHome) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no home ' , aHome printString ].
+	lineages current isDeclared ifFalse: [ ^ TesseraAuthorityRefused new signal: 'lineage ' , lineage printString , ' is not in service yet' ]
+]
+
+{ #category : #restoring }
 TesseraAuthority >> giveUpBodyOf: aLineage caller: aCallerIdentity key: aKey [
 	"What the voters of the fenced lineage aLineage retained is given up (§6.4.3, 'Giving the body up'), an act that cannot be taken back, by a right of its own (restoredBy:bodiesGivenUpBy:): from now on every one of them counts as not retained, and what they could still have settled stays open for good. The fence stays. Answers aLineage."
 	self checkAvailable.

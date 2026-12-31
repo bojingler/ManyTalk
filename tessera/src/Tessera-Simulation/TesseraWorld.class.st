@@ -24,7 +24,7 @@ A group restored from a backup (TM9's slice 9d; §6.4.3): restore:homes:storages
 Class {
 	#name : #TesseraWorld,
 	#superclass : #IdentityObject,
-	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'groupNames', 'perGroup', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'furthest', 'configurations', 'homeOrder', 'directory', 'silent', 'slow', 'signsEach', 'fetches', 'observing', 'observationLog', 'slowAcks', 'deferred', 'heldObservations', 'heldFetches', 'dispatch', 'holds', 'lost', 'paused', 'once', 'restoration' ],
+	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'groupNames', 'perGroup', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'furthest', 'configurations', 'homeOrder', 'directory', 'silent', 'slow', 'signsEach', 'fetches', 'observing', 'observationLog', 'slowAcks', 'deferred', 'heldObservations', 'heldFetches', 'dispatch', 'holds', 'lost', 'paused', 'once', 'restoration', 'settled' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -150,7 +150,7 @@ TesseraWorld >> handle: anEvent [
 	anEvent first = #lookedUp ifTrue: [ ^ self tellHome: anEvent selector: #worldLookedUp:token: arguments: { anEvent at: 4. anEvent at: 5 } ].
 	anEvent first = #floor ifTrue: [ ^ self tellHome: anEvent selector: #worldRaiseFloor: arguments: { anEvent at: 4 } ].
 	anEvent first = #fences ifTrue: [ ^ self tellHome: anEvent selector: #worldFences: arguments: { anEvent at: 4 } ].
-	anEvent first = #reconciled ifTrue: [ ^ self tellHome: anEvent selector: #worldReconcile: arguments: { anEvent at: 4 } ].
+	anEvent first = #reconciled ifTrue: [ ^ self tellHome: anEvent selector: #worldOrdered: arguments: { anEvent at: 4 } ].
 	(restoration notNil and: [ #(#showStorage #storageShown #fencesWord) includes: anEvent first ]) ifTrue: [ ^ restoration handle: anEvent ].
 	anEvent first = #probe ifTrue: [ ^ self probe: (anEvent at: 3) at: (anEvent at: 2) ].
 	anEvent first = #rate ifTrue: [ ^ self setRate: (anEvent at: 3) of: (anEvent at: 2) ].
@@ -845,10 +845,28 @@ TesseraWorld >> restore: aBackup homes: someConfigurations storages: someStorage
 
 { #category : #restoration }
 TesseraWorld >> reconcile: aHome by: aReport [
-	"Hand a reconciliation's report about aHome (TesseraHome reconcileBy:) to every voter's replica; the leader's commits it."
+	"Hand a reconciliation's report about aHome (TesseraHome reconcileBy:) to it, as an order (order:by:)."
+	^ self order: aHome by: (TesseraTce encode: { 1. aReport })
+]
+
+{ #category : #restoration }
+TesseraWorld >> order: aHome by: someBytes [
+	"Hand an operator's order for aHome (TesseraHome worldOrdered:) to every voter's replica; the leader's carries it out, and settled answers its result."
 	(self votersOfGroup: 1) do: [ :each |
-		(self isUp: each) ifTrue: [ self schedule: { #reconciled. self replicaOf: each home: aHome. incarnations at: each. aReport } after: 0 ] ].
+		(self isUp: each) ifTrue: [ self schedule: { #reconciled. self replicaOf: each home: aHome. incarnations at: each. someBytes } after: 0 ] ].
 	^ true
+]
+
+{ #category : #restoration }
+TesseraWorld >> settled: aResult [
+	"A home's result of an order, { home. the order's digest. its bytes } (TesseraHome worldOrdered:)."
+	settled := (settled ifNil: [ #() ]) asArray copyWith: aResult
+]
+
+{ #category : #restoration }
+TesseraWorld >> settled [
+	"Every such result so far."
+	^ (settled ifNil: [ #() ]) asArray asReadOnlyCopy
 ]
 
 { #category : #restoration }
