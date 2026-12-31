@@ -251,6 +251,23 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(tb.selected(found, "all")), 4)
 
 
+class AtOnceTests(unittest.TestCase):
+    """A binary of AT_ONCE runs so many of its tests at a time, or fewer where cargo's default is lower."""
+
+    def test_the_node_tests_run_alone_and_eight_at_a_time_at_most(self):
+        nodes, other = tb.binaries_of("\n".join([
+            message("manytalk", "test", "tessera_nodes", "tests/tessera_nodes.rs", "/w/target/debug/deps/tessera_nodes-1"),
+            message("mt-a", "test", "alpha", "tests/alpha.rs", "/w/target/debug/deps/alpha-2")]))
+        if nodes.name != "tessera_nodes":
+            nodes, other = other, nodes
+        self.assertTrue(nodes.solo)
+        self.assertEqual(tb.child_env(nodes, {"RUST_TEST_THREADS": "32"})["RUST_TEST_THREADS"], "8")
+        self.assertEqual(tb.child_env(nodes, {"RUST_TEST_THREADS": "2"})["RUST_TEST_THREADS"], "2")
+        self.assertIn(int(tb.child_env(nodes, {})["RUST_TEST_THREADS"]), range(1, 9))
+        self.assertNotIn("RUST_TEST_THREADS", tb.child_env(other, {}))
+        self.assertLessEqual(set(tb.AT_ONCE), tb.SOLO)
+
+
 class SplitTests(unittest.TestCase):
     """Slice WS-K85: a binary of SHARED_TESTS runs as two parts, its named tests beside the others
     and the rest alone, each test in exactly one part."""
