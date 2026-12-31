@@ -1,8 +1,8 @@
-"One request a durable ToolSession forwarded to its evaluator actor and has not answered yet (the owner's decision D42, slice WS-E9.0): the actor request's Task — owner-bound to the session's front process, which made it (ADR-011 C.5): its observation tells when the answer is ready, its cancel is how the session cancels its own evaluation —, the request's id and operation, the generation of the connection that asked (a reattach or a takeover starts a new one, so that an answer finds out whether its page is still the one attached) and, for an evaluation, the purpose the page gave it (do, print, inspect), which eval.completed carries back to a reloaded page. Since slice WS-LIM also when the session cancelled it (cancel, cancelledMillis), from which the session counts the grace it gives the turn to end. An evaluation with waitAtError (D243) has a number of the session's (waitKey) under which its turn posts, and I keep what it told of its wait (waiting:, waitingNow) and whether a request of a client still waits for its reply (isCallOpen): the reply that tells of a wait closes the call, and eval.choose opens it anew with its own id (answers:generation:). Process-owned: it never leaves the front process."
+"One request a durable ToolSession forwarded to its evaluator actor and has not answered yet (the owner's decision D42, slice WS-E9.0): the actor request's Task — owner-bound to the session's front process, which made it (ADR-011 C.5): its observation tells when the answer is ready, its cancel is how the session cancels its own evaluation —, the request's id and operation, the generation of the connection that asked (a reattach or a takeover starts a new one, so that an answer finds out whether its page is still the one attached) and, for an evaluation, the purpose the page gave it (do, print, inspect), which eval.completed carries back to a reloaded page. Since slice WS-LIM also when the session cancelled it (cancel, cancelledMillis), from which the session counts the grace it gives the turn to end. An evaluation with waitAtError (D243) has a number of the session's (waitKey) under which its turn posts, and I keep what it told of its wait (waiting:, waitingNow), which request's reply told it (wasToldBefore:) and whether a request of a client still waits for its reply (isCallOpen): the reply that tells of a wait closes the call, and eval.choose opens it anew with its own id (answers:generation:). Process-owned: it never leaves the front process."
 Class {
 	#name : #EvaluatorRequest,
 	#superclass : #IdentityObject,
-	#instVars : [ 'task', 'observation', 'id', 'operation', 'generation', 'purpose', 'cancelledMillis', 'waitKey', 'waiting', 'callClosed' ],
+	#instVars : [ 'task', 'observation', 'id', 'operation', 'generation', 'purpose', 'cancelledMillis', 'waitKey', 'waiting', 'toldTo', 'callClosed' ],
 	#category : 'Web-Tools'
 }
 
@@ -83,9 +83,17 @@ EvaluatorRequest >> waitKey: anIntegerOrNil [
 
 { #category : #waiting }
 EvaluatorRequest >> waiting: aDictionary [
-	"The evaluation has begun to wait at an error, which aDictionary describes (EvaluationQuestion)."
-	waiting := aDictionary
+	"The evaluation has begun to wait at an error, which aDictionary describes (EvaluationQuestion). My id is that of the request whose reply tells it."
+	waiting := aDictionary.
+	toldTo := id
 ]
+
+{ #category : #waiting }
+EvaluatorRequest >> wasToldBefore: aRequestId [
+	"Whether the reply that told of my wait is one to a request before aRequestId, so that aRequestId and what comes after it is no part of the evaluation until a choice makes it one. The ids of the asker are Integers that ascend (McpEndpoint)."
+	^ waiting notNil and: [ toldTo < aRequestId ]
+]
+
 
 { #category : #waiting }
 EvaluatorRequest >> waitingNumber [

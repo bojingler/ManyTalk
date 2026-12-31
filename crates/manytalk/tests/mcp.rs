@@ -2932,3 +2932,150 @@ fn an_evaluation_whose_future_recurses_without_an_end_leaves_the_workspace_as_it
     );
     assert!(after.contains("42 false 7"), "{after}");
 }
+
+impl Mcp {
+    /// `source` evaluated in the workspace `handle` with `waitAtError`: the reply.
+    fn evaluate_waiting(&mut self, id: u32, handle: &str, source: &str) -> String {
+        self.ask(
+            id,
+            &modern_call(
+                id,
+                "evaluate",
+                &format!(r#"{{"workspace":"{handle}","source":"{source}","waitAtError":true}}"#),
+            ),
+        )
+    }
+
+    /// `answer_evaluation` for what waits under `number` in the workspace `handle`; `choice` is the
+    /// choice's name and the members after it.
+    fn answer(&mut self, id: u32, handle: &str, number: u64, choice: &str) -> String {
+        self.ask(
+            id,
+            &modern_call(
+                id,
+                "answer_evaluation",
+                &format!(r#"{{"workspace":"{handle}","number":{number},"choice":{choice}}}"#),
+            ),
+        )
+    }
+}
+
+/// The number under which the evaluation waits that `reply`, no tool error, tells of.
+fn waits_under(reply: &str) -> u64 {
+    assert!(
+        reply.contains("\"isError\":false") && reply.contains("\"waiting\":{"),
+        "{reply}"
+    );
+    json_number(reply, "number").unwrap_or_else(|| panic!("no number: {reply}"))
+}
+
+/// The administrator's decisions D243 and D267 (ADR-035's notes on an evaluation that waits at its
+/// error), end to end over standard input and output in a project: the reply that an evaluation
+/// waits, with each choice; the loop of an agent, which saves the missing method while the
+/// evaluation waits and has the message sent again; the refusal of another evaluation, which names
+/// the choices; a cancel of the call that has answered, which changes nothing; the lines of the
+/// change journal, on disk before the reply; and the end of the input while an evaluation waits, in
+/// a cleanup too, which stops the image as it always does.
+fn an_evaluation_waits_until_it_is_answered(executor: &str) {
+    let Some(project) = shapes(&format!("waits{executor}")) else {
+        return;
+    };
+    let kernel = repo_root().join("corpus");
+    let mut mcp = Mcp::start(&[
+        "--project",
+        project.to_str().unwrap(),
+        "--kernel",
+        kernel.to_str().unwrap(),
+        executor,
+    ]);
+    let handle = handle_of(&mcp.ask(1, &modern_call(1, "open_workspace", "{}")));
+    let other = handle_of(&mcp.ask(2, &modern_call(2, "open_workspace", "{}")));
+
+    // The missing method.
+    let reply = mcp.evaluate_waiting(3, &handle, "(Square side: 3) perimeter + 1");
+    let number = waits_under(&reply);
+    assert!(reply.contains("\"sendAgain\":true"), "{reply}");
+    assert!(
+        reply.contains("Message not understood: perimeter"),
+        "{reply}"
+    );
+    let refused = mcp.evaluate(4, &handle, "3 + 4");
+    assert!(refused.contains("evaluationWaiting: "), "{refused}");
+    assert!(refused.contains(r#"choice \"sendAgain\""#), "{refused}");
+    let beside = mcp.evaluate(5, &other, "3 + 4");
+    assert!(beside.contains("\"printString\":\"7\""), "{beside}");
+    let saved = mcp.ask(
+        6,
+        &save_on(6, &handle, "Square", "perimeter ^ side * 4", "measuring"),
+    );
+    assert!(saved.contains("Shapes/Square.class.st"), "{saved}");
+    let again = mcp.answer(7, &handle, number, r#""sendAgain""#);
+    assert!(again.contains("\"printString\":\"13\""), "{again}");
+
+    // The journal has the choice, and then the evaluation, before the reply.
+    let journal = std::fs::read_to_string(project.join("build/journal/journal.jsonl")).unwrap();
+    let line = |part: &str| {
+        journal
+            .lines()
+            .position(|l| l.contains(part))
+            .unwrap_or_else(|| panic!("no line with {part}:\n{journal}"))
+    };
+    let chosen = line(r#""choice":"sendAgain""#);
+    let entry = journal.lines().nth(chosen).unwrap();
+    assert!(entry.contains(r#""kind":"choice""#), "{entry}");
+    assert!(
+        entry.contains(&handle) && entry.contains("perimeter"),
+        "{entry}"
+    );
+    assert!(
+        chosen < line(r#""source":"(Square side: 3) perimeter + 1""#),
+        "{journal}"
+    );
+
+    // A cancel that comes after its call was answered, a value, and the next wait.
+    let first = waits_under(&mcp.evaluate_waiting(8, &handle, "(1 / 0) + (2 / 0)"));
+    mcp.send(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":8}}"#);
+    let next = waits_under(&mcp.answer(9, &handle, first, r#""value","sources":["40"]"#));
+    assert_eq!(next, first + 1);
+    let late = mcp.answer(10, &handle, first, r#""value","sources":["40"]"#);
+    assert!(late.contains("evaluationNotWaiting"), "{late}");
+    let value = mcp.answer(11, &handle, next, r#""value","sources":["2"]"#);
+    assert!(value.contains("\"printString\":\"42\""), "{value}");
+
+    // A restart with an argument, a choice that does not fit, giving up.
+    let use_one = "[ 1 / 0 ] withRestart: #use report: 'Use another' do: [ :n | n ]";
+    let number = waits_under(&mcp.evaluate_waiting(12, &handle, use_one));
+    let misfit = mcp.answer(13, &handle, number, r#""restart","restart":"use""#);
+    assert!(misfit.contains("badRequest"), "{misfit}");
+    let used = mcp.answer(
+        14,
+        &handle,
+        number,
+        r#""restart","restart":"use","sources":["'it'"]"#,
+    );
+    assert!(used.contains("\"printString\":\"'it'\""), "{used}");
+    let number = waits_under(&mcp.evaluate_waiting(15, &handle, "1 / 0"));
+    let given = mcp.answer(16, &handle, number, r#""giveUp""#);
+    assert!(
+        given.contains("evaluationFailed: division by zero"),
+        "{given}"
+    );
+
+    // The end of the input ends what waits.
+    waits_under(&mcp.evaluate_waiting(17, &handle, "1 / 0"));
+    waits_under(&mcp.evaluate_waiting(18, &other, "[ 3 ] ensure: [ 1 / 0 ]"));
+    mcp.close();
+    let (status, lines, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{errors}");
+    assert_only_messages(&lines);
+}
+
+#[test]
+fn an_evaluation_waits_until_it_is_answered_under_the_reference_executor() {
+    an_evaluation_waits_until_it_is_answered("--reference");
+}
+
+#[test]
+fn an_evaluation_waits_until_it_is_answered_under_the_parallel_executor() {
+    an_evaluation_waits_until_it_is_answered("--parallel");
+}

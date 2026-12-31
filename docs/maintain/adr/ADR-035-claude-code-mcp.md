@@ -784,6 +784,10 @@ evaluator, so that it is cancelled as an evaluation is.
   C.5. Claude Code shows it in the background task's entry it makes after two minutes.
 - *One evaluator per workspace*: a second `evaluate` in a workspace waits for the first; other
   workspaces evaluate meanwhile, and browsing and diagnostics answer at once.
+- *An evaluation that waits at its error* (added 2026-12-31, D243, D267): `evaluate` with `waitAtError` answers when the
+  evaluation begins to wait, and `answer_evaluation`, with a `timeoutSeconds` of its own, when it ends or waits again. The
+  wait counts for neither limit and for none of the supervisor's; it has its own, the image's. The notes at the end have
+  what a cancel ends.
 - *A turn that does not end* (added by slice WS-LIM, 2026-12-23): the cleanup of an `ensure:` that
   has begun runs whole and cannot be cancelled (§8.3; ADR-003's amendment of slice WS-EN), so a
   cancelled turn may end late or never. Every cancel above — the limit's, the client's, a Processes
@@ -811,7 +815,7 @@ protocol asks for "a string or integer ID", never null, and `manytalk mcp`'s sup
 under no longer one (`McpEndpoint class >> isRequestId:`; an id that is neither is refused with -32600 under
 `id` null, another token asks for no progress) —, so are a tool's numbers, and a tool's name has at most
 4 096 characters (`McpTools class >> nameLimit`): every string of its arguments but source text, a
-class's definition, a comment and the background tasks. The uri of `resources/read` has the same limit,
+class's definition, a comment, the literals of `answer_evaluation` and the background tasks. The uri of `resources/read` has the same limit,
 and a refusal repeats no longer name. A number of more than 100 digits in a message isn't even read
 (`McpEndpoint class >> messageIn:`, `Json class >> parse:maxDigits:`): an infinite Float stands for it.
 
@@ -5484,7 +5488,7 @@ questions here.
 |---|---|---|---|
 | `silence` (5 s) | counts: the lines come from a thread of their own | counts, for the same reason | counts, for the same reason |
 | `slice` (10 s) | does not count | `round` (120 s) instead | `round` instead |
-| `call`; `evaluate`'s and `run_tests`' time and `margin` | held | held, `round` at most a stretch | held, `round` at most a stretch |
+| `call`; the time of `evaluate`, `answer_evaluation` and `run_tests`, and `margin` | held | held, `round` at most a stretch | held, `round` at most a stretch |
 | `probe` (30 s), the ping after them | held | held, as they are | held, as they are |
 | `accept` (30 s; `serve`) | does not count | does not count, `round` in all | does not count, `round` in all |
 | `stop` (5 s; `mcp`, an idle image after the end of the input) | does not count | does not count | does not count |
@@ -10212,7 +10216,7 @@ went on in the second, with no limit and beyond every further cancel. The endpoi
 time in a workspace's session and numbers its requests upwards, so `SessionRequest
 cancelEvaluation:through:` carries the number of the last one sent, and the session cancels the
 requests from the last to the first, so those behind the running one before they run and that one
-at the end, and refuses one it has not read yet (`ToolSession >> cancelRequestsThrough:in:`), all at
+at the end, and refuses one it has not read yet (`ToolSession >> cancelRequestsFrom:through:in:`), all at
 one moment, from which the grace counts. The order matters: the evaluator takes the next request as
 soon as the running one has ended. Until 2026-12-28 the session began with the running one, and on
 another worker the next could begin before its own cancel came; it ended at once then
@@ -10309,8 +10313,8 @@ and the stop of `serve --mcp`; each with both kinds of cleanup, under both execu
 
 ## Notes on an evaluation that waits at its error (D243, D267; 2026-12-31)
 
-*First slice: the session. The MCP tool with the supervisor's part, and the page, follow and use what is here.
-The protocol, field by field, is in [the web tools' page](../../use/web-tools.md#an-evaluation-that-waits-at-its-error).*
+*First slice: the session. Second slice, at the end: the MCP tool and the supervisor's part. The page follows and uses what
+is here. The protocol, field by field, is in [the web tools' page](../../use/web-tools.md#an-evaluation-that-waits-at-its-error).*
 
 **The decision.** `eval.evaluate { …, waitAtError: true }` waits at an error that leaves a choice until somebody chooses:
 a restart, a value, the message once more, or giving up. It is the evaluation's own process that waits, in the handler that
@@ -10374,6 +10378,7 @@ the choice is then taken, refused or never read. Four rules give the table:
 | detach, the session's grace over | | gives up: `eval.completed`, kept | |
 | *R* sent before *E* | | | *R* first, with its own result; then *E* |
 | *R* behind *E*, or while it waits | | | *R*: `evaluationWaiting` |
+| time, then *R*, *E*'s end not yet there | | `eval.completed` | *R* runs after the evaluation; its cancel reaches the turn that holds it |
 | *R* after a choice | the evaluation: the end | | *R* runs after the evaluation, or gets `evaluationWaiting` if that waits again |
 | time over before the front process looks, *R* behind | | *E* itself gets the end, no `waiting` | *R* runs and is answered |
 | any, finish | nobody: the connection closes | nobody; the turn ends | |
@@ -10417,3 +10422,83 @@ one ends its reading of a journal at such a line, as at every kind that it doesn
 cells, and in the session as the table says, the choice and the time at about one moment, a cancel in a cleanup block, two waits in one
 evaluation, the transaction's two sides, and the replies without `waitAtError`. `ExceptionProtocolTest` has `sendAgain`;
 `McpEndpointTest` a workspace's session, which waits for events; `McpJournalTest` and the reader's unit test the line.
+
+### The second slice: an agent answers
+
+*Over MCP: the endpoint, the supervisor's part, the plugin's guide.*
+
+**The tools.** `evaluate { …, waitAtError? }` passes the wish on to the workspace's session. A reply with `waiting` is a
+result, not a tool error: nothing has failed yet, and Claude Code shows an error's text cut. `answer_evaluation { workspace,
+number, choice, restart?, sources?, handles?, timeoutSeconds? }` is `eval.choose` in the same session, a call of the
+kind `#choose`, and is answered by the code that answers `evaluate`. The toolset stays 2: an optional argument and a tool
+added (E.10). `number` is required although a workspace has one wait at most: an answer decided on for one error must not
+reach the next.
+
+**The session says what waits, the endpoint words it.** Every error that the session answers while an evaluation waits
+carries `waiting`, with the seconds left then. `textOfError:` writes the choices from it, a line each. So `evaluationWaiting`, a
+choice that does not fit and an answer to an old number all tell an agent that has lost its context how to go on. A
+report of a restart is cut at 120 characters in the text, so that 32 of them stay whole in Claude Code (E.6);
+`structuredContent` has it all. The endpoint keeps what it was told last (`McpWorkspace >> noteWaiting:`) for `image_info`, and
+the end that no call was open for, from the session's `eval.completed`: an answer that comes too late is told how that evaluation
+ended (`ended`).
+
+**What a waiting workspace answers.**
+
+| Call | Answer |
+|---|---|
+| `evaluate`, `inspect`, `release`, `run_tests`, the view `regions` | `evaluationWaiting`, with the choices |
+| `answer_evaluation` that does not fit | `badRequest`, with the choices; the evaluation waits |
+| `answer_evaluation` under another number | `evaluationNotWaiting`, with what waits |
+| browsing, the code tools, the other views, `checkpoint`, every other workspace | as always. A unit may close while an evaluation waits; the evaluation's entry lies in the unit in which it ends |
+| `image_info` | `evaluating` true and `waiting`, without the stack |
+| `close_workspace` | closes at once, ends the wait and names the process |
+| an hour without a call; a ninth `open_workspace` | the workspace is busy, neither closed nor taken |
+| the end of a client's session or connection | nothing ends: the workspace is named by its handle (C.4), and any client answers |
+| the end of the input, a stop of the server | ends the wait, as every evaluation; also in a cleanup block |
+
+**What a cancel ends.** A cancel is a client's `notifications/cancelled`, a closed stream or a call's limit. It ends what the
+call runs, and an evaluation that waits is run by no call.
+
+| The cancel | The evaluation | The call |
+|---|---|---|
+| of an `evaluate` or `answer_evaluation` that has answered `waiting` | waits on: the endpoint knows no such call any more | was answered |
+| of one whose session has told of the wait, the endpoint not having read it | ends. Nobody has learned of the wait | nothing for the client's cancel, `timeout` at the limit; never `waiting` |
+| of a later call in the workspace, such as an `inspect` that is being refused | waits on | as always |
+| of an `answer_evaluation` still queued, or not yet read by the session | waits on | nothing; at the limit `timeout`, which says that the evaluation still waits |
+| of an `answer_evaluation` whose choice was refused, the endpoint not having read it | waits on | nothing, or the refusal |
+| of an `answer_evaluation` whose choice has been put | ends, or has come to its end | as `evaluate`'s |
+| `cancel_evaluation`, **Cancel…** in a tab, `close_workspace` | ends | an open one: `evaluationCancelled`, `closed` |
+
+For the second row the endpoint drops the `waiting` it reads for a call that is being cancelled (`McpCall >> awaitEnd`) and takes
+the evaluation's `eval.completed` as the call's reply, so that one call at a time stays true until the turn has ended. For the
+third to fifth the cancel names the first and the last request of its call (`SessionRequest cancelEvaluation:from:through:`), and the
+session spares an evaluation whose wait it told of before the first. Until then a cancel was for every request up to the last, on
+the ground that all earlier ones had been answered; one that waits has not.
+
+**The gate** (K.4) holds `answer_evaluation` as it holds `evaluate`, since the evaluation runs code; `giveUp` passes, since a call that
+only ends something must not wait for reading. The refusal says that the evaluation still waits. The time runs on meanwhile.
+
+**A wait that is over holds nothing.** `ToolSession >> isWaitingForChoice` asks the cells. Until this slice a session whose
+evaluation had given up at the end of its time, and stood in a cleanup block that did not end, refused everything with
+`evaluationWaiting` until the cleanup ended, and only `cancel_evaluation` reached the turn. Now the next request goes behind it, its limit
+cancels the turn, and the answer is `evaluatorBusy` with the process (E.4).
+
+**The supervisor.** `answer_evaluation` has the deadline of `evaluate`: its `timeoutSeconds` and `margin`. Between the reply that
+an evaluation waits and the answer no request is in flight, so a wait of any length asks nothing of the watchdog. After a
+crash the workspaces are closed, and the wait with them.
+
+**The limit is a person's.** `EvaluationWaitSeconds` is bound by the image's build, so for a workspace's evaluation it is the image's own
+code, and setting it is a `CodeChangeConflict` (D143). A tab's evaluation may set it. The guide says so.
+
+**The journal** gets its `choice` line from the evaluator, on disk before the reply. While an evaluation waits, its source is in no line
+yet, as while one runs: a crash loses it.
+
+**The guide.** `workflow/references/waiting.md`: when to ask and when not, the loop, the choices, what the wait holds, what ends it, the
+user at the browser. Its examples are sessions of tool calls, a new kind that `tools/plugin_check.py` runs over a copy of
+`examples/shapes`.
+
+**Tests.** `McpEndpointTest`, "waiting evaluations": each choice, the reply field by field, replies without `waitAtError`, what else a
+workspace answers, the gate, two answers, a late one, every row of the cancels, the limit, the close, the journal.
+`EvaluationWaitTest`: the cancel by first and last request, a time that is up before a long cleanup. `tests/mcp.rs`: the loop in a
+project, each choice, the journal's file, the end of the input, under both executors. `tests/serve.rs`: the client goes away and
+another answers, two clients at once, an event stream, the stop. `supervisor.rs`: the deadline.

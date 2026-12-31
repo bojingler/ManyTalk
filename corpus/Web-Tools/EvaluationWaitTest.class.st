@@ -452,7 +452,7 @@ EvaluationWaitTest >> testNothingToChooseEndsAtOnce [
 
 { #category : #'tests - choices' }
 EvaluationWaitTest >> testAChoiceThatDoesNotFitLeavesTheWait [
-	"An unknown restart, a wrong number of arguments, a value for an error that takes none, a handle that names nothing: badRequest, and the wait is as it was, under its number."
+	"An unknown restart, a wrong number of arguments, a value for an error that takes none, a handle that names nothing: badRequest, which tells of the wait once more, and the wait is as it was, under its number."
 	| waiting |
 	waiting := self waiting: (self evaluate: '[ Error signal: ''no rate'' ] withRestart: #use do: [ :rate | rate ]').
 	{ { 'restart'. { 'restart'. 'other' } }.
@@ -466,8 +466,10 @@ EvaluationWaitTest >> testAChoiceThatDoesNotFitLeavesTheWait [
 	{ 'value'. { 'sources'. { '1' } } }.
 	{ 'sendAgain'. {} }.
 	{ 'giveUp'. { 'sources'. { '1' } } }.
-	{ 'retry'. {} } } do: [ :each |
-		self assert: 'badRequest' equals: (self tagOf: (self choose: each first in: waiting args: each last)) ].
+	{ 'retry'. {} } } do: [ :each | | reply |
+		reply := self choose: each first in: waiting args: each last.
+		self assert: 'badRequest' equals: (self tagOf: reply).
+		self assert: (Json render: (waiting at: 'restarts')) equals: (Json render: (((reply at: 'error') at: 'waiting') at: 'restarts')) ].
 	self assert: 'badRequest' equals: (self tagOf: (self ask: 'eval.choose' args: #('choice' 'giveUp'))).
 	self assert: '9' equals: (self printed: (self choose: 'restart' in: waiting args: #('restart' 'use' 'sources' #('9'))))
 ]
@@ -684,15 +686,17 @@ EvaluationWaitTest >> testABorrowHeldMeanwhileIsCounted [
 
 { #category : #'tests - waits' }
 EvaluationWaitTest >> testWhatNeedsTheEvaluatorIsRefusedMeanwhile [
-	"evaluationWaiting for what the evaluator answers, queued before the wait or sent during it; everything else is answered. Afterwards the evaluator answers again."
+	"evaluationWaiting for what the evaluator answers, queued before the wait or sent during it, with waiting, so that whoever asked can choose; everything else is answered. Afterwards the evaluator answers again."
 	| waiting evaluation queued |
 	evaluation := self send: 'eval.evaluate' args: { 'source'. '1 / 0'. 'waitAtError'. true }.
 	queued := self send: 'eval.evaluate' args: #('source' '3 + 4').
 	self serveUntil: [ (self replyTo: queued) notNil ].
 	self assert: 'evaluationWaiting' equals: (self tagOf: (self replyTo: queued)).
 	waiting := self waiting: (self replyTo: evaluation).
-	#('eval.evaluate' 'test.run' 'inspect.object' 'lifecycle.regions') do: [ :each |
-		self assert: 'evaluationWaiting' equals: (self tagOf: (self ask: each args: #('source' '1' 'ref' 1))) ].
+	#('eval.evaluate' 'test.run' 'inspect.object' 'lifecycle.regions') do: [ :each | | reply |
+		reply := self ask: each args: #('source' '1' 'ref' 1).
+		self assert: 'evaluationWaiting' equals: (self tagOf: reply).
+		self assert: (waiting at: 'number') equals: (((reply at: 'error') at: 'waiting') at: 'number') ].
 	self assert: 'pong' equals: ((self ask: 'session.ping' args: #()) at: 'result').
 	self assert: 'Fraction' equals: (((self ask: 'code.class' args: #('name' 'Fraction')) at: 'result') at: 'name').
 	self assert: '1' equals: (self printed: (self choose: 'value' in: waiting args: #('sources' #('1')))).
@@ -1102,4 +1106,54 @@ EvaluationWaitTest >> testPairsAfterADetach [
 { #category : #'tests - pairs' }
 EvaluationWaitTest >> testPairsAfterARequest [
 	self tryPairsBeginningWith: #request
+]
+
+{ #category : #'tests - ends' }
+EvaluationWaitTest >> testACancelOfALaterRequestLeavesTheWait [
+	"A workspace's endpoint cancels a call by the ids of its requests, first and last (SessionRequest cancelEvaluation:from:through:). An evaluation that waits is no part of a later call: neither of a request that was refused meanwhile, nor of a choice that was not read before its cancel came, which is told so, nor of one that was refused. It is part of the call that made it go on, and of a cancel that names no first request."
+	| var waiting var id |
+	waiting := self waiting: (self evaluate: '(1 / 0) + (2 / 0)').
+	id := self send: 'eval.evaluate' args: #('source' '1').
+	session take: (SessionRequest cancelEvaluation: nil from: id through: id).
+	self serveUntil: [ (self replyTo: id) notNil ].
+	self assert: session isWaitingForChoice.
+	id := self send: 'eval.choose' args: { 'number'. waiting at: 'number'. 'choice'. 'value'. 'sources'. { '5' } }.
+	session take: (SessionRequest cancelEvaluation: nil from: id through: id).
+	self serveUntil: [ (self replyTo: id) notNil ].
+	self assert: 'evaluationCancelled' equals: (self tagOf: (self replyTo: id)).
+	self assert: (waiting at: 'number') equals: ((((self replyTo: id) at: 'error') at: 'waiting') at: 'number').
+	self assert: 'badRequest' equals: (self tagOf: (self choose: 'sendAgain' in: waiting args: #())).
+	session take: (SessionRequest cancelEvaluation: nil from: lastId through: lastId).
+	self assert: session isWaitingForChoice.
+	waiting := self waiting: (self choose: 'value' in: waiting args: #('sources' #('5'))).
+	session take: (SessionRequest cancelEvaluation: nil from: lastId through: lastId).
+	self serveUntil: [ session isEvaluating not ].
+	self assert: 'evaluationCancelled' equals: (((self events: 'eval.completed') last at: 'error') at: 'tag').
+	self waiting: (self evaluate: '1 / 0').
+	session take: (SessionRequest cancelEvaluation: nil through: lastId).
+	self serveUntil: [ session isEvaluating not ].
+	self assert: 2 equals: (self events: 'eval.completed') size.
+	self assert: '7' equals: (self printed: (self ask: 'eval.evaluate' args: #('source' '3 + 4')))
+]
+
+{ #category : #'tests - ends' }
+EvaluationWaitTest >> testAWaitWhoseTimeIsUpHoldsNoRequest [
+	"The time is up, and a cleanup on the way out does not end: the evaluation waits no more, so a request is not refused evaluationWaiting for it, though it has to wait behind it. The cancel of that request reaches the turn that holds it, as it does without a wait, and the answer names the process."
+	| waiting var id |
+	waiting := self waiting: (self evaluate: '[ 1 / 0 ] ensure: [ LastingCleanupFixture cleanUp ]').
+	session cancelGraceMillis: 20.
+	LastingCleanupFixture hold: #waiting.
+	[ self assert: (session evaluationWait closeUnlessChosen: (waiting at: 'number')).
+	self serveUntil: [ LastingCleanupFixture hasBegun ].
+	self deny: session isWaitingForChoice.
+	id := self send: 'eval.evaluate' args: #('source' '3 + 4').
+	10 timesRepeat: [ session serveSlice ].
+	self assert: (self replyTo: id) isNil.
+	session take: (SessionRequest cancelEvaluation: nil from: id through: id).
+	self sleepServingUntil: [ (self replyTo: id) notNil ].
+	self assert: 'evaluatorBusy' equals: (self tagOf: (self replyTo: id)).
+	self assert: 1 equals: (((self replyTo: id) at: 'error') at: 'stillRunning') size ]
+		ensure: [ LastingCleanupFixture release ].
+	self sleepServingUntil: [ session isLingering not ].
+	self assert: '7' equals: (self printed: (self ask: 'eval.evaluate' args: #('source' '3 + 4')))
 ]

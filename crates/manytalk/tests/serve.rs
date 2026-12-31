@@ -4465,6 +4465,143 @@ fn an_mcp_workspace_survives_a_reconnect() {
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
+/// The administrator's decisions D243 and D267 (ADR-035's notes on an evaluation that waits at its
+/// error) over HTTP: an evaluation that waits belongs to its workspace, not to the client that
+/// asked. Its client goes away, the legacy session ended; another client finds the wait in
+/// `image_info` and answers it. Of two clients that answer one wait at the same moment exactly one
+/// makes the evaluation go on, and the other is told `evaluationNotWaiting`. Every choice; the end of
+/// the connection that carried the answer, an event stream, ends nothing; and the server stops
+/// beside an evaluation that waits.
+#[test]
+fn an_evaluation_waits_for_any_client_over_http() {
+    let Some(image) = kernel("mcp-waits") else {
+        return;
+    };
+    let mcp = McpServer::start(&image, &[]);
+    let (port, token) = (mcp.server.port, mcp.token.clone());
+    let first = legacy_session(port, &token);
+    let open = r#""name":"open_workspace","arguments":{"name":"waits"}"#;
+    let workspace = workspace_of(&legacy(port, &token, &first, 1, "tools/call", open));
+    let waiting = |reply: &Reply| {
+        assert!(
+            reply.body.contains(r#""isError":false"#) && reply.body.contains(r#""waiting":{"#),
+            "{reply:?}"
+        );
+        json_number(&reply.body, "number").unwrap_or_else(|| panic!("no number: {reply:?}"))
+    };
+    let evaluate = |id: u32, source: &str| {
+        let arguments =
+            format!(r#"{{"workspace":"{workspace}","source":"{source}","waitAtError":true}}"#);
+        modern_call(port, &token, id, "evaluate", &arguments)
+    };
+    let answer = |id: u32, number: u64, choice: &str| {
+        let arguments =
+            format!(r#"{{"workspace":"{workspace}","number":{number},"choice":{choice}}}"#);
+        modern_call(port, &token, id, "answer_evaluation", &arguments)
+    };
+
+    // The client that asked goes away.
+    let asked = legacy(
+        port,
+        &token,
+        &first,
+        2,
+        "tools/call",
+        &format!(
+            r#""name":"evaluate","arguments":{{"workspace":"{workspace}","source":"(1 / 0) + (2 / 0)","waitAtError":true}}"#
+        ),
+    );
+    let number = waiting(&asked);
+    let bearer = format!("Bearer {token}");
+    let session = [
+        ("Authorization", bearer.as_str()),
+        ("Mcp-Session-Id", first.as_str()),
+    ];
+    assert_eq!(http(port, "DELETE", "/mcp", &session, "").status, 200);
+    let info = modern_call(port, &token, 3, "image_info", "{}");
+    assert_eq!(json_number(&info.body, "number"), Some(number), "{info:?}");
+
+    // Two clients answer it at once.
+    let mut number = number;
+    for round in 0..8 {
+        let replies: Vec<Reply> = std::thread::scope(|scope| {
+            let both = [10, 11].map(|id| {
+                let answer = &answer;
+                scope.spawn(move || answer(id, number, r#""value","sources":["21"]"#))
+            });
+            both.into_iter().map(|one| one.join().unwrap()).collect()
+        });
+        let (taken, late): (Vec<&Reply>, Vec<&Reply>) = replies
+            .iter()
+            .partition(|reply| reply.body.contains(r#""isError":false"#));
+        assert_eq!(
+            (taken.len(), late.len()),
+            (1, 1),
+            "round {round}: {replies:?}"
+        );
+        assert!(late[0].body.contains("evaluationNotWaiting"), "{late:?}");
+        let next = waiting(taken[0]);
+        assert_eq!(next, number + 1);
+        let done = answer(12, next, r#""value","sources":["21"]"#);
+        assert!(done.body.contains(r#""printString":"42""#), "{done:?}");
+        number = waiting(&evaluate(13, "(1 / 0) + (2 / 0)"));
+    }
+    let given = answer(20, number, r#""giveUp""#);
+    assert!(
+        given.body.contains("evaluationFailed: division"),
+        "{given:?}"
+    );
+
+    // A restart, and the message once more: nobody saved it, so the evaluation waits again.
+    let restart = "[ 1 / 0 ] withRestart: #use do: [ :n | n ]";
+    let number = waiting(&evaluate(21, restart));
+    let used = answer(
+        22,
+        number,
+        r#""restart","restart":"use","sources":["'it'"]"#,
+    );
+    assert!(used.body.contains(r#""printString":"'it'""#), "{used:?}");
+    let number = waiting(&evaluate(23, "3 mcpNobodyHasIt"));
+    let again = waiting(&answer(24, number, r#""sendAgain""#));
+    let value = answer(25, again, r#""value","sources":["7"]"#);
+    assert!(value.body.contains(r#""printString":"7""#), "{value:?}");
+
+    // The reply on an event stream, which begins with the first progress after 5 s: its end is no
+    // cancel.
+    let body = format!(
+        r#"{{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{{"name":"evaluate","arguments":{{"workspace":"{workspace}","source":"SystemClock sleepMillis: 6000. 1 / 0","waitAtError":true}},"_meta":{{"progressToken":"w-1","io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{{}}}}}}}}"#
+    );
+    let headers = mcp_headers(
+        &token,
+        &[
+            ("MCP-Protocol-Version", "2026-07-28"),
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", "evaluate"),
+        ],
+    );
+    let borrowed: Vec<(&str, &str)> = headers.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    let mut stream = connect(port);
+    write_request(&mut stream, port, "POST", "/mcp", &borrowed, &body);
+    let mut reader = BufReader::new(stream);
+    let head = read_head_buffered(&mut reader);
+    assert!(head.contains("text/event-stream"), "{head}");
+    let mut last = next_event(&mut reader).expect("the response");
+    while !last.contains(r#""id":30"#) {
+        last = next_event(&mut reader).expect("the response ends the stream");
+    }
+    let number = json_number(&last, "number").unwrap_or_else(|| panic!("no wait: {last}"));
+    drop(reader);
+    let value = answer(31, number, r#""value","sources":["8"]"#);
+    assert!(value.body.contains(r#""printString":"8""#), "{value:?}");
+
+    // The server stops beside an evaluation that waits.
+    waiting(&evaluate(32, "[ 3 ] ensure: [ 1 / 0 ]"));
+    let (status, rest, err) = mcp.stop();
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    assert_no_token(&[&rest, &err], &[&token]);
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
 /// The administrator's decision D142 (slice WS-MV3b; ADR-035 K.4 item 6 as amended), end to end
 /// over `serve --mcp --approve-in browser`: a tab of the page subscribes to the approvals and makes
 /// a method, another writer's version for the MCP workspace; the workspace's save over it, from a

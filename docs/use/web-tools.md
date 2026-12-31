@@ -1754,6 +1754,9 @@ The reply to `eval.choose` is the evaluation's next one: its value, its failure,
 when it meets another error. An evaluation waits 20 times at most; at the next error it ends, and `note` in its
 `evaluationFailed` says so.
 
+An error that is answered while the evaluation waits, whether to `eval.choose` or to another request, has `waiting` beside
+`tag` and `text`, with the seconds that are left then: whoever has lost the first reply can still choose.
+
 A choice that does not fit is a `badRequest`, and the evaluation waits as before: an unknown restart, a wrong number of
 arguments, a value for an error that takes none, a handle that names nothing. A choice that comes too late is
 `evaluationNotWaiting`. Only the session that evaluates can choose; another tab has no evaluation under the number.
@@ -1783,7 +1786,7 @@ the restarts outside the transaction are all there is to choose.
 **An error in the body of a task scope** has ended the scope when the question comes: its children have settled, and what
 there is to choose are the restarts outside it. Nothing is undone.
 
-**While it waits** the session refuses what needs its evaluator with `evaluationWaiting`: `eval.evaluate`,
+**While it waits**, until one of these ends the wait, the session refuses what needs its evaluator with `evaluationWaiting`: `eval.evaluate`,
 `test.run`, `inspect.*`, `diag.owner` and `lifecycle.regions`, those that were queued behind the evaluation too.
 What was sent before it has run and is answered as always. The session answers everything else. No worker is held.
 After a reload `session.attached` carries `waiting`, and the page can choose. A wait that begins, or goes on, after
@@ -1793,7 +1796,9 @@ Each choice that is taken is a line of the change journal, of kind `choice`, wit
 error; the evaluation's own line follows when it ends. A version of ManyTalk before this one does not know the kind and
 stops reading the journal at such a line: what follows is not recovered there. Take care before you go back to one.
 
-The page and the MCP tools do not offer `waitAtError` yet.
+The page does not offer `waitAtError` yet. Over MCP a coding agent asks for it with `evaluate` and answers with
+`answer_evaluation` ([Claude Code](claude-code.md#an-evaluation-that-waits-at-its-error)). Such an evaluation belongs to
+the agent's workspace: the page shows it among the processes and can cancel it, and cannot choose for it.
 
 #### The processes tool's operations
 

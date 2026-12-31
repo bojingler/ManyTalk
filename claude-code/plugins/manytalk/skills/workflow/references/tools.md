@@ -10,7 +10,8 @@ annotations; none reaches beyond the image (`openWorldHint` false everywhere).
 | `image_info` | — | read-only, idempotent | Image information |
 | `open_workspace` | `client`?, `name`? | — | Open a workspace |
 | `close_workspace` | `workspace` | destructive, idempotent | Close a workspace |
-| `evaluate` | `workspace`, `source`, `arguments`?, `timeoutSeconds`? | destructive | Evaluate Smalltalk |
+| `evaluate` | `workspace`, `source`, `arguments`?, `timeoutSeconds`?, `waitAtError`? | destructive | Evaluate Smalltalk |
+| `answer_evaluation` | `workspace`, `number`, `choice`, `handles`?, `restart`?, `sources`?, `timeoutSeconds`? | destructive | Answer a waiting evaluation |
 | `inspect` | `workspace`, `handle`, `from`?, `limit`? | read-only, idempotent | Inspect an object |
 | `release` | `workspace`, `handles` | idempotent | Release handles |
 | `transcript` | `since`? | read-only, idempotent | Read the transcript |
@@ -70,12 +71,25 @@ Close a workspace: its running evaluation is cancelled and its inspected objects
 
 ### `evaluate`
 
-Evaluate a Smalltalk expression in a workspace and answer its print string (cut at 10 000 characters), its class and a handle for a value with state, with the compiler's warnings and the transcript written meanwhile; a failure answers its text and logical stack. With arguments the source is a block, [:shape \| shape area], valued with the objects of those handles. Each evaluation is one turn of the workspace's evaluator actor: an owner-bound object an earlier evaluation made (a Task, a Future, an ActorControl) is refused in a later one with OwnershipError, and a request to Actor current — the evaluator itself — waits until the limit. Held while the workspace has notices not yet delivered. Never change code here: use the code tools, whose changes are written to the files.
+Evaluate a Smalltalk expression in a workspace and answer its print string (cut at 10 000 characters), its class and a handle for a value with state, with the compiler's warnings and the transcript written meanwhile; a failure answers its text and logical stack, or with waitAtError waits until answer_evaluation says how it goes on. With arguments the source is a block, [:shape \| shape area], valued with the objects of those handles. Each evaluation is one turn of the workspace's evaluator actor: an owner-bound object an earlier evaluation made (a Task, a Future, an ActorControl) is refused in a later one with OwnershipError, and a request to Actor current — the evaluator itself — waits until the limit. Held while the workspace has notices not yet delivered. Never change code here: use the code tools, whose changes are written to the files.
 
 - `workspace` (string; required): The workspace handle open_workspace answered. Its notices — other writers' changes to code it read or watches — head the reply.
 - `source` (string; required): The Smalltalk expression, or with arguments a block taking them.
 - `arguments` (array of integer; optional): Optional: handles of this workspace's objects, the block's arguments.
 - `timeoutSeconds` (integer; optional): Optional: the limit, 60 seconds by default; the evaluation is cancelled when it passes.
+- `waitAtError` (boolean; optional): Optional, false by default: true lets the evaluation wait at an error that leaves a choice instead of ending with it. The reply then has waiting, and answer_evaluation says how it goes on.
+
+### `answer_evaluation`
+
+Say how an evaluation goes on that waits at its error: evaluate with waitAtError true answered waiting { number, text, stack, restarts, resumable, sendAgain, borrows, secondsLeft }, and the evaluation stands at the error with nothing unwound. choice is restart (run the restart named restart, one of waiting's restarts, with parameterCount arguments), value (only if resumable: one argument takes the place of what failed), sendAgain (only if sendAgain: the message is sent once more; save the missing method first, with save_method) or giveUp (the evaluation ends with its error, as without waitAtError). An argument is the literal of a number or a String in sources, or an object of this workspace in handles; nothing is evaluated. Answers as evaluate does: the value, the failure, or waiting again under a new number. A choice that does not fit is refused, and the evaluation waits on. It gives up by itself when secondsLeft have passed; a choice after that is evaluationNotWaiting. Until then evaluate, inspect, release and run_tests of this workspace are refused evaluationWaiting, while the browsing and code tools work. Held while the workspace has notices not yet delivered, except giveUp.
+
+- `workspace` (string; required): The workspace handle open_workspace answered. Its notices — other writers' changes to code it read or watches — head the reply.
+- `number` (integer; required): The number waiting has.
+- `choice` (one of `restart`, `value`, `sendAgain`, `giveUp`; required): How the evaluation goes on.
+- `handles` (array of integer or null; optional): Optional: the arguments as handles of this workspace's objects, null where sources has the argument.
+- `restart` (string; optional): With the choice restart: the restart's name, as waiting lists it.
+- `sources` (array of string or null; optional): Optional: the arguments as literals, each a number or a String as Smalltalk writes it: 42, -1.5, 'a text'. A name or an expression is refused. null where handles has the argument.
+- `timeoutSeconds` (integer; optional): Optional: the limit of what runs after the choice, 60 seconds by default; the evaluation is cancelled when it passes.
 
 ### `inspect`
 

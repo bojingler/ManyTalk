@@ -1655,7 +1655,7 @@ writes a health line five times a second from its first moment. It is taken for 
 line comes for `silence`; when, while it serves, no slice of its host loop ended for `slice` with
 no collection and no work of the host's own under way (a unit's snapshot, the comparison of the
 sources root; `round` with one); or when a request passed its own deadline — `call` for a browsing
-call, `evaluate`'s `timeoutSeconds` and `margin`, `run_tests`' cap and `margin`, a call in a
+call, `evaluate`'s and `answer_evaluation`'s `timeoutSeconds` and `margin`, `run_tests`' cap and `margin`, a call in a
 workspace counted from the moment the workspace begins it, every deadline held while the image
 builds or loads and while a request of the server's waits for the client (until the client
 answers it, or the image withdraws it: an approval's question that expired or was answered in
@@ -1680,7 +1680,7 @@ variable sets):
 | `slice` | 10 s | a slice is 20 ms under `mcp`, 100 ms under `serve` |
 | `round` | 120 s | a full collection of a large heap; hashing a large sources root |
 | `call` | 30 s | J.6's browsing call; while a collection or the host's own work is under way, such as the start's snapshot of the sources, neither this nor `margin` nor `probe` counts, up to `round` a stretch |
-| `margin` | 30 s | over `evaluate`'s and `run_tests`' own limits |
+| `margin` | 30 s | over the own limits of `evaluate`, `answer_evaluation` and `run_tests`. An evaluation that waits at its error has answered its call, so no limit counts for the wait |
 | `probe` | 30 s | a browsing call's: the endpoint's answer to the ping |
 | `accept` | 30 s | `serve`: a connection waiting while the image accepts none; the time of a collection or of the host's own work, such as the start's snapshot of the sources, does not count, up to `round` in all |
 | `stop` | 5 s | `mcp`, after the end of the input or a gone output: an idle image — serving, every line of the client's answered, no host work or collection under way — that has not begun its stop within it is killed as a hung one, exit 1 (slice WS-K63); C.3's 5 s after the end of the input, which then count for the stop itself from its beginning. Only idle time counts: an image still answering the lines queued before the end, starting, or building and loading again is never ended by it |

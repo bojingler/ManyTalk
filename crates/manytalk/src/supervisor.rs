@@ -34,8 +34,8 @@
 //! The parent takes the child for hung ([`Watch::verdict`]) when no line came for
 //! [`Limits::silence`]; while it serves, when no slice ended for [`Limits::slice`] with nothing
 //! under way ([`Limits::round`] with something); and ([`Tracker::check`]) when a request passed its
-//! own deadline — [`Limits::call`] for a browsing call, `evaluate`'s `timeoutSeconds` and
-//! [`Limits::margin`], `run_tests`' cap and the margin, a call naming a workspace counted from the
+//! own deadline — [`Limits::call`] for a browsing call, `evaluate`'s and `answer_evaluation`'s
+//! `timeoutSeconds` and [`Limits::margin`], `run_tests`' cap and the margin, a call naming a workspace counted from the
 //! moment the workspace begins it (C.4), every deadline held while the child builds or loads,
 //! while a collection or the host's own work is under way ([`Watch::answers`]) and while a request
 //! of the server's to the client is unanswered — **and** the endpoint then answered
@@ -131,7 +131,7 @@ pub const LIMITS_ENV: &str = "MANYTALK_SUPERVISOR_LIMITS";
 
 /// How often the child writes a health line.
 pub const HEALTH_EVERY: Duration = Duration::from_millis(200);
-/// `evaluate`'s limit when the call names none (E.4: 60 seconds).
+/// The limit of an `evaluate` or `answer_evaluation` that names none (E.4: 60 seconds).
 const EVALUATE_DEFAULT: Duration = Duration::from_secs(60);
 
 /// How long a request of the image's to the client holds the deadlines at most (slice WS-MV9,
@@ -161,7 +161,8 @@ pub(crate) struct Limits {
     /// A browsing call's deadline before the parent asks the endpoint whether it is alive (30 s,
     /// J.6).
     pub call: Duration,
-    /// What `evaluate`'s and `run_tests`' deadlines add to their own limits (30 s).
+    /// What the deadlines of `evaluate`, `answer_evaluation` and `run_tests` add to their own limits
+    /// (30 s).
     pub margin: Duration,
     /// How long the endpoint has to answer the parent's ping once a deadline passed (30 s: a
     /// browsing call's).
@@ -1219,7 +1220,9 @@ impl Request {
             .is_some();
         let progress = meta.and_then(|m| m.get("progressToken")).map(json::render);
         let limit = match tool.as_deref() {
-            Some("evaluate") => {
+            // Both run an evaluation under the call's own limit. One that waits at its error
+            // (D243) has answered its call: no request is open, and nothing here counts.
+            Some("evaluate" | "answer_evaluation") => {
                 arguments
                     .and_then(|a| a.get("timeoutSeconds"))
                     .and_then(Value::as_int)
@@ -3682,6 +3685,38 @@ mod tests {
             &line(r#"{"jsonrpc":"2.0","id":"manytalk-supervisor-initialize-2","result":{}}"#),
             t1
         ));
+    }
+
+    /// D243: `answer_evaluation` runs an evaluation as `evaluate` does, so it has its own limit and
+    /// the margin, not a browsing call's; between the answer that an evaluation waits and that call
+    /// no request is open, however long the wait.
+    #[test]
+    fn an_answer_to_a_waiting_evaluation_has_an_evaluations_deadline() {
+        let t0 = Instant::now();
+        let limits = limits();
+        let mut tracker = Tracker::new(limits, Duration::from_secs(1500));
+        tracker.client_line(&line(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"evaluate","arguments":{"workspace":"w1","source":"1 / 0","waitAtError":true}}}"#), 1, t0);
+        assert!(tracker.child_message(&line(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#), t0));
+        let t1 = t0 + Duration::from_secs(600);
+        tracker.hold(true, t1);
+        assert_eq!(tracker.overdue(t1), None);
+        for (id, seconds, limit) in [
+            (2, r#","timeoutSeconds":240"#, Duration::from_secs(240)),
+            (3, "", EVALUATE_DEFAULT),
+        ] {
+            tracker.client_line(&line(&format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"answer_evaluation","arguments":{{"workspace":"w1","number":1,"choice":"giveUp"{seconds}}}}}}}"#)), 1, t1);
+            let due = t1 + limit + limits.margin;
+            assert_eq!(tracker.overdue(due - Duration::from_secs(1)), None);
+            assert!(
+                tracker
+                    .overdue(due + Duration::from_secs(1))
+                    .is_some_and(|why| why.contains("answer_evaluation"))
+            );
+            assert!(tracker.child_message(
+                &line(&format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{}}}}"#)),
+                t1
+            ));
+        }
     }
 
     /// Slice WS-MV9: an elicitation the client never answers holds the deadlines only until the

@@ -360,11 +360,18 @@ implementation:
 
 - the browsing and the code tools are answered by the endpoint's own session, which evaluates
   nothing;
-- `evaluate`, `inspect` and `release` are answered by the durable session of the workspace their
+- `evaluate`, `answer_evaluation`, `inspect` and `release` are answered by the durable session of the workspace their
   handle names: a tab's two processes over an in-image channel instead of a WebSocket, its front
   process named `session <n> mcp <name>`, bounded and closed when idle. A call may be several
-  requests (`inspect` sends four), one call at a time; its cancel names the last one sent, and the
-  session ends them all, the running one last (`ToolSession >> cancelRequestsThrough:in:`).
+  requests (`inspect` sends four), one call at a time; its cancel names the first and the last of them, and the
+  session ends them all, the running one last (`ToolSession >> cancelRequestsFrom:through:in:`).
+
+`answer_evaluation` is `eval.choose` for an evaluation that `evaluate` with `waitAtError` left waiting at its error
+(D243, D267; [above](#where-a-debugger-would-be)). The first call has been answered, no call is open, and the
+workspace is busy. The session says with every error meanwhile what waits, and the endpoint words the choices from
+that. A cancel names the requests of its call, so that one of a later call leaves the waiting evaluation alone; and a
+call that is cancelled just as its evaluation begins to wait is answered with the evaluation's end
+(`McpEndpoint >> takeReply:from:`; ADR-035's table of what a cancel ends).
 
 ### Tests in the running image
 
@@ -456,7 +463,8 @@ and both tokens. The child runs the body over a framed pipe pair:
 
 - **The watchdog.** The child's reporter thread writes the health lines. The parent's watchdog
   takes a child for hung on silence, on a host loop whose slices stopped ending, or on a request
-  past its own deadline (a `Tracker` of the requests in flight, per workspace).
+  past its own deadline (a `Tracker` of the requests in flight, per workspace). An evaluation that waits at its
+  error is no request in flight.
 - **Restarts.** A crash or a hang is a kill and a new child, whose journal recovers the session
   ([below](#recovery)); the parent answers the requests in flight. Three restarts within ten
   minutes are the limit.
@@ -693,7 +701,7 @@ with six skills and the evals, shipped in the release archive.
 - **Held to the release** by `tools/plugin_check.py` in `scripts/check.sh`: the manifests at the
   workspace's version; the tools the skills and the guide name in the image's table
   (`manytalk mcp --list-tools`); the tables rendered from it (the workflow skill's
-  `references/tools.md` and, since WS-CC2, the guide's); the skills' examples evaluated; the
+  `references/tools.md` and, since WS-CC2, the guide's); the skills' examples evaluated, those made of tool calls against a server; the
   server's instructions within their bound ([Claude Code](../../use/claude-code.md), the guide to
   developing applications with Claude Code).
 - **Options** — the binary, the watch task and `browser` (WS-CC3) — reach the binary as flags its

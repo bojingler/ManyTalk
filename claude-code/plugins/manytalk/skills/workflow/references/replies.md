@@ -12,6 +12,9 @@ A tool that fails answers an error whose text begins with its tag:
 | Tag | Meaning |
 |---|---|
 | `evaluationFailed` | The evaluation signalled an error, or did not compile (`CompilationError: …`); the text, then the logical stack, innermost frame first. `CodeChangeConflict: …` names a method, a class or a global another writer changed last — or the image's own code, as the build loaded it (D143) —, which an evaluation — or an actor or a future it started — does not replace |
+| `evaluationWaiting` | Not run: an evaluation of the workspace waits at its error; `waiting` and the text have its number and the choices for `answer_evaluation` ([waiting.md](waiting.md)) |
+| `evaluationNotWaiting` | `answer_evaluation` for a wait that is over: `ended` says how that evaluation ended |
+| `badRequest` | An argument that does not fit; from `answer_evaluation`, a choice that does not fit, the evaluation waiting as before |
 | `compileFailed` | A method or a header did not compile or parse; the position and the expected token |
 | `stale` | The target changed since the `base` given: read it again |
 | `dependenciesChanged` | The gate: notices came first and head this reply; the call was not carried out (more may wait: `noticesWaiting`) |
@@ -113,6 +116,9 @@ A doit the compiler refuses:
 evaluationFailed: CompilationError: 1:37: `t` is assigned inside a block, but a temporary without
 `var` gets its value in a statement of its own scope: declare `| var t |` if its value changes
 ```
+
+With `waitAtError: true` a failure that leaves a choice is no error: the reply has `waiting`, and the
+evaluation goes on as `answer_evaluation` says. Its text and structure: [waiting.md](waiting.md).
 
 `inspect` (`workspace`, `handle`) answers the object (class, kind, hashes, descriptor), its fields
 — each with a print string, a class and, for an object with state, a handle of its own —, a page of

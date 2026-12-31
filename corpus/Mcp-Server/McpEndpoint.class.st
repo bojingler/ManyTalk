@@ -30,7 +30,9 @@ What a cancel does not end (slice WS-LIM; ADR-035 E.4 and the notes of the slice
 
 Stopping (stop): every workspace closed — its evaluation cancelled —, the subscriptions withdrawn. Process-owned.
 
-Low space (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4). Every open workspace is told each entry into the heap's low space and critical and each exit, as a notice of kind lowSpace — { state, since, episodes, criticals, liveWords, boundWords, lowestRoomWords, text }, a statement, no process, object or class —: at a level change (serveLowSpace, comparing the count lowSpaceChanges answers with the one I handled last) a workspace's undelivered low-space notice gives way to one of the present state, and a workspace whose state is back where it was delivered gets none, so a reply heads at most one (tellLowSpace:to:; McpWorkspace >> lowSpaceTold). It never holds a call (gate:, McpWorkspace >> hasGatingNotices); the watch task completes with it, the notices tool counts it, a workspace opened in low space is told with its first reply, and image_info shows the present state (lowSpace). I register my process with the level changes (RuntimeDiagnostics watchLowSpace, in serveInbox:), so a change made by any collection ends my wait, and probe: compares the same count. stubLowSpace: is the fixture's seam."
+Low space (ADR-032 E.11.10; the administrator's decision D200; slice WS-LS4). Every open workspace is told each entry into the heap's low space and critical and each exit, as a notice of kind lowSpace — { state, since, episodes, criticals, liveWords, boundWords, lowestRoomWords, text }, a statement, no process, object or class —: at a level change (serveLowSpace, comparing the count lowSpaceChanges answers with the one I handled last) a workspace's undelivered low-space notice gives way to one of the present state, and a workspace whose state is back where it was delivered gets none, so a reply heads at most one (tellLowSpace:to:; McpWorkspace >> lowSpaceTold). It never holds a call (gate:, McpWorkspace >> hasGatingNotices); the watch task completes with it, the notices tool counts it, a workspace opened in low space is told with its first reply, and image_info shows the present state (lowSpace). I register my process with the level changes (RuntimeDiagnostics watchLowSpace, in serveInbox:), so a change made by any collection ends my wait, and probe: compares the same count. stubLowSpace: is the fixture's seam.
+
+An evaluation that waits at its error (the administrator's decisions D243 and D267; ADR-035's notes on it, with the table of what a cancel ends). evaluate with waitAtError passes it on to the workspace's session, which answers { waiting } at an error that leaves a choice: the call is answered with it (finishWaiting:waiting:result:), no error, and none is open while the evaluation waits. answer_evaluation (answerEvaluation:) is eval.choose in the same session, a call of the kind #choose with a limit of its own, answered as evaluate is, the next wait included. The workspace is busy meanwhile, its evaluator's turn having its pid in the control cell; what needs the evaluator is refused evaluationWaiting, and every error the session answers while the evaluation waits has waiting, from which I name the choices (textOfError:), so that an agent that lost the reply can go on; image_info shows it too. A cancel ends the evaluation only for the call that runs it: one that comes after its call was answered finds no call; one of a later call leaves the wait alone (McpWorkspace >> cancelRequestsOf:); and a call that is being cancelled when its evaluation begins to wait is answered with the evaluation's end, never with a wait that is about to go (takeReply:from:, takeEvent:from:). The gate holds answer_evaluation as it holds evaluate, but giveUp passes."
 Class {
 	#name : #McpEndpoint,
 	#superclass : #IdentityObject,
@@ -583,7 +585,7 @@ McpEndpoint >> nextDeadline [
 		call := each current.
 		call isNil ifFalse: [
 			call cancelling isNil ifTrue: [ due := self earlier: call deadline than: due ].
-			call kind == #evaluate ifTrue: [ due := self earlier: (call progressDueAt: progressMillis) than: due ] ] ].
+			call isEvaluation ifTrue: [ due := self earlier: (call progressDueAt: progressMillis) than: due ] ] ].
 	closing do: [ :pair | due := self earlier: (pair at: 2) + 1 than: due ].
 	^ due
 ]
@@ -1169,19 +1171,100 @@ McpEndpoint >> settleFor: aCall [
 
 { #category : #calls }
 McpEndpoint >> textOfError: anErrorDictionary [
-	"A tool error's text: its tag and text, and a failed evaluation's logical stack."
+	"A tool error's text: its tag and text, and a failed evaluation's logical stack; while an evaluation of the workspace waits at its error (D243), what there is to choose."
 	| text |
 	text := StringBuilder new.
 	text nextPutAll: (anErrorDictionary at: 'tag' ifAbsent: [ 'error' ]) asString; nextPutAll: ': '; nextPutAll: (anErrorDictionary at: 'text' ifAbsent: [ '' ]) asString.
-	(anErrorDictionary at: 'stack' ifAbsent: [ nil ]) isArray ifTrue: [
-		(anErrorDictionary at: 'stack') do: [ :frame |
-			text nextPutAll: '
-  in '; nextPutAll: (frame at: 'className' ifAbsent: [ '?' ]) asString; nextPutAll: ' >> '; nextPutAll: (frame at: 'selector' ifAbsent: [ '?' ]) asString.
-			(frame at: 'isBlock' ifAbsent: [ false ]) == true ifTrue: [ text nextPutAll: ' [] in a block' ] ] ].
+	self writeStackOf: anErrorDictionary on: text.
 	(anErrorDictionary at: 'warnings' ifAbsent: [ nil ]) isArray ifTrue: [
 		(anErrorDictionary at: 'warnings') do: [ :each | text nextPutAll: '
 warning: '; nextPutAll: each asString ] ].
+	(self waitingIn: anErrorDictionary) ifNotNil: [ :waiting |
+		text nextPutAll: '
+waiting '; nextPutAll: (self headOfWaiting: (self withoutStack: waiting)).
+		self writeChoicesOf: waiting on: text ].
 	^ text contents
+]
+
+{ #category : #calls }
+McpEndpoint >> writeStackOf: aDictionary on: aBuilder [
+	"The logical stack of a failed or a waiting evaluation, a line for each frame."
+	(aDictionary at: 'stack' ifAbsent: [ nil ]) isArray ifFalse: [ ^ self ].
+	(aDictionary at: 'stack') do: [ :frame |
+		aBuilder nextPutAll: '
+  in '; nextPutAll: (frame at: 'className' ifAbsent: [ '?' ]) asString; nextPutAll: ' >> '; nextPutAll: (frame at: 'selector' ifAbsent: [ '?' ]) asString.
+		(frame at: 'isBlock' ifAbsent: [ false ]) == true ifTrue: [ aBuilder nextPutAll: ' [] in a block' ] ]
+]
+
+{ #category : #waiting }
+McpEndpoint >> waitingIn: aDictionary [
+	"What aDictionary, a result or an error of a workspace's session, tells under waiting of an evaluation that waits at its error, or nil. In a reply's text, so its shape is looked at."
+	| waiting |
+	waiting := aDictionary at: 'waiting' ifAbsent: [ nil ].
+	(waiting isKindOf: Dictionary) ifFalse: [ ^ nil ].
+	(#('number' 'secondsLeft') allSatisfy: [ :key | (waiting at: key ifAbsent: [ nil ]) isInteger ]) ifFalse: [ ^ nil ].
+	(waiting at: 'restarts' ifAbsent: [ nil ]) isArray ifFalse: [ ^ nil ].
+	((waiting at: 'restarts') allSatisfy: [ :each | each isKindOf: Dictionary ]) ifFalse: [ ^ nil ].
+	^ waiting
+]
+
+{ #category : #waiting }
+McpEndpoint >> headOfWaiting: aWaiting [
+	"The first line on an evaluation that waits."
+	^ 'under number ', (aWaiting at: 'number') printString, ': ', (aWaiting at: 'text' ifAbsent: [ '' ]) asString
+]
+
+{ #category : #waiting }
+McpEndpoint >> withoutStack: aWaiting [
+	"What waits, for a reply that is about something else: without the stack, and the error's text cut, which can be as long as a program makes it."
+	| short |
+	short := aWaiting copy.
+	short removeKey: 'stack' ifAbsent: [ nil ].
+	short at: 'text' put: (self cut: (aWaiting at: 'text' ifAbsent: [ '' ]) asString at: self class waitingTextLimit).
+	^ short
+]
+
+{ #category : #waiting }
+McpEndpoint >> cut: aString at: aLimit [
+	^ aString size > aLimit ifTrue: [ (aString copyFrom: 1 to: aLimit), ' […]' ] ifFalse: [ aString ]
+]
+
+{ #category : #waiting }
+McpEndpoint >> writeChoicesOf: aWaiting on: aBuilder [
+	"How an evaluation that waits at its error can go on, a line for each choice, for an agent that knows nothing else. The report of a restart is cut at choiceTextLimit characters, so that 32 of them leave an error's text within errorTextLimit; structuredContent has it whole."
+	| var arguments cut |
+	arguments := false.
+	cut := [ :text | self cut: text at: self class choiceTextLimit ].
+	aBuilder nextPutAll: '
+It stands at the error, nothing unwound, until answer_evaluation { workspace, number: '; nextPutAll: (aWaiting at: 'number') printString; nextPutAll: ', choice } says how it goes on; in '; nextPutAll: (aWaiting at: 'secondsLeft') printString; nextPutAll: ' s it gives up by itself. The choices:'.
+	(aWaiting at: 'restarts') do: [ :each | | count |
+		count := each at: 'parameterCount' ifAbsent: [ 0 ].
+		count = 0 ifFalse: [ arguments := true ].
+		aBuilder nextPutAll: '
+  choice "restart", restart "'; nextPutAll: (cut value: (each at: 'name' ifAbsent: [ '?' ]) asString); nextPutAll: '", '; nextPutAll: (self wordsOfArguments: count).
+		(each at: 'text' ifAbsent: [ nil ]) ifNotNil: [ :report | aBuilder nextPutAll: ' — '; nextPutAll: (cut value: report asString) ] ].
+	(aWaiting at: 'resumable' ifAbsent: [ false ]) == true ifTrue: [
+		arguments := true.
+		aBuilder nextPutAll: '
+  choice "value", 1 argument — it takes the place of what failed' ].
+	(aWaiting at: 'sendAgain' ifAbsent: [ false ]) == true ifTrue: [ aBuilder nextPutAll: '
+  choice "sendAgain" — the message once more: save the missing method first (save_method)' ].
+	aBuilder nextPutAll: '
+  choice "giveUp" — the evaluation ends with its error'.
+	arguments ifTrue: [ aBuilder nextPutAll: '
+An argument is a literal in sources (["42"], ["''a text''"]) or a handle of this workspace in handles ([1]); nothing is evaluated.' ].
+	(aWaiting at: 'restartsOmitted' ifAbsent: [ nil ]) ifNotNil: [ :count | aBuilder nextPutAll: '
+'; nextPutAll: count printString; nextPutAll: ' more restarts, further out, cannot be chosen.' ].
+	(aWaiting at: 'borrows' ifAbsent: [ 0 ]) = 0 ifFalse: [ aBuilder nextPutAll: '
+It has lent '; nextPutAll: (aWaiting at: 'borrows') printString; nextPutAll: ' objects or parts to parallel activities of its own, which keep them while it waits.' ].
+	(aWaiting at: 'note' ifAbsent: [ nil ]) ifNotNil: [ :note | aBuilder nextPutAll: '
+note: '; nextPutAll: note asString ]
+]
+
+{ #category : #waiting }
+McpEndpoint >> wordsOfArguments: aCount [
+	aCount = 0 ifTrue: [ ^ 'no arguments' ].
+	^ aCount printString, (aCount = 1 ifTrue: [ ' argument' ] ifFalse: [ ' arguments' ])
 ]
 
 { #category : #calls }
@@ -1203,7 +1286,7 @@ McpEndpoint >> cancel: aCall for: aReason [
 McpEndpoint >> handCancelOf: aCall [
 	"Hand the workspace's session the cancel of aCall, once: of every request it sent — an inspection's four, a release's one for each handle —, whether its turn runs, waits or has not been read by the session yet, so that none of them runs on (slice WS-LIM: it used to be the running one's alone, and an inspection whose object and fields both print for ever went on in the second). Answers whether it was handed."
 	aCall isCancelHanded ifTrue: [ ^ false ].
-	(aCall workspace cancelEvaluationIn: nil) ifFalse: [ ^ false ].
+	(aCall workspace cancelRequestsOf: aCall) ifFalse: [ ^ false ].
 	aCall cancelHanded.
 	^ true
 ]
@@ -1422,7 +1505,10 @@ McpEndpoint >> requestsOf: aCall [
 			at: 'printLimit' put: self class printLimit;
 			yourself.
 		(aCall argument: 'arguments') ifNotNil: [ :handles | args at: 'arguments' put: handles ].
+		(aCall argument: 'waitAtError') == true ifTrue: [ args at: 'waitAtError' put: true ].
 		^ { { 'eval.evaluate'. args } } ].
+	kind == #choose ifTrue: [
+		^ { { 'eval.choose'. self args: aCall keys: #(#('number' 'number') #('choice' 'choice') #('restart' 'restart') #('sources' 'sources') #('handles' 'handles')) } } ].
 	kind == #inspect ifTrue: [ | ref elements |
 		ref := aCall argument: 'handle'.
 		elements := Dictionary new at: 'ref' put: ref; yourself.
@@ -1454,7 +1540,7 @@ McpEndpoint >> serveWorkspace: aWorkspace [
 		call kind == #tests ifTrue: [ self serveTestRun: call ].
 		(call isPastDeadline and: [ call cancelling isNil ]) ifTrue: [ call cancel: #timeout ].
 		call cancelling isNil ifFalse: [ self handCancelOf: call ].
-		(call kind == #evaluate and: [ call isProgressDue: progressMillis ]) ifTrue: [ self progressOf: call ] ].
+		(call isEvaluation and: [ call isProgressDue: progressMillis ]) ifTrue: [ self progressOf: call ] ].
 	self startNextIn: aWorkspace.
 	(aWorkspace hasEnded and: [ aWorkspace isClosed not ]) ifTrue: [
 		busy := true.
@@ -1483,24 +1569,46 @@ McpEndpoint >> progressOf: aCall [
 
 { #category : #workspaces }
 McpEndpoint >> takeReply: aText from: aWorkspace [
-	"One text of a workspace's outbox: a reply to a request of its current call — the call answered once all have theirs —, or a push, ignored."
-	| reply id call |
+	"One text of a workspace's outbox: a reply to a request of its current call — the call answered once all have theirs —, or a push (takeEvent:from:). Every reply to a call that evaluates, and every error a call meets while an evaluation waits at its error (D243), says whether one waits (McpWorkspace >> noteWaiting:). A call that is being cancelled when its evaluation begins to wait is not answered with that: the cancel ends the evaluation, whose end is the reply."
+	| reply id call var waiting |
 	"Since slice WS-MV6 (the audit's groups 4 and 11) a String alone, told by its class without a
 	message to it: what a workspace's session puts on the outbox may come from an evaluation that
 	reached it, and an object of its own class would run its methods here, beside the approvals."
 	(SystemChange isPlainText: aText) ifFalse: [ ^ self ].
 	reply := [ Json parse: aText ] on: Error do: [ :error | error return: nil ].
 	(reply isKindOf: Dictionary) ifFalse: [ ^ self ].
-	(reply includesKey: 'id') ifFalse: [ ^ self ].
+	(reply includesKey: 'id') ifFalse: [ ^ self takeEvent: reply from: aWorkspace ].
 	id := reply at: 'id'.
 	call := aWorkspace current.
 	(call notNil and: [ call includesRequestId: id ]) ifFalse: [ ^ self ].
-	((reply at: 'error' ifAbsent: [ nil ]) isKindOf: Dictionary) ifTrue: [
-		(reply at: 'error') at: 'stillRunning' ifPresent: [ :still | aWorkspace noteStillRunning: still ] ].
-	call reply: reply forRequest: id.
-	call isComplete ifFalse: [ ^ self ].
-	aWorkspace current: nil.
-	self complete: call
+	waiting := ((reply at: 'result' ifAbsent: [ nil ]) isKindOf: Dictionary) ifTrue: [ self waitingIn: (reply at: 'result') ] ifFalse: [ nil ].
+	(waiting notNil and: [ call isEvaluation and: [ call cancelling notNil ] ]) ifTrue: [ ^ call awaitEnd ].
+	((reply at: 'error' ifAbsent: [ nil ]) isKindOf: Dictionary) ifTrue: [ waiting := self waitingIn: (reply at: 'error') ].
+	(call isEvaluation or: [ waiting notNil ]) ifTrue: [ aWorkspace noteWaiting: waiting ].
+	self take: reply asReplyTo: id of: call
+]
+
+{ #category : #workspaces }
+McpEndpoint >> take: aReply asReplyTo: anId of: aCall [
+	"aReply, with a result or an error, for the request anId of aCall, its workspace's current one, which is answered once every request has its reply."
+	((aReply at: 'error' ifAbsent: [ nil ]) isKindOf: Dictionary) ifTrue: [
+		(aReply at: 'error') at: 'stillRunning' ifPresent: [ :still | aCall workspace noteStillRunning: still ] ].
+	aCall reply: aReply forRequest: anId.
+	aCall isComplete ifFalse: [ ^ self ].
+	aCall workspace current: nil.
+	self complete: aCall
+]
+
+{ #category : #workspaces }
+McpEndpoint >> takeEvent: anEvent from: aWorkspace [
+	"A push of a workspace's session. Only eval.completed matters here: an evaluation that waited at its error has ended with no call open for it (D243), by its time or a cancel, and waits no more. It is the reply of the call that was being cancelled when the evaluation began to wait (takeReply:from:)."
+	| data call |
+	(anEvent at: 'event' ifAbsent: [ nil ]) = 'eval.completed' ifFalse: [ ^ self ].
+	data := anEvent at: 'data' ifAbsent: [ nil ].
+	(data isKindOf: Dictionary) ifFalse: [ ^ self ].
+	aWorkspace noteEnd: data.
+	call := aWorkspace current.
+	(call notNil and: [ call awaitsEnd ]) ifTrue: [ self take: data asReplyTo: call requestIds last of: call ]
 ]
 
 { #category : #workspaces }
@@ -1510,8 +1618,8 @@ McpEndpoint >> complete: aCall [
 	aCall kind == #tests ifTrue: [ ^ self completeTests: aCall ].
 	stopped := self stoppedReplyOf: aCall.
 	(stopped notNil and: [ aCall cancelling == #timeout and: [ (stopped at: 'tag') = 'evaluationCancelled' ] ]) ifTrue: [ ^ self failPastLimit: aCall error: stopped ].
-	(stopped notNil and: [ aCall kind ~~ #evaluate ]) ifTrue: [ ^ self fail: aCall error: stopped ].
-	aCall kind == #evaluate ifTrue: [ ^ self completeEvaluation: aCall ].
+	(stopped notNil and: [ aCall isEvaluation not ]) ifTrue: [ ^ self fail: aCall error: stopped ].
+	aCall isEvaluation ifTrue: [ ^ self completeEvaluation: aCall ].
 	aCall kind == #inspect ifTrue: [ ^ self completeInspection: aCall ].
 	aCall kind == #release ifTrue: [ ^ self completeRelease: aCall ].
 	aCall kind == #view ifTrue: [ ^ self completeView: aCall reply: aCall replies first ]
@@ -1519,20 +1627,23 @@ McpEndpoint >> complete: aCall [
 
 { #category : #workspaces }
 McpEndpoint >> stoppedReplyOf: aCall [
-	"The first error among aCall's replies that says its turn was cancelled or did not run beside one that has not ended (slice WS-LIM), or nil."
+	"The first error among aCall's replies that says its turn was cancelled or did not run beside one that has not ended (slice WS-LIM) or that waits at its error (D243), or nil."
 	| reply |
 	reply := aCall replies
-		detect: [ :each | #('evaluationCancelled' 'evaluatorBusy') includes: (((each at: 'error' ifAbsent: [ nil ]) ifNil: [ Dictionary new ]) at: 'tag' ifAbsent: [ nil ]) ]
+		detect: [ :each | #('evaluationCancelled' 'evaluatorBusy' 'evaluationWaiting') includes: (((each at: 'error' ifAbsent: [ nil ]) ifNil: [ Dictionary new ]) at: 'tag' ifAbsent: [ nil ]) ]
 		ifNone: [ ^ nil ].
 	^ reply at: 'error'
 ]
 
 { #category : #workspaces }
 McpEndpoint >> failPastLimit: aCall error: anErrorDictionary [
-	"The tool error of a call cancelled at its limit: timeout, naming the limit — and since slice WS-LIM, when the turn had not ended within the session's grace, stillRunning and what to do meanwhile; or failure, an error that came up before the turn had ended."
+	"The tool error of a call cancelled at its limit: timeout, naming the limit — and since slice WS-LIM, when the turn had not ended within the session's grace, stillRunning and what to do meanwhile; or failure, an error that came up before the turn had ended. A choice whose limit passed before it was put (D243) has changed nothing: the evaluation still waits."
 	| text error |
 	text := aCall toolName, ' passed its limit of ', aCall limitSeconds printString, ' seconds and was '.
 	error := Dictionary new at: 'tag' put: 'timeout'; yourself.
+	(self waitingIn: anErrorDictionary) ifNotNil: [ :waiting |
+		error at: 'text' put: text, 'cancelled before the choice was put: the evaluation still waits'; at: 'waiting' put: waiting.
+		^ self fail: aCall error: error ].
 	anErrorDictionary at: 'stillRunning' ifPresent: [ :still |
 		error
 			at: 'text' put: text, 'asked to stop, ', (ToolSession textOfStillRunning: still role: #mcp);
@@ -1608,8 +1719,9 @@ McpEndpoint >> imageInformationFor: anEra version: aVersionOrNil [
 
 { #category : #tools }
 McpEndpoint >> describeWorkspace: aWorkspace [
-	"A workspace as image_info lists it — since the review of slice WS-MV7 (m2) without its client: another Claude Code session's id, which names that session's writer (D144), never reaches the model; open_workspace answers a workspace's own."
-	^ Dictionary new
+	"A workspace as image_info lists it — since the review of slice WS-MV7 (m2) without its client: another Claude Code session's id, which names that session's writer (D144), never reaches the model; open_workspace answers a workspace's own. With waiting, but for the stack, while an evaluation of it waits at its error (D243), which counts as evaluating."
+	| description |
+	description := Dictionary new
 		at: 'workspace' put: aWorkspace handle;
 		at: 'name' put: aWorkspace name;
 		at: 'session' put: aWorkspace number;
@@ -1619,7 +1731,9 @@ McpEndpoint >> describeWorkspace: aWorkspace [
 		at: 'notices' put: aWorkspace pendingNotices size + aWorkspace noticesMore;
 		at: 'watching' put: (aWorkspace watchTask notNil and: [ aWorkspace watchTask isTerminal not ]);
 		at: 'awaitingApproval' put: (aWorkspace approvalTask notNil and: [ aWorkspace approvalTask isTerminal not ]);
-		yourself
+		yourself.
+	aWorkspace waitingNow ifNotNil: [ :waiting | description at: 'waiting' put: (self withoutStack: waiting) ].
+	^ description
 ]
 
 { #category : #tools }
@@ -1720,7 +1834,19 @@ McpEndpoint >> transcript: aCall [
 
 { #category : #tools }
 McpEndpoint >> evaluate: aCall [
-	"evaluate { workspace, source, arguments?, timeoutSeconds? } (E.2, E.4): in the workspace's session, under its limit."
+	"evaluate { workspace, source, arguments?, waitAtError?, timeoutSeconds? } (E.2, E.4): in the workspace's session, under its limit."
+	self evaluate: aCall kind: #evaluate
+]
+
+{ #category : #tools }
+McpEndpoint >> answerEvaluation: aCall [
+	"answer_evaluation { workspace, number, choice, restart?, sources?, handles?, timeoutSeconds? } (D243, D267): how the evaluation goes on that waits at its error under number, eval.choose in the workspace's session. Answered as evaluate is, under a limit of its own for what runs after the choice."
+	self evaluate: aCall kind: #choose
+]
+
+{ #category : #tools }
+McpEndpoint >> evaluate: aCall kind: aKind [
+	"A call that evaluates in its workspace's session, under its limit."
 	| workspace limit |
 	workspace := self workspaceOf: aCall required: true.
 	workspace isNil ifTrue: [ ^ self ].
@@ -1728,12 +1854,12 @@ McpEndpoint >> evaluate: aCall [
 	(limit between: 1 and: timeoutMaximum) ifFalse: [
 		^ self fail: aCall tag: 'badRequest' text: 'timeoutSeconds must be between 1 and ', timeoutMaximum printString ].
 	aCall limitSeconds: limit millis: limit * millisPerSecond.
-	self enqueue: aCall kind: #evaluate in: workspace
+	self enqueue: aCall kind: aKind in: workspace
 ]
 
 { #category : #tools }
 McpEndpoint >> completeEvaluation: aCall [
-	"evaluate's reply: the session's result with the transcript written meanwhile, or its failure; a cancel for the limit is a tool error naming it."
+	"evaluate's and answer_evaluation's reply: the session's result with the transcript written meanwhile, that the evaluation waits at its error, or its failure; a cancel for the limit is a tool error naming it. A choice for an evaluation that waits no more is told how that one ended (ended)."
 	| reply result text written |
 	reply := aCall replies first.
 	Transcript flush.
@@ -1742,9 +1868,14 @@ McpEndpoint >> completeEvaluation: aCall [
 	(reply includesKey: 'error') ifTrue: [ | error |
 		error := reply at: 'error'.
 		error at: 'transcript' put: written.
+		((error at: 'tag' ifAbsent: [ nil ]) = 'evaluationNotWaiting' ifTrue: [ aCall workspace endOf: (aCall argument: 'number') ] ifFalse: [ nil ]) ifNotNil: [ :ended |
+			error
+				at: 'ended' put: ended;
+				at: 'text' put: (error at: 'text'), '. That evaluation has ended: ', (ended at: 'tag') asString, ': ', (ended at: 'text') asString ].
 		^ self fail: aCall error: error ].
 	result := reply at: 'result'.
 	result at: 'transcript' put: written.
+	(self waitingIn: result) ifNotNil: [ :waiting | ^ self finishWaiting: aCall waiting: waiting result: result ].
 	text := StringBuilder new.
 	text nextPutAll: (result at: 'printString' ifAbsent: [ '' ]) asString.
 	text nextPutAll: '
@@ -1753,11 +1884,29 @@ McpEndpoint >> completeEvaluation: aCall [
 	(result at: 'warnings' ifAbsent: [ nil ]) isArray ifTrue: [
 		(result at: 'warnings') do: [ :each | text nextPutAll: '
 warning: '; nextPutAll: each asString ] ].
-	(written at: 'text') isEmpty ifFalse: [
-		text nextPutAll: '
-Transcript meanwhile (any process'; nextPutAll: ((written at: 'cut') > 0 ifTrue: [ '; the latest only, ', (written at: 'cut') printString, ' characters before were cut: read them with transcript' ] ifFalse: [ '' ]); nextPutAll: '):
-'; nextPutAll: (written at: 'text') ].
+	self writeTranscript: written on: text.
 	self finish: aCall structured: result text: text contents
+]
+
+{ #category : #tools }
+McpEndpoint >> writeTranscript: aDictionary on: aBuilder [
+	"What an evaluation's reply says of the transcript written meanwhile (transcriptWrittenSince:), nothing when there is none."
+	(aDictionary at: 'text') isEmpty ifTrue: [ ^ self ].
+	aBuilder nextPutAll: '
+Transcript meanwhile (any process'; nextPutAll: ((aDictionary at: 'cut') > 0 ifTrue: [ '; the latest only, ', (aDictionary at: 'cut') printString, ' characters before were cut: read them with transcript' ] ifFalse: [ '' ]); nextPutAll: '):
+'; nextPutAll: (aDictionary at: 'text')
+]
+
+{ #category : #waiting }
+McpEndpoint >> finishWaiting: aCall waiting: aWaiting result: aDictionary [
+	"The reply of evaluate or answer_evaluation when the evaluation waits at an error (D243): no tool error, since the evaluation has not ended. Its error, its stack, what there is to choose, the transcript written meanwhile."
+	| text |
+	text := StringBuilder new.
+	text nextPutAll: 'The evaluation waits '; nextPutAll: (self headOfWaiting: aWaiting).
+	self writeStackOf: aWaiting on: text.
+	self writeChoicesOf: aWaiting on: text.
+	self writeTranscript: (aDictionary at: 'transcript') on: text.
+	self finish: aCall structured: aDictionary text: text contents
 ]
 
 { #category : #tools }
@@ -3410,8 +3559,8 @@ McpEndpoint >> textOfReplays: someResults [
 
 { #category : #constants }
 McpEndpoint class >> gatedTools [
-	"The tools the notice gate holds (ADR-035 K.4 item 2; the administrator's decision D140, K2 (a)): every call that changes or runs code — an evaluation and a test run install methods as a save does. replay_entry and replay_unit are held too when they name a workspace."
-	^ #('save_method' 'remove_method' 'remove_protocol' 'define_class' 'remove_class' 'define_package' 'remove_package' 'adopt_changes' 'evaluate' 'run_tests')
+	"The tools the notice gate holds (ADR-035 K.4 item 2; the administrator's decision D140, K2 (a)): every call that changes or runs code — an evaluation and a test run install methods as a save does, and so may an evaluation that goes on (answer_evaluation, but for giveUp: gate:). replay_entry and replay_unit are held too when they name a workspace."
+	^ #('save_method' 'remove_method' 'remove_protocol' 'define_class' 'remove_class' 'define_package' 'remove_package' 'adopt_changes' 'evaluate' 'answer_evaluation' 'run_tests')
 ]
 
 { #category : #constants }
@@ -3436,6 +3585,18 @@ McpEndpoint class >> errorTextLimit [
 McpEndpoint class >> textLimit [
 	"The most characters a successful reply's text takes when it heads notices: Claude Code saves one over 50 000 to a file (M2: room to spare)."
 	^ 45000
+]
+
+{ #category : #constants }
+McpEndpoint class >> choiceTextLimit [
+	"The most characters of a restart's name or report in the text of a reply (writeChoicesOf:on:)."
+	^ 120
+]
+
+{ #category : #constants }
+McpEndpoint class >> waitingTextLimit [
+	"The most characters of a waiting evaluation's error in a refusal's text and in image_info (withoutStack:)."
+	^ 1000
 ]
 
 { #category : #constants }
@@ -3806,21 +3967,31 @@ McpEndpoint >> wordsOfWriter: aWriterOrNil [
 
 { #category : #gate }
 McpEndpoint >> gate: aCall [
-	"The notice gate (ADR-035 K.4 item 2; the administrator's decision D140, K2 (a); slice WS-MV3): before a call that changes or runs code (gatedTools; a replay naming a workspace) its workspace's notices are settled, and while any is not yet delivered the call is refused before any effect with dependenciesChanged — the refusal's reply heads them, which delivers them, and the next call goes on: one round trip per batch of notices, never one per call. While the workspace's approval task waits for the user, such a call is refused awaitingApproval (K.4 item 6's fallback: Claude does not build on a write that has not settled). Answers whether aCall was refused."
+	"The notice gate (ADR-035 K.4 item 2; the administrator's decision D140, K2 (a); slice WS-MV3): before a call that changes or runs code (gatedTools; a replay naming a workspace) its workspace's notices are settled, and while any is not yet delivered the call is refused before any effect with dependenciesChanged — the refusal's reply heads them, which delivers them, and the next call goes on: one round trip per batch of notices, never one per call. While the workspace's approval task waits for the user, such a call is refused awaitingApproval (K.4 item 6's fallback: Claude does not build on a write that has not settled). An evaluation that waits at its error (D243) goes on only through the gate, but may always give up, and a refused answer_evaluation leaves it waiting, which the refusal says. Answers whether aCall was refused."
 	| workspace |
+	(aCall toolName = 'answer_evaluation' and: [ (aCall argument: 'choice') = 'giveUp' ]) ifTrue: [ ^ false ].
 	((self class gatedTools includes: aCall toolName)
 		or: [ (#('replay_entry' 'replay_unit') includes: aCall toolName) and: [ (aCall argument: 'workspace') notNil ] ])
 			ifFalse: [ ^ false ].
 	workspace := self workspaceOf: aCall required: true.
 	workspace isNil ifTrue: [ ^ true ].
 	(workspace approvalTask notNil and: [ workspace approvalTask isTerminal not ]) ifTrue: [
-		self fail: aCall tag: 'awaitingApproval' text: 'workspace ', workspace handle, ' has a write waiting for the user''s approval: no other call of this workspace changes or runs code until the user answered it'.
+		self failHeld: aCall tag: 'awaitingApproval' text: 'workspace ', workspace handle, ' has a write waiting for the user''s approval: no other call of this workspace changes or runs code until the user answered it'.
 		^ true ].
 	self settleNoticesOf: workspace.
 	"ADR-032 E.11.10 (slice WS-LS4): a low-space notice never holds a call."
 	workspace hasGatingNotices ifFalse: [ ^ false ].
-	self fail: aCall tag: 'dependenciesChanged' text: 'other writers changed code this workspace took into account (', (aCall task isNil ifTrue: [ 'the notices above' ] ifFalse: [ 'your next call''s reply heads the notices' ]), '): ', aCall toolName, ' was not carried out. Read the notices, read again what you build on, and call again'.
+	self failHeld: aCall tag: 'dependenciesChanged' text: 'other writers changed code this workspace took into account (', (aCall task isNil ifTrue: [ 'the notices above' ] ifFalse: [ 'your next call''s reply heads the notices' ]), '): ', aCall toolName, ' was not carried out. Read the notices, read again what you build on, and call again'.
 	^ true
+]
+
+{ #category : #gate }
+McpEndpoint >> failHeld: aCall tag: aTag text: aString [
+	"The refusal of a call that the gate holds. An answer_evaluation is told besides that its evaluation still waits, and how it can go on."
+	| error |
+	error := Dictionary new at: 'tag' put: aTag; at: 'text' put: aString; yourself.
+	(aCall toolName = 'answer_evaluation' ifTrue: [ aCall workspace waitingNow ] ifFalse: [ nil ]) ifNotNil: [ :waiting | error at: 'waiting' put: waiting ].
+	self fail: aCall error: error
 ]
 
 { #category : #registry }

@@ -8,8 +8,8 @@ description: >-
   manytalk test --project. Use first, before reading, changing, evaluating or testing code in a
   ManyTalk application project (a project.st at its root), and whenever a tool's reply is
   refused, stale, closed or not written, carries notices of other writers' changes, or is
-  dependenciesChanged, declined or awaitingApproval; and when the user asks for more workers, the
-  parallel executor or the JIT in the image.
+  dependenciesChanged, declined, awaitingApproval or evaluationWaiting; and when the user asks for
+  more workers, the parallel executor or the JIT in the image.
 allowed-tools:
   - mcp__plugin_manytalk_image__image_info
   - mcp__plugin_manytalk_image__inspect
@@ -132,6 +132,7 @@ Which tool for what:
 | see what the image printed | `transcript` (and an evaluation's own reply) |
 | test | `run_tests` in the image; `manytalk test --project .` from the shell |
 | see processes, actors, waits, the heap | `diagnostics` (`manytalk:diagnostics`) |
+| keep an evaluation at its error, and choose how it goes on | `evaluate` with `waitAtError: true`, then `answer_evaluation` (section 3) |
 | stop a running evaluation | `cancel_evaluation` (section 5) |
 | ask for a collection | `collect_garbage` |
 
@@ -159,6 +160,12 @@ Which tool for what:
 - One `evaluate` at a time per workspace: a second waits for the first. Other workspaces evaluate
   meanwhile, so subagents may each open their own. Browsing and `diagnostics` take the workspace
   optionally — pass it, so that the image tells the workspace when what it read changes.
+- **An evaluation can wait at its error** (`waitAtError: true`): it answers `waiting` with the error and
+  the choices, and `answer_evaluation` goes on with a `restart`, a `value`, the message once more
+  (`sendAgain`, after you saved the missing method in the same workspace) or `giveUp`. Ask for it when
+  the work so far is worth keeping, not for a probe you can repeat: until you answer, 600 s at most,
+  the workspace evaluates nothing else, and what the evaluation has borrowed or lent stays so. Read
+  [references/waiting.md](references/waiting.md) before the first use: the loop, when not, what ends it.
 - Doits compile as ManyTalk compiles everything: a plain temporary is assigned once
   (`| var t |` for one that changes), a class is a subclass of `IdentityObject` or `ValueObject`
   (`manytalk:language`). The compiler's message names the fix.
@@ -261,6 +268,8 @@ something unexpected.
 | `notFound` for a handle | Released (64 at most): evaluate again. |
 | `compileFailed`, or `evaluationFailed: CompilationError: …` | The compiler's message names the fix (`declare \| var t \|`, a parenthesised initialiser, …). |
 | `evaluationFailed` with a stack | The evaluation signalled an error; the stack lists the frames, innermost first. |
+| `evaluationWaiting` | An evaluation of this workspace waits at its error: the refusal names its number and the choices. Answer it with `answer_evaluation`, or `giveUp`. |
+| `evaluationNotWaiting` | Too late or a wrong number: `ended` says how that evaluation ended. Evaluate again if it is still needed. |
 | a warning that a file was not written or not deleted | Save again, or delete the named file by hand. |
 | a change listed as not written in `image_info` | Made by evaluation: save it through the tools, or let it go with the image. |
 | the server marked failed in `/mcp` | Its standard error says why; **Reconnect** builds a fresh image from the files (an attached server: the user restarts it). Everything written is in the files; objects and handles are gone. The plugin's server failed while an attached server runs is expected: use the attached server. |

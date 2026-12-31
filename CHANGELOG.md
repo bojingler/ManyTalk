@@ -132,11 +132,23 @@ them now: rename yours.
   1 to 86,400, and `EvaluationWaitSeconds` reads it. An error with nothing to choose ends the evaluation at once. An
   error that leaves a transaction has its work undone before the question comes (§18.2), and the program's own
   handlers inside are asked as always (§18.1). A reload shows the wait again. Without `waitAtError` nothing is
-  different. The page and the MCP tools do not offer it yet: [the web tools'
+  different. The page does not offer it yet: [the web tools'
   page](docs/use/web-tools.md#an-evaluation-that-waits-at-its-error) describes the operations. The change journal has a
   new kind of line, `choice`. **An older version stops reading a journal at the first such line** and recovers
   nothing that follows it, so think of the journal before you go back to 0.11 with a project in which such a choice
   was made.
+- **A coding agent keeps an evaluation at its error and chooses how it goes on** (D243, D267). The MCP tool `evaluate`
+  takes `waitAtError`: at an error that leaves a choice the call answers `waiting` with the error, the stack and the
+  choices, and no call stays open. The new tool `answer_evaluation` goes on with a restart, a value, the message once
+  more, for instance after `save_method` of the missing method, or gives up; it answers as `evaluate` does, the next wait
+  included. The toolset stays 2, and replies without `waitAtError` are as before, byte for byte. Meanwhile the workspace
+  counts as busy and refuses what needs its evaluator with `evaluationWaiting`; that refusal and `image_info` name the
+  choices, so an agent that lost the first reply can go on. The notice gate holds an answer as it holds an evaluation,
+  but never giving up. A cancel that comes after its call was answered, or that is another call's, leaves the evaluation
+  waiting. An agent's evaluation cannot set `EvaluationWaitSeconds`, which is the image's own (D143): a person does, in the
+  browser. The plugin's workflow skill teaches when to ask for the wait and when not, with examples that
+  `tools/plugin_check.py` runs against a server; [Claude
+  Code](docs/use/claude-code.md#an-evaluation-that-waits-at-its-error) has a paragraph for people.
 - **`MessageNotUnderstood >> sendAgain`** sends the message once more, at the place where it failed, and its answer is
   the value of the send. A handler that has seen to the missing method uses it in place of `resume:`. After it the
   handler is asked again if the message is still not understood.

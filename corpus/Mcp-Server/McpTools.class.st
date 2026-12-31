@@ -1,6 +1,6 @@
-"The MCP endpoint's tool table, toolset 1 (ADR-035 E.1, E.2, E.10; slice WS-MC1a): one row per tool, each a ToolSession operation or two renamed to the tool's schema, or the endpoint's own. A new operation of the browser becomes a tool by one row here and one method of McpEndpoint, so the browser and an agent never disagree on what an operation does.
+"The MCP endpoint's tool table, toolset 2 (ADR-035 E.1, E.2, E.10; slice WS-MC1a): one row per tool, each a ToolSession operation or two renamed to the tool's schema, or the endpoint's own. A new operation of the browser becomes a tool by one row here and one method of McpEndpoint, so the browser and an agent never disagree on what an operation does.
 
-A row (rows) is { name. title. kind. hints. profile. handler. description. properties. required }: the tool's name (snake_case, MCP's character set), its title; kind #endpoint (answered by McpEndpoint itself: the workspaces, the transcript, image_info), #session (answered by the endpoint's own ToolSession, which evaluates nothing: browsing, the code changes, the diagnostics) or #workspace (answered by the durable session of the workspace its handle names: evaluate, inspect, release, run_tests); hints, the annotations stated true among #readOnly, #destructive and #idempotent — every tool states all four, openWorldHint false: the image reaches nothing beyond the host's grants (D.6); profile #read when the read-only profile lists the tool (D.5: browsing, the transcript, image_info, the diagnostics), #all otherwise; handler, the McpEndpoint selector that answers a call; the description the model reads; the properties, each { name. type. description } with type #string, #integer, #boolean, #integers, #strings, #methods or an Array of the strings an enum allows; and the names required. Tools are listed in this order, which never depends on anything but the release (E.10: deterministic). toolset is 1: a tool or an optional argument added keeps it; a tool removed or renamed, an argument made required or a result's shape changed increments it, with a CHANGELOG line.
+A row (rows) is { name. title. kind. hints. profile. handler. description. properties. required }: the tool's name (snake_case, MCP's character set), its title; kind #endpoint (answered by McpEndpoint itself: the workspaces, the transcript, image_info), #session (answered by the endpoint's own ToolSession, which evaluates nothing: browsing, the code changes, the diagnostics) or #workspace (answered by the durable session of the workspace its handle names: evaluate, answer_evaluation, inspect, release, run_tests); hints, the annotations stated true among #readOnly, #destructive and #idempotent — every tool states all four, openWorldHint false: the image reaches nothing beyond the host's grants (D.6); profile #read when the read-only profile lists the tool (D.5: browsing, the transcript, image_info, the diagnostics), #all otherwise; handler, the McpEndpoint selector that answers a call; the description the model reads; the properties, each { name. type. description } with type #string, #integer, #boolean, #integers, #strings, #integersOrNulls, #stringsOrNulls, #methods or an Array of the strings an enum allows; and the names required. Tools are listed in this order, which never depends on anything but the release (E.10: deterministic). toolset is 2 since slice WS-MV3 (below): a tool or an optional argument added keeps it; a tool removed or renamed, an argument made required or a result's shape changed increments it, with a CHANGELOG line.
 
 Slice WS-MC2 added run_tests (#workspace: test.run in the workspace's evaluator, ADR-035 E.3), with no hint true — it may change the image, and runs again —, to toolset 1 (a tool added keeps it); slice WS-RJ1 adds recovery's four (ADR-035 J.4, J.5, J.7; #endpoint, toolset 1 kept): checkpoint, an end intent that closes the unit at the next quiet point, idempotent, answering no content (J.5: a hook's answer adds nothing to the context), whose backgroundTasks takes a count, a list or a JSON text (type #tasks), listed in the read-only profile too — it writes the journal, never code —, so that the plugin's hooks reach it there; replay_entry and replay_unit, which apply what a recovery offered, each checked against its target; and rewind_image, which rebuilds the image from a unit's files and restarts it.
 
@@ -10,7 +10,9 @@ Slice WS-MV5 (ADR-035 K.8; the administrator's decision D140, K7 (a)) adds adopt
 
 Slice WS-K42 (ADR-035 K.4 item 3) lets define_package take the base list_packages answered, which redefines the package — its requirements and comment, an argument left out keeping the record's —: an argument's meaning added, toolset 2 kept.
 
-Slice WS-K43 (ADR-021 C.5, C.6; section 28.6.2) words two descriptions anew, no schema changed (toolset 2 kept): class_references answers apart, under retired, the methods still compiled against a removed class of the name, and remove_class's reply counts the methods that still refer to the removed class."
+Slice WS-K43 (ADR-021 C.5, C.6; section 28.6.2) words two descriptions anew, no schema changed (toolset 2 kept): class_references answers apart, under retired, the methods still compiled against a removed class of the name, and remove_class's reply counts the methods that still refer to the removed class.
+
+An evaluation that waits at its error (the administrator's decisions D243 and D267): evaluate takes waitAtError, and answer_evaluation (#workspace) says how the evaluation goes on, toolset 2 kept: an optional argument and a tool added."
 Class {
 	#name : #McpTools,
 	#superclass : #ValueObject,
@@ -41,7 +43,7 @@ McpTools class >> operationOfView: aView [
 
 { #category : #table }
 McpTools class >> rows [
-	"Every tool of toolset 1, in the order tools/list answers them."
+	"Every tool of the toolset, in the order tools/list answers them."
 	| workspace optionalWorkspace writingWorkspace side |
 	workspace := #('workspace' #string 'The workspace handle open_workspace answered. Its notices — other writers'' changes to code it read or watches — head the reply.').
 	optionalWorkspace := #('workspace' #string 'Optional, but pass it: the workspace handle, so that what this call reads is registered and the workspace is told when another writer changes it (its notices head every reply naming it).').
@@ -58,9 +60,13 @@ McpTools class >> rows [
 			'Close a workspace: its running evaluation is cancelled and its inspected objects released; its handle answers closed afterwards.'.
 			{ workspace }. #('workspace') }.
 		{ 'evaluate'. 'Evaluate Smalltalk'. #workspace. #(#destructive). #all. #evaluate:.
-			'Evaluate a Smalltalk expression in a workspace and answer its print string (cut at 10 000 characters), its class and a handle for a value with state, with the compiler''s warnings and the transcript written meanwhile; a failure answers its text and logical stack. With arguments the source is a block, [:shape | shape area], valued with the objects of those handles. Each evaluation is one turn of the workspace''s evaluator actor: an owner-bound object an earlier evaluation made (a Task, a Future, an ActorControl) is refused in a later one with OwnershipError, and a request to Actor current — the evaluator itself — waits until the limit. Held while the workspace has notices not yet delivered. Never change code here: use the code tools, whose changes are written to the files.'.
-			{ workspace. #('source' #string 'The Smalltalk expression, or with arguments a block taking them.'). #('arguments' #integers 'Optional: handles of this workspace''s objects, the block''s arguments.'). #('timeoutSeconds' #integer 'Optional: the limit, 60 seconds by default; the evaluation is cancelled when it passes.') }.
+			'Evaluate a Smalltalk expression in a workspace and answer its print string (cut at 10 000 characters), its class and a handle for a value with state, with the compiler''s warnings and the transcript written meanwhile; a failure answers its text and logical stack, or with waitAtError waits until answer_evaluation says how it goes on. With arguments the source is a block, [:shape | shape area], valued with the objects of those handles. Each evaluation is one turn of the workspace''s evaluator actor: an owner-bound object an earlier evaluation made (a Task, a Future, an ActorControl) is refused in a later one with OwnershipError, and a request to Actor current — the evaluator itself — waits until the limit. Held while the workspace has notices not yet delivered. Never change code here: use the code tools, whose changes are written to the files.'.
+			{ workspace. #('source' #string 'The Smalltalk expression, or with arguments a block taking them.'). #('arguments' #integers 'Optional: handles of this workspace''s objects, the block''s arguments.'). #('waitAtError' #boolean 'Optional, false by default: true lets the evaluation wait at an error that leaves a choice instead of ending with it. The reply then has waiting, and answer_evaluation says how it goes on.'). #('timeoutSeconds' #integer 'Optional: the limit, 60 seconds by default; the evaluation is cancelled when it passes.') }.
 			#('workspace' 'source') }.
+		{ 'answer_evaluation'. 'Answer a waiting evaluation'. #workspace. #(#destructive). #all. #answerEvaluation:.
+			'Say how an evaluation goes on that waits at its error: evaluate with waitAtError true answered waiting { number, text, stack, restarts, resumable, sendAgain, borrows, secondsLeft }, and the evaluation stands at the error with nothing unwound. choice is restart (run the restart named restart, one of waiting''s restarts, with parameterCount arguments), value (only if resumable: one argument takes the place of what failed), sendAgain (only if sendAgain: the message is sent once more; save the missing method first, with save_method) or giveUp (the evaluation ends with its error, as without waitAtError). An argument is the literal of a number or a String in sources, or an object of this workspace in handles; nothing is evaluated. Answers as evaluate does: the value, the failure, or waiting again under a new number. A choice that does not fit is refused, and the evaluation waits on. It gives up by itself when secondsLeft have passed; a choice after that is evaluationNotWaiting. Until then evaluate, inspect, release and run_tests of this workspace are refused evaluationWaiting, while the browsing and code tools work. Held while the workspace has notices not yet delivered, except giveUp.'.
+			{ workspace. #('number' #integer 'The number waiting has.'). #('choice' #('restart' 'value' 'sendAgain' 'giveUp') 'How the evaluation goes on.'). #('restart' #string 'With the choice restart: the restart''s name, as waiting lists it.'). #('sources' #stringsOrNulls 'Optional: the arguments as literals, each a number or a String as Smalltalk writes it: 42, -1.5, ''a text''. A name or an expression is refused. null where handles has the argument.'). #('handles' #integersOrNulls 'Optional: the arguments as handles of this workspace''s objects, null where sources has the argument.'). #('timeoutSeconds' #integer 'Optional: the limit of what runs after the choice, 60 seconds by default; the evaluation is cancelled when it passes.') }.
+			#('workspace' 'number' 'choice') }.
 		{ 'inspect'. 'Inspect an object'. #workspace. #(#readOnly #idempotent). #all. #inspect:.
 			'Inspect an object a workspace holds: its class, kind, hashes and descriptor, its fields with handles, a page of its indexed elements and its owner (a diagnostic).'.
 			{ workspace. #('handle' #integer 'The object''s handle, from evaluate or an earlier inspect.'). #('from' #integer 'Optional: the first indexed element, 1 by default.'). #('limit' #integer 'Optional: how many elements, 64 by default, at most 256.') }.
@@ -242,6 +248,8 @@ McpTools class >> schemaOfType: aType description: aString [
 			aType == #boolean ifTrue: [ schema at: 'type' put: 'boolean' ].
 			aType == #integers ifTrue: [ schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new at: 'type' put: 'integer'; yourself) ].
 			aType == #strings ifTrue: [ schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new at: 'type' put: 'string'; yourself) ].
+			aType == #integersOrNulls ifTrue: [ schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new at: 'type' put: #('integer' 'null'); yourself) ].
+			aType == #stringsOrNulls ifTrue: [ schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new at: 'type' put: #('string' 'null'); yourself) ].
 			aType == #methods ifTrue: [
 				schema at: 'type' put: 'array'; at: 'items' put: (Dictionary new
 					at: 'type' put: 'object';
@@ -298,6 +306,8 @@ McpTools class >> value: anObject fits: aType [
 	aType == #boolean ifTrue: [ ^ anObject == true or: [ anObject == false ] ].
 	aType == #integers ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | self isPlainInteger: each ] ] ].
 	aType == #strings ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | each isKindOf: String ] ] ].
+	aType == #integersOrNulls ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | each isNil or: [ self isPlainInteger: each ] ] ] ].
+	aType == #stringsOrNulls ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | each isNil or: [ each isKindOf: String ] ] ] ].
 	aType == #methods ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | each isKindOf: Dictionary ] ] ].
 	aType == #items ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | each isKindOf: Dictionary ] ] ].
 	aType == #bases ifTrue: [ ^ (anObject isKindOf: Dictionary) and: [ anObject notEmpty and: [ anObject values allSatisfy: [ :each | each isKindOf: String ] ] ] ].
@@ -325,7 +335,7 @@ McpTools class >> inRefusal: aName [
 { #category : #checking }
 McpTools class >> sizeOfLongNameIn: aValue of: aKey [
 	"The size of the first name in aValue, the argument aKey, that is longer than nameLimit, or nil. Everything is a name but the arguments that hold a text of any length: source text, comments and the background tasks. A longer one names nothing, and a tool that looked for it would search, print and send it in the endpoint's turn."
-	(#('source' 'definition' 'comment' 'backgroundTasks') includes: aKey) ifTrue: [ ^ nil ].
+	(#('source' 'sources' 'definition' 'comment' 'backgroundTasks') includes: aKey) ifTrue: [ ^ nil ].
 	(aValue isKindOf: String) ifTrue: [ ^ aValue size > self nameLimit ifTrue: [ aValue size ] ifFalse: [ nil ] ].
 	aValue isArray ifTrue: [
 		aValue do: [ :each | (self sizeOfLongNameIn: each of: aKey) ifNotNil: [ :size | ^ size ] ].
@@ -343,6 +353,8 @@ McpTools class >> wordOf: aType [
 	aType isArray ifTrue: [ ^ 'one of ', (aType inject: '' into: [ :text :each | text isEmpty ifTrue: [ each ] ifFalse: [ text, ', ', each ] ]) ].
 	aType == #integers ifTrue: [ ^ 'an array of integers of at most 64 bits' ].
 	aType == #strings ifTrue: [ ^ 'an array of strings' ].
+	aType == #integersOrNulls ifTrue: [ ^ 'an array of integers of at most 64 bits, or null' ].
+	aType == #stringsOrNulls ifTrue: [ ^ 'an array of strings, or null' ].
 	aType == #methods ifTrue: [ ^ 'an array of { side, source, category, base } objects' ].
 	aType == #items ifTrue: [ ^ 'an array of { class, side, selector } or { package } objects' ].
 	aType == #bases ifTrue: [ ^ 'an object of at least one selector, each its base' ].

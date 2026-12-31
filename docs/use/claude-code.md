@@ -356,7 +356,7 @@ workflow's proof, exactly `manytalk test --project .`. No rule for `git status` 
 Claude Code runs its read-only git commands without asking, and a prefix rule such as
 `Bash(git diff*)` would also allow `git difftool -x <command>`, which runs any command, and
 `git diff --output=<file>`, which writes any file — for everyone who clones the project.
-`evaluate`, `run_tests`, `open_workspace`, `watch`, `unwatch`, the replays, the rewind and every
+`evaluate`, `answer_evaluation`, `run_tests`, `open_workspace`, `watch`, `unwatch`, the replays, the rewind and every
 code change keep asking unless you allow them too; section 8 says what allowing them grants. An
 allow rule never answers the image's own approval dialog (section 12): that one is yours.
 
@@ -851,6 +851,15 @@ The workflow skill teaches it; this is its outline (ADR-035 F).
   `lowSpace` shows the present state. The workflow skill tells you once on `low space`, and on
   `critical` that a larger `--heap-limit` at the next start or less held in the image would help,
   acting on neither unasked.
+- <a id="an-evaluation-that-waits-at-its-error"></a>**An evaluation that waits at its error** (decisions
+  D243 and D267). When Claude evaluates with `waitAtError`, an error that leaves a choice does not end the evaluation. Claude is told the error, its stack and the choices, and answers with
+  `answer_evaluation`: a restart that the code offers, a value in place of what failed, the message once more after Claude
+  has written the missing method, or giving up. So a long computation survives a missing method. Claude Code asks you
+  before each answer, as before each evaluation, unless you allow the tool. Meanwhile that workspace evaluates nothing
+  else; everything else goes on. After ten minutes without an answer the evaluation gives up. To give Claude more time,
+  evaluate `Smalltalk at: #EvaluationWaitSeconds put: 1800` in the browser's workspace: the setting is yours, and an
+  evaluation of Claude's cannot change it. In the browser you see that the workspace evaluates and can end it with
+  **Cancel…**; you cannot choose for Claude there. Your own handlers inside the program are asked first, as always.
 - **Close a unit** when a piece of work is done: `checkpoint`, which the plugin's hooks also call
   at every turn's end, snapshots the project's files into the change journal (section 11).
 - **A stop or a crash** loses the image's state alone — objects, workspaces, handles, changes made
@@ -886,7 +895,8 @@ Toolset 2. `?` marks an optional argument; the hints are the tools' own annotati
 | `image_info` | — | read-only, idempotent | Image information |
 | `open_workspace` | `client`?, `name`? | — | Open a workspace |
 | `close_workspace` | `workspace` | destructive, idempotent | Close a workspace |
-| `evaluate` | `workspace`, `source`, `arguments`?, `timeoutSeconds`? | destructive | Evaluate Smalltalk |
+| `evaluate` | `workspace`, `source`, `arguments`?, `timeoutSeconds`?, `waitAtError`? | destructive | Evaluate Smalltalk |
+| `answer_evaluation` | `workspace`, `number`, `choice`, `handles`?, `restart`?, `sources`?, `timeoutSeconds`? | destructive | Answer a waiting evaluation |
 | `inspect` | `workspace`, `handle`, `from`?, `limit`? | read-only, idempotent | Inspect an object |
 | `release` | `workspace`, `handles` | idempotent | Release handles |
 | `transcript` | `since`? | read-only, idempotent | Read the transcript |
@@ -940,11 +950,11 @@ until a session shows it; typing `@` lists the resources beside the files, searc
 from the menu. In `claude -p` a mention stays plain text.
 
 **Limits** (E.4, E.6). `evaluate` stops at its `timeoutSeconds`, 60 by default and at most 1 500
-over stdio, 240 attached; `run_tests` limits each test to 10 s by default. An evaluation's print
+over stdio, 240 attached, and so does what runs after an `answer_evaluation`; `run_tests` limits each test to 10 s by default. An evaluation's print
 string is cut at 10 000 characters; lists come a hundred at a time. `export_tonel` declares a result
 of up to 200 000 characters, above Claude Code's 50 000 at which it saves a result to a file. A name
 in a call — a class, a selector, a package, a path, a handle, a `base` — has at most 4 096 characters;
-`source`, `definition`, `comment` and `backgroundTasks` have no limit but the message's 1 MiB. A
+`source`, `sources`, `definition`, `comment` and `backgroundTasks` have no limit but the message's 1 MiB. A
 number, and a request's `id`, has at most 64 bits.
 
 **What a limit cannot end.** A limit, like every cancel, lets the cleanup of an `ensure:` that has
@@ -1006,7 +1016,7 @@ cannot rebind to the server.
 
 **The allow rules** (D.6) of section 3.6 let the read-only tools run without asking; every other
 tool asks ([Claude Code's permissions](https://code.claude.com/docs/en/permissions)). Allowing
-`evaluate` — or `mcp__plugin_manytalk_image__*` — gives Claude the image without a prompt: any
+`evaluate` or `answer_evaluation` — or `mcp__plugin_manytalk_image__*` — gives Claude the image without a prompt: any
 code, any of its process's authority, the application's files written. Allow by tool, in the
 project's `.claude/settings.json` for the team or `.claude/settings.local.json` for yourself.
 
@@ -1101,6 +1111,7 @@ headers is unconfirmed: treat a debug log of an attached session as holding the 
 | `manytalk mcp header` prints a token, yet `/mcp` refuses it | A server ended without its clean stop left a token file whose holder cannot be told — a server of manytalk 0.7.0 or earlier; each start names such a file (`left <file>: which process wrote it cannot be told`). Remove it once no server of that port runs; the next start on the port replaces it too. Meanwhile whatever listens on the port would receive the client's requests. |
 | A call moves to the background, or ends naming a limit | Claude Code moves a call still running after two minutes to a background task; the image ends an evaluation at its `timeoutSeconds` (60 s by default) and a test at its limit, with a reply naming the limit. Give a longer limit for known long work; a `cancel_evaluation` or **Cancel…** in the browser ends one at once. |
 | `evaluatorBusy`, or `stillRunning` in a reply | An evaluation or a test was asked to stop and still runs, perhaps in the cleanup of an `ensure:`, which nothing cuts off (section 7, Limits). Go on in another workspace, or ask it to stop again with `cancel_evaluation`; the workspace is free again once it ends. If it never does, close the workspace; the process ends with the image. |
+| `evaluationWaiting` | An evaluation in that workspace waits at its error (section 6). The refusal names the choices, and Claude answers with `answer_evaluation`; or end it with **Cancel…** in the browser. |
 | A result saved to a file | Claude Code keeps a result over 50 000 characters in a file the model reads on demand: ask for less (a class rather than a package), or let Claude read the file. |
 | Standard error: `the image runs in process <pid> (supervised by process <pid>)` | The two processes of one server (section 11): the first holds the channel, the lock and, attached, the port and the tokens; the second serves the image. End the first to stop both; ending the second alone is a crash, which the first recovers from. |
 | Windows: the last Transcript lines missing, a lock taken over at the next start | Claude Code's stop ends the process 300 ms after closing its input (section 4); nothing written is lost. |

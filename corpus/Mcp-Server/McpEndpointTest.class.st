@@ -1,6 +1,6 @@
 "The MCP endpoint over a recording channel, in both eras (ADR-035 C.2, C.4, D.5, E, J.9; slice WS-MC1a): each test builds an McpEndpoint over an McpRecordingTransport, hands it JSON-RPC texts as a carrier would (receive:, receive:exchange:session:) and serves it slice by slice (serveSlice) until the replies it waits for are sent, the workspaces' front processes and evaluators running meanwhile; tearDown stops the endpoint, closing every workspace.
 
-Covered: server/discover — every revision served, the capabilities, the identity in _meta, the instructions within their bound, the caching hints —; an unsupported version (-32022 with the supported ones), a modern request without client capabilities and one with neither era's marks (-32602), an unknown method (-32601), malformed messages; the legacy era — initialize negotiating a revision, notifications/initialized answered with nothing, its results without the modern fields, a resource not found as -32002 —; the tool table — deterministic, every name valid, every tool stating its four hints —, unknown tools and arguments that do not fit; the read-only profile listing and answering only what reads; workspaces — opened and closed by handle, a missing, unknown or closed handle a tool error naming the fix, evaluate, inspect and release, evaluate's arguments and the print string's cut, two workspaces evaluating side by side, their rows in the Processes view with the role mcp, the bound with the least recently used idle workspace closed and the refusal naming them, the idle close —; cancellation — the client's cancel ending a held evaluation with nothing sent for it, two legacy sessions' equal ids kept apart, a timeout answered as a tool error naming the limit, with progress meanwhile —; the code tools on their bases and with their workspace (toolset 2), the changes of other writers to what a workspace read heading its next reply as notices and its own not; the transcript's buffer and evaluate's pieces; the changes made by evaluation listed as not written and taken off the list by a save through the tools; the resources; the calls in flight and the quiet points; and the change journal's one seam — every change record the notifier publishes and every apply through the tools reaching the recorder, the code change's entry paired with its files entry, an evaluation's entry carrying its workspace, the stub reader treating a code change without its files entry as unattributed, and the code-modification primitives and applyIn: sent from the sanctioned methods alone. Since slice WS-MC1b: a transcript text longer than a page read to its end, image_info counting the gap its own reply reports, and a browser tab's cancel handed to the workspace's session. Since slice WS-K31: run_tests' progress naming the test that runs next, never one that already ended, over McpRunTestsFixture's slow names. Since slice WS-MV3 (ADR-035 K.4; the administrator's decision D140): the notice gate holding a code call until the notices are delivered; watch and unwatch; the approval of a write that replaces another writer's version in both eras — 2026-07-28's input_required with its single-use requestState, the legacy era's elicitation/create request and the client's response, a client that cannot be asked — and as a task (tasks/get, tasks/update, tasks/cancel) holding the workspace's other writes; the watch task completing with the notices it does not deliver, cancelled, refused without the extension; the hook's notices tool; image_info's write grant under the read-only profile; the dialog's difference. Since slice WS-K51 the cancel tests cancel an evaluation held at its checkpoint (serveUntilHeldAt:), not one whose pid is only recorded, which a cancel could end before the checkpoint. Slice WS-LIM: a cleanup that never ends (LastingCleanupFixture, waiting and computing) beside evaluate's and inspect's limits, the client's cancel, close_workspace, the stop, a test run and its cap, one that ends within the grace, and an evaluation a second cancel ends; every other test gives a cancelled turn two minutes (setUp), so that a busy machine changes no reply. Each test that changes code works on McpEndpointFixture under selectors of its own and removes them again."
+Covered: server/discover — every revision served, the capabilities, the identity in _meta, the instructions within their bound, the caching hints —; an unsupported version (-32022 with the supported ones), a modern request without client capabilities and one with neither era's marks (-32602), an unknown method (-32601), malformed messages; the legacy era — initialize negotiating a revision, notifications/initialized answered with nothing, its results without the modern fields, a resource not found as -32002 —; the tool table — deterministic, every name valid, every tool stating its four hints —, unknown tools and arguments that do not fit; the read-only profile listing and answering only what reads; workspaces — opened and closed by handle, a missing, unknown or closed handle a tool error naming the fix, evaluate, inspect and release, evaluate's arguments and the print string's cut, two workspaces evaluating side by side, their rows in the Processes view with the role mcp, the bound with the least recently used idle workspace closed and the refusal naming them, the idle close —; cancellation — the client's cancel ending a held evaluation with nothing sent for it, two legacy sessions' equal ids kept apart, a timeout answered as a tool error naming the limit, with progress meanwhile —; the code tools on their bases and with their workspace (toolset 2), the changes of other writers to what a workspace read heading its next reply as notices and its own not; the transcript's buffer and evaluate's pieces; the changes made by evaluation listed as not written and taken off the list by a save through the tools; the resources; the calls in flight and the quiet points; and the change journal's one seam — every change record the notifier publishes and every apply through the tools reaching the recorder, the code change's entry paired with its files entry, an evaluation's entry carrying its workspace, the stub reader treating a code change without its files entry as unattributed, and the code-modification primitives and applyIn: sent from the sanctioned methods alone. Since slice WS-MC1b: a transcript text longer than a page read to its end, image_info counting the gap its own reply reports, and a browser tab's cancel handed to the workspace's session. Since slice WS-K31: run_tests' progress naming the test that runs next, never one that already ended, over McpRunTestsFixture's slow names. Since slice WS-MV3 (ADR-035 K.4; the administrator's decision D140): the notice gate holding a code call until the notices are delivered; watch and unwatch; the approval of a write that replaces another writer's version in both eras — 2026-07-28's input_required with its single-use requestState, the legacy era's elicitation/create request and the client's response, a client that cannot be asked — and as a task (tasks/get, tasks/update, tasks/cancel) holding the workspace's other writes; the watch task completing with the notices it does not deliver, cancelled, refused without the extension; the hook's notices tool; image_info's write grant under the read-only profile; the dialog's difference. Since slice WS-K51 the cancel tests cancel an evaluation held at its checkpoint (serveUntilHeldAt:), not one whose pid is only recorded, which a cancel could end before the checkpoint. Slice WS-LIM: a cleanup that never ends (LastingCleanupFixture, waiting and computing) beside evaluate's and inspect's limits, the client's cancel, close_workspace, the stop, a test run and its cap, one that ends within the grace, and an evaluation a second cancel ends; every other test gives a cancelled turn two minutes (setUp), so that a busy machine changes no reply. An evaluation that waits at its error (D243, D267): each choice, the reply and the refusals that name the choices, what else a workspace answers meanwhile, the gate, two answers at once, how a wait that is over ended, the journal, and what each cancel ends (late, of a later call, of a call whose evaluation begins to wait). Each test that changes code works on McpEndpointFixture under selectors of its own and removes them again."
 Class {
 	#name : #McpEndpointTest,
 	#superclass : #TestCase,
@@ -163,6 +163,7 @@ McpEndpointTest >> checkNamesOf: aRow property: aProperty into: texts [
 		at: #string put: { [ :text | text ] };
 		at: #tasks put: { [ :text | text ] };
 		at: #strings put: { [ :text | { 'a'. text } ] };
+		at: #stringsOrNulls put: { [ :text | { nil. text } ] };
 		at: #items put: { [ :text | { Dictionary new at: 'class' put: text; yourself } ] };
 		at: #bases put: { [ :text | Dictionary new at: 'a' put: text; yourself ]. [ :text | Dictionary new at: text put: 'a'; yourself ] };
 		at: #methods put: { [ :text | { Dictionary new at: 'source' put: (String new: 5000 withAll: $a); at: 'category' put: text; yourself } ] };
@@ -371,7 +372,7 @@ McpEndpointTest >> testANameLongerThanAnyIsRefusedBeforeItIsLookedFor [
 	texts := OrderedCollection new.
 	McpTools rows do: [ :row | (row at: 8) do: [ :property |
 		self checkNamesOf: row property: property into: texts ] ].
-	self assert: #('backgroundTasks' 'comment' 'definition' 'source') asArray equals: (texts asSet asArray sorted: [ :a :b | a <= b ]).
+	self assert: #('backgroundTasks' 'comment' 'definition' 'source' 'sources') asArray equals: (texts asSet asArray sorted: [ :a :b | a <= b ]).
 	result := self call: 'describe_class' arguments: (Dictionary new at: 'class' put: (String new: 4097 withAll: $a); yourself).
 	self assert: true equals: (result at: 'isError').
 	self assert: 'badRequest' equals: (((self structured: result) at: 'error') at: 'tag').
@@ -4992,4 +4993,425 @@ McpEndpointTest >> testALowSpaceNoticeReachesAWorkspaceHoldingItsLimitOfNotices 
 	self assert: #('critical') asArray equals: ((workspace pendingNotices select: [ :each | (each at: 'kind') = 'lowSpace' ]) collect: [ :each | each at: 'state' ]) asArray.
 	self assert: CodeDependent noticeLimit + 1 equals: workspace pendingNotices size ]
 		ensure: [ endpoint stubLowSpace: nil ]
+]
+
+{ #category : #'support - waiting evaluations' }
+McpEndpointTest >> evaluateWaiting: aSource in: aHandle [
+	"evaluate's result with waitAtError, which waits: { result. what waiting says }."
+	| result |
+	result := self call: 'evaluate' arguments: (Dictionary new at: 'workspace' put: aHandle; at: 'source' put: aSource; at: 'waitAtError' put: true; yourself).
+	^ { result. self waitingOf: result }
+]
+
+{ #category : #'support - waiting evaluations' }
+McpEndpointTest >> waitingOf: aResult [
+	"What a result, no tool error, says of the evaluation that waits."
+	self assert: false equals: (aResult at: 'isError').
+	^ (self structured: aResult) at: 'waiting' ifAbsent: [ self fail: 'the evaluation does not wait: ', (self text: aResult) ]
+]
+
+{ #category : #'support - waiting evaluations' }
+McpEndpointTest >> answerArguments: aChoice number: anInteger in: aHandle with: somePairs [
+	| arguments |
+	arguments := Dictionary new at: 'workspace' put: aHandle; at: 'number' put: anInteger; at: 'choice' put: aChoice; yourself.
+	somePairs pairsDo: [ :key :value | arguments at: key put: value ].
+	^ arguments
+]
+
+{ #category : #'support - waiting evaluations' }
+McpEndpointTest >> answer: aChoice number: anInteger in: aHandle with: somePairs [
+	"answer_evaluation's result."
+	^ self call: 'answer_evaluation' arguments: (self answerArguments: aChoice number: anInteger in: aHandle with: somePairs)
+]
+
+{ #category : #'support - waiting evaluations' }
+McpEndpointTest >> printed: aResult [
+	"The print string of a result that is a value."
+	self assert: false equals: (aResult at: 'isError').
+	^ (self structured: aResult) at: 'printString' ifAbsent: [ self fail: 'no value: ', (self text: aResult) ]
+]
+
+{ #category : #'support - waiting evaluations' }
+McpEndpointTest >> limitWaitsTo: aSeconds during: aBlock [
+	"aBlock with the image's limit of a wait bound to aSeconds."
+	| kept |
+	kept := Smalltalk at: EvaluationWait limitName.
+	Smalltalk at: EvaluationWait limitName put: aSeconds.
+	^ aBlock ensure: [ Smalltalk at: EvaluationWait limitName put: kept ]
+]
+
+{ #category : #'support - waiting evaluations' }
+McpEndpointTest >> sleepServingUntil: aBlock [
+	"serveUntil: without a bound of its own, for a condition that time brings, by sleeping, in which the reference executor's clock moves."
+	[ aBlock value ] whileFalse: [
+		endpoint serveSlice.
+		SystemClock sleepMillis: 1 ]
+]
+
+{ #category : #'support - waiting evaluations' }
+McpEndpointTest >> unservedUntil: aBlock [
+	"Wait until aBlock is true while the endpoint is not served: what a workspace's session answers meanwhile it finds afterwards, all of it."
+	1 to: 20000 do: [ :i |
+		aBlock value ifTrue: [ ^ self ].
+		SystemClock sleepMillis: 1 ].
+	self fail: 'the awaited condition never held: ', self state
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testAnEvaluationWaitsAtItsErrorAndGoesOnWithAValue [
+	"D243, D267: evaluate with waitAtError answers at once, no tool error, with what there is to know and to choose, in structuredContent and in the text, and the transcript written before; no call is in flight while it waits. A value goes on, and the reply is the evaluation's value; with a second error it is the next wait, under a new number."
+	| handle waits var waiting next |
+	handle := self open: 'waits'.
+	waits := self evaluateWaiting: 'Transcript show: ''asked''; cr. [ #(3 0) collect: [ :each | 6 / each ] ] withRestart: #skip report: ''Answer nothing'' do: [ #() ]' in: handle.
+	waiting := waits at: 2.
+	self assert: endpoint isQuiet.
+	self assert: #('transcript' 'waiting') asArray equals: (self structured: (waits at: 1)) keys asSortedCollection asArray.
+	self assert: #('borrows' 'number' 'restarts' 'resumable' 'secondsLeft' 'sendAgain' 'stack' 'text') asArray equals: waiting keys asSortedCollection asArray.
+	self assert: 1 equals: (waiting at: 'number').
+	self assert: 'division by zero' equals: (waiting at: 'text').
+	self assert: true equals: (waiting at: 'resumable').
+	self assert: false equals: (waiting at: 'sendAgain').
+	self assert: 0 equals: (waiting at: 'borrows').
+	self assert: ((waiting at: 'secondsLeft') between: 500 and: 600).
+	self assert: 'skip' equals: ((waiting at: 'restarts') first at: 'name').
+	self assert: 1 equals: (waiting at: 'restarts') size.
+	self assert: '/' equals: ((waiting at: 'stack') first at: 'selector').
+	self assert: ((((self structured: (waits at: 1)) at: 'transcript') at: 'text') includesSubstring: 'asked').
+	#('The evaluation waits under number 1: division by zero' 'in SmallInteger >> /' 'choice "restart", restart "skip", no arguments — Answer nothing' 'choice "value", 1 argument' 'choice "giveUp"' 'number: 1' 'asked') do: [ :part |
+		self assert: ((self text: (waits at: 1)) includesSubstring: part) description: part ].
+	self deny: ((self text: (waits at: 1)) includesSubstring: 'choice "sendAgain"').
+	self assert: '#(2 7)' equals: (self printed: (self answer: 'value' number: 1 in: handle with: #('sources' #('7')))).
+	waiting := (self evaluateWaiting: '(1 / 0) + (2 / 0)' in: handle) at: 2.
+	next := self waitingOf: (self answer: 'value' number: (waiting at: 'number') in: handle with: #('sources' #('40'))).
+	self assert: (waiting at: 'number') + 1 equals: (next at: 'number').
+	self assert: '42' equals: (self printed: (self answer: 'value' number: (next at: 'number') in: handle with: #('sources' #('2')))).
+	self assert: '7' equals: (self printed: (self evaluate: '3 + 4' in: handle))
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testAWaitingEvaluationGoesOnWithARestartAndGivesUp [
+	"A restart takes its arguments from sources and handles, null holding the place of the one in the other. giveUp answers what evaluate without waitAtError answers, but for the transcript's cursor."
+	| handle object var waiting plain given |
+	handle := self open: 'restart'.
+	object := (self structured: (self evaluate: 'OrderedCollection with: 1' in: handle)) at: 'object'.
+	waiting := (self evaluateWaiting: '[ Error signal: ''in the middle'' ] withRestart: #use report: ''Use two objects'' do: [ :a :b | { a. b } ]' in: handle) at: 2.
+	self assert: false equals: (waiting at: 'resumable').
+	self assert: 2 equals: ((waiting at: 'restarts') first at: 'parameterCount').
+	self assert: '#(''a text'' an OrderedCollection(1))'
+		equals: (self printed: (self answer: 'restart' number: (waiting at: 'number') in: handle with: { 'restart'. 'use'. 'sources'. { '''a text'''. nil }. 'handles'. { nil. object } })).
+	plain := self evaluate: '#(1 2) third' in: handle.
+	waiting := (self evaluateWaiting: '[ #(1 2) third ] withRestart: #zero do: [ 0 ]' in: handle) at: 2.
+	self assert: 'evaluationFailed' equals: (self tagOf: plain).
+	given := self answer: 'giveUp' number: (waiting at: 'number') in: handle with: #().
+	self assert: true equals: (given at: 'isError').
+	self assert: 'evaluationFailed' equals: (self tagOf: given).
+	self assert: (((self structured: plain) at: 'error') at: 'text') equals: (((self structured: given) at: 'error') at: 'text').
+	self assert: ((self structured: plain) at: 'error') keys asSortedCollection asArray equals: ((self structured: given) at: 'error') keys asSortedCollection asArray
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testTheMissingMethodIsSavedWhileTheEvaluationWaits [
+	"The loop of an agent: evaluate, waiting with sendAgain, save the missing method through the tools in the same workspace, sendAgain. Sent too early the evaluation waits again."
+	| handle var waiting var saved |
+	handle := self open: 'loop'.
+	self removeFixtureSelector: #mcpMissing.
+	[ waiting := (self evaluateWaiting: 'McpEndpointFixture new mcpMissing + 1' in: handle) at: 2.
+	self assert: true equals: (waiting at: 'sendAgain').
+	waiting := self waitingOf: (self answer: 'sendAgain' number: (waiting at: 'number') in: handle with: #()).
+	saved := self save: 'mcpMissing ^ 41' in: handle base: 'absent'.
+	self assert: false equals: (saved at: 'isError').
+	self assert: '42' equals: (self printed: (self answer: 'sendAgain' number: (waiting at: 'number') in: handle with: #())) ]
+		ensure: [ self removeFixtureSelector: #mcpMissing ]
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testRepliesWithoutWaitAtErrorAreAsBefore [
+	"The whole result of a value, of an object, of a failure and of one with a restart, as text, without waitAtError and with false. The transcript's cursor and the handle are the only parts that vary."
+	| handle blank |
+	handle := self open: 'plain'.
+	blank := [ :result | | structured |
+		structured := self structured: result.
+		((structured includesKey: 'error') ifTrue: [ structured at: 'error' ] ifFalse: [ structured ]) removeKey: 'transcript'.
+		(structured includesKey: 'object') ifTrue: [ structured at: 'object' put: 0 ].
+		Json render: structured ].
+	{ { '3 + 4'. '7
+(a SmallInteger)' }.
+	{ '1 / 0'. 'evaluationFailed: division by zero
+  in SmallInteger >> /
+  in UndefinedObject >> DoIt' }.
+	{ '[ Error signal: ''no'' ] withRestart: #skip do: [ 1 ]'. nil }.
+	{ 'McpEndpointFixture new mcpNever'. nil } } do: [ :pair | | plain given |
+		plain := self evaluate: (pair at: 1) in: handle.
+		given := self call: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: (pair at: 1); at: 'waitAtError' put: false; yourself).
+		(pair at: 2) isNil ifFalse: [ self assert: (pair at: 2) equals: (self text: plain) ].
+		self deny: ((self text: plain) includesSubstring: 'answer_evaluation').
+		self assert: (self text: plain) equals: (self text: given).
+		self assert: (plain at: 'isError') equals: (given at: 'isError').
+		self assert: (blank value: plain) equals: (blank value: given) ].
+	self assert: #('className' 'printString' 'transcript') asArray equals: (self structured: (self evaluate: '3 + 4' in: handle)) keys asSortedCollection asArray.
+	self assert: #('stack' 'tag' 'text' 'transcript') asArray equals: ((self structured: (self evaluate: '1 / 0' in: handle)) at: 'error') keys asSortedCollection asArray.
+	self deny: ((((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'workspaces') first) includesKey: 'waiting')
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testWhatAWorkspaceAnswersWhileItsEvaluationWaits [
+	"What needs the evaluator is refused evaluationWaiting, naming the number and every choice, in the text and under waiting: an agent that lost the first reply goes on from any of them. A choice that does not fit says the same. image_info shows the wait and an evaluation. Browsing, saving and the other workspaces go on, and the workspace is not idle, so it is neither closed for that nor to make room."
+	| handle other waiting shown |
+	handle := self open: 'busy'.
+	other := self open: 'other'.
+	waiting := (self evaluateWaiting: '[ 1 / 0 ] withRestart: #use report: ''Use another number'' do: [ :n | n ]' in: handle) at: 2.
+	{ { 'evaluate'. #('source' '1') }. { 'inspect'. #('handle' 1) }. { 'release'. #('handles' #(1)) }. { 'run_tests'. #() }. { 'diagnostics'. #('view' 'regions') }.
+	  { 'answer_evaluation'. { 'number'. waiting at: 'number'. 'choice'. 'value' } }.
+	  { 'answer_evaluation'. { 'number'. waiting at: 'number'. 'choice'. 'value'. 'sources'. #('3 + 4') } }.
+	  { 'answer_evaluation'. { 'number'. waiting at: 'number'. 'choice'. 'restart'. 'restart'. 'other' } }.
+	  { 'answer_evaluation'. { 'number'. waiting at: 'number'. 'choice'. 'restart' } }.
+	  { 'answer_evaluation'. { 'number'. (waiting at: 'number') + 1. 'choice'. 'giveUp' } } } do: [ :pair | | arguments result told |
+		arguments := Dictionary new at: 'workspace' put: handle; yourself.
+		(pair at: 2) pairsDo: [ :key :value | arguments at: key put: value ].
+		result := self call: (pair at: 1) arguments: arguments.
+		self assert: true equals: (result at: 'isError').
+		(pair at: 1) = 'answer_evaluation'
+			ifFalse: [ self assert: 'evaluationWaiting' equals: (self tagOf: result) ]
+			ifTrue: [ self assert: ((arguments at: 'number') = (waiting at: 'number') ifTrue: [ 'badRequest' ] ifFalse: [ 'evaluationNotWaiting' ]) equals: (self tagOf: result) ].
+		told := ((self structured: result) at: 'error') at: 'waiting'.
+		self assert: (waiting at: 'number') equals: (told at: 'number').
+		self assert: 'use' equals: ((told at: 'restarts') first at: 'name').
+		{ 'answer_evaluation { workspace, number: ', (waiting at: 'number') printString, ', choice }'. 'division by zero'. 'choice "restart", restart "use", 1 argument — Use another number'. 'choice "value"'. 'choice "giveUp"' } do: [ :part |
+			self assert: ((self text: result) includesSubstring: part) description: (pair at: 1), ': ', part ] ].
+	shown := ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'workspaces') detect: [ :each | (each at: 'workspace') = handle ].
+	self assert: true equals: (shown at: 'evaluating').
+	self assert: (waiting at: 'number') equals: ((shown at: 'waiting') at: 'number').
+	self assert: false equals: ((self call: 'method_source' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'selector' put: 'fixed'; yourself)) at: 'isError').
+	self removeFixtureSelector: #mcpMeanwhile.
+	[ self assert: false equals: ((self save: 'mcpMeanwhile ^ 1' in: handle base: 'absent') at: 'isError').
+	self assert: '7' equals: (self printed: (self evaluate: '3 + 4' in: other)).
+	endpoint idleMillis: 0.
+	3 timesRepeat: [ endpoint serveSlice ].
+	self assert: (endpoint workspaceAt: handle) notNil.
+	self assert: (endpoint workspaceAt: other) isNil.
+	endpoint idleMillis: 3600000; workspaceLimit: 1.
+	self assert: 'refused' equals: (self tagOf: (self call: 'open_workspace' arguments: Dictionary new)).
+	self assert: '5' equals: (self printed: (self answer: 'restart' number: (waiting at: 'number') in: handle with: #('restart' 'use' 'sources' #('5')))) ]
+		ensure: [ self removeFixtureSelector: #mcpMeanwhile ]
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testARefusalThatNamesTheChoicesStaysShort [
+	"An error with a text of 20 000 characters and 40 restarts with long reports: the first reply has the text whole, and the refusals keep within what Claude Code shows whole of an error, every restart named that can be chosen."
+	| handle waits refused shown |
+	handle := self open: 'long'.
+	waits := self evaluateWaiting: '| var nest | nest := nil. nest := [ :n | n = 0 ifTrue: [ Error signal: (String new: 20000 withAll: $e) ] ifFalse: [ [ nest value: n - 1 ] withRestart: (#skip , n printString) asSymbol report: (String new: 900 withAll: $r) do: [ n ] ] ]. nest value: 40' in: handle.
+	self assert: (self text: (waits at: 1)) size > 20000.
+	self assert: 32 equals: ((waits at: 2) at: 'restarts') size.
+	self assert: 8 equals: ((waits at: 2) at: 'restartsOmitted').
+	refused := self evaluate: '1' in: handle.
+	self assert: 'evaluationWaiting' equals: (self tagOf: refused).
+	self assert: (self text: refused) size <= McpEndpoint errorTextLimit description: (self text: refused) size printString.
+	((waits at: 2) at: 'restarts') do: [ :each | self assert: ((self text: refused) includesSubstring: '"', (each at: 'name'), '"') ].
+	self assert: ((self text: refused) includesSubstring: '8 more restarts').
+	shown := ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'workspaces') first at: 'waiting'.
+	self assert: (shown at: 'text') size < 1100.
+	self deny: (shown includesKey: 'stack').
+	self assert: '1' equals: (self printed: (self answer: 'restart' number: ((waits at: 2) at: 'number') in: handle with: #('restart' 'skip1')))
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testTheGateHoldsAnAnswerButNotGivingUp [
+	"The notice gate: an evaluation that goes on runs code, so answer_evaluation is held until the notices are delivered, as evaluate is, and the refusal says that the evaluation still waits; the next answer goes on. Giving up is never held."
+	| handle var waiting var held |
+	handle := self open: 'gated'.
+	self removeFixtureSelector: #mcpGatedWait.
+	[ self browserChange: 'mcpGatedWait ^ 1'.
+	self sourceOf: #mcpGatedWait in: handle.
+	waiting := (self evaluateWaiting: '1 / 0' in: handle) at: 2.
+	self browserChange: 'mcpGatedWait ^ 2'.
+	held := self answer: 'value' number: (waiting at: 'number') in: handle with: #('sources' #('5')).
+	self assert: 'dependenciesChanged' equals: (self tagOf: held).
+	self assert: (((self structured: held) at: 'notices') anySatisfy: [ :each | (each at: 'selector') = 'mcpGatedWait' ]).
+	self assert: (waiting at: 'number') equals: ((((self structured: held) at: 'error') at: 'waiting') at: 'number').
+	self assert: ((self text: held) includesSubstring: 'choice "giveUp"').
+	self assert: '5' equals: (self printed: (self answer: 'value' number: (waiting at: 'number') in: handle with: #('sources' #('5')))).
+	waiting := (self evaluateWaiting: '1 / 0' in: handle) at: 2.
+	self browserChange: 'mcpGatedWait ^ 3'.
+	held := self answer: 'giveUp' number: (waiting at: 'number') in: handle with: #().
+	self assert: 'evaluationFailed' equals: (self tagOf: held).
+	self assert: ((self structured: held) includesKey: 'notices') ]
+		ensure: [ self removeFixtureSelector: #mcpGatedWait ]
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testOneOfTwoAnswersGoesOn [
+	"Two clients answer the same wait at once. The first that comes makes the evaluation go on; the other is told evaluationNotWaiting, with the next wait under its own number where there is one."
+	| handle waiting first second var late |
+	handle := self open: 'two'.
+	waiting := (self evaluateWaiting: '(1 / 0) + (2 / 0)' in: handle) at: 2.
+	first := self nextId.
+	second := self nextId.
+	#('40' '50') with: { first. second } do: [ :source :id |
+		self callAsync: 'answer_evaluation' arguments: (self answerArguments: 'value' number: (waiting at: 'number') in: handle with: { 'sources'. { source } }) id: id ].
+	self assert: (waiting at: 'number') + 1 equals: ((self waitingOf: ((self awaitResponse: first) at: 'result')) at: 'number').
+	late := (self awaitResponse: second) at: 'result'.
+	self assert: 'evaluationNotWaiting' equals: (self tagOf: late).
+	self assert: (waiting at: 'number') + 1 equals: ((((self structured: late) at: 'error') at: 'waiting') at: 'number').
+	self assert: '42' equals: (self printed: (self answer: 'value' number: (waiting at: 'number') + 1 in: handle with: #('sources' #('2')))).
+	late := self answer: 'value' number: (waiting at: 'number') + 1 in: handle with: #('sources' #('2')).
+	self assert: 'evaluationNotWaiting' equals: (self tagOf: late).
+	self deny: (((self structured: late) at: 'error') includesKey: 'waiting')
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testAnAnswerThatComesTooLateIsToldHowTheEvaluationEnded [
+	"The time of a wait is up, and cancel_evaluation ends another: nobody's call is open. The workspace is free, image_info shows no wait, and a late answer is told how that evaluation ended."
+	| handle var waiting var late pid |
+	handle := self open: 'late'.
+	waiting := self limitWaitsTo: 1 during: [ (self evaluateWaiting: '1 / 0' in: handle) at: 2 ].
+	self assert: 1 equals: (waiting at: 'secondsLeft').
+	self sleepServingUntil: [ (endpoint workspaceAt: handle) waitingNow isNil ].
+	late := self answer: 'value' number: (waiting at: 'number') in: handle with: #('sources' #('5')).
+	self assert: 'evaluationNotWaiting' equals: (self tagOf: late).
+	self assert: 'evaluationFailed' equals: ((((self structured: late) at: 'error') at: 'ended') at: 'tag').
+	self assert: ((self text: late) includesSubstring: 'That evaluation has ended: evaluationFailed: division by zero').
+	waiting := (self evaluateWaiting: '[ 3 ] ensure: [ 1 / 0 ]' in: handle) at: 2.
+	pid := (endpoint workspaceAt: handle) evaluationPid.
+	self assert: true equals: ((self structured: (self call: 'cancel_evaluation' arguments: (Dictionary new at: 'pid' put: pid; yourself))) at: 'cancelled').
+	self serveUntil: [ (endpoint workspaceAt: handle) waitingNow isNil ].
+	late := self answer: 'value' number: (waiting at: 'number') in: handle with: #('sources' #('5')).
+	self assert: 'evaluationCancelled' equals: ((((self structured: late) at: 'error') at: 'ended') at: 'tag').
+	self deny: (((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'workspaces') first includesKey: 'waiting').
+	self assert: '7' equals: (self printed: (self evaluate: '3 + 4' in: handle))
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testALateCancelLeavesAWaitingEvaluation [
+	"No cancel ends an evaluation that waits but one of a call that runs it. The cancel of the evaluate that has answered finds no call. An inspect that is refused meanwhile is cancelled when the session has its refusal ready and the endpoint has not looked: the cancel reaches the session, whose one evaluation is not that call's. An answer still queued behind another call is dropped."
+	| handle id waiting var inspection var behind |
+	handle := self open: 'spared'.
+	id := self nextId.
+	self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: '1 / 0'; at: 'waitAtError' put: true; yourself) id: id.
+	waiting := self waitingOf: ((self awaitResponse: id) at: 'result').
+	self cancelByItsClient: id.
+	#(#client #timeout) do: [ :reason |
+		inspection := self nextId.
+		self callAsync: 'inspect' arguments: (Dictionary new at: 'workspace' put: handle; at: 'handle' put: 1; yourself) id: inspection.
+		behind := self nextId.
+		self callAsync: 'answer_evaluation' arguments: (self answerArguments: 'giveUp' number: (waiting at: 'number') in: handle with: #()) id: behind.
+		self unservedUntil: [ (endpoint workspaceAt: handle) outbox isEmpty not ].
+		self cancelByItsClient: behind.
+		reason == #client
+			ifTrue: [ self cancelByItsClient: inspection ]
+			ifFalse: [ endpoint cancel: (endpoint workspaceAt: handle) current for: #timeout ].
+		self serveUntil: [ endpoint isQuiet ].
+		reason == #client
+			ifTrue: [ self assert: (transport responseTo: inspection) isNil ]
+			ifFalse: [ self assert: 'evaluationWaiting' equals: (self tagOf: ((transport responseTo: inspection) at: 'result')) ].
+		self assert: (transport responseTo: behind) isNil ].
+	"The session has taken both cancels by the time it answers this."
+	self assert: 'evaluationWaiting' equals: (self tagOf: (self evaluate: '1' in: handle)).
+	self assert: '5' equals: (self printed: (self answer: 'value' number: (waiting at: 'number') in: handle with: #('sources' #('5'))))
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testACallCancelledAsItsEvaluationBeginsToWaitIsNotToldOfTheWait [
+	"The session has told of the wait, and the call is cancelled before the endpoint has looked: the cancel ends the evaluation, since nobody has learned of the wait, and the evaluation's end is the call's reply: nothing for its client's cancel, timeout at its limit. For evaluate and for an answer that led to the next wait. The workspace is free afterwards."
+	#(#evaluate #answer) do: [ :kind | #(#client #timeout) do: [ :reason | | handle id reply workspace name |
+		name := kind , ' ' , reason.
+		handle := self open: 'dropped'.
+		workspace := endpoint workspaceAt: handle.
+		id := self nextId.
+		kind == #evaluate
+			ifTrue: [ self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: '1 / 0'; at: 'waitAtError' put: true; yourself) id: id ]
+			ifFalse: [ | waiting |
+				waiting := (self evaluateWaiting: '(1 / 0) + (2 / 0)' in: handle) at: 2.
+				self callAsync: 'answer_evaluation' arguments: (self answerArguments: 'value' number: (waiting at: 'number') in: handle with: #('sources' #('1'))) id: id ].
+		self unservedUntil: [ workspace outbox isEmpty not ].
+		reason == #client
+			ifTrue: [ self cancelByItsClient: id ]
+			ifFalse: [ endpoint cancel: workspace current for: #timeout ].
+		self serveUntil: [ endpoint isQuiet ].
+		reply := transport responseTo: id.
+		reason == #client
+			ifTrue: [ self assert: reply isNil description: name ]
+			ifFalse: [
+				self assert: 'timeout' equals: (self tagOf: (reply at: 'result')).
+				self deny: (((self structured: (reply at: 'result')) at: 'error') includesKey: 'waiting') ].
+		self assert: workspace waitingNow isNil description: name.
+		self assert: '7' equals: (self printed: (self evaluate: '3 + 4' in: handle)).
+		self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: handle; yourself) ] ]
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testWhatRunsAfterAnAnswerHasTheAnswersLimit [
+	"answer_evaluation's timeoutSeconds limits what runs after the choice, with progress for a call that asks for it, as evaluate's does; a limit out of its range is refused before the choice is put."
+	| handle var waiting var id progress |
+	endpoint progressIntervalMillis: 0.
+	handle := self open: 'limit'.
+	waiting := (self evaluateWaiting: '1 / 0. LastingCleanupFixture cleanUpAfter42' in: handle) at: 2.
+	self assert: 'badRequest' equals: (self tagOf: (self answer: 'value' number: (waiting at: 'number') in: handle with: #('sources' #('5') 'timeoutSeconds' 0))).
+	LastingCleanupFixture hold: #waiting.
+	[ id := self begin: 'answer_evaluation' with: { 'number'. waiting at: 'number'. 'choice'. 'value'. 'sources'. #('5') } in: handle.
+	self serveUntil: [ LastingCleanupFixture hasBegun ].
+	self serveUntil: [ self progressCount > 0 ].
+	self passTheLimitOf: handle.
+	self serveUntil: [ (endpoint workspaceAt: handle) current isCancelHanded ] ]
+		ensure: [ LastingCleanupFixture release ].
+	progress := (self awaitResponse: id) at: 'result'.
+	self assert: 'timeout' equals: (self tagOf: progress).
+	self assert: ((self text: progress) includesSubstring: 'answer_evaluation passed its limit of 7 seconds').
+	self assert: '7' equals: (self printed: (self evaluate: '3 + 4' in: handle))
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testALimitThatPassesBeforeTheChoiceIsPutLeavesTheWait [
+	"The session refuses a choice whose cancel came first and says that the evaluation still waits (EvaluationWaitTest >> testACancelOfALaterRequestLeavesTheWait). For a call past its limit the answer is timeout, with the choices. The session's reply is put here by the test, since a session that reads so late cannot be made at will."
+	| handle waiting var id var error workspace |
+	handle := self open: 'unread'.
+	workspace := endpoint workspaceAt: handle.
+	waiting := (self evaluateWaiting: '1 / 0. LastingCleanupFixture cleanUpAfter42' in: handle) at: 2.
+	LastingCleanupFixture hold: #waiting.
+	[ id := self begin: 'answer_evaluation' with: { 'number'. waiting at: 'number'. 'choice'. 'value'. 'sources'. #('5') } in: handle.
+	self serveUntil: [ LastingCleanupFixture hasBegun ].
+	self passTheLimitOf: handle.
+	self serveUntil: [ workspace current isCancelHanded ].
+	error := Dictionary new at: 'tag' put: 'evaluationCancelled'; at: 'text' put: 'the choice was cancelled before it was put'; at: 'waiting' put: waiting; yourself.
+	endpoint takeReply: (Json render: (Dictionary new at: 'id' put: workspace current requestIds first; at: 'error' put: error; yourself)) from: workspace ]
+		ensure: [ LastingCleanupFixture release ].
+	error := (transport responseTo: id) at: 'result'.
+	self assert: 'timeout' equals: (self tagOf: error).
+	self assert: ((self text: error) includesSubstring: 'answer_evaluation passed its limit of 7 seconds and was cancelled before the choice was put: the evaluation still waits').
+	self assert: (waiting at: 'number') equals: ((((self structured: error) at: 'error') at: 'waiting') at: 'number').
+	self assert: (waiting at: 'number') equals: (workspace waitingNow at: 'number')
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testTheCloseOfAWorkspaceEndsItsWait [
+	"close_workspace ends the evaluation that waits, in a cleanup too, where a cancellation is masked (section 8.3), and names its process; the front process ends."
+	#('1 / 0' '[ 3 ] ensure: [ 1 / 0 ]') do: [ :source | | handle closed |
+		handle := self open: 'closed'.
+		self evaluateWaiting: source in: handle.
+		closed := self call: 'close_workspace' arguments: (Dictionary new at: 'workspace' put: handle; yourself).
+		self assert: 1 equals: ((self structured: closed) at: 'stillRunning') size.
+		self serveUntil: [ endpoint closingCount = 0 ].
+		self assert: 'closed' equals: (self tagOf: (self answer: 'giveUp' number: 1 in: handle with: #())) ]
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testAChoiceOfAWorkspaceIsJournaled [
+	"A choice that is taken has its entry before the reply it leads to, with the workspace; a refused one and giving up without a choice of anybody have none. The evaluation's own entry follows at its end."
+	| journal handle var waiting entries |
+	journal := SharedQueue new: 64 producers: #many consumers: #one.
+	handle := self open: 'journaled'.
+	ChangeJournal install: journal reference.
+	[ waiting := (self evaluateWaiting: '1 / 0' in: handle) at: 2.
+	self assert: journal isEmpty.
+	self answer: 'sendAgain' number: (waiting at: 'number') in: handle with: #().
+	self assert: journal isEmpty.
+	self answer: 'value' number: (waiting at: 'number') in: handle with: #('sources' #('5')) ]
+		ensure: [ ChangeJournal install: recorder ].
+	entries := OrderedCollection new.
+	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
+	self assert: #(#choice #evaluation) asArray equals: (entries collect: [ :each | each kind ]) asArray.
+	self assert: 'value with 5' equals: entries first source.
+	self assert: 'division by zero' equals: entries first printed.
+	entries do: [ :each | self assert: handle equals: each workspace ].
+	self assert: #succeeded equals: entries last outcome
 ]

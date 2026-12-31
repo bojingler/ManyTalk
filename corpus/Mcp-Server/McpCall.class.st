@@ -4,7 +4,7 @@ Since slice WS-MV3 (ADR-035 K.4; the administrator's decision D140) also: the cl
 Class {
 	#name : #McpCall,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'scope', 'exchange', 'era', 'version', 'row', 'arguments', 'workspace', 'progressToken', 'started', 'deadline', 'limitSeconds', 'lastProgress', 'progress', 'requestIds', 'replies', 'cancelling', 'cancelHanded', 'transcriptCursor', 'kind', 'sent', 'limitMillis', 'testsDone', 'capMillis', 'capDeadline', 'filesChanged', 'capabilities', 'requestState', 'inputResponses', 'readBase', 'approved', 'task', 'clientName' ],
+	#instVars : [ 'id', 'scope', 'exchange', 'era', 'version', 'row', 'arguments', 'workspace', 'progressToken', 'started', 'deadline', 'limitSeconds', 'lastProgress', 'progress', 'requestIds', 'replies', 'cancelling', 'cancelHanded', 'transcriptCursor', 'kind', 'awaitsEnd', 'sent', 'limitMillis', 'testsDone', 'capMillis', 'capDeadline', 'filesChanged', 'capabilities', 'requestState', 'inputResponses', 'readBase', 'approved', 'task', 'clientName' ],
 	#category : 'Mcp-Server'
 }
 
@@ -101,13 +101,19 @@ McpCall >> workspace: anMcpWorkspaceOrNil [
 
 { #category : #accessing }
 McpCall >> kind [
-	"What the call does in its workspace's session: #evaluate, #inspect, #release, #view, #tests (run_tests); nil otherwise."
+	"What the call does in its workspace's session: #evaluate, #choose (answer_evaluation), #inspect, #release, #view, #tests (run_tests); nil otherwise."
 	^ kind
 ]
 
 { #category : #accessing }
 McpCall >> kind: aSymbol [
 	kind := aSymbol
+]
+
+{ #category : #testing }
+McpCall >> isEvaluation [
+	"Whether an evaluation of the workspace runs for the call: a new one, or one that waited at its error and goes on as the call says (D243)."
+	^ kind == #evaluate or: [ kind == #choose ]
 ]
 
 { #category : #accessing }
@@ -274,6 +280,17 @@ McpCall >> cancelling [
 McpCall >> cancel: aReason [
 	"Mark the call cancelled for aReason (#client or #timeout); the first reason stays."
 	cancelling isNil ifTrue: [ cancelling := aReason ]
+]
+
+{ #category : #cancelling }
+McpCall >> awaitEnd [
+	"The evaluation has begun to wait at an error (D243), and the call is being cancelled: its client is not told of the wait, which the cancel ends, and the evaluation's end is my reply (McpEndpoint >> takeEvent:from:)."
+	awaitsEnd := true
+]
+
+{ #category : #cancelling }
+McpCall >> awaitsEnd [
+	^ awaitsEnd == true
 ]
 
 { #category : #cancelling }
