@@ -107,8 +107,13 @@ them now: rename yours.
 ### Changed
 
 - **The documents have moved into four layers** (D264, D268): `docs/learn/`, `docs/use/`, `docs/understand/` and `docs/maintain/`;
-  [docs/README.md](docs/README.md) says what is where. A short page at each well-known old address names the new one, until 1.0. Nothing
-  else about the pages has changed yet.
+  [docs/README.md](docs/README.md) says what is where. A short page at each well-known old address names the new one, until 1.0.
+- **ManyTalk is learned in ten short steps** (`docs/learn/`, D264, D268), in place of the one long *Getting started*: from the first
+  expression to an application with tests, and to Claude Code. Two of them are new, on errors and on actors. What the old page held for
+  looking up is in new references, [the language](docs/use/language.md) and [the library](docs/README.md#use), which are a beginning and
+  say what they don't cover yet, and in the pages on installing, the command line and the browser tools. `scripts/check.sh` runs every
+  example of the steps and the references (`tools/page_examples.py`), and `tools/docs_check.py` keeps dates, decision numbers and the
+  like out of them.
 - **A failed assertion in a child is a failure of the test, and the message names the child** (the administrator's decision
   D245; ADR-018's amendment). This test was an error with the text "the task scope failed: 1 child failure(s), 0 operation
   failure(s)", and now it fails with `in child 1: Expected 3 but was 4`:

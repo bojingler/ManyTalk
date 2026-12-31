@@ -123,7 +123,8 @@ target/release/manytalk test --parallel                         # runs them on a
 target/release/manytalk serve                                   # serves the browser tools and prints their URL; type stop to stop
 ```
 
-Open the printed URL, or let `manytalk serve --open` do it. Then go on with [Getting started](docs/learn/getting-started.md).
+Open the printed URL, or let `manytalk serve --open` do it. Then learn ManyTalk in ten short steps, from
+[the first expression](docs/learn/01-the-first-expression.md) on.
 
 ## Why
 
@@ -137,7 +138,8 @@ a machine writes the programs.
 
 ## More
 
-- **Use it:** [Getting started](docs/learn/getting-started.md) · [the command line](docs/use/cli.md) · [the browser tools](docs/use/web-tools.md) ·
+- **Learn it:** [ten short steps](docs/README.md#learn), from the first expression to an application of your own
+- **Use it:** [the language](docs/use/language.md) · [the command line](docs/use/cli.md) · [the browser tools](docs/use/web-tools.md) ·
   [with Claude Code](docs/use/claude-code.md) · [examples](docs/understand/programming-model/README.md)
 - **Know it:** [all documents](docs/README.md) · [releases](docs/use/releases.md) · [CHANGELOG](CHANGELOG.md) · [roadmap](docs/maintain/roadmap.md) ·
   [security](SECURITY.md)

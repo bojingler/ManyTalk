@@ -10,18 +10,32 @@ now. The last one is the project's memory: it is dated, and what it says was tru
 | [Understand](#understand) | Why does it work like that? |
 | [Maintain](#maintain) | How was this decided, built and measured? |
 
-The layers are new, and the pages have only just moved into them. Some long ones still mix two or three kinds: *Getting started*,
-*Web tools*, *Developing with Claude Code* and *Conformance* are divided next ([roadmap](maintain/roadmap.md)). A short page at each old
+The layers are new, and the pages have only just moved into them. Some long ones still mix two or three kinds: *Web tools*,
+*Developing with Claude Code* and *Conformance* are divided next ([roadmap](maintain/roadmap.md)). A short page at each old
 address says where to go, until ManyTalk 1.0.
 
 ## Learn
 
-- [Getting started](learn/getting-started.md) — from the archive or a checkout to the image, the browser tools and editing in the
-  browser, futures, structured concurrency and transactions
+Ten steps of about ten minutes, each building on the one before. You should know some programming language, but no Smalltalk.
+
+1. [The first expression](learn/01-the-first-expression.md)
+2. [Your first class](learn/02-your-first-class.md)
+3. [Several things at once](learn/03-several-things-at-once.md)
+4. [Lending an object](learn/04-lending-an-object.md)
+5. [A group of tasks](learn/05-a-group-of-tasks.md)
+6. [When something goes wrong](learn/06-when-something-goes-wrong.md)
+7. [Transactions](learn/07-transactions.md)
+8. [Actors](learn/08-actors.md)
+9. [Your own application, with tests](learn/09-your-own-application.md)
+10. [Working with Claude Code](learn/10-working-with-claude-code.md)
 
 ## Use
 
 - [Installing](use/installing.md) — the release archives, unsigned programs on macOS and Windows, where the image is found
+- [The language](use/language.md), beside standard Smalltalk — temporaries, class-side state, weak references, errors and restarts
+- The library: [Futures and tasks](use/library/futures.md), [TaskScope](use/library/task-scope.md),
+  [Parallel collections](use/library/parallel-collections.md), [Plans](use/library/plans.md), what a child may use,
+  [Transactions](use/library/transactions.md) and [Actors](use/library/actors.md)
 - [The command line](use/cli.md) — every `manytalk` command, option and environment variable, with its default
 - [Web tools](use/web-tools.md) — the system browser, the workspace, the transcript, and the tools that show processes, regions and
   objects; their addresses, tokens and protocol
@@ -32,8 +46,9 @@ address says where to go, until ManyTalk 1.0.
 - [Releases](use/releases.md) — a line for each
 - [Security](../SECURITY.md) — what is protected, what is not, and where to report a weakness
 
-A reference of the language and of the library, written for people, is still missing. The guides in
-`claude-code/` are no part of these layers: they are made for a coding agent, dense and complete, and not for reading.
+The references of the language and of the library are a beginning, and each of their pages says what it doesn't cover yet. Until they are
+complete, the class comments say the rest: select a class in the browser. The guides in `claude-code/` are no part of these layers:
+they are made for a coding agent, dense and complete, and not for reading.
 
 ## Understand
 

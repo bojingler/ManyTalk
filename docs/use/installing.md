@@ -1,7 +1,7 @@
 # Installing ManyTalk
 
 How to unpack the release archive on macOS and Windows, what the systems say to an unsigned program, and how
-`manytalk` finds its image. To build from the sources instead, follow the [README](../../README.md#quickstart).
+`manytalk` finds its image. Then begin with [the first expression](../learn/01-the-first-expression.md). To build from the sources instead, follow the [README](../../README.md#quickstart).
 
 ## The archive for macOS
 
@@ -64,6 +64,16 @@ extraction. With Smart App Control on, which a fresh installation of Windows 11 
 refuses an unsigned program it does not know outright: the archive may then not run at all, and
 the one way out is to turn Smart App Control off, which Windows may not let you turn back on
 without reinstalling it.
+
+### Quotes, characters and other processors
+
+- **PowerShell:** put an expression in single quotes, and double those of a Smalltalk string inside:
+  `.\manytalk.exe run --eval 'Transcript show: ''hi'''`. In Git Bash every command of these documents runs as written.
+  `cmd.exe`, whose quotes are double, is not covered.
+- **Characters:** a console shows any text. Text that PowerShell captures or pipes is decoded with
+  `[Console]::OutputEncoding`, the console's code page unless you set it to UTF-8.
+- **Windows on ARM64:** ManyTalk builds there from source and is not tested. The x86_64 archive under Windows' x64
+  emulation is not supported.
 
 ## Where `manytalk` finds its image
 

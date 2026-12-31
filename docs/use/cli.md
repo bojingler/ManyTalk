@@ -186,8 +186,8 @@ and a root or a corpus directory given beside it (`build`, `lint`).
   load order, superclasses first, under ADR-011 E.3 as a run-time class's, so that one storing a
   fresh identity object into a class-side binding fails the build with the violation's text — a
   facility made by hand among them, `DynamicBinding default:`, `ProcessLocal fresh:` or `WriteOnce
-  rule:`: an application declares its forms in the header ([getting started, section
-  4](../learn/getting-started.md#4-change-the-corpus)) —, and its class sides are sealed. `build` reports
+  rule:`: an application declares its forms in the header ([the
+  language](language.md#class-side-state)) —, and its class sides are sealed. `build` reports
   the step's line, `load: …`.
 - **The corpus hash** of a project image is the one definition over the packages of both roots in
   their load order, the kernel's first; over the kernel's root alone it is the kernel image's hash,
@@ -313,6 +313,36 @@ connection's doit runs under it, the served image inheriting the session's form;
 --fixpoint`, the one `verify` form that runs Smalltalk, the fixpoint's process. Under the reference
 executor with either form every copy of the heap runs at one thread
 ([`--gc-threads`](#the-copy-threads)).
+
+**When it is worth it.** Level 0 needs workers, so give `--parallel` with it. The answers are the same with the flag or
+without; what changes is when the work runs.
+
+```sh
+$ target/release/manytalk run --parallel --level0 --eval '| a b c d | a := 12000 factorial. b := 12001 factorial. c := 12002 factorial. d := 12003 factorial. (a + b + c + d) \\ 1000003'
+401989
+$ target/release/manytalk run --parallel --level0=broad --eval '| box a b c d total counts | box := Array new: 4. a := 12000 factorial. box at: 1 put: 1. b := 12001 factorial. box at: 2 put: 2. c := 12002 factorial. box at: 3 put: 3. d := 12003 factorial. box at: 4 put: 4. total := (a + b + c + d) \\ 1000003. counts := RuntimeDiagnostics levelZero. { total. counts at: 16. counts at: 17. counts at: 18. counts at: 25 }'
+#(401989 4 4 0 4)
+```
+
+The second one shows, after the sum, the segments opened, released and recovered, and the stores logged. Under `--level0` each of its
+stores waits for the sends before it, and all four counts are 0.
+
+- **What gains:** a method with several independent sends of pure methods of 100 µs or more each, written as usual: there is no
+  syntax, pragma or message for it. A send qualifies when its method stores into no object and uses no `thisContext`, has a loop or
+  several sends of its own, and gets values, read-only objects, classes, or blocks that take along nothing but such. Under
+  `--level0=broad` stores into the method's own objects, or into shared storage, may stand between the sends, as long as they don't
+  use the results yet.
+- **What doesn't:** loops and collections, whose block needs each result at once; anything inside `Transaction atomic:`; a method that
+  reads or stores what can change; a send that takes less than about 5 µs; and a result that is stored at once
+  (`box at: 1 put: 12000 factorial`). Under `broad` a block that the compiler doesn't inline (`do:`, `collect:`, `timesRepeat:`) ends
+  the chain where it is made; those of `ifTrue:`, `and:`, `whileTrue:`, `to:do:`, `ifNil:` and their kin are inlined.
+- **What costs:** code that only looks pure. If a method works long and then reads something that can change, signals, or calls a
+  primitive that no attempt may run, that work is thrown away and done again. So put the effect first.
+
+`RuntimeDiagnostics levelZero` answers the counts, `RuntimeDiagnostics withoutLevelZeroDo: [ … ]` runs a block without Level 0, and
+`RuntimeDiagnostics resetLevelZeroPredictor` lets it learn anew. They are diagnostics: no decision of a program may depend on them.
+The measured gains and costs are in `crates/mt-conformance/benches/RESULTS.md`; how it works is
+[part 8 of the architecture](../understand/architecture/level0.md).
 
 ### The heap
 
@@ -473,7 +503,7 @@ Nothing is kept between starts, and `RuntimeDiagnostics copyThreads` reports it.
 count-up cannot run (its scratch heap refused), D.6's fallback: the processors the process may use
 less one, within 1 and 16. The count-up counts the machine as it finds it and nothing counts again:
 on a busy machine give N, which skips it (D107); from about half a GiB live give the cores less one
-(D109; [getting-started.md](../learn/getting-started.md#13-the-collector) has the readings).
+(D109; [the collector](../understand/architecture/heap-and-collector.md#the-count-up) has the reasons).
 
 **`--gc-placement NAME`** (ADR-032 D.3; slice WS-R1P.4) places the copy threads, never the workers:
 `compact` (an L3 slice's cores, then the next slice's, SMT siblings last; the count-up's order and
@@ -1948,7 +1978,7 @@ What a session runs with, read from inside it (`corpus/System/RuntimeDiagnostics
   (`#knee`, `#cores`, `#budget`, `#noBreakEven`, `#oneCore`, `#refused`, `#memory`) and its steps,
   the threads the last collection copied with, and since slice WS-LS2 the job slot's refused claims
   (jobs that found it holding another heap's and ran without helpers)
-  ([getting-started.md](../learn/getting-started.md#13-the-collector));
+  ([the count-up](../understand/architecture/heap-and-collector.md#the-count-up), with a reading explained);
 - `RuntimeDiagnostics compactions` — the compactions and the `--gc-compact` setting in force;
 - `RuntimeDiagnostics collections` — the collections' count and pauses;
 - `RuntimeDiagnostics lowSpace` (slice WS-LS1) — the heap's low-space level (`#normal`, `#low`,

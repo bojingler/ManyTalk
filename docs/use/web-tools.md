@@ -108,6 +108,20 @@ redirect it:
 nohup target/release/manytalk serve --port 8790 > build/serve.log 2>&1 < /dev/null &
 ```
 
+In Git Bash the line runs as it is. In PowerShell the server starts through `cmd`'s redirection, for
+`Start-Process -RedirectStandardInput NUL` takes `NUL` for a file in the working directory and refuses it:
+
+```powershell
+Start-Process cmd -ArgumentList '/c target\release\manytalk.exe serve --port 8790 < NUL > build\serve.log 2>&1' -NoNewWindow
+```
+
+Stop it with **Stop server…** in the page or `Stop-Process -Id <its pid>`. The log holds the URL with the token: keep it out of
+version control (`build/` is ignored).
+
+If `serve` cannot listen on its default port, 8765, on Windows, the port may lie in a range that Windows reserves for Hyper-V or
+WSL. `netsh interface ipv4 show excludedportrange protocol=tcp` lists them; choose another with `--port`. The listener
+binds `127.0.0.1` alone, about which Windows Defender Firewall does not ask.
+
 Ctrl-C (or any signal) still ends the process at once: the operating system closes the listener and
 the connections, and the image file is untouched either way.
 

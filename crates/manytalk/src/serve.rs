@@ -48,7 +48,7 @@
 //! is what a background job of a script or of a non-interactive shell gets — so `nohup
 //! manytalk serve … &` keeps serving whatever happens to its input. A background job of an
 //! interactive shell still has the terminal as its input: reading it would suspend the process
-//! (`SIGTTIN`), so such a job is started with `< /dev/null` (`docs/learn/getting-started.md`). Ctrl-C
+//! (`SIGTTIN`), so such a job is started with `< /dev/null` (`docs/use/web-tools.md`). Ctrl-C
 //! (or any signal) still ends the process at once, with the status it always had — `SIGHUP`,
 //! `SIGINT` and `SIGTERM` now remove the token files first ([below](#signals-d134-slice-ws-mc3b))
 //! —; the image on disk is never touched. On Windows

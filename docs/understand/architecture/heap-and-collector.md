@@ -637,11 +637,30 @@ count-up:
 - **A start on a busy machine** counts up as it finds the machine, and nothing counts again later
   (D107: "a busy machine results in a different tune-in as the machine can well also stay busy. So
   a CLI override would be a better idea to handle this.").
+  On the release machine a start beside 15 busy threads chose one thread, and its collections of a
+  256 MB heap took 103 to 116 ms, where 15 copy threads beside the same load took 34.5 ms (9.2 ms on
+  a quiet machine; RESULTS.md, WS-P9.1's `oversubscribed` row).
 - **Large live heaps** (D108, D109). The knee is read on a copy of some tens of MiB and stopped
   mostly at 8 to 32 on the three machines read, while a churn over 1 GiB live (rung 10) paused far
   less at the cores less one than under the default (WS-P9.1, WS-P9.2; RESULTS.md's sections on the
   collector's build on each machine). So the documents advise `--gc-threads` with the cores less
-  one from about half a GiB live: a reading of three machines, not a default.
+  one from about half a GiB live: a reading of three machines, not a default. Rung 10's churn over
+  1 GiB live paused 74.52, 96.43 and 84.29 ms on the release machine and the Windows and the Linux
+  machine under the default, and 44.31, 18.83 and 26.85 ms at the cores less one (the reference
+  executor); over 512 MiB the default passed the 50 ms on each (32.87, 29.39 and 22.57 ms).
+
+**A reading explained.** `RuntimeDiagnostics copyThreads` on the release machine answered
+
+```
+#(8 18367 #compact 10927 #knee #(#(2 2623356 3084166) #(4 2623356 1769750) #(8 2623356 1094583) #(15 2623356 1307875)) 0 0 0 nil false 0)
+```
+
+The knee is 8 threads, V₀ 18 367 words (143 KiB), the placement `compact`; the count-up took
+10 927 µs and ended at the knee. Then come its steps as `{ threads. words. nanos }`: 20 MiB took
+1.09 ms at 8 threads and 1.31 ms at 15. No collection had run yet, so the last six fields — the
+threads of the last collection and those it was offered, and the observer's comparison — are empty.
+The count-up adds about 11 ms and 3.5 MiB to a start there, about 27 and 34 ms and 50 and 57 MiB on
+the Windows and the Linux machine with 64 cores.
 
 **The scratch graph and the measuring builds:**
 

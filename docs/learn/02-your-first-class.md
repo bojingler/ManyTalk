@@ -1,0 +1,107 @@
+# 2. Your first class
+
+*Learn, for whoever begins with ManyTalk. About ten minutes. You need: [1. The first expression](01-the-first-expression.md).
+Next: [3. Several things at once](03-several-things-at-once.md).*
+
+In this step you write a class for a bank account, with three methods, and use it.
+
+## A package
+
+Press **Browser** at the top. Its four lists show what the image holds: packages, their classes, the groups of a
+class's methods (*protocols*), and the methods (*selectors*).
+
+Press **Package ▾**, then **New package…**. Type the name `Bank`, and press **Define**.
+
+## The class
+
+Press **Class ▾**, then **New class…**. Change the text so that it reads:
+
+```smalltalk
+Class {
+	#name : #Account,
+	#superclass : #IdentityObject,
+	#instVars : [ #balance ],
+	#category : 'Bank'
+}
+```
+
+Each account has a `balance` of its own. [`IdentityObject`](../use/glossary.md#identity-object) is the superclass for
+objects that can change. Under **Comment**, say in a sentence what an account is for. Press **Save**.
+
+## Its methods
+
+Press **Method ▾**, then **New method…**. Replace the text with this, and press **Save**:
+
+```smalltalk method Account
+initialize
+	balance := 0
+```
+
+The first line is the method's name. `initialize` runs by itself when an account is made. Write two more in the same way:
+
+```smalltalk method Account
+balance
+	^ balance
+```
+
+```smalltalk method Account
+deposit: anAmount
+	balance := balance + anAmount
+```
+
+`^` gives the answer, like `return` elsewhere. `anAmount` is the argument.
+
+## Use it
+
+In the workspace, select all lines and press **Print it**:
+
+```smalltalk
+| account |
+account := Account new.
+account deposit: 50.
+account deposit: 20.
+account balance
+"=> 70"
+```
+
+Several messages to one object can also stand one after the other, with semicolons:
+
+```smalltalk
+Account new deposit: 50; deposit: 20; balance
+"=> 70"
+```
+
+An account can't do yet what you haven't written:
+
+```smalltalk
+Account new withdraw: 20
+"=> Message not understood: withdraw:"
+```
+
+## Try it yourself
+
+Write the method `withdraw:`. One way:
+
+```smalltalk method Account
+withdraw: anAmount
+	balance := balance - anAmount
+```
+
+You don't have to start anything again. The next message finds the new method:
+
+```smalltalk
+Account new deposit: 50; withdraw: 20; balance
+"=> 30"
+```
+
+## Where your class is
+
+It lives in the running image, and is gone when you stop ManyTalk. That is enough for the next steps.
+[Step 9](09-your-own-application.md) keeps a class in files.
+
+## What you know now
+
+- A class belongs to a package, and has variables and methods.
+- You change the program while it runs.
+
+*Look it up: [the browser](../use/web-tools.md#the-browser).*
