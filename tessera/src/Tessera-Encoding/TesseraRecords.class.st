@@ -225,6 +225,12 @@ TesseraRecords class >> receiptKey: aKey binding: aBinding revision: aRevision m
 	^ { 22. aKey. self digestOf: aBinding. aRevision. aManifest. anOutcome. someEffects asArray }
 ]
 
+{ #category : #records }
+TesseraRecords class >> lateKey: aKey lineage: aLineage record: recordBytes serving: aServingLineage revision: aRevision [
+	"LATE (approved for the edition after 18; T93, T96): [51, KEY, lineage, H(TCE(record)), [servingLineage, homeRevision]]: the request of aKey completed in recovery lineage aLineage, and the state that aServingLineage goes on from lacks its change. recordBytes are those of the record that stands beside this one, the receipt of a commit or the REJ of a rejection; aRevision is the home's where the finding was recorded."
+	^ { 51. aKey. aLineage. TesseraSha384 digestOf: recordBytes. { aServingLineage. aRevision } }
+]
+
 { #category : #checking }
 TesseraRecords class >> refuse: aString [
 	^ TesseraEncodingError new signal: 'malformed: ' , aString

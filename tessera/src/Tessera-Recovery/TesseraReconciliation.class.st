@@ -156,3 +156,77 @@ TesseraReconciliation >> provedKeysOf: aHome [
 	^ ((keys carried select: [ :each | (open includes: each last) and: [ (verdicts verdictOnDigest: each first session: each last in: keys) = #notAdmitted ] ])
 		collect: [ :each | keys keyBytesOf: each first ]) asArray
 ]
+
+{ #category : #settling }
+TesseraReconciliation >> reportOn: aHome issuedIn: aLineage from: low through: high evidence: aDigest since: anInstalledBackupOrNil [
+	"What the restored aHome commits of me (TesseraHome reconcileBy:): { aLineage, which issued the sessions from low to high. the settled runs. the KEYs proved never admitted. aDigest. the completions that it lacks }. nil says that the group began with what I recovered, so that it lacks none; otherwise the group began with anInstalledBackupOrNil and has gone on since, and what I show beyond that can only be told of its key (latesOf:since:)."
+	| runs |
+	runs := self settledRunsOf: aHome from: low through: high.
+	anInstalledBackupOrNil isNil ifTrue: [ ^ { aLineage. runs. self provedKeysOf: aHome. aDigest. #() asArray } ].
+	^ { aLineage. self runs: runs of: aHome since: anInstalledBackupOrNil. self provedKeysOf: aHome. aDigest. self latesOf: aHome since: anInstalledBackupOrNil }
+]
+
+{ #category : #late }
+TesseraReconciliation >> latesOf: aHome since: aBackup [
+	"Every completion of aHome in the state that I recovered and not in aBackup, from which the group began: { KEY as bytes. the binding's digest. the outcome. the receipt. the effects not resolved yet, { effect ID. outbox item } each. the binding's bytes, or nil } (TesseraHome recordLate:issuedIn:evidence:)."
+	| content known items keys |
+	content := self contentOf: aHome in: recovered.
+	content isNil ifTrue: [ ^ #() asArray ].
+	known := self keysIn: (self contentOf: aHome in: aBackup).
+	keys := verdicts keysOf: aHome.
+	items := Dictionary new.
+	(content at: 13) do: [ :each | items at: each first put: (each at: 3) ].
+	^ (((content at: 11) reject: [ :each | known includes: each first ]) collect: [ :each | | receipt |
+		receipt := TesseraTce decode: (each at: 5).
+		{ TesseraTce encode: (receipt at: 2).
+		each at: 2.
+		TesseraHomeEntries bytesOf: (each at: 3).
+		each at: 5.
+		((receipt last collect: [ :effect | effect last ]) select: [ :id | items includesKey: id ]) collect: [ :id | { id. items at: id } ].
+		self bindingOf: each first in: keys } ]) asArray
+]
+
+{ #category : #late }
+TesseraReconciliation >> bindingOf: aKeyDigest in: someKeys [
+	"The binding with which the key was committed, as bytes, so that the work can be repeated, or nil: a checkpoint keeps its digest alone, and only the log's entry has it whole."
+	(someKeys positionsOf: aKeyDigest) do: [ :position | | entry |
+		entry := self entryAt: position first.
+		(entry notNil and: [ entry term = (position at: 2) ]) ifTrue: [ ^ TesseraTce encode: ((TesseraTce decode: entry payload) at: 3) ] ].
+	^ nil
+]
+
+{ #category : #late }
+TesseraReconciliation >> runs: someRuns of: aHome since: aBackup [
+	"someRuns, settled in the state that I recovered, without the sessions of which it shows something that no finding can tell a group that began from aBackup: a key whose result was discarded since, or a compaction. None at all where nobody knows such a key's session."
+	| content before keys var left |
+	content := self contentOf: aHome in: recovered.
+	content isNil ifTrue: [ ^ someRuns ].
+	before := self contentOf: aHome in: aBackup.
+	keys := verdicts keysOf: aHome.
+	left := TesseraIdRuns fromRuns: someRuns.
+	((content at: 17) reject: [ :each | (self keysIn: before) includes: each first ]) do: [ :each |
+		(keys sessionOf: each first) ifNil: [ ^ #() asArray ] ifNotNil: [ :session | left := left difference: (TesseraIdRuns from: session to: session) ] ].
+	^ (left difference: ((self retiredIn: content) difference: (self retiredIn: before))) runs
+]
+
+{ #category : #late }
+TesseraReconciliation >> contentOf: aHome in: aBackup [
+	"The checkpoint content of aHome that aBackup holds, or nil."
+	| copy |
+	copy := aBackup copies detect: [ :each | each first = aHome ] ifNone: [ ^ nil ].
+	^ TesseraTce decode: copy last
+]
+
+{ #category : #late }
+TesseraReconciliation >> keysIn: aContentOrNil [
+	"The digests of the keys that a checkpoint's content holds a completion of, or what is left of one."
+	aContentOrNil isNil ifTrue: [ ^ Set new ].
+	^ (((aContentOrNil at: 11) , (aContentOrNil at: 17)) collect: [ :each | each first ]) asSet
+]
+
+{ #category : #late }
+TesseraReconciliation >> retiredIn: aContentOrNil [
+	"The sessions that a checkpoint's content shows compacted."
+	aContentOrNil isNil ifTrue: [ ^ TesseraIdRuns empty ].
+	^ (TesseraIdRuns fromRuns: ((aContentOrNil at: 21) collect: [ :each | { each first. each first } ])) union: (TesseraIdRuns fromRuns: (aContentOrNil at: 28))
+]

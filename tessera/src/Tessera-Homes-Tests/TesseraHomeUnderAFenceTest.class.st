@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraHomeUnderAFenceTest,
 	#superclass : #TestCase,
-	#instVars : [ 'authority', 'log', 'home', 'configuration', 'rootRef', 'alice', 'bob', 'carol', 'dave', 'fence', 'lineage' ],
+	#instVars : [ 'authority', 'log', 'home', 'configuration', 'rootRef', 'alice', 'bob', 'carol', 'dave', 'fence', 'lineage', 'before' ],
 	#category : 'Tessera-Homes-Tests'
 }
 
@@ -17,6 +17,7 @@ TesseraHomeUnderAFenceTest >> setUp [
 	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
 	configuration := self configurationOf: 1 oids: (self tell: #rangesOf: with: { 1 }) first effects: (self tell: #rangesOf: with: { 1 }) last.
 	home := TesseraHome spawnWith: configuration log: log.
+	before := configuration.
 	rootRef := self ask: #open.
 	alice := self sessionOf: 'alice'.
 	bob := self sessionOf: 'bob'.
@@ -529,7 +530,7 @@ TesseraHomeUnderAFenceTest >> passADay: aBoolean [
 	cut := self entries.
 	self ask: #checkpoint.
 	self ask: #commit:type: with: { TesseraTce encode: (TesseraHomeEntries inclusionHome: 1 cut: cut sum: #[1] holders: #(1 2) committed: cut + 1 reading: 0). #tick }.
-	self ask: #commit:type: with: { TesseraTce encode: (TesseraHomeEntries tickHome: 1 committed: cut + 2 reading: 200000000000). #tick }.
+	self ask: #commit:type: with: { TesseraTce encode: (TesseraHomeEntries tickHome: 1 committed: cut + 2 reading: cut * 200000000000). #tick }.
 	self ask: #compactDue
 ]
 
@@ -676,4 +677,156 @@ TesseraHomeUnderAFenceTest >> testAFollowerKeepsTheStatementAndCommitsNothing [
 	port decided: before follows: false.
 	replica led.
 	self deny: replica isBehindItsFence
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> findingOf: aSelector with: someArguments token: aToken as: aSession [
+	"What the old lineage's log would show of a request that it completed after the backup, as TesseraReconciliation latesOf:since: has it: the home of lineage 1 runs it, over a log of its own."
+	| old content digest row receipt items |
+	old := TesseraHome spawnWith: before log: (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
+	(old request: #open) observation value.
+	(old request: #submit: with: (self attempt: #stock:count: with: { 'widget'. 5 } token: 'before' as: alice)) observation value.
+	(old request: #submit: with: (self attempt: aSelector with: someArguments token: aToken as: aSession)) observation value.
+	content := TesseraTce decode: (old request: #checkpointBytes) observation value.
+	digest := TesseraRecords digestOf: (TesseraTce decode: (self key: aToken as: aSession)).
+	row := (content at: 11) detect: [ :each | each first = digest ].
+	receipt := TesseraTce decode: (row at: 5).
+	items := (receipt last collect: [ :each | { each last. ((content at: 13) detect: [ :item | item first = each last ]) at: 3 } ]) asArray.
+	^ self shared: { self key: aToken as: aSession. row at: 2. row at: 3. row at: 5. items. (self attempt: aSelector with: someArguments token: aToken as: aSession) binding }
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testAFindingHoldsItsEffectsAndWaitsForAPerson [
+	"T93. The order that lineage 1 made and the backup does not know: the answer is that of then, no widget is gone, and the outbox knows no shipment. The effect is held on the deployment's list until somebody has decided; the answer does not change with that."
+	| finding var report answer |
+	self serve.
+	finding := self findingOf: #ship:of: with: { 2. 'widget' } token: 'order' as: carol.
+	self ask: #recordLate:issuedIn:evidence: with: { finding. 1. self evidence }.
+	answer := self submit: #ship:of: with: { 2. 'widget' } token: 'order' as: carol.
+	self assert: { answer isCommitted. answer isLate. answer receipt } equals: { true. true. finding at: 4 }.
+	self assert: self count result equals: 5.
+	self assert: (self ask: #outboxItems) isEmpty.
+	report := self ask: #lateReport.
+	self assert: { report size. (report first at: 4) size. ((report first at: 4) first) first. report first last } equals: { 1. 1. (finding at: 5) first first. finding last }.
+	self assert: (self submit: #ship:of: with: { 3. 'widget' } token: 'order' as: carol) kind equals: #requestIdConflict.
+	self assert: (self stock: 'new' as: carol) kind = #outcomeUnknown description: 'the finding is evidence for its key alone'.
+	self ask: #decideLate:evidence: with: { finding first. self evidence }.
+	self assert: (self ask: #lateReport) isEmpty.
+	self assert: (self lookUp: 'order' as: carol) kind equals: #requestIdConflict.
+	self assert: (self submit: #ship:of: with: { 2. 'widget' } token: 'order' as: carol) isLate.
+	report := self entries.
+	self ask: #decideLate:evidence: with: { finding first. self evidence }.
+	self assert: self entries = report description: 'decided once'.
+	self assert: ((self refusalOf: [ self ask: #decideLate:evidence: with: { self key: 'new' as: carol. self evidence } ]) includesSubstring: 'no finding').
+	home := TesseraHome spawnWith: configuration log: log.
+	self ask: #recover.
+	self assert: (self submit: #ship:of: with: { 2. 'widget' } token: 'order' as: carol) isLate
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testAFindingThatContradictsAProofIsRefused [
+	"One of the two is wrong, and the home cannot tell which: nothing is recorded, and the deployment has to be told."
+	| finding written |
+	self serve.
+	finding := self findingOf: #stock:count: with: { 'widget'. 5 } token: 'lost' as: carol.
+	self ask: #proveNotAdmitted:issuedIn:evidence: with: { self key: 'lost' as: carol. 1. self evidence }.
+	written := self entries.
+	self assert: ((self refusalOf: [ self ask: #recordLate:issuedIn:evidence: with: { finding. 1. self evidence } ]) includesSubstring: 'holds proof').
+	self ask: #settle:issuedIn:evidence: with: { { { carol last. carol last } }. 1. self evidence }.
+	self assert: ((self refusalOf: [ self ask: #recordLate:issuedIn:evidence: with: { finding. 1. self evidence } ]) includesSubstring: 'holds proof').
+	self assert: self entries equals: written + 1.
+	self assert: ((self refusalOf: [ self ask: #recordLate:issuedIn:evidence: with: { finding. 2. self evidence } ]) includesSubstring: 'was not issued in lineage 2').
+	self ask: #recordLate:issuedIn:evidence: with: { { self key: 't1' as: alice. finding at: 2. finding at: 3. finding at: 4. finding at: 5. nil }. 1. self evidence }.
+	self assert: (self stock: 't1' as: alice) isLate not description: 'the home holds that key, and its change'
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testARejectionFoundLateLacksNoChange [
+	"LATE names the lineage that rejected it, and holds the digest of the REJ."
+	| finding answer |
+	self serve.
+	finding := self findingOf: #reserve:of: with: { 9. 'widget' } token: 'too many' as: carol.
+	self ask: #recordLate:issuedIn:evidence: with: { finding. 1. self evidence }.
+	answer := self submit: #reserve:of: with: { 9. 'widget' } token: 'too many' as: carol.
+	self assert: { answer kind. answer isLate. (TesseraTce decode: answer late) at: 4 } equals: { #rejected. true. TesseraSha384 digestOf: answer outcome }
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testAFindingThatFitsNoEntryIsRefused [
+	| finding |
+	self serve.
+	finding := self findingOf: #stock:count: with: { 'widget'. 5 } token: 'lost' as: carol.
+	self assert: ((self refusalOf: [ self ask: #recordLate:issuedIn:evidence: with: { { finding first. finding at: 2. finding at: 3. ByteArray new: TesseraProfile entryBound. #(). nil }. 1. self evidence } ]) includesSubstring: 'fits no entry')
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testLateStaysWithTheRetirementAndThroughAnotherRestoration [
+	"The result is kept until somebody has decided, and may be discarded then: RetiredRequest(WasCommitted) alone would say that the change was made here. A home restored once more keeps the finding, which names the lineage that ran the request."
+	| finding first var answer |
+	first := carol.
+	self serve.
+	finding := self findingOf: #stock:count: with: { 'widget'. 5 } token: 'lost' as: first.
+	self ask: #recordLate:issuedIn:evidence: with: { finding. 1. self evidence }.
+	self passADay: true.
+	self ask: #retireDue.
+	self assert: (self stock: 'lost' as: first) receipt equals: (finding at: 4).
+	self assert: (self stock: 't1' as: alice) kind = #retiredRequest description: 'the day is over for every other result'.
+	self assert: { (self ask: #lateReport) size. (self ask: #lateReport) first at: 3 } equals: { 1. finding at: 4 }.
+	self ask: #decideLate:evidence: with: { finding first. self evidence }.
+	self passADay: true.
+	self ask: #retireDue.
+	answer := self stock: 'lost' as: first.
+	self assert: { answer kind. answer disposition. answer isLate. answer lineages asArray } equals: { #retiredRequest. #WasCommitted. true. { 1. 2 } }.
+	self restoreGroup: 2 into: 3.
+	self serve.
+	answer := self stock: 'lost' as: first.
+	self assert: { answer kind. answer isLate. answer lineages asArray } equals: { #retiredRequest. true. { 1. 3 } }
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testASessionWithAFindingIsCompactedAsOneThatRan [
+	"Not while somebody still has to decide about one of its findings, and then never as a session without admissions, which would be proof that nothing ran."
+	| findings |
+	self serve.
+	findings := #('lost' 'lost too') collect: [ :token | self findingOf: #stock:count: with: { 'widget'. 5 } token: token as: carol ].
+	self assert: (self ask: #reconcileBy: with: { { 1. { { carol last. carol last } }. #(). self evidence. findings asArray } }).
+	self passADay: true.
+	self ask: #retireDue.
+	self ask: #decideLate:evidence: with: { findings first first. self evidence }.
+	self passADay: true.
+	self ask: #retireDue.
+	self passADay: true.
+	self assert: { (self stock: 'lost' as: carol) kind. (self stock: 'lost too' as: carol) kind } equals: { #retiredRequest. #committed }.
+	self ask: #decideLate:evidence: with: { findings last first. self evidence }.
+	self passADay: true.
+	self ask: #retireDue.
+	self passADay: true.
+	self assert: { (self stock: 'lost' as: carol) kind. (self stock: 'lost too' as: carol) disposition } equals: { #sessionRetired. #HadAdmissions }.
+	self assert: (self ask: #recovery) late isEmpty
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testADecisionStartsNoDelayBeforeTheResultIsInACheckpoint [
+	"§1.5 condition 3: T_retire runs from the verified inclusion."
+	| finding |
+	self serve.
+	finding := self findingOf: #stock:count: with: { 'widget'. 5 } token: 'lost' as: carol.
+	self ask: #recordLate:issuedIn:evidence: with: { finding. 1. self evidence }.
+	self ask: #decideLate:evidence: with: { finding first. self evidence }.
+	{ 0. 200000000000 } do: [ :reading |
+		self ask: #commit:type: with: { TesseraTce encode: (TesseraHomeEntries tickHome: 1 committed: self entries reading: reading). #tick } ].
+	self assert: (self ask: #retireDue) equals: 0.
+	self assert: (self stock: 'lost' as: carol) kind equals: #committed
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testTheFindingsOfOneSessionGoWithIt [
+	| var recovery |
+	recovery := TesseraRecovery fromTce: { 2. { { 1. 1. 9 } }. 1. #(). #(). nil. #() }.
+	recovery := ((recovery finding: #[1] session: 5 late: #[7] items: { { #[3]. #[4] } } binding: #[8]) finding: #[2] session: 6 late: #[7] items: #() binding: nil) deciding: #[1] at: 12.
+	self assert: (recovery lateOf: #[1]) asArray equals: { #[1]. 5. #[7]. #() asArray. 12. nil }.
+	self assert: (recovery lateOf: #[2]) asArray equals: { #[2]. 6. #[7]. #() asArray. nil. nil }.
+	recovery := recovery withoutLateOf: (TesseraIdRuns from: 5 to: 5).
+	self assert: (recovery late collect: [ :each | each first ]) asArray equals: { #[2] }.
+	self assert: (TesseraRecovery fromTce: (TesseraTce decode: (TesseraTce encode: recovery tce))) late first last isNil
 ]

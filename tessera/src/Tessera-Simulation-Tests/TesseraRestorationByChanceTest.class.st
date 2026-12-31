@@ -1,4 +1,4 @@
-"A group of two homes returns to service while its machines crash and start again, the network parts, loses one way and heals (TESSERA §6.4.3, §6.4.4, §2.1's fault budget; TM9's slice 9d): the old lineage fenced, the leases awaited, and then forty rounds of five seconds, each with a fault by chance and a request to a home at a machine by chance; the baseline is declared as soon as the authority lets it be. In the end everything is up. What each caller was ever told has to agree with how it ended: a key of the backup keeps its outcome or is unknown for a while; one that the home cannot know is unknown, or the caller is sent on, and it never runs; in two seeds of three the old voters are read first, all or two of them, and then the keys after the backup are brought back and the others settled; a new one runs at most once, and once it was answered as committed it stays so; and the replicas are equal."
+"A group of two homes returns to service while its machines crash and start again, the network parts, loses one way and heals (TESSERA §6.4.3, §6.4.4, §2.1's fault budget; TM9's slice 9d): the old lineage fenced, the leases awaited, and then forty rounds of five seconds, each with a fault by chance and a request to a home at a machine by chance; the baseline is declared as soon as the authority lets it be. In the end everything is up. What each caller was ever told has to agree with how it ended: a key of the backup keeps its outcome or is unknown for a while; one that the home cannot know is unknown, or the caller is sent on, and it never runs; in two seeds of three the old voters are read first, all or two of them, and then the keys after the backup are brought back and the others settled; in the third they are read at the end, and a key after the backup is then answered with LATE beside it; a new one runs at most once, and once it was answered as committed it stays so; and the replicas are equal."
 Class {
 	#name : #TesseraRestorationByChanceTest,
 	#superclass : #TesseraRestorationCase,
@@ -102,6 +102,7 @@ TesseraRestorationByChanceTest >> run [
 			(self ask: 'r2' as: alice home: home at: self leader) = #committed ifFalse: [ problems add: 'r2 at home ' , home printString ].
 			(self ask: 'x' as: alice home: home at: self leader) = #closedSession ifFalse: [ problems add: 'x at home ' , home printString ] ] ].
 	fresh do: [ :each | each notNil ifTrue: [ self settle: each ] ].
+	number \\ 3 = 0 ifTrue: [ self findLate ].
 	#(1 2) do: [ :home | self checkHome: home ]
 ]
 
@@ -137,6 +138,17 @@ TesseraRestorationByChanceTest >> ask: aToken as: aSession home: anIndex at: aNo
 	| response |
 	response := self deliver: #replenish: with: #(5) token: aToken as: aSession home: anIndex at: aNode.
 	^ response isNil ifTrue: [ nil ] ifFalse: [ response kind ]
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> findLate [
+	"The old voters are found when the group has long gone on: r2 is answered from then on, with LATE beside it, and changes no count; x never ran."
+	self readLater: #(1 2 3).
+	2 timesRepeat: [ self reconcile ].
+	#(1 2) do: [ :home | | found |
+		found := self deliver: #replenish: with: #(5) token: 'r2' as: alice home: home at: self leader.
+		(found notNil and: [ found isCommitted and: [ found isLate ] ]) ifFalse: [ problems add: 'r2, found late, at home ' , home printString , ': ' , found printString ].
+		(self ask: 'x' as: alice home: home at: self leader) = #closedSession ifFalse: [ problems add: 'x at home ' , home printString ] ]
 ]
 
 { #category : #running }

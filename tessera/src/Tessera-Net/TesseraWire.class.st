@@ -11,7 +11,7 @@ TesseraWire class >> answerFrom: someBytes [
 	| structure |
 	structure := [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
 	(structure isArray and: [ structure notEmpty ]) ifFalse: [ ^ self refuse: 'an answer that is not an array' ].
-	(structure first = 2 and: [ structure size = 7 ]) ifTrue: [ ^ self responseFrom: structure ].
+	(structure first = 2 and: [ structure size = 7 or: [ structure size = 9 ] ]) ifTrue: [ ^ self responseFrom: structure ].
 	(structure first = 3 and: [ structure size = 4 ]) ifTrue: [ ^ structure allButFirst asReadOnlyCopy ].
 	(structure first = 5 and: [ structure size = 2 ]) ifTrue: [ ^ self refuse: 'the node refused the delivery: ' , (self textOf: (structure at: 2)) ].
 	(structure first = 6 and: [ structure size = 2 and: [ (structure at: 2) isArray ] ]) ifTrue: [ ^ self entriesOf: (structure at: 2) ].
@@ -109,18 +109,31 @@ TesseraWire class >> refuse: aString [
 
 { #category : #answers }
 TesseraWire class >> responseBytes: aResponse [
-	^ TesseraTce encode: { 2. aResponse kind asString utf8Encoded. aResponse outcome. aResponse receipt. aResponse revision. self textStructure: aResponse text. self referencesStructure: (aResponse references ifNil: [ #() ]) }
+	"Two elements more from a home that was restored: its lineages, and LATE or nil."
+	| structure |
+	structure := { 2. aResponse kind asString utf8Encoded. aResponse outcome. aResponse receipt. aResponse revision. self textStructure: aResponse text. self referencesStructure: (aResponse references ifNil: [ #() ]) }.
+	^ TesseraTce encode: (aResponse lineages isNil ifTrue: [ structure ] ifFalse: [ structure , { aResponse lineages asArray. aResponse late } ])
 ]
 
 { #category : #answers }
 TesseraWire class >> responseFrom: aStructure [
-	^ TesseraResponse
+	| response |
+	response := TesseraResponse
 		kind: (self textOf: (aStructure at: 2)) asSymbol
 		outcome: (aStructure at: 3)
 		receipt: (aStructure at: 4)
 		revision: (aStructure at: 5)
 		text: (self textFrom: (aStructure at: 6))
-		references: (self referencesFrom: (aStructure at: 7))
+		references: (self referencesFrom: (aStructure at: 7)).
+	aStructure size = 7 ifTrue: [ ^ response ].
+	(self isLineages: (aStructure at: 8) late: (aStructure at: 9)) ifFalse: [ ^ self refuse: 'an answer whose lineages are not two numbers, or whose LATE is not bytes' ].
+	^ response withLineages: (aStructure at: 8) asReadOnlyCopy late: (aStructure at: 9)
+]
+
+{ #category : #structures }
+TesseraWire class >> isLineages: aPair late: lateBytes [
+	^ (aPair isArray and: [ aPair size = 2 and: [ (aPair first isNil or: [ aPair first isInteger ]) and: [ (aPair at: 2) isInteger ] ] ])
+		and: [ lateBytes isNil or: [ lateBytes class == ByteArray ] ]
 ]
 
 { #category : #structures }

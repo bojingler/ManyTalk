@@ -128,7 +128,7 @@ TesseraHomeEntries class >> fenceHome: aHome lineage: aLineage fences: someFence
 
 { #category : #records }
 TesseraHomeEntries class >> reconciledHome: aHome lineage: aLineage kind: aKind issuer: anotherLineage content: aStructure evidence: someBytes [
-	"RCN [107, homeId, lineage, kind, issuingLineage, content, evidence]: something that reconciliation proved (§6.4.4; TM9's slice 9c) about requests of issuingLineage, evidence the digest of what shows it: kind 1, that one key was never admitted there, content [sessionId, keyDigest]; kind 2, that the home holds all that was admitted under the sessions of the runs that content lists. Log type sessionControl; it takes the slot of serialized admission. The port's own record (T17)."
+	"RCN [107, homeId, lineage, kind, issuingLineage, content, evidence]: something that reconciliation proved (§6.4.4; TM9's slice 9c) about requests of issuingLineage, evidence the digest of what shows it: kind 1, that one key was never admitted there, content [sessionId, keyDigest]; kind 2, that the home holds all that was admitted under the sessions of the runs that content lists; kind 3, that a request completed whose change the restored state lacks, content [KEY, H(TCE(BIND)), outcome, receipt, [[effectId, outbox item], ...], the binding's bytes or nil] (TM9's slice 9e2); kind 4, that a person has decided about such a finding, content its key's digest, evidence the digest of what was decided. Log type sessionControl; it takes the slot of serialized admission. The port's own record (T17)."
 	^ { 107. aHome. aLineage. aKind. anotherLineage. aStructure. someBytes }
 ]
 

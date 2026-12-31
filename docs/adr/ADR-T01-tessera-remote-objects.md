@@ -8010,4 +8010,31 @@ reached, and commits what that settles about old requests.
   backup; an old group that compacted past it), `TesseraReconciliationTest` (evidence by hand, where the voters show more than can be
   replayed), a case of `TesseraLineagesTest`, and in two seeds of three of `TesseraRestorationByChanceTest`; 300 seeds once by hand. 22
   deliberate breaks, all noticed after six cases were added.
-- **Not in it:** what is found only after the group has a state of its own (`LATE`; second part), and the report to the deployment.
+- **Not in it:** what is found only after the group has a state of its own (`LATE`; second part, below), and the report to the deployment.
+
+## Implementation notes of slice 9e2, second part (a request found too late; TM9; 2026-12-31)
+
+An old voter's directory may turn up when the restored group has long gone on. What it shows completed cannot be brought into the
+state any more. Decided (T93, T96): no object changes, the answer says so, no effect is sent, and a person decides.
+
+- **The home commits the finding** as RCN 107, kind 3 (`recordLate:issuedIn:evidence:`), and answers the key from then on with the
+  outcome and the receipt of that time. It is evidence for that key alone. It is refused where the home committed proof that the key was
+  never admitted, since one of the two is wrong then. `TesseraReconciliation latesOf:since:` finds them: every completion in the state
+  that the old voters show and not in the backup from which the group began.
+- **`LATE` stands beside the answer** (code 51, `TesseraRecords lateKey:lineage:record:serving:revision:`; the two approved vectors are a
+  test): also beside `RetiredRequest`, which alone would say that the change was made here. It is an element of `TesseraRecovery`, so a
+  further restoration keeps it.
+- **An answer from a restored home names two lineages** (finding 48): the one that completed the request, in which the receipt's revision
+  counts, and the one that serves; a strict read names the second. The port's wire form of an answer has two elements more then, and
+  is unchanged for a home that was never restored.
+- **The façade signals `TesseraChangeLost`** in place of answering a value. To resume it is to take the old result. A
+  rejection found late lacks no change and is signalled as a rejection.
+- **The deployment's list** (`lateReport`): `LATE`, outcome, receipt, the effects held, and the binding where a log of the old voters
+  still has the request's entry; a checkpoint has its digest alone. An item stays until `decideLate:evidence:` (kind 4). Until then the
+  result is not retired and the session not compacted (`awaitsDecision:`; §1.5 names conditions that retirement needs, and no duty to
+  retire). The decision starts the retirement's delay anew, since the first may have ended without it.
+- **Tested** by five cases of `TesseraHomeUnderAFenceTest` and more there on retirement and compaction, one of
+  `TesseraReconciledGroupTest`, two of `TesseraReconciliationTest`, one each for the wire, the façade and the record, and in a third of
+  the seeds of `TesseraRestorationByChanceTest`; 300 seeds once by hand. 35 deliberate breaks, all noticed after seven cases were added.
+- **Not in it:** whether a held effect is found at its recipient or shown never sent, which needs the journal's word (§6.4.4). The list
+  shows every effect as held.

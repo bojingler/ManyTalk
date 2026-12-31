@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraRestorationCase,
 	#superclass : #TesseraGroupCase,
-	#instVars : [ 'worlds', 'configurations', 'targets', 'backup', 'lineage', 'reconciliation' ],
+	#instVars : [ 'worlds', 'configurations', 'targets', 'backup', 'lineage', 'reconciliation', 'installed' ],
 	#category : 'Tessera-Simulation-Tests'
 }
 
@@ -311,14 +311,25 @@ TesseraRestorationCase >> restoreReading: someNodes [
 
 { #category : #helpers }
 TesseraRestorationCase >> reportOn: aHome [
-	"What the reconciliation settles about aHome, as its leader commits it (TesseraHome reconcileBy:)."
+	"What the reconciliation settles about aHome, as its leader commits it (TesseraHome reconcileBy:). installed is the backup that the group began with, where that is not what the reconciliation recovered."
 	| fences |
 	fences := (TesseraStatement fromSigned: (self tell: #fenceStatement with: #())) body first.
-	^ self shared: {
-		lineage - 1.
-		reconciliation settledRunsOf: aHome from: (fences size = 1 ifTrue: [ 1 ] ifFalse: [ (fences at: fences size - 1) last + 1 ]) through: fences last last.
-		reconciliation provedKeysOf: aHome.
-		TesseraSha384 digestOf: 'the old voters'' directories' utf8Encoded }
+	^ self shared: (reconciliation
+		reportOn: aHome
+		issuedIn: lineage - 1
+		from: (fences size = 1 ifTrue: [ 1 ] ifFalse: [ (fences at: fences size - 1) last + 1 ])
+		through: fences last last
+		evidence: (TesseraSha384 digestOf: 'the old voters'' directories' utf8Encoded)
+		since: installed)
+]
+
+{ #category : #helpers }
+TesseraRestorationCase >> readLater: someNodes [
+	"The group has gone on from the backup that it began with, and then those old voters are found (T93)."
+	| voters |
+	installed := backup.
+	voters := (self inOld: [ self ask: #retainedVoters ]) collect: [ :each | (someNodes includes: each node) ifTrue: [ each ] ifFalse: [ TesseraRetainedVoter node: each node unread: #notRetained ] ].
+	reconciliation := TesseraReconciliation of: backup verdicts: (TesseraVerdicts of: voters mechanism: 3) configurations: configurations
 ]
 
 { #category : #helpers }

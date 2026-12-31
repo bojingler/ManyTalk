@@ -621,6 +621,22 @@ TesseraRequestsTest >> testTheFacadeSignalsASessionsAnswers [
 ]
 
 { #category : #tests }
+TesseraRequestsTest >> testTheFacadeSignalsAChangeThatARestorationLost [
+	"T93: an answer with LATE beside it is no ordinary success. TesseraChangeLost names the lineage that carried the request out and has its result, which a handler may take; for a retired one no result is known any more. A rejection found late lacks no change and is a rejection."
+	| late committed lost retired rejected |
+	late := TesseraTce encode: (TesseraRecords lateKey: { 10. 1. 7. 'alice' utf8Encoded. 1001. 'B' utf8Encoded } lineage: 1 record: #[1] serving: 2 revision: 9).
+	committed := (TesseraResponse committed: (TesseraTce encode: (TesseraRecords result: 41)) receipt: #[1] revision: 3) from: 1 serving: 2 late: late.
+	lost := [ Tessera answerOf: committed ] on: TesseraChangeLost do: [ :e | e return: { e lineage. e hasResult. e result. e late } ].
+	self assert: lost equals: { 1. true. 41. late }.
+	self assert: ([ Tessera answerOf: committed ] on: TesseraChangeLost do: [ :e | e resume: nil ]) equals: 41.
+	retired := [ Tessera answerOf: ((TesseraResponse retired: #WasCommitted revision: 9) from: 1 serving: 2 late: late) ] on: TesseraChangeLost do: [ :e | e return: e hasResult ].
+	self assert: retired equals: false.
+	rejected := [ Tessera answerOf: ((TesseraResponse rejected: #[1] receipt: #[2] revision: 3) from: 1 serving: 2 late: late) ] on: TesseraRejected do: [ :e | e return: #rejected ].
+	self assert: rejected equals: #rejected.
+	self assert: (Tessera answerOf: ((TesseraResponse committed: (TesseraTce encode: (TesseraRecords result: 41)) receipt: #[1] revision: 3) from: 1 serving: 2 late: nil)) equals: 41
+]
+
+{ #category : #tests }
 TesseraRequestsTest >> testAPreconditionPastTheWorkBoundIsNotAdmitted [
 	"A precondition is part of the turn's work (TesseraProfile turnWork; hood item H3): one that never ends is stopped at the bound, the request is NotAdmitted(LimitExceeded(turnWork)), which the façade does not send again (TesseraUnavailable), and the operation never runs."
 	| shop text |

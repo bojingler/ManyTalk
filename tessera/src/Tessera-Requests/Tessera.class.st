@@ -7,6 +7,7 @@ Class {
 
 { #category : #requests }
 Tessera class >> answerOf: aResponse [
+	(aResponse isLate and: [ aResponse isRejected not ]) ifTrue: [ self signalLost: aResponse ].
 	aResponse isCommitted ifTrue: [ ^ aResponse value ].
 	aResponse isRejected ifTrue: [ ^ (TesseraRejected outcome: aResponse outcome) signal: 'the request is recorded as rejected' ].
 	aResponse kind == #requestIdConflict ifTrue: [ ^ TesseraRequestIdConflict new signal: 'the request ID completed under another binding (TESSERA §1.4)' ].
@@ -20,6 +21,13 @@ Tessera class >> answerOf: aResponse [
 Tessera class >> atomicOn: aStandIn requestId: aRequestId send: aSelector withArguments: someArguments [
 	"The send form (edition 18 R6, operation [1, selector]): aSelector sent to aStandIn's object with someArguments, values or stand-ins, at its home, at most once under the key."
 	^ self deliver: (self sendRequestOn: aStandIn send: aSelector withArguments: someArguments) on: aStandIn requestId: aRequestId attempt: 1
+]
+
+{ #category : #requests }
+Tessera class >> signalLost: aResponse [
+	"The request was carried out before the home was restored, and its change is missing there (TesseraChangeLost)."
+	(TesseraChangeLost outcome: aResponse outcome late: aResponse late)
+		signal: 'the request was carried out in recovery lineage ' , aResponse lineages first printString , ', and the home''s state, restored from a backup, lacks its change'
 ]
 
 { #category : #requests }

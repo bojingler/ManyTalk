@@ -98,6 +98,10 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   the old machines show to be committed: its requests are answered with the receipts that they had. Where enough of the old
   machines can be read, a request that they do not show was never carried out, and the answer says so in place of `#outcomeUnknown`.
 
+- **A request that is found too late is answered honestly.** An old machine may turn up when the restored group has gone on, and show a
+  request that the group's state lacks. It changes nothing any more. Its caller gets `TesseraChangeLost` with the old result, its effects
+  are held and never sent, and the home lists it until a person has decided (`TesseraHome lateReport`).
+
 ### The runs across machines
 
 - **The ports drawn for one machine of an inventory are not drawn for another.** `machines.py` gave each machine's free

@@ -3,8 +3,8 @@ Class {
 	#name : #TesseraResponse,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #kind, #outcome, #receipt, #revision, #text, #references ],
-	#equalityKey : [ #kind, #outcome, #receipt, #revision, #text, #references ],
+	#fields : [ #kind, #outcome, #receipt, #revision, #text, #references, #lineages, #late ],
+	#equalityKey : [ #kind, #outcome, #receipt, #revision, #text, #references, #lineages, #late ],
 	#category : 'Tessera-Homes'
 }
 
@@ -280,4 +280,43 @@ TesseraResponse >> isSentAgainAtOnce [
 TesseraResponse class >> reasonsThatStay [
 	"The reasons of a refusal, NotAdmitted(reason) or Unavailable(reason), that stay for as long as the request and what it works on are as they are: work that does not fit the profile is owed no execution (TESSERA §2.5: LimitExceeded conforms for as long as the evaluation passes the bound that it names; §1.3; stagedBytes, §1.2 rule 6; instructionSet, edition 18 R5.7), and a query that would change the home is none (§1.1.4). LimitExceeded(openSessions) is none of them, for all its name: the same request is admitted once a session closes at the home (§1.4). TesseraRefusalReasonsTest has every reason that the port gives, with its section, and fails where one is not decided there."
 	^ #(#'LimitExceeded(turnWork)' #'LimitExceeded(instructionSet)' #'LimitExceeded(privateAllocation)' #'LimitExceeded(dependencySet)' #'LimitExceeded(effectsPerRequest)' #'LimitExceeded(effectBytes)' #'LimitExceeded(resultBytes)' #'LimitExceeded(transitionBytes)' #'LimitExceeded(entryBytes)' #'LimitExceeded(nesting)' #'LimitExceeded(stagedBytes)' #MutationRequiresRequest)
+]
+
+{ #category : #lineages }
+TesseraResponse >> from: aLineageOrNil serving: aServingLineage late: lateBytesOrNil [
+	"I, from a home that was restored from a backup: aLineageOrNil completed the request, and my receipt's revision counts in it; aServingLineage answers; lateBytesOrNil are those of LATE, where the home's state lacks the change."
+	^ (self class kind: kind outcome: outcome receipt: receipt revision: revision text: text references: references)
+		withLineages: { aLineageOrNil. aServingLineage } asReadOnlyCopy late: lateBytesOrNil
+]
+
+{ #category : #lineages }
+TesseraResponse >> withLineages: aPairOrNil late: lateBytesOrNil [
+	^ self class basicNew
+		setKind: kind outcome: outcome receipt: receipt revision: revision text: text references: references;
+		setLineages: aPairOrNil late: lateBytesOrNil;
+		complete
+]
+
+{ #category : #initialization }
+TesseraResponse >> setLineages: aPairOrNil late: lateBytesOrNil [
+	lineages := aPairOrNil.
+	late := lateBytesOrNil
+]
+
+{ #category : #lineages }
+TesseraResponse >> lineages [
+	"{ the recovery lineage that completed the request, or nil for a read. the one that answers }, or nil from a home that was never restored, whose lineage is the first (§2.3, 'Across a restoration')."
+	^ lineages
+]
+
+{ #category : #lineages }
+TesseraResponse >> late [
+	"The bytes of LATE (TesseraRecords lateKey:lineage:record:serving:revision:), or nil."
+	^ late
+]
+
+{ #category : #lineages }
+TesseraResponse >> isLate [
+	"Whether the request completed in an earlier recovery lineage, and the home's state does not contain its change: it was restored from a backup that was made before (T93). It does not run again; whoever wants the work done has to decide so, as a new request."
+	^ late notNil
 ]

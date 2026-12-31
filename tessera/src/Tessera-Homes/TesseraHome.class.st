@@ -497,7 +497,7 @@ TesseraHome >> apply: someBytes at: aPosition [
 		^ self applyOutboxControl: entry ].
 	(entry first between: 106 and: 108) ifTrue: [
 		self noteSlotEntry: false.
-		^ self applyRecovery: entry ].
+		^ self applyRecovery: entry at: aPosition ].
 	^ TesseraEncodingError new signal: 'no home entry of type ' , entry first printString
 ]
 
@@ -1041,7 +1041,7 @@ TesseraHome >> submitFor: aGroup [
 			(each last = aGroup headDigest or: [ result kind == #redirect ])
 				ifTrue: [ result ]
 				ifFalse: [ TesseraResponse notAdmitted: #BindingNotRetained ] } ] ].
-	^ aGroup members collect: [ :each | { each first. self withReferences: (result responseFor: each last) } ]
+	^ aGroup members collect: [ :each | { each first. self beside: (self withReferences: (result responseFor: each last)) key: aGroup keyDigest session: ((self keyFrom: aGroup head first key) at: 5) } ]
 ]
 
 { #category : #queue }
@@ -1065,12 +1065,12 @@ TesseraHome >> observeFor: aGroup [
 			ifNotNil: [ :code | #retiredRequest ] ]).
 	self commit: (TesseraTce encode: (TesseraHomeEntries observation: observation)) type: #strictObservation.
 	isRetired ifTrue: [ ^ self every: aGroup gets: (TesseraResponse sessionRetired: sessionDisposition revision: revision) ].
-	disposition ifNotNil: [ :code | ^ self every: aGroup gets: (TesseraResponse retired: (code = 1 ifTrue: [ #WasCommitted ] ifFalse: [ #WasRejected ]) revision: revision) ].
+	disposition ifNotNil: [ :code | ^ self every: aGroup gets: (self beside: (TesseraResponse retired: (code = 1 ifTrue: [ #WasCommitted ] ifFalse: [ #WasRejected ]) revision: revision) key: aGroup keyDigest session: session) ].
 	^ aGroup members collect: [ :each |
 		{ each first.
 		completion
 			ifNil: [ isClosed ifTrue: [ TesseraResponse closedSession: session revision: revision ] ifFalse: [ TesseraResponse unrecorded: revision ] ]
-			ifNotNil: [ :found | self withReferences: (found responseFor: each last) ] } ]
+			ifNotNil: [ :found | self beside: (self withReferences: (found responseFor: each last)) key: aGroup keyDigest session: session ] } ]
 ]
 
 { #category : #queue }
@@ -1749,13 +1749,13 @@ TesseraHome >> records: aKeyDigest [
 
 { #category : #retirement }
 TesseraHome >> retireDue [
-	"Where this replica leads, commit the retirement of the completions whose delay has passed (§1.5): T_retire credited since the baseline of the delay of a qualifying checkpoint that included them (conditions 1 to 3), in entries of at most TesseraProfile retirementBatch keys, each key with its disposition, 1 WasCommitted or 2 WasRejected (condition 4); the last entry ends the delays that passed. Each entry takes the slot of serialized admission, so an observation of publication that is due comes first (observeIfDue; §2.3). An entry the voter's store has no room for in the reclamation reserve (§2.4) stops the round; what is left waits for the next wake, and no evidence is dropped. Answers how many keys it retired."
+	"Where this replica leads, commit the retirement of the completions whose delay has passed (§1.5): T_retire credited since the baseline of the delay of a qualifying checkpoint that included them (conditions 1 to 3), in entries of at most TesseraProfile retirementBatch keys, each key with its disposition, 1 WasCommitted or 2 WasRejected (condition 4); the last entry ends the delays that passed. Each entry takes the slot of serialized admission, so an observation of publication that is due comes first (observeIfDue; §2.3). A completion that was found late keeps its result until a person has decided about it (awaitsDecision:). An entry the voter's store has no room for in the reclamation reserve (§2.4) stops the round; what is left waits for the next wake, and no evidence is dropped. Answers how many keys it retired."
 	| due limit candidates var count |
 	due := (delays keys select: [ :cut | creditedTime >= (((delays at: cut) at: 2) + configuration retireAfter) ]) asArray.
 	due isEmpty ifTrue: [ ^ 0 ].
 	self worldReady ifFalse: [ ^ 0 ].
 	limit := (due collect: [ :cut | (delays at: cut) first ]) inject: 0 into: [ :most :each | most max: each ].
-	candidates := ((self canonicalKeysOf: completions) collect: [ :pair | pair last ]) select: [ :digest | (completions at: digest) revision <= limit ].
+	candidates := ((self canonicalKeysOf: completions) collect: [ :pair | pair last ]) select: [ :digest | (completions at: digest) revision <= limit and: [ (self awaitsDecision: digest) not ] ].
 	count := 0.
 	[ [ | batch last |
 		batch := candidates copyFrom: count + 1 to: (count + TesseraProfile retirementBatch min: candidates size).
@@ -1900,6 +1900,7 @@ TesseraHome >> applySessionCompact: anEntry at: aPosition [
 	sessions removeKey: session ifAbsent: [ nil ].
 	closed removeKey: session ifAbsent: [ nil ].
 	markers at: session put: revision.
+	recovery ifNotNil: [ :its | recovery := its withoutLateOf: (TesseraIdRuns from: session to: session) ].
 	self keepRecord: { revision. aPosition first. session. anEntry at: 4. nil } asReadOnlyCopy.
 	^ revision
 ]
@@ -3403,7 +3404,7 @@ TesseraHome >> query: someBytes references: somePairs staging: aStaging [
 		self commitNoOp.
 		^ TesseraResponse queryFailed: answer ].
 	self commit: (TesseraTce encode: (TesseraHomeEntries observation: (TesseraRecords readObservationQuery: query revision: self nextRevision result: outcome))) type: #strictObservation.
-	^ self withReferences: (TesseraResponse read: answer revision: revision)
+	^ self besideRead: (self withReferences: (TesseraResponse read: answer revision: revision))
 ]
 
 { #category : #queue }
@@ -3748,6 +3749,7 @@ TesseraHome >> applyRetiredRange: anEntry at: aPosition [
 		collect: [ :each | { (each at: 1) difference: range. each at: 2. each at: 3 } asReadOnlyCopy ])
 		reject: [ :each | each first isEmpty ].
 	retiredRanges := retiredRanges union: range.
+	recovery ifNotNil: [ :its | recovery := its withoutLateOf: range ].
 	coverage := coverage difference: range.
 	run isEmpty ifFalse: [ self keepRecord: { revision. aPosition first. run tce. (anEntry at: 5) asArray asReadOnlyCopy. nil } asReadOnlyCopy ].
 	^ revision
@@ -4380,9 +4382,10 @@ TesseraHome >> proveNotAdmitted: someKeyBytes issuedIn: aLineage evidence: aDige
 
 { #category : #restoration }
 TesseraHome >> reconcileBy: aReport [
-	"Commit what a reconciliation settles about this home (TesseraReconciliation), aReport { the lineage that issued the sessions. the settled runs. the KEYs proved never admitted. the digest of the evidence }: nothing for what the home holds as settled already. Answers whether all of it is committed, which it is not where this replica does not lead."
+	"Commit what a reconciliation settles about this home (TesseraReconciliation), aReport { the lineage that issued the sessions. the settled runs. the KEYs proved never admitted. the digest of the evidence. the completions found that the state lacks }: nothing for what the home holds already. The completions first, since only with them the table is complete for their sessions. Answers whether all of it is committed, which it is not where this replica does not lead."
 	| fresh |
 	self checkReconciling ifNotNil: [ :response | ^ false ].
+	(aReport at: 5) do: [ :each | self recordLate: each issuedIn: aReport first evidence: (aReport at: 4) ].
 	fresh := (TesseraIdRuns fromRuns: (aReport at: 2)) intersection: recovery incompleteRuns.
 	fresh isEmpty ifFalse: [ self settle: fresh runs issuedIn: aReport first evidence: (aReport at: 4) ].
 	(aReport at: 3) do: [ :each | | key |
@@ -4405,6 +4408,103 @@ TesseraHome >> worldReconcile: aReport [
 ]
 
 { #category : #restoration }
+TesseraHome >> recordLate: aFinding issuedIn: aLineage evidence: aDigest [
+	"Commit that a request completed in aLineage whose change the restored state lacks (the decisions T93 and T96; RCN, kind 3), aFinding { KEY as bytes. the binding's digest. the outcome. the receipt. its effects, { effect ID. outbox item } each. the binding's bytes or nil }. It is evidence for that key alone: no object changes, and the effects are held here and never reach the outbox, until a person has decided about them (lateReport, decideLate:evidence:). Nothing to do for a key that the home holds already. Refused with TesseraTrustRefused where the home committed proof that the key was never admitted, since then one of the two is wrong and the deployment has to be told; and for a finding that fits no entry. Answers the revision."
+	| key digest content |
+	self checkReconciling ifNotNil: [ :response | ^ response ].
+	key := self keyFrom: aFinding first.
+	key ifNil: [ ^ TesseraTrustRefused new signal: 'a key that is malformed or not of this home' ].
+	self checkIssuer: aLineage of: (key at: 5).
+	digest := TesseraRecords digestOf: key.
+	(self records: digest) ifTrue: [ ^ revision ].
+	((recovery isIncomplete: (key at: 5)) and: [ (recovery hasProofOf: digest session: (key at: 5)) not ]) ifFalse: [
+		^ TesseraTrustRefused new signal: 'the home holds proof that this key was never admitted, and it is shown completed' ].
+	content := TesseraTce encode: (TesseraHomeEntries reconciledHome: configuration home lineage: self lineage kind: 3 issuer: aLineage content: { key. aFinding at: 2. aFinding at: 3. aFinding at: 4. aFinding at: 5. aFinding at: 6 } evidence: aDigest).
+	content size <= TesseraProfile entryBound ifFalse: [ ^ TesseraTrustRefused new signal: 'the finding fits no entry: ' , content size printString , ' bytes' ].
+	self commit: content type: #sessionControl.
+	^ revision
+]
+
+{ #category : #restoration }
+TesseraHome >> applyLate: anEntry [
+	"RCN of kind 3 (recordLate:issuedIn:evidence:): what the home's recovery becomes. The key completes here at this revision, with the outcome and the receipt that it had, whose revision counts in the old lineage; LATE says so beside them."
+	| content key digest completion |
+	content := anEntry at: 6.
+	key := content first.
+	digest := TesseraRecords digestOf: key.
+	completion := TesseraCompletion binding: (content at: 2) outcome: (content at: 3) revision: revision receipt: (content at: 4).
+	completions at: digest put: completion.
+	(sessions includesKey: (key at: 5)) ifFalse: [ sessions at: (key at: 5) put: (key at: 4) ].
+	(sessionKeys at: (key at: 5) ifAbsentPut: [ Set new ]) add: digest.
+	^ recovery
+		finding: digest
+		session: (key at: 5)
+		late: (TesseraTce encode: (TesseraRecords
+			lateKey: key
+			lineage: (anEntry at: 5)
+			record: (completion isCommitted ifTrue: [ content at: 4 ] ifFalse: [ content at: 3 ])
+			serving: self lineage
+			revision: revision))
+		items: (content at: 5)
+		binding: (content at: 6)
+]
+
+{ #category : #restoration }
+TesseraHome >> awaitsDecision: aKeyDigest [
+	"Whether the key's completion was found late and nobody has decided about it yet: until then its result is not discarded, since the deployment's list shows it (lateReport), and so its session is not compacted either (§1.5 condition 2)."
+	| found |
+	recovery isNil ifTrue: [ ^ false ].
+	found := recovery lateOf: aKeyDigest.
+	^ found notNil and: [ (found at: 5) isNil ]
+]
+
+{ #category : #restoration }
+TesseraHome >> applyDecision: anEntry at: aPosition [
+	"RCN of kind 4 (decideLate:evidence:): what the home's recovery becomes. The delay with which the completion would have been retired may have ended without it (awaitsDecision:), so a completion that a qualifying checkpoint includes gets another one from here on; one that none includes yet gets its delay with the inclusion."
+	| completion |
+	completion := completions at: (anEntry at: 6).
+	completion revision <= includedRevision ifTrue: [ delays at: aPosition first put: { completion revision. creditedTime } asReadOnlyCopy ].
+	^ recovery deciding: (anEntry at: 6) at: revision
+]
+
+{ #category : #restoration }
+TesseraHome >> lateReport [
+	"The deployment's list (T93): of every finding that nobody has decided about yet { the bytes of LATE. the outcome. the receipt. the effects held, { effect ID. item } each. the bytes of the binding, or nil where no log of the old voters has the request's entry any more }, so that a person can decide whether to do the work again as a new request, and what becomes of the effects once they are checked against the journal and the recipient (§6.4.4): work done again before that could send an effect twice."
+	recovery isNil ifTrue: [ ^ #() asReadOnlyCopy ].
+	^ ((recovery late select: [ :each | (each at: 5) isNil ]) collect: [ :each | | completion |
+		completion := completions at: each first.
+		{ each at: 3. completion outcome. completion receipt. each at: 4. each at: 6 } asReadOnlyCopy ]) asArray asReadOnlyCopy
+]
+
+{ #category : #restoration }
+TesseraHome >> decideLate: someKeyBytes evidence: aDigest [
+	"A person has decided about the finding of the key: it leaves the list (lateReport), with its binding and the effects held, which this home never sends; its answer stays as it is (RCN, kind 4). aDigest is that of what was decided, which the deployment keeps with the list's item. Refused where there is no such finding; nothing to do where it was decided. Answers the revision."
+	| key found |
+	self checkReconciling ifNotNil: [ :response | ^ response ].
+	key := self keyFrom: someKeyBytes.
+	found := key ifNotNil: [ recovery lateOf: (TesseraRecords digestOf: key) ].
+	found isNil ifTrue: [ ^ TesseraTrustRefused new signal: 'no finding about that key' ].
+	(found at: 5) notNil ifTrue: [ ^ revision ].
+	self commit: (TesseraTce encode: (TesseraHomeEntries reconciledHome: configuration home lineage: self lineage kind: 4 issuer: (recovery issuerOf: (key at: 5)) content: found first evidence: aDigest)) type: #sessionControl.
+	^ revision
+]
+
+{ #category : #restoration }
+TesseraHome >> beside: aResponse key: aKeyDigest session: aSession [
+	"aResponse with what a restored home says beside an answer about a key (the approved formats, 5 and 6): the lineage that completed it, in which the receipt's revision counts, with the one that serves now; and LATE, where the state lacks its change. A home that was never restored says nothing more."
+	| found |
+	(recovery isNil or: [ (#(#committed #rejected #retiredRequest) includes: aResponse kind) not ]) ifTrue: [ ^ aResponse ].
+	found := recovery lateOf: aKeyDigest.
+	^ aResponse from: (recovery issuerOf: aSession) serving: self lineage late: (found ifNotNil: [ found at: 3 ])
+]
+
+{ #category : #restoration }
+TesseraHome >> besideRead: aResponse [
+	"A strict read's answer from a restored home names the lineage that serves (finding 48), so that a caller which held a position of an earlier one learns that it means nothing any more (§2.3, 'Across a restoration')."
+	^ recovery isNil ifTrue: [ aResponse ] ifFalse: [ aResponse from: nil serving: self lineage late: nil ]
+]
+
+{ #category : #restoration }
 TesseraHome >> checkReconciling [
 	"nil where this replica leads a restored home whose fences are installed; the redirect to answer, or TesseraTrustRefused, otherwise."
 	self ensureReady ifNil: [
@@ -4421,7 +4521,7 @@ TesseraHome >> checkIssuer: aLineage of: aSession [
 ]
 
 { #category : #restoration }
-TesseraHome >> applyRecovery: anEntry [
+TesseraHome >> applyRecovery: anEntry at: aPosition [
 	"SFN, RCN and BAS (TesseraHomeEntries): what a restoration changes in the home's control state. A leader that does not know its predecessor's SFN or BAS to be committed proposes one of its own, and requests may stand between the two in the log: the second changes nothing, or it would take the return to service back."
 	anEntry first = 106 ifTrue: [ ^ self applyFence: anEntry ].
 	(anEntry first = 108 and: [ recovery isDeclared ]) ifTrue: [ ^ revision ].
@@ -4430,7 +4530,11 @@ TesseraHome >> applyRecovery: anEntry [
 		ifTrue: [ recovery := recovery declaredAt: revision ]
 		ifFalse: [ recovery := (anEntry at: 4) = 1
 			ifTrue: [ recovery proving: ((anEntry at: 6) at: 2) session: (anEntry at: 6) first ]
-			ifFalse: [ recovery settling: (TesseraIdRuns fromRuns: (anEntry at: 6)) ] ].
+			ifFalse: [ (anEntry at: 4) = 2
+				ifTrue: [ recovery settling: (TesseraIdRuns fromRuns: (anEntry at: 6)) ]
+				ifFalse: [ (anEntry at: 4) = 3
+					ifTrue: [ self applyLate: anEntry ]
+					ifFalse: [ self applyDecision: anEntry at: aPosition ] ] ] ].
 	^ revision
 ]
 
@@ -4451,7 +4555,8 @@ TesseraHome >> applyFence: anEntry [
 		settled: ((anEntry at: 8)
 			ifTrue: [ TesseraIdRuns from: 1 to: fences last last ]
 			ifFalse: [ recovery ifNil: [ TesseraIdRuns empty ] ifNotNil: [ :its | its settledRuns ] ])
-		proofs: (recovery ifNil: [ #() ] ifNotNil: [ :its | its proofs ]).
+		proofs: (recovery ifNil: [ #() ] ifNotNil: [ :its | its proofs ])
+		late: (recovery ifNil: [ #() ] ifNotNil: [ :its | its late ]).
 	^ revision
 ]
 

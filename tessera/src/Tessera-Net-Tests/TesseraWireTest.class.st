@@ -53,9 +53,15 @@ TesseraWireTest >> testEveryKindOfAnswerCrossesTheWire [
 		TesseraResponse notAdmitted: #QueueFull.
 		TesseraResponse malformed: 'a binding that is not one'.
 		TesseraResponse kind: #stale outcome: #[5] receipt: nil revision: 7 text: #(1 1) asArray references: #().
-		TesseraResponse unrecorded: 4 }.
+		TesseraResponse unrecorded: 4.
+		(TesseraResponse kind: #committed outcome: #[1] receipt: #[2] revision: 3 text: nil references: #()) from: 1 serving: 2 late: #[7 8].
+		(TesseraResponse read: #[1] revision: 3) from: nil serving: 2 late: nil }.
+	self assert: (TesseraTce decode: (TesseraWire responseBytes: responses first)) size = 7 description: 'a home that was never restored writes what it wrote'.
+	{ { 1. 2. 3 }. { 1. nil }. 2 } do: [ :lineages |
+		self should: [ TesseraWire answerFrom: (TesseraTce encode: { 2. 'committed' utf8Encoded. #[1]. #[2]. 3. nil. #(). lineages. nil }) ] raise: TesseraFrameError ].
 	responses do: [ :each | | crossed |
 		crossed := TesseraWire answerFrom: (TesseraWire responseBytes: each).
+		self assert: { crossed lineages. crossed late } equals: { each lineages. each late }.
 		self assert: (self fieldsOf: crossed) = (self fieldsOf: each) description: each kind , ' crosses unchanged'.
 		self assert: crossed text class = each text class description: 'a Symbol stays a Symbol, a String a String' ].
 	self assert: (TesseraWire answerFrom: (TesseraWire helloBytes: { 1. 2. #[3] })) equals: { 1. 2. #[3] }.

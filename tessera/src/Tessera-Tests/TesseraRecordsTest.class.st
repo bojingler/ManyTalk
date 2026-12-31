@@ -375,3 +375,18 @@ TesseraRecordsTest >> testTheRecordsHoldWhatNestsAsDeepAsItMay [
 	self should: [ (holds value: 4095 value: 4096 value: 4093) do: [ :each | TesseraTce encode: each ] ] raise: TesseraEncodingBoundError.
 	self should: [ (holds value: 4095 value: 4095 value: 4094) do: [ :each | TesseraTce encode: each ] ] raise: TesseraEncodingBoundError
 ]
+
+{ #category : #tests }
+TesseraRecordsTest >> testLateNamesTheLineageAndTheRecordBesideIt [
+	"The two vectors with which the format was approved (T96), for the edition after 18: LATE beside a receipt and beside a rejection."
+	| key receiptDigest rejectionDigest |
+	key := { 10. 1. 7. 'caller-A' utf8Encoded. 1001. #[233 66] }.
+	receiptDigest := self bytes: '3c57df04a63b754f527f745198f60b6419c5e36f436dba088f6f64a883663ca5f2e0ce97ecf6de6ee7cda29348c1b6aa'.
+	rejectionDigest := self bytes: 'd48451171b2eb35061fc9495de56a86f88bf32f1b6eb00ecc7038c47f7570da04dbb10a2ca14c0f7aa0b2db6fbc72e7e'.
+	{ receiptDigest -> '3c57df04a63b754f527f745198f60b6419c5e36f436dba088f6f64a883663ca5f2e0ce97ecf6de6ee7cda29348c1b6aa'.
+	rejectionDigest -> 'd48451171b2eb35061fc9495de56a86f88bf32f1b6eb00ecc7038c47f7570da04dbb10a2ca14c0f7aa0b2db6fbc72e7e' } do: [ :each | | late |
+		late := (TesseraRecords lateKey: key lineage: 1 record: #[1 2 3] serving: 2 revision: 402) copy.
+		self assert: (late at: 4) equals: (TesseraSha384 digestOf: #[1 2 3]).
+		late at: 4 put: each key.
+		self assert: (TesseraTce encode: late) equals: (self bytes: '851833860a01074863616c6c65722d411903e942e942015830' , each value , '8202190192') ]
+]

@@ -152,3 +152,57 @@ TesseraReconciliationTest >> testACompactionThatTheStateLacksKeepsItsSessionsOpe
 	self assert: ((TesseraIdRuns fromRuns: (found settledRunsOf: 1 from: 1 through: 2000)) includes: 899).
 	self deny: ((TesseraIdRuns fromRuns: (found settledRunsOf: 1 from: 1 through: 2000)) includes: 900)
 ]
+
+{ #category : #fixtures }
+TesseraReconciliationTest >> after: aBlock readingLogs: aBoolean [
+	"The runs of home 1 that a group which began from the backup may take for settled, once voter 1 is found with a checkpoint of the end that aBlock has changed; voter 2 has the log from two entries after the backup where aBoolean says so, so that a key's session is known and nothing can be replayed from the backup."
+	| fields found |
+	fields := (TesseraTce decode: (self copyOf: 1 at: self last) last) asArray copy.
+	aBlock value: fields.
+	found := TesseraReconciliation
+		of: (self backupThrough: (copies last at: 2))
+		verdicts: (TesseraVerdicts of: {
+			self voter: 1 after: self last committed: self last copies: { self copyOf: 1 at: self last content: (TesseraTce encode: fields). self copyOf: 2 at: self last }.
+			(aBoolean ifTrue: [ self voter: 2 after: (copies last at: 2) + 1 committed: (copies last at: 2) + 1 copies: { self copyOf: 1 at: (copies last at: 2) + 1. self copyOf: 2 at: (copies last at: 2) + 1 } ] ifFalse: [ self voter: 2 after: self last committed: self last copies: { self copyOf: 1 at: self last content: (TesseraTce encode: fields). self copyOf: 2 at: self last } ]).
+			TesseraRetainedVoter node: 3 unread: #notRetained } mechanism: 3)
+		configurations: configurations.
+	self assert: found recovered description position first equals: self last.
+	^ (found reportOn: 1 issuedIn: 1 from: 1 through: 2000 evidence: #[1] since: (self backupThrough: (copies last at: 2))) at: 2
+]
+
+{ #category : #fixtures }
+TesseraReconciliationTest >> retireLast: fields [
+	"The result of the last request of alice's is discarded: its digest alone is left."
+	| digest |
+	digest := TesseraRecords digestOf: (TesseraTce decode: (TesseraTce encode: (TesseraRecords keyTimeline: 1 home: 1 caller: 'alice' utf8Encoded session: self alice token: 'c' utf8Encoded))).
+	self assert: ((fields at: 11) anySatisfy: [ :each | each first = digest ]).
+	fields at: 11 put: ((fields at: 11) reject: [ :each | each first = digest ]) asArray.
+	fields at: 17 put: { { digest. 1 } }
+]
+
+{ #category : #tests }
+TesseraReconciliationTest >> testWhatALaterFindingCannotTellStaysOpen [
+	"The group began from the backup and has gone on. The voters found since show everything through the end. What the group lacks and can be told of its key alone is told (latesOf:since:), and settles the session. A result that was discarded since, or a session compacted since, cannot be told."
+	| var runs |
+	runs := self after: [ :fields | nil ] readingLogs: false.
+	self assert: (runs collect: [ :each | each asArray ]) asArray equals: { { 1. 2000 } }.
+	runs := self after: [ :fields | fields at: 28 put: { { 900. 900 } } ] readingLogs: false.
+	self assert: (runs collect: [ :each | each asArray ]) asArray equals: { { 1. 899 }. { 901. 2000 } }.
+	runs := self after: [ :fields | self retireLast: fields ] readingLogs: true.
+	self assert: (runs collect: [ :each | each asArray ]) asArray equals: { { 1. self alice - 1 }. { self alice + 1. 2000 } }.
+	runs := self after: [ :fields | self retireLast: fields ] readingLogs: false.
+	self assert: runs isEmpty
+]
+
+{ #category : #tests }
+TesseraReconciliationTest >> testAFindingBringsItsBindingWhereALogHasIt [
+	"With the binding the work can be repeated. A checkpoint has its digest alone."
+	| first var lates |
+	first := self backupThrough: (copies last at: 2).
+	lates := (self reconcile: first with: [ :node | self voter: node after: 0 committed: self last copies: #() ]) latesOf: 1 since: first.
+	self deny: lates isEmpty.
+	lates do: [ :each | self assert: (TesseraRecords digestOf: (TesseraTce decode: each last)) equals: (each at: 2) ].
+	lates := (self reconcile: first with: [ :node | self voter: node after: self last committed: self last copies: { self copyOf: 1 at: self last. self copyOf: 2 at: self last } ]) latesOf: 1 since: first.
+	self deny: lates isEmpty.
+	self assert: (lates allSatisfy: [ :each | each last isNil ])
+]

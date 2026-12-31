@@ -126,3 +126,37 @@ TesseraReconciledGroupTest >> testOldVotersThatCompactedPastTheBackupAreTheImage
 	self assert: (self lookUp: 'never sent' as: alice) kind equals: #closedSession.
 	self assert: (self queryAt: self leader selector: #count with: #()) result equals: 15
 ]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testWhatIsFoundLateIsAnsweredAndChangesNothing [
+	"T93, T96. The group began from the backup alone and is in service. Then the old voters' directories are found. r2 completed: it is answered with its old receipt, never without LATE beside it, and the count stays. The deployment sees it on its list until somebody has decided."
+	| receipt dave var found late key |
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	receipt := (self replenish: 5 token: 'r2' as: alice) receipt.
+	self restoreReading: #().
+	self activate.
+	dave := self sessionOf: 'dave'.
+	found := self replenish: 7 token: 'd1' as: dave.
+	self assert: { found isCommitted. found lineages asArray } equals: { true. { 2. 2 } }.
+	self assert: (self queryAt: self leader selector: #count with: #()) lineages asArray equals: { nil. 2 }.
+	self assert: (self replenish: 5 token: 'r2' as: alice) kind equals: #outcomeUnknown.
+	self readLater: #(1 2 3).
+	self assert: (self reportOn: configuration home) last size = 1 description: 'r2 alone, and nothing that the backup held'.
+	self reconcile.
+	found := self replenish: 5 token: 'r2' as: alice.
+	self assert: { found isCommitted. found receipt. found isLate. found lineages asArray } equals: { true. receipt. true. { 1. 2 } }.
+	late := TesseraTce decode: found late.
+	key := TesseraTce decode: (self attempt: #replenish: with: #(5) token: 'r2' session: alice attempt: 1) key.
+	self assert: { late first. late at: 2. late at: 3. late at: 4. (late at: 5) first } equals: { 51. key. 1. TesseraSha384 digestOf: receipt. 2 }.
+	self assert: (self queryAt: self leader selector: #count with: #()) result equals: 12.
+	found := self replenish: 5 token: 'r1' as: alice.
+	self assert: { found isCommitted. found isLate. found lineages asArray } equals: { true. false. { 1. 2 } }.
+	found := self replenish: 7 token: 'd1' as: dave.
+	self assert: { found isLate. found lineages asArray } equals: { false. { 2. 2 } }.
+	self assert: (self lookUp: 'never sent' as: alice) kind equals: #closedSession.
+	self assert: ((self homeOf: self leader) request: #lateReport) observation value size equals: 1.
+	((self homeOf: self leader) request: #lateReport) observation value do: [ :each | self assert: { (TesseraTce decode: each first) at: 2. each at: 3. (each at: 4) size. each last } equals: { key. receipt. 0. (self attempt: #replenish: with: #(5) token: 'r2' session: alice attempt: 1) binding } ].
+	self runFor: 20000.
+	self assertReplicasAgree
+]

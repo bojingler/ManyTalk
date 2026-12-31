@@ -19,6 +19,7 @@ same key: `Tessera attemptBound` deliveries in all, with a wait between them.
 | `TesseraRejected` (`reason`, `detail`) | the request is recorded as rejected: a precondition that did not answer true, a failure the operation signalled, a result that is no value, a message to another home's object that the request did not declare for reading (`UndeclaredRead`) or that reads a declared mutable one (`CrossHomeTransaction`), a break of deep immutability | done; it stays rejected under this request ID, a retry answers the same |
 | `TesseraRequestIdConflict` | the request ID already completed under another operation | a bug in the caller: one token names one operation |
 | `TesseraRequestRetired` (its text `WasCommitted` or `WasRejected`) | the request ran once and its record was retired (§1.5, after `T_retire`): its result is gone, the disposition remains | done; it never runs again under this request ID, and no retry brings the result back |
+| `TesseraChangeLost` (`hasResult`, `result`, `lineage`) | the request was carried out, and the home was restored from a backup that lacks its change (simulated runs only so far) | the application, or a person, decides whether the work is to be done again, as a **new request**; resuming the exception takes the old result |
 | `TesseraSessionClosed` (its text names the session) | the request's session is closed at the home and the request never ran there (§1.4 rule 4, `ClosedSession`; §1.5): no key of the session will run there again | issue the work again under a **new session**: this answer is the proof that it never ran |
 | `TesseraSessionRetired` (its text `NoAdmissions`, `HadAdmissions` or `NoDisposition`) | the request's session was compacted at the home (§1.4 rule 1): `NoAdmissions` proves that no key of the session ran there, so neither did this one; `HadAdmissions` that some key of it ran there, perhaps this one; `NoDisposition` proves nothing | with `NoAdmissions`, issue the work again under a new session; otherwise the application decides, a second execution is possible |
 | `TesseraUnavailable` | no authoritative answer now: the outcome may be unknown (the leader changed while it waited, the reply was lost), or the home could not admit it within the attempts | **retry under the same request ID**, later; its answer is authoritative once it comes. Its text says why. One that names `malformed`, or a `LimitExceeded` bound other than `openSessions`, stays as long as the request and what it works on stay as they are: change these |
@@ -131,6 +132,13 @@ A caller below the façade — a raw delivery (`Tessera attemptOn:…`), another
 | `#unavailable` | no | no service now; a deposed leader answers its queries so, and a home whose storage for logged reads is full answers a query `resourceExhausted` (§2.4; a status lookup, or a retry of a request it recorded, it answers `#outcomeUnknown`, §1.4 rule 5), and one that was restored and is not back in service `Unreconciled` | read again later |
 | `#stale` | — | a stale read's result at `revision` of one replica, `text` { timeline. lineage } (T25) | use it as of that revision |
 | `#noCachedValue` | no | the replica has not reached the minimum position asked | another replica, or later |
+
+A home that was restored from a backup says more beside an answer; one that never was answers `nil`, and `false` to `isLate`:
+
+- `lineages`, `{ completed. serving }`: the recovery lineage that completed the request, in which the receipt's revision counts, and the
+  one that answers. For a strict read the first is `nil`. A revision of an earlier lineage means nothing as a minimum position.
+- `isLate` and `late`: the request completed in an earlier lineage and the home's state lacks its change; `late` is the record that
+  says so. The façade signals `TesseraChangeLost` then.
 
 ## From the identity authority
 
