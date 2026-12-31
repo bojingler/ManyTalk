@@ -10,7 +10,7 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.11.0** (2026-12-31; D259, D262) is the current release. It brings TESSERA into the repository, lends parts of a
+**ManyTalk 0.11.0** (2026-12-31; D259, D262, D266) is the current release. It brings TESSERA into the repository, lends parts of a
 shared collection, and lifts most of 0.10's known limits. The 0.11 series is the one supported series (D45); it is repaired
 from a branch at its tag, since `main` goes on to 0.12. The 0.10 series, the first on the Foundation Specification of 2026-12-24
 (D221, D241), ended with 0.10.2 (2026-12-28; D260).
