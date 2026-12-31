@@ -106,7 +106,9 @@ continuation:
 of its word; a stale token fails whatever the slot did meanwhile. The helper runs the shell in the
 `Speculative` mode under a Level 0 label (chunks of 2⁸ words), preemptible. Every movement of the
 shell between threads is one release-acquire pair, hand-over H10 (ADR-015 §2), which
-`level0_model.rs` model-checks.
+`level0_model.rs` model-checks. A helper that drops its attempt after it has published it holds
+the shell's lock until it has cleared the slot, and the owner's `free` waits for that lock, so
+nothing of a past attempt reaches the slot's next one.
 
 **The guards** (B.2) let an attempt read completed values, read-only identity objects, sealed
 bindings and its own allocations, write only the latter, and call a primitive only through its

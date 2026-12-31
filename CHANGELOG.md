@@ -427,6 +427,11 @@ as fast (at least 2.5; D263). 0.10.2 read 10.08, 8.66 and 3.70 in the same night
   no answer plan. Numbers, lists and "not built yet" are put right in
   [Getting started](docs/getting-started.md), [Security](SECURITY.md), [Web tools](docs/web-tools.md),
   [Claude Code](docs/claude-code.md) and the overviews.
+- **With `--level0`, a program could end with "unexpected object layout: oop without a class"** (ADR-022's
+  amendment), very rarely and only on several workers. A send that ran ahead on another worker, and that was no longer
+  wanted just as it ended, could clear the result of the next such send, and the program went on with no object at all
+  in its place. The switch is an experiment and off by default. The fault was there since 0.2.0; the
+  checks of this release found it.
 - **On macOS the memory of a deep recursion goes back to the system** (§27.6.1; ADR-003's amendment), once its process
   has left it or has ended. 0.10.2 keeps it for the next deep recursion: about 1 GB after one that has reached the
   limit, and after several at once about as much as ran at the same time. Here some 80 MB are left after 24 of them.

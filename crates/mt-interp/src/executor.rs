@@ -1625,7 +1625,6 @@ impl<'vm> Executor<'vm> {
             if let Some(cause) = table.drop_requested(slot)
                 && table.abandon_at(reference, cause)
             {
-                table.empty_shell(slot);
                 let _ = self.heap.discard_attempt(id);
             }
             if waiting {
@@ -1661,11 +1660,9 @@ impl<'vm> Executor<'vm> {
         // Bound to this attempt's generation (slice WS-L1.5; `Level0Table::abandon_at`).
         if let Some(cause) = table.drop_requested(reference.slot)
             && table.abandon_at(reference, cause)
+            && let Some(id) = id
         {
-            table.empty_shell(reference.slot);
-            if let Some(id) = id {
-                let _ = self.heap.discard_attempt(id);
-            }
+            let _ = self.heap.discard_attempt(id);
         }
         let _ = self.sched.park_level0_hold(entry);
         (Level0End::Held, ran)

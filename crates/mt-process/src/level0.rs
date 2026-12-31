@@ -712,12 +712,21 @@ impl Level0Table {
     /// slot protocol's model (`level0_model`) has it as the seeded defect
     /// `SecondLookAtCurrentGeneration`, the second looks' form from slices WS-L1.1 and WS-L1.2
     /// until slice WS-L1.5.
+    ///
+    /// The look's own effects — the cause, the result cleared, the shell emptied — come after its
+    /// CAS, and from the CAS on the owner may free the slot and issue it again. So the look holds
+    /// the shell's lock over the CAS and its effects, and [`free`](Self::free), which every reuse
+    /// of the slot goes through, takes that lock before it returns: the next attempt begins after
+    /// the look's last store. Without that the stores fell into the next attempt: its result was
+    /// cleared after it was done, and its owner accepted the null word (the model's
+    /// `LookClearsAfterTheFree`).
     pub fn abandon_at(&self, reference: Level0Ref, cause: DropCause) -> bool {
         debug_assert_ne!(cause, DropCause::None, "a drop has a cause");
         if reference.pid != self.pid || usize::from(reference.slot) >= LEVEL0_SLOTS {
             return false;
         }
         let s = self.slot(reference.slot);
+        let mut shell = lock(&s.shell);
         for from in [
             Level0State::Issued,
             Level0State::Preempted,
@@ -725,9 +734,15 @@ impl Level0Table {
             Level0State::Held,
         ] {
             if s.transition(reference.generation, from, Level0State::Dropped) {
+                #[cfg(test)]
+                tests::after_the_looks_drop();
                 s.cause.store(cause as u8, Ordering::SeqCst);
                 // As `abandon`: the result lies in the chunks the dropper discards next.
                 s.result.store(Oop::NULL.raw(), Ordering::Release);
+                if let Some(shell) = shell.as_mut() {
+                    shell.frames.clear();
+                    shell.stack.clear();
+                }
                 return true;
             }
         }
@@ -790,7 +805,9 @@ impl Level0Table {
     /// rewind, C.7): the result, the cause and `waiting` reset, the temporaries cleared (capacity
     /// kept), the shell kept for reuse with its frames and stack emptied (capacity kept), so that
     /// a free slot's shell holds no oop, the live count down for a dropped slot (a resolved one
-    /// left it at its resolution). `false` for a slot in another state.
+    /// left it at its resolution). `false` for a slot in another state. It waits for a second look
+    /// that has just dropped the slot and is at its effects ([`abandon_at`](Self::abandon_at)): the
+    /// shell's lock is taken here in any case, and a slot is issued again only after its `free`.
     pub fn free(&self, slot: u8) -> bool {
         let s = self.slot(slot);
         let was_dropped = s.transition_current(Level0State::Dropped, Level0State::Free);
@@ -1061,6 +1078,9 @@ impl Level0Table {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::sync::Arc;
+
     use super::*;
     use mt_authority::{AuthorityContext, RegionId, SubdivisionId};
 
@@ -1361,6 +1381,66 @@ mod tests {
             !table.abandon_at(elsewhere, DropCause::Cancelled),
             "another table's"
         );
+        assert!(table.free(0));
+    }
+
+    thread_local! {
+        /// What the next second look on this thread does between its CAS and its effects.
+        static AFTER_THE_LOOKS_DROP: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    }
+
+    /// [`Level0Table::abandon_at`]'s hook of the test below: nothing where no step is set.
+    pub(super) fn after_the_looks_drop() {
+        if let Some(step) = AFTER_THE_LOOKS_DROP.take() {
+            step();
+        }
+    }
+
+    #[test]
+    fn a_slot_is_issued_again_only_after_a_late_look_has_ended() {
+        // H10 step 4, C.8: the owner requested the drop while the attempt ran, the helper published
+        // it and its second look won `Done -> Dropped`. The owner sees the dropped slot, frees it,
+        // issues it again, and the new attempt is done, all while the look has still to store its
+        // effects: they must not reach the new attempt (`level0_model`'s
+        // `LookClearsAfterTheFree`). The look waits here for an owner that comes past `free` too
+        // early; one that waits for the look, as it must, lets the time pass.
+        let table = Arc::new(Level0Table::new(4));
+        let old = issued(&table, 0, int(0));
+        let shell = table.claim(old, false).expect("claimed");
+        table.request_drop(0, DropCause::Cancelled);
+        assert!(!table.abandon(0, DropCause::Cancelled), "it still runs");
+        table.complete(old, shell, int(7));
+        let (dropped, seen) = std::sync::mpsc::channel();
+        let (reused, by_then) = std::sync::mpsc::channel();
+        let look = std::thread::spawn({
+            let table = Arc::clone(&table);
+            move || {
+                AFTER_THE_LOOKS_DROP.set(Some(Box::new(move || {
+                    dropped.send(()).unwrap();
+                    let _ = by_then.recv_timeout(std::time::Duration::from_millis(200));
+                })));
+                table.abandon_at(old, DropCause::Cancelled)
+            }
+        });
+        seen.recv().expect("the look won its drop");
+        assert_eq!(table.state(0), Level0State::Dropped);
+        assert!(table.free(0));
+        let new = issued(&table, 0, int(0));
+        let mut shell = table.claim(new, false).expect("claimed");
+        shell.stack.push(int(9));
+        table.complete(new, shell, int(8));
+        let _ = reused.send(());
+        assert!(look.join().expect("the look ended"));
+        assert_eq!(table.drop_requested(0), None, "no drop of the new attempt");
+        assert!(
+            !lock(&table.slot(0).shell)
+                .as_ref()
+                .unwrap()
+                .stack
+                .is_empty(),
+            "the new attempt's shell as its runner left it"
+        );
+        assert_eq!(table.resolve(0), Some(int(8)), "the new attempt's result");
         assert!(table.free(0));
     }
 

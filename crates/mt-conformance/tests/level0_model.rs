@@ -68,14 +68,21 @@
 //!   first re-check of the drop request (set: a drop instead), the result stored, the shell back
 //!   and `Running → Done`, then `waiting` read and the wake, then the **second re-check**, which
 //!   drops a `Done` attempt whose drop request came while it ran — whoever wins that `Done →
-//!   Dropped` CAS discards the chunks.
+//!   Dropped` CAS discards the chunks. A second look that won, this one or the hold's, takes two
+//!   steps more: its **effects** on the slot (the cause stored, the result cleared, the shell
+//!   emptied), then the **discard** of its own attempt's chunks. The owner sees the slot `Dropped`
+//!   from the CAS on, and its `free` waits for the effects: the look holds the shell's lock over
+//!   both, and `free` takes it before it returns.
 //! - the **release** of a held checkpoint (F.4): a parked hold's entry is woken, which offers the
 //!   hold's token — the one token that claims `Held → Running` —; a hold released before its
 //!   hand-back is remembered (the scheduler's `wake_pending` of the entry) and the hand-back
 //!   offers the token.
 //!
 //! **Abstractions.** Each compare-and-swap and each sequentially consistent load or store is one
-//! step. A hand-back's two writes — the shell into the slot, then the state's CAS — are one: only
+//! step, and so are the plain stores that follow a compare-and-swap whose slot nobody else may take
+//! from there on; a second look's may be taken, so they are a step of their own (until 0.11 the
+//! model had them in one step with the CAS, and so could not find what was wrong with them, below).
+//! A hand-back's two writes — the shell into the slot, then the state's CAS — are one: only
 //! the collector reads the shell between them, and it roots the shell wherever it lies (D.7). The
 //! token queue is a multiset — any helper pops any token —, which covers the issuing worker's
 //! deque, a thief's steal and the reference executor's seeded pick. A held attempt has one token,
@@ -114,7 +121,10 @@
 //!   returns;
 //! - **(C)** every attempt's chunks are decided exactly once and never while a runner has them
 //!   open: committed only by the acceptance of a `Done` slot, discarded only closed, and decided
-//!   before their slot is freed (C.4, C.5, H10 step 7);
+//!   before their slot is freed (C.4, C.5, H10 step 7) — or by a second look that won and has its
+//!   discard still to do, which names its own attempt and no later one of the slot;
+//! - **(V)** an accepted attempt has its result (C.5, H10 step 4): the owner never accepts a `Done`
+//!   slot whose result somebody cleared;
 //! - **(T)** nothing leaks at the end (C.8): in every terminal state the owner has ended, every
 //!   attempt's chunks are decided, every shell is in its slot and every slot is `Free` — or
 //!   `Dropped`, abandoned by an owner that ended without looking at it again ("its `Level0Table`
@@ -183,7 +193,11 @@
 //!   (D.5 as slice WS-L1.5 amends it), issued it again and requested the new attempt's drop, the
 //!   stale look drops the new attempt and discards only its own chunks, decided already, so that
 //!   nobody decides the new attempt's: breaks (T). It is the code's form from slices WS-L1.1 and
-//!   WS-L1.2 until slice WS-L1.5 (below).
+//!   WS-L1.2 until slice WS-L1.5 (below);
+//! - `LookClearsAfterTheFree` — the owner's `free` does not wait for a second look that won its CAS
+//!   and has its effects still to store: the slot is issued again, its new attempt is done, and the
+//!   late store clears the new attempt's result: breaks (V). It is the code's form from slice
+//!   WS-L1.5 until 0.11 (below).
 //!
 //! `WakeTakenAsOutcome` and `WakeForgotten` are the model's own additions: they show that (A) is
 //! not vacuous and that the park's window — between the re-read and the scheduler's park — is in
@@ -220,22 +234,31 @@
 //! `Level0Table::abandon_at`, bound to the runner's own generation, which the model's correct
 //! configuration now matches.
 //!
+//! 0.11's release gate found what this model had left out: on Windows, once in a soak of 1,000
+//! seeds, an accepted attempt answered the null word ("oop without a class").
+//! `Level0Table::abandon_at` stored the cause and cleared the result after its CAS, and its caller
+//! emptied the shell after that, while the owner, which sees the slot `Dropped` from the CAS on,
+//! might free it, issue it again and have the new attempt done (`LookClearsAfterTheFree`'s trace).
+//! The model had the CAS and its effects in one step. Now they are steps of their own, and the
+//! look holds the shell's lock, which `Level0Table::free` takes, over both.
+//!
 //! # Bounds
 //!
 //! - **Bounded** (`cargo test`, so `scripts/check.sh`): [`BOUNDED`], two slots, two helpers, the
 //!   first slot issued once and the second twice — since slice WS-L1.5, so that the later of two
 //!   live slots, which an inner frame's return accepts and frees, is issued again while the first
 //!   is live (the first slot issued twice and the second once before) —, one preemption and one
-//!   hold per attempt (a helper's or the owner's help's): 2 222 913 states, about 1 s in a
+//!   hold per attempt (a helper's or the owner's help's): 2 491 706 states, about 1 s in a
 //!   release build (on sixteen threads), and every seeded defect searched in it. The run also
 //!   asserts that it reaches every [`Kind`] of step but the seeded defects' own
-//!   ([`DEFECT_KINDS`], which it must not reach) — 71 of the 83 —, so that no property holds
+//!   ([`DEFECT_KINDS`], which it must not reach) — 74 of the 88 —, so that no property holds
 //!   vacuously. Slice WS-L1.2's bound read 2 290 479 states, 69 of 80 kinds (2 347 460 with
 //!   WS-L1.1's requeued token at a hold).
 //! - **Full** (`the_slot_protocol_holds_at_its_full_bound`, ignored; for the stage-7 gate's exit
 //!   tests, K.4 step 5: `cargo test --release -p mt-conformance --test level0_model --
-//!   --include-ignored`): [`FULL`], both slots issued twice — 13 497 285 states since slice WS-L1.5
-//!   (9 806 599 since slice WS-L1.2, 7 577 753 before), about 3.5 s in a release build; there a
+//!   --include-ignored`): [`FULL`], both slots issued twice — 15 524 696 states since the
+//!   second look has its steps (13 497 285 since slice WS-L1.5, 9 806 599 since slice WS-L1.2,
+//!   7 577 753 before), about 8 s in a release build; there a
 //!   released hold's token can outlive its attempt, dropped and its slot issued again, and is
 //!   dropped on the floor when popped.
 //!
@@ -481,6 +504,10 @@ enum Defect {
     /// publication, after its hold's hand-back — reads the slot's drop request and drops the
     /// slot's current attempt at whatever generation it has, discarding its own attempt's chunks.
     SecondLookAtCurrentGeneration,
+    /// H10 step 4, D.5 amended (0.11's release gate): the owner's `free` does not wait for a second
+    /// look that won its CAS and has its effects still to store, which then fall into the slot's
+    /// next attempt.
+    LookClearsAfterTheFree,
 }
 
 /// A set of defects.
@@ -561,6 +588,12 @@ enum Helper {
     /// second look at the drop request — C.8's Dekker pair, as the publication's —, then the
     /// hold's entry parked, or, released meanwhile, its token offered.
     Looking(Attempt),
+    /// Its second look won the CAS to `Dropped`: next, its effects on the slot — the cause stored,
+    /// the result cleared, the shell emptied —, for which the owner's `free` waits. `held`: the
+    /// look after a hold's hand-back, whose entry is still to be parked.
+    Clearing { attempt: Attempt, held: bool },
+    /// Next, the discard of its own attempt's chunks, by the attempt's name.
+    Discarding { attempt: Attempt, held: bool },
 }
 
 /// What the owner does next.
@@ -609,6 +642,7 @@ struct Owner {
 const BROKE_A: u8 = 1;
 const BROKE_H: u8 = 2;
 const BROKE_C: u8 = 4;
+const BROKE_V: u8 = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct State {
@@ -624,7 +658,7 @@ struct State {
     /// The holds released before their hand-back (slice WS-L1.2: the entry's `wake_pending`),
     /// whose token the hand-back offers.
     early: u8,
-    /// The properties a transition broke: (A), (H), (C).
+    /// The properties a transition broke: (A), (H), (C), (V).
     broken: u8,
 }
 
@@ -734,6 +768,12 @@ impl State {
             ))
     }
 
+    /// Whether a second look won slot `p`'s drop and has its effects still to store.
+    fn clearing(&self, p: u8) -> bool {
+        (self.helpers.iter())
+            .any(|h| matches!(h, Helper::Clearing { attempt, .. } if attempt.slot == p))
+    }
+
     /// Whether a runner has the attempt's chunks open.
     fn open(&self, a: Attempt) -> bool {
         self.helpers.contains(&Helper::Running(a))
@@ -777,6 +817,8 @@ enum Action {
     Wake(u8),
     Recheck(u8),
     HoldLook(u8),
+    LookClears(u8),
+    LookDiscards(u8),
     // A held checkpoint's release (F.4).
     ReleaseHold(Attempt),
 }
@@ -826,6 +868,10 @@ impl fmt::Debug for Action {
                     "H{h} looks at the drop request after its hand-back (F.4, C.8)"
                 )
             }
+            Action::LookClears(h) => {
+                write!(f, "H{h}'s look clears what it dropped (H10 step 4, C.8)")
+            }
+            Action::LookDiscards(h) => write!(f, "H{h}'s look discards its chunks (H10 step 7)"),
             Action::ReleaseHold(a) => write!(f, "the hold of {a:?} is released (F.4)"),
         }
     }
@@ -894,6 +940,14 @@ impl SlotModel {
         }
     }
 
+    /// Whether the owner may free the dropped slot `p` now: not while a second look that dropped it
+    /// has its effects still to store (`Level0Table::free` waits for the look's lock).
+    fn may_free(&self, s: &State, p: u8) -> bool {
+        self.has(Defect::LookClearsAfterTheFree)
+            || s.slot(p).state != SlotState::Dropped
+            || !s.clearing(p)
+    }
+
     /// Every action the protocol enables in `s`, whether or not `s` broke a property.
     fn enabled(&self, s: &State, out: &mut Vec<Action>) {
         let pending = (0..SLOTS as u8).any(|p| s.pending(p));
@@ -919,6 +973,7 @@ impl SlotModel {
                 for p in 0..SLOTS as u8 {
                     let state = s.slot(p).state;
                     if s.abandoned(p)
+                        && self.may_free(s, p)
                         && (matches!(
                             state,
                             SlotState::Preempted | SlotState::Done | SlotState::Dropped
@@ -931,7 +986,8 @@ impl SlotModel {
                     out.push(Action::End);
                 }
             }
-            Phase::Observe(p) => out.push(Action::Observe(p)),
+            Phase::Observe(p) if self.may_free(s, p) => out.push(Action::Observe(p)),
+            Phase::Observe(_) => {}
             Phase::Helping(p) => {
                 out.push(Action::HelpReturns(p));
                 out.push(Action::HelpGuard(p));
@@ -996,6 +1052,8 @@ impl SlotModel {
                 Helper::Waking { .. } => out.push(Action::Wake(h)),
                 Helper::Rechecking(_) => out.push(Action::Recheck(h)),
                 Helper::Looking(_) => out.push(Action::HoldLook(h)),
+                Helper::Clearing { .. } => out.push(Action::LookClears(h)),
+                Helper::Discarding { .. } => out.push(Action::LookDiscards(h)),
             }
         }
         for p in 0..SLOTS as u8 {
@@ -1163,10 +1221,12 @@ impl SlotModel {
                     && sl.generation == a.generation
                     && sl.state == SlotState::Held
                 {
-                    self.decide(s, a, Chunks::Discarded);
-                    let sl = s.slot_mut(a.slot);
-                    sl.state = SlotState::Dropped;
-                    sl.result = false;
+                    s.slot_mut(a.slot).state = SlotState::Dropped;
+                    s.helpers[usize::from(h)] = Helper::Clearing {
+                        attempt: a,
+                        held: true,
+                    };
+                    return;
                 }
                 Self::park_entry(s, a, !self.has(Defect::ReleaseWithoutHoldToken));
             }
@@ -1238,10 +1298,31 @@ impl SlotModel {
                     && sl.generation == a.generation
                     && sl.state == SlotState::Done
                 {
-                    self.decide(s, a, Chunks::Discarded);
-                    let sl = s.slot_mut(a.slot);
-                    sl.state = SlotState::Dropped;
-                    sl.result = false;
+                    s.slot_mut(a.slot).state = SlotState::Dropped;
+                    s.helpers[usize::from(h)] = Helper::Clearing {
+                        attempt: a,
+                        held: false,
+                    };
+                }
+            }
+            Action::LookClears(h) => {
+                // The slot's fields have no generation: whatever attempt the slot has now.
+                let Helper::Clearing { attempt, held } = s.helpers[usize::from(h)] else {
+                    unreachable!("H{h}'s look dropped its attempt");
+                };
+                s.helpers[usize::from(h)] = Helper::Discarding { attempt, held };
+                let sl = s.slot_mut(attempt.slot);
+                sl.cause = Cause::Cancelled;
+                sl.result = false;
+            }
+            Action::LookDiscards(h) => {
+                let Helper::Discarding { attempt, held } = s.helpers[usize::from(h)] else {
+                    unreachable!("H{h}'s look cleared what it dropped");
+                };
+                s.helpers[usize::from(h)] = Helper::Idle;
+                self.decide(s, attempt, Chunks::Discarded);
+                if held {
+                    Self::park_entry(s, attempt, !self.has(Defect::ReleaseWithoutHoldToken));
                 }
             }
             Action::ReleaseHold(a) => {
@@ -1363,6 +1444,9 @@ impl SlotModel {
             SlotState::Done => {
                 s.owner.phase = s.later_pending(p).map_or(Phase::Frame, Phase::Observe);
                 let a = s.current(p);
+                if !s.slot(p).result {
+                    s.broken |= BROKE_V;
+                }
                 self.decide(s, a, Chunks::Committed);
                 s.slot_mut(p).state = SlotState::Resolved;
                 // D.5 as slice WS-L1.5 amends it: the slot is freed at its acceptance, so the owner
@@ -1511,7 +1595,11 @@ impl SlotModel {
     /// `Level0Table::free`: `Dropped` or `Resolved → Free`, the shell kept for reuse.
     fn free(&self, s: &mut State, p: u8) {
         let a = s.current(p);
-        if s.chunks(a) == Chunks::Undecided {
+        let to_discard = (s.helpers.iter()).any(|h| {
+            matches!(h, Helper::Clearing { attempt, .. } | Helper::Discarding { attempt, .. }
+                if *attempt == a)
+        });
+        if s.chunks(a) == Chunks::Undecided && !to_discard {
             s.broken |= BROKE_C;
         }
         let sl = s.slot_mut(p);
@@ -1596,13 +1684,15 @@ impl SlotModel {
             .helpers
             .iter()
             .map(|h| match h {
-                Helper::Popped(_) => 7,
-                Helper::Running(_) => 6,
-                Helper::Holding(_) => 5,
-                Helper::Completing(_, None) => 4,
-                Helper::Completing(_, Some(_)) => 3,
-                Helper::Waking { .. } => 2,
-                Helper::Rechecking(_) | Helper::Looking(_) => 1,
+                Helper::Popped(_) => 9,
+                Helper::Running(_) => 8,
+                Helper::Holding(_) => 7,
+                Helper::Completing(_, None) => 6,
+                Helper::Completing(_, Some(_)) => 5,
+                Helper::Waking { .. } => 4,
+                Helper::Rechecking(_) | Helper::Looking(_) => 3,
+                Helper::Clearing { .. } => 2,
+                Helper::Discarding { .. } => 1,
                 Helper::Idle => 0,
             })
             .sum();
@@ -1848,6 +1938,7 @@ impl Model for SlotModel {
             Property::always(PROPERTY_O, |m: &SlotModel, s: &State| {
                 m.orphaned_hold(s).is_none()
             }),
+            Property::always(PROPERTY_V, |_, s: &State| s.broken & BROKE_V == 0),
         ]
     }
 }
@@ -1860,6 +1951,7 @@ const PROPERTY_R: &str = "(R) every shell is rooted by exactly one party";
 const PROPERTY_C: &str = "(C) chunks are decided exactly once, never while open";
 const PROPERTY_T: &str = "(T) nothing leaks at the end";
 const PROPERTY_O: &str = "(O) no held attempt outlives its owner";
+const PROPERTY_V: &str = "(V) an accepted attempt has its result";
 
 // ───────────────────────────────── the kinds of step ─────────────────────────────────
 
@@ -1956,6 +2048,9 @@ kinds! {
     SecondRecheckLoses => "second re-check: the request found, the owner's CAS was first",
     SecondRecheckReissued => "second re-check: its slot accepted, freed and issued again, no CAS",
     SecondRecheckNothing => "the second re-check finds no drop request",
+    LookClears => "the look's effects: cause, result and shell, while the slot waits (H10 step 4)",
+    LookDiscards => "the look discards its chunks, its slot still dropped (H10 step 7)",
+    LookDiscardsLate => "the look discards its chunks, its slot freed meanwhile (H10 step 7)",
     // Only with a seeded defect switched on (`DEFECT_KINDS`).
     PopStale => "a stale token dropped on the floor: another generation (H10 step 2)",
     ClaimHeldOrdinary => "an ordinary token claims Held",
@@ -1969,6 +2064,8 @@ kinds! {
     AbandonLeavesHeld => "abandon leaves a Held slot to its hold's token",
     HandBackParksAtOnce => "the hand-back parks the hold's entry without a second look",
     LookDropsAnother => "a second look drops its slot's next attempt, another generation",
+    LookClearsAnother => "a look's effects reach its slot's next attempt, another generation",
+    LookClearsFreed => "a look's effects reach a slot that was freed",
 }
 
 /// The kinds of step only a seeded defect takes: the configurations without defects must not
@@ -1986,6 +2083,8 @@ const DEFECT_KINDS: &[Kind] = &[
     Kind::AbandonLeavesHeld,
     Kind::HandBackParksAtOnce,
     Kind::LookDropsAnother,
+    Kind::LookClearsAnother,
+    Kind::LookClearsFreed,
 ];
 
 impl SlotModel {
@@ -2181,6 +2280,30 @@ impl SlotModel {
                     Kind::SecondRecheckNothing
                 }
             }
+            Action::LookClears(h) => {
+                let Helper::Clearing { attempt, .. } = helper(h).0 else {
+                    unreachable!("H{h}'s look dropped its attempt");
+                };
+                let before = b.slot(attempt.slot);
+                if before.generation != attempt.generation {
+                    Kind::LookClearsAnother
+                } else if before.state != SlotState::Dropped {
+                    Kind::LookClearsFreed
+                } else {
+                    Kind::LookClears
+                }
+            }
+            Action::LookDiscards(h) => {
+                let Helper::Discarding { attempt, .. } = helper(h).0 else {
+                    unreachable!("H{h}'s look cleared what it dropped");
+                };
+                let before = b.slot(attempt.slot);
+                if before.generation == attempt.generation && before.state == SlotState::Dropped {
+                    Kind::LookDiscards
+                } else {
+                    Kind::LookDiscardsLate
+                }
+            }
             Action::ReleaseHold(held) if b.parked & held.bit() != 0 => {
                 if self.has(Defect::ReleaseWithoutHoldToken) {
                     Kind::ReleaseOrdinary
@@ -2241,6 +2364,10 @@ impl fmt::Debug for Helper {
             Helper::Waking { attempt, .. } => write!(f, "published {attempt:?}, to read waiting"),
             Helper::Rechecking(a) => write!(f, "to re-check {a:?}'s drop request"),
             Helper::Looking(a) => write!(f, "handed {a:?} back held, to look at its drop request"),
+            Helper::Clearing { attempt, .. } => write!(f, "dropped {attempt:?}, to clear its slot"),
+            Helper::Discarding { attempt, .. } => {
+                write!(f, "dropped {attempt:?}, to discard its chunks")
+            }
         }
     }
 }
@@ -2320,6 +2447,7 @@ impl SlotModel {
             (BROKE_A, PROPERTY_A),
             (BROKE_H, PROPERTY_H),
             (BROKE_C, PROPERTY_C),
+            (BROKE_V, PROPERTY_V),
         ] {
             if t.broken & bit != 0 && b.broken & bit == 0 {
                 parts.push(format!("breaks {property}"));
@@ -2341,6 +2469,7 @@ impl SlotModel {
             PROPERTY_A => "the owner proceeded past a slot neither Done nor Dropped".into(),
             PROPERTY_G => self.stale_runner(s).unwrap_or_default(),
             PROPERTY_H => "an ordinary token claimed a Held slot".into(),
+            PROPERTY_V => "the owner accepted a Done slot whose result was cleared".into(),
             PROPERTY_R => self.unrooted(s).unwrap_or_default(),
             PROPERTY_C => {
                 "chunks decided twice, while open, or not before their slot's free".into()
@@ -2557,6 +2686,11 @@ const SEEDED: &[Seeded] = &[
     Seeded {
         defect: Defect::SecondLookAtCurrentGeneration,
         breaks: PROPERTY_T,
+    },
+    // 0.11's release gate: the look's effects after the owner freed the slot and issued it again.
+    Seeded {
+        defect: Defect::LookClearsAfterTheFree,
+        breaks: PROPERTY_V,
     },
 ];
 

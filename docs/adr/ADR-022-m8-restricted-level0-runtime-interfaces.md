@@ -7928,3 +7928,32 @@ No other count of the runtime is raised on one worker, lowered on another and th
 
 **Test.** `a_reading_that_misses_an_attempts_issue_has_no_live_gauge_below_zero`, in `level0.rs`: the
 attempt is issued and ends between the readings of two parts, without threads.
+
+## Amendment (H10 step 4, D.5: a late second look and the slot's next attempt, 2026-12-31)
+
+A helper's second look drops its attempt by one compare-and-swap at its own generation
+(`Level0Table::abandon_at`, slice WS-L1.5). What follows the CAS had no such bond: the cause was stored, the
+result cleared, and the caller emptied the slot's shell. From the CAS on the owner sees the slot `Dropped`; it may
+free it and issue it again. Where all of that, and the new attempt's completion too, came between the look's CAS and its
+stores, the stores fell into the new attempt. Its result was the null word then, the owner accepted it, and the process
+ended with "oop without a class". A store of the cause alone dropped the new attempt, which only costs its replay.
+It takes a drop request between a helper's first look and its publication, and a helper that is held up right after its
+CAS. The release gate of 0.11 met it on Windows, once in 1,000 seeds of one test out of 2,076. It
+was there since 0.2.0, under `--level0` alone, in either form.
+
+- **The look holds the shell's lock over its CAS and its effects**, the emptied shell among them, and `Level0Table::free`
+  takes that lock before it returns, as it always did. The owner issues a slot again only after it has freed it, so
+  the look's last store comes before the next attempt's first. No path of an attempt that nobody drops takes a lock
+  more. The two parties hold no other lock of the table then, and the look is at no safepoint, so no collection, which
+  takes the shells' locks, comes between.
+- **The discard of the attempt's chunks stays after the lock.** It names the attempt, never the slot, and no
+  later attempt has that name.
+- The owner's own drop (`Level0Table::abandon`) needs nothing: only the owner frees.
+
+**The model** had the CAS and its effects in one step, and so held what the code did not. Now a look that won takes
+two steps more, its effects and its discard, and the owner's `free` waits for the first of them. A new property, **(V)** an
+accepted attempt has its result, and a fifteenth seeded defect, `LookClearsAfterTheFree`, whose trace is the fault above.
+All properties hold: 2 491 706 states bounded, 15 524 696 at the full bound, 74 of 88 kinds of step in each.
+
+**Tests.** `a_slot_is_issued_again_only_after_a_late_look_has_ended` in `mt-process` holds a look up right
+after its CAS and lets the owner go on; without the lock it fails every time.
