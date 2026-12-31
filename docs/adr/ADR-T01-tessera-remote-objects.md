@@ -8038,3 +8038,31 @@ state any more. Decided (T93, T96): no object changes, the answer says so, no ef
   the seeds of `TesseraRestorationByChanceTest`; 300 seeds once by hand. 35 deliberate breaks, all noticed after seven cases were added.
 - **Not in it:** whether a held effect is found at its recipient or shown never sent, which needs the journal's word (§6.4.4). The list
   shows every effect as held.
+
+## Implementation notes on a second reading of slices 9d and 9e2 (TM9; 2026-12-31)
+
+An independent reader forced ten faults in slices whose own tests were green. None of it had left the branch. What changed:
+
+- **A store holds back its base for every home that it knows of**, not only for those that the node told it: also those that its log has
+  an entry of, and those whose copies it holds (`homes` of both stores). A node that still ran without a new home let that home's entries
+  go, and took the home for a new one when it was told: it answered `Unrecorded` for a committed request and opened the home a second
+  time. This came with the repair by which a later home opens at all. A snapshot that lacks a home of which the store has committed
+  entries is refused. A base record of 0.11 is completed only where the log shows no further home. A node of one home tells its
+  store too (`TesseraNodeMain storeOf:homes:on:`).
+- **A backup is evidence for the judgement of the old voters** (`TesseraVerdicts withWitness:`): its last entry was committed, so a
+  majority held it, and voters that cannot have held it are refused; so for every witness. Each entry of the backup is compared with
+  what they show.
+- **An entry that nobody shows keeps a home's sessions open** (`hasGapFor:`): at an index known to be committed, where a majority may
+  have held an entry that is in no log that was read and in no checkpoint of that home.
+- **A home settles only what it holds** (`reconcileBy:`). The report names for each settled session what stands for its keys, and the
+  home compares: a report about another state than the group began with leaves the session open, and the home answers which. So
+  the log of the first lineage may be brought to the third (§7.6, L2695 to L2700): what it shows completed is told with `LATE`.
+- **A home that the evidence shows and the reconciliation was not given is refused;** one that the recovered state lacks has nothing settled.
+- **Replaying across two lineages:** entries are applied under the name of their own log, and the state is labelled with the lineage and the
+  group whose voters show it, in which its position and revisions count. Record 127 has two fields more for that, and is refused where a
+  home of the state is in another new group's backup.
+- **Tested** by the reader's cases, taken over in short form, and 43 deliberate breaks, all noticed. `TesseraRestorationByChanceTest` now has
+  faults in the old group after its backup too: over 300 seeds the old group confirmed 1,368 such requests, and the new one denied
+  none of them.
+- **For the nodes (slice 9g):** a machine goes on asking for the fences while one of its homes needs them, since a home drops a
+  statement that it cannot verify yet; and whoever reconciles reads the old directories after the authority's wait is over.

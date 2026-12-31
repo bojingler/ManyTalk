@@ -59,6 +59,12 @@ TesseraRestoredGroupTest >> testAnOldQuorumThatRunsOnIsOverBeforeTheNewGroupBegi
 	self assert: (self replenish: 5 token: 'r2' as: alice) kind equals: #outcomeUnknown
 ]
 
+{ #category : #helpers }
+TesseraRestoredGroupTest >> startAgain: aNode [
+	self fault: { #crash. aNode } asReadOnlyCopy.
+	self fault: { #restart. aNode } asReadOnlyCopy
+]
+
 { #category : #tests }
 TesseraRestoredGroupTest >> testAnOldVoterThatStartsAgainAfterTheFenceGetsNoLease [
 	"§7.6 L2684: neither while the leases of the others last nor afterwards."
@@ -66,9 +72,11 @@ TesseraRestoredGroupTest >> testAnOldVoterThatStartsAgainAfterTheFenceGetsNoLeas
 	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
 	self backUp.
 	self restore.
-	self inOld: [ #(1 2 3) do: [ :each |
-		self fault: { #crash. each } asReadOnlyCopy.
-		self fault: { #restart. each } asReadOnlyCopy ] ].
+	self inOld: [
+		self startAgain: 1.
+		self runFor: (self minutes: 1).
+		self assert: ((self ask: #leaseStates) collect: [ :each | each at: 2 ]) asArray equals: #(false true true) asArray.
+		#(2 3) do: [ :each | self startAgain: each ] ].
 	last := (self inOld: [ self commitTimes ]) last.
 	self activate.
 	self inOld: [

@@ -336,6 +336,13 @@ TesseraWorld >> openHome: aConfiguration replyTo: aQueue [
 	events add: { #deliver. self replicaOf: leader home: home. id } at: time
 ]
 
+{ #category : #homes }
+TesseraWorld >> store: aNode homes: someHomes [
+	"Tell one voter's store its homes: for a case in which the nodes learn of a home one after the other, as they do where an operator adds it and starts them again in turn."
+	(stores at: aNode) homes: someHomes.
+	^ true
+]
+
 { #category : #callers }
 TesseraWorld >> newDelivery: anArray [
 	"Record a delivery { reply queue. operation. request. node } under the next delivery number."

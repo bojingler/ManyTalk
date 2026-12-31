@@ -31,6 +31,11 @@ TesseraStoreEndingTest >> after: aPreparation during: aChange check: aCheck [
 ]
 
 { #category : #helpers }
+TesseraStoreEndingTest >> entry: anIndex home: aHome [
+	^ TesseraLogEntry group: #[7 7] term: 1 index: anIndex home: aHome type: #noOp payload: (ByteArray withAll: { anIndex. anIndex. anIndex })
+]
+
+{ #category : #helpers }
 TesseraStoreEndingTest >> entry: anIndex term: aTerm [
 	^ TesseraLogEntry group: #[7 7] term: aTerm index: anIndex home: 1 type: #noOp payload: (ByteArray withAll: { anIndex. anIndex. anIndex })
 ]
@@ -360,7 +365,7 @@ TesseraStoreEndingTest >> testACheckpointOfOneHomeIsGone [
 	store := self storeOn: disk.
 	store homes: #(2 3).
 	store attach: #w.
-	1 to: 4 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+	1 to: 4 do: [ :i | store append: (self entry: i home: 2) by: #w ].
 	#(2 3) do: [ :home | store putCheckpoint: #[1 2 3] home: home cut: 3 by: #w ].
 	store compactThrough: 3 by: #w.
 	store := self storeOn: disk.
@@ -391,7 +396,7 @@ TesseraStoreEndingTest >> testABaseOfAnEarlierVersion [
 	store := self storeOn: disk.
 	store homes: #(2).
 	store attach: #w.
-	1 to: 4 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+	1 to: 4 do: [ :i | store append: (self entry: i home: 2) by: #w ].
 	store putCheckpoint: #[1 2 3] home: 2 cut: 2 by: #w.
 	store compactThrough: 2 by: #w.
 	disk replace: 'raft/base' bytes: (TesseraFileStore recordOf: (TesseraTce encode: { 2. 1 })).
@@ -412,7 +417,7 @@ TesseraStoreEndingTest >> testACheckpointThatLacksAHomeIsRefused [
 	{ self storeOn: TesseraMemoryDisk empty. TesseraMemoryStore node: 1 quota: 1000000 } do: [ :store |
 		store homes: #(2 3).
 		store attach: #w.
-		1 to: 4 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+		1 to: 4 do: [ :i | store append: (self entry: i home: 2) by: #w ].
 		#(2 3) do: [ :home | store putCheckpoint: #[1 2 3] home: home cut: 2 by: #w ].
 		self should: [ store installSnapshot: { { 2. 9. self sumOf: #[7]. #[7] } } cut: 9 term: 1 by: #w ] raise: TesseraStoreRefused.
 		self assert: { store base. store lastIndex. store checkpointHomes } equals: { 0. 4. { 2. 3 } }.
@@ -445,7 +450,7 @@ TesseraStoreEndingTest >> testWhereAHomeWithoutACheckpointBegins [
 	store := self storeOn: disk.
 	store homes: #(2 3).
 	store attach: #w.
-	1 to: 4 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+	1 to: 4 do: [ :i | store append: (self entry: i home: 2) by: #w ].
 	self assert: (store startOf: 2) equals: 0.
 	#(2 3) do: [ :home | store putCheckpoint: #[1 2 3] home: home cut: 3 by: #w ].
 	store compactThrough: 3 by: #w.
@@ -469,4 +474,75 @@ TesseraStoreEndingTest >> testWhereAHomeWithoutACheckpointBegins [
 	store := self storeOn: disk.
 	self deny: store isStopped.
 	self assert: { sends value: #(2 3). store startOf: 3. store baseHomes } equals: { 0. nil. nil }
+]
+
+{ #category : #fixtures }
+TesseraStoreEndingTest >> eachStore: aBlock [
+	"aBlock with a file store and with a store in memory."
+	{ self storeOn: TesseraMemoryDisk empty. TesseraMemoryStore node: 1 quota: 1000000 } do: [ :store |
+		store attach: #w.
+		aBlock value: store ]
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testAHomeThatTheStoreWasNotToldOf [
+	"A home is added and the nodes start again one after the other. This one still runs with home 2 alone, and home 3's entries come with the leader's log: they hold my base, as if I had been told, or home 3 would be taken for a new one later, and begin empty. With a copy from the leader the base may go on, and not past it."
+	self eachStore: [ :store |
+		store homes: #(2).
+		#(2 2 3 2 3 2) withIndexDo: [ :home :i | store append: (self entry: i home: home) by: #w ].
+		store putCheckpoint: #[1 2 3] home: 2 cut: 5 by: #w.
+		store compactThrough: 5 by: #w.
+		self assert: { store base. store homes. store snapshotCut } equals: { 0. { 2. 3 }. 0 }.
+		store truncateFrom: 5 by: #w.
+		self assert: store homes equals: { 2. 3 }.
+		store truncateFrom: 3 by: #w.
+		self assert: store homes equals: { 2 }.
+		store append: (self entry: 3 home: 2) by: #w.
+		store putCheckpoint: #[1 2 4] home: 2 cut: 3 by: #w ].
+	self eachStore: [ :store |
+		store homes: #(2).
+		1 to: 4 do: [ :i | store append: (self entry: i home: 2) by: #w ].
+		store installSnapshot: (#(2 3) collect: [ :home | { home. 9. self sumOf: #[7]. #[7] } ]) asArray cut: 9 term: 1 by: #w.
+		10 to: 11 do: [ :i | store append: (self entry: i home: 2) by: #w ].
+		store putCheckpoint: #[1 2 3] home: 2 cut: 11 by: #w.
+		store compactThrough: 11 by: #w.
+		self assert: store base equals: 9.
+		store homes: #(2 3).
+		self assert: { store startOf: 3. store checkpointBytesOf: 3 } equals: { nil. #[7] } ]
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testACheckpointWithoutAHomeOfTheCommittedLogIsRefused [
+	"A leader that runs an earlier version, and was not told of home 3 yet, sends home 2's copy alone. What this store knows to be committed of home 3 would go with it. An entry that is not known to be committed may go: another leader's log need not have it."
+	self eachStore: [ :store |
+		store homes: #(2 3).
+		#(2 3 2 2) withIndexDo: [ :home :i | store append: (self entry: i home: home) by: #w ].
+		self should: [ store installSnapshot: { { 2. 3. self sumOf: #[7]. #[7] } } cut: 3 term: 1 by: #w ] raise: TesseraStoreRefused.
+		store recordEligibility: { 4. 1. 1. nil } committed: 2 by: #w.
+		self should: [ store installSnapshot: { { 2. 9. self sumOf: #[7]. #[7] } } cut: 9 term: 2 by: #w ] raise: TesseraStoreRefused.
+		self assert: { store base. store lastIndex } equals: { 0. 4 } ].
+	self eachStore: [ :store |
+		store homes: #(2 3).
+		#(2 3 2 2) withIndexDo: [ :home :i | store append: (self entry: i home: home) by: #w ].
+		store recordEligibility: { 4. 1. 1. nil } committed: 1 by: #w.
+		store installSnapshot: { { 2. 9. self sumOf: #[7]. #[7] } } cut: 9 term: 2 by: #w.
+		self assert: { store base. store startOf: 3 } equals: { 9. 9 } ]
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testABaseOfAnEarlierVersionBesideAnUntoldHome [
+	"An earlier version may have let go of a home's entries that it was not told of. Where the log still has a later one, the base record is not taken to name every home, and the home does not begin empty."
+	| disk var store |
+	disk := TesseraMemoryDisk empty.
+	store := self storeOn: disk.
+	store homes: #(2).
+	store attach: #w.
+	1 to: 3 do: [ :i | store append: (self entry: i home: 2) by: #w ].
+	store putCheckpoint: #[1 2 3] home: 2 cut: 3 by: #w.
+	store compactThrough: 3 by: #w.
+	store append: (self entry: 4 home: 3) by: #w.
+	disk replace: 'raft/base' bytes: (TesseraFileStore recordOf: (TesseraTce encode: { 3. 1 })).
+	store := self storeOn: disk.
+	store homes: #(2).
+	self assert: { store baseHomes. store startOf: 3 } equals: { nil. nil }
 ]

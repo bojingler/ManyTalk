@@ -739,7 +739,7 @@ TesseraFileStore >> openSegment: aName last: isLast after: anIndex [
 			^ index ].
 		index := entry index.
 		index > base ifTrue: [
-			locations add: { path. offset. end - offset. entry payload size }.
+			locations add: { path. offset. end - offset. entry home. entry payload size }.
 			used := used + entry payload size ].
 		offset := end ].
 	tailSize := offset.
@@ -852,7 +852,7 @@ TesseraFileStore >> append: anEntry acceptedIn: aTerm by: anIncarnation [
 	answered = (tailSize + record size) ifFalse: [
 		self stopWith: 'segment ' , path , ' of node ' , node printString , ' is not as long as its records: it stops'.
 		^ self checkReadable ].
-	locations add: { path. tailSize. record size. anEntry payload size }.
+	locations add: { path. tailSize. record size. anEntry home. anEntry payload size }.
 	tailSize := answered.
 	used := used + anEntry payload size.
 	^ anEntry index
@@ -1012,17 +1012,29 @@ TesseraFileStore >> coveredCut [
 
 { #category : #checkpoints }
 TesseraFileStore >> homes [
-	"The homes of my group in ascending order, as I was told them (homes:), or, never told, the homes whose copies I hold."
-	homes ifNotNil: [ ^ homes ].
-	^ self checkpointHomes
+	"The homes of my group as far as I know, in ascending order: those that I was told (homes:), those whose copies I hold, and those of which my log has an entry. My log may tell me of a home before the node does: where a home is added and the nodes are started again one after the other, the last one runs without it for a while. What it let go of that home's would be missed later, when it is told, so that no compaction passes a home that is here and has no copy."
+	| found |
+	found := self homesOfEntriesThrough: self lastIndex.
+	found addAll: checkpoints keys.
+	homes ifNotNil: [ found addAll: homes ].
+	^ (found asArray sorted: [ :a :b | a <= b ]) asReadOnlyCopy
+]
+
+{ #category : #checkpoints }
+TesseraFileStore >> homesOfEntriesThrough: anIndex [
+	"The homes with an entry in my log at or below anIndex, a Set."
+	| found |
+	found := Set new.
+	1 to: (anIndex - base min: locations size) do: [ :i | found add: ((locations at: i) at: 4) ].
+	^ found
 ]
 
 { #category : #checkpoints }
 TesseraFileStore >> homes: aCollection [
-	"The homes of my group (TM5's slice 5a1), told by the node, again when one is created: a compaction keeps whatever one of them still needs, and a home without a verified copy holds my base where it is. Where a version before TM9 wrote my base record, which names no homes, and I hold a copy of every one that I am told, the record names them from now on: a home that is added later is then known to be new (startOf:)."
+	"The homes of my group (TM5's slice 5a1), told by the node, again when one is created: a compaction keeps whatever one of them still needs, and a home without a verified copy holds my base where it is. Where a version before TM9 wrote my base record, which names no homes, and I hold a copy of every one that I know of (homes), the record names them from now on: a home that is added later is then known to be new (startOf:)."
 	homes := (aCollection asArray sorted: [ :a :b | a <= b ]) asReadOnlyCopy.
-	(fault isNil and: [ base > 0 and: [ baseHomes isNil and: [ homes notEmpty and: [ homes allSatisfy: [ :each | checkpoints includesKey: each ] ] ] ] ]) ifFalse: [ ^ homes ].
-	baseHomes := homes.
+	(fault isNil and: [ base > 0 and: [ baseHomes isNil and: [ homes notEmpty and: [ self homes allSatisfy: [ :each | checkpoints includesKey: each ] ] ] ] ]) ifFalse: [ ^ homes ].
+	baseHomes := self checkpointHomes.
 	self writeBase: base term: baseTerm.
 	^ homes
 ]
@@ -1045,6 +1057,8 @@ TesseraFileStore >> installSnapshot: someCopies cut: aCut term: aTerm by: anInca
 	checkpoints values do: [ :copy |
 		((copy at: 2) < aCut and: [ (sent includes: copy first) not ]) ifTrue: [
 			^ TesseraStoreRefused new signal: 'a snapshot for node ' , node printString , ' lacks home ' , copy first printString , ', of which it holds a checkpoint' ] ].
+	((self homesOfEntriesThrough: (keep ifTrue: [ aCut ] ifFalse: [ aCut min: committed ])) reject: [ :home | (sent includes: home) or: [ checkpoints includesKey: home ] ]) do: [ :home |
+		^ TesseraStoreRefused new signal: 'a snapshot for node ' , node printString , ' lacks home ' , home printString , ', of which it holds committed entries' ].
 	size := (self checkpointSizeBesides: sent) + (someCopies inject: 0 into: [ :sum :copy | sum + copy last size ]).
 	kept + size > quota ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' would pass its quota' ].
 	someCopies do: [ :copy | self writeCheckpoint: copy last home: copy first cut: (copy at: 2) sum: (copy at: 3) ].

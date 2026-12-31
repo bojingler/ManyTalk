@@ -20,6 +20,8 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   apart sends no checkpoints to another node.
 - After an update from ManyTalk 0.11 or earlier a node records at its first start which homes it holds. Start every node once
   before you add a home.
+- The nodes may be started with the new home one after the other. A node that still runs without it keeps the group's log from that
+  home's first entry on. A version before would have let the entries go.
 
 ### What crosses is told by its class (2026-12-30)
 

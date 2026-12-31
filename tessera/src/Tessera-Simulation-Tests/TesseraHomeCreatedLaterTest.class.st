@@ -30,10 +30,15 @@ TesseraHomeCreatedLaterTest >> openSecond [
 
 { #category : #helpers }
 TesseraHomeCreatedLaterTest >> replenish: aToken to: aReference home: aHome [
+	^ self ask: aToken operation: #submit: to: aReference home: aHome at: self leader
+]
+
+{ #category : #helpers }
+TesseraHomeCreatedLaterTest >> ask: aToken operation: aSelector to: aReference home: aHome at: aNode [
 	| stand |
 	stand := RemoteStandIn for: (Smalltalk at: self rootClass) oid: aReference oid timeline: 1.
 	replies := SharedQueue new: 4.
-	(world request: #invoke:operation:node:home:at:replyTo: withArguments: { Tessera attemptOn: stand requestId: (alice requestId: aToken) send: #replenish: withArguments: #(2) attempt: 1. #submit:. self leader. aHome. self now. replies reference } asReadOnlyCopy) observation value.
+	(world request: #invoke:operation:node:home:at:replyTo: withArguments: { Tessera attemptOn: stand requestId: (alice requestId: aToken) send: #replenish: withArguments: #(2) attempt: 1. aSelector. aNode. aHome. self now. replies reference } asReadOnlyCopy) observation value.
 	self runFor: 3000.
 	^ self responseOn: replies
 ]
@@ -81,5 +86,45 @@ TesseraHomeCreatedLaterTest >> testAFollowerThatLacksTheEntriesBeginsTheHomeAtTh
 	self runFor: 5000.
 	self assert: ((self ask: #log) anySatisfy: [ :each | (each includes: #installed) and: [ (each at: 2) = follower ] ]).
 	self assertReplicasOf: configuration home.
+	self assertReplicasOf: second home
+]
+
+{ #category : #helpers }
+TesseraHomeCreatedLaterTest >> tell: aNode homes: someHomes [
+	(world request: #store:homes: withArguments: { aNode. someHomes asReadOnlyCopy } asReadOnlyCopy) observation value
+]
+
+{ #category : #helpers }
+TesseraHomeCreatedLaterTest >> leadFrom: aNode [
+	"Whoever else leads is down for a while, until aNode does."
+	| var tries |
+	tries := 0.
+	[ self leader = aNode or: [ tries >= 20 ] ] whileFalse: [ | other |
+		tries := tries + 1.
+		other := self leader.
+		self fault: { #crash. other } asReadOnlyCopy.
+		self runFor: 5000.
+		self fault: { #restart. other } asReadOnlyCopy.
+		self runFor: 2000 ].
+	self assert: self leader equals: aNode
+]
+
+{ #category : #tests }
+TesseraHomeCreatedLaterTest >> testANodeThatIsToldOfTheHomeLast [
+	"The operator adds the home and starts the nodes again one after the other. The last one runs without it while the home commits a request and the first home's checkpoints qualify; then it is started with both homes, and leads. Had its store let the new home's entries go, it would take the home for one created since, answer that it knows nothing of the request, and open the home again."
+	| late reference answer |
+	late := #(1 2 3) detect: [ :each | each ~= self leader ].
+	reference := self openSecond.
+	self tell: late homes: { configuration home }.
+	self assert: (self replenish: 'two' to: reference home: second home) isCommitted.
+	self assert: (self replenish: 'one' to: root home: configuration home) isCommitted.
+	self compact: configuration home.
+	self fault: { #crash. late } asReadOnlyCopy.
+	self tell: late homes: { configuration home. second home }.
+	self fault: { #restart. late } asReadOnlyCopy.
+	self runFor: 5000.
+	self leadFrom: late.
+	answer := self ask: 'two' operation: #lookUp: to: reference home: second home at: late.
+	self assert: answer isCommitted.
 	self assertReplicasOf: second home
 ]

@@ -367,3 +367,13 @@ TesseraVerdictsTest >> testAVoterGivenTwiceIsRefused [
 	one := self voter: 1 from: '0.0:1/1a:1.1:0:-'.
 	self should: [ TesseraVerdicts of: { one. one. self voter: 3 from: '0.0::-:0:-' } mechanism: 3 ] raise: TesseraEvidenceConflict
 ]
+
+{ #category : #tests }
+TesseraVerdictsTest >> testAWitnessedEntryThatAMajorityLacks [
+	"The journal shows an entry committed, and of three voters two were read whole and have no such entry: they are not what they are taken for. With one of them unread it may have been that one and the third."
+	| voters |
+	voters := { self voter: 1 from: '0.0:1/1a:-:1:-'. self voter: 2 from: '0.0:1/1a:-:1:-'. self voter: 3 from: '-' }.
+	self should: [ TesseraVerdicts of: voters mechanism: 3 witnesses: { { 2. 1 } } ] raise: TesseraEvidenceConflict.
+	voters at: 2 put: (self voter: 2 from: '-').
+	self assert: (TesseraVerdicts of: voters mechanism: 3 witnesses: { { 2. 1 } }) committedThrough equals: 2
+]

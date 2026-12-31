@@ -1,19 +1,19 @@
 "I judge what the recovered log of a fenced lineage shows (TESSERA §6.4.4, 'What a recovered log shows'; TM9's slice 9e1), from what each voter of one group left behind (TesseraRetainedVoter), every voter of the configuration in force among them, those that could not be read too. of:mechanism: takes them with the fencing mechanism that the lineage declared: under 1 and 3 a stored write counts toward a majority only where it is shown eligible, under 2 every stored write is a valid one. What shows an entry committed:
 
 - by state made from it: at or below a voter's base or durable commit position, in that voter's own log; and at or below the cut of a voter's checkpoint, which tells of the index alone, since a checkpoint can have come from a leader (TesseraRetainedVoter copies);
-- by evidence given out on it (witnesses:, { index. term } each: a registration at the durable journal for an effect of it, §6.5.5);
+- by evidence given out on it (witnesses:, { index. term } each: a registration at the durable journal for an effect of it, §6.5.5; the end of a backup, withWitness:);
 - by Raft's own rule: a majority accepted it from the leader of its own term, each with a write that counts. An entry of an earlier term is never shown so by a count;
 - and every entry before one that is shown, in every log that holds that one, since two logs that hold an entry of the same index and term are the same through it.
 
 What shows an entry not committed is a count, the voters that hold it, in their logs or possibly in their applied state, together with those that could not be read, being fewer than a majority; or another entry, one of another term, that is shown committed at the same index, or at the index of an entry before it in a log that holds it (finding 45): had it been committed, every entry before it in that log would be too. The second needs the committed entry's term: a checkpoint alone tells that its index is committed, and not with which entry, so it proves nothing here. Everything else is open, and stays unknown: neither the number of voters that store an entry's bytes nor a missing record of eligibility says anything.
 
-committedThrough is the highest index shown committed, verdictAt:term: an entry's verdict (#committed, #notCommitted, #open), committedEntriesAfter: the entries that a restoration from a backup replays, in order and without a gap. verdictOnKey: is a key's: #completed where a committed entry or a retained checkpoint shows its completion, #sessionRetired where one shows its session compacted, #notAdmitted where every entry that carries it is shown not committed and the voters that could not be read are too few to have committed another, #open otherwise. openSessionsOf: names the sessions for which that is not yet so for every key.
+committedThrough is the highest index shown committed, verdictAt:term: an entry's verdict (#committed, #notCommitted, #open), committedEntriesAfter: the entries that a restoration from a backup replays, in order and without a gap. verdictOnKey: is a key's: #completed where a committed entry or a retained checkpoint shows its completion, #sessionRetired where one shows its session compacted, #notAdmitted where every entry that carries it is shown not committed, the voters that could not be read are too few to have committed another, and none is known to be committed that nobody shows (hasGapFor:), #open otherwise. openSessionsOf: names the sessions for which that is not yet so for every key.
 
 I read nothing from a store and write nothing; the same voters give the same answers. A contradiction among them is signalled as I am made (TesseraEvidenceConflict), and so is a voter that lacks what another shows committed where no majority can have held it (checkHeld). The port changes no membership, so the configuration in force is one and never joint."
 Class {
 	#name : #TesseraVerdicts,
 	#superclass : #IdentityObject,
-	#instVars : [ 'voters', 'mechanism', 'witnesses', 'own', 'stale', 'keysOfHomes' ],
+	#instVars : [ 'voters', 'mechanism', 'witnesses', 'own', 'stale', 'keysOfHomes', 'gaps' ],
 	#category : 'Tessera-Recovery'
 }
 
@@ -26,6 +26,12 @@ TesseraVerdicts class >> of: someVoters mechanism: aMechanism [
 TesseraVerdicts class >> of: someVoters mechanism: aMechanism witnesses: someTransitions [
 	"someVoters are all the voters of the configuration, a TesseraRetainedVoter each, one that could not be read too; aMechanism is 1, 2 or 3 (§6.4.3); someTransitions, { index. term } each, are shown committed by evidence given out on them."
 	^ self new setVoters: someVoters asArray mechanism: aMechanism witnesses: someTransitions asArray
+]
+
+{ #category : #'instance creation' }
+TesseraVerdicts >> withWitness: aPosition [
+	"I, with one more entry shown committed, { index. term }: where a backup ends (TesseraReconciliation), whose maker knew that entry to be committed."
+	^ self class of: voters mechanism: mechanism witnesses: (witnesses copyWith: aPosition)
 ]
 
 { #category : #entries }
@@ -141,17 +147,30 @@ TesseraVerdicts >> verdictOnDigest: aKeyDigest session: aSession in: someKeys [
 	verdicts := (someKeys positionsOf: aKeyDigest) collect: [ :each | self verdictAt: each first term: each last ].
 	(verdicts includes: #committed) ifTrue: [ ^ #completed ].
 	(someKeys hasRetired: aSession) ifTrue: [ ^ #sessionRetired ].
-	^ (self showsAbsence and: [ verdicts allSatisfy: [ :each | each = #notCommitted ] ]) ifTrue: [ #notAdmitted ] ifFalse: [ #open ]
+	^ (self showsAbsence and: [ (self hasGapFor: someKeys home) not and: [ verdicts allSatisfy: [ :each | each = #notCommitted ] ] ]) ifTrue: [ #notAdmitted ] ifFalse: [ #open ]
 ]
 
 { #category : #keys }
 TesseraVerdicts >> openSessionsOf: aHome [
-	"The sessions under which some entry that the logs carry for aHome is open, ascending: for every other session the logs settle every key. nil where the logs settle none, too few voters having been read (showsAbsence)."
+	"The sessions under which some entry that the logs carry for aHome is open, ascending: for every other session the logs settle every key. nil where the logs settle none, too few voters having been read (showsAbsence), or an entry committed that none of them shows (hasGapFor:)."
 	| keys |
-	self showsAbsence ifFalse: [ ^ nil ].
+	(self showsAbsence and: [ (self hasGapFor: aHome) not ]) ifFalse: [ ^ nil ].
 	keys := self keysOf: aHome.
 	^ ((keys carried select: [ :each | (self verdictOnDigest: each first session: each last in: keys) = #open ])
 		collect: [ :each | each last ]) asSet asArray sorted: [ :a :b | a <= b ]
+]
+
+{ #category : #keys }
+TesseraVerdicts >> hasGapFor: aHome [
+	"Whether an entry may be committed that no log shows and no checkpoint of aHome contains: at an index known to be committed, a majority may have held one that they have now only in another home's checkpoint, or that those could tell of who were not read. Such an entry may carry any key of aHome. A voter without a checkpoint of aHome has all of the home's entries after its base."
+	^ gaps at: aHome ifAbsentPut: [ | from |
+		from := voters inject: 0 into: [ :high :voter |
+			voter isRead
+				ifTrue: [ high max: ((voter copies detect: [ :copy | copy first = aHome ] ifNone: [ nil ]) ifNil: [ voter base ] ifNotNil: [ :copy | copy at: 2 ]) ]
+				ifFalse: [ high ] ].
+		(from + 1 to: self committedThrough) anySatisfy: [ :index |
+			(voters inject: self unreadCount into: [ :count :voter |
+				(voter mayLack and: [ (voter hasEntryAt: index) not and: [ voter coveredThrough >= index ] ]) ifTrue: [ count + 1 ] ifFalse: [ count ] ]) >= self majority ] ]
 ]
 
 { #category : #initialization }
@@ -162,6 +181,7 @@ TesseraVerdicts >> setVoters: someVoters mechanism: aMechanism witnesses: someTr
 	mechanism := aMechanism.
 	witnesses := someTransitions.
 	keysOfHomes := Dictionary new.
+	gaps := Dictionary new.
 	own := (voters collect: [ :each | each shownThrough ]) asArray.
 	self noteWitnesses.
 	self noteMajority.
@@ -286,9 +306,12 @@ TesseraVerdicts >> checkRising [
 
 { #category : #initialization }
 TesseraVerdicts >> checkWitnesses [
+	"What a witness shows committed is the entry that the voters show there, and a majority held it (checkHeld)."
 	witnesses do: [ :each |
 		(self committedTermAt: each first) = each last ifFalse: [
-			^ TesseraEvidenceConflict new signal: 'evidence of the committed entry ' , each first printString , ' in term ' , each last printString , ' contradicts the voters, who show another there' ] ]
+			^ TesseraEvidenceConflict new signal: 'evidence of the committed entry ' , each first printString , ' in term ' , each last printString , ' contradicts the voters, who show another there' ].
+		(self possibleHoldersAt: each first term: each last) + self unreadCount >= self majority ifFalse: [
+			^ TesseraEvidenceConflict new signal: 'evidence shows entry ' , each first printString , ' of term ' , each last printString , ' committed, and a majority of the voters lacks it: one of them is not a voter of this lineage as it stood at its fence' ] ]
 ]
 
 { #category : #initialization }

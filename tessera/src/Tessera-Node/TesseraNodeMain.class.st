@@ -283,10 +283,19 @@ TesseraNodeMain >> run [
 	^ self runOn: SystemData suite: TesseraSignedSuite new
 ]
 
+{ #category : #starting }
+TesseraNodeMain class >> storeOf: anId homes: someHomes on: aDisk [
+	"The voter's store, told its homes: on a node of one home too, whose loop is not given the home's ID. Else a base record of an earlier version would go on naming no homes, and one that is added later could not open (TesseraFileStore startOf:)."
+	| store |
+	store := TesseraFileStore node: anId disk: aDisk quota: self quota.
+	store homes: someHomes.
+	^ store
+]
+
 { #category : #running }
 TesseraNodeMain >> runOn: aDisk suite: aSuite [
 	"Run the node over aDisk under aSuite (my class comment)."
-	| keeper trust connections facts configurations named base replicas served loop shared told |
+	| keeper trust connections facts configurations named base replicas served store loop shared told |
 	SystemClock continuousMicros.
 	keeper := TesseraCredentialKeeper startOn: aDisk suite: aSuite at: authorityPort staying: true telling: [ :why | Transcript show: 'tessera node ' , id printString , ': ' , why; cr ].
 	trust := keeper trust.
@@ -301,11 +310,12 @@ TesseraNodeMain >> runOn: aDisk suite: aSuite [
 		  TesseraHome spawnWith: each log: (named ifTrue: [ base forHome: each home ] ifFalse: [ base ]) } asReadOnlyCopy ]) asArray asReadOnlyCopy.
 	served := ((1 to: configurations size) collect: [ :index |
 		{ (replicas at: index) last. { (configurations at: index) timeline. (configurations at: index) home. nil } asReadOnlyCopy } asReadOnlyCopy ]) asArray asReadOnlyCopy.
+	store := self class storeOf: id homes: (configurations collect: [ :each | each home ]) on: aDisk.
 	loop := TesseraNodeLoop
 		address: base
 		peers: ((1 to: peerPorts size) reject: [ :each | each = id ])
 		group: configurations first group
-		store: (TesseraFileStore node: id disk: aDisk quota: self class quota)
+		store: store
 		homes: replicas
 		timing: TesseraNodeLoop defaultTiming.
 	loop connections: connections machines: (facts at: 10) group: (facts at: 8).

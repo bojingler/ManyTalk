@@ -331,3 +331,19 @@ TesseraNodeLoopTest >> testWhatALeaderAnsweredLastIsAppliedOnceItIsGone [
 	self assert: others size equals: 2.
 	self assert: (self waitUntil: [ others allSatisfy: [ :each | (each request: #outboxStates) observation value size = 1 ] ] millis: self patience // 2) description: 'the shipment at the nodes that are left, whose homes are at the revisions ' , (others collect: [ :each | (each request: #revision) observation value ]) asArray printString , '; the sale''s is ' , sale revision printString
 ]
+
+{ #category : #tests }
+TesseraNodeLoopTest >> testANodeOfOneHomeTellsItsStore [
+	"After an update from an earlier version the base record names no homes. One start with the node's one home completes it, so that a home added later is known to be new."
+	| disk var store |
+	disk := TesseraMemoryDisk empty.
+	store := TesseraNodeMain storeOf: 1 homes: { 1 } on: disk.
+	store attach: #w.
+	1 to: 4 do: [ :i | store append: (TesseraLogEntry group: #[7] term: 1 index: i home: 1 type: #noOp payload: #[1]) by: #w ].
+	store putCheckpoint: #[1 2 3] home: 1 cut: 3 by: #w.
+	store compactThrough: 3 by: #w.
+	disk replace: 'raft/base' bytes: (TesseraFileStore recordOf: (TesseraTce encode: { 3. 1 })).
+	TesseraNodeMain storeOf: 1 homes: { 1 } on: disk.
+	store := TesseraNodeMain storeOf: 1 homes: { 1. 2 } on: disk.
+	self assert: { store baseHomes. store startOf: 2 } equals: { { 1 }. 3 }
+]

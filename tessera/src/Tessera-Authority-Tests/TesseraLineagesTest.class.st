@@ -526,3 +526,53 @@ TesseraLineagesTest >> testAGroupBeginsFromTheStateThatWasRecovered [
 	word := TesseraStatement fromSigned: (authority confirmBackupTo: (self machine: 2 of: 2) in: 2 storage: (self bytes: 22)) first.
 	self assert: word body last equals: recovered digest
 ]
+
+{ #category : #tests }
+TesseraLineagesTest >> testARecoveredStateBringsNoHomeIntoTwoGroups [
+	"The approved formats, 3: within a new lineage each home is restored into one group only. Group 2 is to begin from home 1's backup and group 3 from home 2's; the state recovered for group 2 holds home 2 as well."
+	| authority one two |
+	authority := self authority.
+	authority ensureGenesisHomes: 2.
+	one := self register: (self backupOf: #(1) group: 1 lineage: 1 at: 5) at: authority.
+	two := self register: (self backupOf: #(2) group: 1 lineage: 1 at: 6) at: authority.
+	authority reserveLineageFor: 1 groups: { { 2. self machinesOf: 2. one }. { 3. self machinesOf: 3. two } } caller: self operator key: (self bytes: 1).
+	authority fenceLineage: 1 caller: self operator key: (self bytes: 2).
+	authority advanceTo: 1000000 + TesseraProfile leaseDurationMicros * 2.
+	self assert: ((self refusalOf: [ authority recoverGroup: 2 in: 2 from: (self backupOf: #(1 2) group: 1 lineage: 1 at: 9) bytes caller: self operator key: (self bytes: 7) ]) includesSubstring: 'into two groups').
+	self assert: (authority recoverGroup: 2 in: 2 from: (self backupOf: #(1) group: 1 lineage: 1 at: 9) bytes caller: self operator key: (self bytes: 8)) equals: (self backupOf: #(1) group: 1 lineage: 1 at: 9) digest
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testAStateOfTheLineageBetween [
+	"Lineage 2 begins from lineage 1's backup and serves; lineage 3 begins from the same one, no other having been made, and then from what lineage 2's voters show. That is a state of lineage 2's group, whose body has to be there; lineage 1's may be given up meanwhile. Another group of lineage 2 is none that began from that backup."
+	| authority digest recover |
+	authority := self restored.
+	digest := (authority lineages at: 2) groups first last last.
+	authority reserveLineageFor: 2 groups: { { 3. self machinesOf: 3. digest } } caller: self operator key: (self bytes: 11).
+	authority fenceLineage: 2 caller: self operator key: (self bytes: 12).
+	authority advanceTo: 1000000 + TesseraProfile leaseDurationMicros * 9.
+	authority giveUpBodyOf: 1 caller: self keeper key: (self bytes: 13).
+	recover := [ :group :of :key | self refusalOf: [ authority recoverGroup: 3 in: 3 from: (self backupOf: #(1) group: group lineage: of at: 40) bytes caller: self operator key: (self bytes: key) ] ].
+	self assert: (recover value: 1 value: 1 value: 14) equals: 'that is no state of the group that this one starts from'.
+	self assert: (recover value: 7 value: 2 value: 15) equals: 'that is no state of the group that this one starts from'.
+	self assert: (recover value: 1 value: 7 value: 16) equals: 'that is no state of the group that this one starts from'.
+	self assert: (recover value: 2 value: 2 value: 17) isNil.
+	self assert: ((authority lineages current groupNumbered: 3) at: 3) asArray equals: { 2. 2. (self backupOf: #(1) group: 2 lineage: 2 at: 40) digest }
+]
+
+{ #category : #tests }
+TesseraLineagesTest >> testAStateOfAnotherGroupOfTheLineageBetween [
+	"Group 3 of lineage 2 began from home 2's backup, and group 4 of lineage 3 is to begin from home 1's."
+	| authority one two |
+	authority := self authority.
+	authority ensureGenesisHomes: 2.
+	one := self register: (self backupOf: #(1) group: 1 lineage: 1 at: 5) at: authority.
+	two := self register: (self backupOf: #(2) group: 1 lineage: 1 at: 6) at: authority.
+	authority reserveLineageFor: 1 groups: { { 2. self machinesOf: 2. one }. { 3. self machinesOf: 3. two } } caller: self operator key: (self bytes: 1).
+	authority fenceLineage: 1 caller: self operator key: (self bytes: 2).
+	authority reserveLineageFor: 2 groups: { { 4. self machinesOf: 4. one }. { 5. self machinesOf: 5. two } } caller: self operator key: (self bytes: 3).
+	authority fenceLineage: 2 caller: self operator key: (self bytes: 4).
+	authority advanceTo: 1000000 + TesseraProfile leaseDurationMicros * 9.
+	self assert: (self refusalOf: [ authority recoverGroup: 4 in: 3 from: (self backupOf: #(1) group: 3 lineage: 2 at: 40) bytes caller: self operator key: (self bytes: 5) ]) equals: 'that is no state of the group that this one starts from'.
+	self assert: (self refusalOf: [ authority recoverGroup: 4 in: 3 from: (self backupOf: #(1) group: 2 lineage: 2 at: 40) bytes caller: self operator key: (self bytes: 6) ]) isNil
+]

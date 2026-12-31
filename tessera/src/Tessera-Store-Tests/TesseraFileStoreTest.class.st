@@ -382,22 +382,22 @@ TesseraFileStoreTest >> testACheckpointIsKeptVerifiedAndADamagedOneIsNot [
 	store := self fill: self store count: 3.
 	content := #[1 2 3 4 5 6 7 8].
 	later := #[9 9 9].
-	manifest := store putCheckpoint: content home: #[7] cut: 2 by: #w.
-	self assert: manifest first equals: #[7].
+	manifest := store putCheckpoint: content home: 1 cut: 2 by: #w.
+	self assert: manifest first equals: 1.
 	self assert: (manifest at: 2) equals: 2.
 	self assert: store checkpointBytes equals: content.
-	self assert: (store putCheckpoint: later home: #[7] cut: 1 by: #w) equals: manifest.
-	path := store checkpointPathOf: #[7].
+	self assert: (store putCheckpoint: later home: 1 cut: 1 by: #w) equals: manifest.
+	path := store checkpointPathOf: 1.
 	self assert: (path beginsWith: 'raft/checkpoints/').
 	reopened := self store.
 	self assert: reopened checkpointManifest equals: manifest.
 	self assert: reopened checkpointBytes equals: content.
 	reopened attach: #v.
 	reopened withholdCheckpoints: true.
-	self should: [ reopened putCheckpoint: later home: #[7] cut: 3 by: #v ] raise: TesseraStoreRefused.
+	self should: [ reopened putCheckpoint: later home: 1 cut: 3 by: #v ] raise: TesseraStoreRefused.
 	self assert: reopened checkpointBytes equals: content.
 	reopened withholdCheckpoints: false.
-	self assert: ((reopened putCheckpoint: later home: #[7] cut: 3 by: #v) at: 2) equals: 3.
+	self assert: ((reopened putCheckpoint: later home: 1 cut: 3 by: #v) at: 2) equals: 3.
 	disk damage: path at: 5.
 	self assert: self store checkpointManifest isNil.
 	rebuilt := self store.
@@ -653,7 +653,7 @@ TesseraFileStoreTest >> testHowFarTheLogIsCommittedIsKeptWithTheRecordOfEligibil
 	store := self fill: self store count: 4.
 	store recordEligibility: { 4. 1. 2. 2 } committed: 4 by: #w.
 	bytes := #[9 9].
-	store installSnapshot: bytes home: 2 cut: 2 term: 3 sum: (TesseraFileStore checksumOf: bytes size: 16) by: #w.
+	store installSnapshot: bytes home: 1 cut: 2 term: 3 sum: (TesseraFileStore checksumOf: bytes size: 16) by: #w.
 	again := self store.
 	self deny: again isStopped.
 	self assert: again commitPosition equals: 2
@@ -668,7 +668,7 @@ TesseraFileStoreTest >> testARecordBehindTheBaseKeepsHowFarTheLogIsCommitted [
 	store recordEligibility: { 2. 1. 1. nil } by: #w.
 	self assert: (TesseraTce decode: (TesseraFileStore bodyOfRecord: (disk read: 'raft/eligible' from: 0 count: (disk sizeOf: 'raft/eligible')))) size equals: 4.
 	store recordEligibility: { 2. 1. 1. nil } committed: 5 by: #w.
-	store homes: #(2); putCheckpoint: bytes home: 2 cut: 3 by: #w; compactThrough: 3 by: #w.
+	store homes: #(1); putCheckpoint: bytes home: 1 cut: 3 by: #w; compactThrough: 3 by: #w.
 	self assert: store base equals: 3.
 	self assert: store commitPosition equals: 5.
 	again := self store.

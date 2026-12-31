@@ -444,9 +444,21 @@ TesseraMemoryStore >> damageCheckpointOf: aHome [
 
 { #category : #checkpoints }
 TesseraMemoryStore >> homes [
-	"The homes of my group in ascending order, as I was told them (homes:), or, never told, the homes whose copies I hold."
-	homes ifNotNil: [ ^ homes ].
-	^ (checkpoints keys asArray sorted: [ :a :b | a <= b ]) asReadOnlyCopy
+	"The homes of my group as far as I know, in ascending order: those that I was told (homes:), those whose copies I hold, and those of which my log has an entry. My log may tell me of a home before the node does: where a home is added and the nodes are started again one after the other, the last one runs without it for a while. What it let go of that home's would be missed later, when it is told, so that no compaction passes a home that is here and has no copy."
+	| found |
+	found := self homesOfEntriesThrough: self lastIndex.
+	found addAll: checkpoints keys.
+	homes ifNotNil: [ found addAll: homes ].
+	^ (found asArray sorted: [ :a :b | a <= b ]) asReadOnlyCopy
+]
+
+{ #category : #checkpoints }
+TesseraMemoryStore >> homesOfEntriesThrough: anIndex [
+	"The homes with an entry in my log at or below anIndex, a Set."
+	| found |
+	found := Set new.
+	1 to: (anIndex - base min: entries size) do: [ :i | found add: (entries at: i) home ].
+	^ found
 ]
 
 { #category : #checkpoints }
@@ -476,6 +488,8 @@ TesseraMemoryStore >> installSnapshot: someCopies cut: aCut term: aTerm by: anIn
 			ifFalse: [ (someCopies anySatisfy: [ :sent | sent first = home ]) ifFalse: [
 				^ TesseraStoreRefused new signal: 'a snapshot for node ' , node printString , ' lacks home ' , home printString , ', of which it holds a checkpoint' ] ] ].
 	someCopies do: [ :copy | copies at: copy first put: { copy first. copy at: 2. copy at: 3. copy last } asReadOnlyCopy ].
+	((self homesOfEntriesThrough: (keep ifTrue: [ aCut ] ifFalse: [ aCut min: committed ])) reject: [ :home | copies includesKey: home ]) do: [ :home |
+		^ TesseraStoreRefused new signal: 'a snapshot for node ' , node printString , ' lacks home ' , home printString , ', of which it holds committed entries' ].
 	size := copies values inject: 0 into: [ :sum :copy | sum + copy last size ].
 	kept + size > quota ifTrue: [ ^ TesseraStoreRefused new signal: 'node ' , node printString , ' would pass its quota' ].
 	(keep not and: [ eligibility notNil and: [ (self eligibility at: 1) >= aCut or: [ committed > aCut ] ] ]) ifTrue: [

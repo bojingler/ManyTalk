@@ -142,7 +142,7 @@ TesseraReconciledGroupTest >> testWhatIsFoundLateIsAnsweredAndChangesNothing [
 	self assert: (self queryAt: self leader selector: #count with: #()) lineages asArray equals: { nil. 2 }.
 	self assert: (self replenish: 5 token: 'r2' as: alice) kind equals: #outcomeUnknown.
 	self readLater: #(1 2 3).
-	self assert: (self reportOn: configuration home) last size = 1 description: 'r2 alone, and nothing that the backup held'.
+	self assert: ((self reportOn: configuration home) at: 5) size = 1 description: 'r2 alone, and nothing that the backup held'.
 	self reconcile.
 	found := self replenish: 5 token: 'r2' as: alice.
 	self assert: { found isCommitted. found receipt. found isLate. found lineages asArray } equals: { true. receipt. true. { 1. 2 } }.
@@ -159,4 +159,65 @@ TesseraReconciledGroupTest >> testWhatIsFoundLateIsAnsweredAndChangesNothing [
 	((self homeOf: self leader) request: #lateReport) observation value do: [ :each | self assert: { (TesseraTce decode: each first) at: 2. each at: 3. (each at: 4) size. each last } equals: { key. receipt. 0. (self attempt: #replenish: with: #(5) token: 'r2' session: alice attempt: 1) binding } ].
 	self runFor: 20000.
 	self assertReplicasAgree
+]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testAReportAboutMoreThanTheGroupBeganWithIsNotBelieved [
+	"The group began from the plain backup, and the report says what the old voters show beyond it as if the group had begun with that. r2 stays unknown, where it would have been denied."
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	self assert: (self replenish: 5 token: 'r2' as: alice) isCommitted.
+	self restoreReading: #().
+	self activate.
+	self readLater: #(1 2 3).
+	installed := nil.
+	self reconcile.
+	self assert: (self lookUp: 'r2' as: alice) kind equals: #outcomeUnknown
+]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testTheFirstLineagesVotersAreFoundInTheThird [
+	"§7.6, L2695 to L2700, restoring twice. Lineage 1 commits r2 after its backup; lineage 2 begins from that and never learns of r2; lineage 3 begins from a backup of lineage 2. Then lineage 1's voters are found: r2 is told with LATE, which names lineage 1, and what they do not show is denied."
+	| old first firstWorld fences found |
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	first := backup.
+	old := configurations asArray.
+	firstWorld := world.
+	self assert: (self replenish: 5 token: 'r2' as: alice) isCommitted.
+	self restore.
+	self activate.
+	self backUp.
+	self restore.
+	self activate.
+	self assert: (self lookUp: 'r2' as: alice) kind equals: #outcomeUnknown.
+	reconciliation := TesseraReconciliation of: first verdicts: (TesseraVerdicts of: (firstWorld request: #retainedVoters) observation value mechanism: 3) lineage: 1 group: 1 configurations: old.
+	fences := (TesseraStatement fromSigned: (self tell: #fenceStatement with: #())) body first.
+	(world request: #reconcile:by: withArguments: { 1. self shared: (reconciliation reportOn: 1 issuedIn: 1 from: 1 through: fences first last evidence: (TesseraSha384 digestOf: #[1]) since: first) } asReadOnlyCopy) observation value.
+	self runFor: 10000.
+	found := self replenish: 5 token: 'r2' as: alice.
+	self assert: { found isCommitted. found isLate. found lineages asArray } equals: { true. true. { 1. 3 } }.
+	self assert: (self lookUp: 'x' as: alice) kind equals: #closedSession
+]
+
+{ #category : #tests }
+TesseraReconciledGroupTest >> testRestoredTwiceFromOneBackup [
+	"Lineage 2 begins from the backup and serves, and no backup of it is made. Lineage 3 begins from the same one and from what lineage 2's voters show: with a state of lineage 2, in which its position and its revisions count."
+	| carol receipt again |
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	self assert: backup entries notEmpty.
+	self restore.
+	self activate.
+	carol := self sessionOf: 'carol'.
+	receipt := (self replenish: 7 token: 'b1' as: carol) receipt.
+	self runFor: 20000.
+	self restoreReading: #(1 2 3).
+	self assert: { reconciliation isWhole. backup description lineage. backup description group } equals: { true. 2. 2 }.
+	self activate.
+	self reconcile.
+	again := self replenish: 7 token: 'b1' as: carol.
+	self assert: { again isCommitted. again receipt. again lineages asArray } equals: { true. receipt. { 2. 3 } }.
+	self assert: (self lookUp: 'never sent' as: carol) kind equals: #closedSession.
+	self assert: (self lookUp: 'never sent' as: alice) kind equals: #outcomeUnknown
 ]

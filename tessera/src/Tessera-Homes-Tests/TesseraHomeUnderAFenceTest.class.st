@@ -789,7 +789,7 @@ TesseraHomeUnderAFenceTest >> testASessionWithAFindingIsCompactedAsOneThatRan [
 	| findings |
 	self serve.
 	findings := #('lost' 'lost too') collect: [ :token | self findingOf: #stock:count: with: { 'widget'. 5 } token: token as: carol ].
-	self assert: (self ask: #reconcileBy: with: { { 1. { { carol last. carol last } }. #(). self evidence. findings asArray } }).
+	self assert: (self ask: #reconcileBy: with: { { 1. { { carol last. carol last } }. #(). self evidence. findings asArray. { self tableOf: carol tokens: #('lost' 'lost too') } } }) isEmpty.
 	self passADay: true.
 	self ask: #retireDue.
 	self ask: #decideLate:evidence: with: { findings first first. self evidence }.
@@ -829,4 +829,26 @@ TesseraHomeUnderAFenceTest >> testTheFindingsOfOneSessionGoWithIt [
 	recovery := recovery withoutLateOf: (TesseraIdRuns from: 5 to: 5).
 	self assert: (recovery late collect: [ :each | each first ]) asArray equals: { #[2] }.
 	self assert: (TesseraRecovery fromTce: (TesseraTce decode: (TesseraTce encode: recovery tce))) late first last isNil
+]
+
+{ #category : #fixtures }
+TesseraHomeUnderAFenceTest >> tableOf: aSession tokens: someTokens [
+	^ { aSession last. TesseraHome tableDigestOf: (someTokens collect: [ :each | TesseraRecords digestOf: (TesseraTce decode: (self key: each as: aSession)) ]) }
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testAReportAboutAnotherStateLeavesTheSessionsOpen [
+	"What the old voters show is complete for the state that they show. A home that began with less would deny what it lacks, and one that holds more shows that they are not all they are taken for: each session is compared, and the others are settled. The home answers which it left open."
+	| var runs |
+	runs := { { alice last. alice last }. { carol last. carol last } }.
+	self serve.
+	self assert: (self ask: #reconcileBy: with: { { 1. runs. #(). self evidence. #(). { self tableOf: alice tokens: #('t1'). self tableOf: carol tokens: #('lost') } } }) equals: { { carol last. carol last } }.
+	self assert: (self lookUp: 'new' as: alice) kind equals: #closedSession.
+	self assert: (self lookUp: 'lost' as: carol) kind equals: #outcomeUnknown.
+	self setUp.
+	runs := { { alice last. alice last }. { carol last. carol last } }.
+	self serve.
+	self assert: (self ask: #reconcileBy: with: { { 1. runs. #(). self evidence. #(). #() } }) equals: { { alice last. alice last } }.
+	self assert: (self lookUp: 'new' as: alice) kind equals: #outcomeUnknown.
+	self assert: (self lookUp: 'lost' as: carol) kind equals: #closedSession
 ]

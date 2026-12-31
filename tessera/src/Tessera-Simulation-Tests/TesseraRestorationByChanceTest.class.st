@@ -1,8 +1,8 @@
-"A group of two homes returns to service while its machines crash and start again, the network parts, loses one way and heals (TESSERA §6.4.3, §6.4.4, §2.1's fault budget; TM9's slice 9d): the old lineage fenced, the leases awaited, and then forty rounds of five seconds, each with a fault by chance and a request to a home at a machine by chance; the baseline is declared as soon as the authority lets it be. In the end everything is up. What each caller was ever told has to agree with how it ended: a key of the backup keeps its outcome or is unknown for a while; one that the home cannot know is unknown, or the caller is sent on, and it never runs; in two seeds of three the old voters are read first, all or two of them, and then the keys after the backup are brought back and the others settled; in the third they are read at the end, and a key after the backup is then answered with LATE beside it; a new one runs at most once, and once it was answered as committed it stays so; and the replicas are equal."
+"A group of two homes returns to service while its machines crash and start again, the network parts, loses one way and heals (TESSERA §6.4.3, §6.4.4, §2.1's fault budget; TM9's slice 9d): eight rounds in the old group after its backup, each with a fault and a request, then the old lineage fenced, the leases awaited, and forty rounds of five seconds, each with a fault by chance and a request to a home at a machine by chance; the baseline is declared as soon as the authority lets it be. In the end everything is up. What each caller was ever told has to agree with how it ended: a key of the backup keeps its outcome or is unknown for a while; one that the home cannot know is unknown, or the caller is sent on, and it never runs; in two seeds of three the old voters are read first, all or two of them, and then the keys after the backup are brought back and the others settled; in the third they are read at the end, and a key after the backup is then answered with LATE beside it; a new one runs at most once, and once it was answered as committed it stays so; and the replicas are equal."
 Class {
 	#name : #TesseraRestorationByChanceTest,
 	#superclass : #TesseraRestorationCase,
-	#instVars : [ 'number', 'dice', 'away', 'dave', 'counts', 'declared', 'problems', 'lostKinds' ],
+	#instVars : [ 'number', 'dice', 'away', 'dave', 'counts', 'declared', 'problems', 'lostKinds', 'earlier', 'readers' ],
 	#category : 'Tessera-Simulation-Tests'
 }
 
@@ -78,9 +78,12 @@ TesseraRestorationByChanceTest >> run [
 	#(1 2) do: [ :home | self assert: (self deliver: #replenish: with: #(5) token: 'r1' as: alice home: home at: self leader) isCommitted ].
 	self backUp.
 	#(1 2) do: [ :home | self assert: (self deliver: #replenish: with: #(5) token: 'r2' as: alice home: home at: self leader) isCommitted ].
+	readers := self readersOfRun.
+	earlier := ((1 to: 8) collect: [ :i | self earlierRound: i ]) asArray.
 	number \\ 3 = 0
 		ifTrue: [ self restore ]
-		ifFalse: [ self restoreReading: (number \\ 3 = 1 ifTrue: [ #(1 2 3) ] ifFalse: [ #(1 3) ]) ].
+		ifFalse: [ self restoreReading: readers ].
+	away := Set new.
 	dave := self sessionOf: 'dave'.
 	number \\ 3 = 0
 		ifTrue: [ self runFor: (self minutes: 10) ]
@@ -99,8 +102,9 @@ TesseraRestorationByChanceTest >> run [
 	number \\ 3 = 0 ifFalse: [
 		self reconcile.
 		#(1 2) do: [ :home |
-			(self ask: 'r2' as: alice home: home at: self leader) = #committed ifFalse: [ problems add: 'r2 at home ' , home printString ].
-			(self ask: 'x' as: alice home: home at: self leader) = #closedSession ifFalse: [ problems add: 'x at home ' , home printString ] ] ].
+			((self ask: 'r2' as: alice home: home at: self leader) = #committed or: [ readers size = 1 ]) ifFalse: [ problems add: 'r2 at home ' , home printString ].
+			self checkNeverSentAt: home.
+			self checkEarlierAt: home ] ].
 	fresh do: [ :each | each notNil ifTrue: [ self settle: each ] ].
 	number \\ 3 = 0 ifTrue: [ self findLate ].
 	#(1 2) do: [ :home | self checkHome: home ]
@@ -148,7 +152,48 @@ TesseraRestorationByChanceTest >> findLate [
 	#(1 2) do: [ :home | | found |
 		found := self deliver: #replenish: with: #(5) token: 'r2' as: alice home: home at: self leader.
 		(found notNil and: [ found isCommitted and: [ found isLate ] ]) ifFalse: [ problems add: 'r2, found late, at home ' , home printString , ': ' , found printString ].
-		(self ask: 'x' as: alice home: home at: self leader) = #closedSession ifFalse: [ problems add: 'x at home ' , home printString ] ]
+		self checkNeverSentAt: home.
+		self checkEarlierAt: home ]
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> readersOfRun [
+	"The old voters that are found: all of them, two, or in every sixth schedule one alone, which settles no session."
+	number \\ 3 < 2 ifTrue: [ ^ #(1 2 3) ].
+	^ number even ifTrue: [ #(1 3) ] ifFalse: [ { (dice nextBelow: 3) + 1 } ]
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> earlierRound: aNumber [
+	"In the old group, after the backup: a fault, and a request of alice's to a home, which goes from machine to machine until one takes it. A leader that is cut off takes it as well and never answers, so that its entry may stand in one log, and nobody knows. Answers { token. home. the kind that alice was told, or nil }."
+	| home first var told token |
+	self faultByChance.
+	home := (dice nextBelow: 2) + 1.
+	first := dice nextBelow: 3.
+	token := 'o' , aNumber printString.
+	told := #redirect.
+	0 to: 2 do: [ :i |
+		told = #redirect ifTrue: [ told := self ask: token as: alice home: home at: first + i \\ 3 + 1 ] ].
+	^ { token. home. told }
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> checkNeverSentAt: aHome [
+	"A key that was never sent is denied where the reconciliation settles alice's session, and unknown where it does not."
+	| settled |
+	settled := (TesseraIdRuns fromRuns: ((self reportOn: aHome) at: 2)) includes: ((TesseraTce decode: (self attempt: #replenish: with: #(5) token: 'x' session: alice attempt: 1) key) at: 5).
+	(self ask: 'x' as: alice home: aHome at: self leader) = (settled ifTrue: [ #closedSession ] ifFalse: [ #outcomeUnknown ])
+		ifFalse: [ problems add: 'x at home ' , aHome printString , ', her session settled: ' , settled printString ]
+]
+
+{ #category : #running }
+TesseraRestorationByChanceTest >> checkEarlierAt: aHome [
+	"What the old group answered to its last requests, and what the new one says of them: one that was told to be committed is never denied, and is known where every voter was read. One that is answered as committed, and not as found late, counts."
+	(earlier select: [ :each | (each at: 2) = aHome ]) do: [ :each | | now |
+		now := self deliver: #replenish: with: #(5) token: each first as: alice home: aHome at: self leader.
+		((each at: 3) = #committed and: [ now isCommitted not and: [ now kind = #closedSession or: [ readers size = 3 ] ] ])
+			ifTrue: [ problems add: each printString , ' is answered ' , now kind printString ].
+		(now isCommitted and: [ now isLate not ]) ifTrue: [ counts at: aHome put: (counts at: aHome) + 5 ] ]
 ]
 
 { #category : #running }

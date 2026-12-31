@@ -53,6 +53,8 @@ TesseraReconciliationTest >> reconcile: aBackup with: aVoter [
 	^ TesseraReconciliation
 		of: aBackup
 		verdicts: (TesseraVerdicts of: { aVoter value: 1. aVoter value: 2. TesseraRetainedVoter node: 3 unread: #notRetained } mechanism: 3)
+		lineage: 1
+		group: 1
 		configurations: configurations
 ]
 
@@ -84,15 +86,8 @@ TesseraReconciliationTest >> testTheStateIsTheSameWhateverItWasMadeFrom [
 { #category : #tests }
 TesseraReconciliationTest >> testABackupOfAnotherLogIsRefused [
 	"The voters show another term committed where the backup ends."
-	| backup var last var other |
-	backup := self backup.
-	last := TesseraLogEntry fromFields: (TesseraTce decode: backup entries last).
-	last := TesseraLogEntry group: last group term: last term + 1 index: last index home: last home type: last type payload: last payload.
-	other := (backup entries allButLast: 1) copyWith: (TesseraTce encode: last fields).
-	other := TesseraBackup
-		with: (TesseraBackupRecord suite: 0 profile: 'MT' deployment: 'deployment-1' utf8Encoded lineage: 1 group: 1 base: backup description base position: { last index. last term } homes: backup description homes entriesDigest: (TesseraSha384 digestOf: (TesseraTce encode: other asArray)))
-		copies: backup copies
-		entries: other.
+	| other |
+	other := self withItsEndInTheNextTerm: self backup.
 	self
 		should: [ self reconcile: other with: [ :node | self voter: node after: 0 committed: self last copies: #() ] ]
 		raise: TesseraEvidenceConflict
@@ -100,7 +95,8 @@ TesseraReconciliationTest >> testABackupOfAnotherLogIsRefused [
 
 { #category : #tests }
 TesseraReconciliationTest >> testAHomeThatWasNeverOpenedIsNotInTheState [
-	| ranges |
+	"And nothing is said of its sessions: a home that the new group opens under its number has to learn from others what became of them."
+	| ranges found |
 	self tell: #ensureGenesisHomes: with: { 3 }.
 	ranges := self tell: #rangesOf: with: { 3 }.
 	configurations := configurations copyWith: (TesseraHomeConfiguration
@@ -114,7 +110,10 @@ TesseraReconciliationTest >> testAHomeThatWasNeverOpenedIsNotInTheState [
 		manifest: configurations first manifest
 		credential: configurations first credential
 		floor: configurations first floor).
-	self assert: ((self reconcile: self backup with: [ :node | self voter: node after: 0 committed: self last copies: #() ]) recovered description homes collect: [ :each | each first ]) asArray equals: #(1 2) asArray
+	found := self reconcile: self backup with: [ :node | self voter: node after: 0 committed: self last copies: #() ].
+	self assert: (found recovered description homes collect: [ :each | each first ]) asArray equals: #(1 2) asArray.
+	self assert: (found settledRunsOf: 3 from: 1 through: 2000) isEmpty.
+	self assert: (found settledRunsOf: 2 from: 1 through: 2000) size equals: 1
 ]
 
 { #category : #tests }
@@ -165,6 +164,8 @@ TesseraReconciliationTest >> after: aBlock readingLogs: aBoolean [
 			self voter: 1 after: self last committed: self last copies: { self copyOf: 1 at: self last content: (TesseraTce encode: fields). self copyOf: 2 at: self last }.
 			(aBoolean ifTrue: [ self voter: 2 after: (copies last at: 2) + 1 committed: (copies last at: 2) + 1 copies: { self copyOf: 1 at: (copies last at: 2) + 1. self copyOf: 2 at: (copies last at: 2) + 1 } ] ifFalse: [ self voter: 2 after: self last committed: self last copies: { self copyOf: 1 at: self last content: (TesseraTce encode: fields). self copyOf: 2 at: self last } ]).
 			TesseraRetainedVoter node: 3 unread: #notRetained } mechanism: 3)
+		lineage: 1
+		group: 1
 		configurations: configurations.
 	self assert: found recovered description position first equals: self last.
 	^ (found reportOn: 1 issuedIn: 1 from: 1 through: 2000 evidence: #[1] since: (self backupThrough: (copies last at: 2))) at: 2
@@ -205,4 +206,106 @@ TesseraReconciliationTest >> testAFindingBringsItsBindingWhereALogHasIt [
 	lates := (self reconcile: first with: [ :node | self voter: node after: self last committed: self last copies: { self copyOf: 1 at: self last. self copyOf: 2 at: self last } ]) latesOf: 1 since: first.
 	self deny: lates isEmpty.
 	self assert: (lates allSatisfy: [ :each | each last isNil ])
+]
+
+{ #category : #fixtures }
+TesseraReconciliationTest >> voter: aNode holding: someEntries committed: anIndex copies: someCopies [
+	"A voter that was read, whose log has someEntries from its start."
+	^ TesseraRetainedVoter node: aNode base: 0 term: 0 entries: someEntries accepted: (someEntries collect: [ :each | each term ]) eligibility: nil committed: anIndex copies: someCopies restoring: false
+]
+
+{ #category : #fixtures }
+TesseraReconciliationTest >> inTheNextTerm: anEntry [
+	^ TesseraLogEntry group: anEntry group term: anEntry term + 1 index: anEntry index home: anEntry home type: anEntry type payload: anEntry payload
+]
+
+{ #category : #tests }
+TesseraReconciliationTest >> testVotersThatCannotHaveHeldTheBackupsEndAreRefused [
+	"A majority held the entry at which the backup ends, or it had not been committed. Voters that lack it are copies taken too early: what they do not show was perhaps carried out. One alone can lack it, where another could not be read."
+	| early later |
+	early := copies last at: 2.
+	later := self backupThrough: early + 2.
+	self should: [ self reconcile: later with: [ :node | self voter: node holding: (self entries copyFrom: 1 to: early) committed: early copies: #() ] ] raise: TesseraEvidenceConflict.
+	self should: [ self reconcile: later with: [ :node | self voter: node holding: #() committed: 0 copies: #() ] ] raise: TesseraEvidenceConflict.
+	self assert: (self reconcile: later with: [ :node | node = 1
+		ifTrue: [ self voter: node holding: (self entries copyFrom: 1 to: early) committed: early copies: #() ]
+		ifFalse: [ TesseraRetainedVoter node: node unread: #notRetained ] ]) recovered description position first equals: early + 2
+]
+
+{ #category : #tests }
+TesseraReconciliationTest >> testNoStateIsMadeOfTwoLogs [
+	"The voters show another entry committed than the backup holds, before the backup's end: in a later term, after which none of an earlier one follows; and where the backup ends in that later term too."
+	| early held |
+	early := copies last at: 2.
+	held := (self entries copyFrom: 1 to: early) copyWith: (self inTheNextTerm: (self entries at: early + 1)).
+	self should: [ self reconcile: (self backupThrough: early + 2) with: [ :node | self voter: node holding: held committed: early + 1 copies: #() ] ] raise: TesseraEvidenceConflict.
+	self should: [ self reconcile: (self withItsEndInTheNextTerm: (self backupThrough: early + 2)) with: [ :node | node = 1 ifTrue: [ self voter: 1 holding: held committed: early + 1 copies: #() ] ifFalse: [ TesseraRetainedVoter node: node unread: #notRetained ] ] ] raise: TesseraEvidenceConflict
+]
+
+{ #category : #tests }
+TesseraReconciliationTest >> testAHomeLeftOutIsRefused [
+	"The voters' logs, or a checkpoint of theirs, show a home that I was not given the configuration of: the new group would begin without it."
+	| k held |
+	k := copies last at: 2.
+	held := (self entries copyFrom: 1 to: k) copyWith: (TesseraLogEntry group: self entries first group term: self term index: k + 1 home: 3 type: #noOp payload: (TesseraTce encode: TesseraHomeEntries noOp)).
+	self should: [ self reconcile: (self backupThrough: k) with: [ :node | self voter: node holding: held committed: k + 1 copies: #() ] ] raise: TesseraEvidenceConflict.
+	configurations := { configurations first }.
+	self
+		should: [ self reconcile: (self backupThrough: k) with: [ :node | self voter: node after: self last committed: self last copies: { self copyOf: 1 at: self last. { 2. self last. #[1]. #[2] } } ] ]
+		raise: TesseraEvidenceConflict
+]
+
+{ #category : #fixtures }
+TesseraReconciliationTest >> withItsEndInTheNextTerm: aBackup [
+	"aBackup with its last entry in the next term."
+	| last entries |
+	last := self inTheNextTerm: (TesseraBackup entryFrom: aBackup entries last).
+	entries := (aBackup entries allButLast: 1) copyWith: (TesseraTce encode: last fields).
+	^ TesseraBackup
+		with: (TesseraBackupRecord suite: 0 profile: 'MT' deployment: 'deployment-1' utf8Encoded lineage: 1 group: 1 base: aBackup description base position: { last index. last term } homes: aBackup description homes entriesDigest: (TesseraSha384 digestOf: (TesseraTce encode: entries asArray)))
+		copies: aBackup copies
+		entries: entries
+]
+
+{ #category : #tests }
+TesseraReconciliationTest >> testAGapInWhatIsAtHandLeavesTheOtherHomeOpen [
+	"The voters that were read show, by a checkpoint of home 1, that the log was committed through its end, and nobody shows the last entries themselves, or not that they are the ones committed. Home 1's checkpoint holds what they did there. At home 2 they may have carried any key."
+	| k gone var found |
+	k := (copies last at: 2) + 1.
+	gone := [ :node | self voter: node holding: (self entries copyFrom: 1 to: k) committed: k copies: { self copyOf: 1 at: self last } ].
+	{ [ :node | gone value: node ].
+	[ :node | node = 1 ifTrue: [ gone value: 1 ] ifFalse: [ self voter: 2 holding: self entries committed: k copies: #() ] ] } do: [ :voters |
+		found := self reconcile: (self backupThrough: k) with: voters.
+		self deny: found isWhole.
+		self assert: (found settledRunsOf: 2 from: 1 through: 2000) isEmpty.
+		#(1 2) with: #(#notAdmitted #open) do: [ :home :verdict |
+			self assert: (found verdicts verdictOnKey: (TesseraRecords keyTimeline: 1 home: home caller: 'zoe' utf8Encoded session: 999 token: 'x' utf8Encoded)) equals: verdict ] ]
+]
+
+{ #category : #tests }
+TesseraReconciliationTest >> testTheStateNamesTheLineageThatShowsIt [
+	"The voters are of lineage 2, which began from the backup. Where none of them could be read, the state is the backup's, of lineage 1."
+	| voters found |
+	voters := [ :count | (1 to: 3) collect: [ :node | node <= count ifTrue: [ self voter: node after: 0 committed: self last copies: #() ] ifFalse: [ TesseraRetainedVoter node: node unread: #notRetained ] ] ].
+	found := #(3 0) collect: [ :count |
+		(TesseraReconciliation of: self backup verdicts: (TesseraVerdicts of: (voters value: count) mechanism: 3) lineage: 2 group: 5 configurations: configurations) recovered description ].
+	self assert: (found collect: [ :each | { each lineage. each group } ]) asArray equals: { { 2. 5 }. { 1. 1 } }
+]
+
+{ #category : #tests }
+TesseraReconciliationTest >> testAnEntryThatDoesNotApplyIsNoState [
+	"A committed entry that a home cannot apply to the state before it."
+	| k held |
+	k := copies last at: 2.
+	held := self entries copyFrom: 1 to: k.
+	(1 to: k) do: [ :i | | entry |
+		entry := held at: i.
+		entry type = #mutationCompletion ifTrue: [
+			self
+				should: [ self reconcile: (self backupThrough: k) with: [ :node | self
+					voter: node
+					holding: (held copyWith: (TesseraLogEntry group: entry group term: self term index: k + 1 home: entry home type: entry type payload: entry payload))
+					committed: k + 1
+					copies: #() ] ]
+				raise: TesseraEvidenceConflict ] ]
 ]

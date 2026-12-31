@@ -4226,8 +4226,9 @@ TesseraHome >> isBehindItsFence [
 { #category : #restoration }
 TesseraHome >> leadsBehindItsFence [
 	"Whether this replica leads its group and is not ready for want of the fence alone (ensureReady, told before): it may commit the fence, and it answers that it knows nothing yet (answerUnreconciled:). Not where the home's checkpoint cannot be read."
+	self isBehindItsFence ifFalse: [ ^ false ].
 	(quarantined notNil or: [ (log leaderTermFor: leaderTerm) = #notLeader ]) ifTrue: [ ^ false ].
-	^ self isBehindItsFence and: [ (log blocksOf: configuration home after: appliedIndex) ~= #compacted ]
+	^ (log blocksOf: configuration home after: appliedIndex) ~= #compacted
 ]
 
 { #category : #restoration }
@@ -4382,17 +4383,37 @@ TesseraHome >> proveNotAdmitted: someKeyBytes issuedIn: aLineage evidence: aDige
 
 { #category : #restoration }
 TesseraHome >> reconcileBy: aReport [
-	"Commit what a reconciliation settles about this home (TesseraReconciliation), aReport { the lineage that issued the sessions. the settled runs. the KEYs proved never admitted. the digest of the evidence. the completions found that the state lacks }: nothing for what the home holds already. The completions first, since only with them the table is complete for their sessions. Answers whether all of it is committed, which it is not where this replica does not lead."
-	| fresh |
-	self checkReconciling ifNotNil: [ :response | ^ false ].
+	"Commit what a reconciliation settles about this home (TesseraReconciliation), aReport { the lineage that issued the sessions. the settled runs. the KEYs proved never admitted. the digest of the evidence. the completions found that the state lacks. the keys of the settled sessions, { session. tableDigestOf: them } each }: nothing for what the home holds already. The completions first, since only with them the table is complete for their sessions. A session is settled only where this home holds the keys that the report calls complete, no fewer and no others: the report may be about another state than the one that the group began with. Answers the runs that it leaves open for that reason, which the deployment has to be told, or nil where this replica does not lead."
+	| fresh doubtful |
+	self checkReconciling ifNotNil: [ :response | ^ nil ].
 	(aReport at: 5) do: [ :each | self recordLate: each issuedIn: aReport first evidence: (aReport at: 4) ].
 	fresh := (TesseraIdRuns fromRuns: (aReport at: 2)) intersection: recovery incompleteRuns.
-	fresh isEmpty ifFalse: [ self settle: fresh runs issuedIn: aReport first evidence: (aReport at: 4) ].
+	doubtful := self sessionsIn: fresh thatDifferFrom: (aReport at: 6).
+	(fresh difference: doubtful) isEmpty ifFalse: [ self settle: (fresh difference: doubtful) runs issuedIn: aReport first evidence: (aReport at: 4) ].
 	(aReport at: 3) do: [ :each | | key |
 		key := self keyFrom: each.
 		(key notNil and: [ recovery hasProofOf: (TesseraRecords digestOf: key) session: (key at: 5) ]) ifFalse: [
 			self proveNotAdmitted: each issuedIn: aReport first evidence: (aReport at: 4) ] ].
-	^ true
+	^ doubtful tce
+]
+
+{ #category : #restoration }
+TesseraHome >> sessionsIn: someRuns thatDifferFrom: someTables [
+	"The sessions of someRuns under which this home holds other keys than someTables say (reconcileBy:), as runs."
+	| told own |
+	told := Dictionary new.
+	someTables do: [ :each | told at: each first put: each last ].
+	own := (sessionKeys keys asArray select: [ :each | someRuns includes: each ]) asSet.
+	own addAll: (told keys select: [ :each | someRuns includes: each ]).
+	^ TesseraIdRuns fromRuns: ((own asArray reject: [ :each |
+		(told at: each ifAbsent: [ nil ]) = ((sessionKeys at: each ifAbsent: [ nil ]) ifNotNil: [ :keys | self class tableDigestOf: keys asArray ]) ])
+		collect: [ :each | { each. each } ])
+]
+
+{ #category : #restoration }
+TesseraHome class >> tableDigestOf: someKeyDigests [
+	"What stands for the keys of one session, in whatever order they come."
+	^ TesseraSha384 digestOf: (TesseraTce encode: (someKeyDigests asArray sorted: [ :a :b | (TesseraRecords isBytes: b before: a) not ]))
 ]
 
 { #category : #world }

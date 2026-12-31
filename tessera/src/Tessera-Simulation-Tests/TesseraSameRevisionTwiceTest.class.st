@@ -55,3 +55,22 @@ TesseraSameRevisionTwiceTest >> testTwoEffectsOfOneRevisionStayApart [
 	self inOld: [ self assert: { self journalRecordOf: pair last. self journalRecordOf: before last. self journalRecordOf: sold last last } equals: { #acknowledged. #acknowledged. #unknown } ].
 	self assert: (self journalRecordOf: before last) equals: #unknown
 ]
+
+{ #category : #tests }
+TesseraSameRevisionTwiceTest >> testAnEffectKeepsItsTransitionInTheThirdLineage [
+	"Lineage 2 begins from the backup and enqueues an effect; lineage 3 begins from the same backup and from what lineage 2's voters show. The effect's item names the log in which it was committed, as before: the journal knows it by its digest."
+	| dave sold item |
+	self assert: (self replenish: 90 token: 'stock' as: alice) isCommitted.
+	self backUp.
+	self assert: backup entries notEmpty.
+	self restore.
+	self activate.
+	dave := self sessionOf: 'dave'.
+	sold := self sell: 'b1' as: dave.
+	self runFor: 20000.
+	item := ((self outboxAt: self leader) detect: [ :each | each first = sold last ]) last.
+	self restoreReading: #(1 2 3).
+	self assert: reconciliation isWhole.
+	self activate.
+	self assert: ((self outboxAt: self leader) detect: [ :each | each first = sold last ]) last equals: item
+]
