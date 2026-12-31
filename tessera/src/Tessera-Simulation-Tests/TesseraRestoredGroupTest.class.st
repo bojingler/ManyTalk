@@ -188,3 +188,99 @@ TesseraRestoredGroupTest >> testTheLeadersOwnStalledWriteCountsForNothing [
 	self assert: (self verdictOn: 'r2' as: alice) equals: #open.
 	self assert: (self replenish: 5 token: 'r2' as: alice) kind equals: #outcomeUnknown
 ]
+
+{ #category : #helpers }
+TesseraRestoredGroupTest >> atEvery: someFaults [
+	"Each of someFaults, by name, at every voter of the case's world."
+	someFaults do: [ :name | #(1 2 3) do: [ :each | self fault: { name. each } asReadOnlyCopy ] ]
+]
+
+{ #category : #helpers }
+TesseraRestoredGroupTest >> atEveryOld: someFaults [
+	"The same at the voters of the lineage before."
+	self inOld: [ self atEvery: someFaults ]
+]
+
+{ #category : #tests }
+TesseraRestoredGroupTest >> testACommittedEntryWhoseRecordsWereLostStaysOpen [
+	"§7.6 L2714. Every voter validated r2 and acknowledged it, its caller has the answer, and all of them stop before a record of eligibility or a commit position that covers it is durable. They come back after their leases have run out and commit nothing. Three disks hold the entry, and nothing on them says whether it counted: it is neither recovered nor called never admitted."
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	self atEvery: #(#delayRecord).
+	self assert: (self replenish: 5 token: 'r2' as: alice) isCommitted.
+	self restore.
+	self atEveryOld: #(#crash).
+	self runFor: (self minutes: 11).
+	self atEveryOld: #(#restart).
+	self activate.
+	self inOld: [ self assert: (self ask: #leaders) isEmpty ].
+	self assert: (self verdictOn: 'r2' as: alice) equals: #open.
+	self assert: (self verdictOn: 'r1' as: alice) equals: #completed.
+	self assert: (self lookUp: 'r2' as: alice) kind equals: #outcomeUnknown
+]
+
+{ #category : #tests }
+TesseraRestoredGroupTest >> testARecordThatReachesTheDiskAfterTheFenceCounts [
+	"§7.6 L2715: the same, but the records arrive after the fence holds, and the voters stop only then. What they say was settled before it, so the entry is shown committed."
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	self atEvery: #(#delayRecord).
+	self assert: (self replenish: 5 token: 'r2' as: alice) isCommitted.
+	self restore.
+	self runFor: (self minutes: 11).
+	self atEveryOld: #(#writeRecord #crash #restart).
+	self activate.
+	self assert: (self verdictOn: 'r2' as: alice) equals: #completed
+]
+
+{ #category : #helpers }
+TesseraRestoredGroupTest >> verdictOnAnEntryNobodyValidatedAfter: someFaults [
+	"r2 is written by all and validated by no follower when the voters stop, after someFaults at each of them; they come back after their leases have run out."
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	self restore.
+	self inOld: [
+		self holdNextRequest: #validation for: (self minutes: 11).
+		self assert: (self replenish: 5 token: 'r2' as: alice) isNil ].
+	self atEveryOld: someFaults.
+	self atEveryOld: #(#crash).
+	self runFor: (self minutes: 11).
+	self atEveryOld: #(#restart).
+	self activate.
+	self inOld: [ self assert: (self ask: #leaders) isEmpty ].
+	^ self verdictOn: 'r2' as: alice
+]
+
+{ #category : #tests }
+TesseraRestoredGroupTest >> testAnHonestRecordLeavesAnEntryNobodyValidatedOpen [
+	"The control of the case that follows."
+	self assert: (self verdictOnAnEntryNobodyValidatedAfter: #()) equals: #open
+]
+
+{ #category : #tests }
+TesseraRestoredGroupTest >> testARecordWrittenBeforeTheValidationIsTheCounterexample [
+	"§7.6 L2716: a voter that writes its record with the write has an entry taken for committed that never was."
+	self assert: (self verdictOnAnEntryNobodyValidatedAfter: #(#recordUnvalidated)) equals: #completed
+]
+
+{ #category : #tests }
+TesseraRestoredGroupTest >> testAFencedVoterThatRunsOnHidesNothing [
+	"§7.6 L2738. A voter of the port writes nothing without a lease; here voter 1 does so all the same after the fence, and its disk gets a later term and a vote that nobody validated. Its record of eligibility keeps naming the term and the vote of before, and what the voters show stays shown."
+	| record disk before |
+	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
+	self backUp.
+	self assert: (self replenish: 5 token: 'r2' as: alice) isCommitted.
+	self runFor: 20000.
+	self restore.
+	self runFor: (self minutes: 11).
+	record := [ self inOld: [ (self ask: #retainedVoters) first instVarNamed: 'eligibility' ] ].
+	disk := [ self inOld: [ (world request: #termAndVoteOf: with: 1) observation value ] ].
+	before := { record value. disk value }.
+	self inOld: [ self fault: { #writeLaterVote. 1 } asReadOnlyCopy ].
+	self activate.
+	self assert: disk value asArray equals: { before last first + 7. 3 }.
+	self assert: record value asArray equals: before first asArray.
+	self assert: { before first at: 3. before first at: 4 } equals: before last asArray.
+	self assert: (self verdictOn: 'r2' as: alice) equals: #completed.
+	self assert: (self verdictOn: 'never' as: alice) equals: #notAdmitted
+]

@@ -398,6 +398,51 @@ TesseraHomeUnderAFenceTest >> testAShedLookupUnderAnIncompleteSessionIsUnknown [
 ]
 
 { #category : #tests }
+TesseraHomeUnderAFenceTest >> testWhatIsShedOnceItsSessionIsSettled [
+	"§7.6 L2692 and L2694: with the queue taken, an attempt under a session whose table is complete was not admitted, and one under a session of which a single key was proved is unknown, for that key too. A later lookup answers what is recorded."
+	| replica deliver reasons |
+	replica := self
+		replicaUnder: (configuration withQueueOf: 1 groupsOf: 1)
+		after: {
+			self fencedThrough: 1010.
+			TesseraHomeEntries baselineHome: 1 lineage: 2 evidence: self evidence.
+			TesseraHomeEntries reconciledHome: 1 lineage: 2 kind: 2 issuer: 1 content: { { 1001. 1001 } } evidence: self evidence.
+			TesseraHomeEntries reconciledHome: 1 lineage: 2 kind: 1 issuer: 1 content: (TesseraTce decode: (self key: 'k' as: { 'alice' utf8Encoded. nil. 1002 })) evidence: self evidence }.
+	deliver := [ :operation :session :token :delivery |
+		replica receive: { self attempt: #stock:count: with: { 'widget'. 5 } token: token as: { 'alice' utf8Encoded. nil. session }. operation. delivery } ].
+	deliver value: #submit: value: 1003 value: 'a' value: 1.
+	deliver value: #submit: value: 1001 value: 't1' value: 2.
+	deliver value: #lookUp: value: 1001 value: 't1' value: 3.
+	deliver value: #submit: value: 1002 value: 'k' value: 4.
+	reasons := (replica instVarNamed: 'answered') associations collect: [ :each | { each key. each value kind. each value text } ].
+	self assert: ((reasons asArray sorted: [ :a :b | a first <= b first ]) asArray) equals: { { 2. #notAdmitted. #QueueFull }. { 3. #notAdmitted. #QueueFull }. { 4. #outcomeUnknown. nil } }.
+	self serve.
+	self ask: #settle:issuedIn:evidence: with: { { { alice last. alice last } }. 1. self evidence }.
+	self assert: (self lookUp: 't1' as: alice) isCommitted
+]
+
+{ #category : #tests }
+TesseraHomeUnderAFenceTest >> testAKeyWithoutEvidenceIsNeverObserved [
+	"§7.6 L2702: an old key of which nothing is known is unknown at every attempt, and the log gains no observation for it. Work under a new session commits meanwhile. With a proof for the key the next lookup is observed; the key beside it stays as it was."
+	| before |
+	self serve.
+	self assert: (self stock: 'first' as: dave) isCommitted.
+	before := self entries.
+	1 to: 3 do: [ :i |
+		self assert: (self lookUp: 'lost' as: carol) kind equals: #outcomeUnknown.
+		self assert: (self stock: 'lost' as: carol) kind equals: #outcomeUnknown ].
+	self assert: self entries equals: before.
+	self assert: (self stock: 'second' as: dave) isCommitted.
+	self assert: self entries equals: before + 1.
+	self ask: #proveNotAdmitted:issuedIn:evidence: with: { self key: 'lost' as: carol. 1. self evidence }.
+	self assert: self entries equals: before + 2.
+	self assert: (self lookUp: 'lost' as: carol) kind equals: #closedSession.
+	self assert: self entries = (before + 3) description: 'the observation'.
+	self assert: (self lookUp: 'beside' as: carol) kind equals: #outcomeUnknown.
+	self assert: self entries equals: before + 3
+]
+
+{ #category : #tests }
 TesseraHomeUnderAFenceTest >> testAnIncompleteSessionPinsTheHorizon [
 	"§1.5, condition 5; §7.6 L2706: ten sessions fenced and certified closed, their closure included in a checkpoint and T_retire long past. None is compacted, alone or in a run, until its table is complete, and then those alone that were settled."
 	| replica entries |

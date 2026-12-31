@@ -8337,3 +8337,18 @@ An independent reader took slices 9g4 and 9g5. No home gave a false answer; what
 - **One finding that is refused keeps back no other,** and a home that gives no result holds up no other home.
 - **A node whose voter has stopped rests again.** Since the reading before, its loop had gone by a lease that it no longer asks for. Facts that stand are not written anew at a start.
 - **Tested** by the reader's cases, turned round, the process test, whose machines begin too early twice, and 38 deliberate breaks, all noticed.
+
+## Implementation notes on the gate of a restoration (TM9, slice 9h; 2026-12-31)
+
+The cases of §7.6 for a restoration (L2676 to L2743) were gone through one by one. Most had a test already. These were added, and none of them needed a change of the code:
+
+- What is shed under a session that is settled, and under one of which a single key is (L2692, L2694); a key without evidence, which the log never gains an observation for (L2702); and that
+  nothing is fetched for a request under an unsettled session, whatever it declares (L2693).
+- A backup whose signer's credential the floor has passed since: it restores on the authority's word (L2701).
+- Records of eligibility that a crash lost, that arrived after the fence, and that a broken voter wrote before it validated, which is the counterexample (L2714 to L2716). A voter of the
+  port writes its record before it acknowledges, so the simulated store has a fault for it (`#delayRecord`). A later term and vote that no validation covers hide nothing (L2738).
+- A key that stays unsettled while sessions of the new lineage are closed and compacted, and is settled then (L2741). Its session is compacted once a person has decided about the request:
+  until then its result has to stay on the list (the decision T93).
+- The body given up (L2742, L2743): the old voters' directories, though whole, count for nothing; the fence, its epoch and its session fence stay, also after the authority started again.
+
+Not in the port, and so without a case: moves of a home, version references, joint configurations, and fencing mechanisms 1 and 2.

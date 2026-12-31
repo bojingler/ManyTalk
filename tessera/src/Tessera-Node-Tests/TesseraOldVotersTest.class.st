@@ -373,3 +373,30 @@ TesseraOldVotersTest >> testAFileThatDidNotReachTheDiskIsNotNamed [
 	recovery := TesseraGroupRecovery of: 2 standing: (self tell: #standingOfLineages with: #()) disk: files.
 	self assert: ((self refusalOf: [ recovery from: 'backups/mine' reading: { 'node-1' -> 'node-1' } homes: (self configurationsFrom: self facts); write ]) includesSubstring: 'is damaged')
 ]
+
+{ #category : #tests }
+TesseraOldVotersTest >> testAVoterOfABodyGivenUpIsNotCounted [
+	"§7.6 L2742 and L2743. Two old voters are kept, and one request that they show stays unsettled. Their body cannot be given up before the new group serves; from then on their directories, which are still whole, count for nothing, and nothing more is ordered of a home. The fence stands, with its epoch and its session fence, also after the authority started again, and an old machine gets no lease."
+	| give why fence row store |
+	self tell: #restoredBy:bodiesGivenUpBy: with: { #('operator'). #('operator') }.
+	self keep: #(2 3).
+	self order: (self read: #(2 3)).
+	give := [ self refusalOf: [ self tell: #giveUpBodyOf:caller:key: with: { 1. 'operator' utf8Encoded. self newKey } ] ].
+	self assert: give value equals: 'no lineage after lineage 1 has declared its baseline'.
+	store := self storeOnDisk.
+	self assert: (self begin: store from: (self read: #(2 3)) path).
+	self tell: #showStorage:of:in: with: { store storageId. 'node-4' utf8Encoded. 2 }.
+	self tell: #declareBaselineOf:accepting:caller:key: with: { 2. #(). 'operator' utf8Encoded. self newKey }.
+	self assert: (self read: #(2 3)) gain equals: 2.
+	fence := self tell: #fenceStatement with: #().
+	row := (self tell: #standingOfLineages with: #()) at: 3.
+	self assert: give value isNil.
+	why := self refusalOf: [ self read: #(2 3) ].
+	self assert: (why includesSubstring: 'node-2') description: why.
+	self tell: #crash with: #().
+	self tell: #restart with: #().
+	self assert: (self tell: #fenceStatement with: #()) equals: fence.
+	self assert: { (row first at: 5). (((self tell: #standingOfLineages with: #()) at: 3) first at: 5) } equals: { true. false }.
+	self assert: ((((self tell: #standingOfLineages with: #()) at: 3) first) copyFrom: 1 to: 4) asArray equals: (row first copyFrom: 1 to: 4) asArray.
+	self assert: (self refusalOf: [ self read: #(2 3) ]) equals: why
+]

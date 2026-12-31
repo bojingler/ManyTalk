@@ -186,3 +186,25 @@ TesseraNextIssuerTest >> testThePortIsTakenWhileTheDoorPasses [
 	self expect: 'visitor'.
 	self assert: (self ask: (self storeOfNext: 'visitor' number: 1)) isDone
 ]
+
+{ #category : #tests }
+TesseraNextIssuerTest >> testABackupOutlivesTheCredentialThatSignedIt [
+	"§7.6 L2701: the floor passes node-1's credential after its backup was registered. No machine takes a word of node-1 under it any more, and the authority registers nothing under it; what it registered before still restores, on its own word."
+	| signed old word record backup |
+	self backUp.
+	signed := (authority issuer standingOf: 'node-1' utf8Encoded) first at: 4.
+	record := authority lineages backupOf: digest.
+	authority issuer period: 1000000 bound: 1024.
+	1 to: 4 do: [ :i |
+		loop letPass: 1100000.
+		authority advanceTo: loop reading.
+		authority issuer turnEpochs ].
+	old := TesseraCredential fromSigned: signed.
+	self assert: old epoch < authority issuer floor epoch.
+	backup := TesseraBackupRecord suite: self suite suiteNumber profile: TesseraProfile channelProfile deployment: 'shop' utf8Encoded lineage: 1 group: 1 base: { 0. 0 } position: { 6. 1 } homes: { { 1. 1. 6. 6. digest } } entriesDigest: digest.
+	word := self wordOf: backup under: signed.
+	self should: [ authority registerBackup: backup bytes statement: word credential: signed ] raise: TesseraTrustRefused.
+	self assert: (authority lineages backupOf: digest) equals: record.
+	self reserve; beginNext; fence; returnToService.
+	self assert: { authority lineage. (authority standingOfLineages at: 1) } equals: { 2. 2 }
+]

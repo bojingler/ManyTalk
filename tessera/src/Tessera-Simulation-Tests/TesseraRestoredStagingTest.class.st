@@ -132,3 +132,43 @@ TesseraRestoredStagingTest >> testAfterARestorationANewLeafNeedsNoAuthority [
 	leaf := self send: #labelOf: with: { self shelf: made } reading: { self shelf: made } token: 'k1' as: dave home: 1.
 	self assert: (leaf notNil and: [ leaf kind = #committed ])
 ]
+
+{ #category : #helpers }
+TesseraRestoredStagingTest >> stage: aSelector with: someArguments reading: someReads token: aToken as: aSession [
+	"What home 1 answers within a second to a request that declares someReads, its kind alone, and nil where nothing came."
+	| replies answer |
+	replies := SharedQueue new: 4.
+	(world request: #invoke:operation:node:home:at:replyTo: withArguments: { Tessera attemptOn: targets first reading: someReads testing: #() requestId: (aSession requestId: aToken) send: aSelector withArguments: someArguments attempt: 1. #submit:. self leader. configurations first home. self now. replies reference } asReadOnlyCopy) observation value.
+	self runFor: 1000.
+	answer := self responseOn: replies.
+	^ answer ifNotNil: [ answer kind ]
+]
+
+{ #category : #tests }
+TesseraRestoredStagingTest >> testNothingStagesUnderAnIncompleteSession [
+	"§7.6 L2693, with room in the queue. Under alice's old session: a request that declares an object of home 2, which would have to be fetched; one that declares an object of a home that nobody knows; and two that present one key with different bindings, of which one was committed after the backup. Each is unknown within a second, and home 1 asked nobody for anything. A key that the backup holds is answered by its completion, and as a conflict with another binding. The control: the same declaration under a new session stages."
+	| shelves far unknown dave placed lookups |
+	shelves := self prepareShelves.
+	far := (self send: #publishChainOf: with: #(1) reading: #() token: 'far2' as: alice home: 2) result oid.
+	unknown := TesseraOids oidOfHome: 99 serial: 5.
+	self assert: (self send: #labelOf: with: { self shelf: shelves first } reading: { self shelf: shelves first } token: 'known' as: alice home: 1) isCommitted.
+	self backUp.
+	self assert: (self send: #labelOf: with: { self shelf: far } reading: { self shelf: far } token: 'after' as: alice home: 1) isCommitted.
+	self restore.
+	self activate.
+	dave := self sessionOf: 'dave'.
+	placed := [ (((world request: #homeOf:home: with: self leader with: configurations first home) observation value request: #placeHolds) observation value) size ].
+	lookups := (self ask: #lookupLog) size.
+	self assert: placed value equals: 0.
+	self assert: {
+		self stage: #labelOf: with: { self shelf: far } reading: { self shelf: far } token: 'far' as: alice.
+		self stage: #labelOf: with: { self shelf: unknown } reading: { self shelf: unknown } token: 'nobody' as: alice.
+		self stage: #labelOf: with: { self shelf: far } reading: { self shelf: far } token: 'after' as: alice.
+		self stage: #labelOf: with: { self shelf: unknown } reading: { self shelf: unknown } token: 'after' as: alice.
+		self stage: #labelOf: with: { self shelf: shelves first } reading: { self shelf: shelves first } token: 'known' as: alice.
+		self stage: #labelOf: with: { self shelf: far } reading: { self shelf: far } token: 'known' as: alice }
+		equals: #(#outcomeUnknown #outcomeUnknown #outcomeUnknown #outcomeUnknown #committed #requestIdConflict) asArray.
+	self assert: { placed value. (self ask: #lookupLog) size - lookups } equals: { 0. 0 }.
+	self assert: (self send: #labelOf: with: { self shelf: far } reading: { self shelf: far } token: 'far' as: dave home: 1) isCommitted.
+	self assert: placed value equals: 1
+]

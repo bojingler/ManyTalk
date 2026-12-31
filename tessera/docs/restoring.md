@@ -88,7 +88,8 @@ what the logs hold took 17 seconds for 10,000 requests, measured on a Linux mach
 
 - `late: 2 home: 1` lists each request that was carried out by the old group and whose change is missing, with what it asked for, and the effects that the old
   group may have sent. Look for an effect at its recipient before you do the work again: it could be sent twice. TESSERA never sends it.
-- `decided: '<key>' of: 2 home: 1 because: '…'` takes one from the list when a person has decided about it.
+- `decided: '<key>' of: 2 home: 1 because: '…'` takes one from the list when a person has decided about it. Until then the home keeps its
+  result, and its session with it.
 - `settle:` also names requests whose results the old group had already thrown away, a day after they ended. They stand nowhere else, so keep what it prints.
 - For a machine of an earlier lineage there is `settle: 3 lineage: 1 from: … reading: … like: …`.
 

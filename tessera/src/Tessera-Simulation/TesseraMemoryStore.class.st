@@ -6,7 +6,7 @@ One writer at a time (attach:, detach:): a second process acting as the same vot
 Class {
 	#name : #TesseraMemoryStore,
 	#superclass : #IdentityObject,
-	#instVars : [ 'node', 'writer', 'entries', 'term', 'vote', 'voteChecksum', 'quota', 'used', 'stopped', 'epoch', 'checkpoints', 'withheld', 'base', 'baseHomes', 'baseTerm', 'accepted', 'eligibility', 'eligibilityChecksum', 'committed', 'homes', 'verifiedEntries', 'verifiedVote', 'verifiedEligibility', 'verifiedCopies', 'restoring' ],
+	#instVars : [ 'node', 'writer', 'entries', 'term', 'vote', 'voteChecksum', 'quota', 'used', 'stopped', 'epoch', 'checkpoints', 'withheld', 'base', 'baseHomes', 'baseTerm', 'accepted', 'eligibility', 'eligibilityChecksum', 'committed', 'homes', 'verifiedEntries', 'verifiedVote', 'verifiedEligibility', 'verifiedCopies', 'restoring', 'onDisk' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -53,8 +53,10 @@ TesseraMemoryStore >> damageVote [
 
 { #category : #writers }
 TesseraMemoryStore >> detach: anIncarnation [
-	"The writer's process ended (a crash): what it wrote stays."
-	writer = anIncarnation ifTrue: [ writer := nil ].
+	"The writer's process ended (a crash): what it wrote stays, save a record that was delayed (delayRecord)."
+	writer = anIncarnation ifTrue: [
+		writer := nil.
+		self loseDelayedRecord ].
 	^ anIncarnation
 ]
 
@@ -370,6 +372,39 @@ TesseraMemoryStore >> eligibility [
 		^ TesseraLogFault new signal: 'the record of eligibility of node ' , node printString , ' fails its checksum: the node stops' ].
 	verifiedEligibility := { eligibility. eligibilityChecksum } asReadOnlyCopy.
 	^ eligibility
+]
+
+{ #category : #faults }
+TesseraMemoryStore >> delayRecord [
+	"From now on my record of eligibility and the commit position kept with it do not reach the disk, though my voter goes on as if they had (§7.6 L2714, L2715): a crash loses them (loseDelayedRecord), and writeDelayedRecord lets them arrive."
+	onDisk := { eligibility. eligibilityChecksum. committed }
+]
+
+{ #category : #faults }
+TesseraMemoryStore >> writeDelayedRecord [
+	onDisk := nil
+]
+
+{ #category : #faults }
+TesseraMemoryStore >> loseDelayedRecord [
+	"What a crash leaves of a record that was delayed."
+	onDisk isNil ifTrue: [ ^ self ].
+	eligibility := onDisk first.
+	eligibilityChecksum := onDisk at: 2.
+	committed := onDisk last.
+	onDisk := nil
+]
+
+{ #category : #faults }
+TesseraMemoryStore >> writeLaterVote [
+	"A term seven above mine and a vote for node 3 in it, as a fenced voter may write them that keeps running and checks its lease only afterwards (§7.6 L2738). No validation covers them, so my record of eligibility says nothing of them."
+	^ self writeTerm: term + 7 vote: 3
+]
+
+{ #category : #faults }
+TesseraMemoryStore >> recordUnvalidated [
+	"What a broken voter does that writes its record of eligibility with the write, before it validates (§7.6 L2716): it covers my whole log."
+	^ self writeEligibility: { self lastIndex. self lastTerm. self termAndVote first. self termAndVote last }
 ]
 
 { #category : #eligibility }
