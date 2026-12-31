@@ -640,7 +640,8 @@ then: start it with the newer version, and delete nothing. So keep the newer ver
   same directories with the new version, and wait for its `ready` line before you go on to the next. The group goes on
   meanwhile, with nodes of both versions in it.
 - Callers of both versions reach a group of either, and a request of before the update is answered with the same receipt.
-- This was tried from 0.11.0 with a group of three nodes and one home, in both orders. Leave the group in a mixed state for
+- This was tried from 0.11.0 on macOS, Linux and Windows, with groups of three nodes: with one home and with two, in both orders, with
+  a home added afterwards, and with logs that 0.11 had shortened. Leave the group in a mixed state for
   no longer than the update takes, and add no home before every node ran the new version ("Giving a deployment its keys").
 
 ## Backups of a group

@@ -16,6 +16,8 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - **A group is updated one process after another and goes on meanwhile, but a node cannot go back.** Its voter keeps on disk how far its
   log is committed, which 0.11 does not know: started with 0.11 again, the node says that a record fails its checksum, and
   ends. Nothing is damaged; it starts with the newer version. [docs/deploying.md](docs/deploying.md) says how to update.
+- **A tool tries it before every release:** `tessera/tools/update_run.py`, twelve cases with real processes ([docs/update-run.md](docs/update-run.md)). From 0.11.0 every one
+  lost nothing, on macOS, Linux and Windows.
 
 ### The log of a node with several homes (2026-12-31)
 

@@ -82,7 +82,7 @@ specifications are made apart from the project, each with its ADR amendment.
 ## Histories and the checker
 
 From TM2 on, the gate runs write what happened as a history in the format of
-[docs/history-format.md](history-format.md), now its version 12, which a checker written apart
+[docs/history-format.md](history-format.md), now its version 12 (13 where a group is restored from a backup), which a checker written apart
 from the implementation reads (TESSERA §7.1, §7.2, §7.8). `python3 tessera/tools/export_histories.py`
 writes the six scenarios' histories to `tessera/build/histories/`, and with `--every` those of all
 simulated group cases (264 on 2026-12-24), and the checker in `crates/mt-conformance`
@@ -97,6 +97,12 @@ from the specification alone. `python3 -B tessera/tools/two_peer_run.py` runs it
 §7.10). It needs a release build of `manytalk` and a Python linked to OpenSSL 3.5 or later, and does not run
 on Windows. The tests that start several processes (`tessera_gate`, `tessera_nodes` and `tessera_relay` in
 `crates/manytalk/tests`) run on macOS, Linux and Windows.
+
+## The update run
+
+`python3 -B tessera/tools/update_run.py --old <folder>` updates running groups from the last published version to
+this one, and sees that they lose nothing. It is run before every release, on macOS and Windows:
+[update-run.md](update-run.md).
 
 ## Pages and plugin
 
