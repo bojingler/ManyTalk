@@ -161,6 +161,12 @@ class PageExamplesTests(ToolCase):
         self.page("docs/learn/01-a.md", "```console\n$ rm -r x\n```\n")
         self.assertIn("only `./manytalk …` runs", self.run_tool({})[1])
 
+    def test_a_path_of_windows_is_shown_as_on_the_other_systems(self):
+        printed = "C:\\x\\manytalk.exe run: built ../bank\\build\\Bank.mtimage from the kernel's\r\nThere are 30 left.\n"
+        lines = ["./manytalk run: built ../bank/build/Bank.mtimage from the kernel's", "There are 30 left."]
+        self.assertEqual(page_examples.as_a_page_shows(printed, "C:\\x\\manytalk.exe", True), lines)
+        self.assertEqual(page_examples.as_a_page_shows("a\\b\n", "/x/manytalk", False), ["a\\b"])
+
     def test_the_command_that_makes_the_project_names_it_from_there_on(self):
         command = "```console\n$ ./manytalk new ../my-shop\nMade ../my-shop\n./manytalk test --project ../my-shop\n```\n"
         self.page("docs/learn/01-a.md", ACCOUNT + command + '```smalltalk\nx\n"=> 1"\n```\n')

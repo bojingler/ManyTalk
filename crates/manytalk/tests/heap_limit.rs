@@ -491,7 +491,7 @@ fn out_of_memory_falls_at_c_prime() {
 }
 
 /// ADR-034 C.3, E.1 (`--heap-fixed` under `always`; slice WS-RC2): the fixed heap's loop collects
-/// at the same collection points whether it copies (`auto`, which copies a fixed heap) or compacts
+/// at the same collection points, under the reference executor, whether it copies (`auto`, which copies a fixed heap) or compacts
 /// (`always`) — the iterations at which the collection count moved, compared one by one (the
 /// review's n5) —, and under `always` every collection compacted, its side tables held over the
 /// carved words alone — at most about 2.2 % of the fixed heap's words, and since slice WS-RC6 the
@@ -516,6 +516,7 @@ fn the_fixed_heap_under_always_compacts_at_the_copys_collection_points() {
             "--gc-compact",
             setting,
             "run",
+            "--reference",
             "--image",
             image,
             "--eval",

@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import os
 import re
 import shlex
 import subprocess
@@ -204,6 +205,15 @@ def as_error(example: Example) -> Example:
         "error return: 'error: ' , ((ToolSession on: nil) failureText: error) ]"))
 
 
+def as_a_page_shows(printed: str, binary: str, windows: bool) -> list[str]:
+    """The lines that a command printed, as a page shows them: the command under the name that the page
+    starts it by, and a path of Windows with the ``/`` of the other systems."""
+    text = printed.replace(binary, "./manytalk")
+    if windows:
+        text = text.replace("\\", "/")
+    return [line.rstrip() for line in text.rstrip("\n").split("\n")]
+
+
 def run_console(binary: Binary, example: Example, folder: Path) -> str | None:
     """Runs a ``console`` block's commands in ``folder``: None when each prints what follows it."""
     where = f"{example.file}:{example.line}"
@@ -223,10 +233,8 @@ def run_console(binary: Binary, example: Example, folder: Path) -> str | None:
             done = binary.run(*argv[1:], cwd=folder, timeout=300)
         except subprocess.TimeoutExpired:
             return f"{where}: `{command}` did not end within 300 s"
-        # The command's notes come first, on standard error: a terminal shows both. It names itself
-        # as it was started.
-        printed = (done.stderr + done.stdout).replace(str(binary.path), "./manytalk")
-        actual = [line.rstrip() for line in printed.rstrip("\n").split("\n")]
+        # The command's notes come first, on standard error: a terminal shows both.
+        actual = as_a_page_shows(done.stderr + done.stdout, str(binary.path), os.name == "nt")
         if done.returncode != 0 or not same_output(actual, expected):
             return f"{where}: `{command}` ended with {done.returncode} and printed {actual!r}, the page shows {expected!r}"
     return None
