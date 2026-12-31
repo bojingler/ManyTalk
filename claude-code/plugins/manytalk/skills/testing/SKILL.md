@@ -307,6 +307,10 @@ A test may start futures, tasks, scopes and actors (`manytalk:concurrency`). Mak
   Anything else beside them, an `Error` in a cleanup for one: an **error**, whose message lists them all.
   Cancelled siblings do not count. Inside the test it is a `ScopeFailure` or a `CollectionFailure`
   as ever, so `should: [ TaskScope run: … ] raise: TestFailure` does not match.
+- **No assertion in an `ensure:` block.** When code fails with an `Error` and its cleanup block then
+  fails an assertion, the assertion replaces the error: the test **fails**, and no message says that
+  there was an error (in a child, and in `manytalk test`). Assert after the `ensure:`. `tearDown` is
+  safe: after an error of the test, a failed assertion or a skip there is an **error** that names both.
 - **Wait on values, never on time**: `future value`, `task observation awaitOutcome`,
   `TaskScope run:`'s join. A sleep proves nothing under the virtual clock (section 5).
 - **Close what you start**, in `tearDown` or an `ensure:`: close actors through their control,

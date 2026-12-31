@@ -175,22 +175,29 @@ administrator's decision D245). The rule stands in one place, `TestCase >> runCa
 read its result: `manytalk test`, which looks at the exception that ends the test's process, `TestRunner
 isolated` with the tools above it, and `TestResult >> runCase:` in the calling process.
 
-- **The entries.** `runCase` handles a `StructuredFailure`, and an `IndependentFailure`, a
+- **What ends the test.** `runCase` evaluates `setUp`, the test and `tearDown` with a `TestEnding`. It is the exception
+  selector of the handler around the test, so the search asks it about everything that nothing in the test has
+  taken, and it notes an error without handling it. A failed assertion or a skip of the test's own passes on by
+  itself. `tearDown` has a handler of its own, since those outside have ended where an exception ends the process
+  (§5.4); after an error of the test all that it says is an error, whose message names both.
+- **The entries.** `TestEnding` handles a `StructuredFailure`, and an `IndependentFailure`, a
   `TransactionFailure` and `NoResult`, which carry the description of another failure. `CombinedFailureReader`
   goes through what they retain, however deep: the children's failures, the failure of a scope's body, the
   failures of the operation itself. An exception is known by its class, a `FailureDescription` by the class
-  that its schema names, or by its class name where it has none, and never by its text. What a failure says it
-  has left out (`omitted`, `isTruncated`) counts as something other than an assertion.
+  that its schema names, or by its class name where it has none, and never by its text or the name of its tag
+  (`CombinedFailureReader class >> does:describe:`, which `TestResult` uses as well). What a failure says it
+  has left out (`omitted`, `isTruncated`) counts as something other than an assertion, and so does one that
+  tells of nothing.
 - **The outcome.** Failed assertions alone, or beside skips, are signalled afresh as one `TestFailure`, skips alone as
   one `TestSkipped`, caused by the exception that was read. Its message names the children. With anything
   else among the entries the exception passes on, an error, and its message gets what failed in the children;
   the runtime's report shows that text (`Interpreter::describe_exception`).
 - **An assertion in a scope's body** leaves the test first. A `TestFailure` is no `Error`, so the search for a
   handler does not end at the scope (§10.8), and a runner's handler takes it while the children still run.
-  Where a child then fails, its failure replaces the transfer that the handler has begun, and reaches
-  `runCase` a second time. `runCase` therefore keeps the assertions it has passed on and reads them with
-  what follows. `TestRunner` and `TestResult` record one outcome for a test, the last, but nothing replaces
-  an error.
+  Where a child then fails, its failure replaces the transfer that the handler has begun, and reaches the
+  test case after it. `TestEnding` therefore keeps an assertion that such a handler takes (`isNested`), and reads
+  it with what follows. `TestRunner` and `TestResult` record one outcome for a test, the last, but no
+  assertion and no skip replaces an error.
 - **In the program** nothing changes: the exception stays a `ScopeFailure`, which neither `on: TestFailure do:`
   nor `should:raise:` takes for an assertion.
 

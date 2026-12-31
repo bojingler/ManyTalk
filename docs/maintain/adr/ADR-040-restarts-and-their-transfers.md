@@ -595,7 +595,7 @@ same for completions, whose machinery this is.
 - No code of the corpus outside the tests relies on `pass` or `outer` of a non-resumable exception
   returning. The sources send them at four places: `HttpRequestHandler >> serve:` (twice) and
   `McpStdio class >> browserToolsOn:token:writer:fallBack:` pass a `NetError`, and
-  `TestCase >> unwrapScopeFailure:` (since D245 `tellFailure:after:`) passes a `ScopeFailure` as its last statement. Neither class has
+  `TestCase >> unwrapScopeFailure:` (since D245 `TestEnding >> tell:after:`) passes a `ScopeFailure` as its last statement. Neither class has
   a default action that returns, so no statement after a `pass` runs today; if one did, the first
   two would answer on a broken connection, which the new rule excludes. `outer` is sent by
   `Exception >> pass` alone.

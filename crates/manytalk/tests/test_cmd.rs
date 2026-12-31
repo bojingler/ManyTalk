@@ -1735,6 +1735,28 @@ ChildrenProbeTest class >> beginAt: aSymbol cleaningUp: aBlock [
 	  [ true ] whileTrue: [ Processor yield ] ] ensure: aBlock
 ]
 
+{ #category : #running }
+ChildrenProbeTest >> tearDown [
+	self selector == #testAnErrorBeforeAnAssertion ifTrue: [ self fail: 'the tearDown' ].
+	self selector == #testAnErrorBeforeASkip ifTrue: [ self skip: 'the tearDown' ]
+]
+
+{ #category : #tests }
+ChildrenProbeTest >> testAnErrorBeforeAnAssertion [
+	#() first
+]
+
+{ #category : #tests }
+ChildrenProbeTest >> testAnErrorBeforeASkip [
+	Error signal: 'the test'
+]
+
+{ #category : #tests }
+ChildrenProbeTest >> testASkipAfterAHandledAssertion [
+	[ TaskScope run: [ :scope | self fail: 'handled' ] ] on: ScopeFailure do: [ :e | e return: nil ].
+	self skip: 'later'
+]
+
 { #category : #tests }
 ChildrenProbeTest >> testABodyBesideAnError [
 	| tests |
@@ -1785,6 +1807,13 @@ ChildrenProbeTest >> testANestedScope [
 	tests := self class.
 	TaskScope run: [ :scope |
 		scope fork: [ TaskScope run: [ :inner | inner fork: [ tests new fail: 'the inner fork' ] ] ] ]
+]
+
+{ #category : #tests }
+ChildrenProbeTest >> testAnInnerBody [
+	| tests |
+	tests := self class.
+	[ TaskScope run: [ :outer | TaskScope run: [ :inner | tests new fail: 'the inner body' ] ] ] future value
 ]
 
 { #category : #tests }
@@ -1839,6 +1868,15 @@ fn a_failed_assertion_in_a_child_is_a_failure_of_the_test() {
             "FAIL: [seed 1] in child 1, in its task scope: the inner fork",
         ),
         ("testASkip", "skipped: in child 1: not here"),
+        ("testASkipAfterAHandledAssertion", "skipped: later"),
+        (
+            "testAnErrorBeforeASkip",
+            "ERROR: [seed 1] Unhandled Error: Error: the test; in tearDown: skipped: the tearDown",
+        ),
+        (
+            "testAnInnerBody",
+            "FAIL: [seed 1] in a task scope, in its task scope: the inner body",
+        ),
         (
             "testATransaction",
             "FAIL: [seed 1] in a parallel collection: the callback",
@@ -1877,7 +1915,14 @@ fn a_failed_assertion_in_a_child_is_a_failure_of_the_test() {
             );
         }
         assert!(
-            out.contains("8 tests: 0 passed, 5 failed, 2 errors, 1 skipped"),
+            out.contains("12 tests: 0 passed, 6 failed, 4 errors, 2 skipped"),
+            "{context}"
+        );
+        // The text of an error of the kernel's is its own to compute; the line names it all the same.
+        assert!(
+            out.lines().any(|l| l.starts_with(
+                "ChildrenProbe.ChildrenProbeTest>>testAnErrorBeforeAnAssertion ... ERROR: "
+            ) && l.ends_with("; in tearDown: failed assertion: the tearDown")),
             "{context}"
         );
         let json = std::fs::read_to_string(&results).unwrap();

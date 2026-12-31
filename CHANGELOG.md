@@ -127,8 +127,9 @@ them now: rename yours.
   beside it allowed. It is skipped when its children only skip. It is an error when anything else failed too, an `Error` in a
   cleanup for instance, and the message lists all of it: `…; in child 1: Error: no ink; in child 2: failed assertion: …`.
   That holds as well for an assertion in the body of a scope beside a child's error, which counted as a failure. Children
-  that were cancelled don't count. `manytalk test`, `run_tests` and `TestRunner` agree on it. Only they look inside: in the
-  test it is a `ScopeFailure` as before, and neither `on: TestFailure do:` nor `should:raise:` takes it for an assertion.
+  that were cancelled don't count. The rule is the same for `manytalk test`, `run_tests` and `TestRunner`. Only they look
+  inside: in the test it is a `ScopeFailure` as before, and neither `on: TestFailure do:` nor `should:raise:` takes it for an
+  assertion.
 - **A division by zero can be resumed from outside its process, and a supervised child waits at it** (§19.12.2,
   §19.12.3; ADR-041 C; D244). The escape schema of `ZeroDivide` declares the kind of its resumption value, `#scalar`: a
   number, a character, `nil`, `true` or `false`. An answer plan gives the division its value, and no restart is needed
@@ -195,9 +196,14 @@ them now: rename yours.
   cancelled. Now a handler around the `on:do:` gets the `MessageNotUnderstood`, or the process fails with it. The same
   holds for what a `handles:` method of a program signals. Handlers between the `on:do:` and the signal are not asked,
   as for an error in a handler's block. A block that signals nothing still answers its value.
+- **`tearDown` hides no error of the test.** When the test had ended by an error and its `tearDown` then failed an assertion or
+  skipped, `manytalk test` and `run_tests` counted a failure or a skip, in 0.11.0 and before. It is an error now, and the
+  message names both: `ZeroDivide: division by zero; in tearDown: failed assertion: …`.
+- **All runners know a failed assertion by its class.** `run_tests` and `TestRunner isolated` went by the name of the tag in
+  the escape schema, in 0.11.0 and before: a subclass of `TestFailure` was an error there, and an `Error` whose schema had the
+  tag `#TestFailure` was a failure.
 - **`TestResult >> runCase:` counts a test once.** A test whose assertion failed in the body of a scope while a child of the
-  scope failed too, or whose `tearDown` failed after it, was counted as two, in 0.11.0 and before. `TestRunner` and
-  `run_tests` no longer let an assertion in `tearDown` hide an error of the test.
+  scope failed too, or whose `tearDown` failed after it, was counted as two, in 0.11.0 and before.
 - **A `Fraction` divided by zero can be resumed with any value** (§5.5.5). `[ (1/2) / 0 ] on: ZeroDivide do: [ :e | e
   resume: 5 ]` signalled `MessageNotUnderstood: reduced`, in 0.11.0 and before, and `e dividend` was 1. The
   expression answers 5 now, and the dividend is `(1/2)`. The same goes for a division by a `Fraction` that is zero and
@@ -224,7 +230,14 @@ The limits of 0.11.0 below hold here too, but for these two:
   do: [ :value | value ]`, and choose that. A handler in the process itself resumes it as before.
 - **A `Fraction` divided by zero can be resumed** (see "Fixed").
 
-And one more, which was there before and departs from the specification (§5.5.5; `R-5.5.5-01`; ADR-040 C):
+Two more were there before. The first concerns tests:
+
+- **An error is lost where a cleanup block fails after it** (§5.4). Of `[ Error signal: 'no ink' ] ensure: [ tests new fail:
+  'not tidy' ]` the failure of the cleanup block alone is left. In a child of a test, and under `manytalk test` in the
+  test itself, the test fails with `not tidy`, and nothing says that there was an error. Assert after the `ensure:`, not in its
+  block.
+
+The second departs from the specification (§5.5.5; `R-5.5.5-01`; ADR-040 C):
 
 - **Where `isNested` asks an exception selector, an error of the selector goes to its own handler first.** `isNested`
   asks the handlers further out whether they would take the exception. If the `handles:` of one of them signals an error

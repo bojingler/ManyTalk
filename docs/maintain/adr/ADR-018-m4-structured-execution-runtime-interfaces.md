@@ -6345,19 +6345,34 @@ error. It is a rule for the runner of tests, in SUnit's sense of failure and err
   skipped. Anything else among them, a failed settlement or cleanup included: it is an error. Cancelled siblings are no
   entries. The runner looks through nested failures, those of parallel collections and reductions, and what a future or a
   transaction delivers.
-- **One place:** `TestCase >> runCase` with `CombinedFailureReader`. It signals the assertion or the skip afresh, so that
-  every runner sees it, or passes the exception on with a longer text.
+- **One place:** `TestCase >> runCase`, with `TestEnding`, which notes what ends the test, and `CombinedFailureReader`. It
+  signals the assertion or the skip afresh, so that every runner sees it, or passes the exception on with a longer text.
+- **An assertion is known** by the class of the exception, and in a description by the class that its schema names, the schema
+  being the protected type tag (§19.11.2, §19.11.7), or by its class name where it has no schema. `TestResult` went by the
+  name of the tag, which any schema can declare.
 - **`NoResult` is an observation and no entry** (E.7: "never a new child failure"). When the body asks a failed fork for
-  its value, what it gets has the description that the scope's failure has as well; one of a cancelled fork says
-  nothing. A `NoResult` that a *child* fails with crosses as its class name and text. That does not show an
-  assertion, so the test is an error.
-- **What is not kept** (`omitted`, `isTruncated`, `operationFailures`) cannot be shown to be an assertion, and is an error.
-- **`tearDown`** is read like the test. Where an error of the test is on its way its failure is left as it is, and
-  `TestRunner` and `TestResult` keep the error. `manytalk test` tells the exception that ended the process, the last one: a
-  plain assertion of `tearDown` still hides an earlier error there, as before.
-- **One record for a test.** A runner's handler takes the assertion of a scope's body before the scope has settled
-  (§10.8). If a child fails then, its failure replaces that transfer and arrives as well. `runCase` reads both together;
-  `TestResult >> runCase:` counted them as two outcomes.
+  its value, what it gets has the description that the scope's failure has as well. One of a cancelled fork is no entry
+  where a child of that scope has failed and one was cancelled; else it is an error. A `NoResult` that a *child* fails
+  with crosses as its class name and text. That does not show an assertion, so the test is an error.
+- **Scopes in the bodies of scopes.** In a description the causes come one behind the other: that of a scope whose body is a
+  scope has the inner scope's failure and behind it the failure of the inner body. A cause has the origin of the whole
+  description, and a child's failure that of the child. So a scope's failure without children of its own is a link only
+  where a further cause stands behind it. One that a program has signalled itself tells of nothing, and is an error.
+- **What is not kept** (`omitted`, `isTruncated`, `operationFailures`, a description that was lost, §27.6.4) cannot be
+  shown to be an assertion, and is an error.
+- **`tearDown`** is read together with what has ended the test. After an error or a cancellation of the test, whatever it
+  fails or skips is an error whose message names both: under `manytalk test` it is the last exception that ends the
+  process.
+- **What the test has handled** does not count. A handler in the test can take the `ScopeFailure` of a body that has
+  failed an assertion, and the test goes on. This happens under `manytalk test` alone: a runner's handler takes the
+  assertion first (§10.8) and records it.
+- **One record for a test.** Where a child fails after a runner's handler has taken the assertion of a scope's body, its
+  failure replaces that transfer and arrives as well. `runCase` reads both together. `TestResult >> runCase:` counted them
+  as two outcomes. No assertion and no skip replaces the record of an error.
+- **An error that a cleanup block replaces is gone**, in the test itself as in a child: of `[ Error signal ] ensure: [ tests
+  new fail: 'x' ]` the runtime keeps the failure of the cleanup block alone (§5.4). In a child, and under `manytalk
+  test`, the test fails with `x`, and nothing says that there was an error. `TestRunner` has recorded the test's own error by
+  then. The runtime could record the replaced failure as a cause of the other; it doesn't yet.
 - **Not changed:** a handler's `return:` that leaves a scope waits for the children and does not cancel them. When an
   assertion fails in the body while a child waits to be cancelled, `TestRunner` therefore waits until the test's limit,
   where `manytalk test`, which has no handler, ends the test at once.

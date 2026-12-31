@@ -186,8 +186,8 @@ TestRunner class >> runCase: testClass selector: aSymbol stackInto: aCellOrNil [
 	error's logical stack in the first, as text — and the case returns, its tearDown run on the
 	way: the fork ends as it would have, its failure recorded the same, without the report of an
 	unhandled exception (§8.3), which a served image writes on the Transcript of every session. What fails
-	while the stack unwinds, tearDown or a child of a scope that the failure leaves (TestCase >> tellFailure:after:), replaces
-	the record, but not that of an error, which no assertion hides (TestResult >> record:in:since:).
+	while the stack unwinds, tearDown or a child of a scope that the failure leaves (TestEnding), replaces
+	the record, but no assertion and no skip that of an error (TestResult >> record:of:in:since:).
 	Without a cell the exception stays unhandled and the fork fails with it. The handler runs on
 	the test's stack, under the region the test selected; where that refuses every allocation
 	(§4.12.2), the record is made in the fork's default domain (AllocationDomain reporting:)."
@@ -197,12 +197,27 @@ TestRunner class >> runCase: testClass selector: aSymbol stackInto: aCellOrNil [
 	^ [ case runCase ]
 		on: TestSkipped, TestFailure, Error
 		do: [ :exception |
-			AllocationDomain reporting: [ | earlier |
-				earlier := aCellOrNil at: 3.
-				(earlier isNil or: [ (TestResult outcomeOf: earlier) ~= #error ]) ifTrue: [
-					(exception isKindOf: TestSkipped) ifFalse: [ aCellOrNil at: 1 put: (self stackTextOf: exception in: case) ].
-					aCellOrNil at: 3 put: (FailureDescription of: exception) ] ].
+			AllocationDomain reporting: [ self record: exception of: case in: aCellOrNil ].
 			exception return: nil ]
+]
+
+{ #category : #running }
+TestRunner class >> record: anException of: aTestCase in: aCell [
+	| earlier isError |
+	earlier := aCell at: 3.
+	isError := ((anException isKindOf: TestFailure) or: [ anException isKindOf: TestSkipped ]) not.
+	(earlier isNil or: [ isError or: [ (TestResult outcomeOf: earlier) ~= #error ] ]) ifFalse: [ ^ self ].
+	aCell at: 1 put: ((anException isKindOf: TestSkipped)
+		ifTrue: [ nil ]
+		ifFalse: [ (self isOfTearDown: anException after: earlier) ifTrue: [ aCell at: 1 ] ifFalse: [ self stackTextOf: anException in: aTestCase ] ]).
+	aCell at: 3 put: (FailureDescription of: anException)
+]
+
+{ #category : #running }
+TestRunner class >> isOfTearDown: anException after: earlierOrNil [
+	"Whether anException names the error that has ended the test and what tearDown said then (TestEnding >>
+	tellAfterAnError:): the stack is that of the error, which is recorded."
+	^ earlierOrNil notNil and: [ anException class == Error and: [ anException cause notNil ] ]
 ]
 
 { #category : #stacks }
@@ -212,7 +227,7 @@ TestRunner class >> stackTextOf: anException in: aTestCase [
 	runCase, the leading frames of the signal and of TestCase's assertion machinery left out, at most
 	stackLimit: logical reflection of the test's own process (§28.1), no values. Of an assertion that failed in a
 	child the test's process has the place where the scope's failure reached it, which is the cause of the one
-	signalled here (TestCase >> tellFailure:after:)."
+	signalled here (TestEnding)."
 	| signalled var context lines var leading |
 	lines := OrderedCollection new.
 	leading := true.
@@ -451,7 +466,7 @@ TestRunner >> runCaseIsolated: aTestCase named: aQualifiedName [
 	outlive the runner; one that has not ended by then, perhaps in a cleanup, which nothing may cut
 	off (§8.3), is left, listed in stillRunning and recorded as an error naming its process (slice
 	WS-LIM)."
-	| cell var task var outcome var passedLimit var left |
+	| cell var task var outcome var passedLimit var left ended |
 	cell := SharedStorage size: 3 initial: nil.
 	task := nil.
 	outcome := nil.
@@ -475,11 +490,10 @@ TestRunner >> runCaseIsolated: aTestCase named: aQualifiedName [
 	(passedLimit and: [ self wasCancelled: outcome ]) ifTrue: [
 		result recordError: 'the test passed its limit of ', limitMillis printString, ' milliseconds and was cancelled' for: aTestCase.
 		^ TestRunner stackLinesOf: (cell at: 1) ].
-	(cell at: 3) isNil
-		ifTrue: [
-			result
-				recordOutcome: (outcome isSucceeded ifTrue: [ outcome result ] ifFalse: [ outcome ])
-				for: aTestCase ]
+	ended := outcome isSucceeded ifTrue: [ outcome result ] ifFalse: [ outcome ].
+	"A fork that has failed has done so after what its handler recorded, by an exception that the handler does not take."
+	((cell at: 3) isNil or: [ ended isFailed ])
+		ifTrue: [ result recordOutcome: ended for: aTestCase ]
 		ifFalse: [ result recordDescription: (cell at: 3) for: aTestCase ].
 	^ TestRunner stackLinesOf: (cell at: 1)
 ]

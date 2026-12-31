@@ -20,10 +20,11 @@ Class {
 
 { #category : #outcomes }
 TestResult class >> outcomeOf: aDescription [
-	"What the safe description of a test's failure says of the test: #skipped, #failed or #error."
+	"What the safe description of a test's failure says of the test: #skipped, #failed or #error. A
+	SmallInteger-encoded minimal failure is an error."
 	aDescription isInteger ifTrue: [ ^ #error ].
-	aDescription tag == #TestSkipped ifTrue: [ ^ #skipped ].
-	^ aDescription tag == #TestFailure ifTrue: [ #failed ] ifFalse: [ #error ]
+	(CombinedFailureReader does: aDescription describe: TestSkipped) ifTrue: [ ^ #skipped ].
+	^ (CombinedFailureReader does: aDescription describe: TestFailure) ifTrue: [ #failed ] ifFalse: [ #error ]
 ]
 
 { #category : #initialization }
@@ -40,25 +41,28 @@ TestResult >> runCase: aTestCase [
 	| before |
 	before := self runCount.
 	[ [ [ aTestCase runCase.
-	      AllocationDomain reporting: [ passed add: aTestCase ] ]
+	      AllocationDomain reporting: [ self record: aTestCase of: aTestCase in: passed since: before ] ]
 		on: TestSkipped
-		do: [ :skip | AllocationDomain reporting: [ self record: aTestCase -> skip messageText in: skipped since: before ]. skip return ] ]
+		do: [ :skip | AllocationDomain reporting: [ self record: aTestCase -> skip messageText of: aTestCase in: skipped since: before ]. skip return ] ]
 		on: TestFailure
-		do: [ :failure | AllocationDomain reporting: [ self record: aTestCase -> failure messageText in: failures since: before ]. failure return ] ]
+		do: [ :failure | AllocationDomain reporting: [ self record: aTestCase -> failure messageText of: aTestCase in: failures since: before ]. failure return ] ]
 		on: Error
-		do: [ :error | AllocationDomain reporting: [ self record: aTestCase -> error messageText in: errors since: before ]. error return ]
+		do: [ :error | AllocationDomain reporting: [ self record: aTestCase -> error messageText of: aTestCase in: errors since: before ]. error return ]
 ]
 
 { #category : #private }
-TestResult >> record: anAssociation in: aCollection since: anInteger [
-	"Add the outcome of a test that began when I had anInteger, once for each test: while the stack unwinds
-	from one that I have recorded, tearDown can fail too, and a child of a scope that the failure leaves
-	(TestCase >> tellFailure:after:). The last tells how the test has ended, but no assertion hides an error."
+TestResult >> record: anObject of: aTestCase in: aCollection since: anInteger [
+	"Add the outcome of aTestCase, which began when I had anInteger, once for each test. A handler of mine can take
+	a failure and something else follow it, while the stack unwinds: another failure, from tearDown or from a
+	child of a scope that the first one leaves (TestEnding), and the last tells how the test has ended; but no
+	assertion and no skip replaces an error. Or a cleanup block returns from the test, and the test ends as if
+	nothing had been: the failure stays."
 	self runCount > anInteger ifTrue: [
-		(errors notEmpty and: [ errors last key == anAssociation key ]) ifTrue: [ ^ self ].
-		{ failures. skipped } do: [ :each |
-			(each notEmpty and: [ each last key == anAssociation key ]) ifTrue: [ each removeLast ] ] ].
-	aCollection add: anAssociation
+		aCollection == passed ifTrue: [ ^ self ].
+		(aCollection ~~ errors and: [ errors notEmpty and: [ errors last key == aTestCase ] ]) ifTrue: [ ^ self ].
+		{ failures. errors. skipped } do: [ :each |
+			(each notEmpty and: [ each last key == aTestCase ]) ifTrue: [ each removeLast ] ] ].
+	aCollection add: anObject
 ]
 
 { #category : #running }
