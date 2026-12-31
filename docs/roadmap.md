@@ -123,14 +123,15 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 What is released from `main` from now on is **0.12**. The 0.11 series is repaired from a branch at its last tag, now
 `v0.11.0`.
 
-What follows 0.11, in this order (D258, D262): four features that the administrator had decided for 0.11, D243 to D246; the rest of
+`main` carries since 0.11.0: `#resume` on offer for a `ZeroDivide` outside its process, to answer plans and supervised children
+(D244), and a wait for the next settled child of a task scope (§10.3, D246).
+
+What follows, in this order (D258, D262): two more features that the administrator had decided for 0.11, D243 and D245; the rest of
 what 0.10.0 leaves; and the extensions last.
 - the record of a region that a process has released goes while the process lives on: today it stays until the process
   has ended, 1.2 KB each;
 - an evaluation, in the workspace or over MCP, that waits at its error on request until somebody chooses how it goes
   on: a restart, a value, the message sent again after its method is defined, or giving up (D243);
-- `#resume` on offer for a `ZeroDivide` outside its process, to answer plans and supervised children (D244);
-- a wait for the next settled child of a task scope, which takes the first result whichever child has it (§10.3, D246);
 - a failed assertion in a child counted as a failure of the test, a real error beside it as an error (D245), and results
   that name the child and its error;
 - **the known deviations of stage 10** ([the statement](conformance.md#the-known-deviations-stage-10) has their 95 rows), what

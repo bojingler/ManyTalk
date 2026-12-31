@@ -181,8 +181,11 @@ too. Choosing one unwinds to that expression, whose value the restart's block an
   `offered decline`. `awaitOutcomeOrOffer` answers the offer as an object. `isPending` asks nobody, so a loop
   over it may wait for ever. Nor does the end of a scope's body: without a `join` or a `value` a supervised fork
   that waits fails.
-- **Not on offer**: an error around which the child has offered nothing. A `ZeroDivide` is one: a plan cannot
-  `#resume` it, so offer a restart around the division.
+- **On offer without a restart**: a division by zero offers `#resume` by itself, for a number, a Character, nil, true
+  or false: `AnswerPlan on: ZeroDivide choose: #resume with: { 0 }`. So a supervised child waits at every division by zero
+  that nobody in it handles.
+- **Not on offer**: any other error around which the child has offered nothing, a `MessageNotUnderstood` for one. Offer a
+  restart around the expression.
 - **Afterwards**: a failure's `lapsedOffer` tells what was on offer, and `lapsedOffer planChoosing: #name with: { x }`
   makes the plan for another run (`planChoosing: #name` for a restart without a parameter).
 
