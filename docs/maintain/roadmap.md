@@ -135,7 +135,8 @@ What is released from `main` from now on is **0.12**. The 0.11 series is repaire
   value, the message sent again after its method is defined, or giving up (D243, D267);
 - a failed assertion in a child counted as a failure of the test, a real error beside it as an error (D245);
 - the first minutes: `manytalk new` (D270), a page that says where to begin, and messages that name no internal document (D269);
-- checks that run at GitHub, where everybody sees them, on Linux, macOS and Windows (D269).
+- checks that run at GitHub, where everybody sees them, on Linux, macOS and Windows (D269);
+- the programs of fourteen well-known benchmarks (D269).
 
 What follows, in this order (D258, D262, D269): the rest of what 0.10.0 leaves; the extensions; then one version with repairs
 alone, and after it the debugger.
@@ -143,7 +144,10 @@ alone, and after it the debugger.
   - in 0.12, `run` and `serve` on all cores and with compiled code by default, where today both are asked for; `test` keeps the
     reference executor, whose order repeats. The CHANGELOG says what a program sees of it;
   - in 0.12, well-known benchmarks (Richards, DeltaBlue, those of "Are We Fast Yet"), against Pharo on the same machine, with the
-    results published whatever they are;
+    results published whatever they are. The programs are there ([examples/are-we-fast-yet](../../examples/are-we-fast-yet/README.md)), the
+    comparison is not. What they showed first: a Float's result is hashed through big integers, which costs half the time of
+    NBody and Mandelbrot; Array accesses leave compiled code; `to:by:do:` isn't inlined;
+  - the JIT in a macOS virtual machine, where macOS offers no per-thread switch of the write protection and ManyTalk interprets;
   - the package for Linux, which the checks at GitHub do not make yet, and their badge in the README once they have been green for a while;
   - after the features that are decided, **one version with repairs alone**; then **the debugger** (§31; it was part of M10),
     before any new feature of the language; then dates and times, files, and a client for HTTP;
