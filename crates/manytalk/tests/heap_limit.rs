@@ -1109,10 +1109,17 @@ fn a_recursion_past_the_ceiling_ends_its_process_and_not_the_program() {
             "{executor:?}: {}",
             stderr(&waiting)
         );
-        // With a cleanup at each level, each of which runs, one after the other from this depth.
-        let cleaned = run("| var r var a var c | r := nil. a := 0. c := 0. \
-             r := [ :n | n = 2000000 ifFalse: [ a := a + 1. [ r value: n + 1 ] ensure: [ c := c + 1 ] ] ]. \
-             [ r value: 0 ] on: ResourceExhausted do: [ :e | a ]. a > 40000 and: [ a = c ]");
+        // With a cleanup at each level, each of which runs, one after the other from this depth. `a` counts
+        // the levels, `b` those whose protected block has begun, `c` the cleanups. The bound may be met
+        // at any send of the last level: before its `ensure:` stands, so that it has no cleanup, or
+        // between the `ensure:` and its block. Which one depends on the image's size to the byte.
+        let cleaned = run(
+            "| var r var a var b var c | r := nil. a := 0. b := 0. c := 0. \
+             r := [ :n | n = 2000000 ifFalse: [ a := a + 1. \
+                 [ b := b + 1. r value: n + 1 ] ensure: [ c := c + 1 ] ] ]. \
+             [ r value: 0 ] on: ResourceExhausted do: [ :e | a ]. \
+             a > 40000 and: [ a >= c and: [ c >= b and: [ a - b <= 1 ] ] ]",
+        );
         assert_eq!(
             stdout(&cleaned).trim(),
             "true",
