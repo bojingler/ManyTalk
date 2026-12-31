@@ -9,7 +9,7 @@ use crate::compare::{ComparisonExhausted, Look, Parts, Relation, compare};
 use crate::domain::{DomainId, PrivilegedDomain};
 use crate::hash::Mixer;
 use crate::layout::value_descriptor;
-use crate::numeric::{Number, Rational, numeric_equal, numeric_hash};
+use crate::numeric::{Number, Rational, numeric_equal, small_integer_hash};
 use crate::{Ctx, Values};
 
 /// What an oop is to the equality relation.
@@ -482,12 +482,9 @@ impl Ctx {
 
     pub(crate) fn semantic_hash(&self, heap: &Heap, oop: Oop) -> u32 {
         match oop.kind() {
-            OopKind::SmallInteger => numeric_hash(
-                &Number::Integer(Integer::from_i64(
-                    oop.small_integer_value().expect("small integer"),
-                )),
-                self.salt,
-            ),
+            OopKind::SmallInteger => {
+                small_integer_hash(oop.small_integer_value().expect("small integer"), self.salt)
+            }
             OopKind::Character => {
                 let mut mixer = Mixer::new(self.salt, PrivilegedDomain::Character.id());
                 mixer.word(oop.character_value().expect("character") as u64);

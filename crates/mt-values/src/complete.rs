@@ -9,7 +9,7 @@ use crate::domain::{Constraint, DomainId, PrivilegedDomain};
 use crate::equality::number_words;
 use crate::error::CompletionError;
 use crate::hash::Mixer;
-use crate::numeric::{Number, Rational, integer_hash, numeric_hash};
+use crate::numeric::{Number, Rational, float_hash, integer_hash, numeric_hash};
 use crate::{Ctx, Values};
 
 /// How many times the length of its parts the completion of a Fraction or a ScaledDecimal holds beside
@@ -234,7 +234,7 @@ impl Ctx {
                 if format != Format::Words || heap.len(oop) != 1 {
                     return Err(CompletionError::InvalidFloat);
                 }
-                numeric_hash(&Number::Float(f64::from_bits(heap.word(oop, 0))), self.salt)
+                float_hash(f64::from_bits(heap.word(oop, 0)), self.salt)
             }
             Some(_) => {
                 return Err(CompletionError::RepresentationMismatch {

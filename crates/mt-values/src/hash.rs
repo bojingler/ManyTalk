@@ -37,6 +37,32 @@ impl Mixer {
         self.0.bytes(bytes);
     }
 
+    /// Absorbs the integer `value · 2^twos` exactly as [`Mixer::bytes`] absorbs its minimal two's
+    /// complement ([`Integer::to_le_twos_complement`](crate::Integer::to_le_twos_complement)), which
+    /// is never built.
+    #[inline]
+    pub(crate) fn integer(&mut self, value: i64, twos: u32) {
+        if value == 0 {
+            // Zero has no byte, only its length.
+            return self.word(0);
+        }
+        // The bits below the sign bit: those of `value`, and the `twos` that the shift adds.
+        let below_sign = i64::BITS - (value ^ (value >> 63)).leading_zeros() + twos;
+        let len = below_sign / 8 + 1;
+        for _ in 0..twos / 64 {
+            self.word(0);
+        }
+        // What is left is at most 63 + 63 bits and the sign. Beyond the last byte are zeros,
+        // whatever the sign.
+        let rest = len - twos / 64 * 8;
+        let bits = ((value as i128) << (twos % 64)) as u128 & (u128::MAX >> (128 - 8 * rest));
+        self.word(bits as u64);
+        if rest > 8 {
+            self.word((bits >> 64) as u64);
+        }
+        self.word(u64::from(len));
+    }
+
     /// The 32-bit hash.
     pub(crate) fn finish(self) -> u32 {
         self.0.finish()
@@ -46,6 +72,33 @@ impl Mixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Integer;
+
+    /// [`Mixer::integer`] against the bytes of the same integer: every length of `value`, beside
+    /// both of its neighbours and with both signs, at every place in a word and beyond.
+    #[test]
+    fn an_integer_is_absorbed_as_its_bytes_are() {
+        let absorbed = |by: &dyn Fn(&mut Mixer)| {
+            let mut m = Mixer::new(0x5A17, DomainId::NUMERIC);
+            by(&mut m);
+            m.finish()
+        };
+        let mut values = vec![0, i64::MIN, i64::MAX];
+        for bit in 0..63 {
+            let power = 1i64 << bit;
+            values.extend([power, power - 1, power + 1, -power, 1 - power, -power - 1]);
+        }
+        for value in values {
+            for twos in (0..=200).chain([1023, 1024, 1074]) {
+                let bytes = (&Integer::from_i64(value) << u64::from(twos)).to_le_twos_complement();
+                assert_eq!(
+                    absorbed(&|m| m.integer(value, twos)),
+                    absorbed(&|m| m.bytes(&bytes)),
+                    "{value} * 2^{twos}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn mixing_is_deterministic_order_and_length_sensitive() {

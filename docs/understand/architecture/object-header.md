@@ -146,6 +146,11 @@ slices A11.3 and WS-K54.
   answered from here with no method (§1.7.4; [part
   7](syntax-sources-image.md#protected-selectors-equality-and-hashes)). Which object is a value the
   branch bit says, never the ownership tag, which read-only identity objects share.
+- **A number's hash** is that of its exact value: the bytes of its numerator and denominator in lowest
+  terms (`numeric_hash`). So `1.5`, `3/2` and `1.5s1` hash alike. A Float's is computed from its 64 bits
+  without building the two integers (`float_hash`; ADR-001's amendment of slice WS-FL), for every Float
+  that a program computes is completed and hashed. Images hold these hashes: another answer would be
+  another image format.
 - **Object IDs** (§2.1) are separate from hashes. A 64-bit ID is a 48-bit counter value in the
   low bits plus 16 high bits reserved for future use (zero today, preserved verbatim, never
   interpreted).

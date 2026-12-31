@@ -649,3 +649,27 @@ of shared levels, and a native stack as deep as the nesting, whose overflow ende
   million nested ones on a thread with 128 KiB of stack, each growth refused in turn. `mt-interp`'s
   `jit.rs`: under both executors, in compiled code, on pool workers, and out of memory.
   `ValueComparisonTest` in the image.
+
+## Amendment (slice WS-FL: a number is hashed without building its exact value, 2026-12-31)
+
+No header word, layout or hash changes. A value gets its hash when it is completed, and every Float that
+a program computes is completed. The hash of a number is that of its exact value (§1.8.2), and for a
+Float that value was built: two big integers and their bytes, each in memory of its own. It took half of
+the time of floating-point programs.
+
+- **The definition stays**: the bytes of the numerator and of the denominator in lowest terms, each with
+  its length, or the kind of a NaN or an infinity. So equal numbers of all representations hash alike, and
+  the hashes that images and the frozen region hold stay right.
+- **The way there is short** (`mt_values`, `float_hash`). A finite Float is an odd `m` of at most 53 bits
+  times a power of two, so the words that the two byte strings consist of follow from its 64 bits
+  (`Mixer::integer`). A SmallInteger goes the same way (`small_integer_hash`), which every `hash` of one and
+  every key with one asks for. A LargeInteger's bytes were read where they lie before; now nothing is
+  allocated beside them. A Fraction and a ScaledDecimal still write out their two integers, but copy them no more.
+- *Rejected:* **the hash computed when somebody asks for it.** `IDENT_HASH` uses all 32 bits, so nothing in
+  the header says "not computed yet", and a bit that did would be a new layout. Two processes that ask at
+  the same time would both write the header of a value, which is immutable for everyone else and may lie in
+  the frozen region. And every reader of a hash would get the question that only a computed Float needs.
+- **Tests.** `a_float_hashes_as_its_exact_value_does`: every exponent with every single bit of the fraction,
+  both signs, against the definition; `an_integer_is_absorbed_as_its_bytes_are`: every length of an integer
+  at every place in a word. Before the change was kept, the new function was compared with the old one over
+  2 billion numbers: any 64 bits, every shape of a mantissa with every exponent, and integers. All were alike.

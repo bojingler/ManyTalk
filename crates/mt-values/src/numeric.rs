@@ -396,27 +396,85 @@ pub fn numeric_compare(a: &Number, b: &Number) -> Ordering {
 
 /// The domain hash: from the canonical exact value and the image salt, so that equal numbers
 /// of any representation hash alike (§1.7.5, §1.8.2).
+///
+/// What it answers is defined by [`Number::exact`]: the bytes of the numerator and of the
+/// denominator in lowest terms, or the kind of a NaN or an infinity. Each representation gives
+/// them without building that value. Images and the frozen region hold these hashes, so no way
+/// here may answer another.
 pub fn numeric_hash(n: &Number, salt: u64) -> u32 {
-    let mut m = Mixer::new(salt, DomainId::NUMERIC);
-    match n.exact() {
-        Exact::Rational(num, den) => {
-            m.word(0);
-            m.bytes(&num.to_le_twos_complement());
-            m.bytes(&den.to_le_twos_complement());
+    match n {
+        Number::Integer(i) => integer_hash(&i.to_le_twos_complement(), salt),
+        Number::Fraction(r) | Number::ScaledDecimal(r, _) => {
+            let mut m = Mixer::new(salt, DomainId::NUMERIC);
+            m.word(RATIONAL);
+            m.bytes(&r.num.to_le_twos_complement());
+            m.bytes(&r.den.to_le_twos_complement());
+            m.finish()
         }
-        Exact::NaN => m.word(1),
-        Exact::PositiveInfinity => m.word(2),
-        Exact::NegativeInfinity => m.word(3),
+        Number::Float(f) => float_hash(*f, salt),
     }
+}
+
+/// The first word of a number's hash: the kind of its exact value ([`Exact`]).
+const RATIONAL: u64 = 0;
+const NAN: u64 = 1;
+const POSITIVE_INFINITY: u64 = 2;
+const NEGATIVE_INFINITY: u64 = 3;
+
+/// [`numeric_hash`] of a Float, from its 64 bits. Every Float that a program computes is hashed when
+/// it is completed, so this is on the path of all floating-point arithmetic.
+///
+/// The exact value of a finite Float is `m · 2^e` with an odd `m` of at most 53 bits, or zero: in
+/// lowest terms `m · 2^e / 1`, or `m / 2^-e` for a negative `e`.
+pub(crate) fn float_hash(f: f64, salt: u64) -> u32 {
+    let mut m = Mixer::new(salt, DomainId::NUMERIC);
+    let bits = f.to_bits();
+    let fraction = bits & ((1u64 << 52) - 1);
+    let biased = (bits >> 52) as i32 & 0x7FF;
+    if biased == 0x7FF {
+        m.word(match (fraction, f.is_sign_negative()) {
+            (0, false) => POSITIVE_INFINITY,
+            (0, true) => NEGATIVE_INFINITY,
+            _ => NAN,
+        });
+        return m.finish();
+    }
+    m.word(RATIONAL);
+    // A subnormal has the least exponent and no leading one.
+    let (mantissa, exponent) = if biased == 0 {
+        (fraction, -1074)
+    } else {
+        (fraction | 1 << 52, biased - 1075)
+    };
+    if mantissa == 0 {
+        m.integer(0, 0);
+        m.integer(1, 0);
+        return m.finish();
+    }
+    let twos = mantissa.trailing_zeros();
+    let odd = (mantissa >> twos) as i64;
+    let odd = if f.is_sign_negative() { -odd } else { odd };
+    let exponent = exponent + twos as i32;
+    m.integer(odd, exponent.max(0) as u32);
+    m.integer(1, exponent.min(0).unsigned_abs());
+    m.finish()
+}
+
+/// [`numeric_hash`] of the Integer `value`.
+pub(crate) fn small_integer_hash(value: i64, salt: u64) -> u32 {
+    let mut m = Mixer::new(salt, DomainId::NUMERIC);
+    m.word(RATIONAL);
+    m.integer(value, 0);
+    m.integer(1, 0);
     m.finish()
 }
 
 /// [`numeric_hash`] of the Integer whose minimal two's complement `bytes` holds, least significant byte first.
 pub(crate) fn integer_hash(bytes: &[u8], salt: u64) -> u32 {
     let mut m = Mixer::new(salt, DomainId::NUMERIC);
-    m.word(0);
+    m.word(RATIONAL);
     m.bytes(bytes);
-    m.bytes(&Integer::one().to_le_twos_complement());
+    m.integer(1, 0);
     m.finish()
 }
 
@@ -672,6 +730,75 @@ mod tests {
                 let hash = numeric_hash(&Number::Integer(number), salt);
                 assert_eq!(integer_hash(&bytes, salt), hash, "{bits}");
             }
+        }
+    }
+
+    /// The definition of [`numeric_hash`], from the exact value as [`Number::exact`] builds it.
+    fn hash_of_exact(exact: &Exact, salt: u64) -> u32 {
+        let mut m = Mixer::new(salt, DomainId::NUMERIC);
+        match exact {
+            Exact::Rational(num, den) => {
+                m.word(0);
+                m.bytes(&num.to_le_twos_complement());
+                m.bytes(&den.to_le_twos_complement());
+            }
+            Exact::NaN => m.word(1),
+            Exact::PositiveInfinity => m.word(2),
+            Exact::NegativeInfinity => m.word(3),
+        }
+        m.finish()
+    }
+
+    /// Images hold these hashes, so the way from a Float's bits must answer what its exact value
+    /// does: every exponent with the least, the greatest and each single bit of the fraction, which
+    /// are all lengths of the odd part, and some fractions at random.
+    #[test]
+    fn a_float_hashes_as_its_exact_value_does() {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut random = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let top = (1u64 << 52) - 1;
+        for biased in 0..=0x7FF_u64 {
+            let mut fractions = vec![0, top];
+            for bit in 0..52 {
+                // A single bit; it and all above it; it, and what is random above it.
+                let above = top >> bit << bit;
+                fractions.extend([1 << bit, above, random() & above | 1 << bit]);
+            }
+            for fraction in fractions {
+                for sign in [0, 1 << 63] {
+                    let f = f64::from_bits(sign | biased << 52 | fraction);
+                    let salt = random();
+                    let expected = hash_of_exact(&float_exact(f), salt);
+                    assert_eq!(float_hash(f, salt), expected, "{:#x}", f.to_bits());
+                    assert_eq!(numeric_hash(&fl(f), salt), expected, "{:#x}", f.to_bits());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_other_number_hashes_as_its_exact_value_does() {
+        let salt = 0x1234_5678_9ABC_DEF0;
+        for value in [0, 1, -1, 127, 128, -128, -129, 1 << 53, i64::MAX, i64::MIN] {
+            let expected = hash_of_exact(&int(value).exact(), salt);
+            assert_eq!(small_integer_hash(value, salt), expected, "{value}");
+            assert_eq!(numeric_hash(&int(value), salt), expected, "{value}");
+        }
+        let long = &Integer::pow2(700) + &Integer::one();
+        for number in [
+            Number::Integer(long.clone()),
+            Number::rational(-&long, Integer::pow2(90)).unwrap(),
+            Number::scaled_decimal(long, Integer::from_i64(1000), 3).unwrap(),
+            unreduced(5, 1),
+            sd(-3, 2, 1),
+        ] {
+            let expected = hash_of_exact(&number.exact(), salt);
+            assert_eq!(numeric_hash(&number, salt), expected, "{number:?}");
         }
     }
 

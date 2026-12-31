@@ -94,6 +94,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
+### Performance
+
+- **Arithmetic with Floats takes about half the time.** Every Float that a program computes is hashed when it is made, and that hash
+  went through two big integers. It now comes from the Float's 64 bits, with the same result: saved images and dictionaries stay
+  as they are. In first comparisons of the well-known benchmarks, `NBody` and `Mandelbrot` took 0.52 of the time and `CD` 0.74. These are
+  medians of five runs on a machine in use, not measurements by the rule of `RESULTS.md`.
+
 ### Added
 
 - **`manytalk new <path>` makes the folder of a new project** (ADR-035 B.2). `manytalk new bank` makes `bank` with
