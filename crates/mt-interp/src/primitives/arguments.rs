@@ -199,6 +199,7 @@ pub static ARGUMENTS: &[(&str, u8)] = &[
     ("leaseReturn", 0),
     ("leaseState", 0),
     ("leaseTemporaryFootprints", 2),
+    ("leasesIssued", 0),
     ("leasesSnapshot", 0),
     ("ledgerCounts", 0),
     ("level0Mode", 0),

@@ -106,6 +106,7 @@ them now: rename yours.
 - **`MessageNotUnderstood >> sendAgain`** sends the message once more, at the place where it failed, and its answer is
   the value of the send. A handler that has seen to the missing method uses it in place of `resume:`. After it the
   handler is asked again if the message is still not understood.
+- **`RuntimeDiagnostics leasesIssued`** counts what the running process has lent and not got back (§31).
 
 ### Changed
 

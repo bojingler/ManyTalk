@@ -1595,6 +1595,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         concurrency::workers_snapshot,
     ),
     entry("ledgerCounts", E::Diagnostics, concurrency::ledger_counts),
+    entry("leasesIssued", E::Diagnostics, ownership::leases_issued),
     entry(
         "collectGarbage",
         E::Diagnostics,
@@ -2757,6 +2758,7 @@ mod tests {
         // (§18.3, ADR-040 G); `numberAsFloat`, the nearest Float of a Fraction or a ScaledDecimal;
         // `behaviorFieldConstraintsOf`, the constraints of a value class's fields (§1.9.2);
         // `footprintTarget` and `footprintMembers`, what a footprint's descriptor tells to whom (§4.11.2);
+        // `leasesIssued`, how many leases a process has issued (§31; D243);
         // without `identityEqual` and `identityHash`, operations of the runtime (§1.7.4).
         // And TESSERA's: slice tessera-hood-tx-float's two of a Float's IEEE bytes
         // (ADR-T01 F row H9), `floatIeeeBytes` and `floatFromIeeeBytes`; slice
@@ -2811,6 +2813,7 @@ mod tests {
             + 5
             + 1
             + 2
+            + 1
             + 1
             + 1
             + 1

@@ -402,7 +402,9 @@ grants with the same compound acceptance, but its borrows and allocation leases 
   has stopped. They never return at a re-execution, and no lease, theirs or an ordinary one, is
   returned explicitly inside a transaction (§4.16.1).
 - **Inspection.** Ordinary inspection never shows them; `RuntimeDiagnostics leases` answers
-  `#transactionLocal` with the transaction.
+  `#transactionLocal` with the transaction, and `RuntimeDiagnostics leasesIssued` counts them with the
+  other leases that the running process has issued as the owner (`leases_issued`, from the issuer that
+  each lease record keeps).
 
 ## The memory model
 

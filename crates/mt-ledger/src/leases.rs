@@ -661,6 +661,21 @@ impl Ledger {
         out
     }
 
+    /// How many live leases the process `pid` has issued as the owner of what they cover: what it lends,
+    /// not what a holder lends on from it.
+    pub fn leases_issued_by(&self, pid: Pid) -> usize {
+        let mut table = lock(&self.leases);
+        let mut count = 0;
+        table.slab.sweep(|_, _, record| {
+            let issued = matches!(record.issuer, Issuer::Owner { pid: owner, .. } if owner == pid);
+            if issued && matches!(record.state(), LeaseState::Active | LeaseState::Returning) {
+                count += 1;
+            }
+            false
+        });
+        count
+    }
+
     /// How many leases lie between lease `idx` and the root of its lease tree (0 for a lease
     /// its footprint's owner issued); `None` for a stale index.
     pub fn lease_depth(&self, idx: LeaseIdx) -> Option<u32> {
@@ -1209,6 +1224,30 @@ mod tests {
         assert_eq!(ledger.live_leases().len(), 1);
         assert_eq!(ledger.live_leases()[0].0, idx);
         assert_eq!(ledger.live_leases()[0].1.handle, handle);
+    }
+
+    #[test]
+    fn a_process_counts_what_it_has_lent_until_it_is_back() {
+        // §31, D243: the leases that the owner itself issued, while they are out; neither those of
+        // another issuer nor what a holder lends on.
+        let ledger = Ledger::default();
+        let mut r = ledger.reserve(plan(3)).unwrap();
+        let first = ledger.accept_lease(&mut r, init(50, None));
+        let second = ledger.accept_lease(&mut r, init(51, None));
+        let Issuer::Owner { pid, .. } = ledger.lease(first).unwrap().issuer else {
+            panic!("issued by the owner");
+        };
+        assert_eq!(ledger.leases_issued_by(pid), 2);
+        let delegated = ledger.accept_lease(&mut r, init(52, Some(second)));
+        drop(r);
+        assert_eq!(ledger.live_leases().len(), 3);
+        assert_eq!(ledger.leases_issued_by(pid), 2);
+        assert_eq!(ledger.leases_issued_by(Pid(99_999)), 0);
+        assert_eq!(ledger.begin_lease_return(first), ReturnStep::Ready);
+        assert_eq!(ledger.leases_issued_by(pid), 2, "on its way back");
+        assert!(ledger.finish_lease_return(first, |_| {}));
+        assert_eq!(ledger.leases_issued_by(pid), 1);
+        assert!(ledger.lease(delegated).is_some());
     }
 
     #[test]

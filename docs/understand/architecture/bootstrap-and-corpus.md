@@ -365,7 +365,8 @@ D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A1
   installs it as `behaviorInstallMethod` installs a method, through the same two steps: what the
   method dictionary needs allocated before the world stop, the entry stored within it (WS-M1).
 - `Heap::collect` keeps the longest pause, the live words and the roots of the last collection
-  for `collections`, and a lease record names its region in `RuntimeDiagnostics leases`. Since
+  for `collections`, and a lease record names its region in `RuntimeDiagnostics leases`.
+  `leasesIssued` counts the leases that the running process has issued. Since
   WS-E11 `collectionStats` appends the collections by trigger and by pause bucket after its first
   five elements (`mt_heap::SharedHeap::collection_counts`).
 - WS-E11's two diagnostics (the System view's group D): `transactionStats` (`RuntimeDiagnostics

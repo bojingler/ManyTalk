@@ -1123,7 +1123,9 @@ namespaces of ADR-008 separate them (ADR-018 K; WS-E5):
   (ADR-019 J.9; WS-E6.2). A lease over a shared region is one more lease record in `diag.grants`.
 - **`diag.grants`** reads `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts` across the image:
   counts, kinds, states and pids, with the holders' and owners' process names, bounded like
-  `diag.actors`.
+  `diag.actors`. A lease record names the holder. How many leases a process has issued itself is
+  `RuntimeDiagnostics leasesIssued` (`Ledger::leases_issued_by`), a count for the asking process, which
+  an evaluation that waits at its error tells (D243).
 - **Unknown fields.** Both read the runtime's records by position and pass any element they do not
   know on generically (`field<n>`, a value shown by its class name only), and the page renders
   unknown fields as columns, so a record the runtime extends needs no change of the tools.

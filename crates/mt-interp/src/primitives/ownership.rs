@@ -4270,6 +4270,19 @@ pub fn leases_snapshot(
     Ok(PrimResult::Return(outer))
 }
 
+/// `RuntimeDiagnostics class >> leasesIssued` (`leasesIssued`; §31): how many leases, borrows and
+/// allocation leases, of what it owns the running process has lent and not got back. A count, taken
+/// without allocating; what a holder lends on is within the lease that it holds and is not counted.
+pub fn leases_issued(
+    interp: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let count = interp.ledger.leases_issued_by(Pid(process.pid));
+    Ok(PrimResult::Return(small(count as i64)))
+}
+
 /// `OwnedRegion >> grants` (`regionGrants`, ADR-018 K; §4.16.7's ordinary inspection, which
 /// reports the ordinary authority state without claiming immediate access availability): an
 /// Array of read-only records `{ mode. footprintKind. holderPid. state }`, one per ordinary

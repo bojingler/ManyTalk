@@ -570,6 +570,16 @@ RuntimeDiagnostics class >> leases [
 ]
 
 { #category : #structured }
+RuntimeDiagnostics class >> leasesIssued [
+	"How many leases, borrows and allocation leases, of what it owns the active process has lent and not
+	got back (§31): each keeps its own access, and everybody else's but the holder's, suspended (§4.15.6).
+	What a holder lends on from its lease is not counted. An evaluation that waits at its error tells its
+	count to whoever decides how it goes on (ToolSession; ADR-035)."
+	<primitive: #leasesIssued>
+	^ self primitiveFailed
+]
+
+{ #category : #structured }
 RuntimeDiagnostics class >> scopes [
 	"Diagnostics of the live structured operations (spec §31; ADR-018 K): a read-only Array of
 	read-only rows { kind. state. ownerPid. positions. unsettled. cancelled }, one per live task
