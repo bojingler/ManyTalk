@@ -692,7 +692,7 @@ At an abortive exit's it goes on at the boundary of the scope that is left, the 
 `AbortBoundary` below: what lies beyond is live, and a signal that reaches the boundary crosses it.
 `Process::frame_ended(index)` answers for one frame, and `Process::frames_below` tells the ended
 frames with the others, for what outlives an exit. Four readers, one rule: handler search, the search
-`outer` and `pass` begin, `enclosingHandlerSelectors` with `isNested`, and the lookup of the handler
+`outer` and `pass` begin, that of `isNested`, and the lookup of the handler
 an exception is active in (`Process::find_handler`). The restarts of ADR-040 are to read the same walk
 (its section C).
 
@@ -924,7 +924,8 @@ itself, because its body is the default action.
   2026-12-30* `HandlerSearch` also says whether the `handles:` of the handler at its cursor runs above it, `asking`,
   set with the send and cleared with its answer: what that signals passes over the handlers down to the cursor
   (§5.5.5; ADR-040 C). It lies in the variant's padding, so `NativeKind` and the frame keep their 48 and 160 bytes,
-  and compiled code reads none of it.
+  and compiled code reads none of it. *Since 2026-12-31* `SearchBy` has a fourth value, `IsNested`: a search that asks and
+  signals nothing, whose frame stands for no signal (ADR-040 C). The byte stays one.
 - **Whether a signal can be resumed** (*since 2026-12-25*; ADR-040 B) is in its frame: `HandlerSearch` has
   `resumable: Option<bool>`, and `HandlerRun` and `DefaultAction` have `RunsFor` in the place of the flag
   `pass`, which is `PassedSignal` or `OwnSignal { resumable }`. It takes the one byte that the flag took, so

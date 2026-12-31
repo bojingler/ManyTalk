@@ -1815,9 +1815,9 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // Slice WS-L1a (the library audit's L1a; D174), last so that no row's index moves:
     // `objectIsInRegion`, `deepCopy`'s test of what it copies, an object of a region (slice
     // WS-K75, D180; the row was `objectIsOwned`, the caller's ownership, until then, never
-    // released); `exceptionEnclosingSelectors`, the selectors of the enclosing handler frames,
-    // ANSI's `isNested`; `exceptionResumeEvaluating`, the resumption that evaluates a block in the
-    // handler's place, ANSI's `resignalAs:`.
+    // released); `exceptionEnclosingSelectors`, the selectors of the enclosing handler frames, for the
+    // `isNested` of an image that 0.11 built; `exceptionResumeEvaluating`, the resumption that evaluates
+    // a block in the handler's place, ANSI's `resignalAs:`.
     entry(
         "objectIsInRegion",
         E::ImmutableRead,
@@ -1911,11 +1911,18 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         .speculative(numbers::number_as_float)
         .safe(),
     // The constraints of a value class's fields, an abstract one's too (§1.9.2; ADR-004), read
-    // without a message to it. Last, so that no row's index moves.
+    // without a message to it.
     entry(
         "behaviorFieldConstraintsOf",
         E::ImmutableRead,
         objects::behavior_field_constraints_of,
+    ),
+    // `isNested` (§5.5.4), a search that asks the enclosing handlers and runs none (ADR-040 C). Last, so
+    // that no row's index moves.
+    entry(
+        "exceptionIsNested",
+        E::ProcessState,
+        exceptions::exception_is_nested,
     ),
 ];
 
@@ -2824,7 +2831,8 @@ mod tests {
         // (§18.3, ADR-040 G); `numberAsFloat`, the nearest Float of a Fraction or a ScaledDecimal;
         // `behaviorFieldConstraintsOf`, the constraints of a value class's fields (§1.9.2);
         // `footprintTarget` and `footprintMembers`, what a footprint's descriptor tells to whom (§4.11.2);
-        // `leasesIssued`, how many leases a process has issued (§31; D243);
+        // `leasesIssued`, how many leases a process has issued (§31; D243); `exceptionIsNested`, whether
+        // an enclosing handler would take the exception (§5.5.4, ADR-040 C);
         // without `identityEqual` and `identityHash`, operations of the runtime (§1.7.4).
         // And TESSERA's: slice tessera-hood-tx-float's two of a Float's IEEE bytes
         // (ADR-T01 F row H9), `floatIeeeBytes` and `floatFromIeeeBytes`; slice
@@ -2879,6 +2887,7 @@ mod tests {
             + 5
             + 1
             + 2
+            + 1
             + 1
             + 1
             + 1

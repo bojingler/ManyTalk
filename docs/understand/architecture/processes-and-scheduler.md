@@ -101,7 +101,7 @@ says that it is no signal. `Process::signal_of` answers the innermost live one t
 handler that goes on has outlived its own (§10.8): an earlier signal is another handler's. From a frame that
 `pass` pushed it goes to the signal of the handler that has passed, though a later one may lie between. The search for a
 handler leaves out those between a running handler block and the `on:do:` of its handler, and for what an
-exception selector signals while it is asked those between the signal and its `on:do:`
+exception selector signals while it is asked, for a signal or by `isNested`, those between the signal and its `on:do:`
 (`Process::search_frames_below`; §5.5.5). The frame of a signal also
 holds whether the signal can be resumed: its first step asks the exception's class, once
 (`Interpreter::ask_resumable`), and every later question is answered from there

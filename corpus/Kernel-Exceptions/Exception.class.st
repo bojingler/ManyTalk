@@ -329,14 +329,17 @@ Exception >> primResumeEvaluating: aBlock [
 Exception >> isNested [
 	"ANSI's isNested (§5.5.4), asked in a handler of the receiver: whether a handler enclosing the
 	active one would handle the receiver too — whether outer would find a handler. The search
-	stops at an abort boundary (§18.2) and, for an Error, at a task scope's boundary (§10.8)."
-	^ self enclosingHandlerSelectors anySatisfy: [ :each | each handles: self ]
+	stops at an abort boundary (§18.2) and, for an Error, at a task scope's boundary (§10.8). What an
+	exception selector signals while it is asked goes to the handlers around its on:do: (§5.5.5)."
+	<primitive: #exceptionIsNested>
+	^ self signalNotActive: #isNested
 ]
 
 { #category : #private }
 Exception >> enclosingHandlerSelectors [
 	"The exception selectors of the handler frames below the active handler that an outer search
-	would ask, innermost first."
+	would ask, innermost first. Nothing here sends it: isNested asked them itself up to 0.11, and an
+	image that 0.11 built still does. It goes with the next runtime layout."
 	<primitive: #exceptionEnclosingSelectors>
 	^ self signalNotActive: #isNested
 ]

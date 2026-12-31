@@ -519,6 +519,12 @@ impl Interpreter {
             NativeKind::HandlerSearch {
                 exception,
                 cursor,
+                begun_by: SearchBy::IsNested,
+                ..
+            } => self.step_is_nested::<M>(heap, process, index, exception, cursor as usize),
+            NativeKind::HandlerSearch {
+                exception,
+                cursor,
                 begun_by,
                 resumable,
                 ..
@@ -1023,12 +1029,28 @@ impl Interpreter {
             }
             _ => {}
         }
+        let step = self.ask_handler::<M>(heap, process, index, exception, i);
+        paused_end(ended, step)
+    }
+
+    /// The search at the frame `index` asks the handler of the `on:do:` frame `handler` whether it takes
+    /// `exception`: sends `handles:` to its exception selector. The cursor stands at that `on:do:` as long
+    /// as the send runs, and the frame says that it asks, so that a signal of the selector is offered
+    /// further out (§5.5.5; `Process::search_frames_below`).
+    fn ask_handler<M: Mode>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        exception: Oop,
+        handler: usize,
+    ) -> Step {
         if let FrameKind::Native(NativeKind::HandlerSearch { cursor, asking, .. }) =
             &mut process.frames[index].kind
         {
-            (*cursor, *asking) = (i as u32, true);
+            (*cursor, *asking) = (handler as u32, true);
         }
-        let selector_object = match self.read_temp(heap, process, i, 0) {
+        let selector_object = match self.read_temp(heap, process, handler, 0) {
             Ok(s) => s,
             Err(e) => return Step::Error(e),
         };
@@ -1038,8 +1060,39 @@ impl Interpreter {
         };
         process.stack.push(selector_object);
         process.stack.push(exception);
-        let step = self.send_in::<M>(heap, process, handles, 1, None);
-        paused_end(ended, step)
+        self.send_in::<M>(heap, process, handles, 1, None)
+    }
+
+    /// One step of `isNested` (§5.5.4): asks the next handler that `outer` would ask, and answers `true`
+    /// at the first that takes the exception. `false` without one: at the bottom, at the boundary of a
+    /// transaction or a layer (§18.2) and, for an `Error`, at that of a task scope (§10.8). It runs no
+    /// handler and no default action, crosses no boundary and asks no answer plan, for it signals nothing.
+    fn step_is_nested<M: Mode>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        exception: Oop,
+        cursor: usize,
+    ) -> Step {
+        if pop_operand(process, index) == Some(self.true_object) {
+            return self.return_from_top(heap, process, self.true_object);
+        }
+        let is_error = self.is_error(heap, exception);
+        let next = process.search_frames_below(cursor).find(|&(i, asked)| {
+            asked
+                || match process.frames[i].marker {
+                    Marker::AbortBoundary => true,
+                    Marker::ScopeBoundary => is_error,
+                    _ => false,
+                }
+        });
+        match next {
+            Some((handler, true)) => {
+                self.ask_handler::<M>(heap, process, index, exception, handler)
+            }
+            _ => self.return_from_top(heap, process, self.false_object),
+        }
     }
 
     /// An exception signalled inside a transaction's attempt found no handler above the

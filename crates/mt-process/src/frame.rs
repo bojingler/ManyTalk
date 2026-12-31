@@ -274,7 +274,8 @@ pub enum Pending {
 
 /// The operation that began a handler search (§5.5.5). `signal` searches from its signal point and
 /// forwards nothing; `outer` and `pass` forward the exception that a running handler handles, and
-/// search below that handler. An abort boundary tells them apart by this (§18.1).
+/// search below that handler. An abort boundary tells them apart by this (§18.1). `isNested` asks the
+/// handlers that `outer` would ask, and runs none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchBy {
     /// `signal`: a new signal, whether or not the exception was signalled before.
@@ -284,6 +285,9 @@ pub enum SearchBy {
     /// `pass`, and `outer` of an exception that cannot be resumed: the exception's signal stays the
     /// one below.
     Pass,
+    /// `isNested`: whether an enclosing handler would take the exception. No signal, so the frame stands
+    /// for none, whatever the exception.
+    IsNested,
 }
 
 /// The signal that a handler or a default action runs for (§5.5.5; ADR-040 B). One byte.
@@ -304,7 +308,8 @@ pub enum RunsFor {
 pub enum NativeKind {
     /// `exceptionSignal` / `exceptionOuter` / `exceptionPass`: searching handler frames below
     /// `cursor` for one whose `exceptionSelector handles: exception`; `code` holds the method to
-    /// activate when no handler accepts (the primitive then fails into its body).
+    /// activate when no handler accepts (the primitive then fails into its body). With
+    /// `exceptionIsNested` the frame answers whether there is one.
     HandlerSearch {
         /// The exception being signalled.
         exception: Oop,

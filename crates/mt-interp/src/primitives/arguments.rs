@@ -142,6 +142,7 @@ pub static ARGUMENTS: &[(&str, u8)] = &[
     ("escapeSchemaFor", 1),
     ("exceptionAnswer", 1),
     ("exceptionEnclosingSelectors", 0),
+    ("exceptionIsNested", 0),
     ("exceptionIsResumable", 0),
     ("exceptionOuter", 0),
     ("exceptionPass", 0),

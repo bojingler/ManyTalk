@@ -1,7 +1,7 @@
 "The rows of §34.3 for initialization rules (Foundation §4.9.4, §4.9.5; ADR-021 F.1): a rule that
 reads its own binding (F-34.3-475 to -478) or stores into it (F-34.3-479, -480), and what a rule of a
 write-once binding may not do, whoever reads first: outside a transaction what a transaction would
-refuse it too (F-34.3-481 to -483)."
+refuse it too (F-34.3-481 to -483), and an exception selector around the read is not held to that."
 Class {
 	#name : #ConformanceInitializationRuleTest,
 	#superclass : #ConformanceBindingCase,
@@ -234,4 +234,21 @@ ConformanceInitializationRuleTest >> testATaskScopeAndATransferCollectionAreRefu
 		self assert: #TransactionEffectError equals: (ConformanceTransactionCase faultOf: [ Transaction atomic: [ w value ] ]).
 		self deny: w isBound.
 		self assert: #ok equals: (ConformanceTransactionCase faultOf: [ operation value ]) ]
+]
+
+{ #category : #'tests - effects' }
+ConformanceInitializationRuleTest >> testAnExceptionSelectorAroundTheReadIsNotTheRules [
+	"§4.9.5: what decides for a handler around the read belongs to its on:do: and not to the rule, whether a signal
+	of the rule asks it or isNested in a handler of the rule."
+	| log selector |
+	log := OrderedCollection new.
+	selector := ConformanceSelectingBlock selecting: [ :e |
+		e class == Warning and: [ log add: Transaction restrictsEffects. true ] ].
+	self assert: 'true' equals: ([ (WriteOnce rule: [
+		[ Warning signal ] on: Warning do: [ :e |
+			e return: (e isNested and: [ Transaction restrictsEffects ]) printString ] ]) value ]
+				on: selector
+				do: [ :e | e return: #own ]).
+	self assert: #own equals: ([ (WriteOnce rule: [ Warning signal ]) value ] on: selector do: [ :e | e return: #own ]).
+	self assert: { false. false } equals: log asArray
 ]

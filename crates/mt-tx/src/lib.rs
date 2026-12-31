@@ -483,11 +483,13 @@ mod tests {
         // a managed write as `standInNew`, and `transactionKeep` and `transactionKept`, the value that
         // outlives an attempt which a step limit ends, process state (all three transactional).
         // `leasesIssued`, how many leases a process has issued (§31; D243), is a diagnostic.
+        // `exceptionIsNested`, the search that asks the enclosing handlers (ADR-040 C), is the process's
+        // own state (transactional).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 389);
+        assert_eq!(entries.len(), 390);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -497,7 +499,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 51),
                 ("forbidden", 134),
-                ("transactional", 204),
+                ("transactional", 205),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries

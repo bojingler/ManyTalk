@@ -4,7 +4,7 @@
 use mt_core::Oop;
 use mt_core::layout::well_known_classes;
 use mt_heap::Heap;
-use mt_process::{FaultCompletion, Marker, Pending, Process};
+use mt_process::{FaultCompletion, Marker, NativeKind, Pending, Process, SearchBy};
 
 use super::{PrimCall, PrimResult};
 use crate::placeholders::global_names;
@@ -417,7 +417,39 @@ pub fn restart_declaration(
     )
 }
 
-/// `Exception >> enclosingHandlerSelectors` (slice WS-L1a; ANSI's `isNested`, §5.5.4): the
+/// `Exception >> isNested` (§5.5.4): whether a handler enclosing the active one would take the receiver.
+/// A handler search that asks the selectors `outer` would ask and runs nothing
+/// (`Interpreter::step_is_nested`), so what a selector signals goes the way it goes for a signal
+/// (§5.5.5; ADR-040 C). Fails when the receiver has no active handler.
+pub fn exception_is_nested(
+    interp: &mut Interpreter,
+    _heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let exception = call.receiver(process);
+    let Some(handler) = process
+        .find_handler(exception)
+        .and_then(|activation| process.live_index(activation.handler))
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    process.push_native(
+        NativeKind::HandlerSearch {
+            exception,
+            cursor: handler as u32,
+            begun_by: SearchBy::IsNested,
+            resumable: None,
+            asking: false,
+        },
+        Marker::None,
+        0,
+    );
+    process.frames.last_mut().expect("just pushed").code = call.method(interp);
+    Ok(PrimResult::Pushed)
+}
+
+/// `Exception >> enclosingHandlerSelectors` (slice WS-L1a; `isNested` of an image that 0.11 built): the
 /// exception selectors of the handler frames below the receiver's active handler that its `outer`
 /// search would ask, innermost first, as a read-only Array — the walk of the search itself
 /// (`Interpreter::step_handler_search`; `Process::search_frames_below`), stopping where the search

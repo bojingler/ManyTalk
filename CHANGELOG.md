@@ -117,6 +117,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
    on two lines, with `--reference` too, where it printed `abc7`. A script that splits such a line at its end reads the last
    line instead. A program that means the text to stand alone writes `cr` after it, as before, and prints the same.
 
+14. **An error of an exception selector that `isNested` asks goes further out.** *Without an error.* This concerns a program
+    only if it writes `on:do:` with an object of its own whose `handles:` can fail. A handler around the `isNested`, and that
+    of the `on:do:` itself, took the error; now a handler that encloses the `on:do:` gets it, or the process fails with it.
+    Handle the error in `handles:`: `^ [ self decideOn: anException ] on: Error do: [ :e | e return: false ]`. See "Fixed".
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -356,6 +361,12 @@ them now: rename yours.
 - **`Transcript cr` ends the line in the browser too.** The transcript in the page ran the lines together, in 0.11.0 and before;
   the terminal showed them right. And what is selected in the page has colours that can be read, also on a dark page and while
   the keyboard is elsewhere.
+- **So does an error of an exception selector that `isNested` asks** (§5.5.5; R-5.5.5-01; ADR-040 C). `isNested` asks the
+  handlers further out whether they would take the exception. When the `handles:` of one of them signalled an error, a handler
+  around the `isNested` was asked for it, and then the handler of that very `on:do:`, in 0.11.0 and before. Now `isNested`
+  is a search like that of `outer`, which runs no handler, so the rules for a selector that is asked for a signal hold for
+  it too. A `^` in the selector is one of its handler (§10.8), the rule of a write-once binding that asks does not
+  restrict it (§4.9.5), and an answer that is no Boolean means that the handler does not take the exception; it was an error.
 - **`tearDown` hides no error of the test.** When the test had ended by an error and its `tearDown` then failed an assertion or
   skipped, `manytalk test` and `run_tests` counted a failure or a skip, in 0.11.0 and before. It is an error now, and the
   message names both: `ZeroDivide: division by zero; in tearDown: failed assertion: …`.
@@ -411,21 +422,12 @@ The limits of 0.11.0 below hold here too, but for these two:
   do: [ :value | value ]`, and choose that. A handler in the process itself resumes it as before.
 - **A `Fraction` divided by zero can be resumed** (see "Fixed").
 
-Two more were there before. The first concerns tests:
+One more was there before. It concerns tests:
 
 - **An error is lost where a cleanup block fails after it** (§5.4). Of `[ Error signal: 'no ink' ] ensure: [ tests new fail:
   'not tidy' ]` the failure of the cleanup block alone is left. In a child of a test, and under `manytalk test` in the
   test itself, the test fails with `not tidy`, and nothing says that there was an error. Assert after the `ensure:`, not in its
   block.
-
-The second departs from the specification (§5.5.5; `R-5.5.5-01`; ADR-040 C):
-
-- **Where `isNested` asks an exception selector, an error of the selector goes to its own handler first.** `isNested`
-  asks the handlers further out whether they would take the exception. If the `handles:` of one of them signals an error
-  at that moment and this same handler takes errors, its block runs, and a handler further out isn't asked. Where
-  a signal asks the selector, that no longer happens (see "Fixed"). Exception classes and sets of them signal no such
-  error. If you write a `handles:` that can fail, handle the error in it: `^ [ self decideOn: anException ] on: Error
-  do: [ :e | e return: false ]`.
 
 ## [0.11.0] - 2026-12-31
 

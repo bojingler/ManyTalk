@@ -205,7 +205,8 @@ ConformanceFailureExitTest class >> forkChild: aChild in: aScope [
 { #category : #fixtures }
 ConformanceFailureExitTest class >> signalBy: aSignal [
 	"The signal of a cleanup block that a handler outside the scope takes: as it is, forwarded by a handler
-	inside the block, of the default action of another exception, or in a further scope."
+	inside the block, of the default action of another exception, or in a further scope. With #isNested a handler
+	inside the block takes it and asks whether the one outside would."
 	aSignal == #defaultAction ifTrue: [
 		^ (ConformanceChosenException resumable: true defaultAction: [ ConformanceResumableSignal signal ]) signal ].
 	aSignal == #inAScope ifTrue: [ ^ TaskScope run: [ :own | ConformanceResumableSignal signal ] ].
@@ -213,6 +214,8 @@ ConformanceFailureExitTest class >> signalBy: aSignal [
 		^ [ ConformanceResumableSignal signal ] on: ConformanceResumableSignal do: [ :e | e pass ] ].
 	aSignal == #outer ifTrue: [
 		^ [ ConformanceResumableSignal signal ] on: ConformanceResumableSignal do: [ :e | e outer ] ].
+	aSignal == #isNested ifTrue: [
+		^ [ ConformanceResumableSignal signal ] on: ConformanceResumableSignal do: [ :e | e return: e isNested ] ].
 	^ ConformanceResumableSignal signal
 ]
 
@@ -1170,18 +1173,18 @@ ConformanceFailureExitTest >> testTheExceptionSelectorOfAHandlerOutsideReturns [
 	<conforms: 'F-34.3-909'>
 	"§10.8: 'A non-local return that this handler performs, in its block or while its exception selector decides whether
 	it handles the signal, is a transfer of the handler and not of the cleanup block.' So the selector's ^ does what
-	that of the block does, whatever in it performs the ^ and on whatever way the question has come to it. Up to 0.11.0
-	it ended the cleanup block, and the scope failed."
+	that of the block does, whatever in it performs the ^ and on whatever way the question has come to it, isNested
+	among them. Up to 0.11.0 it ended the cleanup block, and the scope failed."
 	#(#direct #nested #fromBefore #innerHandler #innerSelector #ownCleanup #ownCleanupSignals #afterItsMethod #inAScope)
 		do: [ :way |
-			#(#signal #pass #outer #defaultAction #inAScope) do: [ :signal |
+			#(#signal #pass #outer #defaultAction #inAScope #isNested) do: [ :signal |
 				#(#nothing #return) do: [ :action |
-					#(true false) do: [ :asked |
+					(signal == #isNested ifTrue: [ #(true) ] ifFalse: [ #(true false) ]) do: [ :asked |
 						self assert: (way == #ownCleanup ifTrue: [ #first ] ifFalse: [ #returned ]) equals: (self class
 							returnBy: way
 							from: [ self class failWith: #running signalling: signal then: action ]
 							asked: asked) ] ] ] ].
-	self assert: 180 equals: (self arrivalsAt: #second).
+	self assert: 198 equals: (self arrivalsAt: #second).
 	self assert: 0 equals: (self arrivalsAt: #afterTheSignal)
 ]
 
@@ -1190,12 +1193,12 @@ ConformanceFailureExitTest >> testAReturnOfASelectorOfTheCleanupBlockIsNotPerfor
 	<conforms: 'F-34.3-909'>
 	"'and where the handler is established within the cleanup block instead, and the return leaves that block: the return
 	not performed, and the scope failure signaled'. One that stays in a method which the block has called is performed."
-	#(#signal #pass #outer #defaultAction #inAScope) do: [ :each |
+	#(#signal #pass #outer #defaultAction #inAScope #isNested) do: [ :each |
 		self assert: #ZeroDivide equals: ([ self class returnBySelectorsOfTheCleanup: each ]
 			on: ScopeFailure
 			do: [ :e | e return: e cause class name asSymbol ]) ].
-	self assert: 5 equals: (self arrivalsAt: #asked).
-	self assert: 5 equals: (self arrivalsAt: #second).
+	self assert: 6 equals: (self arrivalsAt: #asked).
+	self assert: 6 equals: (self arrivalsAt: #second).
 	self assert: 0 equals: (self arrivalsAt: #afterwards).
 	self assert: #ZeroDivide equals: ([ TaskScope run: [ :scope | [ ZeroDivide signal ] ensure: [
 		self class note: (self class returnBy: #direct from: [ self class signalBy: #signal ] asked: true) ] ] ]

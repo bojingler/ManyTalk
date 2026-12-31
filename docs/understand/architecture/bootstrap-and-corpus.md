@@ -128,9 +128,10 @@ end of the table, so that no row's index moves.
 - **`objectIsShared`** (WS-K72; D178), `Object >> basicIsShared`, answers whether an object is
   region 0's or a live shared region's (`mt_authority::shares`): `copy` takes such an object's
   copy inside `Transaction atomic:`, and `deepCopy` walks its whole graph inside one.
-- **`exceptionEnclosingSelectors`**, for ANSI's `isNested`, reads the exception selectors of the
-  handler frames below the active handler, stopping where the outer search stops (an abort
-  boundary; a task scope's for an `Error`).
+- **`exceptionIsNested`**, ANSI's `isNested`, is a handler search that asks the handlers `outer` would
+  ask and runs none: it stops where that search stops (an abort boundary; a task scope's for an
+  `Error`) and answers whether one takes the exception (ADR-040 C). `exceptionEnclosingSelectors`, which
+  answers the selectors of these handlers, is there for the kernel of an image that 0.11 built.
 - **`exceptionResumeEvaluating`**, ANSI's `resignalAs:`, is `exceptionResume`'s unwind with
   `Pending::Resume { evaluate: true }`, in three steps: the frames above the `HandlerRun` frame
   are dropped and their cleanups run; the `HandlerRun` frame is popped without a value, its

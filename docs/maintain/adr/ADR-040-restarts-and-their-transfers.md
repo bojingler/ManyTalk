@@ -98,7 +98,8 @@ compares a restart's position with the signal point and with the boundaries.
 
 A **signal frame** of exception *e* is one of:
 
-- the native frame `HandlerSearch { exception: e, … }` or `HandlerRun { exception: e, … }`;
+- the native frame `HandlerSearch { exception: e, … }`, but for that of `isNested`, or
+  `HandlerRun { exception: e, … }`;
 - the activation of the body that runs when no handler accepted, stamped `Marker::DefaultAction`,
   whose receiver is *e*.
 
@@ -197,7 +198,7 @@ stack while a cleanup block runs. One walk decides for all of them:
 > abortive exit it goes on at the abort boundary of the scope being left, and what lies beyond stays
 > visible. At that of a failure it ends, or goes on at the boundary of the task scope whose body fails. It begins at the top or at a live frame, since it must pass the frame that tells the exit.
 
-The handler search, `enclosingHandlerSelectors`, `signal_of`, the lookup of the active handler and
+The handler search, that of `isNested` included, `signal_of`, the lookup of the active handler and
 the restart walk all use it. The handler floor brings the walk (§8.3, §18.4; ADR-003 amended there);
 this decision only adds readers. An ended signal has no live frame.
 
@@ -207,7 +208,7 @@ on the stack the handlers between lie below it, and up to 0.10.0 they were asked
 passed over took the errors of the one that was chosen. `Process::search_frames_below` is the walk of live
 frames with one mark more. At a `HandlerRun` frame, which names its handler, it goes on from the `on:do:`, and
 what it comes to before that is passed over. The search leaves out the handlers there, and
-`enclosingHandlerSelectors` with it. It leaves out nothing else:
+that of `isNested` with it. It leaves out nothing else:
 
 - *A boundary* applies before a handler outside it is asked. An `Error` of a handler outside a task scope, whose
   block runs on top of the body, makes the body fail (§10.8), and what leaves a transaction crosses it (§18.2).
@@ -232,13 +233,20 @@ something above it that is no question, since the runtime signals there too: a h
 the last handler has answered already. So the frame says whether it is asking (`asking`), and only then the walk
 passes anything over.
 
-*A known deviation* (R-5.5.5-01, stage 10; the administrator, 2026-12-30: to be fixed later). `isNested` asks a
-selector with a send of `handles:` from the corpus (`Exception >> isNested`). No search is at work then, and nothing
-on the stack says which `on:do:` is being asked. So an error of the selector is offered to the handler of that
-`on:do:` first, and goes further out only if this one declines. The fix needs a mark on the activation that asks, with
-the place of the `on:do:`, which the walk reads as it reads the cursor of a `HandlerSearch`: a change of the frame's
-layout or a marker of its own (ADR-003). A selector that sends `isNested` to an exception it is asked about can ask
-itself, without an end; that is the program's own recursion and stays one.
+*`isNested` asks by the same search* (*since 2026-12-31*; R-5.5.5-01). It answers whether `outer` would find a handler, and
+up to 0.11.0 the corpus did that: it got the selectors of the enclosing handlers from a primitive and sent `handles:` to
+each. No search was at work then, and nothing on the stack said which `on:do:` was being asked. So the error of a
+selector was offered to the handlers around the `isNested` and to the handler of that very `on:do:`. Now
+`exceptionIsNested` pushes a `HandlerSearch` begun by `SearchBy::IsNested`, whose cursor and mark `asking` are those of any
+other. It asks the handlers that `outer` would ask, in the same walk, and answers `true` at the first that takes the
+exception, or `false` at the bottom or at a boundary that holds the exception. It runs no handler and no default action,
+crosses no boundary and asks no answer plan. It signals nothing, so the frame is no signal frame (B): what the selector does
+to the exception concerns the signal and the handler that it had. Three rules hold for its questions with that, as for those of
+a signal: a `^` of the selector is one of its handler (§10.8; `return_stops_at`), a selector runs for its `on:do:` and not for the
+initialization rule that asks (§4.9.5; `rule_restricts`), and only `true` takes the exception. A mark on the activation that
+sends `handles:` would have needed a place in the frame and a second reader in each of these walks. A selector that sends
+`isNested` to an exception it is asked about can ask itself, without an end; that is the program's own recursion and
+stays one. `exceptionEnclosingSelectors` stays until the next runtime layout, for the kernel of an image that 0.11 built.
 
 *What a default action signals* is searched from the signal whose default action it is. After `outer` of a
 resumable exception that is the `outer` expression, in the handler block. `pass` signals nothing, and a handler

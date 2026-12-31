@@ -1793,9 +1793,9 @@ impl Process {
     /// - a handler that runs, and those between its block and its `on:do:`. The block runs at the signal
     ///   point, above frames that the `on:do:` does not enclose. The search that found the handler has
     ///   passed over theirs, and a signal of the block does not ask them either;
-    /// - a handler whose exception selector is being asked, and those between the signal and its
-    ///   `on:do:`, for what `handles:` signals. The search that asks stands at the signal point too, and
-    ///   its cursor is at that `on:do:`;
+    /// - a handler whose exception selector is being asked, for a signal or by `isNested`, and those
+    ///   between the signal and its `on:do:`, for what `handles:` signals. The search that asks stands at
+    ///   the signal point too, and its cursor is at that `on:do:`;
     /// - those between a `pass` and the signal that it hands on, for what the default action of the
     ///   exception signals. `pass` signals nothing, so that is searched from the signal, as if no handler
     ///   had accepted it. A handler all of whose blocks have done so counts as one that does not run.
@@ -2111,7 +2111,8 @@ impl Process {
     }
 
     /// Whether the frame `index` is a signal frame of `exception` (ADR-040 B) — a search for its
-    /// handler, a handler of it or its default action —, and then whether `pass` pushed it.
+    /// handler, a handler of it or its default action —, and then whether `pass` pushed it. The search of
+    /// `isNested` is none: it asks, and signals nothing.
     fn signal_frame(&self, index: usize, exception: Oop) -> Option<bool> {
         let frame = &self.frames[index];
         let (of, pass) = match (frame.kind, frame.marker) {
@@ -2122,7 +2123,7 @@ impl Process {
                     ..
                 }),
                 _,
-            ) => (exception, begun_by == SearchBy::Pass),
+            ) if begun_by != SearchBy::IsNested => (exception, begun_by == SearchBy::Pass),
             (
                 FrameKind::Native(NativeKind::HandlerRun {
                     exception, signal, ..
@@ -3120,6 +3121,10 @@ mod tests {
             (Some(first), Some(other))
         );
         assert!(p.goes_on_with(bottom, first, e));
+        let asking = search(&mut p, e, SearchBy::IsNested);
+        assert_eq!(p.signal_of(e), Some(first), "isNested signals nothing");
+        assert_eq!(p.signal_resumable(e), Some(true));
+        p.drop_frames_above(asking - 1);
         let passing = search(&mut p, e, SearchBy::Pass);
         assert_eq!(p.signal_of(e), Some(first), "pass signals nothing");
         assert!(p.goes_on_with(bottom, passing, e), "it goes on with it");
@@ -3287,6 +3292,19 @@ mod tests {
         assert_eq!(asked(&p), [own, at]);
         search(&mut p, at, true);
         assert!(asked(&p).is_empty(), "a question within the other");
+        // Whatever has begun the search: `isNested` asks in the same way.
+        for begun_by in [SearchBy::Outer, SearchBy::Pass, SearchBy::IsNested] {
+            p.drop_frames_above(at + 2);
+            search(&mut p, at + 1, true);
+            let top = p.frames.len() - 1;
+            let FrameKind::Native(NativeKind::HandlerSearch { begun_by: by, .. }) =
+                &mut p.frames[top].kind
+            else {
+                unreachable!()
+            };
+            *by = begun_by;
+            assert_eq!(asked(&p), [at]);
+        }
         // An exit ends what lies above the scope's boundary. The handler outside it goes on.
         let mut p = process();
         let scope = Marker::ScopeBoundary;

@@ -10632,11 +10632,10 @@ id = "R-5.5.5-01"
 group = "exceptions"
 text = "an error of an exception selector that `isNested` asks being offered, as the error of one that is asked for a signal, to the handlers established within that evaluation and then to those that enclose the `on:do:` expression, and not to the handler of that expression itself"
 source = "spec/foundation_specification.md:4893"
-stage = 10
-awaits = "selectors that isNested asks"
+stage = 1
 tests = ["Conformance-Execution.ConformanceHandlerSearchTest>>testTheErrorOfASelectorThatIsNestedAsks"]
 status = "planned"
-notes = "Hand-selected on 2026-12-30 by the administrator's decision: a known deviation until a later version. The test tries what §5.5.5 requires. While the deviation shows it is skipped and names this row; once it no longer shows it fails and says what to change."
+notes = "Hand-selected on 2026-12-30 by the administrator's decision, first as a known deviation (stage 10); met since 2026-12-31 (ADR-040 C)."
 
 [[requirement]]
 id = "F-34.3-326"

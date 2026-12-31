@@ -3714,7 +3714,7 @@ rows that wait for it. `docs/maintain/coverage.md` lists the rows.
 ### The known deviations (stage 10)
 
 What the specification requires since the revision of 2026-12-24 and ManyTalk does not meet yet, with
-the number of rows that wait for it. But for the last, the rows were put here by reading the text against the code,
+the number of rows that wait for it. The rows were put here by reading the text against the code,
 not by a test of each: a row that turns out to be met gets its test and stage 1.
 
 - **layout change of existing instances** (§28.3): 8 rows — a changed class layout reaches the
@@ -3734,9 +3734,6 @@ not by a test of each: a row that turns out to be met gets its test and stage 1.
   over
 - **region control of a new owner** (§4.17.5): 6 rows — the owner of a transferred unit obtains the
   control of its region
-- **selectors that isNested asks** (§5.5.5): 1 row — an error of `handles:` goes to the handlers around the
-  `on:do:`; where `isNested` asks, today the handler of that `on:do:` gets it first. This row has a test
-  (`R-5.5.5-01`), which is skipped while that is so and fails as soon as it is not
 
 ### The withdrawn rows
 

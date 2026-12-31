@@ -3,9 +3,8 @@ block sets up, then those that enclose the on:do: of the running handler. The ha
 the signal point have been passed over once and are not asked. The boundary of a task scope or a transaction
 that lies between applies before a handler outside it is asked (§10.8, §18.2), and restarts are seen from the
 signal point as ever (§5.5.3). What a default action signals is searched from the signal whose default action
-it is. What an exception selector signals while it is asked goes the way of a handler block's signal, but where
-isNested asks it: that is a known deviation (R-5.5.5-01), whose test is skipped as long as it shows. The last test
-has the signal that resume: concerns when the exception is in a later one.
+it is. What an exception selector signals while it is asked, for a signal or by isNested, goes the way of a handler
+block's signal. The last test has the signal that resume: concerns when the exception is in a later one.
 
 A handler that must not be asked answers #between. Of the exceptions, inner is what the handler block takes and
 outer what it signals; both are resumable, and nobody taking one is no error."
@@ -589,25 +588,105 @@ ConformanceHandlerSearchTest >> testIsNestedInASelector [
 		do: [ :e | e return: #around ])
 ]
 
+{ #category : #fixtures }
+ConformanceHandlerSearchTest class >> askNested: aClass past: anInteger [
+	"The handler of a signal asks isNested. The selector with that number stands in the outer one of three on:do:, that
+	of its error in the one between and within the handler block, around the question."
+	| failing |
+	failing := self selectorsThatFail at: anInteger.
+	^ [ [ [ aClass new signal ]
+		on: aClass
+		do: [ :e | [ e return: e isNested ] on: failing value do: [ :inner | inner return: #within ] ] ]
+			on: failing value
+			do: [ :e | e return: #between ] ]
+				on: failing key
+				do: [ :e | e return: #own ]
+]
+
 { #category : #'tests - the exception selector' }
 ConformanceHandlerSearchTest >> testTheErrorOfASelectorThatIsNestedAsks [
 	<conforms: 'R-5.5.5-01'>
-	"A KNOWN DEVIATION (docs/maintain/conformance.md, stage 10). §5.5.5 sends the error of handles: to the handlers around the
-	on:do:, whoever asks. Where isNested asks, ManyTalk offers it to the handler of that very on:do: first, for the send
-	leaves no trace of the question on the stack (ADR-040 C). While that is so I am skipped, and I fail as soon as it is
-	no longer: the row then goes to stage 1, and the last three statements become one assertion."
-	| ended |
-	ended := [ [ [ Warning signal ] on: Warning do: [ :e | e return: e isNested ] ]
+	"§5.5.5: 'A signal that handles: raises, or the error where the selector does not understand it, is offered to the
+	handlers established within that evaluation and then to those that enclose the on:do: expression.' So whoever
+	asks: isNested as the search for a handler does. Up to 0.11.0 the handlers around the isNested were asked first,
+	and then that of the very on:do:."
+	self class selectorsThatFail doWithIndex: [ :each :index |
+		{ Warning. KeyNotFound } do: [ :class |
+			self assert: each value equals: ([ self class askNested: class past: index ]
+				on: Error
+				do: [ :e | e return: e class ]).
+			self
+				assert: each value name asSymbol
+				equals: [ ConformanceHandlerSearchTest askNested: class past: index ] future awaitOutcome
+					failureDescription className ] ].
+	self assert: true equals: ([ [ Warning signal ] on: Warning do: [ :e | e return: e isNested ] ]
 		on: (ConformanceSelectingBlock selecting: [ :e |
-			e class == Warning ifTrue: [ ZeroDivide signal ].
-			true ])
-		do: [ :e | e return: #own ] ]
+			[ ZeroDivide signal ] on: ZeroDivide do: [ :inner | inner return: true ] ])
+		do: [ :e | e return: #own ])
+]
+
+{ #category : #'tests - the exception selector' }
+ConformanceHandlerSearchTest >> testTheAnswerOfASelectorToIsNested [
+	"Whoever resumes the error of a selector gives handles: its value, and the next handler is asked where that is not
+	true. The handler that asked goes on."
+	| var asked run |
+	run := [ :aValue |
+		asked := OrderedCollection new.
+		[ [ [ [ Warning signal ] on: Warning do: [ :e | e return: { e isNested. #wentOn } ] ]
+			on: (ConformanceSelectingBlock selecting: [ :e | asked add: #first. ZeroDivide signal ])
+			do: [ :e | e return: #own ] ]
+				on: ZeroDivide
+				do: [ :e | e resume: aValue ] ]
+					on: (ConformanceSelectingBlock selecting: [ :e | asked add: #second. e class == Notification ])
+					do: [ :e | e return: #furtherOut ] ].
+	self assert: { true. #wentOn } equals: (run value: true).
+	self assert: { #first } equals: asked asArray.
+	{ false. nil. 3 } do: [ :each |
+		self assert: { false. #wentOn } equals: (run value: each).
+		self assert: { #first. #second } equals: asked asArray ]
+]
+
+{ #category : #'tests - the exception selector' }
+ConformanceHandlerSearchTest >> testIsNestedAndTheBoundariesBetween [
+	"§10.8: the boundary of a task scope between the question and the on:do: applies to the error of the selector, and
+	the body fails with it. isNested asks no handler beyond the boundary that its exception stops at: a transaction's,
+	and a scope's for an Error."
+	| var asked selector run |
+	asked := OrderedCollection new.
+	selector := ConformanceSelectingBlock selecting: [ :e | asked add: e class name asSymbol. ZeroDivide signal ].
+	run := [ :aBlock |
+		[ [ aBlock on: selector do: [ :e | e return: #own ] ] on: ZeroDivide do: [ :e | e return: #around ] ]
+			on: Error
+			do: [ :e | e return: e class name asSymbol ] ].
+	self assert: #around equals: (run value: [ TaskScope run: [ :scope |
+		[ [ Warning signal ] on: Warning do: [ :e | e return: e isNested ] ]
 			on: ZeroDivide
-			do: [ :e | e return: #around ].
-	ended == #own ifTrue: [
-		self skip: 'R-5.5.5-01, a known deviation: the error of a selector that isNested asks went to its own handler' ].
-	self assert: #around equals: ended.
-	self fail: 'R-5.5.5-01 is met: give it stage 1 in conformance/matrix.toml, take the deviation out of docs/maintain/conformance.md, StagedConformance and the CHANGELOG, and let me assert #around alone'
+			do: [ :e | e return: #between ] ] ]).
+	self assert: #(#Warning #ScopeFailure) asArray equals: asked asArray.
+	asked := OrderedCollection new.
+	self assert: false equals: (run value: [ TaskScope run: [ :scope |
+		[ KeyNotFound signal ] on: KeyNotFound do: [ :e | e return: e isNested ] ] ]).
+	{ Warning. KeyNotFound } do: [ :class |
+		self assert: false equals: (run value: [ Transaction atomic: [
+			[ class new signal ] on: class do: [ :e | e return: e isNested ] ] ]) ].
+	self assert: asked isEmpty
+]
+
+{ #category : #'tests - the exception selector' }
+ConformanceHandlerSearchTest >> testWhatASelectorThatIsNestedAsksDoesToTheException [
+	"isNested signals nothing: the exception stays in the signal of the handler that asks. What the selector does to it
+	concerns that signal and that handler."
+	| run |
+	run := [ :aBlock |
+		[ [ { [ self class inner signal ] value. #resumed } ]
+			on: ConformanceAskedException
+			do: [ :e | e isNested. #late ] ]
+				on: (ConformanceSelectingBlock selecting: aBlock)
+				do: [ :e | e return: #own ] ].
+	self assert: #ended equals: (run value: [ :e | e return: #ended ]).
+	self assert: { 5. #resumed } equals: (run value: [ :e | e resume: 5 ]).
+	self assert: { 5. #resumed } equals: (run value: [ :e | e invokeRestart: #resume with: 5 ]).
+	self assert: #late equals: (run value: [ :e | e isResumable ])
 ]
 
 { #category : #'tests - a later signal' }
