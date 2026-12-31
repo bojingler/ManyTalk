@@ -1970,6 +1970,7 @@ fn ladder_measure(
                     let mut run = Doit::new(&log_cli.manytalk, &doit).0;
                     run.command()
                         .arg("run")
+                        .arg("--reference")
                         .arg("--image")
                         .arg(&log_cli.image)
                         .args(cell.flags(e))
@@ -3314,6 +3315,7 @@ fn census_run(
     let mut run = Doit::new(census, &doit).0;
     run.command()
         .arg("run")
+        .arg("--reference")
         .arg("--image")
         .arg(image)
         .args(cell.flags(executor))
@@ -4304,6 +4306,7 @@ impl Program {
             ],
             Program::Base => vec![
                 "run".into(),
+                "--reference".into(),
                 "--image".into(),
                 image,
                 "--eval".into(),
@@ -6396,6 +6399,7 @@ fn g1_doit_status(
     };
     run.command()
         .arg("run")
+        .arg("--reference")
         .arg("--image")
         .arg(image)
         .args(flags)
@@ -7285,7 +7289,9 @@ fn prelude(cli: &Cli, args: &Args) {
         .option("control-image")
         .map_or_else(|| image.clone(), str::to_string);
     let eval = |extra: &[&str], doit: &str, image: &str| -> Vec<String> {
-        let mut v = vec!["run".to_string(), "--image".to_string(), image.to_string()];
+        let mut v = ["run", "--reference", "--image", image]
+            .map(str::to_string)
+            .to_vec();
         v.extend(extra.iter().map(|s| s.to_string()));
         v.extend(["--eval".to_string(), doit.to_string()]);
         v
@@ -8297,6 +8303,7 @@ fn rule(cli: &Cli, args: &Args) {
             for r in 0..runs {
                 let mut argv = vec![
                     "run".to_string(),
+                    "--reference".to_string(),
                     "--image".to_string(),
                     image.display().to_string(),
                 ];
@@ -8784,6 +8791,7 @@ fn idle(cli: &Cli, args: &Args) {
             cli.manytalk.clone(),
             vec![
                 "serve".into(),
+                "--reference".into(),
                 "--image".into(),
                 cli.image.display().to_string(),
                 "--port".into(),
@@ -8796,6 +8804,7 @@ fn idle(cli: &Cli, args: &Args) {
             cli.manytalk.clone(),
             vec![
                 "serve".into(),
+                "--reference".into(),
                 "--image".into(),
                 cli.image.display().to_string(),
                 "--port".into(),
@@ -8812,6 +8821,7 @@ fn idle(cli: &Cli, args: &Args) {
             cli.manytalk.clone(),
             vec![
                 "serve".into(),
+                "--reference".into(),
                 "--image".into(),
                 cli.image.display().to_string(),
                 "--port".into(),
@@ -8831,6 +8841,7 @@ fn idle(cli: &Cli, args: &Args) {
             PathBuf::from(c),
             vec![
                 "serve".into(),
+                "--reference".into(),
                 "--image".into(),
                 image,
                 "--port".into(),
@@ -9677,6 +9688,7 @@ fn switch_row(cli: &Cli, args: &Args) {
                 f.extend(["--heap-limit".to_string(), limit.clone()]);
                 let mut argv = vec![
                     "run".to_string(),
+                    "--reference".to_string(),
                     "--image".to_string(),
                     cli.image.display().to_string(),
                 ];

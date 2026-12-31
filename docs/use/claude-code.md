@@ -112,7 +112,8 @@ in on your word (section 12).
   the JIT does not run: the reference executor never compiles, and the JIT, on by default since
   0.8, comes with the parallel executor alone ([the JIT](cli.md#the-jit)).
   `image_info` says which executor runs: `executor` `reference` and `workers` 1 here, `parallel`
-  and the count under `--parallel` or `--workers N`. For more workers, or the JIT, the project is
+  and the count under `--parallel` or `--workers N`, and on a server that you started with `manytalk
+  serve --mcp` ([section 5](#5-attaching-to-a-running-image)). For more workers, or the JIT, the project is
   served through an entry of your own, which you may ask Claude to write
   ([section 5.2](#52-more-workers-the-executor)).
 - **The skills**, invoked as `/manytalk:<name>` or by Claude when their description fits:
@@ -464,6 +465,11 @@ page's token — `serving http://127.0.0.1:8796/?token=…` — and names the MC
 standard error: `manytalk serve: the MCP endpoint serves http://127.0.0.1:8796/mcp; its token is
 in ~/.manytalk/tokens/8796.mcp.token` (abbreviated here). Open the URL in the browser (or add
 `--open`). Type `stop` to stop it.
+
+This server runs the image on all cores but one and with compiled code, as `manytalk serve` always does,
+while the plugin's own server runs it on one core, in an order that repeats. So processes that Claude
+starts side by side may end, and write their lines on the transcript, in another order each time. When
+that hides a mistake, start the server with `--reference`.
 
 **The project's `.mcp.json`** names the endpoint, and a `headersHelper` that reads the MCP token
 afresh on every connection — no token in any file of the project or of Claude Code's:

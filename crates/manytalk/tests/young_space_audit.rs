@@ -512,7 +512,8 @@ fn kernel() -> Option<&'static Path> {
 /// Runs `doit` on the image under the reference executor and answers its printed result.
 fn run(image: &Path, doit: &str) -> String {
     let out = common::manytalk_command()
-        .args(["run", "--image", image.to_str().unwrap(), "--eval", doit])
+        .args(["run", "--reference", "--image", image.to_str().unwrap()])
+        .args(["--eval", doit])
         .env_remove("MANYTALK_GC_STRESS")
         .output()
         .expect("the manytalk binary runs");
@@ -636,6 +637,7 @@ fn the_safe_rows_probes_keep_the_local_space_s_invariants() {
     let out = common::manytalk_command()
         .args([
             "run",
+            "--reference",
             "--image",
             image.to_str().unwrap(),
             "--low-latency",
@@ -810,6 +812,7 @@ fn the_ceiling_counts_the_local_spaces() {
             let mut command = common::manytalk_command();
             command.args([
                 "run",
+                "--reference",
                 "--image",
                 image.to_str().unwrap(),
                 "--heap-limit",

@@ -178,6 +178,7 @@ impl Cli {
         let (mut run, text) = support::image::Doit::new(&self.manytalk, doit);
         run.command()
             .arg("run")
+            .arg("--reference")
             .arg("--image")
             .arg(&self.image)
             .args(flags)

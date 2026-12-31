@@ -1300,7 +1300,7 @@ outside the logical lifecycle APIs and outside the Level 0 refinement guarantee 
 an application decides on. Words are shown with MiB beside them, times in milliseconds, the share in
 per cent.
 
-Each section below is pictured from a 0.8.2 server started with `--parallel` and `--low-latency`
+Each section below is pictured from a 0.8.2 server under the parallel executor, with `--low-latency`
 and `MANYTALK_JIT_STATS=1`, after a few evaluations that allocated, committed transactions and
 looped.
 
@@ -3869,7 +3869,7 @@ device.
   front process and its evaluator actor until it retires or is cancelled; the evaluator's record is
   reclaimed once it is closed and nothing refers to it (ADR-017, M4 slice 0).
 - `SystemClock sleepMillis:` lasts its duration, in an evaluation or in a child it forks: `serve`
-  runs the reference executor on the monotonic clock (ADR-011 notes "WS-K3"). Before WS-K3 it
+  sleeps on the monotonic clock, with `--reference` too (ADR-011 notes "WS-K3"). Before WS-K3 it
   measured sleeps on the virtual clock of `manytalk test`, which advances only while no service
   operation is pending — and a served image nearly always has one, the listener's accept or a
   connection's read poll —, so a sleep lasted until the server stopped. After a clean stop, a task
@@ -4518,7 +4518,7 @@ python3 tools/browser_check.py --cancel 'http://127.0.0.1:8788/?token=…' build
 python3 tools/browser_check.py --system 'http://127.0.0.1:8788/?token=…' build/system.png
 python3 tools/browser_check.py --wait 'http://127.0.0.1:8788/?token=…' build/wait.png
 kill %1
-# the Workers column's leg wants the parallel executor (the administrator's decision D43):
+# the Workers column's leg wants the parallel executor (D43), which --parallel names here:
 target/release/manytalk serve --parallel --port 8789 > build/serve-parallel.log 2>&1 < /dev/null &
 python3 tools/browser_check.py --workers 'http://127.0.0.1:8789/?token=…' build/workers.png
 kill %1

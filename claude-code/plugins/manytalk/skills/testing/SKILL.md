@@ -144,7 +144,7 @@ messageOf := [ :block |
 | Runs | in the live image, in a workspace's evaluator | in an image built afresh from the files |
 | Sees | what the image holds: unsaved changes, leftovers | the project's files and the kernel, nothing else |
 | Each test | isolated in a task of its own, under a time limit (10 s) | in a fresh logical process, per seed |
-| Executor | the server's (by default the reference executor), real-time sleeps | the reference executor with seeds, sleeps on a virtual clock; or `--parallel` |
+| Executor | the server's (the plugin's: the reference executor; `serve --mcp`: the parallel one), real-time sleeps | the reference executor with seeds, sleeps on a virtual clock; or `--parallel` |
 | Schedule scripts | the test is **skipped** (they would steer the whole served image) | run, deterministically per seed |
 | Answers | counts and each test's outcome, message and stack | one line per test and a summary; exit status 1 on a failure |
 | Use it | after every change, to iterate | before a commit, and whenever the two disagree |

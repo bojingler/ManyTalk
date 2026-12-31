@@ -138,10 +138,10 @@
 #      with --level0 and with --level0=broad, since slice WS-J5a under the parallel executor with
 #      --jit off too (the run without it has the JIT, the default), and python3
 #      tools/spec_matrix.py --check (the statement's rows); and since slice WS-J5a jit-default, the
-#      JIT's default as it ships: manytalk run under --parallel with MANYTALK_JIT_STATS counts
-#      methods compiled, entries and entries into attempts' code where the JIT compiles (rustc's
-#      host aarch64-apple-darwin or x86_64-pc-windows-msvc; elsewhere none, and no notice), the
-#      reference executor and --jit off none;
+#      JIT's default as it ships: manytalk run without an option (D269) and with --parallel
+#      counts, under MANYTALK_JIT_STATS, methods compiled, entries and entries into attempts' code
+#      where the JIT compiles (rustc's host aarch64-apple-darwin or x86_64-pc-windows-msvc;
+#      elsewhere none, and no notice), with --reference and with --jit off none;
 #   4. the browser checks (D.9): python3 tools/browser_legs.py runs every leg of
 #      tools/browser_check.py — (none), --two-tabs, --actor-cycle, --regions, --attempts, --edit,
 #      --inspect, WS-E9.0's durable sessions' --reload, --busy, --cancel-evaluation and
@@ -616,9 +616,10 @@ fi
 
 # Step 3's check of the JIT's default (slice WS-J5a; ADR-036 F, D164 (2)), run under the limit as a
 # shell of its own: a loop and a loop inside an attempt through manytalk run, each run's counts in a
-# MANYTALK_JIT_STATS file in DIR — under the parallel executor without --jit (the default: methods
-# compiled, entries and entries into attempts' code above 0 where the JIT compiles, by rustc's host
-# as scripts/check.sh decides, elsewhere 0), under the reference executor and with --jit off (0) —,
+# MANYTALK_JIT_STATS file in DIR — without an option, run's default on all cores (D269), and with
+# --parallel (methods compiled, entries and entries into attempts' code above 0 where the JIT
+# compiles, by rustc's host as scripts/check.sh decides, elsewhere 0), under the reference executor
+# and with --jit off (0) —,
 # each answering the loops' sums with exit status 0 and no notice that the JIT is off.
 jit_default_sh='
 release=$1; image=$2; dir=$3
@@ -656,15 +657,14 @@ probe() {
         echo "release-gate: jit-default: $name counted compiled code, or no counts (B.8; --jit off)" >&2; failed=1
     fi
 }
-if [[ -n $built ]]; then
-    probe parallel compiled --parallel
-else
-    probe parallel interpreted --parallel
-fi
-probe reference interpreted
+default=interpreted
+if [[ -n $built ]]; then default=compiled; fi
+probe plain "$default"
+probe parallel "$default" --parallel
+probe reference interpreted --reference
 probe parallel-jit-off interpreted --parallel --jit off
 if [[ $failed -eq 0 ]]; then
-    echo "jit-default: the JIT is on by default under the parallel executor${built:+ and compiles on $host}, off under the reference executor and with --jit off (ADR-036 F)"
+    echo "jit-default: the JIT is on by default for run and under the parallel executor${built:+ and compiles on $host}, off under the reference executor and with --jit off (ADR-036 F, D269)"
 fi
 exit $failed
 '

@@ -793,8 +793,8 @@ class LeversDriverTests(unittest.TestCase):
                          ["cargo", "build", "--release", "-p", "manytalk", "--features", "zeroed-semispaces"])
         self.assertEqual(ps.argv_of(ps.Command("p", "probe", "manytalk run", ("--eval", "3 + 4"), "reference"),
                                     binaries, hold, None, True, switch),
-                         [str(Path("/t/manytalk")), "run", "--image", str(Path("/t/k.mtimage")), "--zeroed-semispaces",
-                          "--eval", "3 + 4"])
+                         [str(Path("/t/manytalk")), "run", "--reference", "--image", str(Path("/t/k.mtimage")),
+                          "--zeroed-semispaces", "--eval", "3 + 4"])
         suite = ps.argv_of(ps.suite("s", 15), binaries, hold, Path("/o/r.json"), True, switch)
         self.assertEqual(suite[-3:], ["--workers", "15", "--zeroed-semispaces"])
         bench = ps.argv_of(ps.bench("x", "platform_costs", "--only", "interp"), binaries, hold, None, True, switch)

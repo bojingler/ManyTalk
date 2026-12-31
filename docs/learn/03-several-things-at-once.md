@@ -67,8 +67,8 @@ count := words size.
 
 ## On all processors
 
-Until now the processes took turns on one processor core. Start ManyTalk with `./manytalk serve --parallel --open`, and
-they really run at the same time. The answers stay the same.
+The processes run at the same time, on all processor cores but one. Their order may differ each time, the answers don't.
+With `./manytalk serve --reference --open` they take turns, always alike.
 
 ## Try it yourself
 

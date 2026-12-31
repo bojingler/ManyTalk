@@ -292,7 +292,7 @@ fn the_image_carries_the_statement_the_binary_prints() {
     // executors, and a session under either form that runs a doit counts nothing in the chain's
     // fifteen fields (`restricted` never opens a chain, ADR-028 C.6, K.5; `broad`'s doit makes no
     // candidate send).
-    for executor in [&[][..], &["--workers", "2"][..]] {
+    for executor in [&["--reference"][..], &["--workers", "2"][..]] {
         let with = |flag: &str, expression: &str| {
             let mut args = vec!["run", flag, "--eval", expression, "--image"];
             args.push(image.to_str().unwrap());

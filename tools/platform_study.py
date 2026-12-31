@@ -1860,7 +1860,10 @@ def argv_of(command: Command, binaries: Binaries, hold: Hold, results: Path | No
                                                                                   "manytalk")
     if command.kind == "probe":
         # One `manytalk run` from start to exit, its peak commit the record's (A.2's commit charge).
-        return [str(binaries.manytalk), "run", "--image", str(binaries.image), *config.run_args, *command.args]
+        # Its default is the parallel executor (D269), so the reference executor is asked for.
+        executor = ["--reference"] if command.workers == "reference" else []
+        return [str(binaries.manytalk), "run", *executor, "--image", str(binaries.image), *config.run_args,
+                *command.args]
     if command.kind == "suite":
         argv = [str(binaries.manytalk), "test", "--image", str(binaries.image), "--coverage", "-o", str(results),
                 *command.args, *config.run_args]

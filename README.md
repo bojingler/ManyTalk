@@ -36,9 +36,9 @@ list := OrderedCollection new.
 "BoundaryViolation: the block cannot be spawned: it captures list (an OrderedCollection) …"
 ```
 
-**Ask for the cores.** By default a program runs on one core, interpreted and in an order that repeats, which is best for finding
-mistakes. `--parallel` runs it on all cores but one and compiles it to machine code: `manytalk run --parallel`, and the same with
-`test` and `serve`.
+**On all cores, or in an order that repeats.** `manytalk run` and `serve` use all cores but one and compile a program to
+machine code. With `--reference` it runs on one core, interpreted and in an order that repeats, which is best for finding
+mistakes. `manytalk test` runs the tests that way, and on all cores with `--parallel`.
 
 ## Who it is for
 

@@ -93,9 +93,12 @@ fn a_doit_speculates_under_level0_on_both_executors_and_answers_the_inline_answe
     let Some(image) = kernel("speculates") else {
         return;
     };
-    let inline = run(&image, &[], KERNEL);
+    let inline = run(&image, &["--reference"], KERNEL);
     let value = |answer: &str| answer.split_whitespace().next().unwrap_or("").to_owned();
-    for flags in [&["--level0"][..], &["--level0", "--parallel"][..]] {
+    for flags in [
+        &["--reference", "--level0"][..],
+        &["--level0", "--parallel"][..],
+    ] {
         let answer = run(&image, flags, KERNEL);
         assert_eq!(value(&answer), value(&inline), "{flags:?}: {answer}");
         let fields = counts(&answer);
@@ -133,7 +136,7 @@ fn broad_answers_its_mode_and_runs_its_continuation_as_a_chain_of_segments() {
     let value = |answer: &str| answer.split_whitespace().next().unwrap_or("").to_owned();
     let count = |fields: &[String], name: usize| -> u64 { fields[name].parse().unwrap() };
     for flags in [
-        &["--level0=broad"][..],
+        &["--reference", "--level0=broad"][..],
         &["--level0=broad", "--parallel"][..],
     ] {
         assert_eq!(run(&image, flags, "3 + 4"), "7", "{flags:?}");
@@ -143,7 +146,7 @@ fn broad_answers_its_mode_and_runs_its_continuation_as_a_chain_of_segments() {
             "{flags:?}"
         );
         for doit in [KERNEL, CHAIN] {
-            let inline = run(&image, &[], doit);
+            let inline = run(&image, &["--reference"], doit);
             let answer = run(&image, flags, doit);
             assert_eq!(value(&answer), value(&inline), "{flags:?}: {answer}");
             let fields = counts(&answer);
@@ -212,13 +215,17 @@ fn the_step_bound_and_the_picks_end_are_counted_apart_on_the_handshake() {
         assert_eq!(fields[..2], ["1", "#acked"], "{flags:?}: {answer}");
         (fields[2].parse().unwrap(), fields[3].parse().unwrap())
     };
-    let (step_bound, pick_end) = deltas(&["--level0=broad"]);
+    let (step_bound, pick_end) = deltas(&["--reference", "--level0=broad"]);
     assert!(step_bound >= 1, "the reference executor: {step_bound}");
     assert_eq!(pick_end, 0, "the reference executor");
     let (step_bound, pick_end) = deltas(&["--level0=broad", "--parallel", "--workers", "1"]);
     assert!(pick_end >= 1, "one worker: {step_bound} {pick_end}");
     assert_eq!(step_bound, 0, "one worker: the pick's end comes first");
-    for flags in [&[][..], &["--level0"][..], &["--parallel"][..]] {
+    for flags in [
+        &["--reference"][..],
+        &["--reference", "--level0"][..],
+        &["--parallel"][..],
+    ] {
         assert_eq!(deltas(flags), (0, 0), "{flags:?}");
     }
 }
@@ -257,9 +264,9 @@ fn a_barrier_inside_a_primitive_is_resolved_and_never_signalled_or_repeated() {
     };
     for doit in [BARRIER_READ, FULL_LOGS, OTHER_NAME, PARTIAL_STORE] {
         let probe = format!("{{ [ {doit} ] value printString. RuntimeDiagnostics levelZero }}");
-        let inline = run(&image, &[], &probe);
+        let inline = run(&image, &["--reference"], &probe);
         for flags in [
-            &["--level0=broad"][..],
+            &["--reference", "--level0=broad"][..],
             &["--level0=broad", "--parallel"][..],
         ] {
             let answer = run(&image, flags, &probe);
@@ -323,7 +330,7 @@ fn an_exhaustion_after_a_release_keeps_the_prefix_and_ends_its_suppression_with_
         return;
     };
     for flags in [
-        &["--level0=broad"][..],
+        &["--reference", "--level0=broad"][..],
         &["--level0=broad", "--parallel"][..],
     ] {
         let answer = run(&image, flags, ADMISSION);
@@ -429,7 +436,7 @@ fn without_the_flag_nothing_is_a_candidate() {
     let Some(image) = kernel("off") else {
         return;
     };
-    for flags in [&[][..], &["--parallel"][..]] {
+    for flags in [&["--reference"][..], &["--parallel"][..]] {
         let answer = run(&image, flags, KERNEL);
         let fields = counts(&answer);
         assert_eq!(fields[0], "disabled", "{flags:?}: {answer}");

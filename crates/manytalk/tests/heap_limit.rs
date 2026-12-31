@@ -92,7 +92,7 @@ fn limited(image: &str, bound: [&str; 2], expression: &str, extra: &[&str]) -> O
 }
 
 /// The executors a limit is read under: the reference executor and four parallel workers.
-const EXECUTORS: [&[&str]; 2] = [&[], &["--workers", "4"]];
+const EXECUTORS: [&[&str]; 2] = [&["--reference"], &["--workers", "4"]];
 
 /// An allocation of 64 MiB, above the limit and below the reservation.
 const LARGE: &str = "(Array new: 8000000) size";
@@ -141,6 +141,7 @@ fn the_fixed_heap_holds_the_heap_before_and_after_the_command() {
         "--heap-fixed",
         fixed,
         "run",
+        "--reference",
         "--image",
         image,
         "--eval",
@@ -148,6 +149,7 @@ fn the_fixed_heap_holds_the_heap_before_and_after_the_command() {
     ]);
     let after = count(&[
         "run",
+        "--reference",
         "--image",
         image,
         "--eval",
@@ -158,7 +160,14 @@ fn the_fixed_heap_holds_the_heap_before_and_after_the_command() {
     assert!(before >= 2, "{before} collections under {fixed}");
     assert_eq!(before, after, "the same seed, wherever the option stands");
     let ceiling = |at_end: bool| {
-        let run = ["run", "--image", image, "--eval", collections];
+        let run = [
+            "run",
+            "--reference",
+            "--image",
+            image,
+            "--eval",
+            collections,
+        ];
         count(&if at_end {
             [&run[..], &option[..]].concat()
         } else {
@@ -172,6 +181,7 @@ fn the_fixed_heap_holds_the_heap_before_and_after_the_command() {
         "--heap-fixed",
         "512M",
         "run",
+        "--reference",
         "--image",
         image,
         "--eval",
@@ -625,7 +635,7 @@ fn a_settlement_at_the_limit_still_progresses() {
 /// The executors a process's fatal error is reported under (slice WS-K96): the reference executor
 /// and four parallel workers, the JIT off and on.
 const EVERY_EXECUTOR: [&[&str]; 3] = [
-    &[],
+    &["--reference"],
     &["--workers", "4", "--jit", "off"],
     &["--workers", "4", "--jit", "on"],
 ];
@@ -1088,7 +1098,7 @@ fn a_recursion_past_the_ceiling_ends_its_process_and_not_the_program() {
     let rec =
         "| var r | r := nil. r := [ :n | n = 0 ifTrue: [ 0 ] ifFalse: [ 1 + (r value: n - 1) ] ].";
     for executor in [
-        &[][..],
+        &["--reference"][..],
         &["--parallel"][..],
         &["--parallel", "--jit", "off"][..],
         &["--parallel", "--workers", "4", "--level0"][..],

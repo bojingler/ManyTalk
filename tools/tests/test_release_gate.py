@@ -554,10 +554,10 @@ class ReleaseGateScriptTests(unittest.TestCase):
             self.assertIn("CHANGELOG.md has no ## [0.11.0] heading", result.stderr)
 
     def test_step_3_checks_the_jits_default_as_it_ships(self):
-        # Slice WS-J5a (ADR-036 F, D164 (2)): the shell runs a stand-in binary under the parallel
-        # executor, the reference executor and --jit off, rustc's host a stand-in's too; the default
-        # must compile where the JIT compiles and nothing elsewhere, the other two never, and no run
-        # may print C.1's notice.
+        # Slice WS-J5a (ADR-036 F, D164 (2)): the shell runs a stand-in binary without an option
+        # (D269), under the parallel executor, the reference executor and --jit off, rustc's host a
+        # stand-in's too; the first two must compile where the JIT compiles and nothing elsewhere, the
+        # other two never, and no run may print C.1's notice.
         program = re.search(r"^jit_default_sh='\n(.*?)\n'$", script_text(), re.MULTILINE | re.DOTALL).group(1)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -566,10 +566,10 @@ class ReleaseGateScriptTests(unittest.TestCase):
             binary = root / "manytalk"
             binary.write_text(textwrap.dedent("""\
                 #!/bin/sh
-                parallel=; off=
-                for a in "$@"; do case $a in --parallel) parallel=1 ;; off) off=1 ;; esac; done
+                off=
+                for a in "$@"; do case $a in --reference | off) off=1 ;; esac; done
                 c=0; e=0; a=0
-                if [ -n "$parallel" ] && [ -z "$off" ] && [ "$STANDIN" != dead ]; then c=12; e=40; a=3; fi
+                if [ -z "$off" ] && [ "$STANDIN" != dead ]; then c=12; e=40; a=3; fi
                 if [ "$STANDIN" = always ]; then c=1; e=1; a=1; fi
                 if [ "$STANDIN" = notice ]; then echo "manytalk: the JIT is off: refused (ADR-036 C.1)" >&2; fi
                 echo "jit-stats: run: compiled=$c refused=0 entries=$e attempt_entries=$a gc_stress=0" >> "$MANYTALK_JIT_STATS"
@@ -589,18 +589,23 @@ class ReleaseGateScriptTests(unittest.TestCase):
                 with self.subTest(host=host):
                     result = attempt(host, "")
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertIn(f"jit-default: parallel (run --parallel): exit 0, answer #(4501500 4501500), "
-                                  f"compiled=12 entries=40 attempt_entries=3", result.stdout)
-                    self.assertIn(f"the JIT is on by default under the parallel executor and compiles on {host}",
+                    for run in ("plain (run)", "parallel (run --parallel)"):
+                        self.assertIn(f"jit-default: {run}: exit 0, answer #(4501500 4501500), compiled=12 entries=40 "
+                                      f"attempt_entries=3", result.stdout)
+                    self.assertIn("jit-default: reference (run --reference): exit 0, answer #(4501500 4501500), "
+                                  "compiled=0", result.stdout)
+                    self.assertIn(f"on by default for run and under the parallel executor and compiles on {host}",
                                   result.stdout)
                     result = attempt(host, "dead")
                     self.assertEqual(result.returncode, 1, result.stdout)
-                    self.assertIn(f"parallel ran no compiled code on {host}, where the JIT compiles", result.stderr)
+                    for run in ("plain", "parallel"):
+                        self.assertIn(f"{run} ran no compiled code on {host}, where the JIT compiles", result.stderr)
             result = attempt("x86_64-unknown-linux-gnu", "dead")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("the JIT is on by default under the parallel executor, off under", result.stdout)
+            self.assertIn("on by default for run and under the parallel executor, off under", result.stdout)
             result = attempt("x86_64-unknown-linux-gnu", "")
             self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("jit-default: plain counted compiled code", result.stderr)
             self.assertIn("jit-default: parallel counted compiled code", result.stderr)
             result = attempt("aarch64-apple-darwin", "always")
             self.assertEqual(result.returncode, 1, result.stdout)

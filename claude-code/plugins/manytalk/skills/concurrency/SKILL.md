@@ -326,7 +326,7 @@ RuntimeDiagnostics levelZeroMode
 
 It gains for a method with several independent sends of pure methods of 100 µs or more each
 (under `--level0=broad` also when stores to the method's own objects separate them), and only with
-workers (`--parallel`); loops, collection blocks and work inside a transaction gain nothing. Put a
+several workers (the default of `run` and `serve`; `--parallel` for `test` and `mcp`); loops, collection blocks and work inside a transaction gain nothing. Put a
 method's effects before its long pure work, not after it.
 
 ## Testing concurrent code deterministically
@@ -334,7 +334,9 @@ method's effects before its long pure work, not after it.
 `manytalk test --project .` runs every test under the reference executor: one worker, every
 scheduling decision drawn from a seed (default 1), so a run replays exactly; sleeps end on a
 virtual clock. `--seed N` replays another interleaving, `--seeds 1..100` explores many (the worst
-outcome counts) and `--parallel` runs on real workers. A run in which every process waits ends
+outcome counts) and `--parallel` runs on real workers. `manytalk run` and `serve` run on real workers
+without an option: their order differs between runs; `--reference` (or `--seed N` alone) makes it
+repeat. A run in which every process waits ends
 with a `deadlock:` report naming the wait chains. To force one interleaving, code passes named
 points (`Checkpoint reach: #name`, a no-op until a script declares the name) and a test installs a
 `ScheduleScript` with `runSchedule:during:` — `manytalk:testing` covers both. In the live image
@@ -353,9 +355,10 @@ cross"), a request to `Actor current` never completes, and each evaluation is a 
 them, take the handles that travel — `task observation`, `task cancellation`, `control
 reference` — or create, use and close in one evaluation. `image_info`'s `executor` and `workers`
 say what runs the image: the plugin's server runs the reference executor — one worker, every
-scheduling decision drawn from seed 1 —, where parallel work is correct but gains no speed; an
-entry of the user's own may run the parallel executor (`--parallel`, `--workers N`;
-`manytalk:workflow`, section 11).
+scheduling decision drawn from seed 1 —, where parallel work is correct but gains no speed; a
+server the user started with `manytalk serve --mcp` runs the parallel executor, and so may an
+entry of the user's own (`--parallel`, `--workers N`; `manytalk:workflow`, section 11). There the
+order in which processes settle and write differs from one evaluation to the next.
 
 ## References
 

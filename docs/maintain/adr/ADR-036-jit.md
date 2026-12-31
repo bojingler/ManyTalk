@@ -4862,3 +4862,14 @@ while 87 entries were added, and four evaluations of 3,000 new blocks each on 8 
 by now, the caller looks again. So a doubling happens at a full array alone. The bound is then the
 entries' own, one for 256 bytes of the region: 2^19 slots, 4 MiB, for a region of 64 MiB. The array is
 still not made shorter when a flush empties the table.
+
+## Amendment (compiled code for a plain `run` and `serve`, 2026-12-31)
+
+F's rule is unchanged: the JIT is on by default wherever the parallel executor runs. What changed is where that is: `run`
+and `serve` take the parallel executor without an option (the administrator's decision D269; ADR-011's amendment of the
+same date), so they run compiled code where the build makes any, and interpreted without a word where it makes none (D164
+(5)). Notes above that call the reference executor every command's default describe the time before. `test`, `mcp` and
+`verify --fixpoint` keep it, and stay interpreted; `--jit on` is a usage error for them and beside `--reference` (B.8).
+
+A plain session now makes the code region (A.4): 1 GiB of address space, of which pages are committed as code is written
+(macOS), or a section of 64 MiB at first in the system's commit charge (Windows). `--jit off` makes none.

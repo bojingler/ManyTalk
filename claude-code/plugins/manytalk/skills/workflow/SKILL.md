@@ -40,8 +40,9 @@ The image's MCP server is a running ManyTalk image of this project, reached one 
   until the session ends.
 - **A server the user started**, `manytalk serve --project . --mcp`, attached through the
   project's `.mcp.json` (by convention `manytalk` in `/mcp`; `transport` `http`). The user starts
-  and stops it, a browser may share its image and edit beside you, and its limits are shorter
-  (section 5). While it runs, the plugin's own server finds the project's lock held and serves
+  and stops it, a browser may share its image and edit beside you, its limits are shorter
+  (section 5), and it runs the parallel executor on all cores but one with compiled code (section 11).
+  While it runs, the plugin's own server finds the project's lock held and serves
   the project read-only (`image_info`'s `readOnly` names the server): work through the attached
   server.
 
@@ -426,12 +427,21 @@ sandbox, and never something to get around: if one stops you, tell the user why.
 
 ## 11. The executor: more workers, the JIT
 
-`image_info`'s `executor` and `workers` say what runs the image. The plugin's server passes no
-runtime option, and the plugin has none for one: the reference executor, one worker for every
-process, task scope, parallel collection and actor, every scheduling decision drawn from seed 1,
-and no JIT (the reference executor never compiles; the JIT, on by default, comes with the
-parallel executor). Concurrent code is correct there but gains no speed: never judge its speed in
-this image. When the user asks for more workers or the JIT, an entry of the project's own serves it
+`image_info`'s `executor` and `workers` say what runs the image. Defaults by command:
+
+| Command | Executor | Order of processes | JIT |
+|---|---|---|---|
+| `manytalk mcp` (the plugin's server), `test`, `verify --fixpoint` | `reference`, 1 worker | drawn from seed 1: repeats | never |
+| `manytalk run`, `serve`, `serve --mcp` | `parallel`, hardware threads less one | differs between runs | on (macOS arm64, Windows x86_64) |
+
+`--reference`, `--parallel`, `--workers N` choose for any of them, the last one given; `--seed N`
+alone gives `run` and `serve` the reference executor. The plugin's server passes no runtime option,
+and the plugin has none for one. Concurrent code is correct there but gains no speed: never judge its
+speed in this image. Under `parallel` the same evaluation may settle processes, deliver messages of
+different senders and write Transcript lines in another order each time: conclude nothing from one
+order seen, and synchronise on values (`value`, `join`, a checkpoint). An order seen in the plugin's
+image is no evidence for the user's `manytalk run`; reproduce a failure of theirs with
+`manytalk run --reference --seed N` or `manytalk test --seeds 1..100`. When the user asks for more workers or the JIT, an entry of the project's own serves it
 ([references/own-entry.md](references/own-entry.md) has the entry, the hooks and where each value
 comes from; the guide's section 5.2 the whole procedure):
 

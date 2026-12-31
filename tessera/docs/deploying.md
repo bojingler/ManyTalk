@@ -23,7 +23,9 @@ A node is one `manytalk run` process of the project, started by `TesseraNodeMain
   nothing durably and answers nothing (fencing mechanism 3, §6.4.3).
 
 One loop (`TesseraNodeLoop`) runs the voter, the peer connections, the deadlines and the lease; the
-callers are served beside it, so that whatever a caller does, the voter goes on. The home is opened
+callers are served beside it, so that whatever a caller does, the voter goes on. Like every
+`manytalk run`, a node uses all cores but one; where several nodes share a machine, give each its
+part with `--workers N`. The home is opened
 on whichever node leads first, and every node answers callers once its replica holds the home's
 root.
 

@@ -23,10 +23,11 @@ results := (1 to: 20) collect: [ :i | | cell future |
 	future := reader value: cell.
 	cell at: 1 put: 42.
 	future value ].
-{ results includes: 0. results includes: 42 }
-"=> #(true true)"
+results allSatisfy: [ :each | each = 0 or: [ each = 42 ] ]
+"=> true"
 ```
 
+Assert only what holds in every order, as here: that a run contains both values is no fact either.
 Under the reference executor every scheduling decision — the quantum while another process is
 runnable, the wake order, the switch at an unscripted checkpoint — is drawn from the seed, so
 `manytalk test --project . --seed 7 --filter CellOrderTest` replays one interleaving exactly, and

@@ -119,10 +119,9 @@ B.1; WS-J1a, WS-J1b, WS-J1c, WS-J2a, WS-J3b1, WS-J3b2, WS-J3b3, WS-J5a).
 ### When it runs
 
 - **The switch.** `--jit on|off`, on by default under the parallel executor
-  (`session::DEFAULT_JIT`; WS-J5a).
-- **The reference executor**, every command's default executor, never compiles, so a plain
-  `manytalk run` stays interpreted. It is the JIT's oracle (B.8; see
-  [the oracle](#the-oracle-and-the-gates) below).
+  (`session::DEFAULT_JIT`; WS-J5a), which `run` and `serve` take without an option.
+- **The reference executor**, the default of `test`, `mcp` and `verify --fixpoint`, never compiles. It is
+  the JIT's oracle (B.8; see [the oracle](#the-oracle-and-the-gates) below).
 - **No region.** Where this build makes no region (`mt_platform::JIT_BUILT` false), the default
   runs interpreted without C.1's notice, which only a session that asked for the JIT gets. A
   session under either Level 0 form makes no region (`RuntimeOptions::jit` false).

@@ -163,7 +163,8 @@ fn census_of(image: &Path, doit: &str, tag: &str, named: bool) -> HashMap<String
     let file = image.with_file_name(format!("census-{tag}.txt"));
     let _ = std::fs::remove_file(&file);
     let out = common::manytalk_command()
-        .args(["run", "--image", image.to_str().unwrap(), "--eval", doit])
+        .args(["run", "--reference", "--image"])
+        .args([image.to_str().unwrap(), "--eval", doit])
         .env("MANYTALK_GC_CENSUS", &file)
         .output()
         .expect("manytalk runs");
@@ -839,7 +840,8 @@ fn zoning_of(image: &Path, doit: &str, tag: &str, env: &[(&str, &str)]) -> Zonin
     let _ = std::fs::remove_file(&file);
     let mut command = common::manytalk_command();
     command
-        .args(["run", "--image", image.to_str().unwrap(), "--eval", doit])
+        .args(["run", "--reference", "--image"])
+        .args([image.to_str().unwrap(), "--eval", doit])
         .env("MANYTALK_GC_CENSUS", &file);
     for (k, v) in env {
         command.env(k, v);

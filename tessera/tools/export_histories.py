@@ -5,7 +5,8 @@ The image runs its simulated scenarios (``TesseraGroupTest exportHistories``) an
 run's history to the Transcript between a line ``>>> tessera-history <name>`` and a line
 ``<<< tessera-history``, in the format of ``tessera/docs/history-format.md``; this script builds
 the project's image, runs that in it, and writes each history to ``<out>/<name>.jsonl``, for
-``TESSERA_HISTORIES`` (TESSERA section 7.1; TESSERA's decision T27). With ``--every`` it runs
+``TESSERA_HISTORIES`` (TESSERA section 7.1; TESSERA's decision T27). It runs under the reference
+executor, so that a history is the same each time. With ``--every`` it runs
 every test of every simulated group case instead (``printEveryCase``), each in a process of its
 own (``exportHistoryOf:selector:``), as the test runner does: a case leaves its world's actors
 behind, and in one process they would pile up. A case that failed is named with ``-failed``; one
@@ -72,8 +73,8 @@ def every_one(cases, manytalk, jobs, limit):
     def one(case):
         source = case[1]
         try:
-            run = subprocess.run([manytalk, "run", "--image", IMAGE, "--no-step-limit",
-                                  "--eval", source],
+            run = subprocess.run([manytalk, "run", "--reference", "--image", IMAGE,
+                                  "--no-step-limit", "--eval", source],
                                  capture_output=True, text=True, timeout=limit)
         except subprocess.TimeoutExpired:
             return case, None
@@ -107,8 +108,8 @@ def main():
     if cases:
         histories, late = every_one(cases, args.manytalk, args.jobs, args.limit)
     else:
-        run = subprocess.run([args.manytalk, "run", "--image", IMAGE, "--eval",
-                              "TesseraGroupTest exportHistories"],
+        run = subprocess.run([args.manytalk, "run", "--reference", "--image", IMAGE,
+                              "--eval", "TesseraGroupTest exportHistories"],
                              check=True, capture_output=True, text=True)
         histories = split(run.stdout)
     if not histories:

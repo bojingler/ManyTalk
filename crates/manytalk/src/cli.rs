@@ -22,9 +22,7 @@ use crate::paste::{Word, command_line};
 use crate::project::{ProjectArgs, ResolvedProject};
 use crate::run::RunArgs;
 use crate::serve::ServeArgs;
-use crate::session::{
-    ExecutorMode, RuntimeOptions, default_workers, primitive_effects, primitive_registry,
-};
+use crate::session::{ExecutorMode, RuntimeOptions, primitive_effects, primitive_registry};
 use crate::test::TestArgs;
 
 /// The general help text. Its first line names the release series from the crate's version
@@ -35,8 +33,7 @@ manytalk — a parallel Smalltalk (ManyTalk ",
     env!("CARGO_PKG_VERSION_MAJOR"),
     ".",
     env!("CARGO_PKG_VERSION_MINOR"),
-    ": build, inspect, verify, run, test and serve images;
-run and test also under the parallel executor)
+    ": build, inspect, verify, run, test and serve images)
 
 Usage: manytalk [runtime options] <command> [args]
 
@@ -94,13 +91,17 @@ Commands:
 
 Runtime options (before or after the command): for run, test, serve and verify --fixpoint, whose
 session they configure; any other command refuses them (a usage error)
-  --reference               the deterministic single-worker reference executor (the default):
-                            every scheduling decision is drawn from the seed
-  --parallel                the parallel executor: cores − 1 worker threads over the shared heap;
-                            the real clock, no seeded decision
+  --reference               the deterministic reference executor: one worker, and every scheduling
+                            decision drawn from the seed, so that the order of the processes
+                            repeats; no compiled code. The default of `test`, `mcp` and `verify`
+  --parallel                the parallel executor: cores − 1 worker threads over the shared heap, at
+                            least one, the real clock, another order in every run; with compiled
+                            code (--jit). The default of `run` and `serve`
   --workers <n>             the parallel executor with <n> worker threads (the calling thread is
                             one of them; 1 runs the parallel scheduler on one thread)
-  --seed <n>                the seed of every scheduling decision (default 1; reference mode)
+  --seed <n>                the seed of every scheduling decision of the reference executor (default
+                            1). `run` and `serve` take the reference executor for it, unless
+                            --parallel or --workers is given too, where it decides nothing
   --seeds <a>..<b>          `test` alone: run each selected test once per seed and aggregate
   --timeout <seconds>       `test` alone: wall-clock limit of one test (none by default in
                             reference mode, whose deadlock detection is structural; 10 s in
@@ -182,9 +183,9 @@ session they configure; any other command refuses them (a usage error)
                             compaction, takes the local spaces; without it the stores are as before;
                             not with --level0 (either form)
   --jit <on|off>            run bytecodes as compiled code between sends (the same commands and
-                            `mcp`): on by default under the parallel executor (--parallel or
-                            --workers), off the opt-out; the reference executor, every command's
-                            default, runs no compiled code, and `--jit on` with it is an error;
+                            `mcp`): on by default under the parallel executor (`run`, `serve`,
+                            --parallel, --workers), off the opt-out; the reference executor runs no
+                            compiled code, and `--jit on` with it is an error;
                             compiled for arm64 on macOS and x86-64 on Windows, inside a
                             transaction's attempt too, elsewhere interpreted; a notice that the JIT
                             is off where --jit on or MANYTALK_JIT=on asked for it, or where a system
@@ -343,11 +344,15 @@ Usage: manytalk run --eval <expression> [--image <image>] [runtime options]
 Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working directory,
 else kernel.mtimage next to the executable (the release archive's layout; built into
 build/kernel.mtimage from corpus/ in the working directory or next to the executable when none
-exists), compiles <expression> as a doit on nil into the image, runs it in a fresh process under the
-reference executor and prints the result's printString. Without --eval the image's entry point runs
-(exit status 2 when it has none). An unhandled exception prints its report to standard error and
-exits with status 1; so does a deadlock (every process parked), with its `deadlock: parked at #x
-waiting for #y` report.
+exists), compiles <expression> as a doit on nil into the image, runs it in a fresh process and
+prints the result's printString. Without --eval the image's entry point runs (exit status 2 when it
+has none). An unhandled exception prints its report to standard error and exits with status 1; so
+does a deadlock (every process parked), with its `deadlock: parked at #x waiting for #y` report.
+
+The program runs on all cores but one, compiled on macOS on arm64 and on Windows on x86-64. Its
+processes run at the same time, so their order, and that of what they print, may be another one in
+every run. With --reference one worker runs them in turn, in an order that repeats: the one of
+--seed 1, or of the seed that is given.
 
 Options:
   --eval <expression>        the expression to evaluate
@@ -381,7 +386,12 @@ Options:
                              process holds it, and in or around the data directory
   --secrets-dir <dir>        grant the directory <dir> of enrollment secrets, likewise; another
                              one than --keys-dir's. ManyTalk encrypts neither: encrypt the disk
-  --seed <n>                 the seed of every scheduling decision (default 1)
+  --workers <n>              the worker threads (default: the cores less one, at least one); 1 runs
+                             one process at a time, still with compiled code
+  --reference                one worker whose order repeats, and no compiled code
+  --seed <n>                 the same with another order: the seed of every scheduling decision
+                             (default 1); beside --workers or --parallel it decides nothing
+  --parallel                 the parallel executor, which runs without it too
   --level0                   run restricted Level 0 (also --level0=restricted), off by default;
                              --level0=broad runs broader Level 0
   --heap-limit <size>        the heap's ceiling over both semispaces (64M, 2G); by default a quarter
@@ -396,9 +406,9 @@ Options:
                              default MANYTALK_GC_COMPACT
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection copies:
                              on (the default) or off; default MANYTALK_GC_FROZEN_CODE
-  --jit <on|off>             compiled code (inside attempts too): on by default under --parallel or
-                             --workers, off the opt-out; the reference executor runs none (--jit on
-                             an error there); default MANYTALK_JIT
+  --jit <on|off>             compiled code (inside attempts too): on by default, off the opt-out;
+                             with --reference there is none (--jit on an error there); default
+                             MANYTALK_JIT
   --jit-code-limit <size>    the size the code region grows up to, from 64M: K, M or G; default
                              MANYTALK_JIT_CODE_LIMIT, else 1G
   --method-cache-sets <n>    the sets of each worker's method cache, a power of two between 64 and
@@ -514,6 +524,10 @@ from the page's Stop server button (the `server.stop` operation); Ctrl-C ends th
 any other address, and it answers only a request whose Host header names it, 127.0.0.1:<port> or
 localhost:<port>. Transcript output is shown in the browser, not on the terminal.
 
+The image runs on all cores but one, compiled on macOS on arm64 and on Windows on x86-64:
+evaluations and the processes of a program run at the same time, in an order that may be another one
+every time. With --reference one worker runs them in turn.
+
 With --mcp the same server also serves the image's MCP endpoint (corpus/Mcp-Server) at
 http://127.0.0.1:<port>/mcp over Streamable HTTP, for Claude Code or another MCP client attached to
 the running image, which a browser tab may share. The endpoint has a token of its own, the MCP
@@ -578,6 +592,13 @@ Options:
                              each other's code unasked, two at once included; visible ASCII, at most
                              64 bytes; session, empty or not given: a writer per session; a
                              placeholder left unexpanded: ClaudeMCP
+  --workers <n>              the worker threads (default: the cores less one, at least one); 1 runs
+                             one process at a time, still with compiled code
+  --reference                one worker, every scheduling decision drawn from the seed, and no
+                             compiled code
+  --seed <n>                 the same with this seed (default 1); beside --workers or --parallel it
+                             decides nothing
+  --parallel                 the parallel executor, which runs without it too
   --level0                   run restricted Level 0 in every connection's doit (also
                              --level0=restricted), off by default; --level0=broad runs broader Level
                              0
@@ -593,9 +614,9 @@ Options:
                              default MANYTALK_GC_COMPACT
   --gc-frozen-code <on|off>  freeze the image's code at the load in a region no collection copies:
                              on (the default) or off; default MANYTALK_GC_FROZEN_CODE
-  --jit <on|off>             compiled code (inside attempts too): on by default under --parallel or
-                             --workers, off the opt-out; the reference executor runs none (--jit on
-                             an error there); default MANYTALK_JIT
+  --jit <on|off>             compiled code (inside attempts too): on by default, off the opt-out;
+                             with --reference there is none (--jit on an error there); default
+                             MANYTALK_JIT
   --jit-code-limit <size>    the size the code region grows up to, from 64M: K, M or G; default
                              MANYTALK_JIT_CODE_LIMIT, else 1G
   --method-cache-sets <n>    the sets of each worker's method cache, a power of two between 64 and
@@ -628,7 +649,8 @@ Serves the image's MCP endpoint (corpus/Mcp-Server) over standard input and stan
 client — Claude Code, or any MCP client — starts the command and owns the image. Each message is one
 line of JSON-RPC on standard input or standard output; standard output carries the endpoint's
 messages alone, and everything else — the build's messages, the Transcript, the command's own notes
-— goes to standard error. Both eras of MCP are served: the modern revision 2026-07-28 statelessly,
+— goes to standard error. The image runs under the reference executor, one worker whose order
+repeats and no compiled code, unless --parallel or --workers <n> is given. Both eras of MCP are served: the modern revision 2026-07-28 statelessly,
 the legacy ones through initialize. No port is bound and no token is made unless --web-port or
 --browser on asks, and no token is ever printed.
 
@@ -900,13 +922,15 @@ fn parse_runtime_flag(
     runtime: &mut RuntimeOptions,
 ) -> Result<bool, String> {
     match args[*i].as_str() {
-        "--reference" => runtime.executor = ExecutorMode::Reference,
+        "--reference" => {
+            runtime.executor = ExecutorMode::Reference;
+            runtime.executor_option = Some("--reference");
+        }
         "--parallel" => {
             if !runtime.is_parallel() {
-                runtime.executor = ExecutorMode::Parallel {
-                    workers: default_workers(),
-                };
+                runtime.executor = RuntimeOptions::on_all_cores().executor;
             }
+            runtime.executor_option = Some("--parallel");
         }
         "--workers" => {
             let text = value(args, i, "--workers")?;
@@ -915,8 +939,14 @@ fn parse_runtime_flag(
                 .filter(|n| (1..=4096).contains(n))
                 .ok_or_else(|| format!("`{text}` is not a worker count between 1 and 4096"))?;
             runtime.executor = ExecutorMode::Parallel { workers };
+            runtime.executor_option = Some("--workers");
         }
-        "--seed" => runtime.seed = parse_u64(&value(args, i, "--seed")?)?,
+        "--seed" => {
+            runtime.seed = parse_u64(&value(args, i, "--seed")?)?;
+            // A seed is given for an order that repeats, the reference executor's. An option that
+            // names the executor counts more, before it or after it.
+            runtime.executor_option.get_or_insert("--seed");
+        }
         "--seeds" => runtime.seeds = Some(parse_seeds(&value(args, i, "--seeds")?)?),
         "--timeout" => {
             let text = value(args, i, "--timeout")?;
@@ -1170,9 +1200,28 @@ fn refuse_test_options(runtime: &RuntimeOptions, command: &str) -> Result<(), St
     Ok(())
 }
 
-/// `--jit on` with the reference executor — the default, or `--reference` — is a usage error
-/// (ADR-036 B.8, ADR-011 A's amendment of slice WS-J1a): the reference executor stays the
-/// interpreter and the oracle, and runs no compiled code.
+/// `run` and `serve` use all cores, and compiled code with them, unless an option says which
+/// executor runs (the administrator's decision D269; [`RuntimeOptions::executor_option`]). With
+/// `--reference`, or with a `--seed` alone, that is the reference executor, and `--jit on` is
+/// refused.
+fn all_cores_by_default(runtime: &mut RuntimeOptions) -> Result<(), String> {
+    match runtime.executor_option {
+        None => {
+            runtime.executor = RuntimeOptions::on_all_cores().executor;
+            Ok(())
+        }
+        Some("--seed") if runtime.jit == Some(true) => Err(
+            "`--jit on` needs the parallel executor (`--parallel` or `--workers <n>`): `--seed` \
+             alone asks for the reference executor, which runs no compiled code"
+                .to_string(),
+        ),
+        Some(_) => refuse_jit_under_reference(runtime),
+    }
+}
+
+/// `--jit on` with the reference executor — `--reference`, or the default of `test`, `mcp` and
+/// `verify --fixpoint` — is a usage error (ADR-036 B.8, ADR-011 A's amendment of slice WS-J1a): the
+/// reference executor stays the interpreter and the oracle, and runs no compiled code.
 fn refuse_jit_under_reference(runtime: &RuntimeOptions) -> Result<(), String> {
     if runtime.jit == Some(true) && !runtime.is_parallel() {
         return Err(
@@ -1200,7 +1249,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             "--version" | "-V" => return Ok(Command::Version),
             "--reference" => {
                 reference = true;
-                runtime.executor = ExecutorMode::Reference;
+                parse_runtime_flag(&all, &mut i, &mut runtime)?;
                 before.get_or_insert("--reference");
                 i += 1;
             }
@@ -1540,7 +1589,7 @@ fn parse_run(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
         i += 1;
     }
     refuse_test_options(&run.runtime, "run")?;
-    refuse_jit_under_reference(&run.runtime)?;
+    all_cores_by_default(&mut run.runtime)?;
     refuse_image_with_project(&run.project, run.image.as_deref())?;
     if run.build_dir.is_some() && !run.project.is_project() {
         return Err(
@@ -1708,7 +1757,7 @@ fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Str
         i += 1;
     }
     refuse_test_options(&serve.runtime, "serve")?;
-    refuse_jit_under_reference(&serve.runtime)?;
+    all_cores_by_default(&mut serve.runtime)?;
     refuse_image_with_project(&serve.project, serve.image.as_deref())?;
     if serve.project.is_project() && serve.sources_dir.is_some() {
         return Err(
@@ -2427,7 +2476,7 @@ mod tests {
             Command::Run(RunArgs {
                 image: None,
                 eval: Some("3 + 4".into()),
-                runtime: RuntimeOptions::default(),
+                runtime: RuntimeOptions::on_all_cores(),
                 project: ProjectArgs::default(),
                 no_step_limit: false,
                 build_dir: None,
@@ -2443,7 +2492,7 @@ mod tests {
             Command::Run(RunArgs {
                 image: Some(PathBuf::from("k.mtimage")),
                 eval: Some("x".into()),
-                runtime: RuntimeOptions::default(),
+                runtime: RuntimeOptions::on_all_cores(),
                 project: ProjectArgs::default(),
                 no_step_limit: false,
                 build_dir: None,
@@ -2459,7 +2508,7 @@ mod tests {
             Command::Run(RunArgs {
                 image: Some(PathBuf::from("k.mtimage")),
                 eval: None,
-                runtime: RuntimeOptions::default(),
+                runtime: RuntimeOptions::on_all_cores(),
                 project: ProjectArgs::default(),
                 no_step_limit: false,
                 build_dir: None,
@@ -2516,10 +2565,8 @@ mod tests {
             Command::Run(RunArgs {
                 eval: Some("3".into()),
                 runtime: RuntimeOptions {
-                    executor: ExecutorMode::Parallel {
-                        workers: default_workers(),
-                    },
-                    ..RuntimeOptions::default()
+                    executor_option: Some("--parallel"),
+                    ..RuntimeOptions::on_all_cores()
                 },
                 no_step_limit: true,
                 ..RunArgs::default()
@@ -2952,10 +2999,8 @@ mod tests {
                 fixpoint: Some(FixpointArgs {
                     package: Some("Kernel-Objects".into()),
                     runtime: RuntimeOptions {
-                        executor: ExecutorMode::Parallel {
-                            workers: default_workers(),
-                        },
-                        ..RuntimeOptions::default()
+                        executor_option: Some("--parallel"),
+                        ..RuntimeOptions::on_all_cores()
                     },
                 }),
             }
@@ -2987,10 +3032,8 @@ mod tests {
                 fixpoint: Some(FixpointArgs {
                     package: None,
                     runtime: RuntimeOptions {
-                        executor: ExecutorMode::Parallel {
-                            workers: default_workers(),
-                        },
-                        ..RuntimeOptions::default()
+                        executor_option: Some("--parallel"),
+                        ..RuntimeOptions::on_all_cores()
                     },
                 }),
             }
@@ -3417,7 +3460,7 @@ mod tests {
                 assets_dir: Some(PathBuf::from("web")),
                 sources_dir: None,
                 open: false,
-                runtime: RuntimeOptions::default(),
+                runtime: RuntimeOptions::on_all_cores(),
                 project: ProjectArgs::default(),
                 ..ServeArgs::default()
             })
@@ -4050,7 +4093,7 @@ mod tests {
             Command::Run(r) => r.runtime.heap_config().copy_threads,
             other => panic!("{other:?}"),
         };
-        let run = ["run", "--eval", "3", "--gc-threads", "8"];
+        let run = ["run", "--eval", "3", "--gc-threads", "8", "--reference"];
         assert_eq!(copies(&run), 8);
         assert_eq!(copies(&[&run[..], &["--level0"]].concat()), 1);
         assert_eq!(copies(&[&run[..], &["--level0=broad"]].concat()), 1);
@@ -4112,7 +4155,8 @@ mod tests {
             assert!(!fixed.counts_up());
             assert_eq!(fixed.gc_placement(), Placement::Spread);
             // One thread under the reference executor with a Level 0 form: nothing to count.
-            assert!(!runtime_of(&["run", "--eval", "3", "--level0"]).counts_up());
+            let level0 = ["run", "--eval", "3", "--level0", "--reference"];
+            assert!(!runtime_of(&level0).counts_up());
         }
         assert!(parse(&args(&["run", "--eval", "3", "--gc-placement", "wide"])).is_err());
         assert_eq!(
@@ -4308,8 +4352,9 @@ mod tests {
     }
 
     /// ADR-036 B.1, B.8 (slice WS-J1a): `--jit on|off` for `run`, `test`, `serve`, `mcp` and
-    /// `verify --fixpoint`, before the command and after it; `on` needs the parallel executor —
-    /// with the reference executor, the default or `--reference`, a usage error. Since slice
+    /// `verify --fixpoint`, before the command and after it; `on` needs the parallel executor,
+    /// which `run` and `serve` have by default (D269) — with the reference executor, the others'
+    /// default or `--reference`, a usage error. Since slice
     /// WS-J5a the parallel executor runs the JIT by default, and C.1's notice follows
     /// `jit_refusal_reported`; under either Level 0 form no session runs it, and so none makes a
     /// code region (D.4 (b); slice WS-J5a's review).
@@ -4335,6 +4380,7 @@ mod tests {
             &["mcp"],
             &["verify", "corpus", "k.mtimage", "--fixpoint"],
         ] {
+            let all_cores = matches!(command[0], "run" | "serve");
             for words in [[command, on].concat(), [on, command].concat()] {
                 let runtime = runtime_of(&words);
                 assert_eq!(runtime.jit, Some(true), "{words:?}");
@@ -4347,9 +4393,12 @@ mod tests {
             assert!(!off.jit(), "{command:?}: `--jit off`, the opt-out");
             assert!(!off.jit_asked());
             assert_eq!(runtime_of(command).jit, None, "{command:?}");
-            assert!(
-                !runtime_of(command).jit(),
-                "the reference executor never compiles"
+            let plain = runtime_of(&[command, &["--reference"]].concat());
+            assert!(!plain.jit(), "the reference executor never compiles");
+            assert_eq!(
+                runtime_of(command).jit(),
+                all_cores && std::env::var("MANYTALK_JIT").as_deref() != Ok("off"),
+                "{command:?}"
             );
             // ADR-036 F, D164 (2) (slice WS-J5a): the parallel executor without `--jit` runs the
             // JIT by default, unless the environment says `MANYTALK_JIT=off`; nothing was asked.
@@ -4382,8 +4431,17 @@ mod tests {
             for words in [
                 [command, &["--jit", "on"]].concat(),
                 [&["--jit", "on"], command].concat(),
+            ] {
+                if all_cores {
+                    assert!(runtime_of(&words).jit(), "{words:?}");
+                } else {
+                    assert_eq!(parse(&args(&words)).unwrap_err(), refused, "{words:?}");
+                }
+            }
+            for words in [
                 [command, &["--jit", "on", "--reference"]].concat(),
                 [&["--reference"], command, &["--jit", "on"]].concat(),
+                [command, &["--workers", "2", "--jit", "on", "--reference"]].concat(),
             ] {
                 assert_eq!(parse(&args(&words)).unwrap_err(), refused, "{words:?}");
             }
@@ -4434,6 +4492,87 @@ mod tests {
             .is_err(),
             "the build runs no session"
         );
+    }
+
+    /// The administrator's decision D269: without an option `run` and `serve` take the parallel
+    /// executor on all cores, with compiled code; `test`, `mcp` and `verify --fixpoint` keep the
+    /// reference executor. `--reference` is the way back for `run` and `serve`, and so is a
+    /// `--seed` alone, whose order only the reference executor repeats; an option that names the
+    /// executor counts more than a seed, before it or after it.
+    #[test]
+    fn run_and_serve_take_all_cores_by_default() {
+        let runtime_of = |words: &[&str]| match parse(&args(words)) {
+            Ok(Command::Run(r)) => r.runtime,
+            Ok(Command::Test(t)) => t.runtime,
+            Ok(Command::Serve(s)) => s.runtime,
+            Ok(Command::Mcp(m)) => m.runtime,
+            Ok(Command::Verify {
+                fixpoint: Some(f), ..
+            }) => f.runtime,
+            other => panic!("{words:?}: {other:?}"),
+        };
+        let all_cores = ExecutorMode::Parallel {
+            workers: crate::session::default_workers(),
+        };
+        for command in [
+            &["run", "--eval", "3"][..],
+            &["run", "k.mtimage"],
+            &["run", "--project", "p", "--no-step-limit", "--eval", "3"],
+            &["serve"],
+            &["serve", "--project", "p"],
+            &["serve", "--project", "p", "--mcp"],
+        ] {
+            assert_eq!(runtime_of(command), RuntimeOptions::on_all_cores());
+            assert_eq!(runtime_of(command).executor, all_cores, "{command:?}");
+            for (option, executor) in [
+                (&["--parallel"][..], all_cores),
+                (&["--workers", "3"], ExecutorMode::Parallel { workers: 3 }),
+                (&["--reference"], ExecutorMode::Reference),
+                (&["--seed", "7"], ExecutorMode::Reference),
+                (&["--seed", "7", "--parallel"], all_cores),
+                (
+                    &["--workers", "3", "--seed", "7"],
+                    ExecutorMode::Parallel { workers: 3 },
+                ),
+                (&["--seed", "7", "--reference"], ExecutorMode::Reference),
+                (&["--workers", "3", "--reference"], ExecutorMode::Reference),
+                (
+                    &["--reference", "--workers", "3"],
+                    ExecutorMode::Parallel { workers: 3 },
+                ),
+                (&["--level0"], all_cores),
+            ] {
+                for words in [[command, option].concat(), [option, command].concat()] {
+                    assert_eq!(runtime_of(&words).executor, executor, "{words:?}");
+                }
+            }
+            // A seed before the command and an executor after it, and the other way round.
+            let seeded = [&["--seed", "7"][..], command, &["--parallel"]].concat();
+            assert_eq!(runtime_of(&seeded).executor, all_cores, "{seeded:?}");
+            assert_eq!(runtime_of(&seeded).seed, 7);
+            let named = [&["--parallel"][..], command, &["--seed", "7"]].concat();
+            assert_eq!(runtime_of(&named).executor, all_cores, "{named:?}");
+            for words in [
+                [command, &["--seed", "7", "--jit", "on"]].concat(),
+                [&["--jit", "on", "--seed", "7"], command].concat(),
+            ] {
+                assert_eq!(
+                    parse(&args(&words)).unwrap_err(),
+                    "`--jit on` needs the parallel executor (`--parallel` or `--workers <n>`): \
+                     `--seed` alone asks for the reference executor, which runs no compiled code",
+                    "{words:?}"
+                );
+            }
+        }
+        for command in [
+            &["test"][..],
+            &["mcp"],
+            &["mcp", "--project", "p"],
+            &["verify", "corpus", "k.mtimage", "--fixpoint"],
+        ] {
+            assert_eq!(runtime_of(command), RuntimeOptions::default());
+            assert_eq!(runtime_of(command).executor, ExecutorMode::Reference);
+        }
     }
 
     /// Slice WS-K80 (D185; ADR-036 A.4 as amended): `--jit-code-limit SIZE` for the session
@@ -4587,7 +4726,15 @@ mod tests {
         // Question 7: under the reference executor with a Level 0 form copies keep one thread and
         // a compaction takes the collection's; the parallel executor's copies take them too.
         let config = |words: &[&str]| runtime_of(words).heap_config();
-        let level0 = ["run", "--eval", "3", "--gc-threads", "8", "--level0"];
+        let level0 = [
+            "run",
+            "--eval",
+            "3",
+            "--gc-threads",
+            "8",
+            "--level0",
+            "--reference",
+        ];
         let copying = config(&level0);
         assert_eq!((copying.copy_threads, copying.serial_copies), (1, true));
         let compacting = config(&[&level0[..], always].concat());
@@ -5083,14 +5230,11 @@ mod tests {
                 }
                 for words in [[command, option].concat(), [option, command].concat()] {
                     let runtime = runtime_of(&words);
-                    // `--reference` is the default executor: it parses and changes nothing.
-                    if option[0] != "--reference" {
-                        assert_ne!(
-                            runtime,
-                            runtime_of(command),
-                            "{words:?} changes the session"
-                        );
-                    }
+                    assert_ne!(
+                        runtime,
+                        runtime_of(command),
+                        "{words:?} changes the session"
+                    );
                 }
             }
         }

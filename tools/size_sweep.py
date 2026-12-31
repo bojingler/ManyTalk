@@ -378,7 +378,7 @@ def run_point(args, salt: str, point: str) -> dict:
             record["image_bytes"] = image.stat().st_size
             opens = [
                 run_timed(
-                    [str(args.manytalk), "run", "--image", str(image), "--eval", "0"],
+                    [str(args.manytalk), "run", "--reference", "--image", str(image), "--eval", "0"],
                     work / "open.log",
                     args.leg_limit,
                 )
@@ -387,7 +387,7 @@ def run_point(args, salt: str, point: str) -> dict:
             record["open_seconds"] = min(o["seconds"] for o in opens)
             if args.probes:
                 probe = run_timed(
-                    [str(args.manytalk), "run", "--image", str(image), "--eval", PROBES],
+                    [str(args.manytalk), "run", "--reference", "--image", str(image), "--eval", PROBES],
                     work / "probes.log",
                     args.leg_limit,
                 )

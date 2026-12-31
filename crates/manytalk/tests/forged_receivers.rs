@@ -549,10 +549,10 @@ fn a_forged_failure_description_reconstructs_nothing() {
 /// The runtime options the WS-K40 doits run under: both executors, and both Level 0 forms on the
 /// reference executor and on the parallel one.
 const EXECUTORS_AND_LEVEL0: [&[&str]; 6] = [
-    &[],
+    &["--reference"],
     &["--parallel"],
-    &["--level0"],
-    &["--level0=broad"],
+    &["--reference", "--level0"],
+    &["--reference", "--level0=broad"],
     &["--parallel", "--level0"],
     &["--parallel", "--level0=broad"],
 ];

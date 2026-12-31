@@ -231,7 +231,7 @@ fn an_exception_whose_class_makes_its_text_is_reported_with_it() {
         let said = text(&output.stderr);
         said.lines().skip(1).map(str::to_string).collect::<Vec<_>>()
     };
-    for more in [&[][..], &["--parallel"][..]] {
+    for more in [&["--reference"][..], &["--parallel"][..]] {
         let said = eval("NotEnough signal", more);
         assert_eq!(said.first().unwrap(), "Unhandled NotEnough", "{said:?}");
         assert_eq!(

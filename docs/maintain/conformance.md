@@ -354,7 +354,7 @@ binds such a checkpoint to the owner's role, since every process's resolution ar
 (`tools/level0_diff.py results`), and the trace check reads a log of them from the recorder's build
 (K.2; "The stage-8 gate").
 
-Since M2 slice 1 (ADR-011 A.1) reference mode is the default executor. `manytalk test --seed N`
+Since M2 slice 1 (ADR-011 A.1) reference mode is the default executor of `manytalk test`. `manytalk test --seed N`
 fixes the quantum, the band, the wake order and the yield at an unscripted checkpoint, and
 `--seeds A..B` aggregates over seeds. The corpus harness is `Checkpoint`, `ScheduleScript`,
 `TestCase >> runSchedule:during:` and `RuntimeFaultInjection` (`corpus/System`, `corpus/SUnit`),
@@ -3899,10 +3899,10 @@ without it no run of the gate's or the slices' would inject faults under the par
 **2 `fixpoint-jit-off`**; **3 `statement-parallel-jit-off`** (`statement-parallel-jit-off.json`).
 And **3 `jit-default`** shows that the default ran: `manytalk run` over a loop and a loop inside an
 attempt, each run's counts in a `MANYTALK_JIT_STATS` file in `DIR` (`jit-default-<run>.stats`),
-under `--parallel` without `--jit` — methods compiled, entries and entries into attempts' code above
-0 where rustc's host is `aarch64-apple-darwin` or `x86_64-pc-windows-msvc`, as `scripts/check.sh`
-decides, 0 elsewhere —, under the reference executor and with `--parallel --jit off` (0 both), each
-answering `#(4501500 4501500)` with exit status 0 and none printing C.1's notice that the JIT is
+without an option (since D269, 0.12) and with `--parallel` — methods compiled, entries and entries
+into attempts' code above 0 where rustc's host is `aarch64-apple-darwin` or
+`x86_64-pc-windows-msvc`, as `scripts/check.sh` decides, 0 elsewhere —, with `--reference` and with
+`--parallel --jit off` (0 both), each answering `#(4501500 4501500)` with exit status 0 and none printing C.1's notice that the JIT is
 off. The gate unsets `MANYTALK_JIT`, `MANYTALK_JIT_STRESS`, `MANYTALK_JIT_CODE_BUDGET` and
 `MANYTALK_JIT_STATS` at its start, the stage gates inheriting it, so that no setting of the caller's
 shell decides a run; `scripts/stage5-gate.sh` and `scripts/stage6-gate.sh` unset them too, run

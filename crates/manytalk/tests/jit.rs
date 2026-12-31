@@ -198,7 +198,11 @@ const ANSWERS: &str = "#(6765 #(30 0) 99 #(99 #done) #(-1 35) #(4 40) 1500 #(100
 #[test]
 fn compiled_sends_and_returns_answer_as_the_reference_executor() {
     let doits = send_doits();
-    assert_eq!(run(&[], &[], &doits), ANSWERS, "the reference executor");
+    assert_eq!(
+        run(&["--reference"], &[], &doits),
+        ANSWERS,
+        "the reference executor"
+    );
     let jit = ["--workers", "1", "--jit", "on"];
     let stats = std::env::temp_dir().join(format!("manytalk-jit-stats-{}", std::process::id()));
     let stats_path = stats.to_str().unwrap();
@@ -287,7 +291,11 @@ fn compiled_allocation_is_refused_under_a_sealed_and_a_handed_over_region() {
         "c new run",
     );
     let want = "#(1200 600 600)";
-    assert_eq!(run(&[], &[], &doit), want, "the reference executor");
+    assert_eq!(
+        run(&["--reference"], &[], &doit),
+        want,
+        "the reference executor"
+    );
     let interpreted = ["--workers", "1", "--jit", "off"];
     assert_eq!(run(&interpreted, &[], &doit), want, "--jit off");
     let stats = std::env::temp_dir().join(format!("manytalk-jit-sealed-{}", std::process::id()));
@@ -339,7 +347,7 @@ fn a_level0_session_with_the_jit_on_runs_no_compiled_code() {
                 into: [ :x :y | x + y ] ] future value. 3 perform: #factorial. ((1 to: 4) \
                 parallelCollect: [ :i | (1 to: 300) inject: i into: [ :x :y | x + y ] ]) asArray. \
                 Transaction atomic: [ | var s | s := 0. 1 to: 3000 do: [ :i | s := s + i ]. s ] }";
-    let want = run(&[], &[], doit);
+    let want = run(&["--reference"], &[], doit);
     assert_eq!(
         want, "#(265252859812191058636308480000021 4501500 6 #(45151 45152 45153 45154) 4501500)",
         "the reference executor"
@@ -490,10 +498,10 @@ fn session(command: &str, args: &[&str], env: &[(&str, &str)]) -> (String, Strin
 }
 
 /// ADR-036 F, the administrator's decision D164 (2) (slice WS-J5a, the candidate J5's go/no-go
-/// reads): with neither `--jit` nor `MANYTALK_JIT`, the parallel executor runs the JIT — a loop and
-/// an attempt compiled and entered, where the JIT compiles (macOS on arm64, Windows on x86-64) —,
-/// while the reference executor, every command's default, runs none, with no error and no notice;
-/// `--jit off` and `MANYTALK_JIT=off` are the opt-outs, the option before the environment;
+/// reads): with neither `--jit` nor `MANYTALK_JIT`, the parallel executor — `run`'s default too
+/// (D269) — runs the JIT — a loop and an attempt compiled and entered, where the JIT compiles (macOS
+/// on arm64, Windows on x86-64) —, while the reference executor runs none, with no error and no
+/// notice; `--jit off` and `MANYTALK_JIT=off` are the opt-outs, the option before the environment;
 /// `MANYTALK_JIT=on` beside the reference executor is ignored, as before. Where the JIT is not
 /// built the default runs interpreted without a word (D164 (5): `jit_refusal_reported`), and an
 /// explicit `--jit on` still gives C.1's notice. `manytalk test` takes the same default.
@@ -513,8 +521,8 @@ fn the_default_compiles_under_the_parallel_executor_alone() {
         assert!(!stderr.contains("the JIT is off"), "{what}: {stderr}");
         assert!(!stderr.contains("panicked"), "{what}: {stderr}");
     };
-    // The parallel executor's default: compiled where built, silent where not.
-    for args in [&["--workers", "1"][..], &["--parallel"]] {
+    // `run`'s default and the parallel executor's: compiled where built, silent where not.
+    for args in [&[][..], &["--workers", "1"], &["--parallel"]] {
         let (answer, stderr, status, line) = eval(args, &[]);
         assert_eq!((answer.as_str(), status), (want, 0), "{args:?}: {stderr}");
         quiet(&stderr, &format!("{args:?}"));
@@ -526,11 +534,13 @@ fn the_default_compiles_under_the_parallel_executor_alone() {
             assert_eq!(stat(&line, "compiled"), Some(0), "{args:?}: {line}");
         }
     }
-    // The reference executor, the default executor, and every opt-out: nothing compiled.
+    // The reference executor, also for a seed alone, and every opt-out: nothing compiled.
     for (args, env) in [
-        (&[][..], &[][..]),
         (&["--reference"][..], &[][..]),
-        (&[][..], &[("MANYTALK_JIT", "on")][..]),
+        (&["--seed", "3"][..], &[][..]),
+        (&["--reference"][..], &[("MANYTALK_JIT", "on")][..]),
+        (&["--jit", "off"][..], &[][..]),
+        (&[][..], &[("MANYTALK_JIT", "off")][..]),
         (&["--workers", "1", "--jit", "off"][..], &[][..]),
         (&["--workers", "1"][..], &[("MANYTALK_JIT", "off")][..]),
     ] {

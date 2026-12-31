@@ -16,9 +16,9 @@ from a branch at its tag, since `main` goes on to 0.12. The 0.10 series, the fir
 (D221, D241), ended with 0.10.2 (2026-12-28; D260).
 - **Platforms and formats:** macOS on Apple Silicon and Windows 11 on x86_64; image format 4, bytecode 2,
   runtime layout 16. An image of an earlier format is refused (D201): rebuild it with `manytalk build`.
-- **The JIT** ([ADR-036](adr/ADR-036-jit.md)): on by default wherever the parallel executor runs
-  (`--parallel`, `--workers N`), `--jit off` the opt-out; every command's default executor, the
-  reference executor, stays the interpreter. The §34.4 scaling checks bind with the JIT on from
+- **The JIT** ([ADR-036](adr/ADR-036-jit.md)): on by default wherever the parallel executor runs, for `run` and
+  `serve` without an option (D269), `--jit off` the opt-out; the reference executor, the default of `test`,
+  `mcp` and `verify --fixpoint`, stays the interpreter. The §34.4 scaling checks bind with the JIT on from
   0.9.0 (D206), in the 0.8 series with it off (D172).
 - **The language:** the reference language, stages 1 to 6 under both executors. Restricted Level 0
   (stage 7) is behind `--level0` and broader Level 0 (stage 8) behind `--level0=broad`, each off by
@@ -134,6 +134,8 @@ What is released from `main` from now on is **0.12**. The 0.11 series is repaire
 - an evaluation, in the workspace or over MCP, that waits at its error on request until somebody chooses how it goes on: a restart, a
   value, the message sent again after its method is defined, or giving up (D243, D267);
 - a failed assertion in a child counted as a failure of the test, a real error beside it as an error (D245);
+- `run` and `serve` on all cores and with compiled code without an option, `--reference` the way back (D269; ADR-011's
+  amendment);
 - the first minutes: `manytalk new` (D270), a page that says where to begin, and messages that name no internal document (D269);
 - checks that run at GitHub, where everybody sees them, on Linux, macOS and Windows (D269);
 - the programs of fourteen well-known benchmarks (D269).
@@ -141,8 +143,6 @@ What is released from `main` from now on is **0.12**. The 0.11 series is repaire
 What follows, in this order (D258, D262, D269): the rest of what 0.10.0 leaves; the extensions; then one version with repairs
 alone, and after it the debugger.
 - **what the independent assessment suggested** (D269):
-  - in 0.12, `run` and `serve` on all cores and with compiled code by default, where today both are asked for; `test` keeps the
-    reference executor, whose order repeats. The CHANGELOG says what a program sees of it;
   - in 0.12, well-known benchmarks (Richards, DeltaBlue, those of "Are We Fast Yet"), against Pharo on the same machine, with the
     results published whatever they are. The programs are there ([examples/are-we-fast-yet](../../examples/are-we-fast-yet/README.md)), the
     comparison is not. What they showed first: a Float's result is hashed through big integers, which costs half the time of

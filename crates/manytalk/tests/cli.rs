@@ -765,7 +765,7 @@ fn the_method_caches_sets_are_the_options_then_the_variables_then_the_images() {
     };
     let of_image = methods.div_ceil(8).next_power_of_two().clamp(1024, 16_384);
     assert!(answer.contains(&expected(of_image, false)), "{answer}");
-    for parallel in [&[][..], &["--workers", "3"]] {
+    for parallel in [&["--reference"][..], &["--workers", "3"]] {
         let with = |sets: &'static str| [&["--method-cache-sets", sets], parallel].concat();
         for (options, variable, sets) in [
             (with("64"), None, 64),

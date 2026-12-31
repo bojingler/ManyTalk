@@ -181,10 +181,12 @@ pub const PARALLEL_TIMEOUT: Duration = Duration::from_secs(10);
 /// executor's default of 10 s — before its remaining seeds are stopped and the test fails.
 pub const DEFAULT_TEST_BUDGET: u32 = 20;
 
-/// Which executor runs the processes (ADR-011 A).
+/// Which executor runs the processes (ADR-011 A). Without an option `run` and `serve` take the
+/// parallel executor on all cores ([`RuntimeOptions::on_all_cores`]; the administrator's decision
+/// D269), every other command the reference executor ([`RuntimeOptions::default`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExecutorMode {
-    /// `--reference` (the default): one worker, every decision drawn from the seed.
+    /// `--reference`: one worker, every decision drawn from the seed.
     Reference,
     /// `--parallel` / `--workers N`: `workers` worker threads over the shared heap (the calling
     /// thread is worker 0).
@@ -194,11 +196,11 @@ pub enum ExecutorMode {
     },
 }
 
-/// The default worker count of `--parallel`: the cores minus one, which stays with the
-/// operating system and the blocking-service pool (ADR-011 Evidence) — the processors
-/// `available_parallelism` answers, on Windows those of one processor group (63 on the
-/// administrator's machine of two groups of 64), under [`WORKER_DEFAULT`]'s option (b) every
-/// group's.
+/// The worker count of `--parallel`, and of `run` and `serve` without an option (D269): the cores
+/// minus one, which stays with the operating system and the blocking-service pool (ADR-011
+/// Evidence) — the processors `available_parallelism` answers, on Windows those of one processor
+/// group (63 on the administrator's machine of two groups of 64), under [`WORKER_DEFAULT`]'s
+/// option (b) every group's.
 pub fn default_workers() -> u32 {
     let one = std::thread::available_parallelism().map_or(2, |n| n.get());
     let all = match WORKER_DEFAULT {
@@ -605,9 +607,9 @@ fn env_gc_stress() -> Option<u32> {
 
 /// Whether a session of the parallel executor runs compiled code when neither `--jit` nor
 /// `MANYTALK_JIT` says (ADR-036 F, D164 (2)): off from slice WS-J1a, **on** since slice WS-J5a, the
-/// candidate J5's go/no-go reads, `--jit off` the opt-out. The reference executor — every session
-/// command's default executor — never compiles, whatever this says (B.8): a plain `manytalk run`,
-/// `test`, `serve` or `mcp` stays interpreted, and the JIT comes with `--parallel` or `--workers`.
+/// candidate J5's go/no-go reads, `--jit off` the opt-out. So a plain `manytalk run` or `serve` runs
+/// compiled code (the administrator's decision D269). The reference executor never compiles,
+/// whatever this says (B.8): a plain `test`, `mcp` or `verify --fixpoint` stays interpreted.
 pub const DEFAULT_JIT: bool = true;
 
 /// Whether the session reports, on standard error, that the system gave no code region (ADR-036
@@ -812,8 +814,13 @@ pub struct CopySetting {
 /// What the runtime flags configure (`docs/maintain/development.md`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeOptions {
-    /// `--reference` or `--parallel`/`--workers N`.
+    /// `--reference` or `--parallel`/`--workers N`; without one of them the command's default
+    /// ([`ExecutorMode`]).
     pub executor: ExecutorMode,
+    /// The option that said which executor runs: the last given of `--reference`, `--parallel` and
+    /// `--workers`, or else `--seed`, whose order only the reference executor repeats. `None`: the
+    /// command's default (D269).
+    pub executor_option: Option<&'static str>,
     /// `--seed N`: the seed of every scheduling decision.
     pub seed: u64,
     /// `--seeds A..B`: run each selected test once per seed (`manytalk test`).
@@ -965,6 +972,7 @@ impl Default for RuntimeOptions {
     fn default() -> Self {
         RuntimeOptions {
             executor: ExecutorMode::Reference,
+            executor_option: None,
             seed: DEFAULT_SEED,
             seeds: None,
             timeout: None,
@@ -997,6 +1005,18 @@ impl Default for RuntimeOptions {
 }
 
 impl RuntimeOptions {
+    /// What `run` and `serve` are configured with without an option (the administrator's decision
+    /// D269): the parallel executor with [`default_workers`], and compiled code with it
+    /// ([`jit`](Self::jit)).
+    pub fn on_all_cores() -> RuntimeOptions {
+        RuntimeOptions {
+            executor: ExecutorMode::Parallel {
+                workers: default_workers(),
+            },
+            ..RuntimeOptions::default()
+        }
+    }
+
     /// The seeds a `test` run covers: `--seeds A..B`, or the single `--seed`.
     pub fn seed_range(&self) -> std::ops::RangeInclusive<u64> {
         match self.seeds {

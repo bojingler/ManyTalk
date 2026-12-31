@@ -175,6 +175,7 @@ impl Cli {
         run.limit = options.limit;
         run.command()
             .arg("run")
+            .arg("--reference")
             .arg("--image")
             .arg(&self.image)
             .args(flags)

@@ -231,7 +231,7 @@ pub struct ServeArgs {
     /// `--open` (ADR-021 G.4): launch the default browser on the printed URL. Off by default; the
     /// URL carries the session token (SECURITY.md), so opening it is opt-in.
     pub open: bool,
-    /// The runtime flags.
+    /// The runtime flags; by default [`RuntimeOptions::on_all_cores`] (D269).
     pub runtime: RuntimeOptions,
     /// `--project` and `--kernel` (ADR-035 B): the project's image built afresh and served, the
     /// browser's write-back granted the project's sources root and confined to the application's
@@ -260,7 +260,7 @@ impl Default for ServeArgs {
             assets_dir: None,
             sources_dir: None,
             open: false,
-            runtime: RuntimeOptions::default(),
+            runtime: RuntimeOptions::on_all_cores(),
             project: crate::project::ProjectArgs::default(),
             token_file: None,
             mcp: false,

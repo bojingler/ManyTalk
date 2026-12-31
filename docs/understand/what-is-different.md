@@ -2,10 +2,11 @@
 
 The [README](../../README.md) has this in short. Here is each point with its design record. ManyTalk implements the reference
 language, stages 1 to 6 of its [specification](../../spec/foundation_specification.md) but for
-[known deviations](../maintain/conformance.md#the-staged-conformance-statement-of-manytalk-011), under two executors. The *reference
-executor*, every command's default, interprets, and a seed repeats a run. The *parallel executor* (`--parallel`,
-`--workers N`) runs on several cores and compiles to machine code ([ADR-036](../maintain/adr/ADR-036-jit.md); `--jit off`
-interprets there too).
+[known deviations](../maintain/conformance.md#the-staged-conformance-statement-of-manytalk-011), under two executors. The *parallel
+executor*, that of `manytalk run` and `serve`, uses all cores but one and compiles to machine code
+([ADR-036](../maintain/adr/ADR-036-jit.md); `--jit off` interprets there too). The *reference executor*, that of `manytalk
+test` and `mcp`, runs on one core and interprets, and a seed repeats a run. `--reference` and `--parallel` choose the other
+one ([the command line](../use/cli.md#executors-seeds-and-the-clock)).
 
 - **Ownership-controlled storage.** Possession of a reference and authority to access it are
   separate; every protected access is checked against the current logical process. An owner can lend its children an

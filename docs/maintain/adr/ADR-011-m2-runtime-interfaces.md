@@ -210,7 +210,9 @@ test once per seed and aggregates; every failure message names the seed. The res
 `orders` (scripts completed by the test, recorded by the host from `scheduleInstall`/
 `scheduleUninstall`) and `checkpoints` (names arrived at, for a failing entry). `--reference` is
 the default executor of M2 until slice 2 lands; afterwards the default is `--workers <cores − 1>`
-(the spike's number, Evidence) and `--reference` selects slice 1.
+(the spike's number, Evidence) and `--reference` selects slice 1. *(As built `--reference` stayed the
+default of every command; since D269 the sentence holds for `run` and `serve`: the amendment "`run`
+and `serve` on all cores" at the end.)*
 
 *Amended 2026-11-19 (the command line's grammar; slice WS-K25, `docs/use/cli.md`; the administrator's
 go-ahead of 13:37):* the runtime options — these flags, the capacities and the later sessions'
@@ -4163,8 +4165,8 @@ selection, the exit stress, the verifying binary), and the workloads' and rows' 
 
 **Since slice WS-J5a** (ADR-036 F, the administrator's decision D164 (2); 2026-12-06, the candidate
 J5's go/no-go reads). Under the parallel executor `--jit` defaults to `on` (`MANYTALK_JIT=off` or
-`--jit off` the opt-out); A.1's reference executor stays every command's default executor and runs
-no compiled code, so a session given neither `--parallel` nor `--workers N` is interpreted, without
+`--jit off` the opt-out); A.1's reference executor stays every command's default executor (until D269,
+which gave `run` and `serve` the parallel one) and runs no compiled code, so a session given neither `--parallel` nor `--workers N` is interpreted, without
 an error or a notice, and only an explicit `--jit on` beside it is the usage error above. C.1's
 notice that the JIT is off is given where the session asked for the JIT, or where a system the JIT
 is built for refused its region; where the build makes none (Linux, Windows on arm64) the default
@@ -5289,3 +5291,30 @@ endpoint's waker is set before the endpoint is admitted, for the same reason: a 
 look and the waker would have signalled nobody.
 
 Test: `a_taken_port_is_said_in_one_line`, under both executors.
+
+## Amendment (`run` and `serve` on all cores by default, 2026-12-31)
+
+The administrator's decision D269: without an option `manytalk run` and `serve` use the parallel executor of A.2 with its
+worker count, the hardware threads less one and at least one, and compiled code with it (ADR-036 F). `test`, `mcp` and
+`verify --fixpoint` keep the reference executor of A.1: a test's order repeats, and the plugin's server is D170's.
+
+- **The way back.** `--reference` for any command, as before. `--seed N` alone means it too for `run` and `serve`: a
+  seed is given for an order that repeats, and only the reference executor has one. An option that names the executor
+  counts more than a seed, before it or after it; the last of `--reference`, `--parallel` and `--workers` counts, and
+  `--parallel` keeps the count of an earlier `--workers N` (`RuntimeOptions::executor_option`, `cli::all_cores_by_default`).
+  `--parallel` stays accepted and changes nothing for the two.
+- **`--jit on`** needs no other option for the two any more. It is the usage error of B.8 with `--reference`, with a
+  `--seed` alone, whose message names the seed, and for the other three commands, as before.
+- **`--level0`** follows the command: `run --level0` has helper workers now, and `run --reference --level0` is the
+  deterministic form (ADR-022).
+- **`serve --mcp`** is `serve`: an endpoint that a client attaches to runs in parallel, the one that `mcp` serves over
+  standard input does not.
+- **The count is not divided or capped** where many processes run, nodes on one machine say; `--workers N` does that. The
+  start doesn't suffer from many workers: `run --eval '3 + 4'` took 59 ms with one worker of the reference executor, 63 ms
+  with 15 and 67 ms with 127, a `serve` was ready after 58, 59 and 63 ms and had 75, 79 and 113 MiB (medians of 10, 16
+  hardware threads; indicative, the machine was in use).
+
+Tests: `run_and_serve_take_all_cores_by_default` and `the_jit_setting_is_parsed_and_needs_the_parallel_executor` (the parser),
+`the_default_compiles_under_the_parallel_executor_alone`, `futures_run_and_deadlocks_are_reported_under_either_executor`,
+and `serve`'s tests of silent connections and of a server without descriptors, which failed until the order of the amendment
+above was right. The release gate's step `jit-default` reads the default itself.

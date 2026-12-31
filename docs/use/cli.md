@@ -261,10 +261,10 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 
 | Option | Value | Default | Environment | Commands | Meant for | What it does | Reference |
 |---|---|---|---|---|---|---|---|
-| `--reference` | — | the default | — | all four | test | The deterministic reference executor: one worker, every scheduling decision drawn from the seed | [ADR-011 A.1](../maintain/adr/ADR-011-m2-runtime-interfaces.md) |
-| `--parallel` | — | off | — | all four | use | The parallel executor: the processors less one worker threads (`available_parallelism` − 1) over the shared heap, the real clock; on Windows one processor group's processors less one (63 on two groups of 64), placed by Windows (the administrator's decision D123) | ADR-011 A.2; [ADR-024](../maintain/adr/ADR-024-windows-version.md) (the workers' groups), item 5 |
-| `--workers N` | 1 to 4 096 | the processors − 1 with `--parallel` | — | all four | use | The parallel executor with N worker threads, the calling thread one of them (1: the parallel scheduler on one thread); on Windows the system places them at any count (D123) | ADR-011 A.2; ADR-024 (the workers' groups) |
-| `--seed N` | integer | 1 | — | all four | test | The seed of every scheduling decision under the reference executor; under the parallel one a label of the repetition | ADR-011 A.1 |
+| `--reference` | — | the default of `test`, `mcp` and `verify --fixpoint` | — | all four and `mcp` | test | The deterministic reference executor: one worker, every scheduling decision drawn from the seed, so that the order of the processes repeats; nothing compiled | [ADR-011 A.1](../maintain/adr/ADR-011-m2-runtime-interfaces.md) |
+| `--parallel` | — | the default of `run` and `serve` | — | all four and `mcp` | use | The parallel executor: the processors less one worker threads (`available_parallelism` − 1, at least one) over the shared heap, the real clock, compiled code where there is any; on Windows one processor group's processors less one (63 on two groups of 64), placed by Windows (the administrator's decision D123) | ADR-011 A.2; [ADR-024](../maintain/adr/ADR-024-windows-version.md) (the workers' groups), item 5 |
+| `--workers N` | 1 to 4 096 | the processors − 1, at least 1 | — | all four and `mcp` | use | The parallel executor with N worker threads, the calling thread one of them (1: the parallel scheduler on one thread); on Windows the system places them at any count (D123) | ADR-011 A.2; ADR-024 (the workers' groups) |
+| `--seed N` | integer | 1 | — | all four and `mcp` | test | The seed of every scheduling decision under the reference executor. `run` and `serve` take that executor for it, unless `--parallel` or `--workers` is given too; there it is a label of the repetition | ADR-011 A.1 |
 | `--seeds A..B` | A ≤ B | — | — | `test` | test | Each selected test once per seed, the worst outcome counted | ADR-011 A.1, ADR-022 J row 8 |
 | `--timeout S` | seconds > 0 | none under the reference executor, 10 s under the parallel one, scaled for a large image (slice WS-K77) | — | `test` | test | The wall-clock limit of one test | ADR-011 A.1, A.2 |
 | `--band-weights a,b,c` | three integers | `1,4,16` | — | all four | tune | The weighted round-robin weights of the low, normal and high band | ADR-011 A.1 |
@@ -288,20 +288,62 @@ whose value is unusable is reported on standard error (`manytalk: MANYTALK_GC_TH
 | `--gc-frozen-code on\|off` | `on` or `off` | `on` (since slice WS-FC4; D136) | `MANYTALK_GC_FROZEN_CODE` | all four and `mcp` | use | Whether the load lays the image's code out in a region of its own that no collection copies or traces ([the frozen code region](#the-frozen-code-region)) | [ADR-033 G, H](../maintain/adr/ADR-033-zoning.md); D133, D135, D136 |
 | `--low-latency` | — | off | — | all four and `mcp` | use, an experiment | Engages the process-local young space under every executor, interpreted and compiled: each process allocates its short-lived objects in a local space of its own and collects them without stopping the others; every collection of the heap takes the local spaces, a copy or a compaction alike ([the process-local young space](#the-process-local-young-space)); not with `--level0` (either form) | [ADR-037](../maintain/adr/ADR-037-process-local-young-space.md); D193, D195 |
 | `--gc-local-budget SIZE` | a multiple of `32K` from `32K` to `1024M`, with K or M | `1M` | `MANYTALK_GC_LOCAL_BUDGET` | all four and `mcp` | use | The words a process allocates locally between two of its local collections, under `--low-latency` alone ([the process-local young space](#the-process-local-young-space)) | [ADR-037 A.2](../maintain/adr/ADR-037-process-local-young-space.md); D193 (1) |
-| `--jit on\|off` | `on` or `off` | `on` under the parallel executor (since slice WS-J5a, the candidate of J5's go/no-go; D164 (2)); the reference executor, every command's default, never compiles | `MANYTALK_JIT` | all four and `mcp`, `on` under the parallel executor alone | use | Whether the session runs bytecodes as compiled code between sends, arm64 on macOS and x86-64 on Windows, inside a transaction's attempt too ([the JIT](#the-jit)); `off` the opt-out; beside `--level0` (either form) accepted, and nothing compiled | [ADR-036](../maintain/adr/ADR-036-jit.md); D164, D167 |
+| `--jit on\|off` | `on` or `off` | `on` under the parallel executor, so also for a plain `run` and `serve` (D164 (2), D269); the reference executor never compiles | `MANYTALK_JIT` | all four and `mcp`, `on` under the parallel executor alone | use | Whether the session runs bytecodes as compiled code between sends, arm64 on macOS and x86-64 on Windows, inside a transaction's attempt too ([the JIT](#the-jit)); `off` the opt-out; beside `--level0` (either form) accepted, and nothing compiled | [ADR-036](../maintain/adr/ADR-036-jit.md); D164, D167 |
 | `--jit-code-limit <size>` | a size with `K`, `M` or `G` (powers of 1024), from `16K` to `1024G` (on Windows `4095M`) | `1G` | `MANYTALK_JIT_CODE_LIMIT` | all four and `mcp`, with the JIT on | use | The size the JIT's code region grows up to from its first 64 MiB, below `1G` lowering the default and above it raising it; at the limit a full region waits for its payback alone ([the JIT](#the-jit)); beside `MANYTALK_JIT_CODE_BUDGET` the region keeps the budget's fixed size | [ADR-036](../maintain/adr/ADR-036-jit.md) A.4; D185 |
 | `--method-cache-sets N` | a power of two, 64 to 65 536 | a set per 8 of the image's methods, 1 024 to 16 384, resized as code loads | `MANYTALK_METHOD_CACHE_SETS` | all four and `mcp` | tune | The method cache's sets a worker, two ways of 32 bytes each, fixed for the session: 1 MiB a worker at 16 384, 4 MiB at 65 536 ([the method cache](#the-method-cache)) | [ADR-039 C.2, I](../maintain/adr/ADR-039-method-cache-and-hashed-method-dictionaries.md); D201 (5) |
 | `--zeroed-semispaces` | — (the Windows build only) | off | — | all four | use, on Windows | The heap's two semispaces as zeroed allocations, half the ceiling each, committed at once; the compaction's side tables, committed whole at its first, about 1.1 % of the ceiling, and the frozen code region's words, about 27 MiB, above it | [ADR-027 B.2](../maintain/adr/ADR-027-levers-follow-ups.md), [ADR-034 C.6](../maintain/adr/ADR-034-sliding-compaction.md); D62, D69, D125, D126 |
 
 ### Executors, seeds and the clock
 
-A command's processes run under the **reference executor** by default: one worker, every
-scheduling decision — the quantum while another process is runnable, the band, the order of
-simultaneous wakes, the yield at an unscripted checkpoint — drawn from `--seed N`, so that a run
-replays from its seed. `--parallel`, or `--workers N`, runs the **parallel executor**
-([ADR-011 A.2](../maintain/adr/ADR-011-m2-runtime-interfaces.md)): N worker threads, by default the cores
-less one, over the shared heap; nothing is drawn from the seed, which labels a repetition.
-`--secondary-pool N` configures the secondary pool of `Task execute:on: #secondary` (§6.6): N
+`manytalk run` and `manytalk serve` use the whole machine. Their processes run on several **workers**,
+threads of the operating system over one heap, and methods are compiled to machine code where ManyTalk
+can do that, on macOS on Apple Silicon and on Windows on x86-64. This is the **parallel executor**
+([ADR-011 A.2](../maintain/adr/ADR-011-m2-runtime-interfaces.md)). The **reference executor** is for
+finding mistakes: one worker, nothing compiled, and an order of the processes that repeats. Every
+decision of the scheduler — how long a process runs while another one waits for its turn, whose turn
+comes next — is drawn from a number, the seed.
+
+| Command | Without an option | The other one |
+|---|---|---|
+| `run`, `serve`, also `serve --mcp` | parallel, compiled | `--reference`; `--seed N` for another order, which repeats too |
+| `test`, `mcp`, `verify --fixpoint` | reference, seed 1 | `--parallel`, or `--workers N` |
+
+The last of `--reference`, `--parallel` and `--workers N` counts, and each of them counts more than
+`--seed N`: beside `--parallel` or `--workers` a seed only labels the run.
+
+**What a program sees of several workers:**
+
+- **Another order in every run.** Processes that don't wait for each other run at the same time. Which
+  one is first, whose message an actor gets first and what stands in which line of the Transcript may
+  be different every time. What ManyTalk promises stays: `value` waits, `parallelCollect:` answers in
+  the order of the elements, and the messages and the lines of one process keep their order among
+  themselves.
+- **Mistakes that one worker may never show.** Two processes can't change the same object at the same
+  time; ManyTalk refuses that before it happens. But a program can still count on an order that nobody
+  promised: it looks whether a future is ready instead of waiting for it, say, or starts two
+  transactions and expects the first one to be the first to commit. With one worker this may have gone
+  well every time.
+- **More threads and a little more memory.** On a Mac with 16 hardware threads `run --eval '3 + 4'`
+  takes 4 ms longer than with `--reference`, 60 ms instead of 56, and a server that has just started has
+  4 MiB more, 79 instead of 75.
+- **The report of a deadlock** ends in `(parallel)` instead of the seed.
+
+To find such a mistake, let the order repeat: `run --reference` does the same again and again, as long as
+the program doesn't wait for the clock or the network, and `run --seed 2`, `--seed 3` and so on each
+have an order of their own. In a test, `manytalk test --seeds
+1..100` tries a hundred orders ([below](#test)), and `--parallel` adds the real thing.
+
+**How many workers** there are, unless `--workers N` says so: the hardware threads less one, which stays
+with the operating system and with what waits for files and the network, and at least one.
+
+| Hardware threads | Workers | |
+|---|---|---|
+| 1 or 2 | 1 | one process at a time, compiled; `--workers 2` takes both of two |
+| 4 | 3 | |
+| 16 | 15 | |
+| 128 | 127, on Windows 63 | |
+
+On Linux a limit on the process counts, that of a container or of `taskset`. `--secondary-pool N` configures the secondary pool of `Task execute:on: #secondary` (§6.6): N
 worker threads of its own beside the default pool's under the parallel executor, while the
 reference executor's one worker serves both. **On Windows** `available_parallelism` answers one
 processor group's processors, so the default is that group's less one (63 on the administrator's
@@ -327,7 +369,8 @@ restricted Level 0, off by default: `RuntimeDiagnostics levelZeroMode` answers `
 ([ADR-028 A.2](../maintain/adr/ADR-028-m9-broader-level0.md), slice M9.0) runs broader Level 0, `levelZeroMode`
 answering `#broad`, the continuation running on past stores as a chain of segments released or
 recovered at resolution since slice WS-L2.1 (`mt_interp::level0_chain`). Bare `--level0` stays
-restricted (the administrator's decision D74, item 1). Any other value (`--level0=wide`) is a usage
+restricted (the administrator's decision D74, item 1). `run` and `serve` run it on all cores, as they
+run everything, and `--reference` beside it is the deterministic form. Any other value (`--level0=wide`) is a usage
 error, exit status 2, and `--level-0` is an unknown option. Under `test` and the reference executor
 either form is a deterministic test form, whose outcomes are compared with the same tests' under
 `--reference` without the flag, the oracle (ADR-022 A.2, F.2; ADR-028 A.3); under `serve` every
@@ -790,12 +833,11 @@ slices WS-J1a, WS-J1b and WS-J5a) says whether the session runs compiled code. W
 exit status 2. `run`, `test`, `serve`, `verify --fixpoint` and `mcp` take it, before the command or
 after it.
 
-**What "on by default" means** (D164 (2); slice WS-J5a, the candidate of J5's go/no-go). Every
-session command's default executor is still the reference executor, which never compiles: a plain
-`manytalk run`, `test`, `serve` or `mcp` stays interpreted, and so does the Claude Code plugin's
-server. The JIT comes with the parallel executor — `--parallel` or `--workers N` —, where it is on
-unless `--jit off` or `MANYTALK_JIT=off` says otherwise. Under either Level 0 form nothing is
-compiled (below).
+**What "on by default" means** (D164 (2), D269). The JIT comes with the parallel executor, where it is
+on unless `--jit off` or `MANYTALK_JIT=off` says otherwise: so a plain `manytalk run` or `serve` runs
+compiled code. The reference executor never compiles: with `--reference`, and under a plain `test`,
+`mcp` or `verify --fixpoint`, the session stays interpreted, and so does the Claude Code plugin's
+server. Under either Level 0 form nothing is compiled (below).
 
 - **`off`**: the interpreter alone; the opt-out under the parallel executor, the way back for a
   workload the JIT does not suit and the way to spare its memory (below). Until slice WS-J5a it was
@@ -819,8 +861,9 @@ compiled (below).
   allocated in place, and into any other through the interpreter's store, which records the old
   contents for a rollback; its sends go through their inline caches or the interpreter's own send
   in the attempt's mode. **An explicit `on` needs
-  the parallel executor** (`--parallel` or `--workers N`): with the reference executor, the default
-  or `--reference`, it is a usage error ("`--jit on` needs the parallel executor …"), since the
+  the parallel executor**, which `run` and `serve` have without an option: with the reference executor
+  — `--reference`, a `--seed` alone, or the default of `test`, `mcp` and `verify --fixpoint` — it is a
+  usage error ("`--jit on` needs the parallel executor …"), since the
   reference executor stays the interpreter and the oracle (B.8); there `MANYTALK_JIT=on` is
   ignored, and the default asks for nothing. **Level 0 stays interpreted** (D.4 (b), D164; slice WS-J4): beside `--level0` or
   `--level0=broad` the session runs with no compiled code and no notice of its own — every
@@ -840,8 +883,7 @@ code (C.3) —, under the default too; where this release builds no JIT — Wind
 x86-64, Linux — it appears only when the session asked for the JIT (`--jit on`, `MANYTALK_JIT=on`),
 and the default runs interpreted without a word (D164 (5); slice WS-J5a).
 
-**Its memory.** A session that runs the JIT — every parallel session by default since slice
-WS-J5a — makes its code region before anything runs: since slice WS-K80 (the administrator's
+**Its memory.** A session that runs the JIT — every parallel session by default — makes its code region before anything runs: since slice WS-K80 (the administrator's
 decision D185) the address space of its limit, **`--jit-code-limit <size>`** (1 GiB by default),
 and 4 KiB of trampolines, of which the first 64 MiB are usable. On macOS the pages are committed
 as code is written. On Windows the region is one section backed by the paging file and mapped
@@ -1018,7 +1060,9 @@ could not run, or for an image built with `--no-sources` ("no sources", before a
 `manytalk run --eval <expression> [--image <image>] [runtime options]` loads the image
 ([section 1](#where-the-image-comes-from)), compiles the expression as a doit on `nil`, runs it in a
 fresh process and prints the result's `printString` from inside that process. `manytalk run
-[--image <image>] [<image>]` runs the image's entry point instead.
+[--image <image>] [<image>]` runs the image's entry point instead. The program runs on all cores but one,
+with compiled code; `--reference` runs it on one, in an order that repeats
+([what a program sees of it](#executors-seeds-and-the-clock)).
 
 | Option | What it does |
 |---|---|
@@ -1037,10 +1081,10 @@ fresh process and prints the result's `printString` from inside that process. `m
 
 `Transcript` output is drained before the result is printed, so it comes first, complete and
 ordered per sender. An unhandled exception prints its report on standard error and exits 1; so does
-a deadlock (every process parked), with `deadlock: parked at #x waiting for #y` and the seed; so
-does an expression that does not finish, `step budget exhausted` after 200 million steps of its own
-process (`session::STEP_BUDGET`) — the work its worker runs for others while it waits, a
-`parallelCollect:`'s children, counts none since slice WS-K12 (ADR-028 O.4 item 3) —, unless
+a deadlock (every process parked), with `deadlock: parked at #x waiting for #y` and the seed, or
+`(parallel)`; so does an expression that does not finish, `step budget exhausted` after 200 million
+steps of its own process (`session::STEP_BUDGET`), on whichever worker they ran — the work of other
+processes while it waits, a `parallelCollect:`'s children, counts none (ADR-028 O.4 item 3) —, unless
 `--no-step-limit` lifts the budget. Without `--eval`, an image with no entry point prints so and
 exits 2. On a pre-boot image `run` warns that global services are uninitialised.
 
@@ -1058,8 +1102,8 @@ manytalk run --project <dir> --kernel <corpus> --build-dir <node-dir> --no-step-
 ```
 
 - **`--no-step-limit`** lifts the budget of 200 million steps of the evaluating process's own;
-  nothing else about `run` changes: the executor (the reference one on the monotonic clock, or
-  `--parallel`), the Transcript echoed to standard output as it is written, a result printed
+  nothing else about `run` changes: the executor (the parallel one, or with `--reference` the other),
+  the Transcript echoed to standard output as it is written, a result printed
   after it, the exit statuses. The process keeps no copy of its Transcript in memory, which would
   otherwise grow with every line.
 - **`--build-dir <dir>`** gives each process an image of its own, so that processes started
@@ -1360,7 +1404,9 @@ binds another address, and since slice WS-MC3 it answers only a request whose `H
 it, `127.0.0.1:<port>` or `localhost:<port>` (else 403;
 [ADR-035 D.3](../maintain/adr/ADR-035-claude-code-mcp.md)), and refuses a WebSocket upgrade from another
 `Origin`. Transcript output is shown in the browser,
-not on the terminal.
+not on the terminal. The image runs on all cores but one, with compiled code: evaluations in several
+tabs, and the processes of a program, run at the same time. `--reference` runs them on one, in turn
+([what a program sees of it](#executors-seeds-and-the-clock)).
 
 | Option | What it does |
 |---|---|
@@ -1489,7 +1535,9 @@ attaches to the running image, which a browser tab may share — under `--projec
 code tools write the project's sources root, as the browser does. Standard error names the MCP
 token's file once, `manytalk serve: the MCP endpoint serves http://127.0.0.1:<port>/mcp; its token
 is in <file>`. A project's `.mcp.json` entry for Claude Code, with `manytalk mcp header` as its
-`headersHelper`: [attaching to a running image](claude-code.md#5-attaching-to-a-running-image).
+`headersHelper`: [attaching to a running image](claude-code.md#5-attaching-to-a-running-image). The image
+runs on all cores but one, as under any `serve`, while `manytalk mcp` runs it on one: what an agent
+starts side by side here may end in another order each time, which `--reference` prevents.
 
 - **The MCP token**, a token of its own, made afresh at every start as the page's is, is presented
   only as `Authorization: Bearer <token>` on `/mcp`: a missing or wrong one — the page's among them
@@ -1837,7 +1885,7 @@ declares `<expectsBoundaryRejection>`.
 | `MANYTALK_LOCAL_RETAIN=N` | — | as above | Around every N-th call of a primitive the young space's audit calls safe (`1` every call): no Rust holder outside a local collection's roots names anew a local object of the caller's — its receiver, an argument, what the call allocated (reported and counted as a violation); `0` or unset, none | ADR-037 B.2 |
 | `MANYTALK_LOCAL_FOOTPRINT=N` | — | as above | The footprint bound in budgets (8 by default; 0 none); a malformed value is reported and the defaults kept | ADR-037 D.3; D193 (6) |
 | `MANYTALK_LOCAL_REPORT` | — | every command | The local space's counters as one line `local: <command>: key=value …` as the command returns — `RuntimeDiagnostics localSpace`'s, then the words each rule of the route left global (`global_attempt=` … `global_full=`), the local carves the ceiling refused (`ceiling_refusals=`), the compactions that took the local space (`compactions=`; slice WS-Y4), the out-of-line path's entries (`slow_paths=`), the freezes by what asked them (`freeze_by_<row>=`, the empty ones `freeze_empty_by_<row>=`), the native steps by kind (`native_by_<kind>=`), the words the tag rule kept global by class index (`tag_class_<index>=`) and the domains' ends (`end_frozen=`, `end_debited=`, `orphans_adopted=`, `orphan_words_adopted=`; slice WS-Y3b) —, appended to the file it names, or on standard error for `1` or `stderr`; unset, nothing | ADR-037 |
-| `MANYTALK_JIT` | `--jit` | all four sessions and `mcp`, under the parallel executor (`off` its opt-out from the default `on`, since slice WS-J5a; ignored under the reference executor) | Reported and ignored | ADR-036 B.1, B.8 |
+| `MANYTALK_JIT` | `--jit` | all four sessions and `mcp`, under the parallel executor (`off` its opt-out from the default `on`; ignored under the reference executor) | Reported and ignored | ADR-036 B.1, B.8 |
 | `MANYTALK_JIT_STRESS=exit` | — | all four sessions and `mcp` with the JIT on | Any other value is reported and ignored | ADR-036 B.1 |
 | `MANYTALK_JIT_CODE_BUDGET` | — | all four sessions and `mcp` with the JIT on | Reported and ignored (the region then starts at `64M` and grows, slice WS-K80) | ADR-036 A.4 |
 | `MANYTALK_JIT_CODE_LIMIT` | `--jit-code-limit` | all four sessions and `mcp` with the JIT on | Reported and ignored (the default, `1G`) | ADR-036 A.4; D185 |

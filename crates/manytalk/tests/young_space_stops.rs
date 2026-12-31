@@ -21,7 +21,7 @@ use std::sync::OnceLock;
 
 /// The executors' options: the reference executor, the interpreter, the JIT.
 const EXECUTORS: [&[&str]; 3] = [
-    &[],
+    &["--reference"],
     &["--parallel", "--jit", "off"],
     &["--parallel", "--jit", "on"],
 ];

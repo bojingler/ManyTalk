@@ -98,6 +98,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     a program only if a class of its own defines such a method, and only loops whose block makes no closure. Give the method another name, or put the block into a variable
     ([Messages that the compiler carries out](docs/use/language.md#messages-that-the-compiler-carries-out)).
 
+11. **`manytalk run` and `serve` use all cores and compiled code.** *Without an error.* Both ran on one core and interpreted
+   unless you gave `--parallel`. Now processes run at the same time, and what depends on their order may be different in every
+   run: which future is ready first, which of two messages an actor gets first, which line stands first in the Transcript. A
+   program that counts on such an order without saying so, by looking whether a future is ready instead of waiting for it, for
+   instance, went well every time and may fail now. `value`, `parallelCollect:`, scopes, transactions and the order of one
+   sender's messages are as before. To find such a place, run it with `--reference`, which repeats the old order, and with
+   `--seed 2`, `--seed 3` for others. A script that needs the old behaviour adds `--reference`. One that gives `--seed N`
+   needs no change: a seed without `--parallel` or `--workers` still means one core and an order that repeats. A script that
+   reads the report of a deadlock finds `(parallel)` at its end instead of `(seed 1)`. Several processes on one machine, nodes
+   for instance, each take all cores now: divide them with `--workers N`. `manytalk test` and `manytalk mcp` are as before.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -193,6 +204,13 @@ them now: rename yours.
 
 ### Changed
 
+- **`manytalk run` and `manytalk serve` use all cores but one, and compiled code, without an option** (the administrator's
+  decision D269; ADR-011 and ADR-036 as amended). So does the endpoint of `serve --mcp`. Compiled code is there on macOS on
+  Apple Silicon and on Windows on x86-64. `--reference` runs a program on one core, interpreted, in an order that repeats, and
+  so does `--seed N` alone. `--workers N` sets the number of workers, `--jit off` leaves the compiled code out, and `--parallel`
+  still works and changes nothing for these two. `test`, `mcp` and `verify --fixpoint` keep the order that repeats. The start
+  takes a few milliseconds more: `run --eval '3 + 4'` 63 instead of 59 on a Mac with 16 hardware threads. [What a program sees
+  of it](docs/use/cli.md#executors-seeds-and-the-clock), and "What to change in a program of 0.11".
 - **Messages speak to whoever writes a program** and name no architecture record, decision or work slice any more: those of
   the command line with its help, of the compiler and the reader of class files, of the build, of the browser and the
   MCP endpoint, and the errors that the runtime signals. Many say now what to do: `#future inside a transaction: it could

@@ -1,7 +1,7 @@
 # The constructs and their protocols
 
-Each section lists what an application uses; the examples run under the reference executor with
-seed 1. Every operation that starts work elsewhere has a plain form and one `under:` form taking
+Each section lists what an application uses; the examples answer the same under both executors.
+Every operation that starts work elsewhere has a plain form and one `under:` form taking
 one plan (Capture plans, below); an answer plan and supervision have short forms of their own beside it
 (Answer plans and supervised children, below).
 

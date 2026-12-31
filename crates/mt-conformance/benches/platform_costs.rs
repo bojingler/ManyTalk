@@ -39,8 +39,8 @@
 //!   resolution for its life on Windows (V3).
 //! - `spawn`: one thread spawned and joined; a pool of 15, 63 and 127 (`--pools`) spawned until
 //!   every thread runs, then joined; µs (S4).
-//! - `process`: `manytalk --version`, and `manytalk run --eval '0'` with its image's load, from
-//!   start to exit; ms per start (S4).
+//! - `process`: `manytalk --version`, and `manytalk run --reference --eval '0'` with its image's
+//!   load, from start to exit; ms per start (S4).
 //! - `commit`: first touch through the heap's own semispace — a fresh heap's words written by
 //!   allocation (the zeroed allocation off Windows; on Windows the reservation committed 16 MiB at
 //!   a time, ADR-024 B.6, or the zeroed allocation in the `zeroed-semispaces` build, V4), the other
@@ -1309,7 +1309,7 @@ fn starts(cli: &Cli, arguments: &[&str], count: usize) -> Vec<f64> {
 
 fn process(cli: &Cli, args: &Args, br: &mut Bracketer) {
     let s = Section::start(
-        "process start (ADR-025 B.2 `process`): `manytalk --version`, and `manytalk run --eval '0'` with its image's load, from start to exit",
+        "process start (ADR-025 B.2 `process`): `manytalk --version`, and `manytalk run --reference --eval '0'` with its image's load, from start to exit",
     );
     let image = cli.image.to_string_lossy().into_owned();
     let rows: Vec<(&str, Vec<&str>, usize)> = vec![
@@ -1319,8 +1319,15 @@ fn process(cli: &Cli, args: &Args, br: &mut Bracketer) {
             args.scaled(40).max(4) as usize,
         ),
         (
-            "`manytalk run --image … --eval '0'`",
-            vec!["run", "--image", image.as_str(), "--eval", "0"],
+            "`manytalk run --reference --image … --eval '0'`",
+            vec![
+                "run",
+                "--reference",
+                "--image",
+                image.as_str(),
+                "--eval",
+                "0",
+            ],
             args.scaled(20).max(4) as usize,
         ),
     ];
@@ -1966,6 +1973,7 @@ fn smt_child(args: &Args) {
                             }
                             let out = command
                                 .arg("run")
+                                .arg("--reference")
                                 .arg("--image")
                                 .arg(image)
                                 .arg("--eval")

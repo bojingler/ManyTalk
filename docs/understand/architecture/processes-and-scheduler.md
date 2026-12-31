@@ -160,17 +160,19 @@ The scheduler runs N workers (default cores − 1) over per-worker deques and a 
 queue, with stealing filtered by pool eligibility and three priority bands under weighted
 round-robin. A per-worker `attention` word, polled at sends and backward branches, stops the worker
 at a safepoint for a collection ([part 5](heap-and-collector.md#collection-rounds)), a quiescence or
-a stop. `--reference` replaces this with one deterministic seedable worker and named checkpoints
+a stop. The reference executor replaces this with one deterministic seedable worker and named checkpoints
 (ADR-011 A.2 and its implementation notes).
 
 ### Executors and workers
 
-- **`--reference`** stays the default.
-- **`--parallel`/`--workers N`** select the parallel executor, and with it the JIT, on by default
-  (ADR-036 F; WS-J5a; `--jit off` the opt-out).
+- **`run` and `serve`** take the parallel executor with the hardware threads less one, at least one
+  (`RuntimeOptions::on_all_cores`; D269), and with it the JIT, on by default (ADR-036 F; WS-J5a;
+  `--jit off` the opt-out). `--reference`, or a `--seed` alone, takes the reference executor.
+- **`test`, `mcp`, `verify --fixpoint`** and every session opened without a command line
+  (`RuntimeOptions::default`) take the reference executor; `--parallel` and `--workers N` the other.
 - **What a command sets for a process** it sets before it admits it (`Session::eval_process`): once
   admitted, the process may run on another worker at once.
-- **On Windows** the default is one processor group's processors less one, and Windows places the
+- **On Windows** the default count is one processor group's processors less one, and Windows places the
   workers at every count (D123; `session::WORKER_DEFAULT`; ADR-024's section "Windows' processor
   groups for the workers"; WS-N5). Only the measuring build `worker-groups` gives each worker a
   whole group, the groups' shares proportional to their processors
@@ -207,8 +209,8 @@ See: ADR-011, "Implementation notes (M2 exit)".
 - **Sleeps** end on the scheduler's clock (`mt_sched::Clock`; ADR-011 notes "WS-K3"). The parallel
   executor's clock is the monotonic one. The reference executor's is a virtual clock under
   `manytalk test` and the boot phase: it jumps to the earliest deadline once nothing is runnable and
-  no service operation is pending, so a test's sleeps replay with its seed. Under `manytalk run` and
-  `manytalk serve` it is the monotonic clock, and its idle wait ends at the earliest deadline.
+  no service operation is pending, so a test's sleeps replay with its seed. Under `run --reference`,
+  `serve --reference` and `mcp` it is the monotonic clock, and its idle wait ends at the earliest deadline.
 - **Deadlocks** are reported only while no service operation is pending. An operation stays pending
   until its completion, handed over on a thread of the blocking-service pool (§27.1), has queued
   its process (`Scheduler::service_completed`; ADR-011 notes "WS-K4"). Only the operations a

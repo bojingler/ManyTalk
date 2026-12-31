@@ -1,5 +1,5 @@
 //! `manytalk run`: load (or build) the kernel image, compile an expression into it, run it on
-//! `nil` in a fresh process under the reference executor and print the result's `printString`
+//! `nil` in a fresh process and print the result's `printString`
 //! from inside that process (see [`crate::session`]). The image is expected to be post-boot
 //! (ADR-009); `run` initialises nothing and warns on a pre-boot image. A deadlock (every process
 //! parked, ADR-011 A.1) is reported with its `deadlock:` line and exit status 1. `Transcript`
@@ -7,11 +7,15 @@
 //! drains the service ([`Session::drain_transcript`]) before it prints the result, so the
 //! evaluation's output comes first, complete and ordered per sender.
 //!
-//! `SystemClock sleepMillis:` lasts its duration in real time: the command runs the reference
-//! executor on the monotonic clock ([`Clock::Monotonic`], ADR-011 notes "WS-K3"), as `--parallel`
-//! does, rather than on the virtual clock of `manytalk test`, on which a sleep with nothing else
-//! to run would end at once. The seed still decides every scheduling choice; when a sleep ends
-//! is the clock's.
+//! **The executor.** The parallel one on all cores, with compiled code where the platform has it, so
+//! processes run at the same time and their order is another one in every run (the administrator's
+//! decision D269; [`RuntimeOptions::on_all_cores`]). `--reference`, or `--seed <n>` alone, takes the
+//! reference executor, whose order repeats: one worker, and the seed decides every scheduling choice.
+//!
+//! `SystemClock sleepMillis:` lasts its duration in real time under either: the command runs the
+//! reference executor on the monotonic clock ([`Clock::Monotonic`], ADR-011 notes "WS-K3"), rather
+//! than on the virtual clock of `manytalk test`, on which a sleep with nothing else to run would end
+//! at once. When a sleep ends is the clock's, not the seed's.
 //!
 //! The step budget ([`STEP_BUDGET`](crate::session::STEP_BUDGET), 200 million) counts the
 //! evaluating process's own steps under either executor ([`Session::run_own_bounded`]; ADR-028
@@ -24,7 +28,7 @@
 //!
 //! A node of TESSERA's TM3 is a `run --project … --eval …` whose evaluation serves until the
 //! process is stopped. Two options of `run` make that possible; everything else stays as it is:
-//! the executor (the reference one on the monotonic clock, or `--parallel`), the Transcript echoed
+//! the executor (the parallel one, or with `--reference` the other), the Transcript echoed
 //! to standard output as it is written and drained before a result line, the exit statuses.
 //!
 //! - **`--no-step-limit`** runs the evaluation without the step budget
@@ -96,7 +100,7 @@ use mt_sched::Clock;
 use crate::session::{Outcome, RuntimeOptions, Session, ensure_image};
 
 /// Arguments of `manytalk run`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunArgs {
     /// `--image PATH` or the positional image path.
     pub image: Option<PathBuf>,
@@ -104,7 +108,7 @@ pub struct RunArgs {
     pub eval: Option<String>,
     /// `--project` and `--kernel` (ADR-035 B): the project's image built afresh and run.
     pub project: crate::project::ProjectArgs,
-    /// The runtime flags (`--seed`, ...).
+    /// The runtime flags (`--seed`, ...); by default [`RuntimeOptions::on_all_cores`].
     pub runtime: RuntimeOptions,
     /// `--no-step-limit` (ADR-T01 F row H12, TESSERA's decision T28): the evaluation runs
     /// without [`STEP_BUDGET`](crate::session::STEP_BUDGET), until it answers or the process is
@@ -128,6 +132,24 @@ pub struct RunArgs {
     pub keys_dir: Option<PathBuf>,
     /// `--secrets-dir <dir>`, at most once (H8): the directory of the enrollment secrets, likewise.
     pub secrets_dir: Option<PathBuf>,
+}
+
+impl Default for RunArgs {
+    fn default() -> Self {
+        RunArgs {
+            image: None,
+            eval: None,
+            project: crate::project::ProjectArgs::default(),
+            runtime: RuntimeOptions::on_all_cores(),
+            no_step_limit: false,
+            build_dir: None,
+            connect: Vec::new(),
+            listen: Vec::new(),
+            data_dir: None,
+            keys_dir: None,
+            secrets_dir: None,
+        }
+    }
 }
 
 /// Runs the command.

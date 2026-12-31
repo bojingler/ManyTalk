@@ -1183,7 +1183,7 @@ fn an_actor_cycle_an_evaluation_leaves_does_not_end_the_server() {
     let Some(image) = kernel("cycle-watch") else {
         return;
     };
-    for extra in [&[][..], &["--workers", "2"][..]] {
+    for extra in [&["--reference"][..], &["--workers", "2"][..]] {
         let mut server = Server::start(&image, extra);
         let (port, token) = (server.port, server.token.clone());
         let mut socket = upgrade(port, &token);

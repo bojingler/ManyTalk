@@ -718,8 +718,8 @@ SSH) and treat the tunnel as granting shell-equivalent access.
   mapped twice, a view writable for the compiler and a view executable for the workers, neither
   both. Where the system refuses executable memory — `MAP_JIT` under a hardened runtime without its
   entitlement, Arbitrary Code Guard on Windows — the session runs interpreted, saying so where the
-  session asked for the JIT or the build makes regions. The reference executor, every command's
-  default, a Level 0 session and `--jit off` make no region.
+  session asked for the JIT or the build makes regions. The reference executor (`--reference`, and the
+  default of `test`, `mcp` and `verify --fixpoint`), a Level 0 session and `--jit off` make no region.
 - **The release archive** `manytalk-<version>-macos-arm64.tar.gz` (`scripts/package.sh`) is
   unsigned and not notarised (the administrator's decision D37, question 15); its SHA-256 is
   published beside it (`<archive>.sha256`). Check the digest before you remove the quarantine

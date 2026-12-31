@@ -207,7 +207,7 @@ fn the_option_forms_the_region_and_the_record_reads_it() {
     let Some(image) = kernel("record") else {
         return;
     };
-    for executor in [&[][..], &["--parallel", "--workers", "4"]] {
+    for executor in [&["--reference"][..], &["--parallel", "--workers", "4"]] {
         let (ok, out, err) = run(&image, DOIT, executor, &[]);
         assert!(ok, "{err}");
         assert!(out.contains("#(3000 #(#on "), "the default: {out}");
@@ -317,8 +317,8 @@ fn the_first_collection_falls_where_the_base_puts_it() {
             .parse()
             .expect("the doit answers a count")
     };
-    let base = count(&["--gc-frozen-code", "off"], &[]);
-    let frozen = count(&["--gc-frozen-code", "on"], &[]);
+    let base = count(&["--reference", "--gc-frozen-code", "off"], &[]);
+    let frozen = count(&["--reference", "--gc-frozen-code", "on"], &[]);
     assert!(
         (frozen - base).abs() <= 2,
         "the first collection after {frozen} arrays of 1 000 slots, the base's after {base}"
@@ -326,7 +326,7 @@ fn the_first_collection_falls_where_the_base_puts_it() {
     #[cfg(feature = "frozen-knobs")]
     {
         let retired = count(
-            &["--gc-frozen-code", "on"],
+            &["--reference", "--gc-frozen-code", "on"],
             &[("MANYTALK_FROZEN_FLOOR", "own")],
         );
         assert_eq!(
@@ -730,7 +730,7 @@ fn a_request_reforms_the_region_reclaiming_replaced_code_and_folding_new_code() 
         "collectCodeGarbage",
         "(3 -> 4) value printString",
     );
-    for executor in [&[][..], &["--parallel", "--workers", "4"]] {
+    for executor in [&["--reference"][..], &["--parallel", "--workers", "4"]] {
         let (ok, out, err) = run(
             &image,
             &doit,
@@ -836,7 +836,7 @@ fn a_weak_array_keeps_region_methods_mapped_across_a_re_form() {
         after := RuntimeDiagnostics frozenCode. \
         { (w at: 1) == m. (w at: 2) == p. (w at: 3) == b. (w at: 1) == (String >> #size). \
           ((after at: 9) - (before at: 9)) > 0 }";
-    for executor in [&[][..], &["--parallel", "--workers", "4"]] {
+    for executor in [&["--reference"][..], &["--parallel", "--workers", "4"]] {
         let (ok, out, err) = run(
             &image,
             doit,
@@ -859,7 +859,7 @@ fn a_run_under_gc_stress_with_re_forms_passes() {
     let Some(image) = kernel("stress-reform") else {
         return;
     };
-    for executor in [&[][..], &["--parallel", "--workers", "4"]] {
+    for executor in [&["--reference"][..], &["--parallel", "--workers", "4"]] {
         for compact in ["auto", "always"] {
             let (ok, out, err) = run(
                 &image,
@@ -951,7 +951,7 @@ fn the_verifiers_pass_re_forms_under_gc_stress() {
         return;
     };
     let doit = recompile("Kernel-Processes", 2, "collectCodeGarbage", "3 + 4");
-    for executor in [&[][..], &["--parallel", "--workers", "4"]] {
+    for executor in [&["--reference"][..], &["--parallel", "--workers", "4"]] {
         let (ok, out, err) = run(
             &image,
             &doit,

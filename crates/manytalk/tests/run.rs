@@ -374,38 +374,54 @@ fn pre_boot_images_run_with_a_warning() {
 }
 
 #[test]
-fn futures_run_under_the_reference_executor_and_deadlocks_are_reported() {
+fn futures_run_and_deadlocks_are_reported_under_either_executor() {
     let Some(image) = kernel("futures") else {
         return;
     };
-    expect(&image, "([ 3 + 4 ] future) value", "7");
-    expect(
-        &image,
-        "| a b | a := [ 1 to: 3 do: [ :i | Processor yield ]. 20 ] future. b := [ 22 ] future. a value + b value",
-        "42",
-    );
-    let output = eval(&image, "Checkpoint await: #never");
-    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
-    assert!(
-        stderr(&output).contains("deadlock: process 1 awaiting #never (seed 1)"),
-        "{}",
-        stderr(&output)
-    );
-    // §19.12.8: a supervised child waits at a division by zero for its creator, who waits for somebody
-    // else here. The report names the child.
-    let output = eval(
-        &image,
-        "| child | child := [ 1 / 0 ] futureSupervised. [ child awaitOutcome isFailed ] future value",
-    );
-    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
-    assert!(
-        stderr(&output).contains(
-            "deadlock: process 1 waiting on a future; process 2 waiting on an offer; \
-             process 3 waiting on a future (seed 1)"
-        ),
-        "{}",
-        stderr(&output)
-    );
+    // Without an option the parallel executor runs (the administrator's decision D269), whose report
+    // names no seed.
+    for (executor, ran) in [(&["--reference"][..], "(seed 1)"), (&[][..], "(parallel)")] {
+        let eval = |expression: &str| {
+            let words = [
+                "run",
+                "--image",
+                image.to_str().unwrap(),
+                "--eval",
+                expression,
+            ];
+            manytalk(&[&words[..], executor].concat())
+        };
+        for (expression, answer) in [
+            ("([ 3 + 4 ] future) value", "7\n"),
+            (
+                "| a b | a := [ 1 to: 3 do: [ :i | Processor yield ]. 20 ] future. b := [ 22 ] future. a value + b value",
+                "42\n",
+            ),
+        ] {
+            assert_eq!(stdout(&eval(expression)), answer, "{executor:?}");
+        }
+        let output = eval("Checkpoint await: #never");
+        assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+        assert!(
+            stderr(&output).contains(&format!("deadlock: process 1 awaiting #never {ran}")),
+            "{}",
+            stderr(&output)
+        );
+        // §19.12.8: a supervised child waits at a division by zero for its creator, who waits for
+        // somebody else here. The report names the child.
+        let output = eval(
+            "| child | child := [ 1 / 0 ] futureSupervised. [ child awaitOutcome isFailed ] future value",
+        );
+        assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+        assert!(
+            stderr(&output).contains(&format!(
+                "deadlock: process 1 waiting on a future; process 2 waiting on an offer; \
+                 process 3 waiting on a future {ran}"
+            )),
+            "{}",
+            stderr(&output)
+        );
+    }
     let seeded = manytalk(&[
         "run",
         "--seed",
@@ -452,7 +468,7 @@ fn sleeps_last_their_duration_in_real_time() {
             200,
         ),
     ];
-    for flags in [&[][..], &["--parallel"][..]] {
+    for flags in [&["--reference"][..], &["--parallel"][..]] {
         for (expression, millis) in cases {
             let started = Instant::now();
             let output =
@@ -495,7 +511,7 @@ fn a_one_millisecond_sleep_ends_within_three_milliseconds_on_windows() {
     };
     let image = image.to_str().unwrap();
     let probe = "| t | t := SystemClock monotonicMillis. 50 timesRepeat: [ SystemClock sleepMillis: 1 ]. SystemClock monotonicMillis - t";
-    for flags in [&[][..], &["--parallel"][..]] {
+    for flags in [&["--reference"][..], &["--parallel"][..]] {
         let mut tries = Vec::new();
         while tries.len() < 3 {
             let output =
@@ -544,7 +560,7 @@ fn a_read_only_plan_lends_a_collection_wider_than_the_lease_capacity() {
             "#exhausted",
         ),
     ];
-    for flags in [&[][..], &["--parallel"][..]] {
+    for flags in [&["--reference"][..], &["--parallel"][..]] {
         for (expression, printed) in cases {
             let output = manytalk(
                 &[
@@ -591,7 +607,7 @@ fn a_materialised_frames_stack_slots_keep_nothing_alive() {
     let doit = "| var x step weak | x := OrderedCollection new. weak := WeakArray with: x. \
                 step := [ x ]. x := nil. RuntimeDiagnostics collectGarbage. \
                 { (weak at: 1) isNil. step value isNil }";
-    for flags in [&[][..], &["--workers", "2"][..]] {
+    for flags in [&["--reference"][..], &["--workers", "2"][..]] {
         let output = manytalk(&[&["run", "--image", image, "--eval", doit][..], flags].concat());
         assert!(output.status.success(), "{flags:?}: {}", stderr(&output));
         assert_eq!(stdout(&output), "#(true true)\n", "{flags:?}");
@@ -653,7 +669,7 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
     // one, placed `spread`, with no V₀ and no step (`Ended::OneCore`).
     let counts = topology.cores().min(cores) > 2;
     let uncounted = cores.saturating_sub(1).clamp(1, 16).to_string();
-    for flags in [&[][..], &["--workers", "4"][..]] {
+    for flags in [&["--reference"][..], &["--workers", "4"][..]] {
         let r = run(flags, true);
         if !counts {
             assert_eq!(r[..3], [uncounted.as_str(), "0", "#spread"], "{r:?}");
@@ -736,7 +752,7 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
         "no count-up under --gc-threads"
     );
     for form in ["--level0", "--level0=broad"] {
-        let one = run(&[form], true);
+        let one = run(&[form, "--reference"], true);
         assert_eq!(
             &one[..6],
             &["1", "0", "#spread", "nil", "nil", "0"],
@@ -759,7 +775,7 @@ fn without_the_step_limit_run_answers_as_before() {
         return;
     };
     let image_arg = image.to_str().unwrap();
-    for executor in [&[][..], &["--parallel"][..]] {
+    for executor in [&["--reference"][..], &["--parallel"][..]] {
         let unlimited = |expression: &str| {
             let output = manytalk(
                 &[
@@ -928,7 +944,7 @@ fn a_connect_reaches_own_listeners_and_granted_ports_alone() {
         .unwrap()
         .port()
         .to_string();
-    for executor in [&[][..], &["--parallel"][..]] {
+    for executor in [&["--reference"][..], &["--parallel"][..]] {
         let run = |grants: &[&str], expression: &str| {
             let output = manytalk(
                 &[
@@ -1096,7 +1112,7 @@ fn a_grant_is_for_one_address_in_any_spelling() {
         .unwrap()
         .port();
     let grant = format!("[::1]:{port}");
-    for executor in [&[][..], &["--parallel"][..]] {
+    for executor in [&["--reference"][..], &["--parallel"][..]] {
         let run = |grants: &[&str], expression: &str| {
             let output = manytalk(
                 &[
@@ -1256,8 +1272,8 @@ fn a_plain_byte_passes_on_loopback_and_nowhere_else() {
     {
         let passes = address.is_loopback();
         for (executor, accepting) in [
-            (&[][..], false),
-            (&[][..], true),
+            (&["--reference"][..], false),
+            (&["--reference"][..], true),
             (&["--parallel"][..], false),
             (&["--parallel"][..], true),
         ] {
@@ -1368,7 +1384,10 @@ fn a_data_directory_is_granted_by_data_dir_and_outlives_the_process() {
         refused.starts_with("'false cannot size ") && refused.contains("manytalk run --data-dir"),
         "{refused}"
     );
-    for (index, executor) in [&[][..], &["--parallel"][..]].into_iter().enumerate() {
+    for (index, executor) in [&["--reference"][..], &["--parallel"][..]]
+        .into_iter()
+        .enumerate()
+    {
         let dir = base.join(format!("node-{index}")).join("data");
         let dir_arg = dir.to_str().unwrap();
         let grant = ["--data-dir", dir_arg];
@@ -1510,7 +1529,10 @@ fn key_directories_are_granted_by_name_and_outlive_the_process() {
             && refused.ends_with(" false'\n"),
         "{refused}"
     );
-    for (index, executor) in [&[][..], &["--parallel"][..]].into_iter().enumerate() {
+    for (index, executor) in [&["--reference"][..], &["--parallel"][..]]
+        .into_iter()
+        .enumerate()
+    {
         let (keys, secrets) = (
             base.join(format!("keys-{index}")),
             base.join(format!("secrets-{index}")),
@@ -1762,7 +1784,7 @@ fn the_idle_trigger_collects_once_a_quiet_gap() {
         );
         (stdout(&output).trim().to_string(), stderr(&output))
     };
-    let on = ["--gc-idle", "100:grown10:50:0"];
+    let on = ["--gc-idle", "100:grown10:50:0", "--reference"];
     let collected = "#(1 0 true 1 true true)";
     let none = "#(0 0 false 0 false false)";
     assert_eq!(run(&on, None).0, collected, "the reference executor");

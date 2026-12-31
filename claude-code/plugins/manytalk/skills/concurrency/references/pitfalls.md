@@ -1,8 +1,8 @@
 # Common mistakes, the errors they raise, and the fixes
 
 Every refusal below happens before the operation has any effect: no child, no message, no
-changed cell. The quoted texts are parts of the messages this release prints; the examples run
-under the reference executor with seed 1.
+changed cell. The quoted texts are parts of the messages this release prints; the examples answer
+the same under both executors.
 
 ## The table
 
@@ -127,20 +127,24 @@ slot := region registerRangeOf: parent from: 1 length: 1.
 "=> the plan's footprints overlap"
 ```
 
-The owner's own access while a child holds the borrow, and a second borrow of the same slot:
+The owner's own access while a child holds the borrow, and a second borrow of the same slot (the
+child sleeps until it is cancelled: a short one might have ended, and given the slot back, before the
+owner's next line):
 
 ```smalltalk run
 | region parent slot |
 region := OwnedRegion create.
 parent := region allocateDuring: [ Array new: 1 ].
 slot := region registerRangeOf: parent from: 1 length: 1.
-TaskScope run: [ :scope |
+TaskScope run: [ :scope | | refused |
     scope
-        fork: [ 1 to: 50 do: [ :i | Processor yield ]. parent at: 1 put: #first ]
+        fork: [ SystemClock sleepMillis: 60000. parent at: 1 put: #first ]
         under: (BorrowRequest exclusive: slot).
-    { [ parent at: 1 ] on: AccessSuspended do: [ :e | e return: e class name ].
+    refused := { [ parent at: 1 ] on: AccessSuspended do: [ :e | e return: e class name ].
       [ scope fork: [ parent at: 1 put: #second ] under: (BorrowRequest exclusive: slot) ]
-          on: BorrowConflict do: [ :e | e return: e class name ] } ]
+          on: BorrowConflict do: [ :e | e return: e class name ] }.
+    scope cancel.
+    refused ]
 "=> #(#AccessSuspended #BorrowConflict)"
 ```
 

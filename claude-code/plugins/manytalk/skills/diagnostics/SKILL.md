@@ -72,8 +72,8 @@ server's own session (no regions, the sources writer).
 | `system` | everything at once: the options in effect (executor, workers, seed, Level 0, capacities, heap ceiling, copy threads, compaction), the heap now, collections, compactions, ledger, actor counts, weak references | configuration, memory |
 
 As the plugin starts it, the server runs with the default options — the reference executor (one
-worker, so nothing runs in parallel), Level 0 disabled; `image_info` and `system` say what it runs
-with.
+worker, so nothing runs in parallel), Level 0 disabled; `manytalk serve --mcp` runs the parallel
+executor (hardware threads less one). `image_info` and `system` say what it runs with.
 Every field of every view, with replies as they look: [references/views.md](references/views.md).
 Read it before relying on a field you have not seen.
 
@@ -218,12 +218,13 @@ read-only Arrays by position rather than JSON. The same §31 rule holds: read th
 never decide by them. Read [references/runtime-diagnostics.md](references/runtime-diagnostics.md)
 for the records' layouts before indexing into one.
 
-What the session runs with — the executor, Level 0's mode, the seed (here under `manytalk run`'s
-defaults, as under the plugin's server):
+What the session runs with: `RuntimeDiagnostics workers first` answers the executor, `#reference` in
+the plugin's server and under `manytalk test`, `#parallel` under `manytalk run` and `serve`. Level 0's
+mode and the seed (under `#parallel` a mere label):
 
 ```smalltalk run
-{ RuntimeDiagnostics workers first. RuntimeDiagnostics levelZeroMode. RuntimeDiagnostics seed }
-"=> #(#reference #disabled 1)"
+{ RuntimeDiagnostics levelZeroMode. RuntimeDiagnostics seed }
+"=> #(#disabled 1)"
 ```
 
 Two processes waiting on each other's work, seen through `processes` and `waitChains`: the waiter

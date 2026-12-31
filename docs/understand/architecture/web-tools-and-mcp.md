@@ -487,6 +487,10 @@ and both tokens. The child runs the body over a framed pipe pair:
 `manytalk serve --mcp` routes `POST /mcp` beside the page and `/ws` on the one listener actor
 (ADR-035 C.5, D.3; WS-MC3).
 
+This endpoint runs in the image that `serve` runs, on the parallel executor with compiled code; the one of
+`mcp` runs on the reference executor (D170, D269;
+[part 2](processes-and-scheduler.md#executors-and-workers)).
+
 - **Exchanges.** Each request stays a connection task (`McpHttpExchange`). It checks the protocol
   headers against the body, puts the message on the endpoint's inbox — a queue of many producers
   (the tasks, and the listener's `stop`) and one consumer — with the reference of a reply queue of
