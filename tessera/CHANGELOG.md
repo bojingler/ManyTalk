@@ -104,6 +104,8 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   request that the group's state lacks. It changes nothing any more. Its caller gets `TesseraChangeLost` with the old result, its effects
   are held and never sent, and the home lists it until a person has decided (`TesseraHome lateReport`).
 
+- **The runs of restored groups are judged by the checker written apart** (the history format's version 13).
+
 ### The runs across machines
 
 - **The ports drawn for one machine of an inventory are not drawn for another.** `machines.py` gave each machine's free

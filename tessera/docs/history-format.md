@@ -304,7 +304,8 @@ restoration', and what the administrator decided for the edition after 18):
     a second time.
   - `{"control": "inService", "lineage": 2}`: the home admits work from here on.
 
-  A home that begins in the group commits both, its `fence` with `new`, before its `homeCreate`.
+  A home that begins in the group commits both, its `fence` with `new`, before its `homeCreate`, and its first
+  allocation block after the `fence`, which installs what it may allocate from.
   - `{"control": "complete", "issuer": 1, "runs": [[low, high], ...]}`: proof that the home holds all
     that was admitted under these sessions, which lineage `issuer` issued.
   - `{"control": "notAdmitted", "issuer": 1, "session": n, "key": {"hex": "<digest>"}}`: proof that
@@ -335,7 +336,9 @@ restoration', and what the administrator decided for the edition after 18):
   To every other delivery about a key or a session it says `outcomeUnknown`.
 - **A home of a restored group dispatches nothing** (§6.4.1 L1637: the identifier that orders its dispatches is
   not defined yet). A `journal` or `recipient` event is therefore about an item of a group whose `from` is
-  `null`, and names no lineage.
+  `null`, and names no lineage. No machine of such a group authorizes a dispatch any more once a later
+  lineage is `inService` (§6.4.3). Of the items that a restored home's state holds, one that was `dispatching`
+  there may become `unresolvedDelivery` under the same attempt; no other `outboxControl` is written.
 - `"version": 13`. Everything else is version 12's.
 
 Since TM9 the run of a group that was restored is written in version 13, with the old group's run in the
@@ -979,7 +982,7 @@ clock and shares the identity authority with it. The case writes both as one his
 (`TesseraRestorationCase historyLines`, `TesseraHistoryWriter linesFor:acts:`): events in the order of the clock,
 an old lineage's before a later one's at the same time, then each group's committed log. Two groups run in turns of
 five seconds. An entry that no old machine ever knew to be committed, and that the reconciliation proves to be, stands
-in the old group's log where the new group begins with it.
+in the old group's log, whether the new group begins with it or finds it late.
 
 A simulated world's `historyLines` writes version 12 for its run (TM6's slice 6o): version 11's,
 with the attempt and the time of sending of each call to the recipient, which the world notes as a

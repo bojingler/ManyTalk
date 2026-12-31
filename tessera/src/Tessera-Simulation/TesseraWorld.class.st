@@ -524,6 +524,12 @@ TesseraWorld >> homeOf: aNode [
 ]
 
 { #category : #inspecting }
+TesseraWorld >> recipientMode [
+	"The kind of the run's test recipient, or nil where it has none (useDispatch:seed:)."
+	^ dispatch ifNotNil: [ :each | each mode ]
+]
+
+{ #category : #inspecting }
 TesseraWorld >> homeConfigurations [
 	"Those of the first group's homes, in the order in which they opened, read-only."
 	^ ((self homesOfGroup: 1) collect: [ :each | configurations at: each ]) asArray asReadOnlyCopy
@@ -923,7 +929,7 @@ TesseraWorld >> historyLinesOfVersion: anInteger [
 	"The run as a history in the format's version anInteger: version 1 as the checker read it before TM4's slice 4g, version 2 for one home (TM4), version 3 for every home open in the first group, in the order they opened (TM5's slice 5a4), of its voters and its log (committedLog; TM5's slice 5c), versions 4 and later for every group in which a home is open, by number, each with its voters, its homes in the order they opened and its log (committedLogOfGroup:; TM5's follow-up slice 5j; version 5 slice 5q, which adds the dependency sets; version 9 TM6's slice 6h, which adds the test recipient's mode to the profile). Versions 1 and 2 write the home opened first; before any opened, the world's configuration."
 	| homes writer |
 	writer := TesseraHistoryWriter new version: anInteger; yourself.
-	writer recipient: (dispatch ifNotNil: [ :each | each mode ]).
+	writer recipient: self recipientMode.
 	anInteger >= 4 ifTrue: [
 		^ (writer linesFor: history log: log groups: (((1 to: groupNames size) select: [ :each | (self homesOfGroup: each) notEmpty ]) collect: [ :each |
 			{ each. perGroup. (self homesOfGroup: each) collect: [ :home | configurations at: home ]. self committedLogOfGroup: each } ]) asArray) asReadOnlyCopy ].

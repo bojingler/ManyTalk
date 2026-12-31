@@ -8066,3 +8066,21 @@ An independent reader forced ten faults in slices whose own tests were green. No
   none of them.
 - **For the nodes (slice 9g):** a machine goes on asking for the fences while one of its homes needs them, since a home drops a
   statement that it cannot verify yet; and whoever reconciles reads the old directories after the authority's wait is over.
+
+## Implementation notes: the histories of a restored group and their checker (TM9; 2026-12-31)
+
+- **One history tells both lineages** (the format's version 13, `tessera/docs/history-format.md`): the old group and the new one run side
+  by side on one clock over one authority. The header says from which group and position a group began; the authority's fence and return to
+  service are events; what the homes commit of either, and of reconciliation, are entries (`TesseraHistoryWriter linesFor:acts:`).
+- **The checker was written by another hand from the format and the specification alone** (T27; `tessera_support/oracle/lineages.rs`;
+  `tessera/docs/checker.md`, "Several lineages"): 153 fixtures of the version, 152 rules broken one at a time, each noticed. It knows the
+  whole log of every group, so it knows what each lineage carried out, and judges every answer, proof and `LATE` by that.
+- **What the comparison brought.** The first one rejected 321 of 322 histories, for how they were written: the format did not say that the
+  state a group begins with is its first checkpoint, nor that the fence records the image's proofs again (L1777); the writer left out homes
+  opened later, the recipient's kind, and old entries that only a late reconciliation shows committed. No wrong answer to a caller was
+  among them. Now all are accepted: every restoration case and 300 schedules by chance.
+- **It refuses what it should:** five breaks of the implementation itself. With four the histories are rejected (`denial`, `fenced-incomplete`,
+  `late`, `proof` and others); with the fifth, unread voters taken for voters that lack an entry, the evidence contradicts itself and the runs
+  stop before anybody is answered.
+- **A world remembers how far each group was ever known to be committed.** Its voters forget it when they start again and hear no leader,
+  and the history would then end before the truth does.

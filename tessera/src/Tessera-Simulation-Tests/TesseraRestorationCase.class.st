@@ -34,8 +34,11 @@ TesseraRestorationCase >> timing [
 { #category : #running }
 TesseraRestorationCase >> historyLines [
 	"The runs of all lineages as one history, in the format's version 13, once there are two (TesseraHistoryWriter linesFor:acts:)."
+	| writer |
 	(worlds isNil or: [ worlds size = 1 ]) ifTrue: [ ^ super historyLines ].
-	^ (TesseraHistoryWriter new linesFor: ((1 to: worlds size) collect: [ :i | | one |
+	writer := TesseraHistoryWriter new.
+	writer recipient: (worlds first request: #recipientMode) observation value.
+	^ (writer linesFor: ((1 to: worlds size) collect: [ :i | | one |
 		one := worlds at: i.
 		{ i.
 		(one request: #history) observation value.
