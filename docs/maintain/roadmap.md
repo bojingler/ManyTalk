@@ -165,9 +165,10 @@ of what 0.10.0 leaves; the extensions; then one version with repairs alone, and 
     and the tools; *Understand*, the architecture and, in its own directory, the specification; *Maintain*, the design
     records, the decisions, the measurements and the history;
   - the skills of the plugins are no layer of it: they are made for a coding agent and keep their form;
-  - in this order: the layers and the moves, with the mentions in code and tools; the long pages that mix the layers (`getting-started.md`, `web-tools.md`,
-    `cli.md`, `claude-code.md`) divided; a language reference, and a library reference generated from the class
-    comments; the examples of the first two layers run by `scripts/check.sh`;
+  - done: the layers and the moves, and Learn in ten steps, with the examples of the first two layers run by `scripts/check.sh`;
+  - next: the long pages that still mix the layers (`web-tools.md`, `claude-code.md`, `conformance.md`) divided; the references of
+    the language and of the library completed; four short pages that explain the ideas; and all of Learn read by somebody who does
+    not know ManyTalk;
 - the consolidation of the specification into its nine layers, with its one renumbering (D227, D253);
 - **extensions such as TESSERA**, in this order (D257): a project that names other projects it builds on, where today
   it knows the kernel alone; a skill of the plugin `manytalk` by which Claude proposes TESSERA where it fits, and
