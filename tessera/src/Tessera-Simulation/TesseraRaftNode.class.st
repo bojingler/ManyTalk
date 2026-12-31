@@ -697,9 +697,9 @@ TesseraRaftNode >> deferValidation: aBoolean [
 
 { #category : #fencing }
 TesseraRaftNode >> lowerEligibleTo: anIndex [
-	"A truncation from anIndex + 1: what is eligible in memory goes no further than anIndex, with that entry's term, as my store lowers its record (L1696), so that an index whose entry changes is never named before it is validated again. Without a fence nothing is eligible to lower."
+	"A truncation from anIndex + 1, or a leader's checkpoint in the log's place: what is eligible in memory goes no further than anIndex, with the term that stands there now, as my store lowers its record (L1696), so that an index whose entry changes is never named before it is validated again. Without a fence nothing is eligible to lower."
 	eligible isNil ifTrue: [ ^ self ].
-	eligible first > anIndex ifTrue: [ eligible := { anIndex. store termAt: anIndex } ]
+	eligible first >= anIndex ifTrue: [ eligible := { anIndex. store termAt: anIndex } ]
 ]
 
 { #category : #checkpoints }

@@ -7608,7 +7608,7 @@ field refused the subclass of `Array` already, because it is no value and none o
 A leader's checkpoint through entry c takes the place of a log whose own entry c is of another term. The store set its record of
 eligibility to the cut where it named an entry AFTER c, and not where it named c itself, which then stood there in a term that
 no entry has any more. The next validation writes the record anew; a process that ended before that refused to start (a record
-that names an entry in another term means damage). Both stores set it at the cut too. A store that opens a directory left so
+that names an entry in another term means damage). Both stores set it at the cut too, and so does the voter's memory (`lowerEligibleTo:`). A store that opens a directory left so
 takes the record as one from before the checkpoint, since what a verified checkpoint covers was committed.
 
 ## Implementation notes of slice 9a1 (a voter keeps how far its log is committed; TM9; 2026-12-30)
