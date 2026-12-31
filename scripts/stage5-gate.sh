@@ -125,12 +125,13 @@ soak_filters=(
 # and StructuredPlanTest, whose injection tests no earlier soak ran in that build; since WS-T3.1
 # M6's NestedTransactionTest, whose reservation legs inject, and since WS-X2.1 ChildFailureExportTest,
 # whose reservation leg injects, ADR-020 R.6; and ProjectionAtFurtherBoundariesTest, whose report
-# meets a shortage at a second abort boundary, ADR-016 §3).
+# meets a shortage at a second abort boundary, ADR-016 §3; and FailedChildrenTest, whose child loses its
+# description to a shortage, D245).
 fi_soak_filters=(
     --filter Conformance-Exhaustion --filter ExportProjectionTest --filter ActorTest
     --filter Example29 --filter TransactionFailureTest --filter TaskScopeTest
     --filter ParallelCollectionTest --filter StructuredPlanTest --filter NestedTransactionTest
-    --filter ChildFailureExportTest --filter ProjectionAtFurtherBoundariesTest
+    --filter ChildFailureExportTest --filter FailedChildrenTest --filter ProjectionAtFurtherBoundariesTest
 )
 rust_rows=(--test ledger_rows --test lease_rows --test tx_rows)
 

@@ -421,7 +421,7 @@ jit_off_fi_soak_filters=(
     --filter Conformance-Exhaustion --filter ExportProjectionTest --filter ActorTest
     --filter Example29 --filter TransactionFailureTest --filter TaskScopeTest
     --filter ParallelCollectionTest --filter StructuredPlanTest --filter NestedTransactionTest
-    --filter ChildFailureExportTest --filter TransactionalCollectionTest
+    --filter ChildFailureExportTest --filter FailedChildrenTest --filter TransactionalCollectionTest
     --filter ProjectionAtFurtherBoundariesTest
 )
 

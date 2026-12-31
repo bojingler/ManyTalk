@@ -2062,7 +2062,7 @@ MT_RESULTS=$OUT/rust.json cargo test -p mt-conformance --test ledger_rows --test
 ./target/fi/release/manytalk test --image ... --parallel --seeds 1..$N --filter Conformance-Exhaustion \
     --filter ExportProjectionTest --filter ActorTest --filter Example29 --filter TransactionFailureTest \
     --filter TaskScopeTest --filter ParallelCollectionTest --filter StructuredPlanTest \
-    --filter NestedTransactionTest --filter ChildFailureExportTest \
+    --filter NestedTransactionTest --filter ChildFailureExportTest --filter FailedChildrenTest \
     --filter ProjectionAtFurtherBoundariesTest --coverage -o $OUT/results-fi-soak.json
 MT_RESULTS=$OUT/results-soak.json MT_SOAK_SEEDS=$N cargo test -p mt-conformance --test ledger_rows \
     --test lease_rows --test tx_rows
@@ -2108,7 +2108,8 @@ Slice WS-T3.1 adds M6's `NestedTransactionTest` to the fault-injection soak, who
 reservation legs inject (ADR-020 R.6 soaks it in stage 6's gate as well), and slice WS-X2.1
 `ChildFailureExportTest`, whose reservation leg injects. Since 2026-12-26 the soak also selects
 `ProjectionAtFurtherBoundariesTest`: every allocation of a report that a second abort boundary makes
-again fails once there (§27.6.4).
+again fails once there (§27.6.4). With D245 it selects `FailedChildrenTest`, in which a child loses the
+description of its failure to a shortage.
 
 **Round 1** (WS-D5, 2026-10-20; base 37405c2). The whole suite is 966 tests, 885 passing and 81
 skipped — the 30 of before and the 51 new tests, each with the slices it names —, under each

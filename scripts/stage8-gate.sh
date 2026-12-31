@@ -232,7 +232,7 @@ fi_soak_filters=(
     --filter Conformance-Exhaustion --filter ExportProjectionTest --filter ActorTest
     --filter Example29 --filter TransactionFailureTest --filter TaskScopeTest
     --filter ParallelCollectionTest --filter StructuredPlanTest --filter NestedTransactionTest
-    --filter ChildFailureExportTest --filter TransactionalCollectionTest
+    --filter ChildFailureExportTest --filter FailedChildrenTest --filter TransactionalCollectionTest
     --filter ProjectionAtFurtherBoundariesTest
 )
 # Broader Level 0's package and E-33.6-20's example: the interleaving rows' tests and the checks

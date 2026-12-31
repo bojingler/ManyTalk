@@ -206,7 +206,7 @@ fi_soak_filters=(
     --filter Conformance-Exhaustion --filter ExportProjectionTest --filter ActorTest
     --filter Example29 --filter TransactionFailureTest --filter TaskScopeTest
     --filter ParallelCollectionTest --filter StructuredPlanTest --filter NestedTransactionTest
-    --filter ChildFailureExportTest --filter TransactionalCollectionTest
+    --filter ChildFailureExportTest --filter FailedChildrenTest --filter TransactionalCollectionTest
     --filter ProjectionAtFurtherBoundariesTest
 )
 # Restricted Level 0's package: the two rows' tests and the checks beside the matrix (K.3).
