@@ -1526,11 +1526,13 @@ class WaitLegTests(unittest.TestCase):
     def test_the_page_writes_the_sentences_the_leg_looks_for(self):
         web = Path(__file__).resolve().parents[2] / "web"
         written = {name: (web / name).read_text(encoding="utf-8").replace("\\'", "'") for name in ("app.js", "mt-workspace.js", "mt-inspector.js")}
-        for name, texts in {"mt-workspace.js": (bc.WAIT_LEAD, bc.WAIT_NOT_RUN, bc.WAIT_REFUSED, bc.WAIT_NOT_CONNECTED, bc.WAIT_TIME_UP),
+        for name, texts in {"mt-workspace.js": (bc.WAIT_LEAD, bc.WAIT_NOT_RUN, bc.WAIT_REFUSED, bc.WAIT_TIME_UP, bc.WAIT_AWAY,
+                                                bc.WAIT_OBJECT_REFUSED, bc.WAIT_BORROWS),
                             "app.js": (bc.WAIT_BANNER, bc.WAIT_BANNER_TIME_UP, bc.WAIT_ELSEWHERE),
                             "mt-inspector.js": (bc.WAIT_INSPECTOR,)}.items():
             for text in texts:
                 self.assertIn(f"'{text}'", written[name])
+        self.assertIn(f"`{bc.WAIT_NOT_CONNECTED.replace('%d', '${Math.ceil(client.graceMillis / 1000)}')}`", written["mt-workspace.js"])
 
     def test_a_time_is_read_as_the_page_shows_it(self):
         self.assertEqual([bc.seconds_left(text) for text in ("0:02", "9:58", "1:02:05", None)], [2, 598, 3725, 0])

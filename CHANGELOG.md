@@ -320,6 +320,7 @@ them now: rename yours.
 
 - **A reloaded page shows the end of its evaluation however fast it comes.** When the evaluation ended just as the page
   loaded, its result or its error could arrive before the workspace was there, which then said "Evaluating" or nothing at all.
+  And an outcome that is lost with the connection is told as lost; the reloaded page stayed at "Evaluating".
 
 ### Known limits
 

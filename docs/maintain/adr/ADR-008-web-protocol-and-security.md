@@ -114,8 +114,9 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
   proposal).
   *Amendment (D243, D267, 2026-12-31):* `eval.evaluate` takes `waitAtError`, with which it answers
   `{ waiting }` at an error that leaves a choice, and `eval.choose { number, choice, restart?, sources?,
-  handles? }` says how the evaluation goes on. `session.attached` carries `waiting` while one waits, the
-  push `eval.waiting { waiting, purpose }` tells a page that came later, and two error tags are new,
+  handles? }` says how the evaluation goes on. `session.attached` carries `waiting` and the evaluation's
+  `purpose` while one waits, the push `eval.waiting { waiting, purpose }` tells a page that came later,
+  and two error tags are new,
   `evaluationWaiting` and `evaluationNotWaiting`; every error answered while an evaluation waits carries
   `waiting` too. Only the session that evaluates can choose, and what
   it sends is read as a literal or a handle and never evaluated (ADR-035's notes on it).

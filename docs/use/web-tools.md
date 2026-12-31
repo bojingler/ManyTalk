@@ -784,7 +784,8 @@ The result then appears where it always does: in the status line, in your text f
 Try it with `10 + (1 / 0)`: tick the box, press **Print it**, type `5` and press Return.
 
 Meanwhile you can use every other view, but nothing else can be evaluated or inspected in this tab. If you reload the
-page, the question is there again. If you close the tab, the evaluation gives up after a minute.
+page, the question is there again. If you close the tab, or the page loses its connection for as long, the evaluation
+gives up after a minute.
 
 **You have ten minutes.** To have half an hour, evaluate this in the workspace:
 
@@ -1673,7 +1674,8 @@ read-only, else null; see [files changed on disk](#files-changed-on-disk-and-a-s
 - whether an evaluation of the session runs (a reloaded page shows its workspace busy until
   `eval.completed`);
 - the name of its evaluator actor and the grace period of a detached session in milliseconds;
-- `waiting`, only while an evaluation of the session [waits at its error](#an-evaluation-that-waits-at-its-error).
+- `waiting` and the evaluation's `purpose`, only while an evaluation of the session [waits at its
+  error](#an-evaluation-that-waits-at-its-error).
 
 `eval.completed { result | error, purpose }`: the reply an evaluation started by an earlier
 connection of the session would have had — its `result` or its `error`, with the `purpose` the page
@@ -1829,15 +1831,15 @@ there is to choose are the restarts outside it. Nothing is undone.
 **While it waits**, until one of these ends the wait, the session refuses what needs its evaluator with `evaluationWaiting`: `eval.evaluate`,
 `test.run`, `inspect.*`, `diag.owner` and `lifecycle.regions`, those that were queued behind the evaluation too.
 What was sent before it has run and is answered as always. The session answers everything else. No worker is held.
-After a reload `session.attached` carries `waiting`, and the page can choose. A wait that begins, or goes on, after
+After a reload `session.attached` carries `waiting` and the `purpose`, and the page can choose. A wait that begins, or goes on, after
 the page that asked has gone reaches the next one as the push `eval.waiting { waiting, purpose }`.
 
 Each choice that is taken is a line of the change journal, of kind `choice`, with what was chosen and the text of the
 error; the evaluation's own line follows when it ends. A version of ManyTalk before this one does not know the kind and
 stops reading the journal at such a line: what follows is not recovered there. Take care before you go back to one.
 
-The page asks for it with [**Wait at errors**](#when-an-evaluation-fails-wait-at-errors). It counts the time down itself,
-and it remembers across a reload what the evaluation was asked for, its `purpose`, which `session.attached` does not tell.
+The page asks for it with [**Wait at errors**](#when-an-evaluation-fails-wait-at-errors), and counts the time down itself.
+While it has no connection it shows no time, and after `graceMillis` it says that the evaluation has given up.
 Over MCP a coding agent asks for it with `evaluate` and answers with `answer_evaluation`
 ([Claude Code](claude-code.md#an-evaluation-that-waits-at-its-error)). Such an evaluation belongs to the agent's workspace:
 the page shows it among the processes and can cancel it, and cannot choose for it.
@@ -4969,8 +4971,13 @@ with **Wait at errors**:
   sent again, giving up, which ends in the same words as without the box; an entry that is refused beside its field,
   while the wait goes on and no control has moved;
 - two waits in one evaluation, in the same place; **Print it** and **Inspect it**, the second across a reload, which shows
-  the wait again;
-- an evaluation that runs on after the choice, busy as ever, and a connection that is lost during the wait;
+  the wait again, and both after another tab had the session and where the error came while the page was away;
+- an evaluation that runs on after the choice, busy as ever; a connection that is lost during the wait, for a moment, for
+  longer than the image waits, and together with the reply to a choice;
+- somebody who types as the evaluation ends, or presses Return twice: the text in the editor stays, and so does the
+  class editor in the Browser;
+- twenty waits, an error of 20,000 characters, markup in a program's texts, loans, a double click, an empty entry and an
+  object that the session has dropped;
 - the ends without a choice: the time, set to 2 seconds, seen in the Workspace, from another view and by a page whose
   workspace loads only after the end; and a cancel from the second tab;
 - the missing method, written in the Browser while the evaluation waits, with what **Do it**, the Browser's own evaluation,

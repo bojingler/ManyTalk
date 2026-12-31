@@ -851,17 +851,20 @@ EvaluationWaitTest >> testAChoiceAndACancelAtOneMoment [
 
 { #category : #'tests - ends' }
 EvaluationWaitTest >> testAReloadShowsTheWait [
-	"The page reloads while the evaluation waits: session.attached carries the wait, with the time that is left, and the new connection chooses. A second tab with the session's id takes it over in the same way."
+	"The page reloads while the evaluation waits: session.attached carries the wait, with the time that is left and what the page wanted with the value (its purpose), and the new connection chooses. A second tab with the session's id takes it over in the same way."
 	| waiting var data |
-	waiting := self waiting: (self evaluate: '1 / 0').
+	waiting := self waiting: (self ask: 'eval.evaluate' args: { 'source'. '1 / 0'. 'waitAtError'. true. 'purpose'. 'inspect' }).
 	data := self reload.
 	self assert: (data at: 'evaluating').
+	self assert: 'inspect' equals: (data at: 'purpose').
 	self assert: (waiting at: 'number') equals: ((data at: 'waiting') at: 'number').
 	self assert: (waiting at: 'text') equals: ((data at: 'waiting') at: 'text').
 	data := self reattach.
+	self assert: 'inspect' equals: (data at: 'purpose').
 	self assert: (waiting at: 'number') equals: ((data at: 'waiting') at: 'number').
 	self assert: '5' equals: (self printed: (self choose: 'value' in: (data at: 'waiting') args: #('sources' #('5')))).
-	self deny: (self reload includesKey: 'waiting')
+	data := self reload.
+	#('waiting' 'purpose') do: [ :key | self deny: (data includesKey: key) ]
 ]
 
 { #category : #'tests - ends' }

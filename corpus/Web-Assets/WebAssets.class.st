@@ -232,7 +232,7 @@ WebAssets class >> indexHtml [
 
 { #category : #assets }
 WebAssets class >> appJs [
-	"web/app.js, 38288 bytes, in 5 literals of at most 8192 bytes."
+	"web/app.js, 40061 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
 		'// ManyTalk web tools: the WebSocket client and the page glue (ADR-008).
 //
@@ -303,12 +303,13 @@ const ATTACH_TIMEOUT_MS = 5_000;
 const COMPLETION_WAIT_MS = 1_500;
 const TOKEN_KEY = ''manytalk.sessionToken'';
 const SESSION_KEY = ''manytalk.session'';
-// The wait this tab shows, { number, purpose }: session.attached tells a reloaded page of the wait,
-// but not what the evaluation was asked for (do, print, inspect).
+// Whether this tab shows a wait: a page loaded after its end can say that nobody chose.
 const WAITING_KEY = ''manytalk.waiting'';
 // secondsLeft is rounded up and the end of the time travels a moment: a wait that ends without a
 // choice this close to its time has ended by it.
 const TIME_IS_UP_MS = 2_000;
+// The image notices a closed connection a moment later than the page.
+const AWAY_MARGIN_MS = 1_000;
 // The answers to eval.choose that refuse the choice: the evaluation waits on, or its end is on its way.
 const CHOICE_REFUSED = [''badRequest'', ''evaluationNotWaiting''];
 
@@ -392,26 +393,25 @@ function rememberSession(id) {
   }
 }
 
-/** The wait an earlier page of this tab showed: { number, purpose }, or null. */
-function rememberedWait() {
+/** Whether this tab showed a wait last whose end it has not heard. */
+function remembersWait() {
   try {
-    const kept = JSON.parse(sessionStorage.getItem(WAITING_KEY) || ''null'');
-    return kept && Number.isInteger(kept.number) ? kept : null;
+    return sessionStorage.getItem(WAITING_KEY) !== null;
   } catch {
-    return null;
+    return false;
   }
 }
 
-function rememberWait(wait) {
+function rememberWait(on) {
   try {
-    if (wait === null) {
+    if (on) {
+      sessionStorage.setItem(WAITING_KEY, ''yes'');
+    } else {
 '.
 		'      sessionStorage.removeItem(WAITING_KEY);
-    } else {
-      sessionStorage.setItem(WAITING_KEY, JSON.stringify({ number: wait.number, purpose: wait.purpose }));
     }
   } catch {
-    // Storage unavailable: a reloaded page shows the wait and has forgotten what it was asked for.
+    // Storage unavailable: a page loaded after the wait''s end shows the error alone.
   }
 }
 
@@ -472,6 +472,8 @@ export class MtClient {
   #choice = null;
   #outcome = null;
   #tickTimer = 0;
+  #awayTimer = 0;
+  #graceMillis = 60_000;
   #hasWorked = rememberedWork();
 
   constructor(url) {
@@ -498,6 +500,11 @@ export class MtClient {
   /** Whether an evaluation of this tab''s session runs: one this page asked for, or after a reload one an earlier page did. */
   get evaluating() {
     return this.#evaluation !== null || this.#resumed;
+  }
+
+  /** How long the image keeps a session whose page has gone, and a wait in it, in milliseconds. */
+  get graceMillis() {
+    return this.#graceMillis;
   }
 
   /**
@@ -534,7 +541,7 @@ export class MtClient {
       this.#choice = { id, resolve, reject };
       this.#socket.send(JSON.stringify({ id, op: ''eval.choose'', args: { number: this.#waiting.number, ...choice } }));
       // Its reply may miss this page, and then the evaluation has not ended for want of a choice.
-      rememberWait(null);
+      rememberWait(false);
       this.events.emit(''client.waiting'', this.waiting);
     });
   }
@@ -603,10 +610,19 @@ export class MtClient {
       this.#socket = null;
       clearTimeout(this.#attachTimer);
       this.#session = null;
+      const chosen = this.#choice !== null;
+      if (chosen) {
+        // The choice may have been taken: from here on the evaluation runs, for all this page knows.
+        this.#forgetWait();
+      }
       this.#failPending(''disconnected'', ''the connection to the image closed'');
       if (this.#evaluation !== null) {
         // The session lives on: the evaluation''s outcome comes after the reattach (eval.completed).
         this.#evaluation.detached = true;
+      }
+      if (this.#awayTimer === 0 && (chosen || this.#waiting !== null)) {
+        const left = chosen ? Infinity : Math.max(0, this.#waiting.until - performance.now());
+        this.#awayTimer = setTimeout(() => this.#awayTooLong(), Math.min(this.#graceMillis, left) + AWAY_MARGIN_MS);
       }
       if (this.#state === ''takenOver'') {
         return;
@@ -616,7 +632,8 @@ export class MtClient {
         this.#retryTimer = setTimeout(() => this.connect(), this.#retryMs);
         this.#retryMs = Math.min(this.#retryMs * 2, RECONNECT_MAX_MS);
       } else {
-        this.#giveUpEvaluation(''unauthorized'', ''the image refused the session token'');
+'.
+		'        this.#giveUpEvaluation(''unauthorized'', ''the image refused the session token'');
         this.#setState(''unauthorized'');
       }
     });
@@ -634,8 +651,7 @@ export class MtClient {
   /** In a tab whose session a newer tab took over: connect again presenting the id, which takes the session back. */
   reconnectHere() {
     this.#retryMs = RECONNECT_MIN_MS;
-'.
-		'    this.connect();
+    this.connect();
   }
 
   /** Forget this tab''s session and connect anew: a new session, with its own id. */
@@ -737,39 +753,77 @@ export class MtClient {
   /** session.attached: keep the id (never shown), describe the session, and settle what a new session ends. */
   #attached(data) {
     clearTimeout(this.#attachTimer);
+    clearTimeout(this.#completionTimer);
+    this.#forgetAway();
     if (typeof data.session === ''string'' && data.session !== '''') {
       this.#sessionId = data.session;
       rememberSession(data.session);
     }
-    const { session: _id, waiting, ...visible } = data;
+    const { session: _id, waiting, purpose, ...visible } = data;
+    if (visible.graceMillis > 0) {
+      this.#graceMillis = visible.graceMillis;
+    }
     this.#session = visible;
     if (visible.resumed !== true) {
       // A new session: an evaluation an earlier connection started ended with its session.
       this.#resumed = false;
-      rememberWait(null);
+      rememberWait(false);
       this.#giveUpEvaluation(''sessionEnded'', ''the session this tab belonged to has ended: this is a new session (an evaluation it ran, the inspector\''s objects and the kept regions went with it)'');
     } else if (visible.evaluating === true) {
       if (this.#evaluation === null) {
         this.#resumed = true;
       }
       if (!waiting && this.#waiting !== null) {
-        // The choice whose reply missed this page was taken: the evaluation runs on.
+        // Its time was up meanwhile, and the evaluation is on its way out.
         this.#forgetWait();
+        rememberWait(true);
       }
-    } else if (this.#evaluation !== null && this.#evaluation.detached) {
-      clearTimeout(this.#completionTimer);
-      this.#completionTimer = setTimeout(() => {
-        if (this.#evaluation !== null && this.#evaluation.detached) {
-          this.#settleEvaluation(new MtError(''disconnected'', ''the evaluation ended while the connection was closed, and its answer did not reach this page''));
-        }
-      }, COMPLETION_WAIT_MS);
+    } else if (this.#evaluation !== null ? this.#evaluation.detached : this.#resumed) {
+      this.#completionTimer = setTimeout(
+        () => this.#lose(''the evaluation ended while the connection was closed, and its answer did not reach this page''), COMPLETION_WAIT_MS);
     }
     this.events.emit(''client.evaluating'', this.evaluating);
     this.events.emit(''session.attached'', { ...visible });
     if (waiting) {
-      const shown = this.#waiting ?? rememberedWait();
-      this.#waits(waiting, shown !== null && shown.number === waiting.number ? shown.purpose : null);
+      this.#waits(waiting, purpose ?? null);
     }
+  }
+
+  /** The outcome of the evaluation that ran when the connection closed does not come any more. */
+  #lose(text) {
+    if (this.#evaluation !== null) {
+      this.#settleEvaluation(new MtError(''disconnected'', text));
+    } else if (this.#resumed) {
+      this.#endResumed({ error: { tag: ''disconnected'', text }, purpose: null, waitEnded: null });
+    }
+  }
+
+  #forgetAway() {
+    clearTimeout(this.#awayTimer);
+    this.#awayTimer = 0;
+  }
+
+  /**
+   * The connection has been closed for as long as the image waits for a page to come back, or for a
+   * choice: the evaluation has given up, and this page ends its wait as the image did. Its outcome comes
+   * with the next connection, if there is one. After a choice (no wait is known then) the outcome is not
+   * waited for any longer either, so that the page can be used again.
+   */
+  #awayTooLong() {
+    this.#awayTimer = 0;
+    const wait = this.#waiting;
+    if (wait === null) {
+      this.#lose(''the connection to the image closed'');
+      return;
+    }
+    this.#waitEnded(''away'');
+    const error = { tag: ''evaluationFailed'', text: wait.text, stack: wait.stack };
+    if (this.#evaluation !== null) {
+      this.#settleEvaluation(errorOf(error));
+    } else {
+      this.#endResumed({ error, purpose: wait.purpose, waitEnded: ''away'' });
+    }
+    rememberWait(true);
   }
 
   /** The evaluation stands at its error, or still does: `waiting` is the image''s description of it. */
@@ -782,7 +836,7 @@ export class MtClient {
     }
     const { secondsLeft, ...told } = waiting;
     this.#waiting = { ...told, purpose, until: performance.now() + 1000 * (Number(secondsLeft) || 0) };
-    rememberWait(this.#waiting);
+    rememberWait(true);
     this.events.emit(''client.waiting'', this.waiting);
     this.#tick();
   }
@@ -806,8 +860,9 @@ export class MtClient {
     this.#choice = null;
     const error = message.error ? errorOf(message.error) : null;
     if (error !== null && CHOICE_REFUSED.includes(error.tag)) {
-      if (this.#waiting !== null) {
-        rememberWait(this.#waiting);
+'.
+		'      if (this.#waiting !== null) {
+        rememberWait(true);
         this.events.emit(''client.waiting'', this.waiting);
       }
       choice.reject(error);
@@ -829,7 +884,8 @@ export class MtClient {
   /** The wait is over; whoever shows it hears so. */
   #forgetWait() {
     clearTimeout(this.#tickTimer);
-    rememberWait(null);
+    this.#forgetAway();
+    rememberWait(false);
     if (this.#waiting !== null) {
       this.#waiting = null;
       this.events.emit(''client.waiting'', null);
@@ -858,14 +914,13 @@ export class MtClient {
     this.#setState(''takenOver'');
   }
 
-'.
-		'  /** eval.completed: the outcome of an evaluation an earlier connection of the session started. */
+  /** eval.completed: the outcome of an evaluation an earlier connection of the session started. */
   #completed(data) {
     clearTimeout(this.#completionTimer);
     const error = data.error ? errorOf(data.error) : null;
-    // A choice of this page that is taken brings the end in its own reply, unless the connection
-    // closed under it (sent).
-    const unchosen = this.#waiting !== null ? this.#waiting.sent !== true : rememberedWait() !== null;
+    // A choice of this page that is taken brings the end in its own reply; one that was under way as
+    // the connection closed has left no wait here.
+    const unchosen = this.#waiting !== null || remembersWait();
     const waitEnded = unchosen && error !== null ? this.#reasonOfEnd(error) : null;
     if (waitEnded !== null) {
       this.#waitEnded(waitEnded);
@@ -932,9 +987,6 @@ export class MtClient {
     if (this.#choice !== null) {
       const choice = this.#choice;
       this.#choice = null;
-      if (this.#waiting !== null) {
-        this.#waiting.sent = true;
-      }
       choice.reject(new MtError(tag, text));
     }
   }
@@ -1052,7 +1104,8 @@ function showLowSpace(reading) {
   }
   const live = Number(reading?.liveWords);
   const bound = Number(reading?.boundWords);
-  const share = bound > 0 ? `${Math.floor((100 * live) / bound)} % of the heap''s bound live` : ''the heap near its bound'';
+'.
+		'  const share = bound > 0 ? `${Math.floor((100 * live) / bound)} % of the heap''s bound live` : ''the heap near its bound'';
   text.textContent = state === ''critical''
     ? `Critical: collections in a row freed almost nothing — the image is at its memory bound (${share}). A larger --heap-limit at the next start, or less held in the image, would help.`
     : state === ''low''
@@ -1098,8 +1151,7 @@ if (form && input && status) {
   });
 
   client.events.on(''session.attached'', (session) => {
-'.
-		'    // ADR-035 K6 (b) (slice WS-MV5): a server on a project another process writes serves it read-only.
+    // ADR-035 K6 (b) (slice WS-MV5): a server on a project another process writes serves it read-only.
     showFloor(typeof session.readOnly === ''string'' ? session.readOnly : null, null);
     // ADR-032 E.11.10 (slice WS-LS4): a tab that (re)attaches while the heap is low learns it.
     showLowSpace(session.lowSpace ?? null);
@@ -1234,12 +1286,13 @@ function updateWaitBanner() {
   const text = wait !== null ? ''An evaluation waits at its error'' : waitEnd;
   waitBanner.hidden = text === null || selectedView() === ''workspace'';
   waitBanner.querySelector(''.mt-wait-banner-text'').textContent = text ?? '''';
-  waitBanner.querySelector(''.mt-wait-banner-time'').textContent = wait === null ? '''' : `${timeLeft(wait)} left`;
+  waitBanner.querySelector(''.mt-wait-banner-time'').textContent = wait === null || !client.isConnected ? '''' : `${timeLeft(wait)} left`;
 }
 
 if (waitBanner) {
   client.events.on(''client.waiting'', updateWaitBanner);
   client.events.on(''client.waitTick'', updateWaitBanner);
+  client.events.on(''client.state'', updateWaitBanner);
   client.events.on(''client.waitEnded'', (reason) => {
     waitEnd = WAIT_ENDS[reason] ?? null;
     updateWaitBanner();
@@ -1352,7 +1405,7 @@ customElements.define(''mt-transcript'', MtTranscript);
 
 { #category : #assets }
 WebAssets class >> mtWorkspaceJs [
-	"web/mt-workspace.js, 28784 bytes, in 4 literals of at most 8192 bytes."
+	"web/mt-workspace.js, 31440 bytes, in 4 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-workspace>: a textarea whose selection (or current line) is evaluated by the image.
 // "Do it" (Ctrl/Cmd-D) shows the result''s printString in the status line; "Print it"
@@ -1389,9 +1442,10 @@ WebAssets class >> mtWorkspaceJs [
 // Print it and Inspect it do with the evaluation''s end what they always do, however often it has waited.
 // While it waits nothing else can be evaluated in the session: whoever tries is told so and led here.
 // The editor keeps a fixed height from the first wait until the next evaluation or edit, so that what
-// comes and goes below it moves nothing above.
+// comes and goes below it moves nothing above. And the end of a wait never puts the focus into the editor,
+// where the evaluated text is still selected: whoever types on, or presses Return twice, would replace it.
 
-import { client, selectView, timeLeft } from ''./app.js'';
+import { client, selectedView, selectView, timeLeft } from ''./app.js'';
 import { inspectedObject } from ''./mt-inspector.js'';
 
 const TEXT_KEY = ''manytalk.workspace'';
@@ -1400,6 +1454,7 @@ const TEXT_KEY = ''manytalk.workspace'';
 const GOING_ON_MS = 300;
 const WAIT_LEAD = ''The evaluation waits at this error. Choose how it goes on:'';
 const ENTRY_REFUSED = ''Not taken. Type a number, such as 42, or a text in single quotes, such as \''a text\''. Nothing is evaluated here.'';
+const OBJECT_REFUSED = ''Not taken. This session no longer holds that object: it keeps the 64 that it gave the page last.'';
 // How a wait ended that nobody chose for; what has a sentence of its own in the status line is not here.
 const WAIT_ENDS = {
   time: ''Nobody chose in time, so the evaluation gave up.'',
@@ -1446,6 +1501,11 @@ export function evaluationProblem(error) {
   return error ? error.message || String(error) : ''the evaluation failed'';
 }
 
+/** A text of the image''s as a sentence of its own. */
+function sentence(text) {
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '''' : ''.''}`;
+}
+
 class MtWorkspace extends HTMLElement {
   #textarea = null;
   #status = null;
@@ -1457,7 +1517,9 @@ class MtWorkspace extends HTMLElement {
   #waitTime = null;
   #shownWait = null;
   #rowCount = 0;
+  #waitTimeNote = null;
   #goingOn = 0;
+  #printAt = null;
   #returnFocus = false;
   #buttons = [];
   #unsubscribe = [];
@@ -1490,7 +1552,8 @@ class MtWorkspace extends HTMLElement {
 
   #onAttached(session) {
     if (session && session.resumed && session.evaluating && client.waiting === null) {
-      this.#setStatus(''Evaluating: the evaluation started before this page connected runs on; its answer shows here.'', ''busy'');
+'.
+		'      this.#setStatus(''Evaluating: the evaluation started before this page connected runs on; its answer shows here.'', ''busy'');
     }
   }
 
@@ -1510,8 +1573,7 @@ class MtWorkspace extends HTMLElement {
 
   /** The selected text, or the current line when nothing is selected. */
   selection() {
-'.
-		'    const { value, selectionStart, selectionEnd } = this.#textarea;
+    const { value, selectionStart, selectionEnd } = this.#textarea;
     if (selectionStart !== selectionEnd) {
       return { text: value.slice(selectionStart, selectionEnd), start: selectionStart, end: selectionEnd };
     }
@@ -1537,16 +1599,24 @@ class MtWorkspace extends HTMLElement {
     if (this.#refusedWhileWaiting() || !selection.text.trim() || this.busy) {
       return;
     }
-    const result = await this.#evaluate(selection.text, ''print'');
+    const result = await this.#evaluate(selection.text, ''print'', selection.end);
     if (!result) {
       return;
     }
-    const insertion = ` ${result.printString}`;
+    this.#insertPrint(result.printString, selection.end);
+    if (this.#shownWait === null) {
+      this.#textarea.focus();
+    }
+  }
+
+  /** Print it''s result after the evaluated text, selected. */
+  #insertPrint(printString, at) {
+    const insertion = ` ${printString}`;
     const textarea = this.#textarea;
     const value = textarea.value;
-    textarea.value = value.slice(0, selection.end) + insertion + value.slice(selection.end);
-    textarea.setSelectionRange(selection.end, selection.end + insertion.length);
-    textarea.focus();
+    textarea.value = value.slice(0, at) + insertion + value.slice(at);
+    textarea.setSelectionRange(at, at + insertion.length);
+    this.#printAt = null;
     this.#remember();
   }
 
@@ -1575,17 +1645,24 @@ class MtWorkspace extends HTMLElement {
     document.dispatchEvent(new CustomEvent(''mt-inspect'', {
       detail: { ref: result.object, printString: result.printString, className: result.className },
     }));
-    selectView(''inspector'');
+    // After a wait somebody may be typing in another view by now, which must not go from under them.
+    if (this.#shownWait === null || selectedView() === ''workspace'') {
+      selectView(''inspector'');
+    }
   }
 
-  async #evaluate(source, purpose) {
+  /** `printAt`: where Print it''s result goes, which a reloaded page has to know as well. */
+  async #evaluate(source, purpose, printAt = null) {
     this.#setStatus(''Evaluating'', ''busy'');
     this.#setWarnings([]);
     this.#setStack([]);
     this.#setLead('''');
     const args = { source, purpose };
+    this.#printAt = null;
     if (this.#waitBox.checked) {
       args.waitAtError = true;
+      this.#printAt = printAt;
+      this.#remember();
     }
     this.#shownWait = null;
     try {
@@ -1607,6 +1684,9 @@ class MtWorkspace extends HTMLElement {
     this.#setStatus(evaluationProblem(error), ''error'');
     this.#setWarnings(Array.isArray(error && error.warnings) ? error.warnings : []);
     this.#setStack(error && error.details && Array.isArray(error.details.stack) ? error.details.stack : []);
+    if (error && error.details && typeof error.details.note === ''string'') {
+      this.#setLead(sentence(error.details.note));
+    }
   }
 
   /** The outcome of an evaluation an earlier page of this tab started (eval.completed after a reload). */
@@ -1617,7 +1697,9 @@ class MtWorkspace extends HTMLElement {
     if (data.error) {
       const error = data.error;
       this.#showProblem({ tag: error.tag, message: error.text, warnings: error.warnings, details: error });
-      this.#onWaitEnded(data.waitEnded);
+      if (data.waitEnded) {
+        this.#onWaitEnded(data.waitEnded);
+      }
       return;
     }
     const result = data.result && typeof data.result.printString === ''string'' ? data.result : { printString: String(data.result) };
@@ -1625,6 +1707,11 @@ class MtWorkspace extends HTMLElement {
     this.#setStack([]);
     if (data.purpose === ''inspect'') {
       this.#openInInspector(result);
+      return;
+    }
+    if (data.purpose === ''print'' && this.#printAt !== null) {
+      this.#insertPrint(result.printString, this.#printAt);
+      this.#setStatus('''', ''idle'');
       return;
     }
     this.#setStatus(`${result.printString} — the answer of the evaluation started before this page connected`, ''result'');
@@ -1661,13 +1748,17 @@ class MtWorkspace extends HTMLElement {
     clearTimeout(this.#goingOn);
     this.#setBusy(client.evaluating);
     if (wait === null) {
-      const inside = this.#returnFocus || this.#waitChoices.contains(document.activeElement);
+      const active = document.activeElement;
+      // Where the keys went until now: a control that goes, one that went as the choice was made, or the
+      // editor, which was closed to them.
+      const loses = this.#waitChoices.contains(active) || active === this.#waitLead || active === this.#textarea
+        || (this.#returnFocus && active === document.body);
       this.#waitChoices.replaceChildren();
       this.#waitChoices.hidden = true;
       this.#setLead('''');
       this.#setStack([]);
-      if (inside) {
-        this.#textarea.focus({ preventScroll: true });
+      if (loses) {
+        this.#focusStatus();
       }
       this.#returnFocus = false;
       return;
@@ -1688,10 +1779,12 @@ class MtWorkspace extends HTMLElement {
     }
     this.#keepRoom(true);
     this.#setStatus(wait.text, ''error'');
-    this.#setStack(Array.isArray(wait.stack) ? wait.stack : []);
+'.
+		'    this.#setStack(Array.isArray(wait.stack) ? wait.stack : []);
     this.#setWarnings([]);
     this.#waitChoices.hidden = false;
     this.#setLead(WAIT_LEAD);
+    this.#waitTimeNote.hidden = false;
     this.#showTime(wait);
     if (this.#returnFocus) {
       this.#returnFocus = false;
@@ -1707,13 +1800,26 @@ class MtWorkspace extends HTMLElement {
     }
   }
 
-  /** While the connection is closed nothing can be chosen; the wait comes back with it. */
+  #focusStatus() {
+    this.#status.tabIndex = -1;
+    this.#status.focus({ preventScroll: true });
+    // What an input method or a dictation commits goes to the selection, which stays in the editor.
+    getSelection()?.removeAllRanges();
+  }
+
+  /**
+   * While the connection is closed nothing can be chosen. The image waits for the page to come back, and
+   * not for long, whatever time the wait had left: the client ends it then (client.waitEnded).
+   */
   #onConnection() {
     if (client.waiting === null) {
       return;
     }
     this.#waitChoices.disabled = true;
-    this.#setLead(''Not connected to the image: you can choose again as soon as the connection is back.'');
+    if (this.#waitTimeNote !== null) {
+      this.#waitTimeNote.hidden = true;
+    }
+    this.#setLead(`Not connected to the image. It waits at most ${Math.ceil(client.graceMillis / 1000)} seconds for this page to come back; then the evaluation gives up.`);
   }
 
   #setLead(text) {
@@ -1749,8 +1855,7 @@ class MtWorkspace extends HTMLElement {
     }
   }
 
-'.
-		'  /** Do it, Print it or Inspect it while an evaluation waits: says why it doesn''t run, and leads to the choices. */
+  /** Do it, Print it or Inspect it while an evaluation waits: says why it doesn''t run, and leads to the choices. */
   #refusedWhileWaiting() {
     if (client.waiting?.choosing !== false) {
       return false;
@@ -1760,11 +1865,14 @@ class MtWorkspace extends HTMLElement {
     return true;
   }
 
+  /** The focus on the question or, once the evaluation has ended, on what is said of its end. */
   #leadToWait = () => {
-    if (client.waiting !== null) {
-      this.#waitLead.focus({ preventScroll: true });
-      this.#waitChoices.scrollIntoView({ block: ''nearest'' });
+    if (this.#waitLead.textContent === '''') {
+      this.#focusStatus();
+      return;
     }
+    this.#waitLead.focus({ preventScroll: true });
+    this.#waitChoices.scrollIntoView({ block: ''nearest'' });
   };
 
   /** What there is to choose, in the order in which it is offered. */
@@ -1801,6 +1909,7 @@ class MtWorkspace extends HTMLElement {
     this.#waitTime = document.createElement(''span'');
     this.#waitTime.className = ''mt-workspace-wait-time'';
     time.append(this.#waitTime);
+    this.#waitTimeNote = time;
     giveUp.append(time);
     rows.push(giveUp);
     if (wait.borrows > 0) {
@@ -1887,7 +1996,8 @@ class MtWorkspace extends HTMLElement {
     this.#returnFocus = this.#waitChoices.contains(document.activeElement);
     try {
       await client.choose(choice);
-    } catch (error) {
+'.
+		'    } catch (error) {
       if (!row.isConnected) {
         return;
       }
@@ -1907,8 +2017,7 @@ class MtWorkspace extends HTMLElement {
         field.select();
         refusal.textContent = ENTRY_REFUSED;
       } else {
-        const text = error.message || String(error);
-        refusal.textContent = text.charAt(0).toUpperCase() + text.slice(1);
+        refusal.textContent = error.tag === ''badRequest'' && choice.handles ? OBJECT_REFUSED : sentence(error.message || String(error));
         row.querySelector(''button'').focus();
       }
       refusal.scrollIntoView({ block: ''nearest'' });
@@ -1956,8 +2065,10 @@ class MtWorkspace extends HTMLElement {
       if (this.#waitBox.checked) {
         kept.waitAtErrors = true;
       }
-'.
-		'      sessionStorage.setItem(TEXT_KEY, JSON.stringify(kept));
+      if (this.#printAt !== null) {
+        kept.printAt = this.#printAt;
+      }
+      sessionStorage.setItem(TEXT_KEY, JSON.stringify(kept));
     } catch {
       // Storage unavailable: the text lives for this page only.
     }
@@ -2007,11 +2118,13 @@ class MtWorkspace extends HTMLElement {
     this.#textarea.addEventListener(''keydown'', (event) => this.#onKeyDown(event));
     this.#textarea.addEventListener(''input'', () => {
       this.#keepRoom(false);
+      this.#printAt = null;
       this.#remember();
     });
     const saved = rememberedText();
     if (saved !== null) {
       this.#waitBox.checked = saved.waitAtErrors === true;
+      this.#printAt = Number.isInteger(saved.printAt) && saved.printAt <= saved.text.length ? saved.printAt : null;
       this.#textarea.value = saved.text;
       const start = Number.isInteger(saved.start) ? Math.min(saved.start, saved.text.length) : saved.text.length;
       const end = Number.isInteger(saved.end) ? Math.min(Math.max(saved.end, start), saved.text.length) : start;
@@ -13246,7 +13359,7 @@ customElements.define(''mt-system'', MtSystem);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 45033 bytes, in 6 literals of at most 8192 bytes."
+	"web/style.css, 45316 bytes, in 6 literals of at most 8192 bytes."
 	^ (self join: {
 		'/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
@@ -13530,6 +13643,7 @@ body {
 .mt-workspace-text:focus-visible,
 .mt-workspace-choice-field:focus-visible,
 .mt-workspace-wait-lead:focus-visible,
+.mt-workspace-status:focus-visible,
 .mt-transcript-output:focus-visible,
 .mt-list:focus-visible,
 .mt-browser-text:focus-visible,
@@ -13674,6 +13788,11 @@ mt-workspace[data-room="kept"] .mt-workspace-stack {
   max-height: 9em;
 }
 
+mt-workspace[data-room="kept"] .mt-workspace-status {
+  max-height: 7em;
+  overflow-y: auto;
+}
+
 mt-workspace .mt-button[aria-disabled="true"] {
   opacity: 0.5;
 }
@@ -13712,6 +13831,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
 
 .mt-workspace-choice .mt-button {
   max-width: 100%;
+  max-height: 7em;
+  overflow-y: auto;
   text-align: left;
   overflow-wrap: anywhere;
 }
@@ -13725,6 +13846,10 @@ mt-workspace .mt-button[aria-disabled="true"] {
   background: var(--mt-bg);
   color: var(--mt-fg);
   font: 13px/1.5 var(--mt-mono);
+}
+
+.mt-workspace-choice-field:disabled {
+  opacity: 0.5;
 }
 
 .mt-workspace-choice-field[aria-invalid="true"] {
@@ -13785,7 +13910,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
     min-height: 0;
   }
 
-  mt-workspace[data-room="kept"] .mt-workspace-stack {
+  mt-workspace[data-room="kept"] .mt-workspace-stack,
+  mt-workspace[data-room="kept"] .mt-workspace-status {
     max-height: 5.6em;
   }
 }
@@ -14049,7 +14175,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
 .mt-browser-marker {
   margin: 0;
   padding: 6px 12px;
-  border-top: 1px solid var(--mt-border);
+'.
+		'  border-top: 1px solid var(--mt-border);
   background: color-mix(in srgb, var(--mt-error) 10%, transparent);
   color: var(--mt-error);
   font: 13px/1.5 var(--mt-mono);
@@ -14059,8 +14186,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
 }
 
 .mt-browser-warnings {
-'.
-		'  border-top: 1px solid var(--mt-border);
+  border-top: 1px solid var(--mt-border);
 }
 
 .mt-browser-export {
@@ -14389,7 +14515,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
 }
 
 .mt-browser-dialog::backdrop {
-  background: rgb(0 0 0 / 0.25);
+'.
+		'  background: rgb(0 0 0 / 0.25);
 }
 
 .mt-browser-dialog-title {
@@ -14405,8 +14532,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
 
 .mt-browser-dialog-input {
   box-sizing: border-box;
-'.
-		'  width: 100%;
+  width: 100%;
   padding: 5px 8px;
   border: 1px solid var(--mt-border);
   border-radius: 4px;
@@ -14810,7 +14936,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
   color: var(--mt-muted);
 }
 
-.mt-chain-head {
+'.
+		'.mt-chain-head {
   font-weight: 600;
 }
 
@@ -14828,8 +14955,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
   color: var(--mt-muted);
 }
 
-'.
-		'.mt-actors-problem {
+.mt-actors-problem {
   color: var(--mt-error);
 }
 
@@ -15217,7 +15343,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
 }
 
 .mt-changes-bar {
-  align-items: center;
+'.
+		'  align-items: center;
   gap: 12px;
   padding: 6px 12px;
   border-bottom: 1px solid var(--mt-border);
@@ -15233,8 +15360,7 @@ mt-workspace .mt-button[aria-disabled="true"] {
   background: var(--mt-pane);
 }
 
-'.
-		'.mt-changes-detail {
+.mt-changes-detail {
   display: flex;
   flex: 1 1 50%;
   flex-direction: column;

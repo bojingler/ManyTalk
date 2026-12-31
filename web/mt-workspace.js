@@ -33,9 +33,10 @@
 // Print it and Inspect it do with the evaluation's end what they always do, however often it has waited.
 // While it waits nothing else can be evaluated in the session: whoever tries is told so and led here.
 // The editor keeps a fixed height from the first wait until the next evaluation or edit, so that what
-// comes and goes below it moves nothing above.
+// comes and goes below it moves nothing above. And the end of a wait never puts the focus into the editor,
+// where the evaluated text is still selected: whoever types on, or presses Return twice, would replace it.
 
-import { client, selectView, timeLeft } from './app.js';
+import { client, selectedView, selectView, timeLeft } from './app.js';
 import { inspectedObject } from './mt-inspector.js';
 
 const TEXT_KEY = 'manytalk.workspace';
@@ -44,6 +45,7 @@ const TEXT_KEY = 'manytalk.workspace';
 const GOING_ON_MS = 300;
 const WAIT_LEAD = 'The evaluation waits at this error. Choose how it goes on:';
 const ENTRY_REFUSED = 'Not taken. Type a number, such as 42, or a text in single quotes, such as \'a text\'. Nothing is evaluated here.';
+const OBJECT_REFUSED = 'Not taken. This session no longer holds that object: it keeps the 64 that it gave the page last.';
 // How a wait ended that nobody chose for; what has a sentence of its own in the status line is not here.
 const WAIT_ENDS = {
   time: 'Nobody chose in time, so the evaluation gave up.',
@@ -90,6 +92,11 @@ export function evaluationProblem(error) {
   return error ? error.message || String(error) : 'the evaluation failed';
 }
 
+/** A text of the image's as a sentence of its own. */
+function sentence(text) {
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '' : '.'}`;
+}
+
 class MtWorkspace extends HTMLElement {
   #textarea = null;
   #status = null;
@@ -101,7 +108,9 @@ class MtWorkspace extends HTMLElement {
   #waitTime = null;
   #shownWait = null;
   #rowCount = 0;
+  #waitTimeNote = null;
   #goingOn = 0;
+  #printAt = null;
   #returnFocus = false;
   #buttons = [];
   #unsubscribe = [];
@@ -180,16 +189,24 @@ class MtWorkspace extends HTMLElement {
     if (this.#refusedWhileWaiting() || !selection.text.trim() || this.busy) {
       return;
     }
-    const result = await this.#evaluate(selection.text, 'print');
+    const result = await this.#evaluate(selection.text, 'print', selection.end);
     if (!result) {
       return;
     }
-    const insertion = ` ${result.printString}`;
+    this.#insertPrint(result.printString, selection.end);
+    if (this.#shownWait === null) {
+      this.#textarea.focus();
+    }
+  }
+
+  /** Print it's result after the evaluated text, selected. */
+  #insertPrint(printString, at) {
+    const insertion = ` ${printString}`;
     const textarea = this.#textarea;
     const value = textarea.value;
-    textarea.value = value.slice(0, selection.end) + insertion + value.slice(selection.end);
-    textarea.setSelectionRange(selection.end, selection.end + insertion.length);
-    textarea.focus();
+    textarea.value = value.slice(0, at) + insertion + value.slice(at);
+    textarea.setSelectionRange(at, at + insertion.length);
+    this.#printAt = null;
     this.#remember();
   }
 
@@ -218,17 +235,24 @@ class MtWorkspace extends HTMLElement {
     document.dispatchEvent(new CustomEvent('mt-inspect', {
       detail: { ref: result.object, printString: result.printString, className: result.className },
     }));
-    selectView('inspector');
+    // After a wait somebody may be typing in another view by now, which must not go from under them.
+    if (this.#shownWait === null || selectedView() === 'workspace') {
+      selectView('inspector');
+    }
   }
 
-  async #evaluate(source, purpose) {
+  /** `printAt`: where Print it's result goes, which a reloaded page has to know as well. */
+  async #evaluate(source, purpose, printAt = null) {
     this.#setStatus('Evaluating', 'busy');
     this.#setWarnings([]);
     this.#setStack([]);
     this.#setLead('');
     const args = { source, purpose };
+    this.#printAt = null;
     if (this.#waitBox.checked) {
       args.waitAtError = true;
+      this.#printAt = printAt;
+      this.#remember();
     }
     this.#shownWait = null;
     try {
@@ -250,6 +274,9 @@ class MtWorkspace extends HTMLElement {
     this.#setStatus(evaluationProblem(error), 'error');
     this.#setWarnings(Array.isArray(error && error.warnings) ? error.warnings : []);
     this.#setStack(error && error.details && Array.isArray(error.details.stack) ? error.details.stack : []);
+    if (error && error.details && typeof error.details.note === 'string') {
+      this.#setLead(sentence(error.details.note));
+    }
   }
 
   /** The outcome of an evaluation an earlier page of this tab started (eval.completed after a reload). */
@@ -260,7 +287,9 @@ class MtWorkspace extends HTMLElement {
     if (data.error) {
       const error = data.error;
       this.#showProblem({ tag: error.tag, message: error.text, warnings: error.warnings, details: error });
-      this.#onWaitEnded(data.waitEnded);
+      if (data.waitEnded) {
+        this.#onWaitEnded(data.waitEnded);
+      }
       return;
     }
     const result = data.result && typeof data.result.printString === 'string' ? data.result : { printString: String(data.result) };
@@ -268,6 +297,11 @@ class MtWorkspace extends HTMLElement {
     this.#setStack([]);
     if (data.purpose === 'inspect') {
       this.#openInInspector(result);
+      return;
+    }
+    if (data.purpose === 'print' && this.#printAt !== null) {
+      this.#insertPrint(result.printString, this.#printAt);
+      this.#setStatus('', 'idle');
       return;
     }
     this.#setStatus(`${result.printString} — the answer of the evaluation started before this page connected`, 'result');
@@ -304,13 +338,17 @@ class MtWorkspace extends HTMLElement {
     clearTimeout(this.#goingOn);
     this.#setBusy(client.evaluating);
     if (wait === null) {
-      const inside = this.#returnFocus || this.#waitChoices.contains(document.activeElement);
+      const active = document.activeElement;
+      // Where the keys went until now: a control that goes, one that went as the choice was made, or the
+      // editor, which was closed to them.
+      const loses = this.#waitChoices.contains(active) || active === this.#waitLead || active === this.#textarea
+        || (this.#returnFocus && active === document.body);
       this.#waitChoices.replaceChildren();
       this.#waitChoices.hidden = true;
       this.#setLead('');
       this.#setStack([]);
-      if (inside) {
-        this.#textarea.focus({ preventScroll: true });
+      if (loses) {
+        this.#focusStatus();
       }
       this.#returnFocus = false;
       return;
@@ -335,6 +373,7 @@ class MtWorkspace extends HTMLElement {
     this.#setWarnings([]);
     this.#waitChoices.hidden = false;
     this.#setLead(WAIT_LEAD);
+    this.#waitTimeNote.hidden = false;
     this.#showTime(wait);
     if (this.#returnFocus) {
       this.#returnFocus = false;
@@ -350,13 +389,26 @@ class MtWorkspace extends HTMLElement {
     }
   }
 
-  /** While the connection is closed nothing can be chosen; the wait comes back with it. */
+  #focusStatus() {
+    this.#status.tabIndex = -1;
+    this.#status.focus({ preventScroll: true });
+    // What an input method or a dictation commits goes to the selection, which stays in the editor.
+    getSelection()?.removeAllRanges();
+  }
+
+  /**
+   * While the connection is closed nothing can be chosen. The image waits for the page to come back, and
+   * not for long, whatever time the wait had left: the client ends it then (client.waitEnded).
+   */
   #onConnection() {
     if (client.waiting === null) {
       return;
     }
     this.#waitChoices.disabled = true;
-    this.#setLead('Not connected to the image: you can choose again as soon as the connection is back.');
+    if (this.#waitTimeNote !== null) {
+      this.#waitTimeNote.hidden = true;
+    }
+    this.#setLead(`Not connected to the image. It waits at most ${Math.ceil(client.graceMillis / 1000)} seconds for this page to come back; then the evaluation gives up.`);
   }
 
   #setLead(text) {
@@ -402,11 +454,14 @@ class MtWorkspace extends HTMLElement {
     return true;
   }
 
+  /** The focus on the question or, once the evaluation has ended, on what is said of its end. */
   #leadToWait = () => {
-    if (client.waiting !== null) {
-      this.#waitLead.focus({ preventScroll: true });
-      this.#waitChoices.scrollIntoView({ block: 'nearest' });
+    if (this.#waitLead.textContent === '') {
+      this.#focusStatus();
+      return;
     }
+    this.#waitLead.focus({ preventScroll: true });
+    this.#waitChoices.scrollIntoView({ block: 'nearest' });
   };
 
   /** What there is to choose, in the order in which it is offered. */
@@ -443,6 +498,7 @@ class MtWorkspace extends HTMLElement {
     this.#waitTime = document.createElement('span');
     this.#waitTime.className = 'mt-workspace-wait-time';
     time.append(this.#waitTime);
+    this.#waitTimeNote = time;
     giveUp.append(time);
     rows.push(giveUp);
     if (wait.borrows > 0) {
@@ -549,8 +605,7 @@ class MtWorkspace extends HTMLElement {
         field.select();
         refusal.textContent = ENTRY_REFUSED;
       } else {
-        const text = error.message || String(error);
-        refusal.textContent = text.charAt(0).toUpperCase() + text.slice(1);
+        refusal.textContent = error.tag === 'badRequest' && choice.handles ? OBJECT_REFUSED : sentence(error.message || String(error));
         row.querySelector('button').focus();
       }
       refusal.scrollIntoView({ block: 'nearest' });
@@ -597,6 +652,9 @@ class MtWorkspace extends HTMLElement {
       const kept = { text: value, start: selectionStart, end: selectionEnd };
       if (this.#waitBox.checked) {
         kept.waitAtErrors = true;
+      }
+      if (this.#printAt !== null) {
+        kept.printAt = this.#printAt;
       }
       sessionStorage.setItem(TEXT_KEY, JSON.stringify(kept));
     } catch {
@@ -648,11 +706,13 @@ class MtWorkspace extends HTMLElement {
     this.#textarea.addEventListener('keydown', (event) => this.#onKeyDown(event));
     this.#textarea.addEventListener('input', () => {
       this.#keepRoom(false);
+      this.#printAt = null;
       this.#remember();
     });
     const saved = rememberedText();
     if (saved !== null) {
       this.#waitBox.checked = saved.waitAtErrors === true;
+      this.#printAt = Number.isInteger(saved.printAt) && saved.printAt <= saved.text.length ? saved.printAt : null;
       this.#textarea.value = saved.text;
       const start = Number.isInteger(saved.start) ? Math.min(saved.start, saved.text.length) : saved.text.length;
       const end = Number.isInteger(saved.end) ? Math.min(Math.max(saved.end, start), saved.text.length) : start;

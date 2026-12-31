@@ -10412,9 +10412,13 @@ its own lease and is not counted. This needed a primitive, since the lease recor
 whoever asked nothing has come back at a wait: `MtClient` keeps the promise of the request open over every wait and settles it with
 the evaluation's end, so that Do it, Print it and Inspect it do with that end what they always do. The client keeps the wait
 (`client.waiting`), sends the choice (`choose`) and counts the time down on its own clock, without a request. `badRequest` and
-`evaluationNotWaiting` refuse a choice; every other reply is the evaluation's. After a reload `session.attached` tells of the wait and not
-of the evaluation's `purpose`, so the tab keeps that with the wait's number. What a refused entry was is said in the page's own
-words, since the image's text names handles. Of several restarts with one name only the innermost has a button, since a name chooses that
+`evaluationNotWaiting` refuse a choice; every other reply is the evaluation's. After a reload, or when another tab gives the session back,
+`session.attached` tells of the wait and of the evaluation's `purpose`. Without a connection the page shows no time: the image
+waits `graceMillis` for it and no longer, and then the page ends the wait as the image has done, so that it does not stay closed
+where the image is gone. A choice that was under way as the connection closed is no wait any more; what it led to comes with the
+next connection. The end of a wait never puts the focus into the editor, where the evaluated text is still selected and the next
+key would replace it: it goes to the status line. What a refused entry was is said in the page's own words, since the image's text
+names handles. Of several restarts with one name only the innermost has a button, since a name chooses that
 one. The Browser's own evaluations do not ask for a wait: the question has one place, and a notice over the title of every other
 view leads there. The notice takes no room of its own, and the editor has a fixed height during a wait: what comes and goes, a wait,
 a refusal or an end, moves nothing that lies above it.

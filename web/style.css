@@ -280,6 +280,7 @@ body {
 .mt-workspace-text:focus-visible,
 .mt-workspace-choice-field:focus-visible,
 .mt-workspace-wait-lead:focus-visible,
+.mt-workspace-status:focus-visible,
 .mt-transcript-output:focus-visible,
 .mt-list:focus-visible,
 .mt-browser-text:focus-visible,
@@ -423,6 +424,11 @@ mt-workspace[data-room="kept"] .mt-workspace-stack {
   max-height: 9em;
 }
 
+mt-workspace[data-room="kept"] .mt-workspace-status {
+  max-height: 7em;
+  overflow-y: auto;
+}
+
 mt-workspace .mt-button[aria-disabled="true"] {
   opacity: 0.5;
 }
@@ -461,6 +467,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
 
 .mt-workspace-choice .mt-button {
   max-width: 100%;
+  max-height: 7em;
+  overflow-y: auto;
   text-align: left;
   overflow-wrap: anywhere;
 }
@@ -474,6 +482,10 @@ mt-workspace .mt-button[aria-disabled="true"] {
   background: var(--mt-bg);
   color: var(--mt-fg);
   font: 13px/1.5 var(--mt-mono);
+}
+
+.mt-workspace-choice-field:disabled {
+  opacity: 0.5;
 }
 
 .mt-workspace-choice-field[aria-invalid="true"] {
@@ -534,7 +546,8 @@ mt-workspace .mt-button[aria-disabled="true"] {
     min-height: 0;
   }
 
-  mt-workspace[data-room="kept"] .mt-workspace-stack {
+  mt-workspace[data-room="kept"] .mt-workspace-stack,
+  mt-workspace[data-room="kept"] .mt-workspace-status {
     max-height: 5.6em;
   }
 }

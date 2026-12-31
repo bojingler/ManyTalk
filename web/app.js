@@ -67,12 +67,13 @@ const ATTACH_TIMEOUT_MS = 5_000;
 const COMPLETION_WAIT_MS = 1_500;
 const TOKEN_KEY = 'manytalk.sessionToken';
 const SESSION_KEY = 'manytalk.session';
-// The wait this tab shows, { number, purpose }: session.attached tells a reloaded page of the wait,
-// but not what the evaluation was asked for (do, print, inspect).
+// Whether this tab shows a wait: a page loaded after its end can say that nobody chose.
 const WAITING_KEY = 'manytalk.waiting';
 // secondsLeft is rounded up and the end of the time travels a moment: a wait that ends without a
 // choice this close to its time has ended by it.
 const TIME_IS_UP_MS = 2_000;
+// The image notices a closed connection a moment later than the page.
+const AWAY_MARGIN_MS = 1_000;
 // The answers to eval.choose that refuse the choice: the evaluation waits on, or its end is on its way.
 const CHOICE_REFUSED = ['badRequest', 'evaluationNotWaiting'];
 
@@ -156,25 +157,24 @@ function rememberSession(id) {
   }
 }
 
-/** The wait an earlier page of this tab showed: { number, purpose }, or null. */
-function rememberedWait() {
+/** Whether this tab showed a wait last whose end it has not heard. */
+function remembersWait() {
   try {
-    const kept = JSON.parse(sessionStorage.getItem(WAITING_KEY) || 'null');
-    return kept && Number.isInteger(kept.number) ? kept : null;
+    return sessionStorage.getItem(WAITING_KEY) !== null;
   } catch {
-    return null;
+    return false;
   }
 }
 
-function rememberWait(wait) {
+function rememberWait(on) {
   try {
-    if (wait === null) {
-      sessionStorage.removeItem(WAITING_KEY);
+    if (on) {
+      sessionStorage.setItem(WAITING_KEY, 'yes');
     } else {
-      sessionStorage.setItem(WAITING_KEY, JSON.stringify({ number: wait.number, purpose: wait.purpose }));
+      sessionStorage.removeItem(WAITING_KEY);
     }
   } catch {
-    // Storage unavailable: a reloaded page shows the wait and has forgotten what it was asked for.
+    // Storage unavailable: a page loaded after the wait's end shows the error alone.
   }
 }
 
@@ -235,6 +235,8 @@ export class MtClient {
   #choice = null;
   #outcome = null;
   #tickTimer = 0;
+  #awayTimer = 0;
+  #graceMillis = 60_000;
   #hasWorked = rememberedWork();
 
   constructor(url) {
@@ -261,6 +263,11 @@ export class MtClient {
   /** Whether an evaluation of this tab's session runs: one this page asked for, or after a reload one an earlier page did. */
   get evaluating() {
     return this.#evaluation !== null || this.#resumed;
+  }
+
+  /** How long the image keeps a session whose page has gone, and a wait in it, in milliseconds. */
+  get graceMillis() {
+    return this.#graceMillis;
   }
 
   /**
@@ -297,7 +304,7 @@ export class MtClient {
       this.#choice = { id, resolve, reject };
       this.#socket.send(JSON.stringify({ id, op: 'eval.choose', args: { number: this.#waiting.number, ...choice } }));
       // Its reply may miss this page, and then the evaluation has not ended for want of a choice.
-      rememberWait(null);
+      rememberWait(false);
       this.events.emit('client.waiting', this.waiting);
     });
   }
@@ -366,10 +373,19 @@ export class MtClient {
       this.#socket = null;
       clearTimeout(this.#attachTimer);
       this.#session = null;
+      const chosen = this.#choice !== null;
+      if (chosen) {
+        // The choice may have been taken: from here on the evaluation runs, for all this page knows.
+        this.#forgetWait();
+      }
       this.#failPending('disconnected', 'the connection to the image closed');
       if (this.#evaluation !== null) {
         // The session lives on: the evaluation's outcome comes after the reattach (eval.completed).
         this.#evaluation.detached = true;
+      }
+      if (this.#awayTimer === 0 && (chosen || this.#waiting !== null)) {
+        const left = chosen ? Infinity : Math.max(0, this.#waiting.until - performance.now());
+        this.#awayTimer = setTimeout(() => this.#awayTooLong(), Math.min(this.#graceMillis, left) + AWAY_MARGIN_MS);
       }
       if (this.#state === 'takenOver') {
         return;
@@ -499,39 +515,77 @@ export class MtClient {
   /** session.attached: keep the id (never shown), describe the session, and settle what a new session ends. */
   #attached(data) {
     clearTimeout(this.#attachTimer);
+    clearTimeout(this.#completionTimer);
+    this.#forgetAway();
     if (typeof data.session === 'string' && data.session !== '') {
       this.#sessionId = data.session;
       rememberSession(data.session);
     }
-    const { session: _id, waiting, ...visible } = data;
+    const { session: _id, waiting, purpose, ...visible } = data;
+    if (visible.graceMillis > 0) {
+      this.#graceMillis = visible.graceMillis;
+    }
     this.#session = visible;
     if (visible.resumed !== true) {
       // A new session: an evaluation an earlier connection started ended with its session.
       this.#resumed = false;
-      rememberWait(null);
+      rememberWait(false);
       this.#giveUpEvaluation('sessionEnded', 'the session this tab belonged to has ended: this is a new session (an evaluation it ran, the inspector\'s objects and the kept regions went with it)');
     } else if (visible.evaluating === true) {
       if (this.#evaluation === null) {
         this.#resumed = true;
       }
       if (!waiting && this.#waiting !== null) {
-        // The choice whose reply missed this page was taken: the evaluation runs on.
+        // Its time was up meanwhile, and the evaluation is on its way out.
         this.#forgetWait();
+        rememberWait(true);
       }
-    } else if (this.#evaluation !== null && this.#evaluation.detached) {
-      clearTimeout(this.#completionTimer);
-      this.#completionTimer = setTimeout(() => {
-        if (this.#evaluation !== null && this.#evaluation.detached) {
-          this.#settleEvaluation(new MtError('disconnected', 'the evaluation ended while the connection was closed, and its answer did not reach this page'));
-        }
-      }, COMPLETION_WAIT_MS);
+    } else if (this.#evaluation !== null ? this.#evaluation.detached : this.#resumed) {
+      this.#completionTimer = setTimeout(
+        () => this.#lose('the evaluation ended while the connection was closed, and its answer did not reach this page'), COMPLETION_WAIT_MS);
     }
     this.events.emit('client.evaluating', this.evaluating);
     this.events.emit('session.attached', { ...visible });
     if (waiting) {
-      const shown = this.#waiting ?? rememberedWait();
-      this.#waits(waiting, shown !== null && shown.number === waiting.number ? shown.purpose : null);
+      this.#waits(waiting, purpose ?? null);
     }
+  }
+
+  /** The outcome of the evaluation that ran when the connection closed does not come any more. */
+  #lose(text) {
+    if (this.#evaluation !== null) {
+      this.#settleEvaluation(new MtError('disconnected', text));
+    } else if (this.#resumed) {
+      this.#endResumed({ error: { tag: 'disconnected', text }, purpose: null, waitEnded: null });
+    }
+  }
+
+  #forgetAway() {
+    clearTimeout(this.#awayTimer);
+    this.#awayTimer = 0;
+  }
+
+  /**
+   * The connection has been closed for as long as the image waits for a page to come back, or for a
+   * choice: the evaluation has given up, and this page ends its wait as the image did. Its outcome comes
+   * with the next connection, if there is one. After a choice (no wait is known then) the outcome is not
+   * waited for any longer either, so that the page can be used again.
+   */
+  #awayTooLong() {
+    this.#awayTimer = 0;
+    const wait = this.#waiting;
+    if (wait === null) {
+      this.#lose('the connection to the image closed');
+      return;
+    }
+    this.#waitEnded('away');
+    const error = { tag: 'evaluationFailed', text: wait.text, stack: wait.stack };
+    if (this.#evaluation !== null) {
+      this.#settleEvaluation(errorOf(error));
+    } else {
+      this.#endResumed({ error, purpose: wait.purpose, waitEnded: 'away' });
+    }
+    rememberWait(true);
   }
 
   /** The evaluation stands at its error, or still does: `waiting` is the image's description of it. */
@@ -544,7 +598,7 @@ export class MtClient {
     }
     const { secondsLeft, ...told } = waiting;
     this.#waiting = { ...told, purpose, until: performance.now() + 1000 * (Number(secondsLeft) || 0) };
-    rememberWait(this.#waiting);
+    rememberWait(true);
     this.events.emit('client.waiting', this.waiting);
     this.#tick();
   }
@@ -569,7 +623,7 @@ export class MtClient {
     const error = message.error ? errorOf(message.error) : null;
     if (error !== null && CHOICE_REFUSED.includes(error.tag)) {
       if (this.#waiting !== null) {
-        rememberWait(this.#waiting);
+        rememberWait(true);
         this.events.emit('client.waiting', this.waiting);
       }
       choice.reject(error);
@@ -591,7 +645,8 @@ export class MtClient {
   /** The wait is over; whoever shows it hears so. */
   #forgetWait() {
     clearTimeout(this.#tickTimer);
-    rememberWait(null);
+    this.#forgetAway();
+    rememberWait(false);
     if (this.#waiting !== null) {
       this.#waiting = null;
       this.events.emit('client.waiting', null);
@@ -624,9 +679,9 @@ export class MtClient {
   #completed(data) {
     clearTimeout(this.#completionTimer);
     const error = data.error ? errorOf(data.error) : null;
-    // A choice of this page that is taken brings the end in its own reply, unless the connection
-    // closed under it (sent).
-    const unchosen = this.#waiting !== null ? this.#waiting.sent !== true : rememberedWait() !== null;
+    // A choice of this page that is taken brings the end in its own reply; one that was under way as
+    // the connection closed has left no wait here.
+    const unchosen = this.#waiting !== null || remembersWait();
     const waitEnded = unchosen && error !== null ? this.#reasonOfEnd(error) : null;
     if (waitEnded !== null) {
       this.#waitEnded(waitEnded);
@@ -693,9 +748,6 @@ export class MtClient {
     if (this.#choice !== null) {
       const choice = this.#choice;
       this.#choice = null;
-      if (this.#waiting !== null) {
-        this.#waiting.sent = true;
-      }
       choice.reject(new MtError(tag, text));
     }
   }
@@ -994,12 +1046,13 @@ function updateWaitBanner() {
   const text = wait !== null ? 'An evaluation waits at its error' : waitEnd;
   waitBanner.hidden = text === null || selectedView() === 'workspace';
   waitBanner.querySelector('.mt-wait-banner-text').textContent = text ?? '';
-  waitBanner.querySelector('.mt-wait-banner-time').textContent = wait === null ? '' : `${timeLeft(wait)} left`;
+  waitBanner.querySelector('.mt-wait-banner-time').textContent = wait === null || !client.isConnected ? '' : `${timeLeft(wait)} left`;
 }
 
 if (waitBanner) {
   client.events.on('client.waiting', updateWaitBanner);
   client.events.on('client.waitTick', updateWaitBanner);
+  client.events.on('client.state', updateWaitBanner);
   client.events.on('client.waitEnded', (reason) => {
     waitEnd = WAIT_ENDS[reason] ?? null;
     updateWaitBanner();
