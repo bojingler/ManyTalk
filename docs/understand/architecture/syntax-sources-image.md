@@ -6,7 +6,7 @@
 `crates/mt-heap/src/method_dictionary.rs` ·
 `crates/manytalk/src/packages.rs` · `crates/manytalk/src/convert.rs` ·
 `crates/manytalk/src/lint.rs` · `crates/manytalk/src/fixpoint.rs` ·
-`crates/manytalk/src/project.rs` · `corpus/Kernel-Compiler` · `corpus/Kernel-Shared` ·
+`crates/manytalk/src/project.rs` · `crates/manytalk/src/new_project.rs` · `corpus/Kernel-Compiler` · `corpus/Kernel-Shared` ·
 `corpus/System` · `corpus/System/PackageManager.class.st`
 
 ManyTalk's syntax is standard Smalltalk-80/ANSI first (decision D6): every extension is a shortcut

@@ -15,7 +15,7 @@
 //! (ADR-T01 F row H12, TESSERA's decision T28), the usage rules of `--project`, `--kernel`
 //! and `--build-dir`, generated applications at size: 4 000 classes built and the boot's
 //! steps a class bounded (the size audit's F22 and F23, slice WS-K94), and the refusal of an image
-//! with a TESSERA home in it (ADR-T01 D.6). The
+//! with a TESSERA home in it (ADR-T01 D.6), and the folder that `manytalk new` makes. The
 //! browser's write-back under `serve --project` is `serve.rs`'s. Standard library only (ADR-007).
 
 mod common;
@@ -91,6 +91,98 @@ fn write(dir: &Path, files: &[(&str, &str)]) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, contents).unwrap();
     }
+}
+
+/// `manytalk new` makes a project that every command takes untouched: it builds with both packages, `lint`
+/// finds nothing, and `test` says 0 tests without an error, where a filter that keeps no test stays one.
+/// The path has a space and an umlaut in it, and the two commands it prints name the program as it was
+/// started. A second run writes nothing.
+#[test]
+fn a_new_projects_folder_is_opened_and_tested_untouched() {
+    let Some(kernel) = kernel() else { return };
+    let dir = scratch("new").join("Eigene Übungen");
+    std::fs::create_dir(&dir).unwrap();
+    let project = dir.join("bank");
+    let (p, k) = (project.to_str().unwrap(), kernel.to_str().unwrap());
+
+    let made = run(&["new", p]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let out = text(&made.stdout);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 3, "{out}");
+    assert_eq!(
+        lines[0],
+        format!("Made {p}: the project Bank, with the packages Bank and Bank-Tests.")
+    );
+    for (line, words) in [
+        (lines[1], "serve --project "),
+        (lines[2], "test --project "),
+    ] {
+        assert!(line.contains("manytalk") && line.contains(words), "{line}");
+        assert!(
+            line.contains(&format!("'{p}'")) || line.contains(&format!("\"{p}\"")),
+            "{line}"
+        );
+    }
+    assert_eq!(entries(&project), [".gitignore", "project.st", "src"]);
+
+    let linted = run(&["lint", "--project", p, "--kernel", k]);
+    assert!(linted.status.success(), "{}", text(&linted.stdout));
+    let tested = run(&["test", "--project", p, "--kernel", k]);
+    let said = text(&tested.stdout);
+    assert!(tested.status.success(), "{said}{}", text(&tested.stderr));
+    assert!(
+        said.starts_with("0 tests: 0 passed, 0 failed, 0 errors"),
+        "{said}"
+    );
+    assert!(text(&tested.stderr).contains("the project has no test yet"));
+    let filtered = run(&["test", "--project", p, "--kernel", k, "--filter", "Bank"]);
+    assert_eq!(filtered.status.code(), Some(1));
+    assert!(text(&filtered.stderr).contains("no test matches"));
+    let packages = "PackageManager packageNames select: [ :each | each beginsWith: 'Bank' ]";
+    let asked = run(&["run", "--project", p, "--kernel", k, "--eval", packages]);
+    let packages = text(&asked.stdout);
+    assert!(
+        packages.contains("#Bank #'Bank-Tests'"),
+        "{packages}{}",
+        text(&asked.stderr)
+    );
+
+    let again = run(&["new", p]);
+    assert_eq!(again.status.code(), Some(1));
+    assert!(
+        text(&again.stderr).contains("nothing was made"),
+        "{}",
+        text(&again.stderr)
+    );
+    for (args, status, words) in [
+        (vec!["new"], 2, "`manytalk new bank`"),
+        (vec!["new", "my", "bank"], 2, "in quotes"),
+        (
+            vec!["--seed", "3", "new", "x"],
+            2,
+            "`--seed` is not a new option",
+        ),
+    ] {
+        let refused = manytalk().args(&args).current_dir(&dir).output().unwrap();
+        let said = text(&refused.stderr);
+        assert_eq!(refused.status.code(), Some(status), "{args:?}: {said}");
+        assert!(said.contains(words), "{args:?}: {said}");
+    }
+    // Which names are the kernel's says the corpus that the program finds, here the working directory's.
+    let taken = dir.join("system");
+    let refused = manytalk()
+        .args(["new", taken.to_str().unwrap()])
+        .current_dir(kernel.parent().unwrap())
+        .output()
+        .unwrap();
+    let said = text(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("ManyTalk has a package `System` itself"),
+        "{said}"
+    );
+    assert_eq!(entries(&dir), ["bank"]);
 }
 
 /// ADR-035 B.2, B.3, B.7: the example project builds from both roots into

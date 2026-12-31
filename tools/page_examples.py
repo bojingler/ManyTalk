@@ -21,7 +21,8 @@ What a page may hold:
   shown again replaces the former one. At the end the classes build as the last step leaves them, and
   their tests pass;
 - **commands**: a block ```` ```console ````, whose ``$ ./manytalk …`` lines run in a folder beside the
-  project's, each followed by what it prints;
+  project's, each followed by what it prints. ``./manytalk new ../bank`` names the reader's project from
+  there on;
 - **a solution** in the text: ``One way: `code`. It answers X.`` (the answer in backquotes or not).
 
 ``sh`` and ``powershell`` blocks do not run (they start servers, install or open something); the tool
@@ -59,6 +60,7 @@ NOT_RUN = ("sh", "powershell")
 SOLUTION_RE = re.compile(r"One way: (`+)(?P<code>.+?)\1\. It answers (`?)(?P<answer>.+?)\3\.\)", re.DOTALL)
 CLASS_NAME_RE = re.compile(r"#name\s*:\s*#?'?([A-Za-z0-9_-]+)")
 CATEGORY_RE = re.compile(r"#category\s*:\s*#?'?([A-Za-z0-9_-]+)")
+NEW_RE = re.compile(r"^\$ \./manytalk new (?:\S*/)?([A-Za-z0-9_-]+)$", re.MULTILINE)
 METHOD_RE = re.compile(r"^method\s+([A-Z][A-Za-z0-9_]*)(\s+class)?$")
 UNCLASSIFIED = "{ #category : #'as yet unclassified' }"
 
@@ -168,6 +170,9 @@ def read_pages(root: Path) -> Pages:
                 pages.not_run += 1
             elif language == "console":
                 pages.shown.append(Shown(Example(rel, line, "console", body, []), project))
+                if made := NEW_RE.search(body):
+                    name = made.group(1)[0].upper() + made.group(1)[1:]
+                    project = replace(project, declaration=f"Project {{ #name : '{name}', #sources : 'src' }}")
             elif language == "smalltalk" and rest:
                 method = METHOD_RE.match(rest.strip())
                 owner = method.group(1) if method else ""
@@ -224,8 +229,10 @@ def run_console(binary: Binary, example: Example, folder: Path) -> str | None:
             done = binary.run(*argv[1:], cwd=folder, timeout=300)
         except subprocess.TimeoutExpired:
             return f"{where}: `{command}` did not end within 300 s"
-        # The command's notes come first, on standard error: a terminal shows both.
-        actual = [line.rstrip() for line in (done.stderr + done.stdout).rstrip("\n").split("\n")]
+        # The command's notes come first, on standard error: a terminal shows both. It names itself
+        # as it was started.
+        printed = (done.stderr + done.stdout).replace(str(binary.path), "./manytalk")
+        actual = [line.rstrip() for line in printed.rstrip("\n").split("\n")]
         if done.returncode != 0 or not same_output(actual, expected):
             return f"{where}: `{command}` ended with {done.returncode} and printed {actual!r}, the page shows {expected!r}"
     return None

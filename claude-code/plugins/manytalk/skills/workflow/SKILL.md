@@ -70,6 +70,9 @@ src/Shapes-Tests/…          the test package (requires Shapes and SUnit)
 build/                      git-ignored: the image and the server's files
 ```
 
+- A new project: `manytalk new <path>` on the command line makes this folder with the packages
+  `Shapes` and `Shapes-Tests` (for `shapes`), without a class. It refuses a folder that has something
+  in it.
 - `project.st` names the project and its sources root (`src` by default). Every package is a
   directory of the sources root with its `package.st`; its `#requires` name the kernel's packages
   (`Kernel-Objects`, `Kernel-Numbers`, `SUnit`, …) as they name each other.

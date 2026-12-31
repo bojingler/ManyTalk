@@ -45,6 +45,7 @@ manytalk --help | -h | --version | -V
 |---|---|---|---|
 | `help` | Prints the general help, or with a command's name that command's (exit 0; an unknown name prints the general help, exit 2) | `[command]` | — |
 | `version` | Prints `manytalk <release> (image format F, bytecode B, runtime layout L)`: the release and the image format, bytecode and runtime layout versions this build expects — what a report of an image mismatch should quote (also `--version`, `-V`) | — | [ADR-021 G.2](../maintain/adr/ADR-021-m7-first-outcome.md) |
+| `new` | Makes the folder of a new application project: `project.st`, a package for the program and one for its tests, and a `.gitignore` ([below](#a-new-project)) | `<path>` | [ADR-035 B.2](../maintain/adr/ADR-035-claude-code-mcp.md) |
 | `build` | Compiles the corpus into an image: lower, run the boot phase (`Smalltalk bootstrap`), save; with further roots or `--project`, an application's image ([below](#application-projects)) | `<corpus-dir> [<root>…] -o <image>`, `--project <dir>` | [ADR-009](../maintain/adr/ADR-009-bootstrap-phases-and-native-corpus.md), [ADR-035 B](../maintain/adr/ADR-035-claude-code-mcp.md) |
 | `inspect` | Describes an image (header, segments, classes, primitives, …) or, given a directory, the corpus's packages and their policies | `<image>` or `<corpus-dir>` | ADR-012 §6, ADR-014 §6, ADR-021 G.2 |
 | `verify` | Recompiles the corpus and compares it with the image's header; with `--fixpoint` the bootstrap fixpoint | `<corpus-dir> [<root>…] <image>`, `--project <dir>` | [ADR-021 B.4, B.5](../maintain/adr/ADR-021-m7-first-outcome.md), ADR-035 B.3 |
@@ -154,6 +155,25 @@ inside it once its symbolic links are resolved, under which every package is a d
 `package.st` and its class and extension files, exactly as in `corpus/`; the packages' `#requires`
 name the kernel's packages as the kernel's name each other. A comment, and keys the reader does not
 know, are kept. `examples/shapes` is one: two packages, one extending the kernel's `Integer`.
+
+<a id="a-new-project"></a>**`manytalk new <path>`** makes such a directory, ready to be opened and tested, and prints the two
+commands for that, with the program's name as you typed it:
+
+```console
+$ ./manytalk new bank
+Made bank: the project Bank, with the packages Bank and Bank-Tests.
+To write in it:  ./manytalk serve --project bank --open
+To test it:      ./manytalk test --project bank
+```
+
+It holds `project.st`, `src/Bank/package.st` (requiring `Kernel-Objects`), `src/Bank-Tests/package.st` (requiring
+`Bank` and `SUnit`) and a `.gitignore` for `build/`; no class. The project and its first package have the name of
+the path's last part, with its first letter in upper case. So that part has the letters A to Z, digits, `-` and `_`
+alone and begins with a letter or a digit; it is no Windows device name and no name of a kernel's package, `system`
+for instance. The rest of the path may have spaces and any letters. The command makes the last part alone, so
+the directory it lies in must exist. It takes no option. A path that is there already is refused, unless it is an
+empty directory. Then, and when a step fails, nothing is left that the command made, no file is overwritten, and the
+exit status is 1; a missing path or a second one is a usage error, 2.
 
 `build`, `verify`, `run`, `test`, `serve` and `lint` take `--project <dir>`, and with it
 `--kernel <dir>`: the **kernel's corpus** the image is built over, by default the corpus `run`
@@ -1201,7 +1221,8 @@ drops it, silently when another test matches.
 
 It prints one line per test, `Package.Class>>selector ... ok | FAIL: message | ERROR: message`
 (under `--seeds` ending with the seeds run and the test's wall time, `ok [1000 seeds, 12.345 s]`),
-then a summary; exit 1 when a test failed or errored, or when no test matches. Every run
+then a summary; exit 1 when a test failed or errored, or when no test matches (a project without any
+test yet, run without `--filter`, is `0 tests` and exit 0). Every run
 grants the image a scratch data directory of its own, as `run --data-dir` grants one
 ([above](#a-data-directory)): `manytalk-data-<pid>-<n>` in the system's
 temporary directory (`TMPDIR` on Unix, `TEMP` on Windows), made owner-only when the run starts and

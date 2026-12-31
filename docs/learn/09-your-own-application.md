@@ -7,29 +7,33 @@ In this step you keep your code in files, and test it with one command.
 
 ## A folder
 
-Type `stop` in the terminal. Make a folder `bank` beside the one you are in, with an empty folder `src` in it: on macOS
-with `mkdir -p ../bank/src`, on Windows with `mkdir ..\bank\src`. With a text editor, save this in `bank` as
-`project.st`:
+Leave ManyTalk running. Open a second terminal in the same folder as the first, and let ManyTalk make a folder for your
+program beside it:
 
-```smalltalk
-Project {
-	#name : 'Bank',
-	#sources : 'src'
-}
+```console
+$ ./manytalk new ../bank
+Made ../bank: the project Bank, with the packages Bank and Bank-Tests.
+To write in it:  ./manytalk serve --project ../bank --open
+To test it:      ./manytalk test --project ../bank
 ```
 
-This makes the folder a [project](../use/glossary.md#project). Start ManyTalk with it:
+The folder is a [project](../use/glossary.md#project). `project.st` names it, and `src` has two packages, still without
+classes: one for your program and one for its tests.
+
+## Your class, in files
+
+Take your `Account` along. In the browser, select it, press **Class ▾**, **Export as Tonel** and **Copy**. With a text
+editor, save the text in `bank/src/Bank` as `Account.class.st`. Then type `stop` in the first terminal, and the second
+line from above:
 
 ```sh
 ./manytalk serve --project ../bank --open
 ```
 
-## Your class, in files
+If `Account` is gone already, make it again now, in the package `Bank`, as in [step 2](02-your-first-class.md).
 
-Make the package `Bank` and the class `Account` again, with `initialize`, `balance` and `deposit:`, as in
-[step 2](02-your-first-class.md). After each **Save** the line at the bottom names the file that was written. Look into
-`bank/src/Bank/Account.class.st`: there is your class, as text. These files are your program. Each start makes the image
-from them.
+From now on the line at the bottom names the file that each **Save** has written. These files are your program. Each start
+makes the image from them.
 
 This time nobody can withdraw more than there is:
 
@@ -41,8 +45,7 @@ withdraw: anAmount
 
 ## Its tests
 
-Make a second package, `Bank-Tests`. Under **Requires** write `Bank SUnit`: your package, and ManyTalk's own for tests.
-Make its class in the same way as `Account`, with another superclass:
+Select the package `Bank-Tests`, and make a class in it, with another superclass than `Account`:
 
 ```smalltalk
 Class {
@@ -69,7 +72,7 @@ testNoDebts
 
 ## Run them
 
-Open a second terminal in the same folder as the first:
+In the second terminal:
 
 ```console
 $ ./manytalk test --project ../bank

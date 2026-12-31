@@ -2438,8 +2438,15 @@ pub fn run(args: &TestArgs) -> ExitCode {
     let mut selection_left = 0;
     let tests: Vec<TestMethod> = test_methods(&mut session, &keep, &limits, &mut selection_left);
     if tests.is_empty() {
-        errln!("manytalk test: no test matches");
-        return ExitCode::from(1);
+        // A project that has no test class yet, as `manytalk new` makes it, is run like any other: 0
+        // tests and no failure. A filter that keeps none is a mistake.
+        if project.is_none() || !args.filters.is_empty() {
+            errln!("manytalk test: no test matches");
+            return ExitCode::from(1);
+        }
+        errln!(
+            "manytalk test: the project has no test yet: a test is a method whose name begins with `test`, in a class below TestCase"
+        );
     }
     let seeds: Vec<u64> = args.runtime.seed_range().collect();
     let soak = args.runtime.seeds.is_some();

@@ -30,7 +30,7 @@
 //! image's MCP endpoint over standard input and output to Claude Code or another MCP client
 //! ([`mcp`], ADR-035 C.3); `test` runs the image's
 //! SUnit tests ([`mod@test`]); `convert` and `lint` work on Tonel sources ([`convert`], [`lint`],
-//! [`packages`], ADR-012). The commands of later milestones report that they are not implemented
+//! [`packages`], ADR-012); `new` makes the folder of a new project ([`new_project`]). The commands of later milestones report that they are not implemented
 //! and exit with status 2, so scripts fail loudly rather than silently.
 //!
 //! Values in a built image are completed and value classes declared by
@@ -57,6 +57,7 @@ mod host;
 mod journal;
 mod lint;
 mod mcp;
+mod new_project;
 mod packages;
 mod paste;
 #[cfg(feature = "placement")]

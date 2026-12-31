@@ -41,6 +41,7 @@ run and test also under the parallel executor)
 Usage: manytalk [runtime options] <command> [args]
 
 Commands:
+  new <path>                      make the folder of a new project of your own
   build <corpus-dir> -o <image>   compile the corpus into an image
   build <corpus-dir> <root>... -o <image>
                                   compile the kernel's corpus and an application's sources roots
@@ -722,7 +723,7 @@ is removed with the other token files of servers that are gone (slice WS-K53).
 
 /// The subcommands the CLI knows about, in the order they become available.
 pub const COMMANDS: &[&str] = &[
-    "build", "inspect", "verify", "run", "serve", "test", "convert", "lint", "mcp", "pack",
+    "new", "build", "inspect", "verify", "run", "serve", "test", "convert", "lint", "mcp", "pack",
 ];
 
 /// Arguments of `manytalk build`.
@@ -748,6 +749,8 @@ pub enum Command {
     Help(Option<String>),
     /// `version`.
     Version,
+    /// `new <path>`.
+    New(PathBuf),
     /// `build`.
     Build(BuildArgs),
     /// `inspect <image>`.
@@ -1273,6 +1276,12 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "test" => parse_test(&rest, runtime),
         "serve" => parse_serve(&rest, runtime),
         "mcp" => parse_mcp(&rest, runtime),
+        "new" => without_session(
+            "new",
+            crate::new_project::parse(&rest)
+                .map(|path| path.map_or(Command::Help(Some("new".into())), Command::New)),
+            before,
+        ),
         "convert" => without_session(
             "convert",
             crate::convert::parse(&rest)
@@ -1887,6 +1896,10 @@ pub fn run(command: Command) -> ExitCode {
             ExitCode::SUCCESS
         }
         Command::Help(Some(name)) => match name.as_str() {
+            "new" => {
+                out!("{}", crate::new_project::NEW_USAGE);
+                ExitCode::SUCCESS
+            }
             "build" => {
                 out!("{BUILD_USAGE}");
                 ExitCode::SUCCESS
@@ -1935,6 +1948,7 @@ pub fn run(command: Command) -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        Command::New(path) => crate::new_project::execute(&path),
         Command::Version => {
             // ADR-021 G.2 (slice M7.0): the three format versions beside the release version,
             // since a user who reports an image mismatch needs them.

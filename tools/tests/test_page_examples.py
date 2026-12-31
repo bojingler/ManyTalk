@@ -31,6 +31,9 @@ STUB = textwrap.dedent('''
             args[args.index("--eval") + 1], [1, "", "Unhandled Error"])
         print(out, end=""); print(err, end="", file=sys.stderr)
         sys.exit(status)
+    if args[0] == "new":
+        print("Made " + args[1] + "\\n" + sys.argv[0] + " test --project " + args[1])
+        sys.exit(0)
     if args[0] in ("build", "test") and "--project" in args:
         project = Path(args[args.index("--project") + 1])
         if any("BROKEN" in p.read_text(encoding="utf-8") for p in project.rglob("*.st")):
@@ -151,6 +154,15 @@ class PageExamplesTests(ToolCase):
         self.assertEqual(self.run_tool({})[0], 1)
         self.page("docs/learn/01-a.md", "```console\n$ rm -r x\n```\n")
         self.assertIn("only `./manytalk …` runs", self.run_tool({})[1])
+
+    def test_the_command_that_makes_the_project_names_it_from_there_on(self):
+        command = "```console\n$ ./manytalk new ../my-shop\nMade ../my-shop\n./manytalk test --project ../my-shop\n```\n"
+        self.page("docs/learn/01-a.md", ACCOUNT + command + '```smalltalk\nx\n"=> 1"\n```\n')
+        status, out = self.run_tool({"x": [0, "1\n", ""]})
+        self.assertEqual(status, 0, out)
+        self.assertEqual([shown.project.name for shown in page_examples.read_pages(self.root).shown],
+                         ["Learn", "My-shop"])
+        self.assertIn("build my-shop ", self.seen())
 
     def test_no_page_and_no_binary(self):
         self.assertIn("no page at docs/learn", self.run_tool({})[1])

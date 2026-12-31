@@ -219,27 +219,14 @@ uses; nothing of ManyTalk is installed into it but the marketplace and the plugi
 
 A project is a directory with a `project.st`, its packages under `src/`, a test package, and
 `build/` in its `.gitignore` ([the command line](cli.md#application-projects); `examples/shapes`
-in the repository is a larger one). A first one, as a git repository:
+in the repository is a larger one). `manytalk new` makes one. A first one, as a git repository, with a class and a
+test:
 
 ```sh
-mkdir -p ~/src/greetings && cd ~/src/greetings
+mkdir -p ~/src && cd ~/src
+manytalk new greetings       # project.st, src/Greetings, src/Greetings-Tests, .gitignore
+cd greetings
 git init -q
-mkdir -p src/Greetings src/Greetings-Tests
-cat > project.st <<'EOF'
-"Greetings, a first application project."
-Project {
-	#name : 'Greetings',
-	#sources : 'src'
-}
-EOF
-printf 'build/\n' > .gitignore
-cat > src/Greetings/package.st <<'EOF'
-"Greeters."
-Package {
-	#name : #Greetings,
-	#requires : [ #'Kernel-Objects' ]
-}
-EOF
 cat > src/Greetings/Greeter.class.st <<'EOF'
 "A greeter, a value: it greets by name with its salutation."
 Class {
@@ -264,13 +251,6 @@ Greeter >> setSalutation: aString [
 Greeter >> greet: aName [
 	^ salutation , ', ' , aName , '!'
 ]
-EOF
-cat > src/Greetings-Tests/package.st <<'EOF'
-"The tests of Greetings."
-Package {
-	#name : #'Greetings-Tests',
-	#requires : [ #Greetings, #SUnit ]
-}
 EOF
 cat > src/Greetings-Tests/GreeterTest.class.st <<'EOF'
 "Greeter's greeting."
