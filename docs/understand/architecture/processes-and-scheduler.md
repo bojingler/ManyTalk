@@ -170,6 +170,10 @@ a stop. The reference executor replaces this with one deterministic seedable wor
   `--jit off` the opt-out). `--reference`, or a `--seed` alone, takes the reference executor.
 - **`test`, `mcp`, `verify --fixpoint`** and every session opened without a command line
   (`RuntimeOptions::default`) take the reference executor; `--parallel` and `--workers N` the other.
+- **The end of a program.** `manytalk run` stops the workers when the evaluation has ended, drains the
+  Transcript on its own thread and prints the result last. A worker that ends hands what waits in its deque
+  to the injection queue (`Scheduler::retire_worker`), and the command's own sends have a budget of their own
+  steps (`Session::send_with`, `Session::drain_transcript`).
 - **What a command sets for a process** it sets before it admits it (`Session::eval_process`): once
   admitted, the process may run on another worker at once.
 - **On Windows** the default count is one processor group's processors less one, and Windows places the

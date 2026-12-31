@@ -2075,6 +2075,41 @@ impl Scheduler {
         STEAL_BUFFER.with(|buffer| buffer.borrow_mut().clear());
     }
 
+    /// The current worker ends its loop for good: what waits in its deque goes to its pool's
+    /// injection queue. Another worker takes from this deque only while it has nothing of its own,
+    /// so beside processes that never end nobody would come, and what waits here would never run.
+    /// The host's worker goes on after the others (`manytalk run` drains the Transcript then), and
+    /// looks at the injection queue on every eighth pick (`INJECTOR_EVERY`).
+    pub fn retire_worker(&self) {
+        let Some(me) = self.current_worker().filter(|_| !self.is_reference()) else {
+            return;
+        };
+        let pool = self.deques[me].pool;
+        let bands = std::mem::replace(
+            &mut self.deques[me].queue.lock().bands,
+            Queues::empty().bands,
+        );
+        let waiting = bands.iter().map(VecDeque::len).sum::<usize>();
+        if waiting == 0 {
+            return;
+        }
+        {
+            // As in `adopt_buffer`: the queue is recorded before the band is read.
+            let mut queue = self.injector(pool).lock();
+            for pid in bands.into_iter().rev().flatten() {
+                let slot = self.slot(pid);
+                if let Some(slot) = &slot {
+                    slot.queue_at.store(AT_INJECTOR, Ordering::SeqCst);
+                }
+                let band = slot.as_ref().map_or(DEFAULT_BAND, |s| s.band());
+                queue.bands[band.min(2) as usize].push_back(pid);
+            }
+        }
+        for _ in 0..waiting {
+            self.wake_one(pool, Some(me));
+        }
+    }
+
     /// Steals so far (diagnostics of the soak): processes taken from another queue.
     pub fn steals(&self) -> u64 {
         self.steals.load(Ordering::Relaxed)
@@ -6434,6 +6469,21 @@ mod tests {
         // Each deque stays FIFO: the thief runs its batch in order, the victim its remainder.
         assert_eq!(sched.pick(WorkerId(1)), Some(pids[1]));
         assert_eq!(sched.pick(WorkerId(0)), Some(pids[3]));
+    }
+
+    #[test]
+    fn what_waits_in_the_deque_of_a_worker_that_ends_runs_beside_an_endless_process() {
+        let sched = parallel(2);
+        // Worker 0 has a process that never ends, so it never steals.
+        let endless = queue_at(&sched, 0, 1)[0];
+        let waiting = queue_at(&sched, 1, 3);
+        let ran = |sched: &Scheduler| beside_an_endless(sched, 0, endless, 64);
+        assert_eq!(ran(&sched), [], "it waits for worker 1");
+        sched.enter_worker(WorkerId(1));
+        sched.retire_worker();
+        assert_eq!(sched.deques[1].queue.len(), 0);
+        assert_eq!(ran(&sched), waiting, "in their order");
+        CURRENT_WORKER.with(|w| w.set(None));
     }
 
     #[test]

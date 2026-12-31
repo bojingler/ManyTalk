@@ -1080,8 +1080,11 @@ with compiled code; `--reference` runs it on one, in an order that repeats
 | `--secrets-dir <dir>` | Grants the image the directory `<dir>` of enrollment secrets, under the same rules |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
-`Transcript` output is drained before the result is printed, so it comes first, complete and
-ordered per sender. An unhandled exception prints its report on standard error and exits 1; so does
+The result is the last thing on standard output, on a line of its own. Everything that a process wrote on
+the `Transcript` before the evaluation ended is printed before it, the lines of one process in their order.
+The program is over with its evaluation: other processes that still run stop there, with `--reference` as
+without it, and what they would have written after it is lost. Wait for a process that must finish, with
+`value`, `join` or a task scope. An unhandled exception prints its report on standard error and exits 1; so does
 a deadlock (every process parked), with `deadlock: parked at #x waiting for #y` and the seed, or
 `(parallel)`. Without `--eval`, an image with no entry point prints so and
 exits 2. On a pre-boot image `run` warns that global services are uninitialised.

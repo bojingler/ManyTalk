@@ -273,7 +273,10 @@ pub fn run(args: &RunArgs) -> ExitCode {
         session.run_own_unbounded(pid)
     };
     let printed = match &outcome {
-        Outcome::Step(Step::Done(value)) => Some(session.print_string(pid, *value)),
+        Outcome::Step(Step::Done(value)) => {
+            let budget = limited.then_some(crate::session::STEP_BUDGET);
+            Some(session.print_string(pid, *value, budget))
+        }
         _ => None,
     };
     // Described before the drain below, which may collect.
@@ -294,11 +297,19 @@ pub fn run(args: &RunArgs) -> ExitCode {
         }
         _ => None,
     };
+    // The program is over with its evaluation: processes that still run stop here, as they do
+    // under the reference executor, whose one worker is this thread. So nothing is written after
+    // the result line.
+    session.stop_workers();
     // `Transcript` output is a one-way send to the service actor (ADR-017 J): drain the service,
     // so everything the evaluation wrote is on the terminal before the result line.
     session.drain_transcript(None);
-    let code = match outcome {
+    session.interp.host_mut().transcript_flush();
+    match outcome {
         Outcome::Step(Step::Done(_)) => {
+            if session.settings.line_open.get() {
+                outln!("");
+            }
             outln!("{}", printed.unwrap_or_default());
             ExitCode::SUCCESS
         }
@@ -338,8 +349,5 @@ pub fn run(args: &RunArgs) -> ExitCode {
         Outcome::Step(Step::Continue | Step::Yield | Step::Parked(_) | Step::ModeSwitch) => {
             unreachable!("the executor runs through these")
         }
-    };
-    session.interp.host_mut().transcript_flush();
-    session.stop_workers();
-    code
+    }
 }

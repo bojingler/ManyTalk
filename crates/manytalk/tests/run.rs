@@ -861,6 +861,87 @@ fn only_the_reference_executor_ends_an_evaluation_after_its_steps() {
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
+/// Processes that never end spend none of the steps that the command takes for the result's text and
+/// for the lines still on their way to standard output. Both are whole: on one worker that has to run
+/// all of them, and on several, whose processes are left to the first one at the end.
+#[test]
+fn a_result_and_the_lines_before_it_are_whole_beside_processes_that_never_end() {
+    use std::io::Read;
+    let Some(image) = kernel("beside-endless") else {
+        return;
+    };
+    let run = |workers: &str, expression: &str, reads_after: Duration| {
+        let expression =
+            format!("(1 to: 20) do: [ :k | [ [ true ] whileTrue: [ ] ] future ]. {expression}");
+        let mut program = common::manytalk_command()
+            .args(["run", "--workers", workers, "--image"])
+            .arg(&image)
+            .args(["--eval", &expression])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("the manytalk binary runs");
+        std::thread::sleep(reads_after);
+        let mut text = String::new();
+        let mut out = program.stdout.take().unwrap();
+        out.read_to_string(&mut text).unwrap();
+        assert!(program.wait().unwrap().success(), "{workers} workers");
+        text
+    };
+    for workers in ["1", "2", "5"] {
+        let text = run(workers, "(1 to: 100000) asArray", Duration::ZERO);
+        assert!(
+            text.starts_with("#(1 2 3 ") && text.ends_with(" 99999 100000)\n"),
+            "{workers} workers: {text:.40}"
+        );
+        // More than a pipe holds, for a reader that comes late: most of it waits in the service
+        // when the evaluation ends.
+        let written = "1 to: 100 do: [ :i | \
+             Transcript show: (String new: 2000 withAll: $x), String cr ]. 7";
+        let text = run(workers, written, Duration::from_millis(700));
+        let lines = text.lines().filter(|line| line.len() == 2000).count();
+        assert_eq!(lines, 100, "{workers} workers");
+        assert!(text.ends_with("\n7\n"), "{workers} workers");
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// The result has the last line to itself, whatever other processes still write: they stop before it
+/// is printed, and a line that one of them left open is ended.
+#[test]
+fn the_result_has_the_last_line_to_itself() {
+    let Some(image) = kernel("last-line") else {
+        return;
+    };
+    let writers = "(1 to: 4) do: [ :k | \
+         [ [ true ] whileTrue: [ Transcript show: 'c117'; cr ] ] future ]. \
+         SystemClock sleepMillis: 50. 7";
+    for (options, expression) in [
+        (&[][..], writers),
+        (&["--workers", "1"], writers),
+        (&["--reference"], writers),
+        (&["--reference"], "Transcript show: 'c117'. 7"),
+    ] {
+        // Before, 5 of 6 runs with the default ended otherwise.
+        for _ in 0..if options.is_empty() { 8 } else { 3 } {
+            let mut args = vec!["run", "--image", image.to_str().unwrap()];
+            args.extend(options);
+            args.extend(["--eval", expression]);
+            let output = manytalk(&args);
+            assert!(output.status.success(), "{}", stderr(&output));
+            let text = stdout(&output);
+            let mut lines = text.lines().rev();
+            assert_eq!(lines.next(), Some("7"), "{options:?}: {expression}");
+            assert!(text.ends_with('\n'), "{options:?}");
+            // Whole lines, but for one that was open.
+            assert!(
+                lines.all(|line| line.is_empty() || line.len() % 4 == 0),
+                "{options:?}: {expression}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
 /// ADR-T01 F row H12 (T28): an evaluation that serves runs until the process is stopped, its
 /// Transcript on standard output while it runs; `SIGTERM` and `SIGINT` stop it with their default
 /// action (`run` installs no handler), under either executor. The second is a loop that never

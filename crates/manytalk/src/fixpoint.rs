@@ -135,7 +135,7 @@ pub fn run(image: &Path, args: &FixpointArgs) -> ExitCode {
                 if value.is_reference() && session.heap.format(value) == mt_core::Format::Bytes {
                     String::from_utf8_lossy(session.heap.bytes(value)).into_owned()
                 } else {
-                    session.print_string(pid, value)
+                    session.print_string(pid, value, None)
                 };
             out!("{report}");
             if !report.ends_with('\n') {

@@ -5333,3 +5333,25 @@ there and is accepted everywhere. No option sets a limit. A run without the budg
 caller, so no command gives it a budget with several workers now.
 
 Tests: `only_the_reference_executor_ends_an_evaluation_after_its_steps`, `a_serving_evaluation_runs_until_a_signal_stops_it`.
+
+## Amendment (the end of a program of several workers, 2026-12-31)
+
+`manytalk run` ended a program of the parallel executor as one of the reference executor's, whose one worker is the command's
+own thread. Three things were not so with several.
+
+- **The command's own sends count their own steps.** Before it prints the result the command drains the Transcript service and
+  sends the result `printString`. Both had the budget of 200 million steps, counted over everything that the host's worker ran.
+  Beside processes that never end it was spent by them, compiled in some 40 ms: the lines still on their way were lost, with
+  exit status 0 and no word, and an Array printed as `an Array`. Both use `Executor::run_until_own` now, whose budget others
+  don't spend. The result's `printString` has a budget only where the evaluation has one (D271).
+- **The workers stop before the result is printed.** The program is over with its evaluation, so processes that still run stop
+  there, as they always did under the reference executor. The drain comes after the stop, on the host's worker, and the
+  result after the drain. A line that a process left open is ended first (`HostSettings::line_open`), so that the result has the
+  last line to itself.
+- **A worker that ends gives its deque away** (`Scheduler::retire_worker`), to its pool's injection queue. Another worker takes from
+  a deque only while its own is empty. The host's worker, left alone beside processes that never end, would never have come to
+  what the others left behind, the Transcript's turn among them, and the drain would have waited for ever.
+
+Tests: `a_result_and_the_lines_before_it_are_whole_beside_processes_that_never_end`, whose reader comes late,
+`the_result_has_the_last_line_to_itself` and, for the deque,
+`what_waits_in_the_deque_of_a_worker_that_ends_runs_beside_an_endless_process`.

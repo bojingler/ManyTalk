@@ -303,6 +303,9 @@ impl PendingReports {
 /// addresses it may listen on and connect to is the pool's to hold ([`NetPool::grant`]).
 #[derive(Debug, Default)]
 pub struct HostSettings {
+    /// The Transcript's echo on standard output ended within a line: what the command prints next
+    /// has to begin one.
+    pub line_open: Flag,
     /// Drop transcript output instead of keeping it in [`ReportSink::transcript`]: set by
     /// `manytalk serve`, whose browser sessions receive the transcript from the `Transcript`
     /// service actor (ADR-017 J) and which would otherwise accumulate every line for the
@@ -1370,6 +1373,9 @@ impl Host for CliHost {
             // before.
             let mut out = std::io::stdout().lock();
             let written = out.write_all(&text).and_then(|()| out.flush());
+            if let Some(last) = text.last() {
+                self.settings.line_open.set(*last != b'\n');
+            }
             drop(out);
             let _ = crate::output::ending_on_broken_pipe(written);
         }

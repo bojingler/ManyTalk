@@ -365,6 +365,12 @@ them now: rename yours.
   collection's children. Together with those of the outermost failure they are at most sixteen, and a description that
   lacks some says so. `isTruncated` is also true now where a failure of the operation itself is left out, and in what
   `FailureDescription of:` answers for a failure with children, which it leaves out.
+- **`manytalk run` loses no output beside processes that go on** (ADR-011's amendment). A program whose evaluation ended while
+  other processes never did could lose the last lines of its Transcript, with exit status 0, when their reader was slow, and
+  print a large result as `an Array`. In 0.11.0 and before this needed `--parallel`, for the result `--reference` sufficed.
+- **The result of `manytalk run` is the last line, on a line of its own.** With `--parallel`, in 0.11.0 and before, other processes
+  could still write after it. A line that `Transcript show:` left open is ended before it, so `Transcript show: 'abc'. 7`
+  prints `abc` and `7` on two lines, where it printed `abc7`.
 - **A plain `run` says nothing about compiled code** where the system allows none, a virtual machine for instance. The notice
   that the JIT is off is for those who asked with `--jit on`, and says that the program runs interpreted.
 - **`serve --parallel` and `mcp --parallel --web-port` hold their port to its rule** (ADR-011's amendment; ADR-035 C.5). A
