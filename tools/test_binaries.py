@@ -36,12 +36,14 @@ This tool runs **the same executables with the same arguments**, several at once
   the scheduler's limits, the count-up's 100 ms budget that ``run.rs`` reads the reason of (it read
   ``#budget`` for ``#memory`` beside the others in this slice's second check), the server's waits,
   the Windows timer's under 5 s, TESSERA's groups of real processes, which wait with a patience (each of three
-  checks beside the lanes failed in another one of them) — run one at a time with nothing else beside them, as ``cargo test``
+  checks beside the lanes failed in another one of them), and its gate's (one of them passed alone and failed beside
+  three other binaries on four hardware threads) — run one at a time with nothing else beside them, as ``cargo test``
   ran every binary: ``--select solo`` (check.sh's quiet tail, after its lanes), ``--select shared``
   every other (lane T), ``all`` (the default) the shared first, then the solo ones alone.
 - **At once** (``AT_ONCE``): a binary whose tests each start processes of their own runs at most so many of them
-  at a time, below cargo's default threads: TESSERA's node tests, twenty with about five processes each, take
-  104 s alone at 8, 12 and 32 at once.
+  at a time, and at most half as many as the machine has hardware threads, below cargo's default threads:
+  TESSERA's node tests, twenty with about five processes each, take 104 s alone at 8, 12 and 32 at once, and on
+  four hardware threads (decision D269) 507 to 520 s one at a time, 259 to 272 s at two, 247 and 261 s at four.
 - **Split** (``SHARED_TESTS``, slice WS-K85): the tests of a binary in ``SOLO`` that time nothing —
   the executor's collector-stress tests, 153 s of its 227 s on a debug build, under hang guards of
   120 and 300 s alone — run among the shared binaries as a part of their own (``--exact`` and their
@@ -101,9 +103,10 @@ DEFAULT_JOBS = 4
 SOLO = frozenset({
     "manytalk/test/run", "manytalk/test/serve", "mt-interp/test/executor", "mt-net/test/pool",
     "mt-net/test/sync_net", "mt-heap/test/properties", "mt-heap/lib/mt_heap", "mt-sched/lib/mt_sched",
-    "mt-platform/lib/mt_platform", "manytalk/test/tessera_nodes",
+    "mt-platform/lib/mt_platform", "manytalk/test/tessera_nodes", "manytalk/test/tessera_gate",
 })
-# The most tests of a binary that run at once (module documentation, "At once"), by key.
+# The most tests of a binary that run at once, on however large a machine (module documentation, "At
+# once"), by key.
 AT_ONCE = {"manytalk/test/tessera_nodes": 8}
 # The tests of a binary in SOLO that time nothing, run among the shared binaries (module
 # documentation, "Split"), by the binary's key: libtest's exact names.
@@ -354,7 +357,9 @@ def child_env(b: Binary, environ=None) -> dict:
     if cargo:
         env.setdefault("CARGO", cargo)
     if b.whole_key in AT_ONCE:
-        env["RUST_TEST_THREADS"] = str(min(AT_ONCE[b.whole_key], default_threads(machine.facts(), env)))
+        facts = machine.facts()
+        env["RUST_TEST_THREADS"] = str(max(1, min(AT_ONCE[b.whole_key], facts.parallelism // 2,
+                                                  default_threads(facts, env))))
     return env
 
 

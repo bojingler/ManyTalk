@@ -19,6 +19,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import REPO
 
@@ -252,7 +253,8 @@ class RunTests(unittest.TestCase):
 
 
 class AtOnceTests(unittest.TestCase):
-    """A binary of AT_ONCE runs so many of its tests at a time, or fewer where cargo's default is lower."""
+    """A binary of AT_ONCE runs so many of its tests at a time, or fewer where cargo's default or half the
+    machine's hardware threads are fewer."""
 
     def test_the_node_tests_run_alone_and_eight_at_a_time_at_most(self):
         nodes, other = tb.binaries_of("\n".join([
@@ -261,10 +263,14 @@ class AtOnceTests(unittest.TestCase):
         if nodes.name != "tessera_nodes":
             nodes, other = other, nodes
         self.assertTrue(nodes.solo)
-        self.assertEqual(tb.child_env(nodes, {"RUST_TEST_THREADS": "32"})["RUST_TEST_THREADS"], "8")
-        self.assertEqual(tb.child_env(nodes, {"RUST_TEST_THREADS": "2"})["RUST_TEST_THREADS"], "2")
-        self.assertIn(int(tb.child_env(nodes, {})["RUST_TEST_THREADS"]), range(1, 9))
-        self.assertNotIn("RUST_TEST_THREADS", tb.child_env(other, {}))
+        for hardware, given, at_once in ((128, "", "8"), (16, "", "8"), (16, "32", "8"), (16, "2", "2"),
+                                         (12, "", "6"), (4, "", "2"), (4, "16", "2"), (3, "", "1"), (1, "", "1")):
+            facts = tb.replace(tb.machine.facts(), parallelism=hardware)
+            with self.subTest(hardware=hardware, given=given), \
+                    mock.patch.object(tb.machine, "facts", return_value=facts):
+                environ = {"RUST_TEST_THREADS": given} if given else {}
+                self.assertEqual(tb.child_env(nodes, environ)["RUST_TEST_THREADS"], at_once)
+                self.assertNotIn("RUST_TEST_THREADS", tb.child_env(other, {}))
         self.assertLessEqual(set(tb.AT_ONCE), tb.SOLO)
 
 
