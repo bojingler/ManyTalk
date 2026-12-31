@@ -20,7 +20,7 @@
 //! Objects a process allocates belong to its region; another process has no authority to read
 //! them. A result is therefore printed by re-arming the same process with
 //! `Interpreter::start_send` (`printString`) and re-admitting it under its pid
-//! ([`Session::send`]), never from a second process.
+//! ([`Session::send_with`]), never from a second process.
 //!
 //! # Reference mode (ADR-011 A.1)
 //!

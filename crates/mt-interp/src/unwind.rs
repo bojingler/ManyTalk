@@ -2005,7 +2005,7 @@ impl Interpreter {
     }
 
     /// The report of an exception that nobody in `process` handled, for whoever runs the program: how the
-    /// process ends ([`Ending`]), `ClassName: messageText`, who receives the error where somebody does,
+    /// process ends (`Ending`), `ClassName: messageText`, who receives the error where somebody does,
     /// and the logical stack of the process, of more than a thousand activations the innermost hundred
     /// and the outermost twenty, and how many lie between.
     ///
