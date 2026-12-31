@@ -3696,7 +3696,8 @@ callback), `ExampleFault` (a child reports a refusal as a Symbol) and `ExampleCo
   recorded as an error and the run goes on (`TestRunnerTest`, with `TestRunnerScopeFixture`).
   `TestCase >> runCase` reports a `ScopeFailure` whose cause is a `TestFailure` or a `TestSkipped`
   — an assertion or a skip inside a scope the test opens (§10.8) — as that failure or skip, in
-  every runner and under `manytalk test`'s host driver. SUnit requires Kernel-Structured.
+  every runner and under `manytalk test`'s host driver. SUnit requires Kernel-Structured. *(Since D245 it reads
+  the children's failures too: the amendment of 2026-12-31.)*
 - `DynamicBinding`'s class comment states E.9's inheritable bindings: a binding whose value passes
   the child's boundary rule is inherited (for a structured child, storage its plan lends counts),
   any other shows its default; independent children snapshot at creation, structured children
@@ -6332,3 +6333,34 @@ the arbitration. The failures of a `ScopeFailure` stay in the order of the forks
 `ConformanceStructuredExhaustionTest` (F-34.3-880), `mt_ledger::scopes`' unit tests, among them two
 threads that settle a fork each while the owner looks, and `mt-interp`'s `tests/executor.rs`, an owner that
 is cancelled by a child that settles at once.
+
+## Amendment (a failed assertion in a child is a failure of the test, 2026-12-31)
+
+The administrator's decision D245 (2026-12-26; skips 2026-12-27): "the assertion says the same thing whether it runs in the
+test itself or in a child". F.7's `runCase` looked at the cause of a `ScopeFailure` alone. A failed assertion in a
+fork or a callback was an error without its text, and one in a scope's body was a failure even beside a child's real
+error. It is a rule for the runner of tests, in SUnit's sense of failure and error; §§8.9 and 10.5 stay as they are.
+
+- **The rule.** Every entry a failed assertion, or a skip beside one: the test has failed. Every entry a skip: it is
+  skipped. Anything else among them, a failed settlement or cleanup included: it is an error. Cancelled siblings are no
+  entries. The runner looks through nested failures, those of parallel collections and reductions, and what a future or a
+  transaction delivers.
+- **One place:** `TestCase >> runCase` with `CombinedFailureReader`. It signals the assertion or the skip afresh, so that
+  every runner sees it, or passes the exception on with a longer text.
+- **`NoResult` is an observation and no entry** (E.7: "never a new child failure"). When the body asks a failed fork for
+  its value, what it gets has the description that the scope's failure has as well; one of a cancelled fork says
+  nothing. A `NoResult` that a *child* fails with crosses as its class name and text. That does not show an
+  assertion, so the test is an error.
+- **What is not kept** (`omitted`, `isTruncated`, `operationFailures`) cannot be shown to be an assertion, and is an error.
+- **`tearDown`** is read like the test. Where an error of the test is on its way its failure is left as it is, and
+  `TestRunner` and `TestResult` keep the error. `manytalk test` tells the exception that ended the process, the last one: a
+  plain assertion of `tearDown` still hides an earlier error there, as before.
+- **One record for a test.** A runner's handler takes the assertion of a scope's body before the scope has settled
+  (§10.8). If a child fails then, its failure replaces that transfer and arrives as well. `runCase` reads both together;
+  `TestResult >> runCase:` counted them as two outcomes.
+- **Not changed:** a handler's `return:` that leaves a scope waits for the children and does not cancel them. When an
+  assertion fails in the body while a child waits to be cancelled, `TestRunner` therefore waits until the test's limit,
+  where `manytalk test`, which has no handler, ends the test at once.
+
+Tests: `FailedChildrenTest` with `FailedChildrenFixture`, `ToolSessionTest >> testATestRunNamesTheChildThatFailed`, and
+`a_failed_assertion_in_a_child_is_a_failure_of_the_test` (`crates/manytalk/tests/test_cmd.rs`).

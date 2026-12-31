@@ -71,6 +71,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
    with the `ScopeFailure` of the outer one, whose cause is the `KeyNotFound`, as it does with `n return: nil`. If
    `#left` is to stand, handle the `ZeroDivide` within the cleanup block that raises it.
 
+6. **Tests whose children fail count differently.** *Without an error:* a failed assertion in a fork, or in a callback of a
+   parallel collection, was an error of the test and is a failure; a skip there was an error, and the test is skipped. An
+   assertion that failed in the body of a scope beside a child's real error was a failure and is an error. A script that
+   counts failures and errors, or compares their messages, sees it. See "Changed".
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -104,6 +109,26 @@ them now: rename yours.
 - **The documents have moved into four layers** (D264, D268): `docs/learn/`, `docs/use/`, `docs/understand/` and `docs/maintain/`;
   [docs/README.md](docs/README.md) says what is where. A short page at each well-known old address names the new one, until 1.0. Nothing
   else about the pages has changed yet.
+- **A failed assertion in a child is a failure of the test, and the message names the child** (the administrator's decision
+  D245; ADR-018's amendment). This test was an error with the text "the task scope failed: 1 child failure(s), 0 operation
+  failure(s)", and now it fails with `in child 1: Expected 3 but was 4`:
+
+  ```smalltalk
+  testInAFork
+      | tests |
+      tests := self class.
+      TaskScope run: [ :scope |
+          scope fork: [ tests new assert: 3 equals: 4 ].
+          scope join ]
+  ```
+
+  So it is in a callback of a parallel collection or reduction (`in child 2 of the parallel collection: …`), in a future, in a
+  transaction, and in any of these inside another. The test fails when every failure in it is a failed assertion, skips
+  beside it allowed. It is skipped when its children only skip. It is an error when anything else failed too, an `Error` in a
+  cleanup for instance, and the message lists all of it: `…; in child 1: Error: no ink; in child 2: failed assertion: …`.
+  That holds as well for an assertion in the body of a scope beside a child's error, which counted as a failure. Children
+  that were cancelled don't count. `manytalk test`, `run_tests` and `TestRunner` agree on it. Only they look inside: in the
+  test it is a `ScopeFailure` as before, and neither `on: TestFailure do:` nor `should:raise:` takes it for an assertion.
 - **A division by zero can be resumed from outside its process, and a supervised child waits at it** (§19.12.2,
   §19.12.3; ADR-041 C; D244). The escape schema of `ZeroDivide` declares the kind of its resumption value, `#scalar`: a
   number, a character, `nil`, `true` or `false`. An answer plan gives the division its value, and no restart is needed
@@ -170,6 +195,9 @@ them now: rename yours.
   cancelled. Now a handler around the `on:do:` gets the `MessageNotUnderstood`, or the process fails with it. The same
   holds for what a `handles:` method of a program signals. Handlers between the `on:do:` and the signal are not asked,
   as for an error in a handler's block. A block that signals nothing still answers its value.
+- **`TestResult >> runCase:` counts a test once.** A test whose assertion failed in the body of a scope while a child of the
+  scope failed too, or whose `tearDown` failed after it, was counted as two, in 0.11.0 and before. `TestRunner` and
+  `run_tests` no longer let an assertion in `tearDown` hide an error of the test.
 - **A `Fraction` divided by zero can be resumed with any value** (§5.5.5). `[ (1/2) / 0 ] on: ZeroDivide do: [ :e | e
   resume: 5 ]` signalled `MessageNotUnderstood: reduced`, in 0.11.0 and before, and `e dividend` was 1. The
   expression answers 5 now, and the dividend is `(1/2)`. The same goes for a division by a `Fraction` that is zero and

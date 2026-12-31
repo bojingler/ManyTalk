@@ -248,7 +248,8 @@ the documentation; `docs/understand/programming-model/` holds the narrative form
   - `test` (required): the selector in the matrix form `Package.Class>>selector`. Emit every
     test that ran; the tool ignores tests no row lists, so the runner needs no knowledge of the
     matrix.
-  - `status` (required): `passed`, `failed` (an assertion failed), `error` (an unexpected
+  - `status` (required): `passed`, `failed` (an assertion failed, in the test or in a child of it
+    with nothing but assertions and skips beside it: D245), `error` (an unexpected
     exception) or `skipped` — the test declared that it cannot run in this image through
     `TestCase >> skip: reason` (the `TestSkipped` exception of `corpus/SUnit`, which `manytalk
     test` maps to this status with the reason as `message`; the fault-injection tests skip with

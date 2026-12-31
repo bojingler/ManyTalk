@@ -8,9 +8,20 @@ a facility of a later milestone — says so instead of passing vacuously; TestRe
 apart from passes and failures, and manytalk test reports the status skipped with the reason
 (docs/maintain/conformance.md). runSchedule:during: runs a scripted interleaving (ADR-011 A.1): it
 installs a ScheduleScript for the block, fails unless the script completed and uninstalls it on
-every exit. An assertion that fails, or a skip, inside the body of a TaskScope the test opens
-leaves the scope as the cause of a ScopeFailure (§10.8); runCase reports it as the failure or
-skip it is.
+every exit.
+
+Tests with children (the administrator's decision D245). An assertion that fails counts alike in the test itself
+and in a child: in a fork or the body of a TaskScope, in a callback of a parallel collection or
+reduction, in a future whose value the test takes, in a transaction, and in any of these inside another.
+What leaves the test then is a ScopeFailure, say, that stands for the failures of the children. runCase
+looks into it (CombinedFailureReader): the test has failed when every one of them is a failed assertion,
+skips beside it allowed; it is skipped when every one is a skip; and it is an error when there is
+anything else among them, a failed cleanup for instance. Cancelled children don't count. The message
+names the child, 'in child 2: Expected 3 but was 4', its number the position of the fork, the element
+or the node of the tree. Only the runner looks inside. In the test it is a ScopeFailure still, which
+neither on: TestFailure do: around the scope nor should:raise: takes for a TestFailure. A block that runs in
+a child cannot use self, which belongs to the test's process: write tests := self class before the
+fork and tests new assert: ... in it.
 
 A served image (ADR-035 E.3; slice WS-MC2). A script installs for the whole runtime (ADR-011
 A.1), so in an image served by manytalk serve or manytalk mcp it would steer the listener, every
@@ -147,31 +158,57 @@ TestCase >> tearDown [
 
 { #category : #running }
 TestCase >> runCase [
-	"setUp, the test, and tearDown on every exit. A failed assertion or a skip inside the body of
-	a TaskScope the test opens reaches the scope's boundary as the body's failure and leaves
-	TaskScope run: as the cause of a ScopeFailure (spec §10.8; ADR-018 E.6); such a ScopeFailure
-	is reported as the failure or skip it carries (unwrapScopeFailure:), so a test fails or skips
-	alike inside and outside a scope. The process's default generator is made at the test's first
+	"setUp, the test, and tearDown on every exit. What leaves them is told for what it says of the test
+	(tellFailuresOf:after:; D245); but where an error of the test is on its way, a failure of tearDown is left as it
+	is, so that it does not become a failed assertion. In a process that ends by an exception, as under manytalk
+	test, handlers outside the cleanup have ended by then (§5.4), so tearDown has one of its own.
+	The process's default generator is made at the test's first
 	use of it from the run's seed, this method on the process's stack (Random class >> newDefault;
 	decision D174 (4)), so that atRandom and shuffled draw the same in every run of the test with
 	the seed; a process the test forks seeds its own default from entropy at its first use, which a
 	transaction refuses (Random's comment)."
-	[ [ self setUp.
-	    self performTest ]
-		on: ScopeFailure
-		do: [ :failure | self unwrapScopeFailure: failure ] ]
-		ensure: [ self tearDown ]
+	| forwarded finished |
+	forwarded := AllocationDomain reporting: [ OrderedCollection new ].
+	finished := AllocationDomain reporting: [ Array with: false ].
+	[ self tellFailuresOf: [ self setUp. self performTest ] after: forwarded.
+	  finished at: 1 put: true ]
+		ensure: [
+			((finished at: 1) or: [ forwarded notEmpty ])
+				ifTrue: [ self tellFailuresOf: [ self tearDown ] after: forwarded ]
+				ifFalse: [ self tearDown ] ]
 ]
 
 { #category : #running }
-TestCase >> unwrapScopeFailure: aScopeFailure [
-	"Signal the TestFailure or TestSkipped a ScopeFailure carries as its cause afresh, with its
-	message, from the test; any other ScopeFailure passes on unchanged — an error of the test."
-	| cause |
-	cause := aScopeFailure cause.
-	(cause isKindOf: TestSkipped) ifTrue: [ ^ self skip: cause messageText ].
-	(cause isKindOf: TestFailure) ifTrue: [ ^ self signalFailure: cause messageText ].
-	^ aScopeFailure pass
+TestCase >> tellFailuresOf: aBlock after: forwarded [
+	"Evaluate aBlock, a part of the test, and tell a failure for what it says (tellFailure:after:). forwarded holds
+	the assertions and skips that have left the test already."
+	^ aBlock on: CombinedFailureReader exceptions do: [ :exception | self tellFailure: exception after: forwarded ]
+]
+
+{ #category : #running }
+TestCase >> tellFailure: anException after: forwarded [
+	"Pass on the test's own failed assertion or skip, noted in forwarded. What follows one, or stands for
+	the failures of children, is read together with it (CombinedFailureReader; D245): a runner's handler
+	takes the assertion of a scope's body while the scope's children still run, since a TestFailure is no Error
+	(§10.8), and their failure replaces it when the scope settles. A failed assertion and a skip are
+	signalled afresh, with the text that names the child. Anything else passes on, an error of the test,
+	with what failed in the children added to its text, which every runner shows. The handler runs on
+	the test's stack, under the allocation domain the test selected (AllocationDomain reporting:)."
+	| reader text |
+	(forwarded isEmpty and: [ (anException isKindOf: TestFailure) or: [ anException isKindOf: TestSkipped ] ]) ifTrue: [
+		AllocationDomain reporting: [ forwarded add: anException ].
+		^ anException pass ].
+	reader := AllocationDomain reporting: [ CombinedFailureReader of: anException after: forwarded ].
+	text := AllocationDomain reporting: [ reader text ].
+	reader isSkip ifTrue: [ ^ TestSkipped new cause: anException; signal: text ].
+	reader isFailure ifTrue: [ ^ TestFailure new cause: anException; signal: text ].
+	reader isCombined ifTrue: [
+		"One that lies in storage the process may not write any more keeps the text it has."
+		AllocationDomain reporting: [
+			[ anException messageText: anException messageText , '; ' , text ]
+				on: Error
+				do: [ :error | error return: nil ] ] ].
+	^ anException pass
 ]
 
 { #category : #running }

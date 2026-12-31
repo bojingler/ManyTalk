@@ -5201,6 +5201,21 @@ ToolSessionTest >> testACodeChangeAndItsFilesAreTwoEntriesOfTheSeam [
 ]
 
 { #category : #'tests - test runs' }
+ToolSessionTest >> testATestRunNamesTheChildThatFailed [
+	"test.run: a failed assertion in a fork is a failure, with its text and the child it arose in (D245)."
+	| var reply rows |
+	(Smalltalk at: #TestRunnerFixture) arm.
+	[ connection queue: '{"id": 1, "op": "test.run", "args": {"class": "FailedChildrenFixture", "timeoutMillis": 5000}}'.
+	  reply := (self runSession at: 1) at: 'result' ]
+		ensure: [ (Smalltalk at: #TestRunnerFixture) disarm ].
+	self assert: { 0. 1. 0 } equals: { reply at: 'passed'. reply at: 'failed'. reply at: 'errors' }.
+	rows := reply at: 'tests'.
+	self assert: 1 equals: rows size.
+	self assert: 'failed' equals: (rows first at: 'outcome').
+	self assert: 'in child 1: the fork' equals: (rows first at: 'message')
+]
+
+{ #category : #'tests - test runs' }
 ToolSessionTest >> testRunsTestsAndPassesTheJournalsSeam [
 	"test.run (ADR-035 E.3, J.9; slice WS-MC2) in a session: a class's tests run isolated and are listed with name, outcome, message, stack and time, the counts beside them; the run passes the change journal's one seam once, a #testRun entry with the selection as text, the counts, #succeeded and the session's origin."
 	| journal var replies var entries result run |

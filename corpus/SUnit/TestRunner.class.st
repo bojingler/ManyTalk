@@ -14,7 +14,8 @@ scope per test, not one per run: a scope cancels its unfinished children when on
 outcome is the fork's Outcome (ScopedResult >> outcome), recorded through TestResult >>
 recordOutcome:for: as data — a safe FailureDescription tagged #TestFailure, #TestSkipped or with
 the error's own tag, never the exception —, so a failing test leaves no handler frame in the
-runner and cannot leave it with its state.
+runner and cannot leave it with its state. What the failures of a test's own children say of it has
+been decided by then (TestCase >> runCase, CombinedFailureReader; D245).
 
 A Task owns each test's scope (TestRunner class >> outcomeOfCase:selector:stackInto:) and the
 runner awaits the task's outcome as data (§9.8): a scope delivers its child's cancellation to its
@@ -184,7 +185,9 @@ TestRunner class >> runCase: testClass selector: aSymbol stackInto: aCellOrNil [
 	in the third cell (FailureDescription of:, the encoder a settlement runs), a failure's or an
 	error's logical stack in the first, as text — and the case returns, its tearDown run on the
 	way: the fork ends as it would have, its failure recorded the same, without the report of an
-	unhandled exception (§8.3), which a served image writes on the Transcript of every session.
+	unhandled exception (§8.3), which a served image writes on the Transcript of every session. What fails
+	while the stack unwinds, tearDown or a child of a scope that the failure leaves (TestCase >> tellFailure:after:), replaces
+	the record, but not that of an error, which no assertion hides (TestResult >> record:in:since:).
 	Without a cell the exception stays unhandled and the fork fails with it. The handler runs on
 	the test's stack, under the region the test selected; where that refuses every allocation
 	(§4.12.2), the record is made in the fork's default domain (AllocationDomain reporting:)."
@@ -194,9 +197,11 @@ TestRunner class >> runCase: testClass selector: aSymbol stackInto: aCellOrNil [
 	^ [ case runCase ]
 		on: TestSkipped, TestFailure, Error
 		do: [ :exception |
-			AllocationDomain reporting: [
-				(exception isKindOf: TestSkipped) ifFalse: [ aCellOrNil at: 1 put: (self stackTextOf: exception in: case) ].
-				aCellOrNil at: 3 put: (FailureDescription of: exception) ].
+			AllocationDomain reporting: [ | earlier |
+				earlier := aCellOrNil at: 3.
+				(earlier isNil or: [ (TestResult outcomeOf: earlier) ~= #error ]) ifTrue: [
+					(exception isKindOf: TestSkipped) ifFalse: [ aCellOrNil at: 1 put: (self stackTextOf: exception in: case) ].
+					aCellOrNil at: 3 put: (FailureDescription of: exception) ] ].
 			exception return: nil ]
 ]
 
@@ -205,13 +210,18 @@ TestRunner class >> stackTextOf: anException in: aTestCase [
 	"The logical stack anException was signalled from, one frame a line — 'Class >> selector', a
 	block's '[] in Class >> selector' —, from the signal outward to aTestCase's performTest or
 	runCase, the leading frames of the signal and of TestCase's assertion machinery left out, at most
-	stackLimit: logical reflection of the test's own process (§28.1), no values."
-	| var context lines var leading |
+	stackLimit: logical reflection of the test's own process (§28.1), no values. Of an assertion that failed in a
+	child the test's process has the place where the scope's failure reached it, which is the cause of the one
+	signalled here (TestCase >> tellFailure:after:)."
+	| signalled var context lines var leading |
 	lines := OrderedCollection new.
 	leading := true.
-	context := [ anException signalerContext ] on: Error do: [ :error | error return: nil ].
+	signalled := ((anException isKindOf: TestFailure) and: [ CombinedFailureReader exceptions handles: anException cause ])
+		ifTrue: [ anException cause ]
+		ifFalse: [ anException ].
+	context := [ signalled signalerContext ] on: Error do: [ :error | error return: nil ].
 	[ context notNil and: [ lines size < self stackLimit and: [ (self isRunnerFrame: context of: aTestCase) not ] ] ] whileTrue: [
-		(leading and: [ self isSignalFrame: context of: anException ])
+		(leading and: [ self isSignalFrame: context of: signalled ])
 			ifFalse: [
 				leading := false.
 				lines add: (self lineOfFrame: context) ].

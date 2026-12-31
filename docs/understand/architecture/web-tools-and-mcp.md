@@ -368,7 +368,9 @@ WS-MC2).
 - **Isolation.** `TestRunner isolated` runs each test as the fork of a `TaskScope` that a `Task`
   owns. The runner waits through a second `Task`, which a watchdog `Task` cancels when the test's
   limit has passed; it then cancels the test. The fork's handler records a failure's safe
-  description and stack in a shared cell as data (`AllocationDomain reporting:`, as above).
+  description and stack in a shared cell as data (`AllocationDomain reporting:`, as above). What a
+  failure in a child of the test says of the test is decided before that, in `TestCase >> runCase`
+  ([part 9](bootstrap-and-corpus.md#what-a-failed-test-says)).
 - **A test that does not end.** A cleanup of `ensure:` that has begun cannot be cancelled (§8.3), so
   a cancelled test has a grace of 2 s; the runner then leaves it, records an error naming its
   process, lists it in `stillRunning` and goes on (WS-LIM).

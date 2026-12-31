@@ -168,6 +168,32 @@ TESSERA's route copies in a deeply immutable remote object and refuses a mutable
 `DeepCopyRefused`, which `deepCopyIfRefused:` answers with its block. `level1Copy` keeps the
 stand-ins (`RemoteLevel1Copies`). A graph without stand-ins is copied as before.
 
+## What a failed test says
+
+A failed assertion says the same thing whether it runs in the test itself or in a child of it (the
+administrator's decision D245). The rule stands in one place, `TestCase >> runCase`, and all three runners
+read its result: `manytalk test`, which looks at the exception that ends the test's process, `TestRunner
+isolated` with the tools above it, and `TestResult >> runCase:` in the calling process.
+
+- **The entries.** `runCase` handles a `StructuredFailure`, and an `IndependentFailure`, a
+  `TransactionFailure` and `NoResult`, which carry the description of another failure. `CombinedFailureReader`
+  goes through what they retain, however deep: the children's failures, the failure of a scope's body, the
+  failures of the operation itself. An exception is known by its class, a `FailureDescription` by the class
+  that its schema names, or by its class name where it has none, and never by its text. What a failure says it
+  has left out (`omitted`, `isTruncated`) counts as something other than an assertion.
+- **The outcome.** Failed assertions alone, or beside skips, are signalled afresh as one `TestFailure`, skips alone as
+  one `TestSkipped`, caused by the exception that was read. Its message names the children. With anything
+  else among the entries the exception passes on, an error, and its message gets what failed in the children;
+  the runtime's report shows that text (`Interpreter::describe_exception`).
+- **An assertion in a scope's body** leaves the test first. A `TestFailure` is no `Error`, so the search for a
+  handler does not end at the scope (§10.8), and a runner's handler takes it while the children still run.
+  Where a child then fails, its failure replaces the transfer that the handler has begun, and reaches
+  `runCase` a second time. `runCase` therefore keeps the assertions it has passed on and reads them with
+  what follows. `TestRunner` and `TestResult` record one outcome for a test, the last, but nothing replaces
+  an error.
+- **In the program** nothing changes: the exception stays a `ScopeFailure`, which neither `on: TestFailure do:`
+  nor `should:raise:` takes for an assertion.
+
 ## The hashed collections' one walk
 
 `Set`, `Dictionary`, their identity variants, `Bag` (which counts in a `Dictionary`) and the weak

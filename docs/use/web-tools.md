@@ -3388,7 +3388,10 @@ true adds every test class of the kernel's packages to the default.
 Each test is named `Package.Class>>selector` as `manytalk test` names it; `outcome` is `passed`,
 `failed`, `error` or `skipped`, `message` the failure's (cut at 1 000 characters), `stack` the
 frames the failure was signalled from — the test's own first, the assertion machinery left out — as
-text, `null` for a pass or a skip; a test past its limit is an `error` naming the limit while the
+text, `null` for a pass or a skip. An assertion that failed in a child of the test — a fork, a
+callback, a future, a transaction — is a `failed` test too, and the message names the child, `in
+child 2: Expected 3 but was 4`; the test is an `error` when something else failed beside it (the
+administrator's decision D245). A test past its limit is an `error` naming the limit while the
 run goes on. A test that has not ended 2 s after that is left: its `error` names the process that
 still runs, and the result's `stillRunning: [{ test, pid, process }]`, there only then, lists it,
 since a later test may fail because of what it still does. At most 1 000 tests are listed, every one

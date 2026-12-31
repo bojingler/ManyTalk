@@ -1184,7 +1184,12 @@ ends, also when its parent's end ends it. Beside it stand scratch directories of
 of secrets, granted as `run --keys-dir` and `--secrets-dir` grant theirs
 ([above](#keys-and-secrets)), shared and removed likewise. Every
 failure message names its seed; a deadlock is an `error`; an unhandled `TestSkipped` (`TestCase >> skip:`)
-is `skipped` with its reason; a test stopped by its budget is an `error` naming the budget. After
+is `skipped` with its reason; a test stopped by its budget is an `error` naming the budget. An
+assertion that fails in a child of the test, in a fork, a callback of a parallel collection, a future
+or a transaction, is a `FAIL` as in the test itself, and the message names the child: `FAIL: [seed 1]
+in child 2: Expected 3 but was 4`. The test is `skipped` when its children only skip, and an `ERROR`
+when anything else failed as well, a cleanup for instance; cancelled children do not count (the
+administrator's decision D245). After
 each test the `Transcript` service is drained, and what the test began is cancelled: its process
 when it did not settle, and every live child it began and every child those began, however many of
 the creators in between settled (each record carries the process whose work it is part of, its

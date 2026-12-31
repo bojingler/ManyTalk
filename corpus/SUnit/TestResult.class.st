@@ -2,7 +2,8 @@
 failed (TestFailure), the ones that signalled another exception (errors) and the ones that
 declared themselves skipped (TestSkipped, through TestCase >> skip:). Each failure, error or skip
 is recorded as an Association from the test case to a message text, never to an exception object
-(ADR-009 P6). Two ways of recording: runCase: runs the case in the calling process and handles
+(ADR-009 P6), and a test once: what fails in a child of it is TestCase >> runCase's to tell. Two ways of
+recording: runCase: runs the case in the calling process and handles
 TestSkipped, TestFailure and Error; recordOutcome:for: takes the Outcome of a case that ran in its
 own Task (TestRunner isolated, ADR-011 H.4) — a succeeded outcome passes, a failed one is a skip
 when its safe FailureDescription carries the tag #TestSkipped, a failure when it carries
@@ -17,6 +18,14 @@ Class {
 	#category : 'SUnit'
 }
 
+{ #category : #outcomes }
+TestResult class >> outcomeOf: aDescription [
+	"What the safe description of a test's failure says of the test: #skipped, #failed or #error."
+	aDescription isInteger ifTrue: [ ^ #error ].
+	aDescription tag == #TestSkipped ifTrue: [ ^ #skipped ].
+	^ aDescription tag == #TestFailure ifTrue: [ #failed ] ifFalse: [ #error ]
+]
+
 { #category : #initialization }
 TestResult >> initialize [
 	passed := OrderedCollection new.
@@ -28,14 +37,28 @@ TestResult >> initialize [
 { #category : #running }
 TestResult >> runCase: aTestCase [
 	"Run aTestCase in the calling process and record it. A handler runs on the test's stack, under the allocation domain the test selected, and a region the test sealed or handed over refuses every allocation (§4.12.2): AllocationDomain reporting: makes the record in the process's default domain then, so that the test's own failure is recorded, and under the test's selection otherwise."
+	| before |
+	before := self runCount.
 	[ [ [ aTestCase runCase.
 	      AllocationDomain reporting: [ passed add: aTestCase ] ]
 		on: TestSkipped
-		do: [ :skip | AllocationDomain reporting: [ skipped add: aTestCase -> skip messageText ]. skip return ] ]
+		do: [ :skip | AllocationDomain reporting: [ self record: aTestCase -> skip messageText in: skipped since: before ]. skip return ] ]
 		on: TestFailure
-		do: [ :failure | AllocationDomain reporting: [ failures add: aTestCase -> failure messageText ]. failure return ] ]
+		do: [ :failure | AllocationDomain reporting: [ self record: aTestCase -> failure messageText in: failures since: before ]. failure return ] ]
 		on: Error
-		do: [ :error | AllocationDomain reporting: [ errors add: aTestCase -> error messageText ]. error return ]
+		do: [ :error | AllocationDomain reporting: [ self record: aTestCase -> error messageText in: errors since: before ]. error return ]
+]
+
+{ #category : #private }
+TestResult >> record: anAssociation in: aCollection since: anInteger [
+	"Add the outcome of a test that began when I had anInteger, once for each test: while the stack unwinds
+	from one that I have recorded, tearDown can fail too, and a child of a scope that the failure leaves
+	(TestCase >> tellFailure:after:). The last tells how the test has ended, but no assertion hides an error."
+	self runCount > anInteger ifTrue: [
+		(errors notEmpty and: [ errors last key == anAssociation key ]) ifTrue: [ ^ self ].
+		{ failures. skipped } do: [ :each |
+			(each notEmpty and: [ each last key == anAssociation key ]) ifTrue: [ each removeLast ] ] ].
+	aCollection add: anAssociation
 ]
 
 { #category : #running }
@@ -53,10 +76,10 @@ TestResult >> recordOutcome: anOutcome for: aTestCase [
 { #category : #running }
 TestResult >> recordDescription: aDescription for: aTestCase [
 	"Record aTestCase from the safe description of its failure (a FailureDescription, or a SmallInteger-encoded minimal failure, §27.6.4): a skip for the tag #TestSkipped, a failure for #TestFailure, an error otherwise — as recordOutcome:for: records a failed Outcome, and as TestRunner records the description its isolated test's handler made (slice WS-MC2)."
-	aDescription isInteger ifTrue: [ ^ errors add: aTestCase -> (self textOf: aDescription) ].
-	aDescription tag == #TestSkipped ifTrue: [ ^ skipped add: aTestCase -> (self textOf: aDescription) ].
-	aDescription tag == #TestFailure ifTrue: [ ^ failures add: aTestCase -> (self textOf: aDescription) ].
-	errors add: aTestCase -> (self textOf: aDescription)
+	| outcome |
+	outcome := self class outcomeOf: aDescription.
+	(outcome == #skipped ifTrue: [ skipped ] ifFalse: [ outcome == #failed ifTrue: [ failures ] ifFalse: [ errors ] ])
+		add: aTestCase -> (self textOf: aDescription)
 ]
 
 { #category : #running }

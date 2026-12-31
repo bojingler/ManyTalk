@@ -114,7 +114,8 @@ classes, or make them pass on the superclass as well; helpers alone are safe any
   A bare `#(1 2)` is a value and equals no Array; the failure then names the two classes.
 - A failed assertion signals `TestFailure` and `skip:` signals `TestSkipped`: both are
   `Exception`s, not `Error`s, so a handler for `Error` inside the test never swallows them. Every
-  other exception that leaves the test is an **error**.
+  other exception that leaves the test is an **error**. A failed assertion in a child process of the
+  test counts as one in the test (section 7).
 - `skip:` is for a test that cannot run here and must not pass vacuously; a skip is neither a pass
   nor a failure.
 - There is no `assert:closeTo:`, `should:raise:withExceptionDo:`, expected-failure list or per-test
@@ -252,11 +253,13 @@ Exit status 0 when every test passed or skipped, 1 when one failed or erred or n
   cancelled at its limit, a deadlock or a timeout; `skipped` — `skip:` (or a schedule script in a
   served image).
 - **The message**: the assertion's text (`Expected 9 but was 10`, your description), the error's
-  message, or the limit. An error whose exception carries no text shows its class only
+  message, or the limit. For a child of the test it says which: `in child 2: Expected 9 but was 10`
+  (section 7). An error whose exception carries no text shows its class only
   (`#MessageNotUnderstood` in `run_tests`, `Unhandled MessageNotUnderstood` in `manytalk test`);
   evaluate the failing statement in a workspace to see `Message not understood: frobnicate`.
 - **The stack** (`run_tests` only): the logical frames from the failure outward to the test
-  method, innermost first, the signal's and `TestCase`'s assertion frames left out, at most 20:
+  method, innermost first, the signal's and `TestCase`'s assertion frames left out, at most 20. For an
+  assertion in a child they begin where the scope or the collection failed in the test:
 
   ```text
   FAILED Shapes-Tests.ShapesTest>>testHelperFails: Expected 1 but was 9
@@ -286,6 +289,24 @@ Running a test class from a doit — what `TestRunner` answers and prints — is
 
 A test may start futures, tasks, scopes and actors (`manytalk:concurrency`). Make it deterministic:
 
+- **Assert in a child as in the test.** A block that runs in a child cannot use `self`, which belongs
+  to the test's process: bind the class first.
+
+  ```smalltalk
+  testBothHalves
+      | tests |
+      tests := self class.
+      TaskScope run: [ :scope |
+          scope fork: [ tests new assert: 6 equals: 2 * 3 ].
+          scope fork: [ tests new assert: 9 equals: 3 * 3 ].
+          scope join ]
+  ```
+
+  A failed assertion there makes the test **fail**, `in child 2: Expected 9 but was 8`: the number is
+  the fork's position, the element's in a parallel collection. Only skips: the test is skipped.
+  Anything else beside them, an `Error` in a cleanup for one: an **error**, whose message lists them all.
+  Cancelled siblings do not count. Inside the test it is a `ScopeFailure` or a `CollectionFailure`
+  as ever, so `should: [ TaskScope run: … ] raise: TestFailure` does not match.
 - **Wait on values, never on time**: `future value`, `task observation awaitOutcome`,
   `TaskScope run:`'s join. A sleep proves nothing under the virtual clock (section 5).
 - **Close what you start**, in `tearDown` or an `ensure:`: close actors through their control,

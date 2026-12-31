@@ -16,6 +16,7 @@ and SharedDictionaryTest (H.2; since M5 also several writers, producers and cons
 transactions, ADR-019 H.3, WS-C6.1), GeneratorTest (H.7), TestRunnerTest with its TestRunnerFixture (H.4; since
 ADR-018 F.7 the isolated runner runs each test as the fork of a TaskScope, and
 TestRunnerScopeFixture covers failures and skips inside scopes and a test that ends cancelled;
+FailedChildrenTest with FailedChildrenFixture what a test's failed children say of the test, D245;
 since slice WS-MC2, ADR-035 E.3, TestRunnerLimitFixture the runner's selection, limit, hooks and
 hygiene, a cancelled run and a served image's skip of schedule scripts)
 and AssertionOperandFixture (assert:equals: describes only a failure)

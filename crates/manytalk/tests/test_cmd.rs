@@ -1336,13 +1336,22 @@ JobsProbeDTest >> testD2 [
 /// Writes the `--jobs` probe project into a temporary directory and builds its image: the
 /// project's directory, the kernel's and the image, `None` without a corpus.
 fn jobs_image(name: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
+    project_image(name, &JOBS_FILES, "JobsProbe")
+}
+
+/// The same for the project named `named` whose files are `files`.
+fn project_image(
+    name: &str,
+    files: &[(&str, &str)],
+    named: &str,
+) -> Option<(PathBuf, PathBuf, PathBuf)> {
     let Some(kernel) = repo_root().join("corpus").canonicalize().ok() else {
         println!("skipped: no corpus directory");
         return None;
     };
     let project = std::env::temp_dir().join(format!("manytalk-test-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&project);
-    for (path, contents) in JOBS_FILES {
+    for (path, contents) in files {
         let path = project.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, contents).unwrap();
@@ -1350,7 +1359,7 @@ fn jobs_image(name: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
     let (p, k) = (project.to_str().unwrap(), kernel.to_str().unwrap());
     let built = manytalk(&["build", "--project", p, "--kernel", k]);
     assert!(built.status.success(), "{}", stderr(&built));
-    let image = project.join("build/JobsProbe.mtimage");
+    let image = project.join(format!("build/{named}.mtimage"));
     Some((project, kernel, image))
 }
 
@@ -1695,4 +1704,192 @@ fn what_a_test_leaves_is_reported_from_a_session_side_by_side() {
         "{knock}\n{context}"
     );
     let _ = std::fs::remove_dir_all(&project);
+}
+
+/// A project whose tests' children fail (decision D245).
+const CHILDREN_FILES: &[(&str, &str)] = &[
+    (
+        "project.st",
+        r#"Project { #name : 'ChildrenProbe', #sources : 'st' }
+"#,
+    ),
+    (
+        "st/ChildrenProbe/package.st",
+        r#""The children probe of manytalk test's tests."
+Package { #name : #ChildrenProbe, #requires : [ #SUnit, #System ] }
+"#,
+    ),
+    (
+        "st/ChildrenProbe/ChildrenProbeTest.class.st",
+        r#""Tests whose children fail. One that must have begun when another fails says so at a checkpoint."
+Class {
+	#name : #ChildrenProbeTest,
+	#superclass : #TestCase,
+	#category : 'ChildrenProbe'
+}
+
+{ #category : #children }
+ChildrenProbeTest class >> beginAt: aSymbol cleaningUp: aBlock [
+	"Wait to be cancelled, and evaluate aBlock then."
+	[ Checkpoint reach: aSymbol.
+	  [ true ] whileTrue: [ Processor yield ] ] ensure: aBlock
+]
+
+{ #category : #tests }
+ChildrenProbeTest >> testABodyBesideAnError [
+	| tests |
+	tests := self class.
+	TaskScope run: [ :scope |
+		scope fork: [ tests beginAt: #body cleaningUp: [ Error signal: 'the cleanup' ] ].
+		Checkpoint await: #body.
+		self assert: false description: 'the body' ]
+]
+
+{ #category : #tests }
+ChildrenProbeTest >> testACallback [
+	| tests |
+	tests := self class.
+	#(1 2) parallelCollect: [ :each | tests new assert: 1 equals: each ]
+]
+
+{ #category : #tests }
+ChildrenProbeTest >> testAFork [
+	| tests |
+	tests := self class.
+	TaskScope run: [ :scope |
+		scope fork: [ tests beginAt: #fork cleaningUp: [ ] ].
+		scope fork: [ Checkpoint await: #fork. tests new assert: 3 equals: 4 ].
+		scope join ]
+]
+
+{ #category : #tests }
+ChildrenProbeTest >> testAForkBesideAnError [
+	| tests |
+	tests := self class.
+	TaskScope run: [ :scope |
+		scope fork: [ tests beginAt: #beside cleaningUp: [ Error signal: 'the cleanup' ] ].
+		scope fork: [ Checkpoint await: #beside. tests new fail: 'the fork' ].
+		scope join ]
+]
+
+{ #category : #tests }
+ChildrenProbeTest >> testAFuture [
+	| tests |
+	tests := self class.
+	[ tests new fail: 'the future' ] future value
+]
+
+{ #category : #tests }
+ChildrenProbeTest >> testANestedScope [
+	| tests |
+	tests := self class.
+	TaskScope run: [ :scope |
+		scope fork: [ TaskScope run: [ :inner | inner fork: [ tests new fail: 'the inner fork' ] ] ] ]
+]
+
+{ #category : #tests }
+ChildrenProbeTest >> testASkip [
+	| tests |
+	tests := self class.
+	TaskScope run: [ :scope | scope fork: [ tests new skip: 'not here' ] ]
+]
+
+{ #category : #tests }
+ChildrenProbeTest >> testATransaction [
+	| tests |
+	tests := self class.
+	Transaction atomic: [ #(1 2) parallelCollect: [ :each | each = 2 ifTrue: [ tests new fail: 'the callback' ] ] ]
+]
+"#,
+    ),
+];
+
+#[test]
+fn a_failed_assertion_in_a_child_is_a_failure_of_the_test() {
+    // Decision D245: the test case tells what a combined failure says of the test, and the runner
+    // shows it, under the reference executor and the parallel one, with compiled code and without:
+    // the outcome, and a text that names the child, in the line as in the results file.
+    let Some((project, _, image)) = project_image("children", CHILDREN_FILES, "ChildrenProbe")
+    else {
+        return;
+    };
+    let expected = [
+        (
+            "testABodyBesideAnError",
+            "ERROR: [seed 1] Unhandled ScopeFailure: the task scope failed: TestFailure; \
+             in child 1: Error: the cleanup; failed assertion: the body",
+        ),
+        (
+            "testACallback",
+            "FAIL: [seed 1] in child 2 of the parallel collection: Expected 1 but was 2",
+        ),
+        (
+            "testAFork",
+            "FAIL: [seed 1] in child 2: Expected 3 but was 4",
+        ),
+        (
+            "testAForkBesideAnError",
+            "ERROR: [seed 1] Unhandled ScopeFailure: the task scope failed: 2 child failure(s), \
+             0 operation failure(s); in child 1: Error: the cleanup; in child 2: failed \
+             assertion: the fork",
+        ),
+        ("testAFuture", "FAIL: [seed 1] the future"),
+        (
+            "testANestedScope",
+            "FAIL: [seed 1] in child 1, in its task scope: the inner fork",
+        ),
+        ("testASkip", "skipped: in child 1: not here"),
+        (
+            "testATransaction",
+            "FAIL: [seed 1] in a parallel collection: the callback",
+        ),
+    ];
+    let results = project.join("results.json");
+    for mode in [
+        &[][..],
+        &["--parallel", "--jit", "on"],
+        &["--parallel", "--jit", "off"],
+    ] {
+        let output = manytalk(
+            &[
+                &[
+                    "test",
+                    "--image",
+                    image.to_str().unwrap(),
+                    "--filter",
+                    "ChildrenProbe",
+                    "--coverage",
+                    "-o",
+                    results.to_str().unwrap(),
+                ][..],
+                mode,
+            ]
+            .concat(),
+        );
+        let out = stdout(&output);
+        let context = format!("{mode:?}\n{out}\n{}", stderr(&output));
+        assert_eq!(output.status.code(), Some(1), "{context}");
+        for (test, line) in expected {
+            let line = format!("ChildrenProbe.ChildrenProbeTest>>{test} ... {line}");
+            assert!(
+                out.lines().any(|l| l == line),
+                "no line {line}\nin {context}"
+            );
+        }
+        assert!(
+            out.contains("8 tests: 0 passed, 5 failed, 2 errors, 1 skipped"),
+            "{context}"
+        );
+        let json = std::fs::read_to_string(&results).unwrap();
+        let entry = json
+            .lines()
+            .find(|l| l.contains("ChildrenProbeTest>>testAFork\""))
+            .unwrap_or_else(|| panic!("no entry in {json}"));
+        assert!(
+            entry.contains("\"status\": \"failed\"")
+                && entry.contains("in child 2: Expected 3 but was 4"),
+            "{entry}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(project);
 }
