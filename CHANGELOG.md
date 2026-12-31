@@ -167,6 +167,13 @@ them now: rename yours.
   `scripts/check.sh --part NAME` runs the same part on your machine
   ([the development guide](docs/maintain/development.md#the-checks-at-github)).
 
+- **Fourteen well-known benchmarks as ManyTalk programs** (the administrator's decision D269), in the repository's
+  folder [`examples/are-we-fast-yet`](https://github.com/bojingler/ManyTalk/tree/main/examples/are-we-fast-yet): the programs of "Are We
+  Fast Yet" by Marr, Daloze and Mössenböck, and a harness that prints its lines. `AwfyHarness run: 'Queens 10 1000'` runs one. Richards and
+  DeltaBlue are ported from Sun's Strongtalk release, since we could not read the licence of that comparison's versions: their times
+  don't belong beside its figures. `scripts/check.sh` runs all of them with small sizes and checks their results. No results
+  are published yet; the downloads don't contain the folder.
+
 ### Changed
 
 - **Messages speak to whoever writes a program** and name no architecture record, decision or work slice any more: those of

@@ -156,6 +156,7 @@ inside it once its symbolic links are resolved, under which every package is a d
 `package.st` and its class and extension files, exactly as in `corpus/`; the packages' `#requires`
 name the kernel's packages as the kernel's name each other. A comment, and keys the reader does not
 know, are kept. `examples/shapes` is one: two packages, one extending the kernel's `Integer`.
+`examples/are-we-fast-yet` is a larger one, with nine.
 
 <a id="a-new-project"></a>**`manytalk new <path>`** makes such a directory, ready to be opened and tested, and prints the two
 commands for that, with the program's name as you typed it:

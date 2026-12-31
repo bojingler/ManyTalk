@@ -52,6 +52,10 @@ behind it stands this work:
 - **For the tests alone:** Stateright by Jonathan Nadal, a model checker; Python and OpenSSL; the test vectors of NIST's ACVP server and of the
   Wycheproof project.
 - **Tonel,** the text format for Smalltalk source from the Pharo community, in which the corpus is written.
+- **"Are We Fast Yet",** the comparison of language implementations by Stefan Marr, Benoit Daloze and Hanspeter Mössenböck (DLS 2016,
+  [doi](https://doi.org/10.1145/2989225.2989232)). ManyTalk's port of its programs is in the repository's folder `examples/are-we-fast-yet`; two
+  of them, Richards and DeltaBlue, come from Sun's **Strongtalk** release instead. The authors of each and the licences are in
+  [LICENSES.md](https://github.com/bojingler/ManyTalk/blob/main/examples/are-we-fast-yet/LICENSES.md) there.
 - **The Model Context Protocol** and JSON-RPC, WebSocket (RFC 6455), JSON (RFC 8259), IEEE 754 and the
   **Unicode** character data.
 
