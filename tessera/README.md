@@ -19,7 +19,7 @@ machine. The specification behind it is in
 **TESSERA is an experiment.** It is new and has run in tests only, on macOS, Linux and Windows. Keep nothing in
 it that you have nowhere else.
 
-- It is not in ManyTalk's download. You build it from the repository, as below.
+- It is not in ManyTalk's download. You get its sources from the repository, as below.
 - A home holds up to 8 MiB on a machine, and all homes together about 45 MiB.
 - A deployment has one group of machines, and its members do not change.
 - One part of a deployment, the identity authority, runs once. While it is away, the group goes on only for as
@@ -36,10 +36,34 @@ More on this is in [docs/deploying.md](docs/deploying.md#limits); what comes nex
 
 ## Install
 
-You build ManyTalk and TESSERA from the repository. **The download of ManyTalk 0.10 can't run TESSERA**,
-since the parts that TESSERA needs in ManyTalk itself are newer than it. This holds until the next release.
+TESSERA's sources are in ManyTalk's repository. You run them with the download of ManyTalk, from 0.11 on, or build
+ManyTalk yourself.
 
-You need:
+### With the download
+
+For macOS on Apple Silicon and Windows 11 on x86-64. You need no Rust.
+
+1. Unpack the [download](https://github.com/bojingler/ManyTalk/releases) and go into its folder
+   ([Installing](../docs/installing.md)).
+2. Get the sources of the same version, here 0.11.0, and put their directory `tessera` into that folder:
+
+   ```sh
+   git clone --depth 1 --branch v0.11.0 https://github.com/bojingler/ManyTalk.git sources
+   cp -R sources/tessera .
+   ```
+
+3. Build the image that holds ManyTalk's kernel and TESSERA:
+
+   ```sh
+   ./manytalk build --project tessera --kernel corpus
+   ```
+
+Then go on with "See that it works" below. **Wherever a command on this page says `target/release/manytalk`, write
+`./manytalk`**, on Windows in Git Bash too.
+
+### From the repository
+
+For Linux, and for whoever wants to change ManyTalk as well. You need:
 
 - Git
 - Rust, from [rustup.rs](https://rustup.rs), the stable channel (1.99 or newer)
