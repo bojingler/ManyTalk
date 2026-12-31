@@ -422,6 +422,22 @@ TesseraHomeUnderAFenceTest >> testWhatIsShedOnceItsSessionIsSettled [
 ]
 
 { #category : #tests }
+TesseraHomeUnderAFenceTest >> testTheOpenSessionsAreTold [
+	"What a home does not know everything about: not a session that was compacted before the backup, nor one that was settled since."
+	| var replica |
+	replica := self replicaUnder: configuration after: {
+		TesseraHomeEntries rangeCloseHome: 1 low: 1001 high: 1010 evidence: self evidence.
+		TesseraHomeEntries retiredRangeHome: 1 low: 1001 high: 1004 admitted: #() }.
+	self assert: replica openRuns isEmpty.
+	replica := self replicaUnder: configuration after: {
+		TesseraHomeEntries rangeCloseHome: 1 low: 1001 high: 1010 evidence: self evidence.
+		TesseraHomeEntries retiredRangeHome: 1 low: 1001 high: 1004 admitted: #().
+		self fencedThrough: 1010.
+		TesseraHomeEntries reconciledHome: 1 lineage: 2 kind: 2 issuer: 1 content: { { 1. 1000 }. { 1007. 1007 } } evidence: self evidence }.
+	self assert: (replica openRuns collect: [ :each | each asArray ]) asArray equals: { { 1005. 1006 }. { 1008. 1010 } }
+]
+
+{ #category : #tests }
 TesseraHomeUnderAFenceTest >> testAKeyWithoutEvidenceIsNeverObserved [
 	"§7.6 L2702: an old key of which nothing is known is unknown at every attempt, and the log gains no observation for it. Work under a new session commits meanwhile. With a proof for the key the next lookup is observed; the key beside it stays as it was."
 	| before |

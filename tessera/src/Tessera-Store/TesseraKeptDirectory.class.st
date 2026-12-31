@@ -35,12 +35,12 @@ TesseraKeptDirectory >> voterOn: aStorage [
 
 { #category : #reading }
 TesseraKeptDirectory >> voterRecordedAs: aRow [
-	"What I hold, where aRow, { group. machine. storage. kind. digest } of TesseraLineages keptOf:, says that it is kept, and I still stand as recorded; a voter that could not be read otherwise. I am compared after I was read, so that a change before that is seen."
+	"What I hold, where aRow, { group. machine. storage. kind. digest } of TesseraLineages keptOf:, says that it is kept, and I still stand as recorded; a voter that could not be read otherwise. I am compared after I was read, so that a change before that is seen. One of kind 3 was copied early (TesseraRetainedVoter copiedEarly)."
 	| voter |
 	((aRow at: 4) isNil or: [ (aRow at: 4) = 0 ]) ifTrue: [ ^ TesseraRetainedVoter node: node unread: #notRetained ].
 	voter := self voterOn: (aRow at: 3).
 	(voter isRead and: [ self digest ~= (aRow at: 5) ]) ifTrue: [ ^ TesseraRetainedVoter node: node unread: #changed ].
-	^ voter
+	^ (aRow at: 4) = 3 ifTrue: [ voter copiedEarly ] ifFalse: [ voter ]
 ]
 
 { #category : #private }

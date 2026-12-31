@@ -5,64 +5,95 @@
 describes runs in tests, with real processes. Read it all the same if you make backups, since it says what a restoration will
 need: above all **the trust root's key**, and a backup that is not on the disks that were lost.
 
-A group is brought back when a majority of its nodes have lost their data for good. Where two of three still have theirs, start them: nothing
-needs to be brought back. A restoration ends the old group for ever, and a new one on other machines goes on from a backup.
+**When it is the way.** A majority of a group's nodes will not run again. Where two of three machines still work with their
+disks, start their nodes: nothing needs to be brought back. A disk that is whole may move to another place in the same machine. Where the
+machines are gone and some of their disks can still be read, this page is for you, and those disks are worth a great deal
+([below](#the-disks-of-the-old-machines)).
+
+A restoration ends the old group for ever. A new one, on other machines, goes on from a backup.
 
 ## What you need
 
-- **The trust root's key.** The new group is of another *recovery lineage*, which has an issuer of its own that the root certifies. Without the root's
-  key nothing can be brought back.
-- **The file of a registered backup** ([deploying.md](deploying.md), "Backups of a group"), from another machine than the lost ones.
-- **The identity authority's data,** as they are. It is never brought back from a copy.
+- **The trust root's key.** The new group is of another *recovery lineage*, which has an issuer of its own that the root certifies. Without the
+  root's key nothing can be brought back.
+- **The file of a registered backup** ([deploying.md](deploying.md), "Backups of a group"), from another machine than the lost ones. Keep it until
+  the new group has made and registered a backup of its own.
+- **The identity authority's data,** as they are. They are never brought back from a copy.
 - **A machine for each new node,** with a data directory that no node ever used, and with a name that no node of the old group had.
 - **What is left of the old machines' disks.** They hold what was done after the backup.
-- **Every machine enrolls again,** the callers' and the operator's too: a credential of the old lineage is worth nothing in the new one.
+- **Every machine enrolls again,** the callers' and the operator's too: a credential of the old lineage is worth nothing in the new one. **Give
+  each caller the caller name that it had** (`TesseraTrustRecords caller: 'alice' utf8Encoded`): a request belongs to that name, and under another
+  one nobody can ask what became of it.
 
 What the group did after the backup is lost, unless a disk of an old machine shows it. A request of that time is
 answered with `outcomeUnknown`, and never as if nothing had happened.
 
-## The steps
+## How to run a step
 
-An operator's machine takes them, as a caller to whom the authority's process was told to give the right (`TesseraAuthorityMain`, `restoredBy: #('operator')`; nobody has it
-otherwise, an operator who may revoke and exclude no more than others). Each is one call, in a process that may connect to the authority (`--connect 7400`):
+An operator's machine takes the steps, as a caller to whom the authority's process was told to give the right (`TesseraAuthorityMain`,
+`restoredBy: #('operator')`). Nobody has it otherwise, an operator who may revoke and exclude no more than others. Each step is a
+process on that machine, with your application's classes in the project:
 
-```smalltalk
-(TesseraRestorer at: 7400) standing
+```sh
+manytalk run --project tessera --kernel corpus \
+    --build-dir operator/build --data-dir operator/data \
+    --keys-dir operator/keys --secrets-dir operator/secrets --connect 7400 --no-step-limit \
+    --eval "(TesseraRestorer at: 7400) standing"
 ```
 
-`standing` changes nothing, and tells at any time how far the restoration is and what is missing. Look at it after each step.
+Files that a step reads lie in `operator/data`. `standing` changes nothing. It tells how far the restoration is and whether a new machine may
+begin. It does not know what the homes were told: for that run step 10 again.
+
+## The steps
 
 | | Step | What it does |
 |---|---|---|
-| 1 | `reserve: #(#(2 #('next-1' 'next-2' 'next-3') '<digest>')) lineage: 1` | names the new group, its machines and the backup, by the digest that `standing` shows. It answers which homes are in no backup: they are lost with this |
-| 2 | `makeIssuer` | writes `issuer.l2.req` on the authority's machine. Carry it to the root, which runs `certifyIssuer: 'issuer.l2.req'`; compare the digests, and carry `issuer.l2.cert` back |
-| 3 | `beginIssuer` | takes the certificate in |
-| 4 | `endLineage: 1 for: 2` | **ends the old group for ever.** It cannot be taken back. The operator's own machine is provisioned for lineage 2 with it, and enrolls again |
-| 5 | `lost: 'node-3' of: 1 lineage: 1` | says that nothing is left of an old machine; one call for each |
-| | `keep: 'node-1' of: 1 lineage: 1 in: 'node-1' copied: true` | or that its data are there: see below |
-| 6 | `recover: 2 from: '<file>' reading: { … } like: …` | brings back what the kept ones show; only where one is kept |
-| 7 | `TesseraAdministrator … expect: 'next-1' roles: { TesseraTrustRecords replicaOfGroup: 2 }` | provisions a new machine, and each caller's; they enroll as ever |
-| 8 | start the new nodes with `beginningFrom: '<file>'` | each takes its state from the file, once, and needs the file never again |
-| 9 | `returnToService: 2 accepting: #()` | the group serves. It is refused while a node does not run; `accepting: #('next-3')` goes ahead without one |
-| 10 | `settle: 2 from: '<file>' reading: { … } like: …` | has the homes say of the requests of before what became of them |
+| 1 | `look: 'g1.n1.l1.000000001234'` | reads a backup's file whole, and says what is in it and whether it is registered. Take the one with the highest entry that reads whole |
+| 2 | `reserve: #(#(2 #('next-1' 'next-2' 'next-3') 'g1.n1.l1.000000001234')) lineage: 1` | names the new group, its machines and the backup's file. The group can begin from this backup and no other. It names the homes that are not in it: they come back only if a disk of an old machine shows them |
+| 3 | `makeIssuer` | writes `issuer.l2.req` on the authority's machine. Carry it to the root, which runs `certifyIssuer: 'issuer.l2.req'`; compare the digests, and carry `issuer.l2.cert` back |
+| 4 | `beginIssuer` | takes the certificate in |
+| 5 | `endLineage: 1 for: 2` | **ends the old group for ever.** Then let the operator's own machine enroll again, or no further step is answered: [see below](#after-the-old-group-has-ended) |
+| 6 | `lost: 'node-3' of: 1 lineage: 1` | says that nothing can be read of an old machine any more; one call for each |
+| | `keep: 'node-1' of: 1 lineage: 1 in: 'node-1' as: #copiedAfterTheWait` | or that its data are there: [see below](#the-disks-of-the-old-machines) |
+| 7 | `recover: 2 from: '…' reading: { … } like: …` | brings back what the kept ones show. Leave it out where none is kept |
+| 8 | `(TesseraAdministrator at: 7400) expect: 'next-1' roles: { TesseraTrustRecords replicaOfGroup: 2 }` | provisions a new machine, and each caller's; they enroll as ever. Then start the new nodes, each with the file in its own data directory and `beginningFrom: '…'` |
+| 9 | `returnToService: 2 accepting: #()` | the group serves. It is refused while a node does not run |
+| 10 | `settle: 2 from: '…' reading: { … } like: …` | has the homes say of the requests of before what became of them. Leave it out where no old machine is kept |
 
-A new node that is started before steps 5 and 6 are done ends, and says what is missing. That protects you: the first one that begins settles what the
-group begins from.
+- **A new node that is started before steps 6 and 7 are done ends,** and says what is missing. That protects you: the first one that begins settles what
+  the group begins from.
+- **There is a wait.** The old group's nodes held leases, and until the last has run out they could still have answered somebody: 62 minutes, where
+  `leaseMillis:` is 3600000. `standing` says how long it still takes. `keep:`, `recover:` and `returnToService:` are refused until then; `lost:` is not.
+- **`accepting: #('next-3')`** goes ahead without a machine that never began. It cannot begin later, so the group has no spare from then on: the
+  next machine that is lost ends it. Use it only where that machine cannot be had.
+- **To begin again,** with another backup or other machines, reserve another lineage in place of the present one: `reserve: … lineage: 2`, and so on from
+  step 3. The wait begins again only where the new nodes had leases already. The old machines that you keep are asked for as before.
 
-The old group's nodes held leases, and until the last has run out they could still have answered somebody. Steps 6 and 9 are refused until then (62 minutes, where
-`leaseMillis:` is 3600000), and so is `keep:`. That an old machine is lost may be said at once.
+### After the old group has ended
+
+Step 5 provisions the operator's own machine for the new lineage, and says so: `provisioned operator under number 1, its secret operator.p1.l2`. Carry two
+files from the authority's machine: `operator.prov` from its data directory, and the secret from its secrets directory into the operator's.
+Then the operator's machine runs `TesseraTrustSetup here takeIn: 'operator.prov'`, and the steps go on.
+
+If a step ends with `the identity authority did not answer`, look at the authority's lines before anything else: where they say that it serves lineage 2, step
+5 was carried out and only its answer was lost. The two files are there all the same.
 
 ## The disks of the old machines
 
-Each one that you can still read may hold what was done after the backup, and lets the homes say of a request that it never ran. Two of three
-settle everything; one alone brings back what it knew to be done, and no more.
+Each one that you can still read may hold what was done after the backup, and helps the homes to say of a request that it never ran. All three settle
+everything. Two settle nearly everything: what one of them has at the very end of its log and nobody knew to be done stays open. One alone brings back
+what it knew to be done, and no more.
 
-- **Do not start an old node again.** It would write into its data, and they count for nothing then. A node of the old group gets no lease any more and serves nobody.
-- **Copy its data directory after the wait,** when `standing` says no more that a lease may last. A copy made earlier may lack the last answers.
-- **Put each copy directly under the data directory of the process** that takes the steps, under a name of its own: `node-1`. The backup's file goes beside them.
+- **Do not start an old node again.** It would write into its data, and they count for nothing then. A node of the old group gets no lease any more and
+  serves nobody.
+- **Copy its data directory after the wait.** If a disk is failing, copy it at once, and copy it again after the wait if it still reads.
+- **Say truly which copy it is.** `as: #copiedAfterTheWait` is one that was made when `standing` named no lease any more, `#itsOwnDisk` is the disk itself,
+  and `#copiedEarlier` is any other. An early copy may lack the last requests. It counts for what it shows and for nothing that it lacks. **Called a later one, it can
+  have a request that was carried out answered as one that never ran,** and nobody can find that out for you.
+- **Put each copy directly into the operator's data directory,** under a name of its own: `node-1`. The backup's file goes beside them.
 - `keep:` reads the copy and refuses one that is damaged, or of another machine. What it finds there is what `recover:` has to find: a copy that was
   changed since is refused.
-- `reading: { 'node-1' -> 'node-1'. 'node-2' -> 'node-2' }` names each old machine and its directory; `like:` is what the new nodes are told, without `run`:
+- `reading:` names every old machine that is kept, each with its directory; `like:` is what the new nodes are told, without `run`:
 
 ```smalltalk
 (TesseraRestorer at: 7400)
@@ -72,8 +103,15 @@ settle everything; one alone brings back what it knew to be done, and no more.
 		root: #TesseraStock classes: #(#TesseraStock))
 ```
 
-`recover:` writes a file, `g2.l2.recovered.…`, and says its name: the new nodes begin from that one, and no longer from the backup. Where the old machines show no more
-than the backup, it says so, and they begin from the backup. It may be run again with one disk more, from the file that it wrote, until a node has begun.
+`recover:` writes a file, `g2.l2.recovered.…`, and says its name: the new nodes begin from that one, and no longer from the backup. Where the old machines show no
+more than the backup, it says so, and they begin from the backup. **Keep that file** beside the backup. If it is lost, the same call with the same
+copies writes it again.
+
+- **One more disk turns up before a node has begun:** `keep:` it, and run `recover:` again from the file that it wrote, with every kept machine in `reading:`.
+- **One turns up after that:** go on, and use it in step 10. The new nodes begin with what the first one began with.
+- **The old machines contradict each other:** the step says which, by name. One of them was started again or is an older copy. Say `lost:` of that one.
+- **Two attempts:** where voters of two lineages are kept, the group can go on from one of them. `recover:` asks you to name it
+  (`recover:lineage:from:reading:like:`); what the others show can be listed later.
 
 Reading two old machines with full logs of 48 MiB and a backup of the same took 25 seconds and 1.4 GB with `--heap-limit 1G`, and carrying out again
 what the logs hold took 17 seconds for 10,000 requests, measured on a Linux machine.
@@ -82,9 +120,10 @@ what the logs hold took 17 seconds for 10,000 requests, measured on a Linux mach
 
 - A request that is in the state that the group began from is answered as it was, with the same receipt.
 - After `settle:`, one that the old machines show never to have run is answered `closedSession`: it did not happen, and the caller may ask for it under a new key.
-- Any other stays `outcomeUnknown`. `settle:` says for which sessions, and why.
+- Any other stays `outcomeUnknown`. `settle:` says for which sessions, and why. It may be run at any time again.
 
-**A disk that is found when the group already serves** cannot change its objects any more. Say `keep:` for it, and run `settle:` with it, from the file that the group began from. Then:
+**A disk that is found when the group already serves** cannot change its objects any more. Say `keep:` for it, and run `settle:` with it, from the file that the
+group began from. Then:
 
 - `late: 2 home: 1` lists each request that was carried out by the old group and whose change is missing, with what it asked for, and the effects that the old
   group may have sent. Look for an effect at its recipient before you do the work again: it could be sent twice. TESSERA never sends it.
@@ -93,5 +132,6 @@ what the logs hold took 17 seconds for 10,000 requests, measured on a Linux mach
 - `settle:` also names requests whose results the old group had already thrown away, a day after they ended. They stand nowhere else, so keep what it prints.
 - For a machine of an earlier lineage there is `settle: 3 lineage: 1 from: … reading: … like: …`.
 
-`giveUpBodyOf: 1`, by a right of its own, says that nobody will look at the old disks again. What is unknown then stays unknown for good, and only after it
-may you destroy them.
+**When you need the old disks no more,** `giveUpBodyOf: 1` says so, by a right of its own (`bodiesGivenUpBy:`), and only after it may you destroy them. What is unknown then
+stays unknown for good. It asks the homes first, and is refused while one of them could still learn something from a disk that is kept.
+Where step 10 was done and has shown all that there is, `giveUpUnaskedTheBodyOf: 1` goes ahead.

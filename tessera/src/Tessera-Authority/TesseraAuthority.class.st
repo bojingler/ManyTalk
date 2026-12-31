@@ -940,15 +940,15 @@ TesseraAuthority >> fenceLineage: aLineage caller: aCallerIdentity key: aKey [
 ]
 
 { #category : #restoring }
-TesseraAuthority >> recoverGroup: aGroup in: aLineage from: someBytes caller: aCallerIdentity key: aKey [
-	"Group aGroup of my lineage aLineage begins from the state that someBytes describe (BKUP), which a reconciliation recovered of the group that it takes the place of, and no longer from the backup named at the reservation (TesseraReconciliation; TesseraLineages recoveryOf:in:from:caller:key:at:). It is an act of whoever may order a restoration: what the old voters showed is the deployment's evidence, and nobody signs it. Answers the digest, which my confirmation to each machine names from now on (confirmBackupTo:in:storage:)."
+TesseraAuthority >> recoverGroup: aGroup in: aLineage from: someBytes reading: anOldLineage caller: aCallerIdentity key: aKey [
+	"Group aGroup of my lineage aLineage begins from the state that someBytes describe (BKUP), which a reconciliation recovered from the kept voters of anOldLineage, and no longer from the backup named at the reservation (TesseraReconciliation; TesseraLineages recoveryOf:in:from:reading:caller:key:at:). It is an act of whoever may order a restoration: what the old voters showed is the deployment's evidence, and nobody signs it. Answers the digest, which my confirmation to each machine names from now on (confirmBackupTo:in:storage:)."
 	| backup |
 	self checkRestorer: aCallerIdentity.
 	backup := TesseraBackupRecord fromBytes: someBytes.
 	(backup deployment = deployment and: [ backup suiteNumber = suite suiteNumber ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'a backup of another deployment or suite' ].
 	backup homes do: [ :each | ((each at: 2) = timeline and: [ incarnations includesKey: each first ]) ifFalse: [
 		^ TesseraAuthorityRefused new signal: 'no home ' , each first printString , ' in timeline ' , (each at: 2) printString ] ].
-	(lineages recoveryOf: aGroup in: aLineage from: backup caller: aCallerIdentity key: aKey at: clock) ifNotNil: [ :record | self record: record ].
+	(lineages recoveryOf: aGroup in: aLineage from: backup reading: anOldLineage caller: aCallerIdentity key: aKey at: clock) ifNotNil: [ :record | self record: record ].
 	^ backup digest
 ]
 
@@ -1093,7 +1093,7 @@ TesseraAuthority >> lineageBegan [
 
 { #category : #restoring }
 TesseraAuthority >> standingOfLineages [
-	"What an operator is told before and between the steps of a restoration: { my lineage. the one reserved, or nil. every lineage { number. serving epoch. fence or nil. whether its baseline is declared. whether its body is kept. its groups { number. machines. digest of the backup it starts from, or nil } each }. the usable backups, the newest at most that number (TesseraLineages usableBackups). how many there are. the empty places of my lineage, { group. machine } each. the homes that no usable backup holds. how many microseconds it takes until nothing of a fenced lineage can hold a lease. whether a fence for the reserved lineage would not be refused for a home created since the reservation. of each fenced lineage, ascending, { number. what is kept of its voters (TesseraLineages keptOf:). { group. the index after which its log began. what it began from, { lineage. group. digest }, or nil } each }. of each group of my lineage { number. what it began from, or nil. why no machine of it may begin yet, in words, or nil } }."
+	"What an operator is told before and between the steps of a restoration: { my lineage. the one reserved, or nil. every lineage { number. serving epoch. fence or nil. whether its baseline is declared. whether its body is kept. its groups { number. machines. digest of the backup it starts from, or nil } each }. the usable backups, the newest at most that number (TesseraLineages usableBackups). how many there are. the empty places of my lineage, { group. machine } each. the homes that no usable backup holds. how many microseconds it takes until nothing of a fenced lineage can hold a lease. whether a fence for the reserved lineage would not be refused for a home created since the reservation. of each fenced lineage, ascending, { number. what is kept of its voters (TesseraLineages keptOf:). { group. the index after which its log began. what it began from, { lineage. group. digest }, or nil } each }. of each group of my lineage { number. what it began from, or nil. why no machine of it may begin yet, in words, or nil. the lineages from whose voters it could go on and of which one at least is kept, { number. whether they were read since } each }. every home's number }."
 	| usable held |
 	self checkAvailable.
 	usable := lineages usableBackups.
@@ -1116,7 +1116,8 @@ TesseraAuthority >> standingOfLineages [
 		0 max: lineages activationAt - clock.
 		lineages reserved notNil and: [ self reservationIsCurrent ].
 		(lineages fenced collect: [ :each | { each number. lineages keptOf: each number. (each groups collect: [ :group | { group first. lineages beginningOf: group. group at: 3 } ]) asArray } ]) asArray.
-		(lineages current groups collect: [ :each | { each first. each at: 3. ((each at: 3) isNil or: [ lineages current isDeclared ]) ifTrue: [ nil ] ifFalse: [ (lineages obstacleFor: each first) ifNotNil: [ :why | why utf8Encoded ] ] } ]) asArray }
+		(lineages current groups collect: [ :each | { each first. each at: 3. ((each at: 3) isNil or: [ lineages current isDeclared ]) ifTrue: [ nil ] ifFalse: [ (lineages obstacleFor: each first) ifNotNil: [ :why | why utf8Encoded ] ]. (each at: 3) isNil ifTrue: [ #() ] ifFalse: [ lineages keptSourcesOf: each first ] } ]) asArray.
+		incarnations keys asArray sorted: [ :a :b | a <= b ] }
 ]
 
 { #category : #private }

@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraRestorationCase,
 	#superclass : #TesseraGroupCase,
-	#instVars : [ 'worlds', 'configurations', 'targets', 'backup', 'lineage', 'reconciliation', 'installed', 'origins', 'acts' ],
+	#instVars : [ 'worlds', 'configurations', 'targets', 'backup', 'lineage', 'reconciliation', 'installed', 'origins', 'acts', 'keepings' ],
 	#category : 'Tessera-Simulation-Tests'
 }
 
@@ -102,6 +102,13 @@ TesseraRestorationCase >> tearDown [
 	self assert: found isEmpty description: 'the oracle found fence violations in an old lineage: ' , found printString
 ]
 
+{ #category : #running }
+TesseraRestorationCase >> prepareWorld [
+	"The voters name their storages, so that their logs can be kept after the fence."
+	super prepareWorld.
+	(world request: #useStorages: with: (self shared: ((1 to: 3) collect: [ :each | self storageOf: each ]))) observation value
+]
+
 { #category : #helpers }
 TesseraRestorationCase >> tell: aSelector with: someArguments [
 	| answer |
@@ -185,14 +192,12 @@ TesseraRestorationCase >> backUp [
 
 { #category : #helpers }
 TesseraRestorationCase >> fenceOld [
-	"Steps 1 and 2 of §6.4.3: the next lineage reserved, with the backup its one group begins from, and the present one fenced. The operator says at once that no old voter is kept, without which no new machine begins: what a case reads of them all the same it has from the world."
-	| next old |
+	"Steps 1 and 2 of §6.4.3: the next lineage reserved, with the backup its one group begins from, and the present one fenced. What became of its voters is said apart (sayKept:)."
+	| next |
 	next := lineage + 1.
-	old := (1 to: 3) collect: [ :each | self machine: each ].
 	lineage := next.
 	self tell: #reserveLineageFor:groups:caller:key: with: { next - 1. { { next. (1 to: 3) collect: [ :each | self machine: each ]. backup description digest } }. 'operator' utf8Encoded. { 1. next } }.
 	self tell: #fenceLineage:caller:key: with: { next - 1. 'operator' utf8Encoded. { 2. next } }.
-	old do: [ :each | self tell: #keep:of:in:as:digest:caller:key: with: { each. next - 1. next - 1. 0. nil. 'operator' utf8Encoded. { 5. next. each } } ].
 	self tell: #ensureGenesisHomes: with: { configurations size }
 ]
 
@@ -248,7 +253,21 @@ TesseraRestorationCase >> activate [
 TesseraRestorationCase >> restore [
 	"The present lineage fenced, and the next one begun from the last backup."
 	self fenceOld.
+	self sayKept: #().
 	self beginNew
+]
+
+{ #category : #helpers }
+TesseraRestorationCase >> sayKept: someNodes [
+	"The operator says of the voters of the lineage before which are kept, as copies; without a word about each no new machine begins."
+	| old |
+	lineage := lineage - 1.
+	old := (1 to: 3) collect: [ :each | self machine: each ].
+	lineage := lineage + 1.
+	keepings := (keepings ifNil: [ 0 ]) + 1.
+	1 to: 3 do: [ :each | | isKept |
+		isKept := someNodes includes: each.
+		self tell: #keep:of:in:as:digest:caller:key: with: { old at: each. lineage - 1. lineage - 1. isKept ifTrue: [ 2 ] ifFalse: [ 0 ]. isKept ifTrue: [ TesseraSha384 digestOf: (old at: each) ] ifFalse: [ nil ]. 'operator' utf8Encoded. { 5. keepings. each } } ]
 ]
 
 { #category : #helpers }
@@ -328,10 +347,12 @@ TesseraRestorationCase >> recoverReading: someNodes [
 	| voters digest |
 	self runFor: (self minutes: 12).
 	self tell: #advanceTo: with: { self now * 1000 }.
+	self sayKept: someNodes.
 	voters := (self ask: #retainedVoters) collect: [ :each | (someNodes includes: each node) ifTrue: [ each ] ifFalse: [ TesseraRetainedVoter node: each node unread: #notRetained ] ].
 	reconciliation := TesseraReconciliation of: backup verdicts: (TesseraVerdicts of: voters mechanism: 3 beganAt: ((origins at: lineage - 1) ifNil: [ 0 ] ifNotNil: [ :origin | (origin at: 2) first ])) lineage: lineage - 1 group: lineage - 1 configurations: configurations.
 	backup := reconciliation recovered.
-	digest := self tell: #recoverGroup:in:from:caller:key: with: { lineage. lineage. backup description bytes. 'operator' utf8Encoded. { 4. lineage } }.
+	someNodes isEmpty ifTrue: [ ^ self ].
+	digest := self tell: #recoverGroup:in:from:reading:caller:key: with: { lineage. lineage. backup description bytes. lineage - 1. 'operator' utf8Encoded. { 4. lineage } }.
 	self assert: digest equals: backup description digest
 ]
 
@@ -362,6 +383,7 @@ TesseraRestorationCase >> readLater: someNodes [
 	"The group has gone on from the backup that it began with, and then those old voters are found (T93)."
 	| voters |
 	installed := backup.
+	self sayKept: someNodes.
 	voters := (self inOld: [ self ask: #retainedVoters ]) collect: [ :each | (someNodes includes: each node) ifTrue: [ each ] ifFalse: [ TesseraRetainedVoter node: each node unread: #notRetained ] ].
 	reconciliation := TesseraReconciliation of: backup verdicts: (TesseraVerdicts of: voters mechanism: 3 beganAt: ((origins at: lineage - 1) ifNil: [ 0 ] ifNotNil: [ :origin | (origin at: 2) first ])) lineage: lineage - 1 group: lineage - 1 configurations: configurations
 ]

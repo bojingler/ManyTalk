@@ -2,9 +2,7 @@
 
 In their order: standing says what there is, the usable backups with their digests among it; reserve:lineage: names the new groups, the machines of each and the backup it starts from, and answers which homes no backup holds; makeIssuer writes the request for the trust root on the authority's machine, and beginIssuer takes what the root certified there; endLineage:for: fences the present lineage. That cannot be taken back, so it names both lineages, as standing and reserve:lineage: gave them, and is refused where another was reserved since. It ends every channel, mine too: the authority provisions this machine for the new lineage in the same step, and its answer names the two files that are carried here (TesseraTrustSetup takeIn:) before anything else is asked.
 
-keep:of:lineage:in:copied: and lost:of:lineage: say of each old voter what became of its state, once no old lease can be in force: a reconciliation reads what was recorded so, and nothing else. recover:from:reading:like: brings back with it what the backup lacks, and has the new group begin from that. After the return to service settle:from:reading:like: has each home commit what they show about the requests of before.
-
-Then, once the machines of the new groups have their backups and run, returnToService:accepting: declares the baseline, with the empty places by name; and at the end giveUpBodyOf:, by a right of its own, says that what the old voters retained is no longer kept.
+keep:of:lineage:in:as: and lost:of:lineage: say of each old voter what became of its state: a reconciliation reads what was recorded so, and nothing else. recover:from:reading:like: brings back with it what the backup lacks, and has the new group begin from that. No machine of it may begin before. Once the machines of the new groups have their backups and run, returnToService:accepting: declares the baseline, with the empty places by name. After that settle:from:reading:like: has each home commit what the old voters show about the requests of before; and at the end giveUpBodyOf:, by a right of its own, says that what they retained is no longer kept.
 
 Each answers lines for the operator, and may be asked again: a request's key is a digest of what it asks, and reserve:lineage: orders nothing where the very same is reserved (reserveAgain:lineage: does). What the authority refuses is signalled with its reason (TesseraAuthorityRefused)."
 Class {
@@ -32,7 +30,7 @@ TesseraRestorer >> standing [
 	stream := WriteStream on: String new.
 	(what at: 3) do: [ :each | self putLineage: each of: what on: stream ].
 	stream nextPutAll: 'usable backups: '; nextPutAll: (what at: 5) printString; cr.
-	(what at: 11) do: [ :each | each last isNil ifFalse: [ stream nextPutAll: 'no machine of group '; nextPutAll: each first printString; nextPutAll: ' may begin yet: '; nextPutAll: each last utf8Decoded; cr ] ].
+	(what at: 11) do: [ :each | (each at: 3) isNil ifFalse: [ stream nextPutAll: 'no machine of group '; nextPutAll: each first printString; nextPutAll: ' may begin yet: '; nextPutAll: (each at: 3) utf8Decoded; cr ] ].
 	(what at: 4) do: [ :each |
 		stream
 			nextPutAll: '  '; nextPutAll: (TesseraTce hexOf: each first);
@@ -72,11 +70,11 @@ TesseraRestorer >> putLineage: aLineage of: aStanding on: aStream [
 
 { #category : #private }
 TesseraRestorer >> putKeptOf: aGroup lineage: aNumber of: aStanding on: aStream [
-	"What the deployment said of each old voter of the group, the ones that it has said nothing of last."
+	"What the deployment said of each old voter of the group, the ones that it has said nothing of last; not of one that never had a storage here, and so shows nothing."
 	| rows |
 	rows := (((aStanding at: 10) detect: [ :each | each first = aNumber ]) at: 2) select: [ :each | each first = aGroup ].
-	#(1 2 0 nil) with: #('; kept in place: ' '; kept as a copy: ' '; not kept: ' '; nothing said yet of ') do: [ :kind :words | | names |
-		names := (rows select: [ :each | (each at: 4) = kind ]) collect: [ :each | (each at: 2) utf8Decoded ].
+	#(1 2 3 0 nil) with: #('; kept on its own disk: ' '; kept as a copy: ' '; kept as an early copy: ' '; not kept: ' '; nothing said yet of ') do: [ :kind :words | | names |
+		names := (rows select: [ :each | (each at: 4) = kind and: [ kind notNil or: [ (each at: 3) notNil ] ] ]) collect: [ :each | (each at: 2) utf8Decoded ].
 		names isEmpty ifFalse: [ aStream nextPutAll: words; nextPutAll: (self listOf: names) ] ]
 ]
 
@@ -91,7 +89,7 @@ TesseraRestorer >> listOf: someObjects [
 
 { #category : #steps }
 TesseraRestorer >> reserve: someGroups lineage: aLineage [
-	"Reserve a lineage to take the place of aLineage, the present one: someGroups are its groups, { number. the names of its machines. the digest of its backup, in hexadecimal as standing gives it } each. Nothing changes for the present lineage; a later reservation takes the place of this one, under another number. The very same again orders nothing, unless a home was created since."
+	"Reserve a lineage to take the place of aLineage, the present one: someGroups are its groups, { number. the names of its machines. the file of its backup in this process's data directory } each; the backup's digest in hexadecimal, as standing gives it, will do for a file that is elsewhere. Only that very backup can be installed later, so I read a file whole first. Nothing changes for the present lineage; a later reservation takes the place of this one, under another number. The very same again orders nothing, unless a home was created since."
 	| groups what same |
 	groups := self groupsFrom: someGroups.
 	what := self step: #standing argument: nil.
@@ -105,7 +103,38 @@ TesseraRestorer >> groupsFrom: someGroups [
 	^ someGroups asArray collect: [ :each | {
 		each first.
 		((each at: 2) asArray collect: [ :name | name utf8Encoded ]).
-		TesseraTce bytesFromHex: each last } ]
+		self digestOfBackup: each last } ]
+]
+
+{ #category : #private }
+TesseraRestorer >> digestOfBackup: aString [
+	"The digest that aString is, in hexadecimal, or that of the backup in the file which it names."
+	(aString size = 96 and: [ aString allSatisfy: [ :each | '0123456789abcdef' includes: each ] ]) ifTrue: [ ^ TesseraTce bytesFromHex: aString ].
+	^ (self readBackup: aString) digest
+]
+
+{ #category : #private }
+TesseraRestorer >> readBackup: aFileName [
+	"What the file describes (TesseraBackupRecord), read whole."
+	^ (TesseraBackupFile on: self disk at: aFileName) backup description
+]
+
+{ #category : #private }
+TesseraRestorer >> disk [
+	"This process's data directory."
+	^ SystemData
+]
+
+{ #category : #steps }
+TesseraRestorer >> look: aFileName [
+	"What the backup in that file is, for the operator who has files and has to choose: read whole, so that one which is damaged is found before anything rests on it. Whether the identity authority has registered it: standing tells the newest sixty-four alone."
+	| its what isListed |
+	its := self readBackup: aFileName.
+	what := self step: #standing argument: nil.
+	isListed := (what at: 4) anySatisfy: [ :each | each first = its digest ].
+	^ aFileName , ' reads whole: lineage ' , its lineage printString , ', group ' , its group printString , ', through entry ' , its position first printString
+		, ', homes ' , (self listOf: (its homes collect: [ :each | each first ])) , '; digest ' , (TesseraTce hexOf: its digest)
+		, (isListed ifTrue: [ '; registered' ] ifFalse: [ (what at: 5) > (what at: 4) size ifTrue: [ '; not among the newest ' , (what at: 4) size printString , ' registered ones: reserve:lineage: says whether it is registered' ] ifFalse: [ '; NOT REGISTERED, and no group can begin from it' ] ])
 ]
 
 { #category : #steps }
@@ -115,7 +144,7 @@ TesseraRestorer >> reserveAgain: someGroups lineage: aLineage [
 	groups := self groupsFrom: someGroups.
 	answer := self step: #reserve argument: { aLineage. groups } key: self newKey.
 	^ 'lineage ' , answer first printString , ' is reserved to take the place of lineage ' , aLineage printString
-		, (answer last isEmpty ifTrue: [ '; every home is in a backup named' ] ifFalse: [ '; IN NO BACKUP NAMED, AND LOST WITH IT: homes ' , (self listOf: answer last) ])
+		, (answer last isEmpty ifTrue: [ '; every home is in a backup named' ] ifFalse: [ '; IN NO BACKUP NAMED: homes ' , (self listOf: answer last) , '. They come back only where an old voter is kept that shows them, and are lost otherwise' ])
 ]
 
 { #category : #private }
@@ -127,46 +156,67 @@ TesseraRestorer >> newKey [
 ]
 
 { #category : #steps }
-TesseraRestorer >> keep: aName of: aGroup lineage: aLineage in: aDirectory copied: aBoolean [
-	"The state of the voter aName of group aGroup of the fenced lineage aLineage is retained: aDirectory, a name directly under this process's data directory, is the node's own, on the disk that it had (aBoolean false), or a copy of it (true) that was made after the wait which standing names. Whether that is so, and that nobody has started the node since, is the operator's word: neither can be seen in the files. I read the directory here, and refuse one that does not read whole; what stands in it now is what the reconciliation reads later, or it reads nothing of that voter."
-	^ self keep: aName of: aGroup lineage: aLineage on: SystemData at: (TesseraGroupRecovery pathIn: aDirectory lineage: aLineage) copied: aBoolean
+TesseraRestorer >> keep: aName of: aGroup lineage: aLineage in: aDirectory as: aSymbol [
+	"The state of the voter aName of group aGroup of the fenced lineage aLineage is retained in aDirectory, a name directly under this process's data directory. aSymbol says what it is: #itsOwnDisk; #copiedAfterTheWait, a copy made once standing named no lease any more; or #copiedEarlier, a copy made before that. An early copy may lack the last that its voter acknowledged, so it shows what ran and never what did not. Taken for a later one it would have a request that ran answered as one that never did. Which it is, and that nobody has started the node since, is the operator's word: neither can be seen in the files. I read the directory here, and refuse one that does not read whole; what stands in it now is what the reconciliation reads later, or it reads nothing of that voter."
+	^ self keep: aName of: aGroup lineage: aLineage on: self disk at: (TesseraGroupRecovery pathIn: aDirectory lineage: aLineage) as: aSymbol
 ]
 
 { #category : #private }
-TesseraRestorer >> keep: aName of: aGroup lineage: aLineage on: aDisk at: aPath copied: aBoolean [
-	| what row directory voter |
+TesseraRestorer >> keep: aName of: aGroup lineage: aLineage on: aDisk at: aPath as: aSymbol [
+	| what kind row directory voter |
+	kind := (1 to: 3) detect: [ :each | (#(#itsOwnDisk #copiedAfterTheWait #copiedEarlier) at: each) == aSymbol ] ifNone: [ 0 ].
+	kind = 0 ifTrue: [ ^ TesseraAuthorityRefused new signal: 'say what it is: #itsOwnDisk, #copiedAfterTheWait or #copiedEarlier' ].
 	what := self step: #standing argument: nil.
 	(what at: 8) > 0 ifTrue: [ ^ TesseraAuthorityRefused new signal: 'a lease of a fenced lineage may last another ' , ((what at: 8) + 999999 // 1000000) printString , ' s: what its voter writes until then would be missing' ].
 	row := self rowOf: aName of: aGroup lineage: aLineage in: what.
 	directory := TesseraKeptDirectory on: aDisk at: aPath node: row first.
 	voter := directory voterOn: (row last at: 3).
 	voter isRead ifFalse: [ ^ TesseraAuthorityRefused new signal: aPath , ' does not hold what ' , aName , ' left: ' , (self wordsFor: voter reason) ].
-	self step: #keep argument: { aLineage. aGroup. aName utf8Encoded. aBoolean ifTrue: [ 2 ] ifFalse: [ 1 ]. directory digest } key: self newKey.
-	^ aName , ' of group ' , aGroup printString , ' is kept ' , (aBoolean ifTrue: [ 'as a copy' ] ifFalse: [ 'in place' ])
+	self step: #keep argument: { aLineage. aGroup. aName utf8Encoded. kind. directory digest } key: self newKey.
+	^ aName , ' of group ' , aGroup printString , ' is kept ' , (#('on its own disk' 'as a copy' 'as an early copy, which shows what ran and never what did not. Copy the disk again if it can still be read') at: kind)
 		, ': its log from entry ' , (voter base + 1) printString , ' to ' , voter lastIndex printString
 ]
 
 { #category : #steps }
 TesseraRestorer >> lost: aName of: aGroup lineage: aLineage [
-	"The state of the voter aName of group aGroup of the fenced lineage aLineage is not retained: its disk is gone, it was started again, or the only copy was made too early. What it alone could have shown stays unknown for good. Where it is found after all, keep:of:lineage:in:copied: takes the place of this."
+	"The state of the voter aName of group aGroup of the fenced lineage aLineage is not retained: its disk is gone, or it was started again. What it alone could have shown stays unknown. Where it is found after all, keep:of:lineage:in:as: takes the place of this."
 	self step: #keep argument: { aLineage. aGroup. aName utf8Encoded. 0. nil } key: self newKey.
 	^ aName , ' of group ' , aGroup printString , ' is not kept'
 ]
 
 { #category : #steps }
 TesseraRestorer >> recover: aGroup from: aFileName reading: someDirectories like: aNode [
-	"The new group aGroup begins from what the old voters show beyond its backup (TesseraGroupRecovery). aFileName, the backup's file, and the directories of someDirectories, { the old machine's name -> its node's directory } each, lie in this process's data directory; aNode is told what the group's nodes are told (TesseraNodeMain), of which I take the homes. It may be asked again, with a voter more, from the file that it named, until a machine of the group has begun."
-	^ self recover: aGroup from: aFileName reading: someDirectories like: aNode on: SystemData trust: connections trust
+	"The new group aGroup begins from what the old voters show beyond its backup (TesseraGroupRecovery). aFileName, the backup's file, and the directories of someDirectories, { the old machine's name -> its node's directory } for each voter that is kept, lie in this process's data directory; aNode is told what the group's nodes are told (TesseraNodeMain), of which I take the homes. It may be asked again, with a voter more, from the file that it named, until a machine of the group has begun; and at any time from the backup's file with the same voters, which writes a file that was lost once more. The voters are those of the lineage that was not read yet; where there are several such, recover:lineage:from:reading:like: names one."
+	^ self recover: aGroup lineage: nil from: aFileName reading: someDirectories like: aNode
+]
+
+{ #category : #steps }
+TesseraRestorer >> recover: aGroup lineage: anOldLineageOrNil from: aFileName reading: someDirectories like: aNode [
+	"The same with the voters of that fenced lineage. A lineage may be given up before it had a backup of its own, and the group can then go on from its voters or from those of the lineage before it, not from both: what the others show can only be listed later (settle:lineage:from:reading:like:)."
+	^ self recover: aGroup lineage: anOldLineageOrNil from: aFileName reading: someDirectories like: aNode on: self disk trust: connections trust
 ]
 
 { #category : #private }
-TesseraRestorer >> recover: aGroup from: aFileName reading: someDirectories like: aNode on: aDisk trust: aTrust [
-	| what recovery |
+TesseraRestorer >> recover: aGroup lineage: anOldLineageOrNil from: aFileName reading: someDirectories like: aNode on: aDisk trust: aTrust [
+	| what recovery old |
 	what := self step: #standing argument: nil.
+	old := anOldLineageOrNil ifNil: [ self sourceOf: aGroup in: what ].
 	recovery := TesseraGroupRecovery of: aGroup standing: what disk: aDisk.
-	recovery from: aFileName reading: someDirectories homes: (self homesOf: aNode trust: aTrust); write.
-	recovery isNews ifTrue: [ self step: #recover argument: { aGroup. what first. recovery state description bytes } ].
+	recovery issuedIn: old; from: aFileName reading: someDirectories homes: (self homesOf: aNode trust: aTrust); write.
+	self step: #recover argument: { aGroup. what first. recovery state description bytes. old }.
 	^ recovery account
+]
+
+{ #category : #private }
+TesseraRestorer >> sourceOf: aGroup in: aStanding [
+	"The one lineage from whose kept voters the group can go on, as the authority tells them (TesseraLineages keptSourcesOf:): of those that nobody has read yet, or else of all."
+	| kept var unread |
+	kept := ((aStanding at: 11) detect: [ :each | each first = aGroup ] ifNone: [ ^ TesseraAuthorityRefused new signal: 'lineage ' , aStanding first printString , ' has no group ' , aGroup printString ]) at: 4.
+	kept isEmpty ifTrue: [ ^ TesseraAuthorityRefused new signal: 'no old voter that group ' , aGroup printString , ' could go on from is kept: what it begins from is all there is' ].
+	unread := kept reject: [ :each | each last ].
+	unread isEmpty ifTrue: [ unread := kept ].
+	unread size = 1 ifTrue: [ ^ unread first first ].
+	^ TesseraAuthorityRefused new signal: 'voters of the lineages ' , (self listOf: (unread collect: [ :each | each first ])) , ' are kept, and the group can go on from one of them alone: name it (recover:lineage:from:reading:like:). What the others show is only listed later'
 ]
 
 { #category : #private }
@@ -177,14 +227,14 @@ TesseraRestorer >> homesOf: aNode trust: aTrust [
 
 { #category : #steps }
 TesseraRestorer >> settle: aGroup from: aFileName reading: someDirectories like: aNode [
-	"Once the lineage is in service: each home of the new group aGroup commits what the voters of the lineage that ended last show about the requests of before (§6.4.4), so that one that never ran is answered so, and no longer as unknown. The same files as for recover:from:reading:like: are read again; aFileName is the one given there, or where a voter was found since, the one that the group began from. What that voter shows of requests that this group does not know is listed then: their changes are missing, and a person decides about each (decided:of:home:because:). I say what stays unknown, and it stays so for good once the body of that lineage is given up."
+	"Once the lineage is in service: each home of the new group aGroup commits what the voters of the lineage that was in service last show about the requests of before (§6.4.4), so that one that never ran is answered so, and no longer as unknown. The same files as for recover:from:reading:like: are read again; aFileName is the one given there, or where a voter was found since, the one that the group began from. What that voter shows of requests that this group does not know is listed then: their changes are missing, and a person decides about each (decided:of:home:because:). I say what stays unknown, and it stays so for good once the body of that lineage is given up."
 	^ self settle: aGroup lineage: nil from: aFileName reading: someDirectories like: aNode
 ]
 
 { #category : #steps }
 TesseraRestorer >> settle: aGroup lineage: aLineageOrNil from: aFileName reading: someDirectories like: aNode [
 	"settle:from:reading:like: for the voters of a lineage that ended earlier, and the sessions that it issued: aFileName is the state of it that went into the lineage after it."
-	^ self settle: aGroup lineage: aLineageOrNil from: aFileName reading: someDirectories like: aNode on: SystemData trust: connections trust
+	^ self settle: aGroup lineage: aLineageOrNil from: aFileName reading: someDirectories like: aNode on: self disk trust: connections trust
 ]
 
 { #category : #private }
@@ -201,37 +251,52 @@ TesseraRestorer >> settle: aGroup lineage: aLineageOrNil from: aFileName reading
 
 { #category : #private }
 TesseraRestorer >> settle: aHome of: aGroup by: aRecovery on: aStream [
-	"One home; what it refuses, or that it does not answer, is said, and the next one is asked all the same."
-	| var doubtful refusals var count ended |
-	doubtful := TesseraIdRuns fromRuns: #().
+	"One home; what it refuses, or that it does not answer, is said, and the next one is asked all the same. What stays unknown is what the home itself says once it has taken everything: it may know more than these voters show, from an earlier time."
+	| var doubtful refusals var last ended |
+	doubtful := TesseraIdRuns empty.
 	refusals := OrderedCollection new.
-	count := 0.
+	last := nil.
 	(aRecovery ordersFor: aHome) do: [ :bytes | | result |
 		result := [ self order: bytes home: aHome of: aGroup ] on: TesseraAuthorityRefused do: [ :e | e return: { 2. e messageText utf8Encoded } ].
 		result first = 1
 			ifTrue: [
 				doubtful := doubtful union: (TesseraIdRuns fromRuns: (result at: 2)).
 				refusals addAll: (result at: 3).
-				count := result last ]
+				last := result ]
 			ifFalse: [ refusals add: (result at: 2) ] ].
 	aStream nextPutAll: 'home '; print: aHome; cr.
 	refusals do: [ :each | aStream nextPutAll: '  NOT ALL OF IT WAS TAKEN: '; nextPutAll: each utf8Decoded; cr ].
-	self
-		putRuns: (aRecovery openAt: aHome) titled: '  STILL UNKNOWN, since the old voters read do not show which of them ran: requests of before under the sessions ' on: aStream;
-		putRuns: doubtful runs titled: '  STILL UNKNOWN, since this home holds other requests under them than the old voters show: those under the sessions ' on: aStream.
-	(refusals isEmpty and: [ (aRecovery openAt: aHome) isEmpty and: [ doubtful isEmpty ] ])
-		ifTrue: [ aStream nextPutAll: '  every request of before is answered as what became of it'; cr ].
+	last isNil ifFalse: [ self putOpen: (TesseraIdRuns fromRuns: (last at: 5)) doubtful: doubtful by: aRecovery isWhole: refusals isEmpty on: aStream ].
 	ended := aRecovery endedAt: aHome.
 	self putEnded: ended on: aStream.
-	count > 0 ifTrue: [ aStream nextPutAll: '  requests that ended after the state that this group began from, and about which nobody has decided: '; print: count; nextPutAll: ' (late:home:)'; cr ]
+	(last notNil and: [ last last > 0 ]) ifTrue: [ aStream nextPutAll: '  requests that ended after the state that this group began from, and about which nobody has decided: '; print: last last; nextPutAll: ' (late:home:)'; cr ]
+]
+
+{ #category : #private }
+TesseraRestorer >> putOpen: someSessions doubtful: otherSessions by: aRecovery isWhole: aBoolean on: aStream [
+	"Under which sessions of before the home still says of an unfamiliar request that its outcome is unknown, and why."
+	| own differing |
+	own := someSessions intersection: aRecovery sessions.
+	differing := own intersection: otherSessions.
+	self
+		putRuns: (own difference: differing) runs titled: '  STILL UNKNOWN, since no old voter that was read shows which of them ran: requests of before under the sessions ' on: aStream;
+		putRuns: differing runs titled: '  STILL UNKNOWN, since this home holds other requests under them than the old voters show: those under the sessions ' on: aStream;
+		putRuns: (someSessions difference: aRecovery sessions) runs titled: '  STILL UNKNOWN, and issued by another lineage than the one read now (settle:lineage:from:reading:like:): those under the sessions ' on: aStream.
+	(aBoolean and: [ someSessions isEmpty ]) ifTrue: [ aStream nextPutAll: '  every request of before is answered as what became of it'; cr ]
 ]
 
 { #category : #private }
 TesseraRestorer >> putRuns: someRuns titled: aString on: aStream [
 	someRuns isEmpty ifTrue: [ ^ self ].
-	aStream nextPutAll: aString; nextPutAll: (self listOf: ((someRuns asArray copyFrom: 1 to: (someRuns size min: 20)) collect: [ :run | run first = run last ifTrue: [ run first printString ] ifFalse: [ run first printString , ' to ' , run last printString ] ])).
-	someRuns size > 20 ifTrue: [ aStream nextPutAll: ' and '; print: someRuns size - 20; nextPutAll: ' runs more' ].
-	aStream cr
+	aStream nextPutAll: aString; nextPutAll: (self wordsForRuns: someRuns); cr
+]
+
+{ #category : #private }
+TesseraRestorer >> wordsForRuns: someRuns [
+	"The first twenty of them."
+	| words |
+	words := self listOf: ((someRuns asArray copyFrom: 1 to: (someRuns size min: 20)) collect: [ :run | run first = run last ifTrue: [ run first printString ] ifFalse: [ run first printString , ' to ' , run last printString ] ]).
+	^ someRuns size > 20 ifTrue: [ words , ' and ' , (someRuns size - 20) printString , ' runs more' ] ifFalse: [ words ]
 ]
 
 { #category : #private }
@@ -331,12 +396,12 @@ TesseraRestorer >> decided: aKeyInHex of: aGroup home: aHome because: aText [
 
 { #category : #private }
 TesseraRestorer >> order: someBytes home: aHome of: aGroup [
-	"The result of aHome for the order (TesseraHome carryOut:), asked for until the node that leads the group has brought it, two minutes at most."
+	"The result of aHome for the order (TesseraHome carryOut:), asked for until the node that leads the group has brought it, two minutes at most. It is ordered anew each time that I am asked."
 	| deadline key |
 	deadline := SystemClock monotonicMillis + 120000.
-	key := (TesseraSha384 digestOf: someBytes) copyFrom: 1 to: 16.
+	key := self newKey.
 	[ SystemClock monotonicMillis < deadline ] whileTrue: [
-		(self step: #settle argument: { aGroup. aHome. someBytes } key: key) ifNotNil: [ :bytes | ^ TesseraTce decode: bytes ].
+		(self step: #settle argument: { aGroup. aHome. someBytes. key } key: key) ifNotNil: [ :bytes | ^ TesseraTce decode: bytes ].
 		self rest ].
 	^ TesseraAuthorityRefused new signal: 'home ' , aHome printString , ' did not answer: does its group have a leader? What was ordered may be ordered again'
 ]
@@ -401,9 +466,35 @@ TesseraRestorer >> returnToService: aLineage accepting: someNames [
 
 { #category : #steps }
 TesseraRestorer >> giveUpBodyOf: aLineage [
-	"What the voters of aLineage, a fenced one, retained counts as not kept from now on: what they could still have settled stays open for good."
+	"What the voters of aLineage, a fenced one, retained counts as not kept from now on, for good. While one of them is kept I ask the homes first, for which I need the right to order a restoration too, and refuse where one of them could still learn something from it."
+	| what kept issued |
+	what := self step: #standing argument: nil.
+	kept := OrderedCollection new.
+	(what at: 10) do: [ :each | each first = aLineage ifTrue: [ (each at: 2) do: [ :row | ((row at: 4) notNil and: [ (row at: 4) > 0 ]) ifTrue: [ kept add: (row at: 2) utf8Decoded ] ] ] ].
+	kept isEmpty ifTrue: [ ^ self giveUpUnaskedTheBodyOf: aLineage ].
+	issued := self sessionsOf: aLineage in: what.
+	(what at: 11) do: [ :group | (group at: 2) isNil ifFalse: [ (what at: 12) do: [ :home | | result open |
+		result := self order: (TesseraTce encode: { 0. #[]. 1000000000 }) home: home of: group first.
+		result first = 1 ifFalse: [ ^ TesseraAuthorityRefused new signal: (result at: 2) utf8Decoded ].
+		open := (TesseraIdRuns fromRuns: (result at: 5)) intersection: issued.
+		open isEmpty ifFalse: [ ^ TesseraAuthorityRefused new signal: 'home ' , home printString , ' does not know what became of requests under the sessions ' , (self wordsForRuns: open runs) , ', and what is kept of ' , (self listOf: kept) , ' may show it: settle:from:reading:like: first. Where it was read already and shows no more, giveUpUnaskedTheBodyOf: goes ahead' ] ] ] ].
+	^ self giveUpUnaskedTheBodyOf: aLineage
+]
+
+{ #category : #steps }
+TesseraRestorer >> giveUpUnaskedTheBodyOf: aLineage [
+	"giveUpBodyOf: whatever the homes do not know yet: it stays unknown for good."
 	self step: #surrender argument: aLineage.
 	^ 'the body of lineage ' , aLineage printString , ' is given up'
+]
+
+{ #category : #private }
+TesseraRestorer >> sessionsOf: aLineage in: aStanding [
+	"Every session that the fenced lineage issued, as runs."
+	| through before |
+	through := ((aStanding at: 3) detect: [ :each | each first = aLineage ]) at: 3.
+	before := (aStanding at: 3) inject: 0 into: [ :high :each | (each first < aLineage and: [ (each at: 3) notNil ]) ifTrue: [ high max: (each at: 3) ] ifFalse: [ high ] ].
+	^ TesseraIdRuns from: before + 1 to: through
 ]
 
 { #category : #steps }

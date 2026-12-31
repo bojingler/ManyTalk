@@ -12,6 +12,7 @@ TesseraSameRevisionTwiceTest >> configure: aConfiguration [
 
 { #category : #running }
 TesseraSameRevisionTwiceTest >> prepareWorld [
+	super prepareWorld.
 	(world request: #useDispatch:seed: withArguments: { #idempotent. self seed } asReadOnlyCopy) observation value
 ]
 

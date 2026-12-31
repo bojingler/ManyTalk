@@ -1117,7 +1117,7 @@ fn a_restoration(name: &str, reading: bool) {
         }
         let eval = format!(
             "TesseraAuthorityMain runAuthority: {authority} obeying: #('operator') \
-             restoredBy: #('operator') bodiesGivenUpBy: #() period: 2592000 bound: 1024 \
+             restoredBy: #('operator') bodiesGivenUpBy: #('operator') period: 2592000 bound: 1024 \
              testing: true"
         );
         let place = Place::Port(authority);
@@ -1181,15 +1181,23 @@ fn a_restoration(name: &str, reading: bool) {
         };
         let standing = stands();
         println!("{standing}");
-        let digest = standing
-            .split_once(&format!(
+        assert!(
+            standing.contains(&format!(
                 ", by node-1, lineage 1, group 1, through entry {entry}, "
-            ))
-            .map(|(front, _)| front[front.len() - 96..].to_string())
-            .unwrap_or_else(|| panic!("no usable backup: {standing}"));
-        let told = restore(&format!(
-            "reserve: #(#(2 #('next-1' 'next-2' 'next-3') '{digest}')) lineage: 1"
-        ));
+            )),
+            "no usable backup: {standing}"
+        );
+        // The operator has the file at hand, asks what it is, and reserves with it.
+        let operator = directories(&dir, "operator").0;
+        std::fs::create_dir_all(&operator).expect("the operator's directory");
+        std::fs::copy(&backup, operator.join("carried")).expect("the backup carried");
+        let told = restore("look: 'carried'");
+        assert!(
+            told.contains(&format!("group 1, through entry {entry}, homes 1; digest "))
+                && told.ends_with("; registered"),
+            "{told}"
+        );
+        let told = restore("reserve: #(#(2 #('next-1' 'next-2' 'next-3') 'carried')) lineage: 1");
         assert!(
             told.ends_with("; every home is in a backup named"),
             "{told}"
@@ -1265,17 +1273,17 @@ fn a_restoration(name: &str, reading: bool) {
                 assert!(began.elapsed() < Duration::from_secs(120), "a lease lasts");
                 run.drain(Duration::from_secs(1));
             }
-            let operator = directories(&dir, "operator").0;
-            std::fs::copy(&backup, operator.join("carried")).expect("the backup carried");
             for old in ["node-1", "node-2"] {
                 copy_directory(&directories(&dir, old).0, &operator.join(old));
                 let told = restore(&format!(
-                    "keep: '{old}' of: 1 lineage: 1 in: '{old}' copied: true"
+                    "keep: '{old}' of: 1 lineage: 1 in: '{old}' as: #copiedAfterTheWait"
                 ));
                 assert!(told.contains(" is kept as a copy: its log from"), "{told}");
             }
             restore("lost: 'node-3' of: 1 lineage: 1");
-            too_early("what the old voters hold beyond the backup was not brought back yet");
+            too_early(
+                "what the old voters of lineage 1 hold beyond the backup was not brought back yet",
+            );
             let told = restore(&format!("recover: {found}"));
             let recovered = told
                 .split_once("group 2 begins from ")
@@ -1348,12 +1356,24 @@ fn a_restoration(name: &str, reading: bool) {
                 ask(new, &eval)[0].clone()
             };
             assert_eq!(never(5), "outcomeUnknown");
+            // What could still tell it is not given up by a slip.
+            let act = format!("(TesseraRestorer at: {authority}) giveUpBodyOf: 1");
+            let output = asked_over(&deployed, &dir, "operator", &[authority], &act);
+            let why = String::from_utf8_lossy(&output.stderr).to_string();
+            assert!(
+                !output.status.success()
+                    && why.contains("home 1 does not know what became of requests")
+                    && why.contains("what is kept of node-1, node-2 may show it"),
+                "{why}"
+            );
             let told = restore(&format!("settle: {found}"));
             assert!(
                 told.contains("every request of before is answered as what became of it"),
                 "{told}"
             );
             assert_eq!(never(5), "closedSession");
+            let told = restore("giveUpBodyOf: 1");
+            assert_eq!(told, "the body of lineage 1 is given up");
             12
         } else {
             assert_eq!(later(5)[0], "outcomeUnknown");

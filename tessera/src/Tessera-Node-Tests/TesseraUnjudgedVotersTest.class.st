@@ -38,10 +38,13 @@ TesseraUnjudgedVotersTest >> testEntriesThatNobodyCanJudgeAreSaid [
 { #category : #tests }
 TesseraUnjudgedVotersTest >> testWhereTheVotersShowNoMoreTheGroupBeginsFromItsBackup [
 	"Voter 1 stopped where the backup ends. The authority is told all the same, and keeps the backup's row as it was."
-	| recovery |
+	| recovery restorer |
 	self keep: #(1).
+	restorer := self toldAnswering: nil.
+	restorer recover: 2 lineage: nil from: 'backups/mine' reading: (self directories: #(1)) like: nil on: disk trust: nil.
+	self assert: { restorer steps size. restorer steps first first. restorer steps first last at: 3 } equals: { 1. #recover. made description bytes }.
 	recovery := self read: #(1).
-	self assert: { recovery goesFurther. recovery isNews } equals: { false. true }.
+	self deny: recovery goesFurther.
 	self assert: (self order: recovery) equals: made description digest.
 	self assert: ((self tell: #standingOfLineages with: #()) at: 5) equals: 1.
 	self deny: ((self lineOf: recovery account) includesSubstring: 'NOBODY CAN SAY').

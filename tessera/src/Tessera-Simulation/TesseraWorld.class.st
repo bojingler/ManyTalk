@@ -812,6 +812,12 @@ TesseraWorld >> retainedVoters [
 	^ (voters collect: [ :each | TesseraRetainedVoter node: each store: (stores at: each) ]) asArray asReadOnlyCopy
 ]
 
+{ #category : #setup }
+TesseraWorld >> useStorages: someStorages [
+	"After useAuthority:seed:timing:, before my voters boot: their lease requests name these storages (TesseraWorldLeases storages:), without which the authority takes nothing of theirs for kept after a fence (§6.4.3)."
+	leases storages: someStorages
+]
+
 { #category : #inspecting }
 TesseraWorld >> termAndVoteOf: aNode [
 	"The term and the vote on that voter's disk, asked while no run is under way."

@@ -64,7 +64,7 @@ TesseraReconciledGroupTest >> testWithNoOldVoterTheGroupBeginsFromTheBackup [
 { #category : #tests }
 TesseraReconciledGroupTest >> testAnOpenKeyKeepsItsSessionOpen [
 	"alice sent two requests more. 'cut off' stands in the log of a leader that was cut off and stopped, and nowhere else: it was never admitted, and the home gets the proof for this one key. 'r2' stalled at the other follower, written and not validated: it is open, and so is every other key of alice's session. bob's is settled."
-	| var leader var answer |
+	| var leader var answer open |
 	self assert: (self replenish: 5 token: 'r1' as: alice) isCommitted.
 	self backUp.
 	leader := self leader.
@@ -81,6 +81,8 @@ TesseraReconciledGroupTest >> testAnOpenKeyKeepsItsSessionOpen [
 	self beginNew.
 	self activate.
 	self reconcile.
+	open := TesseraIdRuns fromRuns: ((self order: { 0. #[1]. 1 }) at: 5).
+	self assert: { open includes: alice session. open includes: bob session } equals: { true. false }.
 	self assert: (self lookUp: 'cut off' as: alice) kind equals: #closedSession.
 	#('r2' 'never sent') do: [ :each | self assert: (self lookUp: each as: alice) kind equals: #outcomeUnknown ].
 	self assert: (self lookUp: 'never sent' as: bob) kind equals: #closedSession.
@@ -166,7 +168,7 @@ TesseraReconciledGroupTest >> testWhatIsFoundLateIsAnsweredAndChangesNothing [
 	self assert: ((self order: { 0. #[1]. 1 }) at: 4) size equals: 1.
 	self assert: ((self order: { 0. #[1]. 2 }) at: 4) isEmpty.
 	self assert: (self order: { 2. TesseraTce encode: key. TesseraSha384 digestOf: 'done again by hand' utf8Encoded }) last equals: 0.
-	self assert: (((self order: { 2. TesseraTce encode: key. TesseraSha384 digestOf: 'by nobody' utf8Encoded }) at: 2) utf8Decoded beginsWith: 'a person decided about that finding already, at revision ').
+	self assert: (((self order: { 2. TesseraTce encode: key. TesseraSha384 digestOf: 'by nobody' utf8Encoded }) at: 2) utf8Decoded endsWith: ': where that was not this decision, this one is recorded nowhere').
 	self assert: ((self homeOf: self leader) request: #lateReport) observation value isEmpty.
 	self runFor: 20000.
 	self assertReplicasAgree.

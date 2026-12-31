@@ -239,7 +239,7 @@ TesseraAuthorityWireTest >> testTheStepsOfARestoration [
 		{ #makeIssuer. nil. { #[1]. 1 } }.
 		{ #beginIssuer. nil. { #[1]. 1 } }.
 		{ #fence. { 1. 2 }. { 1. { 1 }. { 1. nil }. { 1. -2 } } }.
-		{ #recover. { 2. 2. #[1] }. { { 2. #[1] }. { 2. nil. #[1] }. { 2. 2. 3 } } }.
+		{ #recover. { 2. 2. #[1]. 1 }. { { 2. #[1] }. { 2. 2. #[1] }. { 2. nil. #[1]. 1 }. { 2. 2. 3. 1 }. { 2. 2. #[1]. nil }. { 2. 2. #[1]. #[1] } } }.
 		{ #confirm. { 2. storage }. { { 2. #[1] }. { nil. storage }. storage } }.
 		{ #show. { 2. storage }. { { 2. digest }. { 2 } } }.
 		{ #declare. { 2. { { 2. #[1] } } }. { { 2. { { 2 } } }. { 2. { { #[1]. 2 } } }. { 2. #[1] } } }.
@@ -247,7 +247,7 @@ TesseraAuthorityWireTest >> testTheStepsOfARestoration [
 		{ #destroy. digest. { nil. 1 } }.
 		{ #standing. nil. { 1 } }.
 		{ #keep. { 1. 1. #[1]. 2. digest }. { nil. #[1]. { 1. 1. #[1]. 2 }. { 1. 1. 5. 2. digest }. { 1. 1. #[1]. 2. 3 }. { -1. 1. #[1]. 2. digest }. { 1. nil. #[1]. 2. digest }. { 1. 1. #[1]. nil. digest } } }.
-		{ #settle. { 2. 1. #[1] }. { { 2. #[1] }. { 2. nil. #[1] }. { 2. 1. 3 }. nil } }.
+		{ #settle. { 2. 1. #[1]. #[2] }. { { 2. #[1] }. { 2. 1. #[1] }. { 2. nil. #[1]. #[2] }. { 2. 1. 3. #[2] }. { 2. 1. #[1]. 2 }. nil } }.
 		{ #orders. { 2. { 1. digest. #[1] } }. { { 2 }. { nil. nil }. { 2. #[1] }. { 2. { 1. digest } }. { 2. { 1. #[1]. #[1] } }. { 2. { #[1]. digest. #[1] } }. { 2. { 1. digest. 1 } } } }.
 		{ #keep. { 1. 1. #[1]. 0. nil }. #() }.
 		{ #orders. { 2. nil }. #() } }.

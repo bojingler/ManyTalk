@@ -12,7 +12,7 @@ The oracle (the run's clock, which no voter sees; L2723, L2730, L2566): every va
 Class {
 	#name : #TesseraWorldLeases,
 	#superclass : #IdentityObject,
-	#instVars : [ 'world', 'authority', 'facts', 'credential', 'floor', 'holders', 'timing', 'random', 'epoch', 'proposal', 'dues', 'traffic', 'granted', 'validations', 'violations', 'log', 'checked', 'arrivals', 'sequence', 'proposedAt', 'senders', 'records', 'majority', 'withheld', 'variants', 'kept', 'withholdsRanges', 'lookupRandom', 'withholdsLookups', 'heldLookups', 'lookupAnswerer', 'lookupLog', 'renewals', 'homeFloor' ],
+	#instVars : [ 'world', 'authority', 'facts', 'credential', 'floor', 'holders', 'timing', 'random', 'epoch', 'proposal', 'dues', 'traffic', 'granted', 'validations', 'violations', 'log', 'checked', 'arrivals', 'sequence', 'proposedAt', 'senders', 'records', 'majority', 'withheld', 'variants', 'kept', 'withholdsRanges', 'lookupRandom', 'withholdsLookups', 'heldLookups', 'lookupAnswerer', 'lookupLog', 'renewals', 'homeFloor', 'storages' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -20,6 +20,18 @@ Class {
 TesseraWorldLeases class >> world: aWorld authority: anAuthority seed: aSeed timing: someTiming [
 	"Leases for aWorld's voters from anAuthority, an identity authority actor, its traffic timed by someTiming { delayMin. delayMax. writeTicks. batchTicks } with delays drawn from a generator seeded from aSeed."
 	^ self new setWorld: aWorld authority: anAuthority seed: aSeed timing: someTiming
+]
+
+{ #category : #authority }
+TesseraWorldLeases >> storages: someStorages [
+	"The identity of the storage of each voter, 1 to n, which its lease requests name from now on, as a node's do."
+	storages := someStorages
+]
+
+{ #category : #authority }
+TesseraWorldLeases >> naming: aRequest of: aNode [
+	"aRequest with the voter's storage, where the case gave one."
+	^ storages isNil ifTrue: [ aRequest ] ifFalse: [ (aRequest asArray copyWith: (storages at: aNode)) asReadOnlyCopy ]
 ]
 
 { #category : #holders }
@@ -217,7 +229,7 @@ TesseraWorldLeases >> requestArrives: anEvent [
 	| answer |
 	sequence := sequence + 1.
 	(arrivals includesKey: ((anEvent at: 4) at: 3)) ifFalse: [ arrivals at: ((anEvent at: 4) at: 3) put: sequence ].
-	answer := [ self ask: #requestLease:at: with: { anEvent at: 4. self reading } ]
+	answer := [ self ask: #requestLease:at: with: { self naming: (anEvent at: 4) of: (anEvent at: 2). self reading } ]
 		on: TesseraAuthorityRefused
 		do: [ :e |
 			log add: { world now. #refused. anEvent at: 2. e messageText } asReadOnlyCopy.

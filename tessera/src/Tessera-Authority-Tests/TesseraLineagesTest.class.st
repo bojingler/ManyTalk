@@ -130,6 +130,12 @@ TesseraLineagesTest >> fenced [
 ]
 
 { #category : #fixtures }
+TesseraLineagesTest >> sayKept: aNumber of: aGroup in: aLineage at: anAuthority [
+	"That voter is kept, as a copy, and no other is spoken of."
+	anAuthority keep: (self machine: aNumber of: aGroup) of: aGroup in: aLineage as: 2 digest: (TesseraSha384 digestOf: (ByteArray with: aLineage with: aNumber)) caller: self operator key: (self bytes: 200 + (aLineage * 10) + (aGroup * 3) + aNumber)
+]
+
+{ #category : #fixtures }
 TesseraLineagesTest >> sayLost: aLineage at: anAuthority [
 	"No voter of aLineage is kept, without which no machine of the next one begins."
 	1 to: 3 do: [ :each | anAuthority keep: (self machine: each of: aLineage) of: aLineage in: aLineage as: 0 digest: nil caller: self operator key: (self bytes: aLineage * 10 + 90 + each) ]
@@ -393,7 +399,7 @@ TesseraLineagesTest >> testWhatWasKeptOfAnOldVoterIsRecorded [
 	self assert: (keep value: { 1. self machine: 1 of: 2 } value: 1 value: digest value: 30) equals: 'no such place in lineage 1'.
 	self assert: (keep value: { 2. node } value: 1 value: digest value: 30) equals: 'no such place in lineage 1'.
 	self assert: (keep value: { 1. self machine: 2 of: 1 } value: 1 value: digest value: 30) equals: 'that voter never had a lease, and nothing that it holds shows anything'.
-	{ { 0. digest }. { 1. nil }. { 2. nil }. { 3. digest }. { 1. #[1 2 3] } } do: [ :bad |
+	{ { 0. digest }. { 1. nil }. { 2. nil }. { 4. digest }. { 1. #[1 2 3] } } do: [ :bad |
 		self assert: ((keep value: { 1. node } value: bad first value: bad last value: 30) beginsWith: 'a voter is kept in place or as a copy') ].
 	self assert: (self refusalOf: [ authority keep: node of: 1 in: 7 as: 1 digest: digest caller: self operator key: (self bytes: 30) ]) equals: 'no lineage 7'.
 	size := authority journal size.
@@ -411,9 +417,10 @@ TesseraLineagesTest >> testWhatWasKeptOfAnOldVoterIsRecorded [
 	self assert: rows value first asArray equals: { self bytes: 1. 0. nil }.
 	self assert: (keep value: { 1. node } value: 2 value: digest value: 34) isNil.
 	self assert: rows value first asArray equals: { self bytes: 1. 2. digest }.
-	self assert: ((self refusalOf: [ authority confirmBackupTo: (self machine: 1 of: 2) in: 2 storage: (self bytes: 21) ]) beginsWith: 'what the old voters hold beyond the backup was not brought back yet').
+	self assert: ((self refusalOf: [ authority confirmBackupTo: (self machine: 1 of: 2) in: 2 storage: (self bytes: 21) ]) beginsWith: 'what the old voters of lineage 1 hold beyond the backup was not brought back yet').
 	backup := self backupOf: #(1) group: 1 lineage: 1 at: 5.
-	self assert: (self refusalOf: [ authority recoverGroup: 2 in: 2 from: backup bytes caller: self operator key: (self bytes: 36) ]) isNil.
+	self assert: (self refusalOf: [ authority recoverGroup: 2 in: 2 from: backup bytes reading: 1 caller: self operator key: (self bytes: 36) ]) isNil.
+	self assert: ((authority standingOfLineages at: 11) first at: 4) first asArray equals: { 1. true }.
 	authority := self authority.
 	self assert: authority lineages usableBackups size equals: 1.
 	self assert: ((authority lineages backupOf: backup digest) first) equals: (self machine: 1 of: 1).
@@ -428,10 +435,28 @@ TesseraLineagesTest >> testWhatWasKeptOfAnOldVoterIsRecorded [
 ]
 
 { #category : #tests }
+TesseraLineagesTest >> testADiskFoundOnceAMachineHasBegunHoldsUpNobody [
+	"All three were said to be lost, and the first machine has begun with the backup. Then node-1's disk is found. The other machines begin as the first did, and the group can return to service."
+	| authority |
+	authority := self readyToFence.
+	authority fenceLineage: 1 caller: self operator key: (self bytes: 2).
+	authority advanceTo: authority lineages activationAt.
+	self sayLost: 1 at: authority.
+	authority confirmBackupTo: (self machine: 1 of: 2) in: 2 storage: (self bytes: 21).
+	self sayKept: 1 of: 1 in: 1 at: authority.
+	2 to: 3 do: [ :each | authority confirmBackupTo: (self machine: each of: 2) in: 2 storage: (self bytes: 20 + each) ].
+	self showAll: authority.
+	authority declareBaselineOf: 2 accepting: #() caller: self operator key: (self bytes: 3).
+	self assert: authority lineages current isDeclared
+]
+
+{ #category : #tests }
 TesseraLineagesTest >> testNoMachineBeginsBeforeTheOldVotersWereLookedAt [
 	"The first machine that begins settles what its group begins from. So it waits until somebody said of each old voter what became of it, and names those that are missing; the operator reads why."
 	| authority why |
 	authority := self readyToFence.
+	authority requestLease: (self lease: (self machine: 3 of: 1) group: 1 storage: 3 id: 3) at: 1000000.
+	authority commitGrants: (authority proposeGrantsAt: 1000000) at: 1000000.
 	why := [ ((authority standingOfLineages at: 11) first at: 3) ifNotNil: [ :words | words utf8Decoded ] ].
 	self assert: why value isNil.
 	authority fenceLineage: 1 caller: self operator key: (self bytes: 2).
@@ -600,10 +625,10 @@ TesseraLineagesTest >> testNoHomeIsLeftBehindUnsaidByTheFence [
 { #category : #tests }
 TesseraLineagesTest >> testAGroupBeginsFromTheStateThatWasRecovered [
 	"Between the end of the old lineage's leases and the first confirmation, on the order of whoever may restore, and with nothing less than the backup holds. The confirmation to each machine then names the recovered state, also after a start of the authority."
-	| authority recovered refusal digest var word |
+	| authority recovered refusal digest var word size |
 	recovered := self backupOf: #(1) group: 1 lineage: 1 at: 9.
 	authority := self readyToFence.
-	refusal := [ :lineage :group :backup :caller | (self refusalOf: [ authority recoverGroup: group in: lineage from: backup bytes caller: caller key: (self bytes: 7) ]) ifNil: [ '' ] ].
+	refusal := [ :lineage :group :backup :caller | (self refusalOf: [ authority recoverGroup: group in: lineage from: backup bytes reading: 1 caller: caller key: (self bytes: 7) ]) ifNil: [ '' ] ].
 	self assert: ((refusal value: 2 value: 2 value: recovered value: self operator) includesSubstring: 'lineage 2 is not the current one').
 	authority fenceLineage: 1 caller: self operator key: (self bytes: 2).
 	self assert: ((refusal value: 2 value: 2 value: recovered value: self operator) includesSubstring: 'may still be in force').
@@ -613,14 +638,18 @@ TesseraLineagesTest >> testAGroupBeginsFromTheStateThatWasRecovered [
 	self assert: ((refusal value: 2 value: 2 value: (self backupOf: #(1) group: 2 lineage: 1 at: 9) value: self operator) includesSubstring: 'no state of the group').
 	self assert: ((refusal value: 2 value: 2 value: (self backupOf: #(1) group: 1 lineage: 1 at: 4) value: self operator) includesSubstring: 'lacks something').
 	self assert: ((refusal value: 2 value: 2 value: (self backupOf: #(7) group: 1 lineage: 1 at: 9) value: self operator) includesSubstring: 'no home 7').
-	self sayLost: 1 at: authority.
-	digest := authority recoverGroup: 2 in: 2 from: recovered bytes caller: self operator key: (self bytes: 7).
+	self assert: (refusal value: 2 value: 2 value: recovered value: self operator) equals: 'no voter of lineage 1 that group 2 could go on from is kept'.
+	self sayKept: 1 of: 1 in: 1 at: authority.
+	digest := authority recoverGroup: 2 in: 2 from: recovered bytes reading: 1 caller: self operator key: (self bytes: 7).
 	self assert: digest equals: recovered digest.
-	self assert: (authority recoverGroup: 2 in: 2 from: recovered bytes caller: self operator key: (self bytes: 7)) equals: digest.
+	self assert: (authority recoverGroup: 2 in: 2 from: recovered bytes reading: 1 caller: self operator key: (self bytes: 7)) equals: digest.
 	word := TesseraStatement fromSigned: (authority confirmBackupTo: (self machine: 1 of: 2) in: 2 storage: (self bytes: 21)) first.
 	self assert: word body asArray equals: { 1. 1. recovered position. recovered digest }.
+	size := authority journal size.
+	self assert: (authority recoverGroup: 2 in: 2 from: recovered bytes reading: 1 caller: self operator key: (self bytes: 9)) equals: digest.
+	self assert: authority journal size = size description: 'it stands already: a lost file was written again'.
 	self assert: ((refusal value: 2 value: 2 value: (self backupOf: #(1) group: 1 lineage: 1 at: 12) value: self operator) includesSubstring: 'the key names another request').
-	self assert: ((self refusalOf: [ authority recoverGroup: 2 in: 2 from: (self backupOf: #(1) group: 1 lineage: 1 at: 12) bytes caller: self operator key: (self bytes: 8) ]) includesSubstring: 'has its backup already').
+	self assert: ((self refusalOf: [ authority recoverGroup: 2 in: 2 from: (self backupOf: #(1) group: 1 lineage: 1 at: 12) bytes reading: 1 caller: self operator key: (self bytes: 8) ]) includesSubstring: 'has its backup already').
 	authority crash.
 	authority restart.
 	word := TesseraStatement fromSigned: (authority confirmBackupTo: (self machine: 2 of: 2) in: 2 storage: (self bytes: 22)) first.
@@ -635,11 +664,14 @@ TesseraLineagesTest >> testARecoveredStateBringsNoHomeIntoTwoGroups [
 	authority ensureGenesisHomes: 2.
 	one := self register: (self backupOf: #(1) group: 1 lineage: 1 at: 5) at: authority.
 	two := self register: (self backupOf: #(2) group: 1 lineage: 1 at: 6) at: authority.
+	authority requestLease: (self lease: (self machine: 1 of: 1) group: 1 storage: 1 id: 1) at: 1000000.
+	authority commitGrants: (authority proposeGrantsAt: 1000000) at: 1000000.
 	authority reserveLineageFor: 1 groups: { { 2. self machinesOf: 2. one }. { 3. self machinesOf: 3. two } } caller: self operator key: (self bytes: 1).
 	authority fenceLineage: 1 caller: self operator key: (self bytes: 2).
 	authority advanceTo: 1000000 + TesseraProfile leaseDurationMicros * 2.
-	self assert: ((self refusalOf: [ authority recoverGroup: 2 in: 2 from: (self backupOf: #(1 2) group: 1 lineage: 1 at: 9) bytes caller: self operator key: (self bytes: 7) ]) includesSubstring: 'into two groups').
-	self assert: (authority recoverGroup: 2 in: 2 from: (self backupOf: #(1) group: 1 lineage: 1 at: 9) bytes caller: self operator key: (self bytes: 8)) equals: (self backupOf: #(1) group: 1 lineage: 1 at: 9) digest
+	self sayKept: 1 of: 1 in: 1 at: authority.
+	self assert: ((self refusalOf: [ authority recoverGroup: 2 in: 2 from: (self backupOf: #(1 2) group: 1 lineage: 1 at: 9) bytes reading: 1 caller: self operator key: (self bytes: 7) ]) includesSubstring: 'into two groups').
+	self assert: (authority recoverGroup: 2 in: 2 from: (self backupOf: #(1) group: 1 lineage: 1 at: 9) bytes reading: 1 caller: self operator key: (self bytes: 8)) equals: (self backupOf: #(1) group: 1 lineage: 1 at: 9) digest
 ]
 
 { #category : #tests }
@@ -652,10 +684,12 @@ TesseraLineagesTest >> testAStateOfTheLineageBetween [
 	authority fenceLineage: 2 caller: self operator key: (self bytes: 12).
 	authority advanceTo: 1000000 + TesseraProfile leaseDurationMicros * 9.
 	authority giveUpBodyOf: 1 caller: self keeper key: (self bytes: 13).
-	recover := [ :group :of :key | self refusalOf: [ authority recoverGroup: 3 in: 3 from: (self backupOf: #(1) group: group lineage: of at: 40) bytes caller: self operator key: (self bytes: key) ] ].
+	recover := [ :group :of :key | self refusalOf: [ authority recoverGroup: 3 in: 3 from: (self backupOf: #(1) group: group lineage: of at: 40) bytes reading: 2 caller: self operator key: (self bytes: key) ] ].
 	self assert: (recover value: 1 value: 1 value: 14) equals: 'that is no state of the group that this one starts from'.
 	self assert: (recover value: 7 value: 2 value: 15) equals: 'that is no state of the group that this one starts from'.
 	self assert: (recover value: 1 value: 7 value: 16) equals: 'that is no state of the group that this one starts from'.
+	self assert: (recover value: 2 value: 2 value: 17) equals: 'no voter of lineage 2 that group 3 could go on from is kept'.
+	self sayKept: 1 of: 2 in: 2 at: authority.
 	self assert: (recover value: 2 value: 2 value: 17) isNil.
 	self assert: ((authority lineages current groupNumbered: 3) at: 3) asArray equals: { 2. 2. (self backupOf: #(1) group: 2 lineage: 2 at: 40) digest }
 ]
@@ -670,11 +704,13 @@ TesseraLineagesTest >> testAStateOfAnotherGroupOfTheLineageBetween [
 	two := self register: (self backupOf: #(2) group: 1 lineage: 1 at: 6) at: authority.
 	authority reserveLineageFor: 1 groups: { { 2. self machinesOf: 2. one }. { 3. self machinesOf: 3. two } } caller: self operator key: (self bytes: 1).
 	authority fenceLineage: 1 caller: self operator key: (self bytes: 2).
+	2 to: 3 do: [ :group | authority confirmBackupTo: (self machine: 1 of: group) in: group storage: (self bytes: 20 + group) ].
 	authority reserveLineageFor: 2 groups: { { 4. self machinesOf: 4. one }. { 5. self machinesOf: 5. two } } caller: self operator key: (self bytes: 3).
 	authority fenceLineage: 2 caller: self operator key: (self bytes: 4).
 	authority advanceTo: 1000000 + TesseraProfile leaseDurationMicros * 9.
-	self assert: (self refusalOf: [ authority recoverGroup: 4 in: 3 from: (self backupOf: #(1) group: 3 lineage: 2 at: 40) bytes caller: self operator key: (self bytes: 5) ]) equals: 'that is no state of the group that this one starts from'.
-	self assert: (self refusalOf: [ authority recoverGroup: 4 in: 3 from: (self backupOf: #(1) group: 2 lineage: 2 at: 40) bytes caller: self operator key: (self bytes: 6) ]) isNil
+	2 to: 3 do: [ :group | self sayKept: 1 of: group in: 2 at: authority ].
+	self assert: (self refusalOf: [ authority recoverGroup: 4 in: 3 from: (self backupOf: #(1) group: 3 lineage: 2 at: 40) bytes reading: 2 caller: self operator key: (self bytes: 5) ]) equals: 'that is no state of the group that this one starts from'.
+	self assert: (self refusalOf: [ authority recoverGroup: 4 in: 3 from: (self backupOf: #(1) group: 2 lineage: 2 at: 40) bytes reading: 2 caller: self operator key: (self bytes: 6) ]) isNil
 ]
 
 { #category : #'review-tm9d' }
@@ -686,11 +722,14 @@ TesseraLineagesTest >> testAStateOfAGroupThatBeganFromARecoveredOne [
 	recovered := self backupOf: #(1) group: 1 lineage: 1 at: 9.
 	authority fenceLineage: 1 caller: self operator key: (self bytes: 2).
 	authority advanceTo: 1000000 + TesseraProfile leaseDurationMicros * 2.
-	authority recoverGroup: 2 in: 2 from: recovered bytes caller: self operator key: (self bytes: 7).
+	self sayKept: 1 of: 1 in: 1 at: authority.
+	authority recoverGroup: 2 in: 2 from: recovered bytes reading: 1 caller: self operator key: (self bytes: 7).
+	authority confirmBackupTo: (self machine: 1 of: 2) in: 2 storage: (self bytes: 21).
 	authority reserveLineageFor: 2 groups: { { 3. self machinesOf: 3. digest } } caller: self operator key: (self bytes: 11).
 	authority fenceLineage: 2 caller: self operator key: (self bytes: 12).
 	authority advanceTo: 1000000 + TesseraProfile leaseDurationMicros * 9.
-	refused := self refusalOf: [ authority recoverGroup: 3 in: 3 from: (self backupOf: #(1) group: 2 lineage: 2 at: 40) bytes caller: self operator key: (self bytes: 17) ].
+	self sayKept: 1 of: 2 in: 2 at: authority.
+	refused := self refusalOf: [ authority recoverGroup: 3 in: 3 from: (self backupOf: #(1) group: 2 lineage: 2 at: 40) bytes reading: 2 caller: self operator key: (self bytes: 17) ].
 	self assert: refused isNil description: refused printString
 ]
 
@@ -702,9 +741,12 @@ TesseraLineagesTest >> testARecoveredStateMayBeNamedInAReservation [
 	recovered := self backupOf: #(1) group: 1 lineage: 1 at: 9.
 	authority fenceLineage: 1 caller: self operator key: (self bytes: 2).
 	authority advanceTo: 1000000 + TesseraProfile leaseDurationMicros * 2.
-	authority recoverGroup: 2 in: 2 from: recovered bytes caller: self operator key: (self bytes: 7).
+	self sayKept: 1 of: 1 in: 1 at: authority.
+	authority recoverGroup: 2 in: 2 from: recovered bytes reading: 1 caller: self operator key: (self bytes: 7).
+	authority confirmBackupTo: (self machine: 1 of: 2) in: 2 storage: (self bytes: 21).
 	authority reserveLineageFor: 2 groups: { { 3. self machinesOf: 3. recovered digest } } caller: self operator key: (self bytes: 11).
 	authority fenceLineage: 2 caller: self operator key: (self bytes: 12).
 	authority advanceTo: 1000000 + TesseraProfile leaseDurationMicros * 9.
-	self assert: (self refusalOf: [ authority recoverGroup: 3 in: 3 from: (self backupOf: #(1) group: 2 lineage: 2 at: 40) bytes caller: self operator key: (self bytes: 17) ]) isNil
+	self sayKept: 1 of: 2 in: 2 at: authority.
+	self assert: (self refusalOf: [ authority recoverGroup: 3 in: 3 from: (self backupOf: #(1) group: 2 lineage: 2 at: 40) bytes reading: 2 caller: self operator key: (self bytes: 17) ]) isNil
 ]

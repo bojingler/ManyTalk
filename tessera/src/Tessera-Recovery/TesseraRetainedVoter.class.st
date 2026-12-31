@@ -127,6 +127,13 @@ TesseraRetainedVoter >> lastIndex [
 ]
 
 { #category : #testing }
+TesseraRetainedVoter >> copiedEarly [
+	"What I am where my storage was copied while my voter could still write (§6.4.3; §7.6 L2736): all that I show happened, and what I lack shows nothing."
+	self isRead ifFalse: [ ^ self ].
+	^ self class node: node base: base term: baseTerm entries: entries accepted: accepted eligibility: eligibility committed: commitPosition copies: copies restoring: true
+]
+
+{ #category : #testing }
 TesseraRetainedVoter >> mayLack [
 	"Whether what I lack is evidence: I was read, and I hold all that I ever acknowledged and was not told to drop."
 	^ self isRead and: [ restoring not ]

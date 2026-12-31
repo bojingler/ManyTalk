@@ -8352,3 +8352,24 @@ The cases of §7.6 for a restoration (L2676 to L2743) were gone through one by o
 - The body given up (L2742, L2743): the old voters' directories, though whole, count for nothing; the fence, its epoch and its session fence stay, also after the authority started again.
 
 Not in the port, and so without a case: moves of a home, version references, joint configurations, and fencing mechanisms 1 and 2.
+
+## Implementation notes on an eighth reading (TM9; 2026-12-31)
+
+An independent reader took the repairs of the seventh reading and walked the operator's guide, word for word and with mistakes that are easy to make. It brought twenty points. What changed:
+
+- **What was looked at is kept for each old lineage,** and no longer once for the group (`TesseraLineages sourcesOf:`, `keptSourcesOf:`). A lineage may be given up before it had a backup of its own;
+  the voters of the one before it were forgotten then, and a machine could begin with the bare backup. A voter that is found after the recovery holds up the first machine again,
+  until it was read too. Once a machine has begun nothing holds up the others. Nobody need say anything of a voter that never had a storage. Record 127 names the lineage whose voters
+  were read, and is refused where none of them is kept.
+- **A group can go on from one of two lineages** where voters of both are kept. The operator names it (`recover:lineage:from:reading:like:`); without a name the one that was not read yet is taken, where there is
+  one alone.
+- **A copy that was made while its voter could still write is one of its own kind** (3 in record 128). It shows what ran and never what did not: taken for a later one, it had a request that ran answered as one that never did.
+  Nothing in the files tells the two apart, so the operator has to say which it is (`keep:of:lineage:in:as:`).
+- **What stays unknown is the home's own word** (`TesseraHome openRuns`, in every result of an order), and no longer worked out from the voters that were read this time.
+- **A body is not given up by a slip.** While a voter is kept the homes are asked first, and one that could still learn something from it is named.
+  `giveUpUnaskedTheBodyOf:` goes ahead.
+- **An order is ordered anew each time that an operator asks,** so that an earlier refusal is not told again after its cause has gone.
+- **A backup is reserved by its file,** which is read whole first, since the group can begin from that one alone; `look:` tells what a file holds.
+- Entries that are shown not committed no longer send the operator to look for another voter, and voters that contradict each other are named by their machines.
+- **The guide** says now how a step is run, what the operator's machine does after the fence, that callers keep their names, which files to keep and for how long, and what cannot be undone.
+- **The simulated restorations say what became of the old voters,** and name the storages of their voters, so that they go through the authority's rules like real ones. Until now they had read voters that they had said were lost.

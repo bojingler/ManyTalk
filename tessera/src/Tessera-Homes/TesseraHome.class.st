@@ -4448,7 +4448,7 @@ TesseraHome >> worldOrdered: someBytes [
 
 { #category : #restoration }
 TesseraHome >> carryOut: someBytes [
-	"Carry out an order, a TCE-1 item: { 0. any bytes. n }, tell the late findings from the n-th on; { 1. a report }, commit what it settles (reconcileBy:); { 2. a KEY's bytes. a digest }, a person has decided about that finding (decideLate:evidence:). Answers the bytes of { 1. the runs that a report leaves open because this home holds other keys. why findings of it were refused, in words. findings. how many there are }, or of { 2. why the order is refused }; nil where I do not lead, or stopped leading before it was done.
+	"Carry out an order, a TCE-1 item: { 0. any bytes. n }, tell the late findings from the n-th on; { 1. a report }, commit what it settles (reconcileBy:); { 2. a KEY's bytes. a digest }, a person has decided about that finding (decideLate:evidence:). Answers the bytes of { 1. the runs that a report leaves open because this home holds other keys. why findings of it were refused, in words. findings. the runs of sessions of before of which this home does not know everything now (openRuns). how many findings there are }, or of { 2. why the order is refused }; nil where I do not lead, or stopped leading before it was done.
 
 	The findings are told on demand alone, and a page at a time (lateFrom:): a result has to fit a frame, or the node that brings it could not go on."
 	| order term |
@@ -4461,12 +4461,21 @@ TesseraHome >> carryOut: someBytes [
 		order first = 0 ifTrue: [ page := self lateFrom: order last ].
 		order first = 1 ifTrue: [ outcome := (self reconcileBy: (order at: 2)) ifNil: [ ^ nil ] ].
 		order first = 2 ifTrue: [
-			(self decisionAbout: (order at: 2)) ifNotNil: [ :at | ^ TesseraTce encode: { 2. ('a person decided about that finding already, at revision ' , at printString , ': what was said now stands nowhere') utf8Encoded } ].
+			(self decisionAbout: (order at: 2)) ifNotNil: [ :at | ^ TesseraTce encode: { 2. ('a person decided about that finding already, at revision ' , at printString , ': where that was not this decision, this one is recorded nowhere') utf8Encoded } ].
 			self decideLate: (order at: 2) evidence: (order at: 3) ].
 		self ensureReady = term ifFalse: [ ^ nil ].
-		TesseraTce encode: { 1. outcome first. outcome last. page. self lateReport size } ]
+		TesseraTce encode: { 1. outcome first. outcome last. page. self openRuns. self lateReport size } ]
 		on: TesseraTrustRefused
 		do: [ :e | e return: (TesseraTce encode: { 2. (e messageText ifNil: [ 'refused' ]) utf8Encoded }) ]
+]
+
+{ #category : #restoration }
+TesseraHome >> openRuns [
+	"The sessions issued before my lineage under which an unfamiliar key is OutcomeUnknown still (isIncompleteSession:), as runs, the first thousand of them."
+	| runs |
+	recovery isNil ifTrue: [ ^ #() ].
+	runs := (recovery incompleteRuns difference: self retiredRuns) tce.
+	^ runs size > 1000 ifTrue: [ runs copyFrom: 1 to: 1000 ] ifFalse: [ runs ]
 ]
 
 { #category : #restoration }

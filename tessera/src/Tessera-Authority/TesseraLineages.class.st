@@ -1,6 +1,6 @@
 "I am what the identity authority records of a deployment's recovery lineages and of its registered backups (TESSERA §6.4.3, §6.4.4, §6.5.5; TM9's slice 9a2), and the rules by which one lineage takes the place of another. I judge and remember; the authority checks who asks, makes my records durable before it applies them, signs, and gives out sessions and leases. Replaying the records with apply: rebuilds me.
 
-One lineage is current: the one in which sessions and leases are given out. A restoration goes in steps, each a record: a backup registered when it is made [120, reading, machine, lineage, group, digest, position, homes], and destroyed [121, reading, caller, key, lineage, group, digest]; a new lineage reserved, with the backup that each of its groups starts from [122, reading, caller, key, new lineage, lineage it replaces, mechanisms, serving epoch, groups, leaseMillis], a later reservation taking the place of the standing one; the current lineage fenced for it [123, reading, caller, key, lineage, serving epoch, S_fence, successor], which cannot be taken back; a machine's empty storage confirmed for its place in a new group, once [126, reading, machine, storage, new lineage, new group, digest]; the baseline declared, with the places accepted as empty [124, reading, caller, key, lineage, places]; and the body of a fenced lineage given up [125, reading, caller, key, lineage], which cannot be taken back either. Between the fence and the first confirmation the state that a reconciliation recovered for a new group may take the place of its backup [127, reading, caller, key, new lineage, new group, digest, position, homes, the lineage and the group that it is a state of]. Once no lease of a fenced lineage can be in force any more, the deployment says of each of its voters whether its state is retained, in place (1) or as a copy (2), or not (0) [128, reading, caller, key, lineage, group, machine, kind, storage, digest], as often as that changes, until the body is given up (keptOf:). A fence is kept for the life of the deployment, and nothing drops one.
+One lineage is current: the one in which sessions and leases are given out. A restoration goes in steps, each a record: a backup registered when it is made [120, reading, machine, lineage, group, digest, position, homes], and destroyed [121, reading, caller, key, lineage, group, digest]; a new lineage reserved, with the backup that each of its groups starts from [122, reading, caller, key, new lineage, lineage it replaces, mechanisms, serving epoch, groups, leaseMillis], a later reservation taking the place of the standing one; the current lineage fenced for it [123, reading, caller, key, lineage, serving epoch, S_fence, successor], which cannot be taken back; a machine's empty storage confirmed for its place in a new group, once [126, reading, machine, storage, new lineage, new group, digest]; the baseline declared, with the places accepted as empty [124, reading, caller, key, lineage, places]; and the body of a fenced lineage given up [125, reading, caller, key, lineage], which cannot be taken back either. Between the fence and the first confirmation the state that a reconciliation recovered for a new group may take the place of its backup [127, reading, caller, key, new lineage, new group, digest, position, homes, the lineage and the group that it is a state of, the fenced lineage whose voters were read]; it is recorded too where they showed no more than the backup, since no machine begins before a kept voter that the group could go on from was read (obstacleFor:). Before that the deployment says of each such voter whether its state is retained, in place (1), as a copy (2) or as a copy made early (3), the three only once no lease of its lineage can be in force any more, or not (0) [128, reading, caller, key, lineage, group, machine, kind, storage, digest], as often as that changes, until the body is given up (keptOf:). A fence is kept for the life of the deployment, and nothing drops one.
 
 A place is a voter of a group, { group. machine }. It is taken while its machine has shown, a minute ago at most, that it runs on the storage confirmed for it (isShown:at:); that alone is kept in memory only, so that after a start of the authority each voter shows it again.
 
@@ -198,33 +198,48 @@ TesseraLineages >> fenceOf: aNumber at: aSession caller: aCallerIdentity key: aK
 ]
 
 { #category : #restoring }
-TesseraLineages >> recoveryOf: aGroup in: aNumber from: aBackup caller: aCallerIdentity key: aKey at: aReading [
-	"The record by which group aGroup of lineage aNumber begins from aBackup (TesseraBackupRecord), the state that a reconciliation recovered of the same old group, or of one that itself began from that backup, and no longer from the backup named at the reservation; or nil for a repeat (§6.4.3, step 5; TM9's slice 9e2). It has to go at least as far and to hold every home of that one. Refused before the last lease of the old lineage has surely run out, since its voters may still commit until then, and once a machine of the group was given the backup: all of them begin with the same bytes."
-	| its origin held |
-	(self isDone: { 127. aNumber. aGroup. aBackup digest } caller: aCallerIdentity key: aKey) ifTrue: [ ^ nil ].
+TesseraLineages >> recoveryOf: aGroup in: aNumber from: aBackup reading: aLineage caller: aCallerIdentity key: aKey at: aReading [
+	"The record by which group aGroup of lineage aNumber begins from aBackup (TesseraBackupRecord), the state that a reconciliation recovered of the same old group, or of one that itself began from that backup, and no longer from the backup named at the reservation; or nil where that stands (§6.4.3, step 5; TM9's slice 9e2). aLineage is the one whose voters were read for it, of which one at least is kept: that they were is what the record says where they showed nothing more. It has to go at least as far and to hold every home of that one. Refused before the last lease of the old lineage has surely run out, since its voters may still commit until then, and once a machine of the group was given the backup: all of them begin with the same bytes."
+	| its origin held source |
+	self isDone: { 127. aNumber. aGroup. aBackup digest. aLineage } caller: aCallerIdentity key: aKey.
 	aNumber = current ifFalse: [ ^ self refuse: 'lineage ' , aNumber printString , ' is not the current one' ].
 	its := self current groupNumbered: aGroup.
 	(its notNil and: [ (its at: 3) notNil ]) ifFalse: [ ^ self refuse: 'no group ' , aGroup printString , ' of lineage ' , aNumber printString , ' starts from a backup' ].
+	origin := its at: 3.
+	source := (self keptSourcesOf: aGroup) detect: [ :each | each first = aLineage ] ifNone: [ nil ].
+	((origin at: 3) = aBackup digest and: [ (self current isDeclared or: [ self hasBegun: its ]) or: [ source notNil and: [ source last ] ] ]) ifTrue: [ ^ nil ].
 	self current isDeclared ifTrue: [ ^ self refuse: 'lineage ' , aNumber printString , ' is in service: no backup is installed any more' ].
 	aReading < self activationAt ifTrue: [ ^ self refuse: 'a lease of the old lineage may still be in force' ].
-	((its at: 2) anySatisfy: [ :machine | (self storageOf: { aGroup. machine }) notNil ]) ifTrue: [ ^ self refuse: 'a machine of group ' , aGroup printString , ' has its backup already' ].
-	origin := its at: 3.
+	(self hasBegun: its) ifTrue: [ ^ self refuse: 'a machine of group ' , aGroup printString , ' has its backup already' ].
 	held := self backupOf: (origin at: 3).
 	((self is: aBackup of: origin) and: [ (self at: aBackup lineage) hasBody ]) ifFalse: [ ^ self refuse: 'that is no state of the group that this one starts from' ].
 	(aBackup position first >= (held at: 4) first and: [ (held at: 5) allSatisfy: [ :home | aBackup homes anySatisfy: [ :each | each first = home first and: [ (each at: 2) = (home at: 2) ] ] ] ])
 		ifFalse: [ ^ self refuse: 'it lacks something that the backup of the group holds' ].
 	(self current groups anySatisfy: [ :each | each first ~= aGroup and: [ (each at: 3) notNil and: [ ((self backupOf: ((each at: 3) at: 3)) at: 5) anySatisfy: [ :home | aBackup homes anySatisfy: [ :other | other first = home first and: [ (other at: 2) = (home at: 2) ] ] ] ] ] ])
 		ifTrue: [ ^ self refuse: 'a home of it would come into two groups' ].
-	^ { 127. aReading. aCallerIdentity. aKey. aNumber. aGroup. aBackup digest. aBackup position. (aBackup homes collect: [ :each | { each first. each at: 2 } ]) asArray. aBackup lineage. aBackup group }
+	source isNil ifTrue: [ ^ self refuse: 'no voter of lineage ' , aLineage printString , ' that group ' , aGroup printString , ' could go on from is kept' ].
+	^ { 127. aReading. aCallerIdentity. aKey. aNumber. aGroup. aBackup digest. aBackup position. (aBackup homes collect: [ :each | { each first. each at: 2 } ]) asArray. aBackup lineage. aBackup group. aLineage }
+]
+
+{ #category : #private }
+TesseraLineages >> hasBegun: aGroup [
+	"Whether a machine of aGroup, one of the current lineage, was given its backup."
+	^ (aGroup at: 2) anySatisfy: [ :machine | (self storageOf: { aGroup first. machine }) notNil ]
 ]
 
 { #category : #restoring }
 TesseraLineages >> is: aBackup of: anOrigin [
 	"Whether aBackup is a state of the group that anOrigin names, { lineage. group. digest }, or of a group that began from that same backup, or from a state that a reconciliation recovered in its place: a lineage may be given up before a backup of its own was made."
+	^ self doesGroup: aBackup group of: aBackup lineage goOnFrom: anOrigin
+]
+
+{ #category : #private }
+TesseraLineages >> doesGroup: aGroupNumber of: aLineage goOnFrom: anOrigin [
+	"Whether the log of that group is the one that anOrigin is a state of, or goes on from it."
 	| group var digest |
-	(aBackup lineage = anOrigin first and: [ aBackup group = (anOrigin at: 2) ]) ifTrue: [ ^ true ].
-	(lineages includesKey: aBackup lineage) ifFalse: [ ^ false ].
-	group := (self at: aBackup lineage) groupNumbered: aBackup group.
+	(aLineage = anOrigin first and: [ aGroupNumber = (anOrigin at: 2) ]) ifTrue: [ ^ true ].
+	(lineages includesKey: aLineage) ifFalse: [ ^ false ].
+	group := (self at: aLineage) groupNumbered: aGroupNumber.
 	(group isNil or: [ (group at: 3) isNil ]) ifTrue: [ ^ false ].
 	digest := (group at: 3) at: 3.
 	[ digest notNil and: [ digest ~= (anOrigin at: 3) ] ] whileTrue: [ digest := replaced at: digest ifAbsent: [ nil ] ].
@@ -239,8 +254,8 @@ TesseraLineages >> applyRecovery: aRecord [
 	(backups includesKey: (aRecord at: 7)) ifFalse: [
 		backups at: (aRecord at: 7) put: { nil. aRecord at: 10. aRecord at: 11. aRecord at: 8. (aRecord at: 9) collect: [ :each | each asReadOnlyCopy ]. false } asReadOnlyCopy ].
 	lineages at: (aRecord at: 5) put: (its withGroup: (aRecord at: 6) from: { aRecord at: 10. aRecord at: 11. aRecord at: 7 } asReadOnlyCopy).
-	examined add: { aRecord at: 5. aRecord at: 6 } asReadOnlyCopy.
-	self noteAct: { 127. aRecord at: 5. aRecord at: 6. aRecord at: 7 } of: aRecord
+	examined add: { aRecord at: 5. aRecord at: 6. aRecord at: 12 } asReadOnlyCopy.
+	self noteAct: { 127. aRecord at: 5. aRecord at: 6. aRecord at: 7. aRecord at: 12 } of: aRecord
 ]
 
 { #category : #restoring }
@@ -311,7 +326,7 @@ TesseraLineages >> baselineOf: aNumber accepting: somePlaces caller: aCallerIden
 
 { #category : #restoring }
 TesseraLineages >> keepingOf: aPlace in: aNumber as: aKind digest: aDigestOrNil caller: aCallerIdentity key: aKey at: aReading [
-	"The record that says whether the state of the voter aPlace, { group. machine }, of the fenced lineage aNumber is retained (§6.4.3, 'A record of what was kept'): aKind 1 in place, 2 as a copy, 0 not; aDigestOrNil is its directory's (TesseraKeptDirectory digest), by which it is known again. nil for a repeat, and where the same is recorded. A later record takes the place of an earlier one: a copy that was made first stands in for a voter that somebody started again.
+	"The record that says whether the state of the voter aPlace, { group. machine }, of the fenced lineage aNumber is retained (§6.4.3, 'A record of what was kept'): aKind 1 in place, 2 as a copy made after its lease had run out, 3 as a copy made earlier, which shows what ran and never what did not, 0 not; aDigestOrNil is its directory's (TesseraKeptDirectory digest), by which it is known again. nil for a repeat, and where the same is recorded. A later record takes the place of an earlier one: a copy that was made first stands in for a voter that somebody started again.
 
 	That one is kept is refused before the last lease of that lineage has surely run out, since what the voter still wrote would be missing from it; that a voter is lost may be said at once. Refused also for a voter that never had a lease, which acknowledged nothing; and once the body is given up."
 	| its group row storage |
@@ -323,7 +338,7 @@ TesseraLineages >> keepingOf: aPlace in: aNumber as: aKind digest: aDigestOrNil 
 	(aKind ~= 0 and: [ its guardEndsAt notNil and: [ aReading < its guardEndsAt ] ]) ifTrue: [ ^ self refuse: 'a lease of lineage ' , aNumber printString , ' may still be in force, and its voter still write' ].
 	group := its groupNumbered: aPlace first.
 	(group notNil and: [ (group at: 2) includes: aPlace last ]) ifFalse: [ ^ self refuse: 'no such place in lineage ' , aNumber printString ].
-	(aKind = 0 ifTrue: [ aDigestOrNil isNil ] ifFalse: [ (aKind = 1 or: [ aKind = 2 ]) and: [ aDigestOrNil class == ByteArray and: [ aDigestOrNil size = 48 ] ] ])
+	(aKind = 0 ifTrue: [ aDigestOrNil isNil ] ifFalse: [ (aKind class == SmallInteger and: [ aKind between: 1 and: 3 ]) and: [ aDigestOrNil class == ByteArray and: [ aDigestOrNil size = 48 ] ] ])
 		ifFalse: [ ^ self refuse: 'a voter is kept in place or as a copy, with the digest of its directory, or not' ].
 	storage := storages at: { aNumber. aPlace first. aPlace last } ifAbsent: [ nil ].
 	(aKind > 0 and: [ storage isNil ]) ifTrue: [ ^ self refuse: 'that voter never had a lease, and nothing that it holds shows anything' ].
@@ -345,15 +360,38 @@ TesseraLineages >> keptOf: aNumber [
 
 { #category : #restoring }
 TesseraLineages >> obstacleFor: aGroupNumber [
-	"Why no machine of that group of the current lineage may begin yet, in words, or nil. The first that begins settles what the group begins from (recoveryOf:in:from:caller:key:at:), and what the old voters show beyond the backup could then only be told of its requests, and not be brought back. So the deployment says first of every voter of a fenced lineage what became of it (keepingOf:in:as:digest:caller:key:at:), and where a voter of the lineage that ended last is kept, somebody has had the state recovered, even where that is the backup's."
-	| ended unsaid |
-	ended := self fenced select: [ :each | each hasBody ].
+	"Why no machine of that group of the current lineage may begin yet, in words, or nil. The first that begins settles what the group begins from (recoveryOf:in:from:reading:caller:key:at:), and what the old voters show beyond the backup could then only be told of its requests, and not be brought back. So the deployment says first of every voter that the group could go on from (sourcesOf:) and that ever had a storage what became of it (keepingOf:in:as:digest:caller:key:at:), and where one of them is kept, somebody has had the state recovered from those of its lineage, even where that is the backup's, and again where another was found since. Once a machine has begun there is nothing left to protect, and the others follow it."
+	| sources unsaid unread |
+	(self hasBegun: (self current groupNumbered: aGroupNumber)) ifTrue: [ ^ nil ].
+	sources := self sourcesOf: aGroupNumber.
 	unsaid := OrderedCollection new.
-	ended do: [ :each | (self keptOf: each number) do: [ :row | (row at: 4) isNil ifTrue: [ unsaid add: (row at: 2) utf8Decoded , ' of lineage ' , each number printString ] ] ].
-	unsaid isEmpty ifFalse: [ ^ 'nobody said yet what became of ' , (unsaid inject: '' into: [ :words :each | words isEmpty ifTrue: [ each ] ifFalse: [ words , ', ' , each ] ]) , ': what it holds may go beyond the backup' ].
-	(ended notEmpty and: [ ((self keptOf: ended last number) anySatisfy: [ :row | (row at: 4) > 0 ]) and: [ (examined includes: { current. aGroupNumber }) not ] ])
-		ifTrue: [ ^ 'what the old voters hold beyond the backup was not brought back yet, and a machine that begins now would shut it out' ].
+	sources do: [ :each | each last do: [ :row | ((row at: 3) notNil and: [ (row at: 4) isNil ]) ifTrue: [ unsaid add: (row at: 2) utf8Decoded , ' of lineage ' , each first printString ] ] ].
+	unsaid isEmpty ifFalse: [ ^ 'nobody said yet what became of ' , (self wordsOf: unsaid) , ': what it holds may go beyond the backup' ].
+	unread := (self keptSourcesOf: aGroupNumber) reject: [ :each | each last ].
+	unread isEmpty ifFalse: [ ^ 'what the old voters of lineage ' , (self wordsOf: (unread collect: [ :each | each first printString ])) , ' hold beyond the backup was not brought back yet, and a machine that begins now would shut it out' ].
 	^ nil
+]
+
+{ #category : #private }
+TesseraLineages >> wordsOf: someStrings [
+	^ someStrings inject: '' into: [ :words :each | words isEmpty ifTrue: [ each ] ifFalse: [ words , ', ' , each ] ]
+]
+
+{ #category : #restoring }
+TesseraLineages >> sourcesOf: aGroupNumber [
+	"The old voters whose logs go on from what that group of the current lineage begins from: { the lineage. their rows of keptOf: } for each fenced lineage that has such a group. A lineage may be given up before a backup of its own was made, and then the voters of the one before it are such ones still. One that was never in service counts too, since it may have begun with what was recovered of the one before it. One whose body was given up does not."
+	| origin |
+	origin := (self current groupNumbered: aGroupNumber) at: 3.
+	origin isNil ifTrue: [ ^ #() ].
+	^ ((self fenced select: [ :each | each hasBody ]) collect: [ :each |
+		{ each number. ((self keptOf: each number) select: [ :row | self doesGroup: row first of: each number goOnFrom: origin ]) asArray } ]) reject: [ :each | each last isEmpty ]
+]
+
+{ #category : #restoring }
+TesseraLineages >> keptSourcesOf: aGroupNumber [
+	"{ the lineage. whether somebody has had the group's state recovered from its voters since the last of them was said to be kept } of each of sourcesOf: that has a voter which is kept."
+	^ ((self sourcesOf: aGroupNumber) select: [ :each | each last anySatisfy: [ :row | (row at: 4) notNil and: [ (row at: 4) > 0 ] ] ])
+		collect: [ :each | { each first. examined includes: { current. aGroupNumber. each first } } asReadOnlyCopy ]
 ]
 
 { #category : #restoring }
@@ -446,6 +484,8 @@ TesseraLineages >> applyKeeping: aRecord [
 	| row |
 	row := { aRecord at: 8. aRecord at: 10 } asReadOnlyCopy.
 	kept at: { aRecord at: 5. aRecord at: 6. aRecord at: 7 } asReadOnlyCopy put: row.
+	"One that is found later has not been looked at."
+	row first > 0 ifTrue: [ examined := examined reject: [ :each | each last = (aRecord at: 5) ] ].
 	self noteAct: { 128. aRecord at: 5. aRecord at: 6. aRecord at: 7. row } of: aRecord
 ]
 

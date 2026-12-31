@@ -27,7 +27,7 @@ TesseraRestorationDesk >> setAuthority: anAuthority setup: aSetupOrNil provision
 
 { #category : #initialization }
 TesseraRestorationDesk >> orders: aDictionary [
-	"The orders for homes, kept by whoever makes me for each step: { lineage. group. home } -> { the order's digest. its bytes. the home's result, or nil while there is none. how many orders had been handed out when it was handed out last }. They live as long as this process: an operator asks again."
+	"The orders for homes, kept by whoever makes me for each step: { lineage. group. home } -> { the order's digest. its bytes. the home's result, or nil while there is none. how many orders had been handed out when it was handed out last. what its asker told it apart by }. They live as long as this process: an operator asks again."
 	orders := aDictionary
 ]
 
@@ -65,23 +65,23 @@ TesseraRestorationDesk >> carryOut: aName with: anArgument key: aKey by: aCaller
 	aName == #makeIssuer ifTrue: [ ^ (self filesOf: [ :steps | steps makeNextIssuerBy: authority ]) utf8Encoded ].
 	aName == #beginIssuer ifTrue: [ ^ (self filesOf: [ :steps | steps beginNextIssuerBy: authority ]) utf8Encoded ].
 	aName == #fence ifTrue: [ ^ self fence: anArgument first for: anArgument last caller: aCaller key: aKey on: aChannel ].
-	aName == #recover ifTrue: [ ^ authority recoverGroup: anArgument first in: (anArgument at: 2) from: anArgument last caller: aCaller key: aKey ].
+	aName == #recover ifTrue: [ ^ authority recoverGroup: anArgument first in: (anArgument at: 2) from: (anArgument at: 3) reading: anArgument last caller: aCaller key: aKey ].
 	aName == #declare ifTrue: [ ^ authority declareBaselineOf: anArgument first accepting: anArgument last caller: aCaller key: aKey ].
-	aName == #settle ifTrue: [ ^ self settle: anArgument last home: (anArgument at: 2) group: anArgument first by: aCaller ].
+	aName == #settle ifTrue: [ ^ self settle: (anArgument at: 3) as: anArgument last home: (anArgument at: 2) group: anArgument first by: aCaller ].
 	aName == #keep ifTrue: [ ^ authority keep: (anArgument at: 3) of: (anArgument at: 2) in: anArgument first as: (anArgument at: 4) digest: anArgument last caller: aCaller key: aKey ].
 	^ authority destroyBackup: anArgument caller: aCaller key: aKey
 ]
 
 { #category : #private }
-TesseraRestorationDesk >> settle: someBytes home: aHome group: aGroup by: aCaller [
-	"The result of the home for the order that someBytes are, or nil: it waits for the node that leads the group to fetch it. Another order for that home takes the place of the one before."
+TesseraRestorationDesk >> settle: someBytes as: aNonce home: aHome group: aGroup by: aCaller [
+	"The result of the home for the order that someBytes are, or nil: it waits for the node that leads the group to fetch it. An operator asks for the result under one nonce; the same order under another is ordered anew, so that nobody is told an earlier refusal again. Another order for that home takes the place of the one before."
 	| place digest held |
 	authority checkOrderFor: aHome in: aGroup caller: aCaller.
 	place := { authority lineage. aGroup. aHome } asReadOnlyCopy.
 	digest := TesseraSha384 digestOf: someBytes.
 	held := orders at: place ifAbsent: [ nil ].
-	(held notNil and: [ held first = digest ]) ifTrue: [ ^ held at: 3 ].
-	orders at: place put: { digest. someBytes. nil. 0 }.
+	(held notNil and: [ held first = digest and: [ held last = aNonce ] ]) ifTrue: [ ^ held at: 3 ].
+	orders at: place put: { digest. someBytes. nil. 0. aNonce }.
 	^ nil
 ]
 
@@ -92,16 +92,16 @@ TesseraRestorationDesk >> takeResult: aResultOrNil andOrderFor: aGroup [
 	aResultOrNil isNil ifFalse: [ | its held |
 		its := { authority lineage. aGroup. aResultOrNil first } asReadOnlyCopy.
 		held := orders at: its ifAbsent: [ nil ].
-		(held notNil and: [ held first = (aResultOrNil at: 2) ]) ifTrue: [ orders at: its put: { held first. nil. aResultOrNil last. 0 } ] ].
+		(held notNil and: [ held first = (aResultOrNil at: 2) ]) ifTrue: [ orders at: its put: { held first. nil. aResultOrNil last. 0. held last } ] ].
 	waiting := orders keys asArray select: [ :each | each first = authority lineage and: [ (each at: 2) = aGroup and: [ ((orders at: each) at: 3) isNil ] ] ].
 	waiting isEmpty ifTrue: [ ^ nil ].
 	waiting := waiting sorted: [ :a :b | | one other |
-		one := (orders at: a) last.
-		other := (orders at: b) last.
+		one := (orders at: a) at: 4.
+		other := (orders at: b) at: 4.
 		one < other or: [ one = other and: [ a last <= b last ] ] ].
 	place := waiting first.
 	order := orders at: place.
-	orders at: place put: { order first. order at: 2. nil. 1 + (orders values inject: 0 into: [ :high :each | high max: each last ]) }.
+	orders at: place put: { order first. order at: 2. nil. 1 + (orders values inject: 0 into: [ :high :each | high max: (each at: 4) ]). order last }.
 	^ { place last. order at: 2 }
 ]
 

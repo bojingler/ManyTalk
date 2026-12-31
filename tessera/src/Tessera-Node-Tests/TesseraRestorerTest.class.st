@@ -84,7 +84,7 @@ TesseraRestorerTest >> testWhatIsKeptOfTheOldVotersIsSaid [
 	self grantALeaseOn: old storageId.
 	link := self callerNamed: 'chief'.
 	chief := self restorerOver: link.
-	refusal := [ :name :lineage :where | [ chief keep: name of: 1 lineage: lineage on: kept at: where copied: false ] on: TesseraAuthorityRefused do: [ :e | e return: e messageText ] ].
+	refusal := [ :name :lineage :where | [ chief keep: name of: 1 lineage: lineage on: kept at: where as: #itsOwnDisk ] on: TesseraAuthorityRefused do: [ :e | e return: e messageText ] ].
 	self upToTheFence: chief.
 	self assert: (refusal value: 'node-2' value: 1 value: path) equals: 'no fenced lineage 1 with node-2 in its group 1'.
 	self deny: (chief standing includesSubstring: 'nothing said yet').
@@ -95,7 +95,7 @@ TesseraRestorerTest >> testWhatIsKeptOfTheOldVotersIsSaid [
 	self assert: (words beginsWith: 'a lease of a fenced lineage may last another ') description: words.
 	loop letPass: 20000000.
 	words := chief standing.
-	self assert: (words includesSubstring: '  group 1 on node-1, node-2, node-3; nothing said yet of node-1, node-2, node-3') description: words.
+	self assert: (words includesSubstring: '  group 1 on node-1, node-2, node-3; nothing said yet of node-2') description: words.
 	self assert: (refusal value: 'node-9' value: 1 value: path) equals: 'no fenced lineage 1 with node-9 in its group 1'.
 	self assert: (refusal value: 'node-2' value: 2 value: path) equals: 'no fenced lineage 2 with node-2 in its group 1'.
 	words := refusal value: 'node-2' value: 1 value: 'node-3/raft'.
@@ -111,22 +111,27 @@ TesseraRestorerTest >> testWhatIsKeptOfTheOldVotersIsSaid [
 	words := refusal value: 'node-2' value: 1 value: path.
 	self assert: (words endsWith: 'a file of it is damaged, missing or another node''s') description: words.
 	words := chief standing.
-	self assert: (words includesSubstring: 'nothing said yet of node-1, node-2, node-3') description: words.
+	self assert: (words includesSubstring: 'nothing said yet of node-2') description: words.
 	kept damage: path , '/log/' , (kept list: path , '/log') first key at: 40.
-	words := chief keep: 'node-2' of: 1 lineage: 1 on: kept at: path copied: false.
-	self assert: words equals: 'node-2 of group 1 is kept in place: its log from entry 1 to 5'.
+	words := chief keep: 'node-2' of: 1 lineage: 1 on: kept at: path as: #itsOwnDisk.
+	self assert: words equals: 'node-2 of group 1 is kept on its own disk: its log from entry 1 to 5'.
 	self assert: (chief lost: 'node-1' of: 1 lineage: 1) equals: 'node-1 of group 1 is not kept'.
 	words := chief standing.
-	self assert: (words includesSubstring: '; kept in place: node-2; not kept: node-1; nothing said yet of node-3') description: words.
+	self assert: (words includesSubstring: '; kept on its own disk: node-2; not kept: node-1') description: words.
 	self assert: ((TesseraKeptDirectory on: kept at: path node: 2) voterRecordedAs: ((authority lineages keptOf: 1) at: 2)) isRead.
 	chief lost: 'node-2' of: 1 lineage: 1.
 	self assert: ((TesseraKeptDirectory on: kept at: path node: 2) voterRecordedAs: ((authority lineages keptOf: 1) at: 2)) reason equals: #notRetained.
-	chief keep: 'node-2' of: 1 lineage: 1 on: kept at: path copied: false.
+	chief keep: 'node-2' of: 1 lineage: 1 on: kept at: path as: #itsOwnDisk.
 	words := chief standing.
-	self assert: (words includesSubstring: '; kept in place: node-2; not kept: node-1') description: 'said, taken back, and said again: ' , words.
-	chief keep: 'node-2' of: 1 lineage: 1 on: kept at: path copied: true.
+	self assert: (words includesSubstring: '; kept on its own disk: node-2; not kept: node-1') description: 'said, taken back, and said again: ' , words.
+	chief keep: 'node-2' of: 1 lineage: 1 on: kept at: path as: #copiedAfterTheWait.
 	words := chief standing.
-	self assert: (words includesSubstring: '; kept as a copy: node-2; not kept: node-1; nothing said yet of node-3') description: words
+	self assert: (words includesSubstring: '; kept as a copy: node-2; not kept: node-1') description: words.
+	words := chief keep: 'node-2' of: 1 lineage: 1 on: kept at: path as: #copiedEarlier.
+	self assert: (words beginsWith: 'node-2 of group 1 is kept as an early copy, which shows what ran and never what did not') description: words.
+	self assert: (chief standing includesSubstring: '; kept as an early copy: node-2; not kept: node-1').
+	self assert: ((TesseraKeptDirectory on: kept at: path node: 2) voterRecordedAs: ((authority lineages keptOf: 1) at: 2)) mayLack equals: false.
+	self assert: ([ chief keep: 'node-2' of: 1 lineage: 1 on: kept at: path as: true ] on: TesseraAuthorityRefused do: [ :e | e return: e messageText ]) equals: 'say what it is: #itsOwnDisk, #copiedAfterTheWait or #copiedEarlier'
 ]
 
 { #category : #tests }
@@ -134,19 +139,20 @@ TesseraRestorerTest >> testAnOrderReachesAHomeAndItsResultTheOperator [
 	"The operator's order waits at the authority until a machine of the group fetches it, and the home's result until the operator asks again; another order takes its place. Nobody else orders or fetches, and nothing before the lineage is in service. None of it is recorded."
 	| link var chief node var order digest fetch size other |
 	self prepare; backUp.
+	self grantALeaseOn: (self storageOf: 'node-2').
 	link := self callerNamed: 'chief'.
 	chief := self restorerOver: link.
-	order := [ :home :bytes | self step: #settle argument: { 2. home. bytes } on: link ].
+	order := [ :home :bytes | self step: #settle argument: { 2. home. bytes. #[1] } on: link ].
 	self assert: (order value: 1 value: #[1]) equals: 'no group 2 of lineage 1 was restored'.
 	self upToTheFence: chief.
 	chief endLineage: 1 for: 2.
 	self untilEnded: link.
 	other := self nextNamed: 'chief' roles: nil.
 	chief := self restorerOver: other.
-	order := [ :home :bytes | self step: #settle argument: { 2. home. bytes } on: other ].
+	order := [ :home :bytes | self step: #settle argument: { 2. home. bytes. #[1] } on: other ].
 	loop letPass: 20000000.
 	node := self nextNamed: 'node-4' roles: { TesseraTrustRecords replicaOfGroup: 2 }.
-	self assert: ((self step: #confirm argument: { 2. self storageOf: 'node-4' } on: node) beginsWith: 'nobody said yet what became of node-1 of lineage 1').
+	self assert: ((self step: #confirm argument: { 2. self storageOf: 'node-4' } on: node) beginsWith: 'nobody said yet what became of node-2 of lineage 1').
 	self sayLostBy: chief.
 	#('node-4' 'node-5' 'node-6') do: [ :each |
 		authority advanceTo: loop reading.
@@ -165,12 +171,17 @@ TesseraRestorerTest >> testAnOrderReachesAHomeAndItsResultTheOperator [
 	self assert: (fetch value: { 1. TesseraSha384 digestOf: #[4]. #[7] }) equals: { 1. #[1 2 3] }.
 	self assert: (fetch value: { 1. digest. #[8] }) isNil.
 	self assert: (order value: 1 value: #[1 2 3]) equals: #[8].
+	self assert: (order value: 1 value: #[1 2 3]) equals: #[8].
+	self assert: (self step: #settle argument: { 2. 1. #[1 2 3]. #[2] } on: other) isNil description: 'asked anew, it is ordered anew, and no earlier refusal is told again'.
+	self assert: (fetch value: nil) equals: { 1. #[1 2 3] }.
+	self assert: (fetch value: { 1. digest. #[9] }) isNil.
+	self assert: (self step: #settle argument: { 2. 1. #[1 2 3]. #[2] } on: other) equals: #[9].
 	self assert: (order value: 1 value: #[4]) isNil.
 	self assert: (fetch value: { 1. digest. #[8] }) equals: { 1. #[4] }.
 	self assert: (self step: #orders argument: { 2. nil } on: other) equals: 'a step that only a machine of that group takes'.
 	self assert: (self step: #orders argument: { 1. nil } on: node) equals: 'a step that only a machine of that group takes'.
-	self assert: (self step: #settle argument: { 2. 1. #[4] } on: node) equals: 'a step that only a caller asks for'.
-	self assert: (self step: #settle argument: { 2. 1. #[4] } on: (self nextNamed: 'ops' roles: { TesseraTrustRecords caller: 'ops' utf8Encoded })) equals: 'this caller is not authorized to order a restoration'.
+	self assert: (self step: #settle argument: { 2. 1. #[4]. #[1] } on: node) equals: 'a step that only a caller asks for'.
+	self assert: (self step: #settle argument: { 2. 1. #[4]. #[1] } on: (self nextNamed: 'ops' roles: { TesseraTrustRecords caller: 'ops' utf8Encoded })) equals: 'this caller is not authorized to order a restoration'.
 	self assert: authority journal size - size <= 2 description: 'the enrollment of ops alone is recorded'
 ]
 
@@ -182,7 +193,7 @@ TesseraRestorerTest >> testAnOrderIsGivenToItsGroupInItsLineage [
 	orders := Dictionary new.
 	desk := (TesseraRestorationDesk authority: authority setup: nil provisioning: nil) orders: orders; yourself.
 	fetch := [ :group | (TesseraAuthorityWire answerFrom: (desk answer: { #orders. { group. nil }. #[] } on: nil)) last ].
-	{ { 1. 5. 4 }. { 1. 5. 3 }. { 1. 6. 1 }. { 2. 5. 1 } } do: [ :each | orders at: each asReadOnlyCopy put: { #[0]. ByteArray withAll: each. nil. 0 } ].
+	{ { 1. 5. 4 }. { 1. 5. 3 }. { 1. 6. 1 }. { 2. 5. 1 } } do: [ :each | orders at: each asReadOnlyCopy put: { #[0]. ByteArray withAll: each. nil. 0. #[1] } ].
 	self assert: (fetch value: 5) equals: { 3. #[1 5 3] }.
 	self assert: (fetch value: 5) = { 4. #[1 5 4] } description: 'a home that gives no result holds up no other'.
 	self assert: (fetch value: 5) equals: { 3. #[1 5 3] }.
@@ -212,14 +223,14 @@ TesseraRestorerTest >> testTheListOfFindingsIsToldPageByPage [
 	restorer := TesseraToldRestorer new.
 	restorer standing: nil homes: nil answering: [ :home :order |
 		asked add: { home. order first. order last }.
-		order first = 2 ifTrue: [ { 1. #(). #(). #(). 2 } ] ifFalse: [ { 1. #(). #(). findings copyFrom: order last to: (order last + 1 min: 3). 3 } ] ].
+		order first = 2 ifTrue: [ { 1. #(). #(). #(). #(). 2 } ] ifFalse: [ { 1. #(). #(). findings copyFrom: order last to: (order last + 1 min: 3). #(). 3 } ] ].
 	told := (restorer late: 2 home: 7) collect: [ :each | each isSeparator ifTrue: [ Character space ] ifFalse: [ each ] ].
 	self assert: (asked collect: [ :each | each asArray ]) asArray equals: { { 7. 0. 1 }. { 7. 0. 3 } }.
 	#('with (1)' 'with (2)' 'with (3)' 'AN EFFECT IS HELD HERE AND NOT SENT AGAIN; look for it at the recipient first: 0102, post') do: [ :each | self assert: (told includesSubstring: each) description: each , ' in ' , told ].
 	self assert: (told includesSubstring: 'to decide about it: ' , (TesseraTce hexOf: (TesseraTce encode: key))).
 	self assert: (restorer decided: (TesseraTce hexOf: (TesseraTce encode: key)) of: 2 home: 7 because: 'done again') equals: 'decided; still open: 2'.
 	self assert: asked last equals: { 7. 2. TesseraSha384 digestOf: 'done again' utf8Encoded }.
-	restorer standing: nil homes: nil answering: [ :home :order | { 1. #(). #(). #(). 0 } ].
+	restorer standing: nil homes: nil answering: [ :home :order | { 1. #(). #(). #(). #(). 0 } ].
 	self assert: ((restorer late: 2 home: 7) beginsWith: 'none').
 	restorer standing: nil homes: nil answering: [ :home :order | { 2. 'this home was not restored' utf8Encoded } ].
 	self should: [ restorer late: 2 home: 7 ] raise: TesseraAuthorityRefused.
@@ -248,7 +259,7 @@ TesseraRestorerTest >> testARestorationIsOrderedOverChannels [
 	| var chief var keeper var link var words nodes facts |
 	self prepare; backUp.
 	keeper := self callerNamed: 'keeper'.
-	self grantALease.
+	self grantALeaseOn: (self storageOf: 'node-2').
 	link := self callerNamed: 'chief'.
 	chief := self restorerOver: link.
 	words := chief standing.
@@ -280,7 +291,7 @@ TesseraRestorerTest >> testARestorationIsOrderedOverChannels [
 	self assert: ((chief endLineage: 1 for: 2) includesSubstring: 'this machine is provisioned for lineage 2 already').
 	loop letPass: 20000000.
 	self deny: (chief standing includesSubstring: 'a lease of a fenced lineage').
-	self assert: (chief standing includesSubstring: 'no machine of group 2 may begin yet: nobody said yet what became of node-1 of lineage 1, node-2 of lineage 1, node-3 of lineage 1').
+	self assert: (chief standing includesSubstring: 'no machine of group 2 may begin yet: nobody said yet what became of node-2 of lineage 1: ').
 	self sayLostBy: chief.
 	self deny: (chief standing includesSubstring: 'may begin yet').
 	nodes := #('node-4' 'node-5') collect: [ :each | | node answer |
@@ -305,10 +316,12 @@ TesseraRestorerTest >> testARestorationIsOrderedOverChannels [
 	self should: [ chief returnToService: 2 accepting: #('node-5' 'node-6') ] raise: TesseraAuthorityRefused.
 	self assert: (chief returnToService: 2 accepting: #('node-6')) equals: 'lineage 2 is in service'.
 	self should: [ chief giveUpBodyOf: 1 ] raise: TesseraAuthorityRefused.
+	self should: [ chief giveUpUnaskedTheBodyOf: 1 ] raise: TesseraAuthorityRefused.
 	keeper := self restorerOver: (self nextNamed: 'keeper' roles: { TesseraTrustRecords caller: 'keeper' utf8Encoded }).
 	self should: [ keeper standing ] raise: TesseraAuthorityRefused.
-	self assert: (keeper giveUpBodyOf: 1) equals: 'the body of lineage 1 is given up'.
-	self assert: (keeper giveUpBodyOf: 1) equals: 'the body of lineage 1 is given up'.
+	self should: [ keeper giveUpBodyOf: 1 ] raise: TesseraAuthorityRefused.
+	self assert: (keeper giveUpUnaskedTheBodyOf: 1) equals: 'the body of lineage 1 is given up'.
+	self assert: (keeper giveUpUnaskedTheBodyOf: 1) equals: 'the body of lineage 1 is given up'.
 	self assert: ((chief destroyed: (TesseraTce hexOf: digest)) endsWith: 'counts as destroyed').
 	words := chief standing.
 	self assert: (words includesSubstring: 'its body given up').
@@ -329,8 +342,8 @@ TesseraRestorerTest >> testNobodyElseTakesAStep [
 	node := self channelOf: store.
 	size := authority journal size.
 	steps := {
-		{ #reserve. { 1. #() } }. { #makeIssuer. nil }. { #beginIssuer. nil }. { #fence. { 1. 2 } }. { #recover. { 2. 2. #[1] } }.
-		{ #declare. { 2. #() } }. { #destroy. digest }. { #standing. nil }. { #keep. { 1. 1. #[1]. 0. nil } }. { #settle. { 1. 1. #[1] } } }.
+		{ #reserve. { 1. #() } }. { #makeIssuer. nil }. { #beginIssuer. nil }. { #fence. { 1. 2 } }. { #recover. { 2. 2. #[1]. 1 } }.
+		{ #declare. { 2. #() } }. { #destroy. digest }. { #standing. nil }. { #keep. { 1. 1. #[1]. 0. nil } }. { #settle. { 1. 1. #[1]. #[2] } } }.
 	steps do: [ :each |
 		self assert: (self step: each first argument: each last on: ops) equals: 'this caller is not authorized to order a restoration'.
 		self assert: (self step: each first argument: each last on: keeper) equals: 'this caller is not authorized to order a restoration'.
@@ -505,6 +518,7 @@ TesseraRestorerTest >> testTheOperatorIsToldWhatStandsAfterARecovery [
 	"A state that a reconciliation recovered stands among the usable backups; no machine made it."
 	| link var chief words |
 	self prepare; backUp.
+	self grantALeaseOn: (self storageOf: 'node-2').
 	link := self callerNamed: 'chief'.
 	chief := self restorerOver: link.
 	self upToTheFence: chief.
@@ -512,7 +526,8 @@ TesseraRestorerTest >> testTheOperatorIsToldWhatStandsAfterARecovery [
 	self untilEnded: link.
 	chief := self restorerOver: (self nextNamed: 'chief' roles: nil).
 	loop letPass: 20000000.
-	chief step: #recover argument: { 2. 2. (self recoveredThrough: 9) bytes }.
+	chief step: #keep argument: { 1. 1. 'node-2' utf8Encoded. 2. digest } key: #[1].
+	chief step: #recover argument: { 2. 2. (self recoveredThrough: 9) bytes. 1 }.
 	words := [ chief standing ] on: Error do: [ :e | e return: 'standing failed: ' , e class name , ' ' , (e messageText ifNil: [ '' ]) ].
 	self assert: (words beginsWith: 'lineage 1, fenced') description: words
 ]

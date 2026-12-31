@@ -1,6 +1,6 @@
 "I find out for an operator how much more than its backup a group of the new lineage can begin with (TESSERA §6.4.3, step 5; §6.4.4; TM9's slice 9g5): from the backup's file and the directories of the old voters that were kept, all of them in this process's data directory, and from what the identity authority says stands (TesseraAuthority standingOfLineages). I read the voters that the authority's record says are kept, and none else (TesseraKeptDirectory voterRecordedAs:), have TesseraReconciliation bring the state as far as they show it committed, and write that state into a file, from which the group's machines begin in the backup's place. The authority hears of it after that (TesseraRestorer recover:from:reading:like:), so that it never names a state that nobody has.
 
-I conclude nothing where something is left open that the operator can settle: a lease of the old lineage that may be in force, a voter of which nobody said what became of it, one that is recorded as kept and cannot be read as it was recorded, or whose directory I was not given. Evidence that contradicts itself is signalled by whoever finds it (TesseraEvidenceConflict)."
+I conclude nothing where something is left open that the operator can settle: a lease of the old lineage that may be in force, a voter of which nobody said what became of it, one that is recorded as kept and cannot be read as it was recorded, or whose directory I was not given. Nor where the voters contradict each other."
 Class {
 	#name : #TesseraGroupRecovery,
 	#superclass : #IdentityObject,
@@ -23,7 +23,7 @@ TesseraGroupRecovery class >> pathIn: aDirectory lineage: aLineage [
 
 { #category : #'what I am told' }
 TesseraGroupRecovery >> issuedIn: aLineage [
-	"The fenced lineage whose voters are read, and about whose sessions I report; without me the one that ended last. A voter of an earlier one may be found after its successor has ended too (§6.4.4, 'Restoring more than once')."
+	"The fenced lineage whose voters are read, and about whose sessions I report; without me the one that was in service last. A voter of an earlier one may be found after its successor has ended too (§6.4.4, 'Restoring more than once')."
 	issuer := aLineage
 ]
 
@@ -38,7 +38,7 @@ TesseraGroupRecovery >> from: aFileName reading: someDirectories homes: someConf
 	voters := self votersIn: someDirectories.
 	reconciliation := TesseraReconciliation
 		of: backup
-		verdicts: (TesseraVerdicts of: voters mechanism: 3 beganAt: self beganAt)
+		verdicts: self verdicts
 		lineage: old first
 		group: old last
 		configurations: someConfigurations.
@@ -47,14 +47,8 @@ TesseraGroupRecovery >> from: aFileName reading: someDirectories homes: someConf
 ]
 
 { #category : #accessing }
-TesseraGroupRecovery >> isNews [
-	"Whether the authority is to hear what the group begins from: also where that is the backup, since no machine begins before somebody has looked (TesseraLineages obstacleFor:)."
-	^ isAgain not
-]
-
-{ #category : #accessing }
 TesseraGroupRecovery >> state [
-	"What the group begins from: what I brought back, or the backup where that is all."
+	"What the group begins from: what I brought back, or the backup where that is all. The authority hears of either, since no machine begins before somebody has looked (TesseraLineages obstacleFor:)."
 	^ self goesFurther ifTrue: [ self recovered ] ifFalse: [ backup ]
 ]
 
@@ -84,14 +78,16 @@ TesseraGroupRecovery >> path [
 
 { #category : #private }
 TesseraGroupRecovery >> unjudged [
-	"The last entry of a log that I read."
-	^ voters inject: 0 into: [ :high :each | each isRead ifTrue: [ high max: each lastIndex ] ifFalse: [ high ] ]
-]
-
-{ #category : #settling }
-TesseraGroupRecovery >> openAt: aHome [
-	"The runs of sessions of the old lineage of which these voters do not show, for that home, which requests ran: they stay unknown."
-	^ ((TesseraIdRuns from: self firstSession to: self lastSession) difference: (TesseraIdRuns fromRuns: ((self reportFor: aHome) at: 2))) runs
+	"The last entry of a log that I read of which these voters do not show whether it was committed, or 0."
+	| verdicts |
+	verdicts := reconciliation verdicts.
+	^ voters inject: 0 into: [ :high :each |
+		each isRead
+			ifTrue: [ | var at |
+				at := each lastIndex.
+				[ at > (high max: each base) and: [ (verdicts verdictAt: at term: (each termAt: at)) ~= #open ] ] whileTrue: [ at := at - 1 ].
+				at > (high max: each base) ifTrue: [ at ] ifFalse: [ high ] ]
+			ifFalse: [ high ] ]
 ]
 
 { #category : #settling }
@@ -154,6 +150,12 @@ TesseraGroupRecovery class >> partBytes [
 	^ 4194304
 ]
 
+{ #category : #settling }
+TesseraGroupRecovery >> sessions [
+	"Every session that the old lineage issued, as runs."
+	^ TesseraIdRuns from: self firstSession to: self lastSession
+]
+
 { #category : #private }
 TesseraGroupRecovery >> lastSession [
 	"S_fence of the old lineage."
@@ -204,6 +206,7 @@ TesseraGroupRecovery >> account [
 		voter isRead
 			ifTrue: [ stream nextPutAll: 'its log from entry '; print: voter base + 1; nextPutAll: ' to '; print: voter lastIndex ]
 			ifFalse: [ stream nextPutAll: 'not kept' ].
+		(voter isRead and: [ voter mayLack not ]) ifTrue: [ stream nextPutAll: ', copied early or not whole again: what it lacks shows nothing' ].
 		stream cr ].
 	^ stream contents
 ]
@@ -229,7 +232,7 @@ TesseraGroupRecovery >> originOf: aGroup in: aLineage [
 { #category : #private }
 TesseraGroupRecovery >> issuer [
 	(standing at: 10) isEmpty ifTrue: [ ^ self refuse: 'no lineage is fenced' ].
-	^ issuer ifNil: [ (standing at: 10) last first ]
+	^ issuer ifNil: [ ((standing at: 3) select: [ :each | (each at: 3) notNil and: [ each at: 4 ] ]) last first ]
 ]
 
 { #category : #private }
@@ -286,7 +289,7 @@ TesseraGroupRecovery >> voter: aNumber recordedAs: aRow in: someDirectories [
 	| name kind directory voter |
 	name := (aRow at: 2) utf8Decoded.
 	kind := aRow at: 4.
-	kind isNil ifTrue: [ ^ self refuse: 'nobody said yet what became of ' , name , ' (keep:of:lineage:in:copied: or lost:of:lineage:)' ].
+	kind isNil ifTrue: [ ^ self refuse: 'nobody said yet what became of ' , name , ' (keep:of:lineage:in:as: or lost:of:lineage:)' ].
 	directory := someDirectories detect: [ :each | each key = name ] ifNone: [ nil ].
 	kind = 0 ifTrue: [
 		directory isNil ifFalse: [ ^ self refuse: name , ' is recorded as not kept, and nothing of it is read' ].
@@ -295,6 +298,16 @@ TesseraGroupRecovery >> voter: aNumber recordedAs: aRow in: someDirectories [
 	voter := (TesseraKeptDirectory on: disk at: (self class pathIn: directory value lineage: old first) node: aNumber) voterRecordedAs: aRow.
 	voter isRead ifFalse: [ ^ self refuse: name , ' is recorded as kept, and ' , directory value , ' is not what was recorded (' , voter reason , '): bring that back, or record it as lost' ].
 	^ voter
+]
+
+{ #category : #private }
+TesseraGroupRecovery >> verdicts [
+	"What the voters show together. Where they contradict each other one of them is not what was recorded, and nobody can say here which: the operator is told who is who, and records the wrong one as lost."
+	| names |
+	names := (1 to: voters size) inject: '' into: [ :words :i | words , (i = 1 ifTrue: [ '' ] ifFalse: [ ', ' ]) , 'voter ' , i printString , ' is ' , (self machineAt: i) ].
+	^ [ TesseraVerdicts of: voters mechanism: 3 beganAt: self beganAt ]
+		on: TesseraEvidenceConflict
+		do: [ :e | self refuse: e messageText , ' (' , names , '). Find out which of them was started again, or is an older copy, and say of that one: lost:of:lineage:' ]
 ]
 
 { #category : #recovering }
