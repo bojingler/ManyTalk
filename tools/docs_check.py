@@ -30,13 +30,21 @@ began on the line before. The fix moves the line break (``Behavior >>`` / ``addS
 whole ``Behavior >> addSelector:`` on one line); no word changes. Fences opened by three or more
 backticks or tildes are recognised at any indentation, as list items indent them.
 
+**The pages that describe the present** (D264, D268): ``docs/learn/``, ``docs/use/language.md`` and
+``docs/use/library/`` hold no date, no decision number, no record, work slice or milestone, and no
+"since" (``PRESENT``, ``HISTORY``); the other pages of the first three layers follow as they are
+divided. A step of ``docs/learn/`` (``NN-name.md``) has at most 500 words, its examples counted, its
+first paragraph names the layer and links to the step before and the step after, and the steps are
+numbered without a gap. In all of these pages a link's fragment names a heading of the page it leads to,
+or an ``<a id>`` there (the glossary's terms).
+
 Usage:
     tools/docs_check.py                      check the repository (allow-list tools/docs_check_allow.txt)
     tools/docs_check.py --root DIR           check another tree (the tests use a temporary one)
     tools/docs_check.py --allow FILE         another allow-list; --allow '' for none
 
-Exit codes: 0 every link resolves (allowed failures reported) and no line begins with ``>>``, 1 an
-unresolved link or such a line, 2 a bad argument. Standard library only.
+Exit codes: 0 every link resolves (allowed failures reported), no line begins with ``>>`` and the pages
+of the present keep their rules, 1 one of these fails, 2 a bad argument. Standard library only.
 """
 
 from __future__ import annotations
@@ -63,6 +71,20 @@ FENCE_RE = re.compile(r"^(```|~~~).*?^\1[^\n]*$", re.MULTILINE | re.DOTALL)
 CODE_SPAN_RE = re.compile(r"(`+)(?:(?!\1).)+\1", re.DOTALL)
 # A fence line at any indentation (list items indent theirs): its character run and the rest.
 FENCE_LINE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+# The pages that describe the present, and what belongs to the record under docs/maintain/ alone.
+PRESENT = ("docs/learn/*.md", "docs/use/language.md", "docs/use/library/*.md")
+HISTORY = (
+    ("a date", re.compile(r"\b(?:19|20)\d\d-\d\d(?:-\d\d)?\b")),
+    ("a decision number", re.compile(r"\bD\d{1,3}\b")),
+    ("a design record", re.compile(r"\bADR-[T\d]\d+")),
+    ("a work slice", re.compile(r"\bWS-[A-Z]|\bslices?\b", re.IGNORECASE)),
+    ("a milestone", re.compile(r"\bM\d{1,2}(?:\.\d+)?\b|\bmilestones?\b")),
+    ("\"since\"", re.compile(r"\bsince\b", re.IGNORECASE)),
+)
+STEP_RE = re.compile(r"^(\d\d)-[a-z0-9-]+\.md$")
+STEP_WORDS = 500
+HEADING_RE = re.compile(r"^#{1,6}\s+(.*?)\s*#*$", re.MULTILINE)
+ANCHOR_RE = re.compile(r"<a (?:id|name)=\"([^\"]+)\"")
 
 
 @dataclass(frozen=True)
@@ -177,6 +199,57 @@ def relative_links(root: Path) -> list[tuple[Link, Path]]:
     return links
 
 
+def anchors(text: str) -> set[str]:
+    """The fragments a page answers to: its ``<a id>``s, and its headings as GitHub names them."""
+    found = set(ANCHOR_RE.findall(text))
+    for heading in HEADING_RE.findall(FENCE_RE.sub("", text)):
+        plain = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", re.sub(r"<[^>]+>", "", heading)).lower()
+        name = re.sub(r"[^\w\- ]", "", plain).replace(" ", "-")
+        number, unique = 0, name
+        while unique in found:
+            number += 1
+            unique = f"{name}-{number}"
+        found.add(unique)
+    return found
+
+
+def present_problems(root: Path) -> list[str]:
+    """What breaks the rules of the pages that describe the present, each with its place."""
+    problems = []
+    for path in sorted(page for pattern in PRESENT for page in root.glob(pattern)):
+        rel = path.relative_to(root).as_posix()
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for number, line in enumerate(text.splitlines(), 1):
+            for what, pattern in HISTORY:
+                match = pattern.search(line)
+                if match:
+                    problems.append(f"{rel}:{number}: {what} ({match.group(0)!r}): this page describes the "
+                                    "present; the record belongs under docs/maintain/")
+        for destination in destinations(text):
+            target, _, fragment = destination.partition("#")
+            page = target_of(root, path, target) if target else path
+            if fragment and is_relative(destination if target else "x") and page.suffix == ".md" and page.is_file() \
+                    and unquote(fragment) not in anchors(page.read_text(encoding="utf-8", errors="replace")):
+                problems.append(f"{rel}: {destination}: that page has no heading or anchor #{fragment}")
+    steps = sorted(path for path in root.glob("docs/learn/*.md") if STEP_RE.match(path.name))
+    for number, path in enumerate(steps, 1):
+        rel = path.relative_to(root).as_posix()
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if int(path.name[:2]) != number:
+            problems.append(f"{rel}: step {number} is missing: the steps are numbered without a gap")
+            break
+        words = len(text.split())
+        if words > STEP_WORDS:
+            problems.append(f"{rel}: {words} words; a step has at most {STEP_WORDS}")
+        first = next((part for part in text.split("\n\n") if not part.startswith("#")), "")
+        if not first.startswith("*Learn, "):
+            problems.append(f"{rel}: the first line names the layer and the reader: \"*Learn, for whoever …\"")
+        for near in steps[max(0, number - 2):number - 1] + steps[number:number + 1]:
+            if f"]({near.name})" not in first:
+                problems.append(f"{rel}: the first paragraph does not link to {near.name}")
+    return problems
+
+
 def load_allow_list(path: Path | None) -> list[Link]:
     """The allowed links of ``path``: ``<file> <destination>`` and perhaps ``archive`` per line,
     ``#`` comments."""
@@ -205,10 +278,11 @@ class Report:
     allowed_resolved: list[Link]
     unused_allowed: list[Link]
     quote_lines: list[QuoteLine]
+    present: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
-        return not self.unresolved and not self.quote_lines
+        return not self.unresolved and not self.quote_lines and not self.present
 
 
 def check(root: Path, allowed: list[Link]) -> Report:
@@ -231,7 +305,7 @@ def check(root: Path, allowed: list[Link]) -> Report:
             unresolved.append(link)
     unused = [a for a in allowed if a not in seen_allowed]
     return Report(len(markdown_files(root)), len(links), unresolved, allowed_unresolved, allowed_resolved, unused,
-                  quote_lines(root))
+                  quote_lines(root), present_problems(root))
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -265,6 +339,8 @@ def main(argv: list[str]) -> int:
         print(f"docs_check: {quote}: a line beginning with '>>' renders as a block quote; move the line "
               f"break so that the selector stays with its class ('Behavior >>' ending the line before, or "
               f"'Behavior >> addSelector:' on one line)", file=sys.stderr)
+    for problem in report.present:
+        print(f"docs_check: {problem}", file=sys.stderr)
     for link in report.allowed_unresolved:
         print(f"docs_check: known failure, allowed ({Path(args.allow).name}): {link} does not resolve here")
     for link in report.allowed_resolved:
@@ -273,6 +349,7 @@ def main(argv: list[str]) -> int:
         print(f"docs_check: allow-list entry names no link of {link.source}: {link}")
     summary = (f"docs_check: {report.links} relative link(s) in {report.files} Markdown file(s), "
                f"{len(report.unresolved)} unresolved, {len(report.allowed_unresolved)} allowed failure(s), "
+               f"{len(report.present)} problem(s) of the pages of the present, "
                f"{len(report.quote_lines)} line(s) beginning with '>>'")
     if report.ok:
         print(summary)

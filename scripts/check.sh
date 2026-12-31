@@ -13,7 +13,8 @@
 #      the memory allow (tools/machine.py), then the doc tests; L, every clippy run and rustdoc,
 #      under nice; P, the Python checks, the tools' tests eight modules at once
 #      (tools/tool_tests.py); I, `lint corpus`, since slice WS-CC1 the Claude Code plugin's check
-#      (tools/plugin_check.py, which needs the binary; ADR-035 H.5), the
+#      (tools/plugin_check.py, which needs the binary; ADR-035 H.5), the examples of the pages for
+#      readers through the same runner (tools/page_examples.py, D268), the
 #      plugin tessera's (tessera/tools/plugin_check.py, T36) and the TESSERA tools' tests, and
 #      Conformance-LevelZero under the reference executor, deterministic per seed whatever runs
 #      beside them, then the
@@ -519,6 +520,11 @@ lane_i() {
     # opt-in, and is reported skipped otherwise.
     step "the Claude Code plugin (tools/plugin_check.py, ADR-035 H.5)"
     python3 -B tools/plugin_check.py --manytalk ./target/debug/manytalk --image "$image"
+
+    # D264, D268: every example of the steps (docs/learn/) and of the references of the language and
+    # the library (docs/use/) shows what this build does, through the same runner.
+    step "the examples of the pages for readers (tools/page_examples.py, D268)"
+    python3 -B tools/page_examples.py --manytalk ./target/debug/manytalk --image "$image"
 
     # TESSERA's decision T36: the plugin `tessera` against the TESSERA project — its
     # manifests at the workspace's version, its references the renderings of tessera/docs/'s

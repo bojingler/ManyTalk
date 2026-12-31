@@ -42,7 +42,9 @@ and ``docs/use/claude-code.md`` in the same change") that a tool can see:
   --eval`` to the result it shows — a fenced block ```` ```smalltalk run ```` whose trailing lines
   ``"=> <line>"`` are its expected standard output (exit status 0), or ```` ```smalltalk refused
   ```` whose ``"=> <text>"`` lines must appear in standard error (exit status not 0) —, and every
-  Tonel example (```` ```tonel ````) reads: ``manytalk inspect`` over a package of its own;
+  Tonel example (```` ```tonel ````) reads: ``manytalk inspect`` over a package of its own. An
+  expected line that ends in ``…`` shows the beginning. ``tools/page_examples.py`` runs the examples
+  of the pages for readers with the same functions;
 - **instructions**: the server's instructions, as ``initialize`` answers them under ``--project``,
   within E.9's bound of 1 500 characters and whole (ending with the toolset), naming the plugin's
   ``manytalk:workflow`` skill; the server's resources and templates, which ``tools.md`` lists;
@@ -1151,6 +1153,15 @@ def _normalise(text: str) -> list[str]:
     return [line.rstrip() for line in lines]
 
 
+def same_output(actual: list[str], expected: list[str]) -> bool:
+    """Whether the lines are those an example shows. A line shown with `…` at its end is the
+    beginning of the actual one."""
+    def same(line: str, shown: str) -> bool:
+        shown = shown.rstrip()
+        return line == shown or (shown.endswith("…") and line.startswith(shown[:-1].rstrip()))
+    return len(actual) == len(expected) and all(map(same, actual, expected))
+
+
 def run_example(binary: Binary, image: Path, example: Example, scratch: Path) -> str | None:
     """None when the example shows what the binary does, else the difference."""
     where = f"{example.file}:{example.line}"
@@ -1168,7 +1179,7 @@ def run_example(binary: Binary, image: Path, example: Example, scratch: Path) ->
                 return (f"{where}: exit status {done.returncode}, not 0: "
                         f"{done.stderr.strip()[-400:]}")
             actual = _normalise(done.stdout) if done.stdout.strip() else []
-            if actual != [line.rstrip() for line in example.expected]:
+            if not same_output(actual, example.expected):
                 return f"{where}: printed {actual!r}, the example shows {example.expected!r}"
             return None
         if done.returncode == 0:
