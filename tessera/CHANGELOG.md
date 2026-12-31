@@ -94,6 +94,10 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - **In simulated time a whole group is restored from its backup,** while the old one runs on until its leases end, and with machines
   that fail in between. Real nodes cannot do it yet.
 
+- **What the old machines still show comes back.** A backup ends where it was made. The new group begins with everything after it that
+  the old machines show to be committed: its requests are answered with the receipts that they had. Where enough of the old
+  machines can be read, a request that they do not show was never carried out, and the answer says so in place of `#outcomeUnknown`.
+
 ### The runs across machines
 
 - **The ports drawn for one machine of an inventory are not drawn for another.** `machines.py` gave each machine's free

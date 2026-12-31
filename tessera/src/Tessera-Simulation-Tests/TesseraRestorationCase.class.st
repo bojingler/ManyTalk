@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraRestorationCase,
 	#superclass : #TesseraGroupCase,
-	#instVars : [ 'worlds', 'configurations', 'targets', 'backup', 'lineage' ],
+	#instVars : [ 'worlds', 'configurations', 'targets', 'backup', 'lineage', 'reconciliation' ],
 	#category : 'Tessera-Simulation-Tests'
 }
 
@@ -286,4 +286,44 @@ TesseraRestorationCase >> deliver: aSelector with: someArguments token: aToken a
 	(world request: #invoke:operation:node:home:at:replyTo: withArguments: { Tessera attemptOn: (targets at: anIndex) requestId: (aSession requestId: aToken) send: aSelector withArguments: someArguments attempt: 1. #submit:. aNode. (configurations at: anIndex) home. self now. replies reference } asReadOnlyCopy) observation value.
 	self runFor: 5000.
 	^ self responseOn: replies
+]
+
+{ #category : #helpers }
+TesseraRestorationCase >> recoverReading: someNodes [
+	"Step 5 of §6.4.3, once lineage is the new one (fenceOld): wait until no lease of the old lineage can be in force, read those voters of it that are left, and have the new group begin from what they show together with the backup (TesseraReconciliation)."
+	| voters digest |
+	self runFor: (self minutes: 12).
+	self tell: #advanceTo: with: { self now * 1000 }.
+	voters := (self ask: #retainedVoters) collect: [ :each | (someNodes includes: each node) ifTrue: [ each ] ifFalse: [ TesseraRetainedVoter node: each node unread: #notRetained ] ].
+	reconciliation := TesseraReconciliation of: backup verdicts: (TesseraVerdicts of: voters mechanism: 3) configurations: configurations.
+	backup := reconciliation recovered.
+	digest := self tell: #recoverGroup:in:from:caller:key: with: { lineage. lineage. backup description bytes. 'operator' utf8Encoded. { 4. lineage } }.
+	self assert: digest equals: backup description digest
+]
+
+{ #category : #helpers }
+TesseraRestorationCase >> restoreReading: someNodes [
+	"restore, with what those old voters show."
+	self fenceOld.
+	self recoverReading: someNodes.
+	self beginNew
+]
+
+{ #category : #helpers }
+TesseraRestorationCase >> reportOn: aHome [
+	"What the reconciliation settles about aHome, as its leader commits it (TesseraHome reconcileBy:)."
+	| fences |
+	fences := (TesseraStatement fromSigned: (self tell: #fenceStatement with: #())) body first.
+	^ self shared: {
+		lineage - 1.
+		reconciliation settledRunsOf: aHome from: (fences size = 1 ifTrue: [ 1 ] ifFalse: [ (fences at: fences size - 1) last + 1 ]) through: fences last last.
+		reconciliation provedKeysOf: aHome.
+		TesseraSha384 digestOf: 'the old voters'' directories' utf8Encoded }
+]
+
+{ #category : #helpers }
+TesseraRestorationCase >> reconcile [
+	"Hand each home what the reconciliation settles about it."
+	configurations do: [ :each | (world request: #reconcile:by: withArguments: { each home. self reportOn: each home } asReadOnlyCopy) observation value ].
+	self runFor: 10000
 ]

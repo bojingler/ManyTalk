@@ -96,6 +96,14 @@ TesseraLineage >> withBaseline [
 ]
 
 { #category : #changing }
+TesseraLineage >> withGroup: aNumber from: anOrigin [
+	"I with my group aNumber beginning from anOrigin, { lineage. group. digest of the backup }."
+	| others |
+	others := (groups collect: [ :each | each first = aNumber ifTrue: [ { each first. each at: 2. anOrigin } asReadOnlyCopy ] ifFalse: [ each ] ]) asArray asReadOnlyCopy.
+	^ self class basicNew setNumber: number mechanisms: mechanisms epoch: epoch groups: others lease: lease declared: declared fence: fence successor: successor guardEnd: guardEnd bodyGone: bodyGone; complete
+]
+
+{ #category : #changing }
 TesseraLineage >> fencedAt: aSession guardEndsAt: aReadingOrNil by: aNumber [
 	^ self withFence: aSession successor: aNumber guardEnd: aReadingOrNil declared: declared bodyGone: bodyGone
 ]

@@ -156,7 +156,9 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
 - restore the group from a backup into a later recovery lineage (§6.4.3; `TesseraRestorationCase`): `backUp`,
   `restore`, then `activate`, which waits until the leases of the old lineage are over (ten minutes here, scaled) and
   declares the baseline, or `declareBaseline` alone. The case's `world` is then the new lineage's group; the old one
-  runs on beside it, and `inOld:` asks it. `verdictOn:as:` says what the old voters' stores show about a key. The fault
+  runs on beside it, and `inOld:` asks it. `verdictOn:as:` says what the old voters' stores show about a key.
+  `restoreReading:` in place of `restore` waits for the old leases, reads the voters named, and has the new group begin
+  with what they show; `reconcile` then hands each home what that settles (`TesseraReconciledGroupTest`). The fault
   `{ #withholdFences. aBoolean }` keeps the authority's statements from the new machines. `TesseraRestoredGroupTest` is
   the example, `TesseraRestorationByChanceTest runSeeds:to:` runs any number of seeds. The history format has no
   lineages yet, so that these cases are judged by their own assertions (`isOutsideTheFormat`);

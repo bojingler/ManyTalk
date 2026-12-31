@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraRetainedKeys,
 	#superclass : #IdentityObject,
-	#instVars : [ 'home', 'positions', 'sessions', 'completed', 'retiredSessions' ],
+	#instVars : [ 'home', 'positions', 'sessions', 'completed', 'retiredSessions', 'keys' ],
 	#category : 'Tessera-Recovery'
 }
 
@@ -15,6 +15,30 @@ TesseraRetainedKeys class >> home: aHome voters: someVoters [
 TesseraRetainedKeys >> carried [
 	"{ keyDigest. session } of every key that an entry of some voter's log carries."
 	^ (positions keys asArray collect: [ :digest | { digest. sessions at: digest } ]) asArray
+]
+
+{ #category : #accessing }
+TesseraRetainedKeys >> completed [
+	"The digests of the keys that a retained checkpoint of the home shows completed."
+	^ completed asArray
+]
+
+{ #category : #accessing }
+TesseraRetainedKeys >> sessionOf: aKeyDigest [
+	"The session of a key that some log's entry carries, or nil: a checkpoint names a completed key by its digest alone."
+	^ sessions at: aKeyDigest ifAbsent: [ nil ]
+]
+
+{ #category : #accessing }
+TesseraRetainedKeys >> keyBytesOf: aKeyDigest [
+	"The KEY that some log's entry carries, as bytes."
+	^ keys at: aKeyDigest
+]
+
+{ #category : #accessing }
+TesseraRetainedKeys >> retiredSessions [
+	"The sessions that a retained checkpoint of the home shows compacted, as runs (TesseraIdRuns)."
+	^ retiredSessions
 ]
 
 { #category : #testing }
@@ -61,6 +85,7 @@ TesseraRetainedKeys >> readEntry: anEntry [
 	record first = 64 ifFalse: [ ^ self ].
 	digest := TesseraRecords digestOf: (record at: 2).
 	sessions at: digest put: ((record at: 2) at: 5).
+	keys at: digest put: (TesseraTce encode: (record at: 2)).
 	(positions at: digest ifAbsentPut: [ OrderedCollection new ]) add: { anEntry index. anEntry term } asReadOnlyCopy
 ]
 
@@ -69,6 +94,7 @@ TesseraRetainedKeys >> setHome: aHome voters: someVoters [
 	home := aHome.
 	positions := Dictionary new.
 	sessions := Dictionary new.
+	keys := Dictionary new.
 	completed := Set new.
 	retiredSessions := TesseraIdRuns empty.
 	someVoters withIndexDo: [ :voter :i |

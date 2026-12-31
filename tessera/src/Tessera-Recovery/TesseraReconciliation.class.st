@@ -1,0 +1,158 @@
+"I find out for one group how far its fenced lineage's log can be brought back, and what that settles about its requests (TESSERA §6.4.3, step 5; §6.4.4; TM9's slice 9e2). I am given the backup that the new group was to begin from, the judgement of what the old voters left (TesseraVerdicts), all of it read once no old lease could be in force any more, and the configurations of the group's homes in the old lineage.
+
+recovered is the group's state at the last entry that I can reach, as a TesseraBackup without entries. I start from an image, the backup or the checkpoints of an old voter that go further, and apply every entry after it that is shown committed (TesseraBackupLog). So the new group begins with one state, made in one place; the identity authority names it in the backup's place before any machine has installed one (TesseraAuthority recoverGroup:in:from:caller:key:), and no machine replays anything of its own.
+
+settledRunsOf:from:through: and provedKeysOf: are what the restored home may commit about old sessions (TesseraHome settle:issuedIn:evidence:, proveNotAdmitted:issuedIn:evidence:). A session is settled where every key that the logs carry under it is shown completed or not admitted, the state that I recovered holds every one that completed, and the voters that could not be read leave no room for another. Everything else stays unknown.
+
+I am a plain object without actor, clock or wire."
+Class {
+	#name : #TesseraReconciliation,
+	#superclass : #IdentityObject,
+	#instVars : [ 'backup', 'verdicts', 'configurations', 'homes', 'recovered' ],
+	#category : 'Tessera-Recovery'
+}
+
+{ #category : #'instance creation' }
+TesseraReconciliation class >> of: aBackup verdicts: someVerdicts configurations: someConfigurations [
+	"TesseraEvidenceConflict where aBackup holds another entry than the one shown committed at its place."
+	^ self new setBackup: aBackup verdicts: someVerdicts configurations: someConfigurations asArray
+]
+
+{ #category : #initialization }
+TesseraReconciliation >> setBackup: aBackup verdicts: someVerdicts configurations: someConfigurations [
+	backup := aBackup.
+	verdicts := someVerdicts.
+	configurations := someConfigurations.
+	homes := Dictionary new.
+	self checkBackup.
+	self recover
+]
+
+{ #category : #checking }
+TesseraReconciliation >> checkBackup [
+	"What the backup holds was committed when it was made. Where the old voters show another term at its position the two do not belong together, and nothing is concluded from either."
+	| position shown |
+	position := backup description position.
+	shown := verdicts committedTermAt: position first.
+	(shown isNil or: [ shown = position last ]) ifFalse: [
+		^ TesseraEvidenceConflict new signal: 'the backup ends at entry ' , position first printString , ' of term ' , position last printString , ', and the voters show one of term ' , shown printString , ' committed there' ]
+]
+
+{ #category : #accessing }
+TesseraReconciliation >> recovered [
+	"The group's state at the last entry that can be reached, a TesseraBackup of the old lineage."
+	^ recovered
+]
+
+{ #category : #testing }
+TesseraReconciliation >> isWhole [
+	"Whether recovered reaches the last entry that is shown committed."
+	^ recovered description position first >= verdicts committedThrough
+]
+
+{ #category : #recovering }
+TesseraReconciliation >> recover [
+	"Replay from the image that reaches furthest, the backup where another reaches no further."
+	| best entries position content rows |
+	best := self images inject: nil into: [ :found :each | (found isNil or: [ (self reachOf: each) > (self reachOf: found) ]) ifTrue: [ each ] ifFalse: [ found ] ].
+	position := { self reachOf: best. self termAt: (self reachOf: best) of: best }.
+	entries := ((best first + 1 to: position first) collect: [ :i | self entryAt: i ]) asArray.
+	configurations do: [ :each | | home |
+		home := TesseraHome newActorBehaviour: {
+			entries isEmpty ifTrue: [ each ] ifFalse: [ each inGroup: entries first group ].
+			TesseraBackupLog copies: best last entries: entries position: position first }.
+		home applyThrough: position first.
+		home revision > 0 ifTrue: [ homes at: each home put: home ] ].
+	content := ((homes keys asArray sorted: [ :a :b | a <= b ]) collect: [ :each | { each. position first. (homes at: each) checkpointBytes } ]) asArray.
+	rows := (content collect: [ :each | | fields |
+		fields := TesseraTce decode: each last.
+		(fields at: 3) = position first ifFalse: [ ^ TesseraEvidenceConflict new signal: 'an entry shown committed does not apply to home ' , each first printString ].
+		{ each first. (self configurationOf: each first) timeline. position first. fields at: 5. TesseraSha384 digestOf: each last } ]) asArray.
+	recovered := TesseraBackup
+		with: (TesseraBackupRecord
+			suite: backup description suiteNumber
+			profile: TesseraProfile channelProfile
+			deployment: backup description deployment
+			lineage: backup description lineage
+			group: backup description group
+			base: position
+			position: position
+			homes: rows
+			entriesDigest: (TesseraSha384 digestOf: (TesseraTce encode: #())))
+		copies: content
+		entries: #()
+]
+
+{ #category : #recovering }
+TesseraReconciliation >> images [
+	"{ the index that an image begins after. its last cut. the voter, or nil. its copies, { home. cut. content } each }: the backup's, and those of every voter that was read. A voter's log begins after its base, and its checkpoints hold every home that has an entry before that."
+	| found |
+	found := OrderedCollection new.
+	found add: { backup description base first. (backup copies inject: 0 into: [ :high :each | high max: (each at: 2) ]). nil. backup copies }.
+	verdicts voters do: [ :voter |
+		voter isRead ifTrue: [ found add: {
+			voter base.
+			voter copies inject: voter base into: [ :high :each | high max: (each at: 2) ].
+			voter.
+			(voter copies collect: [ :each | { each first. each at: 2. each last } ]) asArray } ] ].
+	^ found asArray
+]
+
+{ #category : #recovering }
+TesseraReconciliation >> reachOf: anImage [
+	"The last index through which every entry after the image is at hand, or -1 where that is before the image's last cut: its homes would not all be of one position."
+	| var index |
+	index := anImage first.
+	[ (self entryAt: index + 1) notNil ] whileTrue: [ index := index + 1 ].
+	^ index >= (anImage at: 2) ifTrue: [ index ] ifFalse: [ -1 ]
+]
+
+{ #category : #recovering }
+TesseraReconciliation >> entryAt: anIndex [
+	"The committed entry at anIndex, from the voters or from the backup, or nil."
+	| start |
+	(verdicts committedEntryAt: anIndex) ifNotNil: [ :entry | ^ entry ].
+	start := backup description base first.
+	^ (anIndex between: start + 1 and: start + backup entries size) ifTrue: [ TesseraBackup entryFrom: (backup entries at: anIndex - start) ] ifFalse: [ nil ]
+]
+
+{ #category : #recovering }
+TesseraReconciliation >> termAt: anIndex of: anImage [
+	"The term of the entry at anIndex, at which anImage's replay ends."
+	anIndex > anImage first ifTrue: [ ^ (self entryAt: anIndex) term ].
+	^ (anImage at: 3) isNil ifTrue: [ backup description base last ] ifFalse: [ (anImage at: 3) termAt: anIndex ]
+]
+
+{ #category : #recovering }
+TesseraReconciliation >> configurationOf: aHome [
+	^ configurations detect: [ :each | each home = aHome ]
+]
+
+{ #category : #settling }
+TesseraReconciliation >> settledRunsOf: aHome from: low through: high [
+	"The runs of sessions from low to high, those that the old lineage issued, whose table in the recovered state of aHome is complete, { low. high } each: all but the open ones. Where recovered is not whole, also without those of which the voters show a completed key or a compaction that the state lacks, and none at all where nobody can tell the session of such a key."
+	| open var keys var home var unsettled |
+	open := verdicts openSessionsOf: aHome.
+	open isNil ifTrue: [ ^ #() asArray ].
+	unsettled := TesseraIdRuns fromRuns: (open collect: [ :each | { each. each } ]).
+	self isWhole ifFalse: [
+		keys := verdicts keysOf: aHome.
+		home := homes at: aHome ifAbsent: [ nil ].
+		(keys completed anySatisfy: [ :digest | (keys sessionOf: digest) isNil and: [ home isNil or: [ (home records: digest) not ] ] ]) ifTrue: [ ^ #() asArray ].
+		keys carried do: [ :each |
+			((verdicts verdictOnDigest: each first session: each last in: keys) = #completed and: [ home isNil or: [ (home records: each first) not ] ])
+				ifTrue: [ unsettled := unsettled union: (TesseraIdRuns from: each last to: each last) ] ].
+		unsettled := unsettled union: (home isNil ifTrue: [ keys retiredSessions ] ifFalse: [ keys retiredSessions difference: home retiredRuns ]) ].
+	^ ((TesseraIdRuns from: low to: high) difference: unsettled) runs
+]
+
+{ #category : #settling }
+TesseraReconciliation >> provedKeysOf: aHome [
+	"The KEYs, as bytes, that are shown never admitted under a session that stays open: what settles the key alone."
+	| open keys |
+	open := verdicts openSessionsOf: aHome.
+	open isNil ifTrue: [ ^ #() asArray ].
+	keys := verdicts keysOf: aHome.
+	^ ((keys carried select: [ :each | (open includes: each last) and: [ (verdicts verdictOnDigest: each first session: each last in: keys) = #notAdmitted ] ])
+		collect: [ :each | keys keyBytesOf: each first ]) asArray
+]

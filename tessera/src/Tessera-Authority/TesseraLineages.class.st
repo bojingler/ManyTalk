@@ -1,6 +1,6 @@
 "I am what the identity authority records of a deployment's recovery lineages and of its registered backups (TESSERA §6.4.3, §6.4.4, §6.5.5; TM9's slice 9a2), and the rules by which one lineage takes the place of another. I judge and remember; the authority checks who asks, makes my records durable before it applies them, signs, and gives out sessions and leases. Replaying the records with apply: rebuilds me.
 
-One lineage is current: the one in which sessions and leases are given out. A restoration goes in steps, each a record: a backup registered when it is made [120, reading, machine, lineage, group, digest, position, homes], and destroyed [121, reading, caller, key, lineage, group, digest]; a new lineage reserved, with the backup that each of its groups starts from [122, reading, caller, key, new lineage, lineage it replaces, mechanisms, serving epoch, groups, leaseMillis], a later reservation taking the place of the standing one; the current lineage fenced for it [123, reading, caller, key, lineage, serving epoch, S_fence, successor], which cannot be taken back; a machine's empty storage confirmed for its place in a new group, once [126, reading, machine, storage, new lineage, new group, digest]; the baseline declared, with the places accepted as empty [124, reading, caller, key, lineage, places]; and the body of a fenced lineage given up [125, reading, caller, key, lineage], which cannot be taken back either. A fence is kept for the life of the deployment, and nothing drops one.
+One lineage is current: the one in which sessions and leases are given out. A restoration goes in steps, each a record: a backup registered when it is made [120, reading, machine, lineage, group, digest, position, homes], and destroyed [121, reading, caller, key, lineage, group, digest]; a new lineage reserved, with the backup that each of its groups starts from [122, reading, caller, key, new lineage, lineage it replaces, mechanisms, serving epoch, groups, leaseMillis], a later reservation taking the place of the standing one; the current lineage fenced for it [123, reading, caller, key, lineage, serving epoch, S_fence, successor], which cannot be taken back; a machine's empty storage confirmed for its place in a new group, once [126, reading, machine, storage, new lineage, new group, digest]; the baseline declared, with the places accepted as empty [124, reading, caller, key, lineage, places]; and the body of a fenced lineage given up [125, reading, caller, key, lineage], which cannot be taken back either. Between the fence and the first confirmation the state that a reconciliation recovered for a new group may take the place of its backup [127, reading, caller, key, new lineage, new group, digest, position, homes]. A fence is kept for the life of the deployment, and nothing drops one.
 
 A place is a voter of a group, { group. machine }. It is taken while its machine has shown, a minute ago at most, that it runs on the storage confirmed for it (isShown:at:); that alone is kept in memory only, so that after a start of the authority each voter shows it again.
 
@@ -195,6 +195,35 @@ TesseraLineages >> fenceOf: aNumber at: aSession caller: aCallerIdentity key: aK
 ]
 
 { #category : #restoring }
+TesseraLineages >> recoveryOf: aGroup in: aNumber from: aBackup caller: aCallerIdentity key: aKey at: aReading [
+	"The record by which group aGroup of lineage aNumber begins from aBackup (TesseraBackupRecord), the state that a reconciliation recovered of the same old group, and no longer from the backup named at the reservation; or nil for a repeat (§6.4.3, step 5; TM9's slice 9e2). It has to go at least as far and to hold every home of that one. Refused before the last lease of the old lineage has surely run out, since its voters may still commit until then, and once a machine of the group was given the backup: all of them begin with the same bytes."
+	| its origin held |
+	(self isDone: { 127. aNumber. aGroup. aBackup digest } caller: aCallerIdentity key: aKey) ifTrue: [ ^ nil ].
+	aNumber = current ifFalse: [ ^ self refuse: 'lineage ' , aNumber printString , ' is not the current one' ].
+	its := self current groupNumbered: aGroup.
+	(its notNil and: [ (its at: 3) notNil ]) ifFalse: [ ^ self refuse: 'no group ' , aGroup printString , ' of lineage ' , aNumber printString , ' starts from a backup' ].
+	self current isDeclared ifTrue: [ ^ self refuse: 'lineage ' , aNumber printString , ' is in service: no backup is installed any more' ].
+	aReading < self activationAt ifTrue: [ ^ self refuse: 'a lease of the old lineage may still be in force' ].
+	((its at: 2) anySatisfy: [ :machine | (self storageOf: { aGroup. machine }) notNil ]) ifTrue: [ ^ self refuse: 'a machine of group ' , aGroup printString , ' has its backup already' ].
+	origin := its at: 3.
+	held := self backupOf: (origin at: 3).
+	((aBackup lineage = origin first and: [ aBackup group = (origin at: 2) ]) and: [ (self at: origin first) hasBody ]) ifFalse: [ ^ self refuse: 'that is no state of the group that this one starts from' ].
+	(aBackup position first >= (held at: 4) first and: [ (held at: 5) allSatisfy: [ :home | aBackup homes anySatisfy: [ :each | each first = home first and: [ (each at: 2) = (home at: 2) ] ] ] ])
+		ifFalse: [ ^ self refuse: 'it lacks something that the backup of the group holds' ].
+	^ { 127. aReading. aCallerIdentity. aKey. aNumber. aGroup. aBackup digest. aBackup position. (aBackup homes collect: [ :each | { each first. each at: 2 } ]) asArray }
+]
+
+{ #category : #journal }
+TesseraLineages >> applyRecovery: aRecord [
+	| its origin |
+	its := lineages at: (aRecord at: 5).
+	origin := (its groupNumbered: (aRecord at: 6)) at: 3.
+	backups at: (aRecord at: 7) put: { nil. origin first. origin at: 2. aRecord at: 8. (aRecord at: 9) collect: [ :each | each asReadOnlyCopy ]. false } asReadOnlyCopy.
+	lineages at: (aRecord at: 5) put: (its withGroup: (aRecord at: 6) from: { origin first. origin at: 2. aRecord at: 7 } asReadOnlyCopy).
+	self noteAct: { 127. aRecord at: 5. aRecord at: 6. aRecord at: 7 } of: aRecord
+]
+
+{ #category : #restoring }
 TesseraLineages >> confirmationFor: aPlace on: aStorage at: aReading [
 	"The record that confirms the backup of aPlace's group to its machine on aStorage, or nil where that storage has it already (the approved formats, 3): the lineage's group and machine, before the lineage is in service, and to one storage once. A machine that lost its disk after that does not install the backup again: what it confirmed meanwhile would be forgotten. Refused also for a storage that holds a voter of another place or of an old lineage, which must not be written over."
 	| lineage group its |
@@ -294,6 +323,7 @@ TesseraLineages >> apply: aRecord guardEndsAt: aReadingOrNil [
 	number = 124 ifTrue: [ ^ self applyBaseline: aRecord ].
 	number = 125 ifTrue: [ ^ self applySurrender: aRecord ].
 	number = 126 ifTrue: [ ^ self applyConfirmation: aRecord ].
+	number = 127 ifTrue: [ ^ self applyRecovery: aRecord ].
 	^ TesseraLogFault new signal: 'no record of a lineage ' , number printString
 ]
 

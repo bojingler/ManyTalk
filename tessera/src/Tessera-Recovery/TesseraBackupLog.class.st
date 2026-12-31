@@ -17,6 +17,16 @@ TesseraBackupLog class >> of: aBackup [
 		complete
 ]
 
+{ #category : #'instance creation' }
+TesseraBackupLog class >> copies: someCopies entries: someEntries position: anIndex [
+	"What a reconciliation replays: someCopies, { home. cut. content } each, and someEntries through anIndex (TesseraReconciliation)."
+	^ self basicNew
+		setCopies: (someCopies collect: [ :each | each asReadOnlyCopy ]) asArray asReadOnlyCopy
+			entries: someEntries asReadOnlyCopy
+			position: anIndex;
+		complete
+]
+
 { #category : #ports }
 TesseraBackupLog >> newPort [
 	^ self
@@ -34,7 +44,8 @@ TesseraBackupLog >> entriesFrom: anIndex [
 
 { #category : #reading }
 TesseraBackupLog >> storedCheckpointOf: aHome [
-	^ (copies detect: [ :each | each first = aHome ]) last
+	"nil for a home created after the copies were made: all its entries are here."
+	^ (copies detect: [ :each | each first = aHome ] ifNone: [ ^ nil ]) last
 ]
 
 { #category : #ignoring }

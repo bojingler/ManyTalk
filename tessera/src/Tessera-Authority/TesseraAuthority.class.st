@@ -10,7 +10,7 @@ Every act that changes my state is one record of my journal (TesseraAuthorityJou
 
 A simulated world stops me and starts me again in place, so that the references to me stay good (TM4's slice 4f3; §7.2 L2402, §7.6 L2722, L2726): crash detaches my journal, what it holds staying, forgets what waits and what is outstanding, and refuses every act with TesseraAuthorityUnavailable until restart (checkAvailable), which starts me on my journal's store under its writer's next incarnation (TesseraAuthorityJournal reopened) and replays it; isStopped says which. What only inspects me (my clock, my journal, the counts, the trust and lease values a world already holds) stays answered while I am down. leaseFacts answers what a world needs of my genesis to hold my leases: { groupNumber. servingEpoch. machines. leaseDuration. leaseGuard }.
 
-I keep the deployment's recovery lineages and its registered backups (TesseraLineages; TM9's slice 9a2; records 120 to 126), and my own lineage, serving epoch, group and lease are the current one's of them. registerBackup:statement:credential: registers a backup when it is made. A restoration (§6.4.3) is reserveLineageFor:groups:caller:key:, fenceLineage:caller:key:, which passes to the new lineage in one record (passTo:fencing:), confirmBackupTo:in:storage: for each machine, and declareBaselineOf:accepting:caller:key:; giveUpBodyOf:caller:key: ends the retention of what an old lineage's voters hold. The profile disables it (checkRestores), and nobody may order it unless named (restoredBy:bodiesGivenUpBy:).
+I keep the deployment's recovery lineages and its registered backups (TesseraLineages; TM9's slices 9a2 and 9e2; records 120 to 127), and my own lineage, serving epoch, group and lease are the current one's of them. registerBackup:statement:credential: registers a backup when it is made. A restoration (§6.4.3) is reserveLineageFor:groups:caller:key:, fenceLineage:caller:key:, which passes to the new lineage in one record (passTo:fencing:), confirmBackupTo:in:storage: for each machine, and declareBaselineOf:accepting:caller:key:; giveUpBodyOf:caller:key: ends the retention of what an old lineage's voters hold. The profile disables it (checkRestores), and nobody may order it unless named (restoredBy:bodiesGivenUpBy:).
 
 addToOutstanding: is a broken variant for the tests (§7.6 L2730, its first): a request that arrives while a transition is outstanding is added to it, which the run's oracle must catch."
 Class {
@@ -278,7 +278,7 @@ TesseraAuthority >> apply: aRecord [
 	number = 89 ifTrue: [ rangeSizes := { aRecord at: 2. aRecord at: 3 } asReadOnlyCopy. ^ self ].
 	number = 90 ifTrue: [ openSessionsBound := aRecord at: 2. ^ self ].
 	number = 105 ifTrue: [ sessionRate := aRecord at: 2. ^ self ].
-	(number between: 120 and: 126) ifTrue: [ ^ self applyLineage: aRecord ].
+	(number between: 120 and: 127) ifTrue: [ ^ self applyLineage: aRecord ].
 	^ TesseraLogFault new signal: 'no authority record ' , number printString
 ]
 
@@ -921,6 +921,19 @@ TesseraAuthority >> fenceLineage: aLineage caller: aCallerIdentity key: aKey [
 ]
 
 { #category : #restoring }
+TesseraAuthority >> recoverGroup: aGroup in: aLineage from: someBytes caller: aCallerIdentity key: aKey [
+	"Group aGroup of my lineage aLineage begins from the state that someBytes describe (BKUP), which a reconciliation recovered of the group that it takes the place of, and no longer from the backup named at the reservation (TesseraReconciliation; TesseraLineages recoveryOf:in:from:caller:key:at:). It is an act of whoever may order a restoration: what the old voters showed is the deployment's evidence, and nobody signs it. Answers the digest, which my confirmation to each machine names from now on (confirmBackupTo:in:storage:)."
+	| backup |
+	self checkRestorer: aCallerIdentity.
+	backup := TesseraBackupRecord fromBytes: someBytes.
+	(backup deployment = deployment and: [ backup suiteNumber = suite suiteNumber ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'a backup of another deployment or suite' ].
+	backup homes do: [ :each | ((each at: 2) = timeline and: [ incarnations includesKey: each first ]) ifFalse: [
+		^ TesseraAuthorityRefused new signal: 'no home ' , each first printString , ' in timeline ' , (each at: 2) printString ] ].
+	(lineages recoveryOf: aGroup in: aLineage from: backup caller: aCallerIdentity key: aKey at: clock) ifNotNil: [ :record | self record: record ].
+	^ backup digest
+]
+
+{ #category : #restoring }
 TesseraAuthority >> fenceStatement [
 	"My statement of type 4: subject [null, null, null], fence [2, S_fence of the last fenced lineage], body [[[lineage, servingEpoch, S_fence], ...], inService], every fenced lineage ascending, inService 1 once my lineage's baseline is declared. A home learns from it which lineage issued a session; it is cumulative, so that a home refuses one that takes back what it holds. Refused while no lineage is fenced."
 	| fences body |
@@ -997,7 +1010,7 @@ TesseraAuthority >> lineages [
 
 { #category : #journal }
 TesseraAuthority >> applyLineage: aRecord [
-	"A record of the lineages, 120 to 126, is theirs to apply; with 123 my own state passes from the lineage it fences to the one that takes its place."
+	"A record of the lineages, 120 to 127, is theirs to apply; with 123 my own state passes from the lineage it fences to the one that takes its place."
 	| guard |
 	guard := self guardEndsAt.
 	self observe: (aRecord at: 2).

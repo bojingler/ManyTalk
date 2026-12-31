@@ -497,3 +497,32 @@ TesseraLineagesTest >> testNoHomeIsLeftBehindUnsaidByTheFence [
 	self assert: ((fence value: 2) includesSubstring: 'home 2 stands in a registered backup').
 	self assert: authority lineage equals: 1
 ]
+
+{ #category : #tests }
+TesseraLineagesTest >> testAGroupBeginsFromTheStateThatWasRecovered [
+	"Between the end of the old lineage's leases and the first confirmation, on the order of whoever may restore, and with nothing less than the backup holds. The confirmation to each machine then names the recovered state, also after a start of the authority."
+	| authority recovered refusal digest var word |
+	recovered := self backupOf: #(1) group: 1 lineage: 1 at: 9.
+	authority := self readyToFence.
+	refusal := [ :lineage :group :backup :caller | (self refusalOf: [ authority recoverGroup: group in: lineage from: backup bytes caller: caller key: (self bytes: 7) ]) ifNil: [ '' ] ].
+	self assert: ((refusal value: 2 value: 2 value: recovered value: self operator) includesSubstring: 'lineage 2 is not the current one').
+	authority fenceLineage: 1 caller: self operator key: (self bytes: 2).
+	self assert: ((refusal value: 2 value: 2 value: recovered value: self operator) includesSubstring: 'may still be in force').
+	authority advanceTo: 1000000 + TesseraProfile leaseDurationMicros * 2.
+	self deny: (refusal value: 2 value: 2 value: recovered value: 'alice' utf8Encoded) = ''.
+	self assert: ((refusal value: 2 value: 3 value: recovered value: self operator) includesSubstring: 'no group 3').
+	self assert: ((refusal value: 2 value: 2 value: (self backupOf: #(1) group: 2 lineage: 1 at: 9) value: self operator) includesSubstring: 'no state of the group').
+	self assert: ((refusal value: 2 value: 2 value: (self backupOf: #(1) group: 1 lineage: 1 at: 4) value: self operator) includesSubstring: 'lacks something').
+	self assert: ((refusal value: 2 value: 2 value: (self backupOf: #(7) group: 1 lineage: 1 at: 9) value: self operator) includesSubstring: 'no home 7').
+	digest := authority recoverGroup: 2 in: 2 from: recovered bytes caller: self operator key: (self bytes: 7).
+	self assert: digest equals: recovered digest.
+	self assert: (authority recoverGroup: 2 in: 2 from: recovered bytes caller: self operator key: (self bytes: 7)) equals: digest.
+	word := TesseraStatement fromSigned: (authority confirmBackupTo: (self machine: 1 of: 2) in: 2 storage: (self bytes: 21)) first.
+	self assert: word body asArray equals: { 1. 1. recovered position. recovered digest }.
+	self assert: ((refusal value: 2 value: 2 value: (self backupOf: #(1) group: 1 lineage: 1 at: 12) value: self operator) includesSubstring: 'the key names another request').
+	self assert: ((self refusalOf: [ authority recoverGroup: 2 in: 2 from: (self backupOf: #(1) group: 1 lineage: 1 at: 12) bytes caller: self operator key: (self bytes: 8) ]) includesSubstring: 'has its backup already').
+	authority crash.
+	authority restart.
+	word := TesseraStatement fromSigned: (authority confirmBackupTo: (self machine: 2 of: 2) in: 2 storage: (self bytes: 22)) first.
+	self assert: word body last equals: recovered digest
+]

@@ -3760,6 +3760,12 @@ TesseraHome >> isRetired: aSession [
 ]
 
 { #category : #sessions }
+TesseraHome >> retiredRuns [
+	"Every session retired at the home, as runs (isRetired:)."
+	^ self markerRuns union: retiredRanges
+]
+
+{ #category : #sessions }
 TesseraHome >> markerRuns [
 	"The sessions SessionRetired markers hold, as runs (TesseraIdRuns; TM6's slice 6d)."
 	^ TesseraIdRuns fromRuns: (markers keys asArray collect: [ :each | { each. each } ])
@@ -4370,6 +4376,32 @@ TesseraHome >> proveNotAdmitted: someKeyBytes issuedIn: aLineage evidence: aDige
 	(self records: digest) ifTrue: [ ^ TesseraTrustRefused new signal: 'that key was admitted: the home holds its outcome' ].
 	self commit: (TesseraTce encode: (TesseraHomeEntries reconciledHome: configuration home lineage: self lineage kind: 1 issuer: aLineage content: { key at: 5. digest } evidence: aDigest)) type: #sessionControl.
 	^ revision
+]
+
+{ #category : #restoration }
+TesseraHome >> reconcileBy: aReport [
+	"Commit what a reconciliation settles about this home (TesseraReconciliation), aReport { the lineage that issued the sessions. the settled runs. the KEYs proved never admitted. the digest of the evidence }: nothing for what the home holds as settled already. Answers whether all of it is committed, which it is not where this replica does not lead."
+	| fresh |
+	self checkReconciling ifNotNil: [ :response | ^ false ].
+	fresh := (TesseraIdRuns fromRuns: (aReport at: 2)) intersection: recovery incompleteRuns.
+	fresh isEmpty ifFalse: [ self settle: fresh runs issuedIn: aReport first evidence: (aReport at: 4) ].
+	(aReport at: 3) do: [ :each | | key |
+		key := self keyFrom: each.
+		(key notNil and: [ recovery hasProofOf: (TesseraRecords digestOf: key) session: (key at: 5) ]) ifFalse: [
+			self proveNotAdmitted: each issuedIn: aReport first evidence: (aReport at: 4) ] ].
+	^ true
+]
+
+{ #category : #world }
+TesseraHome >> worldReconcile: aReport [
+	"A reconciliation's report, as a simulated world hands it to the leader (reconcileBy:), then the baton given back. A leadership lost meanwhile leaves the rest to the next telling, which repeats nothing."
+	[ [ self reconcileBy: aReport ] on: TesseraLeadershipLost do: [ :e |
+			leaderTerm := nil.
+			waiting := false.
+			e return: false ].
+		log yieldServing: self hasWork ]
+		on: TesseraCrash
+		do: [ :e | e return: log crashed ]
 ]
 
 { #category : #restoration }

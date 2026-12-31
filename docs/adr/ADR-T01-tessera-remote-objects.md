@@ -7983,3 +7983,31 @@ records what is eligible before it acknowledges.
 
 **Not in it:** lineages in the history format and in the oracle, so that these cases are judged by their own assertions
 (`isOutsideTheFormat`); what the old voters can still show (9e2); nodes (9g).
+
+## Implementation notes of slice 9e2, first part (what the old voters show is brought back; TM9; 2026-12-31)
+
+Step 5 of §6.4.3. A backup ends where it was cut. What the old group did after that stands in its voters' directories, and slice 9e1
+judges what of it is shown committed. This part uses the judgement: the new group begins with the state at the last entry that can be
+reached, and commits what that settles about old requests.
+
+- **One state, made in one place** (`TesseraReconciliation`). It replays every entry that is shown committed, from the image that
+  reaches furthest: the backup, or the checkpoints of an old voter, where the old group compacted its log past the backup. The result is a
+  backup without entries (`recovered`), so that no new machine replays anything by itself and none can come to other bytes. Images that
+  reach equally far give the same bytes; a test holds that.
+- **A home created after the backup comes back too:** its whole history is in the logs, or a later checkpoint holds it.
+- **The authority names the recovered state in the backup's place** (record 127, `recoverGroup:in:from:caller:key:`), on the order of
+  whoever may restore. Nobody signs it: what the old voters showed is the deployment's evidence. It is refused before the wait after the
+  last old lease is over, since the old voters may commit until then; once a machine of the group was given the backup; and where it
+  goes less far than the backup or lacks a home of it. The statement of type 15 keeps its form and names the new digest.
+- **What is settled** (`settledRunsOf:from:through:`): every session of the old lineage but those with an open key, where enough voters
+  were read to leave no room for an entry that nobody shows. Where the voters show more to be committed than can be replayed, a
+  session stays open under which a completed key or a compaction is shown that the state lacks; and all of them do where such a key's
+  session is unknown, since a checkpoint names keys by their digest. In an open session a key that is shown never admitted gets the proof
+  for itself (`provedKeysOf:`).
+- **The home commits it** as RCN 107 (`reconcileBy:`), before the baseline or after it, and nothing twice.
+- **On whose word** is left to the nodes (slice 9g): in the simulation the case is the deployment.
+- **Tested** by `TesseraReconciledGroupTest` (three voters, one, none; an open key beside a proved one; a home created after the
+  backup; an old group that compacted past it), `TesseraReconciliationTest` (evidence by hand, where the voters show more than can be
+  replayed), a case of `TesseraLineagesTest`, and in two seeds of three of `TesseraRestorationByChanceTest`; 300 seeds once by hand. 22
+  deliberate breaks, all noticed after six cases were added.
+- **Not in it:** what is found only after the group has a state of its own (`LATE`; second part), and the report to the deployment.

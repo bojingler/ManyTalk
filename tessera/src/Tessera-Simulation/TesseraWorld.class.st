@@ -150,6 +150,7 @@ TesseraWorld >> handle: anEvent [
 	anEvent first = #lookedUp ifTrue: [ ^ self tellHome: anEvent selector: #worldLookedUp:token: arguments: { anEvent at: 4. anEvent at: 5 } ].
 	anEvent first = #floor ifTrue: [ ^ self tellHome: anEvent selector: #worldRaiseFloor: arguments: { anEvent at: 4 } ].
 	anEvent first = #fences ifTrue: [ ^ self tellHome: anEvent selector: #worldFences: arguments: { anEvent at: 4 } ].
+	anEvent first = #reconciled ifTrue: [ ^ self tellHome: anEvent selector: #worldReconcile: arguments: { anEvent at: 4 } ].
 	(restoration notNil and: [ #(#showStorage #storageShown #fencesWord) includes: anEvent first ]) ifTrue: [ ^ restoration handle: anEvent ].
 	anEvent first = #probe ifTrue: [ ^ self probe: (anEvent at: 3) at: (anEvent at: 2) ].
 	anEvent first = #rate ifTrue: [ ^ self setRate: (anEvent at: 3) of: (anEvent at: 2) ].
@@ -822,6 +823,14 @@ TesseraWorld >> restore: aBackup homes: someConfigurations storages: someStorage
 ]
 
 { #category : #restoration }
+TesseraWorld >> reconcile: aHome by: aReport [
+	"Hand a reconciliation's report about aHome (TesseraHome reconcileBy:) to every voter's replica; the leader's commits it."
+	(self votersOfGroup: 1) do: [ :each |
+		(self isUp: each) ifTrue: [ self schedule: { #reconciled. self replicaOf: each home: aHome. incarnations at: each. aReport } after: 0 ] ].
+	^ true
+]
+
+{ #category : #restoration }
 TesseraWorld >> storageOf: aNode [
 	"The storage that the authority confirmed the voter's backup to, which its requests for leases name; nil in a world that was not restored."
 	^ restoration ifNotNil: [ :its | its storageOf: aNode ]
@@ -878,7 +887,7 @@ TesseraWorld >> nodeOfEvent: anEvent [
 	"The voter an event is for — a message's destination, the voter named by a timer or a holder's event, or the voter of the replica an event for a replica names — or nil for the world's own (faults, callers' replies, the authority's traffic, the journal's and the recipient's calls)."
 	anEvent first = #net ifTrue: [ ^ anEvent at: 3 ].
 	(#(#timer #leaseGrant #leaseDue #validate #releaseEligibility #showStorage #fencesWord) includes: anEvent first) ifTrue: [ ^ anEvent at: 2 ].
-	(#(#deliver #arm #apply #answer #serve #probe #wake #checkpoint #led #rangeGrant #fetched #observed #lookedUp #floor #fences #dispatched) includes: anEvent first) ifTrue: [ ^ (anEvent at: 2) first ].
+	(#(#deliver #arm #apply #answer #serve #probe #wake #checkpoint #led #rangeGrant #fetched #observed #lookedUp #floor #fences #reconciled #dispatched) includes: anEvent first) ifTrue: [ ^ (anEvent at: 2) first ].
 	^ nil
 ]
 

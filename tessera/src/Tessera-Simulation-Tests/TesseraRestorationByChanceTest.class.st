@@ -1,8 +1,8 @@
-"A group of two homes returns to service while its machines crash and start again, the network parts, loses one way and heals (TESSERA §6.4.3, §6.4.4, §2.1's fault budget; TM9's slice 9d): the old lineage fenced, the leases awaited, and then forty rounds of five seconds, each with a fault by chance and a request to a home at a machine by chance; the baseline is declared as soon as the authority lets it be. In the end everything is up. What each caller was ever told has to agree with how it ended: a key of the backup keeps its outcome or is unknown for a while; one that the home cannot know is unknown, or the caller is sent on, and it never runs; a new one runs at most once, and once it was answered as committed it stays so; and the replicas are equal."
+"A group of two homes returns to service while its machines crash and start again, the network parts, loses one way and heals (TESSERA §6.4.3, §6.4.4, §2.1's fault budget; TM9's slice 9d): the old lineage fenced, the leases awaited, and then forty rounds of five seconds, each with a fault by chance and a request to a home at a machine by chance; the baseline is declared as soon as the authority lets it be. In the end everything is up. What each caller was ever told has to agree with how it ended: a key of the backup keeps its outcome or is unknown for a while; one that the home cannot know is unknown, or the caller is sent on, and it never runs; in two seeds of three the old voters are read first, all or two of them, and then the keys after the backup are brought back and the others settled; a new one runs at most once, and once it was answered as committed it stays so; and the replicas are equal."
 Class {
 	#name : #TesseraRestorationByChanceTest,
 	#superclass : #TesseraRestorationCase,
-	#instVars : [ 'number', 'dice', 'away', 'dave', 'counts', 'declared', 'problems' ],
+	#instVars : [ 'number', 'dice', 'away', 'dave', 'counts', 'declared', 'problems', 'lostKinds' ],
 	#category : 'Tessera-Simulation-Tests'
 }
 
@@ -27,6 +27,7 @@ TesseraRestorationByChanceTest >> setNumber: aNumber [
 	dice := TesseraSeededRandom seed: aNumber.
 	away := Set new.
 	counts := Array new: 2 withAll: 5.
+	lostKinds := #(#outcomeUnknown).
 	declared := false.
 	problems := OrderedCollection new
 ]
@@ -60,7 +61,7 @@ TesseraRestorationByChanceTest >> problems [
 { #category : #running }
 TesseraRestorationByChanceTest >> repeats [
 	"How many fences and baselines the log holds beyond the two of each home."
-	^ self controlKinds size - 4
+	^ (self controlKinds count: [ :each | each ~= 107 ]) - 4
 ]
 
 { #category : #running }
@@ -77,9 +78,15 @@ TesseraRestorationByChanceTest >> run [
 	#(1 2) do: [ :home | self assert: (self deliver: #replenish: with: #(5) token: 'r1' as: alice home: home at: self leader) isCommitted ].
 	self backUp.
 	#(1 2) do: [ :home | self assert: (self deliver: #replenish: with: #(5) token: 'r2' as: alice home: home at: self leader) isCommitted ].
-	self restore.
+	number \\ 3 = 0
+		ifTrue: [ self restore ]
+		ifFalse: [ self restoreReading: (number \\ 3 = 1 ifTrue: [ #(1 2 3) ] ifFalse: [ #(1 3) ]) ].
 	dave := self sessionOf: 'dave'.
-	self runFor: (self minutes: 10).
+	number \\ 3 = 0
+		ifTrue: [ self runFor: (self minutes: 10) ]
+		ifFalse: [
+			counts := Array new: 2 withAll: 10.
+			lostKinds := #(#outcomeUnknown #closedSession) ].
 	fresh := (1 to: 40) collect: [ :i | self round: i ].
 	self fault: #(#heal) asReadOnlyCopy.
 	away copy do: [ :each | self fault: { #restart. each } asReadOnlyCopy ].
@@ -89,6 +96,11 @@ TesseraRestorationByChanceTest >> run [
 	declared ifFalse: [ problems add: 'no baseline' ].
 	#(1 2) do: [ :home |
 		(self ask: 'r1' as: alice home: home at: self leader) = #committed ifFalse: [ problems add: 'r1 at home ' , home printString ] ].
+	number \\ 3 = 0 ifFalse: [
+		self reconcile.
+		#(1 2) do: [ :home |
+			(self ask: 'r2' as: alice home: home at: self leader) = #committed ifFalse: [ problems add: 'r2 at home ' , home printString ].
+			(self ask: 'x' as: alice home: home at: self leader) = #closedSession ifFalse: [ problems add: 'x at home ' , home printString ] ] ].
 	fresh do: [ :each | each notNil ifTrue: [ self settle: each ] ].
 	#(1 2) do: [ :home | self checkHome: home ]
 ]
@@ -105,7 +117,9 @@ TesseraRestorationByChanceTest >> round: aNumber [
 		self check: (self ask: 'r1' as: alice home: home at: node) in: #(#committed #outcomeUnknown) of: 'r1' round: aNumber.
 		^ nil ].
 	(dice nextBelow: 3) = 0 ifTrue: [
-		self check: (self ask: (#('r2' 'x') at: (dice nextBelow: 2) + 1) as: alice home: home at: node) in: #(#outcomeUnknown) of: 'a lost key' round: aNumber.
+		self check: (self ask: 'x' as: alice home: home at: node) in: lostKinds of: 'a key never sent' round: aNumber.
+		self check: (self ask: 'r2' as: alice home: home at: node) in: (number \\ 3 = 0 ifTrue: [ #(#outcomeUnknown) ] ifFalse: [ #(#committed #outcomeUnknown) ]) of: 'a key after the backup' round: aNumber.
+		number \\ 3 = 0 ifFalse: [ self reconcile ].
 		^ nil ].
 	token := 'd' , aNumber printString.
 	^ { token. home. self ask: token as: dave home: home at: node }
