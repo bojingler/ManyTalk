@@ -28,7 +28,7 @@ TesseraUnjudgedVotersTest >> testEntriesThatNobodyCanJudgeAreSaid [
 	self keep: #(2).
 	words := self lineOf: (self read: #(2)) account.
 	self assert: (words includesSubstring: 'the old voters read show nothing committed beyond the file given') description: words.
-	self assert: (words includesSubstring: 'ENTRIES THROUGH ' , self last printString , ' STAND IN A LOG THAT WAS READ, AND NOBODY CAN SAY WHETHER THEY WERE COMMITTED: another of the old voters could.') description: words.
+	self assert: (words includesSubstring: 'ENTRIES THROUGH ' , self last printString , ' STAND IN A LOG THAT WAS READ, AND NOBODY CAN SAY WHETHER THEY WERE COMMITTED: another of the old voters could, or a later copy of one.') description: words.
 	self keep: #(2 3).
 	words := self lineOf: (self read: #(2 3)) account.
 	self assert: (words includesSubstring: 'the state after entry ' , self last printString) description: words.

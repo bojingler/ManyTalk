@@ -434,7 +434,9 @@ TesseraHomeUnderAFenceTest >> testTheOpenSessionsAreTold [
 		TesseraHomeEntries retiredRangeHome: 1 low: 1001 high: 1004 admitted: #().
 		self fencedThrough: 1010.
 		TesseraHomeEntries reconciledHome: 1 lineage: 2 kind: 2 issuer: 1 content: { { 1. 1000 }. { 1007. 1007 } } evidence: self evidence }.
-	self assert: (replica openRuns collect: [ :each | each asArray ]) asArray equals: { { 1005. 1006 }. { 1008. 1010 } }
+	self assert: (replica openRuns collect: [ :each | each asArray ]) asArray equals: { { 1005. 1006 }. { 1008. 1010 } }.
+	self assert: ((TesseraHome first: 2 of: { { 1. 3 }. { 5. 5 }. { 7. 7 }. { 9. 20 } }) collect: [ :each | each asArray ]) asArray equals: { { 1. 3 }. { 5. 20 } }.
+	self assert: (TesseraHome first: 2 of: { { 1. 3 }. { 5. 5 } }) equals: { { 1. 3 }. { 5. 5 } }
 ]
 
 { #category : #tests }

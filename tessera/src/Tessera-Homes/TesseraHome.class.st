@@ -4471,11 +4471,18 @@ TesseraHome >> carryOut: someBytes [
 
 { #category : #restoration }
 TesseraHome >> openRuns [
-	"The sessions issued before my lineage under which an unfamiliar key is OutcomeUnknown still (isIncompleteSession:), as runs, the first thousand of them."
+	"The sessions issued before my lineage under which an unfamiliar key is OutcomeUnknown still (isIncompleteSession:), as runs. Where they are more than a hundred thousand, which a frame would hardly hold, the last one covers all that follow: whoever asks whether nothing is open is never told so falsely."
 	| runs |
 	recovery isNil ifTrue: [ ^ #() ].
 	runs := (recovery incompleteRuns difference: self retiredRuns) tce.
-	^ runs size > 1000 ifTrue: [ runs copyFrom: 1 to: 1000 ] ifFalse: [ runs ]
+	^ self class first: 100000 of: runs
+]
+
+{ #category : #restoration }
+TesseraHome class >> first: aCount of: someRuns [
+	"someRuns, ascending, as aCount runs at most that cover them all."
+	someRuns size <= aCount ifTrue: [ ^ someRuns ].
+	^ (someRuns copyFrom: 1 to: aCount - 1) copyWith: { (someRuns at: aCount) first. someRuns last last }
 ]
 
 { #category : #restoration }

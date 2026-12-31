@@ -8,18 +8,25 @@ I am a plain object without actor, clock or wire."
 Class {
 	#name : #TesseraReconciliation,
 	#superclass : #IdentityObject,
-	#instVars : [ 'backup', 'verdicts', 'origin', 'configurations', 'homes', 'recovered', 'ended' ],
+	#instVars : [ 'backup', 'verdicts', 'origin', 'configurations', 'homes', 'recovered', 'ended', 'limit' ],
 	#category : 'Tessera-Recovery'
 }
 
 { #category : #'instance creation' }
 TesseraReconciliation class >> of: aBackup verdicts: someVerdicts lineage: aLineage group: aGroup configurations: someConfigurations [
 	"someVerdicts judge the voters of group aGroup of lineage aLineage: the group that aBackup was made of, or one that began from it, where a lineage is given up before a backup of its own was made (TesseraVerdicts class of:mechanism:beganAt:). TesseraEvidenceConflict where aBackup and the voters contradict each other, and where someConfigurations leave out a home that they show."
-	^ self new setBackup: aBackup verdicts: someVerdicts origin: { aLineage. aGroup } configurations: someConfigurations asArray
+	^ self of: aBackup verdicts: someVerdicts lineage: aLineage group: aGroup configurations: someConfigurations through: nil
+]
+
+{ #category : #'instance creation' }
+TesseraReconciliation class >> of: aBackup verdicts: someVerdicts lineage: aLineage group: aGroup configurations: someConfigurations through: anIndexOrNil [
+	"The same through anIndexOrNil and no further, though more is shown: the state that an earlier reconciliation brought back, whose file was lost, is made again so, byte for byte."
+	^ self new setBackup: aBackup verdicts: someVerdicts origin: { aLineage. aGroup } configurations: someConfigurations asArray through: anIndexOrNil
 ]
 
 { #category : #initialization }
-TesseraReconciliation >> setBackup: aBackup verdicts: someVerdicts origin: aPair configurations: someConfigurations [
+TesseraReconciliation >> setBackup: aBackup verdicts: someVerdicts origin: aPair configurations: someConfigurations through: anIndexOrNil [
+	limit := anIndexOrNil.
 	backup := aBackup.
 	verdicts := someVerdicts withWitness: aBackup description position.
 	origin := (verdicts voters anySatisfy: [ :each | each isRead ]) ifTrue: [ aPair ] ifFalse: [ { aBackup description lineage. aBackup description group } ].
@@ -140,8 +147,8 @@ TesseraReconciliation >> reachOf: anImage [
 	"The last index through which every entry after the image is at hand, or -1 where that is before the image's last cut: its homes would not all be of one position."
 	| var index |
 	index := anImage first.
-	[ (self entryAt: index + 1) notNil ] whileTrue: [ index := index + 1 ].
-	^ index >= (anImage at: 2) ifTrue: [ index ] ifFalse: [ -1 ]
+	[ (limit isNil or: [ index < limit ]) and: [ (self entryAt: index + 1) notNil ] ] whileTrue: [ index := index + 1 ].
+	^ (index >= (anImage at: 2) and: [ limit isNil or: [ index <= limit ] ]) ifTrue: [ index ] ifFalse: [ -1 ]
 ]
 
 { #category : #recovering }

@@ -237,6 +237,27 @@ TesseraRestorerTest >> testTheListOfFindingsIsToldPageByPage [
 	self should: [ restorer decided: '00' of: 2 home: 7 because: 'x' ] raise: TesseraAuthorityRefused
 ]
 
+{ #category : #tests }
+TesseraRestorerTest >> testWhyASessionStaysOpenIsTold [
+	"Four reasons, each with its own sessions: another lineage's, a home that holds other requests, results that the old group had thrown away, and none of these."
+	| stream told runs |
+	runs := [ :some | TesseraIdRuns fromRuns: some ].
+	stream := WriteStream on: String new.
+	TesseraToldRestorer new
+		putOpen: (runs value: { { 3. 3 }. { 11. 14 }. { 20. 30 } })
+		doubtful: (runs value: { { 12. 12 }. { 40. 40 } })
+		discarded: (runs value: { { 12. 13 } })
+		by: (TesseraStatedReport new sessions: (runs value: { { 10. 25 } }))
+		isWhole: true
+		on: stream.
+	told := (stream contents collect: [ :each | each isSeparator ifTrue: [ Character space ] ifFalse: [ each ] ]).
+	self assert: (told includesSubstring: 'since no old voter that was read shows which of them ran: requests of before under the sessions 11, 14, 20 to 25 ') description: told.
+	self assert: (told includesSubstring: 'since the old group had closed them or thrown results of theirs away: those under the sessions 13 ') description: told.
+	self assert: (told includesSubstring: 'since this home holds other requests under them than the old voters show: those under the sessions 12 ') description: told.
+	self assert: (told includesSubstring: '(settle:lineage:from:reading:like:): those under the sessions 3, 26 to 30 ') description: told.
+	self deny: (told includesSubstring: 'every request of before is answered') description: told
+]
+
 { #category : #helpers }
 TesseraRestorerTest >> newGroup [
 	^ { { 2. #('node-4' 'node-5' 'node-6'). TesseraTce hexOf: digest } }
@@ -342,7 +363,7 @@ TesseraRestorerTest >> testNobodyElseTakesAStep [
 	node := self channelOf: store.
 	size := authority journal size.
 	steps := {
-		{ #reserve. { 1. #() } }. { #makeIssuer. nil }. { #beginIssuer. nil }. { #fence. { 1. 2 } }. { #recover. { 2. 2. #[1]. 1 } }.
+		{ #reserve. { 1. #() } }. { #makeIssuer. nil }. { #beginIssuer. nil }. { #fence. { 1. 2 } }. { #recover. { 2. 2. #[1]. 1. #[2] } }.
 		{ #declare. { 2. #() } }. { #destroy. digest }. { #standing. nil }. { #keep. { 1. 1. #[1]. 0. nil } }. { #settle. { 1. 1. #[1]. #[2] } } }.
 	steps do: [ :each |
 		self assert: (self step: each first argument: each last on: ops) equals: 'this caller is not authorized to order a restoration'.
@@ -527,7 +548,7 @@ TesseraRestorerTest >> testTheOperatorIsToldWhatStandsAfterARecovery [
 	chief := self restorerOver: (self nextNamed: 'chief' roles: nil).
 	loop letPass: 20000000.
 	chief step: #keep argument: { 1. 1. 'node-2' utf8Encoded. 2. digest } key: #[1].
-	chief step: #recover argument: { 2. 2. (self recoveredThrough: 9) bytes. 1 }.
+	chief step: #recover argument: { 2. 2. (self recoveredThrough: 9) bytes. 1. TesseraLineages digestOfRows: (authority lineages keptOf: 1) }.
 	words := [ chief standing ] on: Error do: [ :e | e return: 'standing failed: ' , e class name , ' ' , (e messageText ifNil: [ '' ]) ].
 	self assert: (words beginsWith: 'lineage 1, fenced') description: words
 ]

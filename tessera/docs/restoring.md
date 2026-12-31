@@ -67,7 +67,10 @@ begin. It does not know what the homes were told: for that run step 10 again.
 - **`accepting: #('next-3')`** goes ahead without a machine that never began. It cannot begin later, so the group has no spare from then on: the
   next machine that is lost ends it. Use it only where that machine cannot be had.
 - **To begin again,** with another backup or other machines, reserve another lineage in place of the present one: `reserve: … lineage: 2`, and so on from
-  step 3. The wait begins again only where the new nodes had leases already. The old machines that you keep are asked for as before.
+  step 3. The wait begins again only where the new nodes had leases already. Every old machine that holds more than the backup is asked for again, those
+  of lineage 2 too.
+- **Where the chosen backup's file is gone** before the group serves, say so: `destroyed: '<digest>'`, as `standing` gives it. No machine begins with it any more, and another lineage can be
+  reserved with a backup that is left, even one that lacks a home. That home is lost then, unless an old machine shows it.
 
 ### After the old group has ended
 
@@ -80,9 +83,9 @@ If a step ends with `the identity authority did not answer`, look at the authori
 
 ## The disks of the old machines
 
-Each one that you can still read may hold what was done after the backup, and helps the homes to say of a request that it never ran. All three settle
-everything. Two settle nearly everything: what one of them has at the very end of its log and nobody knew to be done stays open. One alone brings back
-what it knew to be done, and no more.
+Each one that you can still read may hold what was done after the backup, and helps the homes to say of a request that it never ran. Two or three
+settle nearly everything: what stands at the very end of a log, and what nobody had noted to be done before the machines stopped, stays open. One alone
+brings back what it knew to be done, and no more.
 
 - **Do not start an old node again.** It would write into its data, and they count for nothing then. A node of the old group gets no lease any more and
   serves nobody.
@@ -104,14 +107,15 @@ what it knew to be done, and no more.
 ```
 
 `recover:` writes a file, `g2.l2.recovered.…`, and says its name: the new nodes begin from that one, and no longer from the backup. Where the old machines show no
-more than the backup, it says so, and they begin from the backup. **Keep that file** beside the backup. If it is lost, the same call with the same
-copies writes it again.
+more than the backup, it says so, and they begin from the backup. **Keep that file** beside the backup. If it is lost, the same call with copies
+that show what it held writes it again.
 
 - **One more disk turns up before a node has begun:** `keep:` it, and run `recover:` again from the file that it wrote, with every kept machine in `reading:`.
 - **One turns up after that:** go on, and use it in step 10. The new nodes begin with what the first one began with.
-- **The old machines contradict each other:** the step says which, by name. One of them was started again or is an older copy. Say `lost:` of that one.
-- **Two attempts:** where voters of two lineages are kept, the group can go on from one of them. `recover:` asks you to name it
-  (`recover:lineage:from:reading:like:`); what the others show can be listed later.
+- **The old machines contradict each other or the backup:** the step says so and names them. One of them was started again or is an older copy. Find out which, and say `lost:` of that one.
+- **Two attempts:** where machines of two lineages are kept, the group can go on from one of them. `recover:` asks you to name it
+  (`recover:lineage:from:reading:like:`), once you have said of every machine of both what became of it. What the others show can be listed later: step 10 with
+  `settle:lineage:from:reading:like:` says which file it needs for that, the last state that both histories have in common.
 
 Reading two old machines with full logs of 48 MiB and a backup of the same took 25 seconds and 1.4 GB with `--heap-limit 1G`, and carrying out again
 what the logs hold took 17 seconds for 10,000 requests, measured on a Linux machine.

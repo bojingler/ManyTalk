@@ -4,7 +4,7 @@ I conclude nothing where something is left open that the operator can settle: a 
 Class {
 	#name : #TesseraGroupRecovery,
 	#superclass : #IdentityObject,
-	#instVars : [ 'group', 'standing', 'disk', 'backup', 'old', 'voters', 'reconciliation', 'path', 'isAgain', 'issuer', 'base' ],
+	#instVars : [ 'group', 'standing', 'disk', 'backup', 'old', 'voters', 'reconciliation', 'path', 'issuer', 'base', 'wasLost' ],
 	#category : 'Tessera-Node'
 }
 
@@ -29,21 +29,76 @@ TesseraGroupRecovery >> issuedIn: aLineage [
 
 { #category : #recovering }
 TesseraGroupRecovery >> from: aFileName reading: someDirectories homes: someConfigurations [
-	"aFileName is the file that holds the state of the old group on which the present one rests (base), or the one before that, where the file that I wrote then was lost: the same voters bring back the same bytes. someDirectories are { the old machine's name -> its node's directory } of each voter that is kept; someConfigurations are the homes', in the present lineage. write puts what I bring back into a file."
+	"aFileName is the file of base, the last state that the present group and the old one have in common: what the group began from, where that is a state of the old one, and otherwise the state from which the old one, too, had gone on. An earlier file of the same history will do where base was itself brought back from old voters and these ones show it: it is made again then, and written. someDirectories are { the old machine's name -> its node's directory } of each voter that is kept; someConfigurations are the homes', in the present lineage. write puts what I bring back into a file."
+	| given |
 	self checkWait.
-	backup := (TesseraBackupFile on: disk at: aFileName) backup.
-	base := self baseOf: self issuer.
-	isAgain := backup description digest ~= base last.
-	old := { self issuer. base first }.
+	given := (TesseraBackupFile on: disk at: aFileName) backup.
+	old := { self issuer. self oldGroup }.
+	base := self origins partingOf: old from: self present.
+	base isNil ifTrue: [ ^ self refuse: 'nothing of lineage ' , old first printString , ' went into group ' , group printString ].
 	voters := self votersIn: someDirectories.
-	reconciliation := TesseraReconciliation
-		of: backup
-		verdicts: self verdicts
-		lineage: old first
-		group: old last
-		configurations: someConfigurations.
-	(isAgain and: [ self recovered description digest ~= base last ]) ifTrue: [
-		^ self refuse: 'group ' , group printString , ' rests neither on what ' , aFileName , ' holds nor on what these voters show beyond it, but on ' , (TesseraTce hexOf: base last) ].
+	wasLost := given description digest ~= base last.
+	backup := wasLost ifTrue: [ self baseFrom: given in: aFileName homes: someConfigurations ] ifFalse: [ given ].
+	reconciliation := self reconcile: backup homes: someConfigurations through: nil
+]
+
+{ #category : #private }
+TesseraGroupRecovery >> reconcile: aBackup homes: someConfigurations through: anIndexOrNil [
+	"Where the voters contradict each other, or the backup, one of them is not what was recorded, and nobody can say here which: the operator is told who is who, and records the wrong one as lost."
+	| names |
+	names := (1 to: voters size) inject: '' into: [ :words :i | words , (i = 1 ifTrue: [ '' ] ifFalse: [ ', ' ]) , 'voter ' , i printString , ' is ' , (self machineAt: i) ].
+	^ [ TesseraReconciliation
+			of: aBackup
+			verdicts: (TesseraVerdicts of: voters mechanism: 3 beganAt: self beganAt)
+			lineage: old first
+			group: old last
+			configurations: someConfigurations
+			through: anIndexOrNil ]
+		on: TesseraEvidenceConflict
+		do: [ :e | self refuse: e messageText , ' (' , names , '). Find out which of them was started again, or is an older copy, and say of that one: lost:of:lineage:' ]
+]
+
+{ #category : #private }
+TesseraGroupRecovery >> baseFrom: aBackup in: aFileName homes: someConfigurations [
+	"base, made again from an earlier state of its history and what the voters show. The digest tells whether it is the very same."
+	| var again its |
+	its := { aBackup description lineage. aBackup description group. aBackup description position first. aBackup description digest }.
+	((self isOfOld: base) and: [ self origins doesState: base goOnFrom: its ]) ifTrue: [
+		again := (self reconcile: aBackup homes: someConfigurations through: (base at: 3)) recovered.
+		again description digest = base last ifTrue: [ ^ again ] ].
+	^ self refuse: 'the file that is needed holds ' , (TesseraTce hexOf: base last) , ', the state of lineage ' , base first printString , ' after entry ' , (base at: 3) printString
+		, ': it is what group ' , group printString , ' and lineage ' , old first printString , ' have in common. ' , aFileName , ' holds the one after entry ' , (its at: 3) printString , ' of lineage ' , its first printString , ', and these voters do not lead from there to it'
+]
+
+{ #category : #private }
+TesseraGroupRecovery >> isOfOld: aState [
+	^ aState first = old first and: [ (aState at: 2) = old last ]
+]
+
+{ #category : #private }
+TesseraGroupRecovery >> origins [
+	"How the logs of the deployment's groups come out of each other, as the authority tells it."
+	| rows |
+	rows := OrderedCollection new.
+	(standing at: 10) do: [ :lineage | (lineage at: 3) do: [ :each | rows add: { lineage first. each first. each last ifNotNil: [ :origin | { origin first. origin at: 2. each at: 2. origin last } ] } ] ].
+	(standing at: 11) do: [ :each | rows add: { standing first. each first. (each at: 2) ifNotNil: [ :origin | { origin first. origin at: 2. each at: 5. origin last } ] } ].
+	^ TesseraOrigins of: rows
+]
+
+{ #category : #private }
+TesseraGroupRecovery >> present [
+	"The state that my group begins from (TesseraOrigins)."
+	| its origin |
+	its := (standing at: 11) detect: [ :each | each first = group ] ifNone: [ ^ self refuse: 'lineage ' , standing first printString , ' has no group ' , group printString ].
+	origin := (its at: 2) ifNil: [ ^ self refuse: 'group ' , group printString , ' begins from no backup' ].
+	^ { origin first. origin at: 2. its at: 5. origin last }
+]
+
+{ #category : #private }
+TesseraGroupRecovery >> oldGroup [
+	"The number of the group of the old lineage that has a history in common with mine."
+	^ (((self fenced: self issuer) at: 3) detect: [ :each | (self origins partingOf: { self issuer. each first } from: self present) notNil ] ifNone: [
+		^ self refuse: 'no group of lineage ' , self issuer printString , ' has anything in common with group ' , group printString ]) first
 ]
 
 { #category : #accessing }
@@ -98,8 +153,16 @@ TesseraGroupRecovery >> endedAt: aHome [
 
 { #category : #private }
 TesseraGroupRecovery >> since [
-	"The state that the group has gone on from, where these voters show more than that; nil where it began with all that they show."
-	^ (self goesFurther and: [ isAgain not ]) ifTrue: [ backup ] ifFalse: [ nil ]
+	"The state that the present group has of the old one, where these voters show more than that; nil where it has all that they show."
+	^ self goesFurther ifTrue: [ backup ] ifFalse: [ nil ]
+]
+
+{ #category : #settling }
+TesseraGroupRecovery >> discardedAt: aHome [
+	"The sessions of endedAt:, as runs: the old group had closed them, or thrown a result of theirs away, so that nobody can settle them though a voter shows that something ran."
+	| ended |
+	ended := self endedAt: aHome.
+	^ ended first inject: (TesseraIdRuns fromRuns: ended last) into: [ :runs :each | runs union: (TesseraIdRuns from: each first to: each first) ]
 ]
 
 { #category : #private }
@@ -189,12 +252,18 @@ TesseraGroupRecovery >> account [
 				nextPutAll: ' of lineage '; print: old first;
 				nextPutAll: ', '; print: self gain;
 				nextPutAll: ' entries beyond the backup. Take that file to each of its machines (beginningFrom:)' ]
-		ifFalse: [ stream nextPutAll: 'the old voters read show nothing committed beyond the file given, which goes through entry '; print: through; nextPutAll: ': group '; print: group; nextPutAll: ' begins from it' ].
+		ifFalse: [
+			wasLost ifTrue: [ stream nextPutAll: path; nextPutAll: ' was made again. ' ].
+			stream nextPutAll: 'the old voters read show nothing committed beyond the file given, which goes through entry '; print: through; nextPutAll: ': group '; print: group; nextPutAll: ' begins from it' ].
 	stream cr.
 	self unjudged > through ifTrue: [
 		stream
 			nextPutAll: 'ENTRIES THROUGH '; print: self unjudged;
-			nextPutAll: ' STAND IN A LOG THAT WAS READ, AND NOBODY CAN SAY WHETHER THEY WERE COMMITTED: another of the old voters could. Look for one before a machine begins'; cr ].
+			nextPutAll: ' STAND IN A LOG THAT WAS READ, AND NOBODY CAN SAY WHETHER THEY WERE COMMITTED';
+			nextPutAll: ((voters allSatisfy: [ :each | each mayLack ])
+				ifTrue: [ ', though every old voter was read: they stopped before one of them had recorded it' ]
+				ifFalse: [ ': another of the old voters could, or a later copy of one. Look for it before a machine begins' ]);
+			cr ].
 	reconciliation isWhole ifFalse: [
 		stream
 			nextPutAll: 'ENTRIES THROUGH '; print: reconciliation verdicts committedThrough;
@@ -222,14 +291,6 @@ TesseraGroupRecovery >> rowOf: aLineage [
 ]
 
 { #category : #private }
-TesseraGroupRecovery >> originOf: aGroup in: aLineage [
-	"What a group of the present lineage began from, { the lineage. the group. the digest } of a registered backup or a recovered state."
-	| its |
-	its := (standing at: 11) detect: [ :each | each first = aGroup ] ifNone: [ ^ self refuse: 'lineage ' , aLineage printString , ' has no group ' , aGroup printString ].
-	^ (its at: 2) ifNil: [ self refuse: 'group ' , aGroup printString , ' begins from no backup' ]
-]
-
-{ #category : #private }
 TesseraGroupRecovery >> issuer [
 	(standing at: 10) isEmpty ifTrue: [ ^ self refuse: 'no lineage is fenced' ].
 	^ issuer ifNil: [ ((standing at: 3) select: [ :each | (each at: 3) notNil and: [ each at: 4 ] ]) last first ]
@@ -239,21 +300,6 @@ TesseraGroupRecovery >> issuer [
 TesseraGroupRecovery >> fenced: aLineage [
 	"What the authority says of a fenced lineage: { its number. what is kept of its voters. of each of its groups { number. where its log began. { lineage. group. digest } of what it began from, or nil } }."
 	^ (standing at: 10) detect: [ :each | each first = aLineage ] ifNone: [ self refuse: 'lineage ' , aLineage printString , ' is not fenced' ]
-]
-
-{ #category : #private }
-TesseraGroupRecovery >> baseOf: aLineage [
-	"{ the group of aLineage whose voters go on where the present group's past leaves theirs. the digest of the state of it that the present group rests on }. I go back from what my group began from to what that group began from, until I come to a state of aLineage. Where I pass it by, the lineage was given up before a backup of its own was made, and its successor began from what it began from."
-	| var at its |
-	at := self originOf: group in: standing first.
-	[ at first > aLineage ] whileTrue: [
-		at := ((self fenced: at first) at: 3) detect: [ :each | each first = (at at: 2) ].
-		at last isNil ifTrue: [ ^ self refuse: 'nothing of lineage ' , aLineage printString , ' went into group ' , group printString ].
-		at := at last ].
-	at first = aLineage ifTrue: [ ^ { at at: 2. at last } ].
-	its := ((self fenced: aLineage) at: 3) detect: [ :each | each last notNil and: [ each last last = at last ] ] ifNone: [
-		^ self refuse: 'group ' , group printString , ' rests on ' , (TesseraTce hexOf: at last) , ' of lineage ' , at first printString , ', and no group of lineage ' , aLineage printString , ' began from that' ].
-	^ { its first. at last }
 ]
 
 { #category : #private }
@@ -300,25 +346,22 @@ TesseraGroupRecovery >> voter: aNumber recordedAs: aRow in: someDirectories [
 	^ voter
 ]
 
-{ #category : #private }
-TesseraGroupRecovery >> verdicts [
-	"What the voters show together. Where they contradict each other one of them is not what was recorded, and nobody can say here which: the operator is told who is who, and records the wrong one as lost."
-	| names |
-	names := (1 to: voters size) inject: '' into: [ :words :i | words , (i = 1 ifTrue: [ '' ] ifFalse: [ ', ' ]) , 'voter ' , i printString , ' is ' , (self machineAt: i) ].
-	^ [ TesseraVerdicts of: voters mechanism: 3 beganAt: self beganAt ]
-		on: TesseraEvidenceConflict
-		do: [ :e | self refuse: e messageText , ' (' , names , '). Find out which of them was started again, or is an older copy, and say of that one: lost:of:lineage:' ]
-]
-
 { #category : #recovering }
 TesseraGroupRecovery >> write [
-	"Put the state that I brought back into a file, where it goes beyond the one that I was given: whole, and read again before I say so. Its name is new then."
-	| file |
-	self goesFurther ifFalse: [ ^ self ].
-	path := TesseraBackupFile nameOf: 'g' , group printString , '.l' , standing first printString , '.recovered.' through: self recovered description position first.
+	"Put the state that I brought back into a file, where it goes beyond the one that I was given, or was made again: whole, and read again before I say so. Its name is new, or that of the one that was lost."
+	| file state |
+	(self goesFurther or: [ wasLost ]) ifFalse: [ ^ self ].
+	state := self state.
+	path := TesseraBackupFile nameOf: 'g' , group printString , '.l' , standing first printString , '.recovered.' through: state description position first.
 	file := TesseraBackupFile on: disk at: path.
-	file write: self recovered word: #[] credential: #[] madeAt: SystemClock wallMillis.
+	file write: state word: #[] credential: #[] madeAt: SystemClock wallMillis.
 	file check
+]
+
+{ #category : #settling }
+TesseraGroupRecovery >> evidenceOfVoters [
+	"What stands for what the deployment had said of the voters that I read (TesseraLineages digestOfRows:)."
+	^ TesseraLineages digestOfRows: self rows
 ]
 
 { #category : #private }

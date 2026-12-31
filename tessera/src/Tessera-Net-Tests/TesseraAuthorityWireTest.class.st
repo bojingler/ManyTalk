@@ -239,7 +239,7 @@ TesseraAuthorityWireTest >> testTheStepsOfARestoration [
 		{ #makeIssuer. nil. { #[1]. 1 } }.
 		{ #beginIssuer. nil. { #[1]. 1 } }.
 		{ #fence. { 1. 2 }. { 1. { 1 }. { 1. nil }. { 1. -2 } } }.
-		{ #recover. { 2. 2. #[1]. 1 }. { { 2. #[1] }. { 2. 2. #[1] }. { 2. nil. #[1]. 1 }. { 2. 2. 3. 1 }. { 2. 2. #[1]. nil }. { 2. 2. #[1]. #[1] } } }.
+		{ #recover. { 2. 2. #[1]. 1. #[3] }. { { 2. #[1] }. { 2. 2. #[1]. 1 }. { 2. nil. #[1]. 1. #[3] }. { 2. 2. 3. 1. #[3] }. { 2. 2. #[1]. nil. #[3] }. { 2. 2. #[1]. 1. nil }. { 2. 2. #[1]. 1. 3 } } }.
 		{ #confirm. { 2. storage }. { { 2. #[1] }. { nil. storage }. storage } }.
 		{ #show. { 2. storage }. { { 2. digest }. { 2 } } }.
 		{ #declare. { 2. { { 2. #[1] } } }. { { 2. { { 2 } } }. { 2. { { #[1]. 2 } } }. { 2. #[1] } } }.

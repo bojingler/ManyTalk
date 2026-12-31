@@ -352,7 +352,7 @@ TesseraRestorationCase >> recoverReading: someNodes [
 	reconciliation := TesseraReconciliation of: backup verdicts: (TesseraVerdicts of: voters mechanism: 3 beganAt: ((origins at: lineage - 1) ifNil: [ 0 ] ifNotNil: [ :origin | (origin at: 2) first ])) lineage: lineage - 1 group: lineage - 1 configurations: configurations.
 	backup := reconciliation recovered.
 	someNodes isEmpty ifTrue: [ ^ self ].
-	digest := self tell: #recoverGroup:in:from:reading:caller:key: with: { lineage. lineage. backup description bytes. lineage - 1. 'operator' utf8Encoded. { 4. lineage } }.
+	digest := self tell: #recoverGroup:in:from:reading:as:caller:key: with: { lineage. lineage. backup description bytes. lineage - 1. TesseraLineages digestOfRows: ((((self tell: #standingOfLineages with: #()) at: 10) detect: [ :each | each first = (lineage - 1) ]) at: 2). 'operator' utf8Encoded. { 4. lineage } }.
 	self assert: digest equals: backup description digest
 ]
 

@@ -186,7 +186,7 @@ TesseraRestorer >> lost: aName of: aGroup lineage: aLineage [
 
 { #category : #steps }
 TesseraRestorer >> recover: aGroup from: aFileName reading: someDirectories like: aNode [
-	"The new group aGroup begins from what the old voters show beyond its backup (TesseraGroupRecovery). aFileName, the backup's file, and the directories of someDirectories, { the old machine's name -> its node's directory } for each voter that is kept, lie in this process's data directory; aNode is told what the group's nodes are told (TesseraNodeMain), of which I take the homes. It may be asked again, with a voter more, from the file that it named, until a machine of the group has begun; and at any time from the backup's file with the same voters, which writes a file that was lost once more. The voters are those of the lineage that was not read yet; where there are several such, recover:lineage:from:reading:like: names one."
+	"The new group aGroup begins from what the old voters show beyond its backup (TesseraGroupRecovery). aFileName, the backup's file, and the directories of someDirectories, { the old machine's name -> its node's directory } for each voter that is kept, lie in this process's data directory; aNode is told what the group's nodes are told (TesseraNodeMain), of which I take the homes. It may be asked again, with a voter more, from the file that it named, until a machine of the group has begun; and at any time from an earlier file, with voters that show what it lacks: a file that was lost is written once more then. The voters are those of the lineage that was not read yet; where there are several such, recover:lineage:from:reading:like: names one."
 	^ self recover: aGroup lineage: nil from: aFileName reading: someDirectories like: aNode
 ]
 
@@ -200,11 +200,19 @@ TesseraRestorer >> recover: aGroup lineage: anOldLineageOrNil from: aFileName re
 TesseraRestorer >> recover: aGroup lineage: anOldLineageOrNil from: aFileName reading: someDirectories like: aNode on: aDisk trust: aTrust [
 	| what recovery old |
 	what := self step: #standing argument: nil.
+	self checkSaid: aGroup in: what.
 	old := anOldLineageOrNil ifNil: [ self sourceOf: aGroup in: what ].
 	recovery := TesseraGroupRecovery of: aGroup standing: what disk: aDisk.
 	recovery issuedIn: old; from: aFileName reading: someDirectories homes: (self homesOf: aNode trust: aTrust); write.
-	self step: #recover argument: { aGroup. what first. recovery state description bytes. old }.
+	self step: #recover argument: { aGroup. what first. recovery state description bytes. old. recovery evidenceOfVoters }.
 	^ recovery account
+]
+
+{ #category : #private }
+TesseraRestorer >> checkSaid: aGroup in: aStanding [
+	"What is brought back from one lineage may shut out another, so nothing is read before the deployment has said what became of every voter that the group could go on from; the authority refuses it, too."
+	(aStanding at: 11) do: [ :each | (each first = aGroup and: [ (each at: 6) notEmpty ]) ifTrue: [
+		^ TesseraAuthorityRefused new signal: 'nobody said yet what became of ' , (self listOf: ((each at: 6) collect: [ :words | words utf8Decoded ])) , ' (keep:of:lineage:in:as: or lost:of:lineage:): what is brought back now may shut it out' ] ]
 ]
 
 { #category : #private }
@@ -233,7 +241,7 @@ TesseraRestorer >> settle: aGroup from: aFileName reading: someDirectories like:
 
 { #category : #steps }
 TesseraRestorer >> settle: aGroup lineage: aLineageOrNil from: aFileName reading: someDirectories like: aNode [
-	"settle:from:reading:like: for the voters of a lineage that ended earlier, and the sessions that it issued: aFileName is the state of it that went into the lineage after it."
+	"settle:from:reading:like: for the voters of a lineage that ended earlier, and the sessions that it issued: aFileName is the last state that it and the present group have in common; where it is another, I say which one is needed."
 	^ self settle: aGroup lineage: aLineageOrNil from: aFileName reading: someDirectories like: aNode on: self disk trust: connections trust
 ]
 
@@ -266,20 +274,22 @@ TesseraRestorer >> settle: aHome of: aGroup by: aRecovery on: aStream [
 			ifFalse: [ refusals add: (result at: 2) ] ].
 	aStream nextPutAll: 'home '; print: aHome; cr.
 	refusals do: [ :each | aStream nextPutAll: '  NOT ALL OF IT WAS TAKEN: '; nextPutAll: each utf8Decoded; cr ].
-	last isNil ifFalse: [ self putOpen: (TesseraIdRuns fromRuns: (last at: 5)) doubtful: doubtful by: aRecovery isWhole: refusals isEmpty on: aStream ].
+	last isNil ifFalse: [ self putOpen: (TesseraIdRuns fromRuns: (last at: 5)) doubtful: doubtful discarded: (aRecovery discardedAt: aHome) by: aRecovery isWhole: refusals isEmpty on: aStream ].
 	ended := aRecovery endedAt: aHome.
 	self putEnded: ended on: aStream.
 	(last notNil and: [ last last > 0 ]) ifTrue: [ aStream nextPutAll: '  requests that ended after the state that this group began from, and about which nobody has decided: '; print: last last; nextPutAll: ' (late:home:)'; cr ]
 ]
 
 { #category : #private }
-TesseraRestorer >> putOpen: someSessions doubtful: otherSessions by: aRecovery isWhole: aBoolean on: aStream [
+TesseraRestorer >> putOpen: someSessions doubtful: otherSessions discarded: endedSessions by: aRecovery isWhole: aBoolean on: aStream [
 	"Under which sessions of before the home still says of an unfamiliar request that its outcome is unknown, and why."
-	| own differing |
+	| own differing ended |
 	own := someSessions intersection: aRecovery sessions.
 	differing := own intersection: otherSessions.
+	ended := (own difference: differing) intersection: endedSessions.
 	self
-		putRuns: (own difference: differing) runs titled: '  STILL UNKNOWN, since no old voter that was read shows which of them ran: requests of before under the sessions ' on: aStream;
+		putRuns: ((own difference: differing) difference: ended) runs titled: '  STILL UNKNOWN, since no old voter that was read shows which of them ran: requests of before under the sessions ' on: aStream;
+		putRuns: ended runs titled: '  STILL UNKNOWN, since the old group had closed them or thrown results of theirs away: those under the sessions ' on: aStream;
 		putRuns: differing runs titled: '  STILL UNKNOWN, since this home holds other requests under them than the old voters show: those under the sessions ' on: aStream;
 		putRuns: (someSessions difference: aRecovery sessions) runs titled: '  STILL UNKNOWN, and issued by another lineage than the one read now (settle:lineage:from:reading:like:): those under the sessions ' on: aStream.
 	(aBoolean and: [ someSessions isEmpty ]) ifTrue: [ aStream nextPutAll: '  every request of before is answered as what became of it'; cr ]

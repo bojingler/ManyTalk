@@ -8373,3 +8373,20 @@ An independent reader took the repairs of the seventh reading and walked the ope
 - Entries that are shown not committed no longer send the operator to look for another voter, and voters that contradict each other are named by their machines.
 - **The guide** says now how a step is run, what the operator's machine does after the fence, that callers keep their names, which files to keep and for how long, and what cannot be undone.
 - **The simulated restorations say what became of the old voters,** and name the storages of their voters, so that they go through the authority's rules like real ones. Until now they had read voters that they had said were lost.
+
+## Implementation notes on a ninth reading: the tree of the logs (TM9, slice 9g8; 2026-12-31)
+
+A third reader took the rules by which a restored group may begin. It found no way by which a request that ran is answered as one that never did, and twelve other points. Five of them had one
+root: the rules went from digest to digest of the backups that groups had begun from, and two backups of one log were strangers to each other. So voters of a lineage that had served were passed over where the next
+one was reserved with an earlier backup, a kept disk could not be read from the backup's file, and two states of one position could make the authority go round for ever.
+
+- **The logs of all groups are one tree** (`TesseraOrigins`). A group that was restored goes on from an entry of an earlier group's log, and two logs are the same up to the entry at which they part. From that alone
+  follows which voters a new group could go on from, and what of theirs it holds already. The authority and the operator's side ask the same class. It is tested against logs that are written out, two hundred
+  deployments by chance. Where a lineage was parted into several groups, only the one with the same homes counts.
+- **Nothing is brought back from one lineage before every voter that the group could go on from was spoken of,** since taking one may shut out another. The step names what stood said of the voters when they were read, and is refused where
+  something else is said now: a disk that turned up during the reading had counted as read.
+- **What two histories have in common is the file that is needed** (`TesseraGroupRecovery from:reading:homes:`), and the refusal names its digest and its entry. Where that state was brought back from old voters and its file is lost,
+  it is made again from an earlier one, byte for byte, and written. So the voters of a lineage that was not gone on from can be listed later.
+- **A chosen backup may be said to be gone** before its lineage serves (`destroyed:`). There had been no way on where it held a home that no other backup holds.
+- **The open sessions that a home tells cover all of them,** however many; they had been cut after a thousand runs, and a body could have been given up behind that.
+- The operator reads why a session stays open where the old group had thrown the results away, that nobody is to be looked for where every voter was read, and the names of voters that contradict the backup.

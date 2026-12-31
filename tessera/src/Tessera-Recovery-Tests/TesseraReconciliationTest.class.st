@@ -49,6 +49,11 @@ TesseraReconciliationTest >> voter: aNode after: aBase committed: anIndex copies
 
 { #category : #fixtures }
 TesseraReconciliationTest >> reconcile: aBackup with: aVoter [
+	^ self reconcile: aBackup with: aVoter through: nil
+]
+
+{ #category : #helpers }
+TesseraReconciliationTest >> reconcile: aBackup with: aVoter through: anIndexOrNil [
 	"Voters 1 and 2 left what aVoter answers for each, voter 3 is lost."
 	^ TesseraReconciliation
 		of: aBackup
@@ -56,6 +61,7 @@ TesseraReconciliationTest >> reconcile: aBackup with: aVoter [
 		lineage: 1
 		group: 1
 		configurations: configurations
+		through: anIndexOrNil
 ]
 
 { #category : #fixtures }
@@ -81,6 +87,23 @@ TesseraReconciliationTest >> testTheStateIsTheSameWhateverItWasMadeFrom [
 	self assert: found first recovered description position equals: { self last. self term }.
 	self assert: found first recovered copies first last = (self stateOf: 1).
 	self assert: found first isWhole
+]
+
+{ #category : #tests }
+TesseraReconciliationTest >> testAnEarlierStateIsMadeAgain [
+	"The state after the last entry but one, made while the voters showed no more; and made again when they show another entry and voter 2 has checkpoints beyond it: byte for byte the same. Without the bound it is the later one."
+	| first then again |
+	first := self backupThrough: (copies last at: 2).
+	then := self reconcile: first with: [ :node | self voter: node after: 0 committed: self last - 1 copies: #() ].
+	self assert: then recovered description position first equals: self last - 1.
+	again := [ :limit | (self
+		reconcile: first
+		with: [ :node | node = 2
+			ifTrue: [ self voter: 2 after: self last committed: self last copies: { self copyOf: 1 at: self last. self copyOf: 2 at: self last } ]
+			ifFalse: [ self voter: node after: 0 committed: self last copies: #() ] ]
+		through: limit) recovered description ].
+	self assert: (again value: self last - 1) digest equals: then recovered description digest.
+	self assert: (again value: nil) position first equals: self last
 ]
 
 { #category : #tests }

@@ -65,7 +65,7 @@ TesseraRestorationDesk >> carryOut: aName with: anArgument key: aKey by: aCaller
 	aName == #makeIssuer ifTrue: [ ^ (self filesOf: [ :steps | steps makeNextIssuerBy: authority ]) utf8Encoded ].
 	aName == #beginIssuer ifTrue: [ ^ (self filesOf: [ :steps | steps beginNextIssuerBy: authority ]) utf8Encoded ].
 	aName == #fence ifTrue: [ ^ self fence: anArgument first for: anArgument last caller: aCaller key: aKey on: aChannel ].
-	aName == #recover ifTrue: [ ^ authority recoverGroup: anArgument first in: (anArgument at: 2) from: (anArgument at: 3) reading: anArgument last caller: aCaller key: aKey ].
+	aName == #recover ifTrue: [ ^ authority recoverGroup: anArgument first in: (anArgument at: 2) from: (anArgument at: 3) reading: (anArgument at: 4) as: anArgument last caller: aCaller key: aKey ].
 	aName == #declare ifTrue: [ ^ authority declareBaselineOf: anArgument first accepting: anArgument last caller: aCaller key: aKey ].
 	aName == #settle ifTrue: [ ^ self settle: (anArgument at: 3) as: anArgument last home: (anArgument at: 2) group: anArgument first by: aCaller ].
 	aName == #keep ifTrue: [ ^ authority keep: (anArgument at: 3) of: (anArgument at: 2) in: anArgument first as: (anArgument at: 4) digest: anArgument last caller: aCaller key: aKey ].

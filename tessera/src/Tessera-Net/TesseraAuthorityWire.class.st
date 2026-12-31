@@ -367,7 +367,7 @@ TesseraAuthorityWire class >> nameOfStep: aName [
 
 { #category : #restoring }
 TesseraAuthorityWire class >> stepRequest: aName argument: anArgument key: aKey [
-	"[13, step, argument, key]. The argument: { description. statement. credential } of a backup for register; { lineage. groups } for reserve, each group { number. machines. digest }; { lineage. the one reserved } for fence; { group. lineage. description. the old lineage whose voters were read } for recover; { group. storage } for confirm and show, whose machine the channel names; { lineage. places } for declare, each place { group. machine }; a lineage for surrender; a digest for destroy; { lineage. group. machine. kind. digest or nil } for keep; { group. home. the order's bytes. what tells this asking from another } for settle, answered with the home's result or nil; { group. nil, or { home. the order's digest. its result's bytes } } for orders, answered with { home. the next order's bytes } or nil; nil for the others. The key is an operator's (§6.3), and empty where a machine asks."
+	"[13, step, argument, key]. The argument: { description. statement. credential } of a backup for register; { lineage. groups } for reserve, each group { number. machines. digest }; { lineage. the one reserved } for fence; { group. lineage. description. the old lineage whose voters were read. a digest of what was said of them then } for recover; { group. storage } for confirm and show, whose machine the channel names; { lineage. places } for declare, each place { group. machine }; a lineage for surrender; a digest for destroy; { lineage. group. machine. kind. digest or nil } for keep; { group. home. the order's bytes. what tells this asking from another } for settle, answered with the home's result or nil; { group. nil, or { home. the order's digest. its result's bytes } } for orders, answered with { home. the next order's bytes } or nil; nil for the others. The key is an operator's (§6.3), and empty where a machine asks."
 	^ TesseraTce encode: { 13. self steps indexOf: aName. anArgument. aKey }
 ]
 
@@ -398,13 +398,13 @@ TesseraAuthorityWire class >> isStep: aStructure [
 			((argument at: 3) class == ByteArray) and: [
 				(#(1 2 4) allSatisfy: [ :each | TesseraTrustRecords isUnsigned: (argument at: each) ]) and: [
 					argument last isNil or: [ argument last class == ByteArray ] ] ] ] ] ].
-	(argument isArray and: [ argument size = ((#(#recover #settle) includes: name) ifTrue: [ 4 ] ifFalse: [ name == #register ifTrue: [ 3 ] ifFalse: [ 2 ] ]) ]) ifFalse: [ ^ false ].
+	(argument isArray and: [ argument size = (name == #recover ifTrue: [ 5 ] ifFalse: [ name == #settle ifTrue: [ 4 ] ifFalse: [ name == #register ifTrue: [ 3 ] ifFalse: [ 2 ] ] ]) ]) ifFalse: [ ^ false ].
 	name == #register ifTrue: [ ^ argument allSatisfy: [ :each | each class == ByteArray ] ].
 	(TesseraTrustRecords isUnsigned: argument first) ifFalse: [ ^ false ].
 	name == #orders ifTrue: [ ^ argument last isNil or: [ self isResult: argument last ] ].
 	(#(#recover #settle) includes: name) ifTrue: [
 		((TesseraTrustRecords isUnsigned: (argument at: 2)) and: [ (argument at: 3) class == ByteArray ]) ifFalse: [ ^ false ].
-		^ name == #recover ifTrue: [ TesseraTrustRecords isUnsigned: argument last ] ifFalse: [ argument last class == ByteArray ] ].
+		^ argument last class == ByteArray and: [ name == #settle or: [ TesseraTrustRecords isUnsigned: (argument at: 4) ] ] ].
 	name == #fence ifTrue: [ ^ TesseraTrustRecords isUnsigned: argument last ].
 	(#(#confirm #show) includes: name) ifTrue: [ ^ argument last class == ByteArray and: [ argument last size = 16 ] ].
 	argument last isArray ifFalse: [ ^ false ].
