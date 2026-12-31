@@ -100,7 +100,7 @@ Phase 0's one identity authority (§6.4.1) is a process of its own, started befo
 ```sh
 manytalk run --project . \
     --build-dir authority/build --data-dir authority/data \
-    --keys-dir authority/keys --secrets-dir authority/secrets --no-step-limit \
+    --keys-dir authority/keys --secrets-dir authority/secrets --workers 2 --no-step-limit \
     --eval "TesseraAuthorityMain runAuthority: 7400"
 ```
 
@@ -153,7 +153,8 @@ and a test recipient in a process of their own, on a machine admitted in both ro
 ```sh
 manytalk run --project . \
     --build-dir journal/build --data-dir journal/data \
-    --keys-dir journal/keys --secrets-dir journal/secrets --no-step-limit --connect 7400 \
+    --keys-dir journal/keys --secrets-dir journal/secrets --workers 2 --no-step-limit \
+    --connect 7400 \
     --eval "TesseraJournalMain runJournal: 7404 recipient: #idempotent authorityPort: 7400"
 ```
 
@@ -173,7 +174,7 @@ listeners and to ports named when it starts.
 ```sh
 manytalk run --project . \
     --build-dir nodes/1/build --data-dir nodes/1/data \
-    --keys-dir nodes/1/keys --secrets-dir nodes/1/secrets --no-step-limit \
+    --keys-dir nodes/1/keys --secrets-dir nodes/1/secrets --workers 2 --no-step-limit \
     --connect 7402 --connect 7403 --connect 7400 \
     --eval "(TesseraNodeMain node: 1 peerPorts: #(7401 7402 7403) \
             clientPorts: #(7411 7412 7413) authorityPort: 7400) \
@@ -190,6 +191,8 @@ told stands before `; run`, the same for every node: `homes:` for several homes,
 - **The facts are kept**: a node caches them in its data directory (the file `deployment`) and
   starts again from that copy while the authority is down; a damaged copy, or one of another
   deployment, keeps it from starting.
+- **`--workers 2`** for a node, the authority and the journal: all cores but one, the default, bring such a
+  group nothing and cost it twice the computing at rest.
 - **`--no-step-limit`**: a node runs until it is stopped; needed with `--reference` alone, whose runs
   end after 200 million steps.
 - **Scaled intervals, for a gate run only**: `scaled: #(6400000 60000000 12800000)` gives every node

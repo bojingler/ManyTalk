@@ -26,11 +26,14 @@ A node is one `manytalk run` process of the project, started by `TesseraNodeMain
   nothing durably and answers nothing (fencing mechanism 3, §6.4.3).
 
 One loop (`TesseraNodeLoop`) runs the voter, the peer connections, the deadlines and the lease; the
-callers are served beside it, so that whatever a caller does, the voter goes on. Like every
-`manytalk run`, a node uses all cores but one; where several nodes share a machine, give each its
-part with `--workers N`. The home is opened
+callers are served beside it, so that whatever a caller does, the voter goes on. The home is opened
 on whichever node leads first, and every node answers callers once its replica holds the home's
 root.
+
+**Give a node, the authority and the journal two workers** (`--workers 2`), as the examples here do.
+Without the option `manytalk run` uses all cores but one, which brings such a group nothing: on a Linux machine with 32
+processors three nodes and their authority used 31 % of a core at rest, and 17 % with two workers, and a
+request took as long either way. Where many homes on one node compute at the same time, try more.
 
 **An image holds no home.** `manytalk build` ends with an error that names the actor (`cannot save the
 image: actor 'tessera home 1' holds a region …`) where a class-side `initialize` of a project has
@@ -48,7 +51,7 @@ port of its own, once the deployment has its keys (below):
 ```sh
 manytalk run --project tessera --kernel corpus \
     --build-dir authority/build --data-dir authority/data --keys-dir authority/keys \
-    --no-step-limit --eval "TesseraAuthorityMain runAuthority: 7400"
+    --workers 2 --no-step-limit --eval "TesseraAuthorityMain runAuthority: 7400"
 ```
 
 It writes `tessera authority lease <L> ms, margin <M> ms, guard <G> ms`, then
@@ -82,7 +85,7 @@ the machine renews its credential:
 ```sh
 manytalk run --project tessera --kernel corpus \
     --build-dir journal/build --data-dir journal/data --keys-dir journal/keys \
-    --no-step-limit --connect 7400 \
+    --workers 2 --no-step-limit --connect 7400 \
     --eval "TesseraJournalMain runJournal: 7404 recipient: #idempotent authorityPort: 7400"
 ```
 
@@ -403,7 +406,7 @@ when it starts, decision T32):
 ```sh
 manytalk run --project tessera --kernel corpus \
     --build-dir nodes/1/build --data-dir nodes/1/data --keys-dir nodes/1/keys \
-    --no-step-limit --connect 7402 --connect 7403 --connect 7400 \
+    --workers 2 --no-step-limit --connect 7402 --connect 7403 --connect 7400 \
     --eval "(TesseraNodeMain node: 1 peerPorts: #(7401 7402 7403) \
             clientPorts: #(7411 7412 7413) authorityPort: 7400) \
             root: #TesseraStock classes: #(#TesseraStock); run"
@@ -508,7 +511,8 @@ A process is granted each address when it starts: its own with `--listen`, those
 
 ```sh
 manytalk run --project tessera --kernel corpus \
-    --build-dir node/build --data-dir node/data --keys-dir node/keys --no-step-limit \
+    --build-dir node/build --data-dir node/data --keys-dir node/keys \
+    --workers 2 --no-step-limit \
     --listen 192.0.2.2:7401 --listen 192.0.2.2:7411 \
     --connect 192.0.2.1:7401 --connect 192.0.2.3:7401 --connect 192.0.2.1:7400 \
     --eval "(TesseraNodeMain node: 2 \
