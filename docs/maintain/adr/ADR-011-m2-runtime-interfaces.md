@@ -894,7 +894,8 @@ omitted and `OMITTED` set — never silently treated as faithful (§19.8, §19.1
 a schema is delivered descriptively with `TAG := class name`, no payload (§33.3). Causes: the
 corpus `Exception` has no `cause` in M1; the encoder reserves `CAUSES` (bounded by
 `causal_depth`, cycles cut by identity and marked `TRUNCATED`; F-34.3-183) for the M5 export,
-where abort boundaries produce chains. The description is allocated in the producer's context
+where abort boundaries produce chains. (*A cause that is itself a structured operation's failure
+keeps the failures of its children: amendment of 2026-12-31.*) The description is allocated in the producer's context
 with `AllocationClass::Reporting` and tag `VALUE` (read-only: every observer may read it); if
 allocation fails, `Encoded::Minimal` with reason `EncodingExhaustion` goes into the handle's
 `OUTCOME` as a SmallInteger — no allocation, no rejected reference retained (§27.6.4; X-27.6.10-03
@@ -1654,7 +1655,8 @@ reconstruct}` (F). The corpus gained the `Kernel-Shared` protocol, `TransferUnit
   kind in the header syntax, so an element is admissible when it satisfies any kind. A sequence
   longer than `sequence_len` is cut and marked `TRUNCATED` rather than rejected. Causes are
   encoded flat: `CAUSES` of the root holds one description per link up to the limit, each with
-  an empty `CAUSES`; a cycle or an over-long chain sets `TRUNCATED` on the root. A truncated text
+  an empty `CAUSES` (*but for the children's failures of such a link: amendment of 2026-12-31*); a cycle or
+  an over-long chain sets `TRUNCATED` on the root. A truncated text
   is a fresh `String` of `AllocationClass::Application` (the only non-Reporting allocation; the
   value completer is crate-private). `reconstruct` answers `Reconstructed` and never signals;
   `futureValue` (round 2) pushes the `signal` send. `Interpreter::mark_non_resumable` /
@@ -5196,3 +5198,34 @@ these sends have returned, so that it is 0 whenever a worker takes up a process.
 
 Test: `SendMadeAgainTest`, with chains around 16 and of 20,000, some of which end in a wait or are repeated with their
 transaction, and with two that have no end, until a cancellation or a limit of steps ends them.
+
+## Amendment (a cause keeps the failures of its children, 2026-12-31)
+
+A structured operation's failure can be the cause of another failure: that of a parallel collection in the body of a
+scope is the cause of the scope's failure, and a handler may name one as the cause of its own. F.2 encoded the
+failures of children for the outermost exception alone. The description of such a cause had empty `CAUSES`, and
+`TRUNCATED` was false, though §19.11.9 has truncation marked. Who read the outcome learned that the collection had
+failed, and not of what, nor that something was missing.
+
+**The rule** (F.2; ADR-020 F.2 for an abort boundary). Every link of the chain that is a structured operation's
+failure keeps the descriptions that it retains, as the `CAUSES` of its own description. The chain itself stays flat:
+the links are causes of the root.
+
+- **One bound for a description** (§27.6.6, §19.8). The root's own entries come first, all of them. The other links
+  share, the nearest first, what these leave of the entries that one operation retains (`Limits::aggregate_entries`,
+  16). The descriptions that must be made again are one payload together, and `Limits::child_failures` counts them
+  together. So a chain of such failures brings into a description what one of them could bring before.
+- **What is left out is marked where it was lost:** `TRUNCATED` on the description of the link whose entries are
+  missing, and on no other. So is a failure of the operation itself (`StructuredFailure >> operationFailures`), of a
+  link as of the root. It is none of a child's (§10.5), was never among the causes, and was dropped without a word. And
+  so are all children under `FailureDescription of:`, which describes the exception and its causes alone.
+- **What the recipient may hold** is judged for these children as for the root's (§19.11.10): the same function takes a
+  description as it is where the recipient may have all that it holds, and makes it again without the rest.
+- **Exhaustion** ends the export in the minimal record, as before (§27.6.4). The `CAUSES` of a link are one more
+  allocation of the class Reporting, behind the same fault hook.
+
+No layout changes. An export without such a cause allocates nothing more.
+
+Tests: `ChildFailureExportTest`, in the outcome of a process, after a transaction and after a closed child: what a
+cause keeps, the bound and its marks, a reference that the recipient may not have, a failure of the operation itself,
+and a fault at every allocation of the reporting.

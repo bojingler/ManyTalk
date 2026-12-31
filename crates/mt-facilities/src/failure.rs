@@ -53,7 +53,9 @@
 //! `TRUNCATED` (F-34.3-183). In the outcome of a process (§8.9, slice NF1) `CAUSES` goes on beside
 //! that limit with what the failure contains besides: the child failures of a structured failure
 //! ([`Limits::children`]; at an abort boundary too, the module `children`), and last, for a process whose cancellation was under way, a descriptive
-//! one with `#CancellationDescription` as its tag and class name ([`Limits::cancelled`]).
+//! one with `#CancellationDescription` as its tag and class name ([`Limits::cancelled`]). A cause that is a
+//! structured failure has its child failures in the `CAUSES` of its own description
+//! ([`Limits::aggregate_entries`]).
 //!
 //! What the failing process or transaction offered (§19.12.11; ADR-041 H) comes with the exception
 //! ([`Failed`]) and becomes the description's `LAPSED_OFFER`. The module `offers` makes it, with a
@@ -170,7 +172,7 @@ use mt_process::{Failed, Process, RetryWait};
 
 use crate::carry::{Excess, attempt};
 use crate::children::{
-    carried_description, child_failures, description_among_causes, failure_of_body, offer_of_body,
+    ChildFailures, carried_description, description_among_causes, failure_of_body, offer_of_body,
 };
 use crate::offers;
 use crate::projection::Descriptions;
@@ -215,6 +217,10 @@ pub struct Limits {
     pub children: bool,
     /// The child failures one export describes again, on all levels (§27.6.6).
     pub child_failures: usize,
+    /// The child failures that the exception and the structured failures among its causes bring into
+    /// one description together, as many as one of them retains (§27.6.6). The exception's own come
+    /// first, all of them; the causes, in their order, share what they leave.
+    pub aggregate_entries: usize,
 }
 
 impl Default for Limits {
@@ -230,6 +236,7 @@ impl Default for Limits {
             cancelled: false,
             children: false,
             child_failures: 1024,
+            aggregate_entries: mt_ledger::AGGREGATE_ENTRIES,
         }
     }
 }
@@ -1073,6 +1080,7 @@ pub fn encode_placed(
     let mut depth_limit: usize = usize::from(limits.causal_depth);
     let mut position = 0usize;
     let mut withheld = false;
+    let mut nested: Vec<Nested> = Vec::new();
     let mut body = None;
     let mut given = None;
     loop {
@@ -1123,7 +1131,7 @@ pub fn encode_placed(
         }
         // Nothing more is read of an exception that may not be read, its causes neither.
         if encoder.withheld {
-            withheld = position == 0;
+            withheld = true;
             chain_truncated = true;
             break;
         }
@@ -1193,20 +1201,39 @@ pub fn encode_placed(
             })
         });
     }
-    if limits.children && !withheld && conflict.is_none() && matches!(outcome, Ok(Ok(()))) {
+    // The child failures of the exception and then of the causes that were read, in one payload.
+    if conflict.is_none() && matches!(outcome, Ok(Ok(()))) {
+        let read = descriptions.len() - usize::from(withheld);
         let mut encoder = Encoder::new(interp, recipient, limits, placement);
-        let left_out = child_failures(
-            interp,
-            heap,
-            process,
-            &pins,
-            &mut encoder,
-            seen[0],
-            &mut causes,
-        );
+        let mut children = ChildFailures::new(limits);
+        for (k, &exception) in seen[..read].iter().enumerate() {
+            let mut own = Vec::new();
+            let left_out = children.of(
+                interp,
+                heap,
+                process,
+                &pins,
+                &mut encoder,
+                exception,
+                if k == 0 { &mut causes } else { &mut own },
+            );
+            match left_out {
+                Ok(Ok(cut)) if k == 0 => chain_truncated |= cut,
+                Ok(Ok(cut)) if cut || !own.is_empty() => nested.push(Nested {
+                    description: descriptions[k],
+                    causes: own,
+                    cut,
+                }),
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => outcome = Ok(Err(e)),
+                Err(e) => outcome = Err(e),
+            }
+            if encoder.conflict.is_some() || !matches!(outcome, Ok(Ok(()))) {
+                break;
+            }
+        }
         encoder.record_verdicts(process);
         conflict = encoder.conflict;
-        outcome = left_out.map(|left_out| left_out.map(|cut| chain_truncated |= cut));
     }
     if limits.cancelled && conflict.is_none() && matches!(outcome, Ok(Ok(()))) {
         outcome =
@@ -1235,6 +1262,7 @@ pub fn encode_placed(
             &pins,
             &descriptions,
             &causes,
+            &nested,
             chain_truncated,
             placement,
         )
@@ -1416,9 +1444,18 @@ fn cancellation_cause(
     )
 }
 
+/// What the child failures of a structured failure among the exception's causes bring into the
+/// description of that cause: handles of the description and of its own causes, and whether some are
+/// left out.
+struct Nested {
+    description: usize,
+    causes: Vec<usize>,
+    cut: bool,
+}
+
 /// Installs the root's `CAUSES` array — `causes`, in order —, gives every other description this
-/// export built an empty `CAUSES` (the chain is flat: one description per link) and freezes all of
-/// `descriptions`, the root first. `Ok(None)` when a Reporting allocation failed.
+/// export built the causes that `nested` has for it, none of them another link of the chain, which is flat,
+/// and freezes all of `descriptions`, the root first. `Ok(None)` when a Reporting allocation failed.
 #[allow(clippy::too_many_arguments)]
 fn finish_chain(
     interp: &mut Interpreter,
@@ -1427,6 +1464,7 @@ fn finish_chain(
     pins: &Pins,
     descriptions: &[usize],
     causes: &[usize],
+    nested: &[Nested],
     chain_truncated: bool,
     placement: Placement,
 ) -> Result<Option<Oop>, VmError> {
@@ -1434,6 +1472,14 @@ fn finish_chain(
         return Ok(None);
     };
     let causes_h = pins.hold(interp, array);
+    let mut arrays = Vec::with_capacity(nested.len());
+    for link in nested {
+        let len = link.causes.len();
+        let Ok(array) = reporting_array(interp, heap, process, len, placement)? else {
+            return Ok(None);
+        };
+        arrays.push(pins.hold(interp, array));
+    }
     let Ok(empty) = reporting_array(interp, heap, process, 0, placement)? else {
         return Ok(None);
     };
@@ -1445,6 +1491,17 @@ fn finish_chain(
     }
     for &handle in &descriptions[1..] {
         placement.fill(heap, pins.get(interp, handle), fd::CAUSES, empty)?;
+    }
+    for (link, array) in nested.iter().zip(arrays) {
+        let (description, array) = (pins.get(interp, link.description), pins.get(interp, array));
+        for (k, &handle) in link.causes.iter().enumerate() {
+            placement.fill(heap, array, k, pins.get(interp, handle))?;
+        }
+        heap.set_tag(array, Tag::VALUE);
+        placement.fill(heap, description, fd::CAUSES, array)?;
+        if link.cut {
+            placement.fill(heap, description, fd::TRUNCATED, interp.true_object())?;
+        }
     }
     heap.set_tag(array, Tag::VALUE);
     let root = pins.get(interp, descriptions[0]);

@@ -395,6 +395,10 @@ See: ADR-011 C.3–C.4; WS-F2.
   reached from the executor through `Interpreter::set_failure_encoder`, since the encoder lives
   above `mt-interp`. `futureValue` delivers it typed or as `IndependentFailure`; it lives in
   `mt-facilities` with `futureException` and `futureAwaitOutcome`.
+  A structured operation's failure keeps the descriptions of its children's failures among its causes, and
+  so does one that is itself a cause, as that of a collection in a scope's body (the module `children`;
+  ADR-011's amendment of 2026-12-31). One description has as many of them as one operation retains, 16,
+  the outermost failure's first, and marks itself truncated where some are missing.
 - **A child that cannot start.** Once accepted it settles with a minimal failure, whatever kept it from
   starting, and whoever created it goes on (`Interpreter::reason_not_to_start`; §27.6.7): a future, a
   task, a fork, an actor's turn (ADR-011's amendment to C.4). An invocation of a parallel operation

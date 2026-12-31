@@ -392,7 +392,7 @@ After an abort the handler outside receives a reconstruction that cannot be resu
 signals `TransactionBoundaryError`). An application exception arrives as itself only when its class
 header declares a typed escape schema (`#escapeSchema`; not inherited); otherwise the handler
 outside gets a `TransactionFailure`: `tag` (the class name or the schema's tag), `messageText`
-(the tag), `description` (`messageText`, `fieldAt:ifAbsent:`, `isOmitted`, `isTruncated`),
+(the tag), `description` (`messageText`, `fieldAt:ifAbsent:`, `causes`, `isOmitted`, `isTruncated`),
 `isDescriptive`, `reason`, `origin` (`#error` for an `Error`). The same schema decides how a
 failure crosses from a future. The schema's form and kinds: [lessons.md](lessons.md), "Failures
 across an abort".
