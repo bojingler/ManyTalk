@@ -411,11 +411,18 @@ TesseraNodeCaller >> noteReservationsIn: someEntries [
 { #category : #'gate cases' }
 TesseraNodeCaller class >> retirementCaseWithPorts: someClientPorts authorityPort: aPort root: aRootName classes: someNames scaled: someIntervals [
 	"TM4's slice 4g's retirement across processes (§1.5 'Retirement', §1.4 rule 2): alice's request commits, its key is retried until it is answered retiredRequest, without running, and once more under another binding; the nodes run a gate run's scaled intervals { tickMicros. retireMicros. inclusionLagMicros. certificationMicros }, and the committed log every node gives is kept every 100 ms, so that the prefix a qualifying checkpoint lets the nodes drop is fetched before they drop it. With it TM6's slice 6k's session closed at the identity authority and compacted across processes (§1.5 L834, L857 to L882; ending the profile's difference 21): bob, whose session holds one completion, closes it at the authority's process on aPort; the home's leader learns of it from its own request for certification, at the interval someIntervals' fourth names, closes the certified range (closeRange) and, once T_retire has been credited since the range's inclusion and bob's completion is retired, compacts it to a retired range (compactRange). The caller waits for both, the retired key and the retired range, for four times T_retire at most, and writes the history in the format's version 10, its reservation events from the log (noteReservationsIn:)."
-	| caller first bobs bobSession closed deadline var retired var ranged var last again read configuration entries |
+	| caller |
 	caller := self ports: someClientPorts authorityPort: aPort.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
 	(caller sessionsFor: #('alice') within: 60000) ifFalse: [ ^ 'the authority issued no session' ].
 	(caller sessionsFor: #('bob') within: 60000) ifFalse: [ ^ 'the authority issued no session to bob' ].
+	^ self keepingLogWithPorts: someClientPorts authorityPort: aPort during: [ :log | self retirementOf: caller log: log root: aRootName classes: someNames scaled: someIntervals ]
+]
+
+{ #category : #'gate cases' }
+TesseraNodeCaller class >> retirementOf: caller log: aQueue root: aRootName classes: someNames scaled: someIntervals [
+	"What retirementCaseWithPorts:… does once its callers have their sessions; the log comes into aQueue."
+	| first bobs bobSession closed var deadline var retired var ranged var last again read configuration entries |
 	first := caller submit: #replenish: with: #(2) token: 'tm4-retire' as: 'alice' within: 60000.
 	first isNil ifTrue: [ ^ 'no node committed the request' ].
 	(first at: 2) isCommitted ifFalse: [ ^ 'unexpected: ' , (first at: 2) kind ].
@@ -430,9 +437,8 @@ TesseraNodeCaller class >> retirementCaseWithPorts: someClientPorts authorityPor
 	ranged := false.
 	last := nil.
 	[ (retired isNil or: [ ranged not ]) and: [ SystemClock monotonicMillis < deadline ] ] whileTrue: [
-		20 timesRepeat: [
-			SystemClock sleepMillis: 100.
-			1 to: someClientPorts size do: [ :node | caller collectEntriesFrom: node ] ].
+		SystemClock sleepMillis: 2000.
+		caller takeEntriesFrom: aQueue.
 		ranged := caller includesRange: 92 of: bobSession.
 		retired isNil ifTrue: [ | response |
 			response := caller submit: #replenish: with: #(2) token: 'tm4-retire' as: 'alice' within: 10000.
@@ -446,10 +452,11 @@ TesseraNodeCaller class >> retirementCaseWithPorts: someClientPorts authorityPor
 	again isNil ifTrue: [ ^ 'no node answered the retry under another binding' ].
 	read := caller query: #count within: 30000.
 	read isNil ifTrue: [ ^ 'no node answered the read' ].
-	1 to: someClientPorts size do: [ :node | caller collectEntriesFrom: node ].
+	deadline := SystemClock monotonicMillis + 30000.
+	[ (caller takeEntriesFrom: aQueue) >= (read at: 2) revision or: [ SystemClock monotonicMillis >= deadline ] ] whileFalse: [ SystemClock sleepMillis: 50 ].
 	entries := caller collectedEntries.
 	(entries isNil or: [ entries size < (read at: 2) revision ]) ifTrue: [
-		^ 'the log kept has a gap: a compaction dropped entries before they were fetched; the log kept: ' , caller collectedSummary , ', the read at revision ' , (read at: 2) revision printString ].
+		^ 'this caller''s copy of the log has a gap: a compaction dropped entries before they were fetched; the log kept: ' , caller collectedSummary , ', the read at revision ' , (read at: 2) revision printString ].
 	configuration := TesseraNodeMain scale: (caller configurationOf: 1 root: aRootName classes: someNames) by: someIntervals.
 	caller noteReservationsIn: entries.
 	caller writeHistory: 'tm6-retirement' configuration: configuration entries: entries version: 10.
@@ -574,7 +581,7 @@ TesseraNodeCaller class >> drainCaseWithPorts: someClientPorts authorityPort: aP
 	read isNil ifTrue: [ ^ 'no node answered the last read' ].
 	1 to: someClientPorts size do: [ :node | caller collectEntriesFrom: node ].
 	entries := caller collectedEntries.
-	entries isNil ifTrue: [ ^ 'the log kept has a gap: ' , caller collectedSummary ].
+	entries isNil ifTrue: [ ^ 'this caller''s copy of the log has a gap: ' , caller collectedSummary ].
 	(caller noteCallsOfJournal: aMachineName at: aJournalPort) ifFalse: [ ^ 'the journal''s notes could not be read' ].
 	configuration := TesseraNodeMain
 		dispatch: (caller configurationOf: 1 root: aRootName classes: someNames)
@@ -865,7 +872,7 @@ TesseraNodeCaller class >> floorCase: aName withPorts: someClientPorts authority
 	read isNil ifTrue: [ ^ 'no node answered the read' ].
 	caller collectEntriesFrom: read first.
 	entries := caller collectedEntries.
-	entries isNil ifTrue: [ ^ 'the log kept has a gap: ' , caller collectedSummary ].
+	entries isNil ifTrue: [ ^ 'this caller''s copy of the log has a gap: ' , caller collectedSummary ].
 	caller writeHistory: aName configuration: (caller configurationOf: 1 root: aRootName classes: someNames) entries: entries.
 	^ 'the floor rose: ' , (made + 1) printString , ' commits, read ' , (read at: 2) result printString , ', sessions stated anew ' , caller attestations printString , ', the longest commit ' , longest printString , ' ms'
 ]
@@ -930,7 +937,7 @@ TesseraNodeCaller class >> relayCaseWithPorts: someClientPorts authorityPort: aP
 	agreed := caller differencesIn: someClientPorts size within: 30000.
 	agreed isString ifTrue: [ ^ agreed ].
 	entries := caller collectedEntries.
-	entries isNil ifTrue: [ ^ 'the log kept has a gap: ' , caller collectedSummary ].
+	entries isNil ifTrue: [ ^ 'this caller''s copy of the log has a gap: ' , caller collectedSummary ].
 	caller writeHistory: 'tm7-relay' configuration: (caller configurationOf: 1 root: aRootName classes: someNames) entries: entries.
 	^ 'the relay: ' , made printString , ' commits, read ' , read last result printString , ', the logs agree to ' , agreed printString
 ]
@@ -995,6 +1002,18 @@ TesseraNodeCaller >> nodesHolding: anIndex [
 ]
 
 { #category : #'the relay' }
+TesseraNodeCaller class >> keepingLogWithPorts: someClientPorts authorityPort: aPort during: aBlock [
+	"aBlock's answer, given a queue into which a Task of its own puts every committed entry meanwhile (keepLogWithPorts:authorityPort:into:until:). For a run under scaled intervals, begun before its first request: the group drops its log from half the inclusion lag bound after the first completion on, and on a slow machine a few requests take longer than that. Whoever begins to fetch then never gets the first entries."
+	| main places log over |
+	main := self.
+	places := someClientPorts asArray asReadOnlyCopy.
+	log := SharedQueue new: 100000.
+	over := SharedQueue new: 1.
+	[ :itsLog :itsEnd | Task execute: [ main keepLogWithPorts: places authorityPort: aPort into: itsLog until: itsEnd ] ] value: log reference value: over reference.
+	^ [ aBlock value: log ] ensure: [ over nextPut: true ]
+]
+
+{ #category : #'the relay' }
 TesseraNodeCaller class >> keepLogWithPorts: someClientPorts authorityPort: aPort into: aQueue until: aCell [
 	"Fetch the group's committed entries as they come and put each into aQueue, in the order of their indexes from the first and none left out, until something is in aCell (slowPathCaseWithPorts:…). Asked every 50 ms: from the cut of a checkpoint to the compaction that drops what lies before it, its copies are stored, told with a heartbeat and included by an entry, which takes some of these rounds. The node that answered last is asked, the next one where it gives nothing."
 	| caller log over var next var node |
@@ -1017,21 +1036,18 @@ TesseraNodeCaller class >> keepLogWithPorts: someClientPorts authorityPort: aPor
 { #category : #'the relay' }
 TesseraNodeCaller class >> slowPathCaseWithPorts: someClientPorts authorityPort: aPort signalPort: anotherPort root: aRootName classes: someNames scaled: someIntervals [
 	"TM7's slice 7l, the caller's side of a path so slow that a checkpoint passes it in more time than an election waits (TESSERA §2.1, §5.1): alice commits as in relayCaseWithPorts:…, under a gate run's scaled intervals (TesseraNodeMain scale:by:), so that the group cuts a checkpoint and drops the log that a node which is away still lacks. Twelve sales with long names of orders go first: nothing dispatches them, so that each checkpoint holds some 45 KB, and it pauses 200 ms after each commit, since every commit makes the next checkpoint larger and a fast machine's would not pass the path in time. The history needs the log whole from its first entry, and a compaction drops what the caller has not fetched: a Task of its own does nothing but fetch it, whatever a commit waits for (keepLogWithPorts:authorityPort:into:until:). After every fifth commit a line says which nodes hold the log as of the fifth before it: 'commits <n>, held by 1 2 3'. It goes on until the harness listens on anotherPort; then the nodes' last entries are compared (agreedIn:from:within:) and the history is written, in the format's version 10. Answers as relayCaseWithPorts:… does, or that the log kept has a gap, once nothing more of it came for fifteen commits."
-	| caller main places log over |
-	main := self.
+	| caller places |
 	places := someClientPorts asArray asReadOnlyCopy.
 	caller := self ports: places authorityPort: aPort.
 	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
 	(caller sessionsFor: #('alice') within: 60000) ifFalse: [ ^ 'the authority issued no session' ].
-	(caller submit: #replenish: with: #(12) token: 'tm7-slow-stock' as: 'alice' within: 60000) isNil ifTrue: [ ^ 'no node committed the stock' ].
-	1 to: 12 do: [ :each | | order sale |
-		order := (String new: 1200 withAll: $a) , each printString.
-		sale := caller submit: #sellOneFor: with: { order } asReadOnlyCopy token: 'tm7-slow-sale-' , each printString as: 'alice' within: 60000.
-		(sale notNil and: [ sale last isCommitted ]) ifFalse: [ ^ 'the sale ' , each printString , ' did not commit: ' , (self outcomeOfPair: sale) ] ].
-	log := SharedQueue new: 100000.
-	over := SharedQueue new: 1.
-	[ :itsLog :itsEnd | Task execute: [ main keepLogWithPorts: places authorityPort: aPort into: itsLog until: itsEnd ] ] value: log reference value: over reference.
-	^ [ self commitsOf: caller log: log until: anotherPort root: aRootName classes: someNames scaled: someIntervals ] ensure: [ over nextPut: true ]
+	^ self keepingLogWithPorts: places authorityPort: aPort during: [ :log |
+		(caller submit: #replenish: with: #(12) token: 'tm7-slow-stock' as: 'alice' within: 60000) isNil ifTrue: [ ^ 'no node committed the stock' ].
+		1 to: 12 do: [ :each | | order sale |
+			order := (String new: 1200 withAll: $a) , each printString.
+			sale := caller submit: #sellOneFor: with: { order } asReadOnlyCopy token: 'tm7-slow-sale-' , each printString as: 'alice' within: 60000.
+			(sale notNil and: [ sale last isCommitted ]) ifFalse: [ ^ 'the sale ' , each printString , ' did not commit: ' , (self outcomeOfPair: sale) ] ].
+		self commitsOf: caller log: log until: anotherPort root: aRootName classes: someNames scaled: someIntervals ]
 ]
 
 { #category : #'the relay' }
@@ -1054,14 +1070,14 @@ TesseraNodeCaller class >> commitsOf: caller log: aQueue until: aPort root: aRoo
 			read last result = made ifFalse: [ ^ 'the read after ' , made printString , ' commits: ' , read last result printString ].
 			holding := caller nodesHolding: mark.
 			(caller takeEntriesFrom: aQueue) = mark ifTrue: [ still := still + 1 ] ifFalse: [ still := 0 ].
-			still = 3 ifTrue: [ ^ 'the log kept has a gap: ' , caller collectedSummary ].
+			still = 3 ifTrue: [ ^ 'this caller''s copy of the log does not grow: ' , caller collectedSummary ].
 			mark := caller takeEntriesFrom: aQueue.
 			Transcript show: (holding inject: 'commits ' , made printString , ', held by' into: [ :line :each | line , ' ' , each printString ]); cr ].
 		SystemClock sleepMillis: 200 ].
 	agreed := caller agreedIn: caller countOfNodes from: aQueue within: 30000.
 	agreed isString ifTrue: [ ^ agreed ].
 	entries := caller collectedEntries.
-	entries isNil ifTrue: [ ^ 'the log kept has a gap: ' , caller collectedSummary ].
+	entries isNil ifTrue: [ ^ 'this caller''s copy of the log has a gap: ' , caller collectedSummary ].
 	caller noteReservationsIn: entries.
 	caller
 		writeHistory: 'tm7-slow'
