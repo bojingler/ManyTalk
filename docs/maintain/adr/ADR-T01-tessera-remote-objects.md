@@ -8420,3 +8420,19 @@ one was reserved with an earlier backup, a kept disk could not be read from the 
   machine with four processors for several test programs: no checkpoint had gone. With 28 of the cases on four
   processors every opening ran out of its ten seconds, one after another, for minutes. The case now slows the path once
   the channel is open, which is what it is about, and waits for events in place of a duration.
+
+## Implementation notes on what a rise of the floor costs (2026-12-31)
+
+`TesseraRisingNodeLoopTest` failed at GitHub in both parallel runs, on four processors with other work beside it: three commits
+while the floor rose three times. The floor rises every 1.5 s there, and three nodes and the authority share one process.
+
+- **Commits do not stop, but each rise holds them up**, since every channel is opened anew under the new credentials. With time to spare the
+  longest pause was 0.25 s, on one processor and on eight, against 0.05 s under a calm floor. It is work and no wait: with a
+  backoff of 20, 250 or 1,000 ms between two attempts to connect it stayed the same.
+- **It grows as the machine has less time for it.** With 24 to 30 of these groups on four processors a group made some 13 commits in six
+  seconds, with pauses of 1.5 s and of 5.9 s at most; under a calm floor and the same load 32 to 45, with 0.4 s at most. No request was
+  refused in any of 106 runs. A floor that rises once in a rotation period, 30 days, or at a revocation costs one such pause.
+- With each node a process of its own (`the_floor_rises_under_load`) the longest commit was 0.76 s, and all of 31 runs passed, with up to 16 groups on
+  four processors.
+- The test waits for a commit after each of four rises now, and counts none in a time. A session that is stated anew may
+  meet the next rise on its way: its caller asks again, under the same key.

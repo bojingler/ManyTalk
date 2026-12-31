@@ -74,53 +74,80 @@ TesseraRisingNodeLoopTest >> startAuthority: anInbox cell: aCell [
 
 { #category : #helpers }
 TesseraRisingNodeLoopTest >> clientAs: aMachine [
-	"alice's machine, its credential asked for first: that of a moment ago may be refused by now."
+	"alice's machine. Its credential is asked for before each attempt: that of a moment ago may be refused by now, and no further attempt under it would help."
+	| var client |
 	keeper isNil ifTrue: [
 		keeper := TesseraCredentialKeeper
 			store: (TesseraTestDeployment storeOf: aMachine deployment: 'tessera-node')
 			at: (portCell at: 1)
 			telling: [ :why | why ] ].
-	keeper refreshWithin: 5000.
-	^ TesseraAuthorityClient
-		to: TesseraTestDeployment authorityMachine
-		port: (portCell at: 1)
-		role: (TesseraTestDeployment roleOf: aMachine)
-		over: keeper connections
-		within: 2000
+	client := nil.
+	self assert: (self waitUntil: [
+		keeper refreshWithin: 5000.
+		client := TesseraAuthorityClient
+			to: TesseraTestDeployment authorityMachine
+			port: (portCell at: 1)
+			role: (TesseraTestDeployment roleOf: aMachine)
+			over: keeper connections
+			within: 2000.
+		client notNil ] millis: self patience) description: 'a channel to the authority'.
+	^ client
+]
+
+{ #category : #helpers }
+TesseraRisingNodeLoopTest >> fromAuthority: aBlock [
+	"aBlock's answer, given a client of alice's machine; asked again where the floor ended the channel first (§6.5.4, 'Ending')."
+	| var answer |
+	answer := nil.
+	self assert: (self waitUntil: [ | client |
+		client := self clientAs: 'alice'.
+		answer := [ [ aBlock value: client ] on: NetError do: [ :e | e return: nil ] ] ensure: [ client close ].
+		answer notNil ] millis: self patience) description: 'the authority''s answer'.
+	^ answer
+]
+
+{ #category : #helpers }
+TesseraRisingNodeLoopTest >> sessionFor: aCallerName [
+	^ self fromAuthority: [ :client | TesseraSession caller: aCallerName utf8Encoded statement: (client sessionFor: aCallerName) ]
 ]
 
 { #category : #helpers }
 TesseraRisingNodeLoopTest >> statedAnew: aSession [
 	"aSession with the evidence of it that the authority signs now (§6.5.5, 'Re-attestation')."
-	| client |
-	client := self clientAs: 'alice'.
-	^ [ TesseraSession caller: 'alice' utf8Encoded statement: (client attest: aSession session as: 'alice') ] ensure: [ client close ]
+	^ self fromAuthority: [ :client | TesseraSession caller: 'alice' utf8Encoded statement: (client attest: aSession session as: 'alice') ]
 ]
 
 { #category : #tests }
 TesseraRisingNodeLoopTest >> testCommitsGoOnWhileTheFloorRises [
-	"§6.4.3, 'A lease whose signer is refused'; §6.5.3, 'Epoch and floor'; §6.5.4, 'Ending'; §6.5.5, 'Re-attestation'."
-	| alice late began var leader var made var refused ended events answer |
+	"§6.4.3, 'A lease whose signer is refused'; §6.5.3, 'Epoch and floor'; §6.5.4, 'Ending'; §6.5.5, 'Re-attestation'. A rise costs work: each channel is opened anew, which holds the commits up for a quarter of a second here, and for as much longer as the machine is slower or has other work. So I count no commits in a time: I wait until a commit was made after the floor had risen since the one before, four times. The first may have been under way at its rise. The floor may rise once more while a session is stated anew; its caller asks again then, under the same key."
+	| alice late var leader var made var refused var risen var epoch ended events answer |
 	leader := self openOnLeader.
 	alice := self sessionFor: 'alice'.
 	late := self sessionFor: 'alice'.
-	began := self floorEpoch.
+	epoch := self floorEpoch.
 	made := 0.
 	refused := 0.
+	risen := 0.
 	ended := self waitUntil: [
 			(self submit: #replenish: with: #(1) token: 'token ' , made printString as: alice to: leader) isCommitted
-				ifTrue: [ made := made + 1 ]
+				ifTrue: [ | now |
+					made := made + 1.
+					now := self floorEpoch.
+					now > epoch ifTrue: [
+						epoch := now.
+						risen := risen + 1 ] ]
 				ifFalse: [
 					refused := refused + 1.
 					self leader ifNotNil: [ :now | leader := now ] ].
-			self floorEpoch >= (began + 3) ] millis: self patience.
+			risen > 3 and: [ made > (refused + 5) ] ] millis: self patience.
 	events := (self statuses collect: [ :each | each isNil ifTrue: [ #() ] ifFalse: [ each at: 8 ] ]) asArray.
-	self assert: ended description: { made. refused. events } printString.
-	self assert: made > (refused + 5) description: { made. refused } printString.
+	self assert: ended description: { made. refused. risen. events } printString.
 	answer := self submit: #replenish: with: #(1) token: 'first' as: late to: leader.
 	self assert: answer kind equals: #notAdmitted.
 	self assert: answer text equals: #SessionUnverified.
-	self assert: (self submit: #replenish: with: #(1) token: 'first' as: (self statedAnew: late) to: leader) isCommitted.
+	self
+		assert: (self waitUntil: [ (self submit: #replenish: with: #(1) token: 'first' as: (self statedAnew: late) to: leader) isCommitted ] millis: self patience)
+		description: 'the session stated anew'.
 	self assert: (self waitUntil: [ self leases allSatisfy: [ :each | each notNil and: [ each first ] ] ] millis: self patience) description: 'every voter holds a lease'.
 	self assert: (events allSatisfy: [ :each | each noneSatisfy: [ :its | (its at: 2) == #keeper ] ]) description: events printString
 ]
