@@ -1157,8 +1157,9 @@ ToolSession >> takeWaitPost: aText [
 	refused := post at: 'refused' ifAbsent: [ nil ].
 	((refused isKindOf: String) or: [ (waiting isKindOf: Dictionary) and: [ #('number' 'deadline') allSatisfy: [ :key | (waiting at: key ifAbsent: [ nil ]) isInteger ] ] ]) ifFalse: [ ^ self ].
 	request := answers detect: [ :each | each waitKey notNil and: [ each waitKey = (post at: 'evaluation' ifAbsent: [ nil ]) ] ] ifNone: [ ^ self ].
-	(wait hold: number) ifFalse: [ ^ self ].
-	[ (refused isKindOf: String) ifFalse: [ request waiting: waiting ].
+	"The hold is taken inside, so that a cancel at any moment releases it."
+	[ (wait hold: number) ifFalse: [ ^ self ].
+	(refused isKindOf: String) ifFalse: [ request waiting: waiting ].
 	self tellOf: request refused: ((refused isKindOf: String) ifTrue: [ refused ] ifFalse: [ nil ]) ]
 		ensure: [ wait release ]
 ]
