@@ -84,7 +84,8 @@ If a step ends with `the identity authority did not answer`, look at the authori
 ## The disks of the old machines
 
 Each one that you can still read may hold what was done after the backup, and helps the homes to say of a request that it never ran. Two or three
-settle nearly everything: what stands at the very end of a log, and what nobody had noted to be done before the machines stopped, stays open. One alone
+settle nearly everything: what stands at the very end of a log, and what nobody had noted to be done before the machines stopped, stays open. **That can be
+a request whose caller had been told that it was done,** a moment before the end, where the one machine that shows it is lost. So keep every disk that you can. One alone
 brings back what it knew to be done, and no more.
 
 - **Do not start an old node again.** It would write into its data, and they count for nothing then. A node of the old group gets no lease any more and
