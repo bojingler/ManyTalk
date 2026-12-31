@@ -76,6 +76,21 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
    assertion that failed in the body of a scope beside a child's real error was a failure and is an error. A script that
    counts failures and errors, or compares their messages, sees it. See "Changed".
 
+7. **The texts of many messages are others.** *Without an error,* where a program or a script compares them. They no
+   longer name architecture records and decisions, and several say something else: the errors of the compiler
+   (``a temporary without `var` gets its value once``), of transactions (`it could not be undone, so nothing was done`,
+   `is not available inside a transaction`), of `PackageManager`, of a kernel method in a project, and of the command
+   line. Compare the class, the tag or the exit code, which are as before.
+
+8. **Fewer lines of the output begin with `Unhandled`.** *Without an error,* where a script looks for that word. An error
+   that somebody may still receive is reported as `A future ended with …`, `A Task ended with …`, `A child of a task scope
+   ended with …`, `A call of a parallel operation's block ended with …` or `A request to an actor ended with …`. Look for
+   ` ended with ` too, or for the program's exit status: the command's own evaluation still says `Unhandled`.
+
+9. **`manytalk test --project` over a project without any test ends with 0.** *Without an error:* it ended with 1. A job
+   that finds no test, since a folder is missing, say, passes now. Let it look for `0 tests: ` in the output, or give it
+   a `--filter`: one that keeps no test still ends with 1.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -84,7 +99,7 @@ them now: rename yours.
 - **`manytalk new <path>` makes the folder of a new project** (ADR-035 B.2). `manytalk new bank` makes `bank` with
   `project.st`, the package `Bank`, the package `Bank-Tests` for its tests and a `.gitignore` for `build/`, and prints
   the commands that open it and test it. No class is in it. It refuses a folder that has something in it and a name that
-  no package can have, and leaves nothing behind when it fails. Step 9 of [Learn](docs/learn/09-your-own-application.md)
+  no package can have or that is the kernel's (`Kernel-…`, `System`, `SUnit`), and leaves nothing behind when it fails. Step 9 of [Learn](docs/learn/09-your-own-application.md)
   and the guide for Claude Code use it.
 - **The owner of a task scope waits for whichever child settles next** (§10.3, §10.5; F-34.3-871 to
   F-34.3-883; ADR-018's amendment). `scope nextSettled` answers the children one after the other in the
@@ -140,8 +155,10 @@ them now: rename yours.
   the command line with its help, of the compiler and the reader of class files, of the build, of the browser and the
   MCP endpoint, and the errors that the runtime signals. Many say now what to do: `#future inside a transaction: it could
   not be undone, so nothing was done; do it after the transaction, with its answer (§16.6)`, where an effect without a
-  transactional variant was refused. A section of the specification still stands where a rule of the language was broken.
-  Error classes, tags, exit codes and keys are as before. A program that compares whole texts must be adapted.
+  transactional variant was refused. The clock, a random number's seed or a future's value `is not available inside a
+  transaction, so nothing was done; do it before and use its answer inside, or do it afterwards`. A section of the
+  specification still stands where a rule of the language was broken. Error classes, tags, exit codes and keys are as
+  before. See "What to change in a program of 0.11".
 - **The report of an error names what went wrong, and who receives it** (§8.3; ADR-011's amendment). `manytalk run --eval
   'nil foo'` said `Unhandled MessageNotUnderstood`; now `Message not understood: foo` follows. So it is for `ZeroDivide`,
   `KeyNotFound` and `SubscriptOutOfBounds`, in `run`, in `test` and in the transcript, and in `run` and `test` for a
@@ -149,7 +166,7 @@ them now: rename yours.
   a task scope, a call of a parallel operation's block or a request to an actor no longer reads `Unhandled …`, for the
   program may handle it where it arrives: `A future ended with ZeroDivide: division by zero`, and in the next line `(the error
   arrives where its value is asked for)`. The error of a one-way message is `Unhandled`, as before: nobody else learns of
-  it. A program that looks for `Unhandled` in the output of its processes finds fewer lines now.
+  it. See "What to change in a program of 0.11".
 - **A port that is taken is said in one line** by `serve` and `mcp`, with what to do: `cannot listen on port 8765: another
   ManyTalk has it already. … or add `--port 0` to start a second one`. It was the image's error with its stack. The exit
   status is 1, as before.

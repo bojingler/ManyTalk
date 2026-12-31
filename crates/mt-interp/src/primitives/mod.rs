@@ -474,6 +474,55 @@ impl EscapeClass {
     }
 }
 
+/// The rows, beside those that create something independent or change code, that a transaction refuses
+/// because no rollback could take their effect back (§16.6): [`PrimitiveEntry::outlasts_a_rollback`].
+pub const LASTING_EFFECTS: &[&str] = &[
+    // The host's: output, files, data, keys and connections.
+    "transcriptWrite",
+    "transcriptFlush",
+    "stdioWriteLine",
+    "fileWrite",
+    "fileAppend",
+    "dataAppend",
+    "dataDelete",
+    "dataReplace",
+    "dataTruncate",
+    "trustKeyDestroy",
+    "trustKeyGenerate",
+    "trustSecretDerive",
+    "trustSecretGenerate",
+    "netClaim",
+    "netClose",
+    "netConnect",
+    "netConnectBegin",
+    "netHandOver",
+    "netListen",
+    "netRekey",
+    "netSecure",
+    "netShutdown",
+    "netWrite",
+    "journalEntry",
+    "sourcesRebase",
+    "sourcesWritten",
+    // Another process's or an actor's.
+    "actorClose",
+    "cancellationCancel",
+    "offerAnswer",
+    "offerDecline",
+    "taskCancel",
+    "taskSetPriority",
+    "transferAbandon",
+    // The runtime's records of storage.
+    "basicResize",
+    "regionRegisterDisjointRanges",
+    "regionRegisterRange",
+    "regionRegisterSubregion",
+    "regionUnregister",
+    "sharedStorageRegisterDisjointRanges",
+    "sharedStorageRegisterRange",
+    "sharedStorageUnregister",
+];
+
 /// One row of the table.
 #[derive(Clone, Copy)]
 pub struct PrimitiveEntry {
@@ -515,6 +564,23 @@ pub struct PrimitiveEntry {
 }
 
 impl PrimitiveEntry {
+    /// Whether a transaction refuses the row because its effect could not be undone, so that it belongs
+    /// after the transaction. Any other row that a transaction refuses answers something that the
+    /// transaction's consistency does not cover — the clock's time, entropy, what a file holds or
+    /// another process has reached — or waits for it: that changes nothing, and its answer is often
+    /// wanted inside, so it belongs before the transaction as well.
+    pub fn outlasts_a_rollback(&self) -> bool {
+        match self.effect {
+            E::IndependentCreation => true,
+            // The compilers and the assembler answer something and bind nothing.
+            E::ReflectiveModification => !matches!(
+                self.name,
+                "compilerEvaluate" | "compilerCompile" | "compiledMethodAssemble"
+            ),
+            _ => LASTING_EFFECTS.contains(&self.name),
+        }
+    }
+
     /// A row classified by its effect category ([`TxClass::of`]), without a second function.
     pub const fn new(name: &'static str, effect: E, fun: PrimFn) -> PrimitiveEntry {
         PrimitiveEntry::classified(name, effect, TxClass::of(effect), fun)

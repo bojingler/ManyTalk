@@ -760,6 +760,99 @@ def run_steps(cdp, summary):
     run_browser_steps(cdp, summary)
     # 6. the Approvals view (slice WS-MV3b; D142): a server without an MCP endpoint asks nothing
     run_approvals_steps(cdp, summary)
+    # 7. what somebody typed before their first work in the page stays (the page is loaded again for it)
+    summary["first_work"] = first_work_steps(cdp)
+
+def first_work_steps(cdp):
+    """The line on where to begin goes as somebody first works, and only the line: a form that is open by
+    then stays, with what was typed. Three first works, each in a page loaded as if nobody had worked: a
+    New package… whose Define is refused, a New method… whose Save does not compile (its class found by
+    Find class…, so that no list's pane came between), and an evaluation in the Workspace beside an open
+    New package…. And a refused Save says that nothing was saved."""
+    text_pane = "document.querySelector('mt-browser .mt-browser-text')"
+    package_pane = "document.querySelector('mt-browser .mt-browser-packagepane')"
+    worked = "localStorage.getItem('manytalk.worked') !== null"
+    typed = {"name": "First-Work", "requires": "Kernel-Stream"}
+    value_class = "ToolSessionValueFixture"
+
+    def begin_anew():
+        # Forgotten: the work, and the browser's selection and unsaved texts, which the page that goes
+        # would write once more.
+        cdp.evaluate("""
+          (() => { localStorage.removeItem('manytalk.worked');
+                   Object.keys(sessionStorage).filter((key) => key.startsWith('manytalk.browser')).forEach((key) => sessionStorage.removeItem(key));
+                   Storage.prototype.setItem = () => {}; return 'forgotten'; })()
+        """)
+        reload_page(cdp)
+        show_browser(cdp)
+        if not wait_until(cdp, f"!{text_pane}.hidden && {text_pane}.textContent.includes('New here?')", 15.0):
+            raise RuntimeError("no line on where to begin after the page was loaded anew")
+
+    def type_package():
+        choose_menu(cdp, "packages", "New package…")
+        wait_until(cdp, f"!{package_pane}.hidden", 5.0)
+        cdp.evaluate(f"{package_pane}.querySelector('.mt-browser-package-name').value = {json.dumps(typed['name'])}; "
+                     f"{package_pane}.querySelector('.mt-browser-package-requires').value = {json.dumps(typed['requires'])}; 'typed'")
+
+    def package_kept():
+        if not wait_until(cdp, worked, 10.0):
+            return {"ok": False, "why": "the page noted no work"}
+        cdp.drain(0.5)
+        state = json.loads(cdp.evaluate(f"""
+          JSON.stringify({{ shown: !{package_pane}.hidden, line: !{text_pane}.hidden,
+                           name: {package_pane}.querySelector('.mt-browser-package-name').value,
+                           requires: {package_pane}.querySelector('.mt-browser-package-requires').value,
+                           status: document.querySelector('mt-browser .mt-browser-status').textContent }})"""))
+        state["ok"] = state["shown"] and not state["line"] and state["name"] == typed["name"] and state["requires"] == typed["requires"]
+        return state
+
+    result = {}
+    begin_anew()
+    type_package()
+    click_element(cdp, pane_button("packagepane", "Define"))
+    result["refused_package"] = package_kept()
+    result["refused_package"]["ok"] = result["refused_package"]["ok"] and "Kernel-Stream" in result["refused_package"]["status"]
+
+    begin_anew()
+    choose_menu(cdp, "packages", "Find class…")
+    wait_until(cdp, "document.querySelector('mt-browser').dialog !== null", 5.0)
+    type_text(cdp, value_class)
+    dialog_settled(cdp)
+    for _ in range([row["name"] for row in menus_state(cdp)["dialogRows"]].index(value_class)):
+        press_key(cdp, "ArrowDown", "ArrowDown", 40, modifiers=0)
+    press_key(cdp, "Enter", "Enter", 13, modifiers=0)
+    browser_idle(cdp, f"document.querySelector('mt-browser').selection.klass === {json.dumps(value_class)}")
+    choose_menu(cdp, "selectors", "New method…")
+    wait_until(cdp, "document.querySelector('mt-browser').editing !== null && !document.querySelector('mt-browser .mt-browser-editor').hidden", 5.0)
+    source = broken_method_source("First")
+    set_editor(cdp, source)
+    click_element(cdp, browser_button("Save"))
+    noted = bool(wait_until(cdp, worked, 10.0))
+    cdp.drain(0.5)
+    state = editor_state(cdp)
+    result["broken_method"] = {"shown": state["editorShown"], "source": state["source"], "marker": state["marker"], "noted": noted,
+                               "ok": noted and state["editorShown"] and state["source"].startswith(source.split("\n")[0])
+                                     and "undeclared variable bar" in state["source"] + (state["marker"] or "")}
+
+    # In the same pane a save that is refused before effect: a value class has no = of its own (§1.10).
+    set_editor(cdp, "= anObject\n\t^ true", select_all=True)
+    click_element(cdp, browser_button("Save"))
+    wait_until(cdp, "document.querySelector('mt-browser .mt-browser-status').textContent.includes('ProtectedSemanticsError')", 10.0)
+    state = editor_state(cdp)
+    result["refused_method"] = {"status": state["status"], "tag": state["statusTag"],
+                                "ok": state["status"].startswith("Not saved: ProtectedSemanticsError")}
+
+    begin_anew()
+    type_package()
+    show_workspace(cdp)
+    cdp.evaluate("""
+      (async () => { const ws = document.querySelector('mt-workspace'); const ta = ws.querySelector('textarea');
+                     ta.value = '3 + 4'; ta.focus(); ta.setSelectionRange(0, ta.value.length); await ws.doIt(); return 'done'; })()
+    """, await_promise=True)
+    show_browser(cdp)
+    result["evaluation_beside"] = package_kept()
+    result["ok"] = all(each["ok"] for each in result.values())
+    return result
 
 def run_approvals_steps(cdp, summary):
     """The Approvals view through a real click on its menu item (slice WS-MV3b; ADR-035 K.4 item 6

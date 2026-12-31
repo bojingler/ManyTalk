@@ -57,9 +57,10 @@ A `^` out of the block publishes the changes, as reaching its end does.
 
 ## What is refused inside
 
-Starting or awaiting a process, sending to an actor, files, connections, the clock and changes of the program can't be undone. They
-are refused with `TransactionEffectError` before they happen. Do them afterwards, or in `afterCommit:`. The `Transcript` waits for
-the end by itself:
+Starting a process, sending to an actor, writing a file, using a connection and changing the program can't be undone. They are
+refused with `TransactionEffectError` before they happen. Do them afterwards, or in `afterCommit:`. The clock, a file's contents,
+the seed of a new `Random` and the value of a future are refused as well, for a transaction can't keep them consistent with what it
+reads. Ask for them before the transaction, and use the answer inside. The `Transcript` waits for the end by itself:
 
 ```smalltalk
 | cell |

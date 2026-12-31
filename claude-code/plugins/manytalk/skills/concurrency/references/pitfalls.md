@@ -26,6 +26,7 @@ under the reference executor with seed 1.
 | A child stores its private object into the owner's graph | `BoundaryViolation` | drop `AllocationRequest private`; select the region around the operation |
 | Two processes update one cell without a transaction | no error: updates are lost | `Transaction atomic: [ … ]` around the read and the write |
 | An effect inside a transaction | `TransactionEffectError: … inside a transaction: it could not be undone, so nothing was done; …` | move it after the transaction or into `Transaction afterCommit:` |
+| The clock, a file's contents, `Random new` or a future's value inside a transaction | `TransactionEffectError: … is not available inside a transaction, so nothing was done; …` | ask before the transaction and use the answer inside |
 | A task scope inside a transaction | `TransactionEffectError: … inside a transaction: there is no task scope there …` | `parallelCollect:` / `parallelDo:`, or the scope outside |
 | Expecting a transaction block to run once | the block runs again after a conflict | no external effects inside; `afterCommit:` |
 | `on: MyError do:` around an aborted transaction never runs | the handler outside gets a `TransactionFailure` tagged `#MyError` | declare a typed `#escapeSchema` (lessons.md), or handle `TransactionFailure` |

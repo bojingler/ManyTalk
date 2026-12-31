@@ -1999,8 +1999,9 @@ impl Interpreter {
     /// The effect gate's refusal (ADR-019 H.1; §16.6, §4.11.5; WS-T1.3): the send of `selector`,
     /// whose method's primitive `entry` is `Forbidden` or `Staged`, signals
     /// `TransactionEffectError` inside the attempt before the primitive runs — its receiver and
-    /// arguments, from `base - 1` on, dropped from the stack untouched — naming the selector and what
-    /// to do instead. The exception is an ordinary one of the attempt: a handler inside may handle it, else it crosses and aborts.
+    /// arguments, from `base - 1` on, dropped from the stack untouched — naming the message that the
+    /// program sent, why it is refused and where it belongs instead
+    /// ([`PrimitiveEntry::outlasts_a_rollback`]). The exception is an ordinary one of the attempt: a handler inside may handle it, else it crosses and aborts.
     fn refuse_effect(
         &mut self,
         heap: &mut Heap,
@@ -2009,19 +2010,37 @@ impl Interpreter {
         base: usize,
         entry: &PrimitiveEntry,
     ) -> Step {
-        let selector = rt_bytes(heap, selector)
+        let mut selector = rt_bytes(heap, selector)
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
             .unwrap_or_default();
-        let (place, instead) = if process.attempt.is_some() {
-            (
-                "inside a transaction",
-                "do it after the transaction, with its answer (§16.6)",
-            )
+        // The kernel's private methods (`privateAt:put:`, `primAt:put:`) declare many of these primitives:
+        // the program sent the message of the nearest activation that is none of them (`future`, whose
+        // method sends `privateSpawnUnder:…`).
+        let private = |name: &str| {
+            let rest = name.strip_prefix("private").or(name.strip_prefix("prim"));
+            rest.is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
+        };
+        if private(&selector) {
+            let senders = process.frames.iter().rev().filter(|f| !f.is_native());
+            if let Some(sent) = senders
+                .map(|frame| self.code_name(heap, frame.code))
+                .find(|name| !private(name))
+                .filter(|name| !matches!(name.as_str(), "[]" | "?" | "DoIt"))
+            {
+                selector = sent;
+            }
+        }
+        let in_transaction = process.attempt.is_some();
+        let place = if in_transaction {
+            "inside a transaction"
         } else {
-            (
-                "inside the initialization rule of a write-once binding",
-                "such a rule may do only what a transaction may (§4.9.5)",
-            )
+            "inside the initialization rule of a write-once binding"
+        };
+        let lasting = entry.outlasts_a_rollback();
+        let instead = match (in_transaction, lasting) {
+            (true, true) => "do it after the transaction, with its answer (§16.6)",
+            (true, false) => "do it before and use its answer inside, or do it afterwards (§16.6)",
+            (false, _) => "such a rule may do only what a transaction may (§4.9.5)",
         };
         let message = match entry.tx {
             // ADR-019 G.
@@ -2038,9 +2057,10 @@ impl Interpreter {
                 "#{selector} inside a transaction: no lease is returned there, and this one stays in force (§4.16.1); an ordinary lease is returned outside the transaction or when its holder ends, a transaction-local one when its child ends"
             ),
             // ADR-019 H.1.
-            _ => format!(
+            _ if lasting => format!(
                 "#{selector} {place}: it could not be undone, so nothing was done; {instead}"
             ),
+            _ => format!("#{selector} is not available {place}, so nothing was done; {instead}"),
         };
         process.stack.truncate(base - 1);
         self.signal_named(

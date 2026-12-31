@@ -1429,7 +1429,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 236150 bytes, in 29 literals of at most 8192 bytes."
+	"web/mt-browser.js, 236216 bytes, in 29 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
@@ -4596,7 +4596,7 @@ class MtBrowser extends HTMLElement {
       return;
     }
     if (tag === ''refused'') {
-      this.#setStatus(refusalText(''Not created'', error), ''error'', tagOf(error));
+      this.#setStatus(refusalText(''Not saved'', error), ''error'', tagOf(error));
       return;
     }
     this.#setStatus(`Not saved: ${error.message || error}`, ''error'', tag);
@@ -5480,8 +5480,9 @@ class MtBrowser extends HTMLElement {
     this.#updateUndo();
   }
 
-  /** Hides every view of the source pane. */
+  /** Hides every view of the source pane. The start pane ends with it: what comes instead is somebody''s work. */
   #hidePanes() {
+    this.#starting = false;
     if (this.isPackageDirty && !this.#packagePane.hidden) {
       // Left with unsaved text (the review of slice WS-K45, 5): kept, and said so.
       this.#noteUnsavedPackage();
@@ -5570,16 +5571,15 @@ class MtBrowser extends HTMLElement {
       option.textContent = file.path;
       return option;
     }));
-    this.#exportFiles.hidden = files.length < 2;
-    this.#exportFiles.value = ''0'';
 '.
-		'    this.#exportText.value = files[0]?.tonel ?? '''';
+		'    this.#exportFiles.hidden = files.length < 2;
+    this.#exportFiles.value = ''0'';
+    this.#exportText.value = files[0]?.tonel ?? '''';
     this.#exportPane.dataset.files = String(files.length);
     this.#exportPane.hidden = false;
   }
 
   #showText(text, heading) {
-    this.#starting = false;
     this.#heading.textContent = heading;
     delete this.#heading.dataset.changed;
     this.#editing = null;
@@ -5804,9 +5804,9 @@ class MtBrowser extends HTMLElement {
         base: px(style.paddingTop) + px(style.paddingBottom) + px(style.borderTopWidth) + px(style.borderBottomWidth),
       };
     };
-    const header = measure(this.#headerEditor);
 '.
-		'    const comment = measure(this.#commentEditor);
+		'    const header = measure(this.#headerEditor);
+    const comment = measure(this.#commentEditor);
     return header.height > 0 && comment.height > 0 ? { header, comment, total: header.height + comment.height } : null;
   }
 

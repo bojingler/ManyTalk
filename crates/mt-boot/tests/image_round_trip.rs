@@ -1022,7 +1022,7 @@ fn an_image_carrying_a_second_nil_true_or_false_is_refused() {
             Some(_) => assert_eq!(
                 reloaded.err(),
                 Some(mt_heap::ImageError::Corrupt(
-                    "a second instance of nil's, true's or false's class (D190)"
+                    "a second instance of nil's, true's or false's class"
                 )),
                 "{special:?}"
             ),

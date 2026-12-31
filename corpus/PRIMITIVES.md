@@ -138,8 +138,9 @@ Conventions:
   `leaseTemporaryFootprints`, whose attempt function refuses an ordinary lease; diagnostic
   `checkpointReach`, `checkpointAwait`. Inside an attempt a *forbidden* or *staged* row signals `TransactionEffectError` at the send, before
   its function runs and whatever it would have done, its receiver and arguments dropped
-  untouched — the message names the selector, the primitive and, for a staged row, the stage
-  that provides it, for a task scope's row §10.6 (ADR-020 H.7) —; the same send inside an attempt
+  untouched — the message names the selector and says why and where the operation belongs: after the
+  transaction what could not be undone (`PrimitiveEntry::outlasts_a_rollback`), before it or after
+  it what answers something, and for a task scope's row §10.6 (ADR-020 H.7) —; the same send inside an attempt
   first compares the attempt's code epoch and retries the attempt after a code change (ADR-019
   B.10) — a family member's attempt is abandoned instead (ADR-020 E.3).
 - Every row also has a class inside a speculative attempt of restricted Level 0 (slice M8.0;

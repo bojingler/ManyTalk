@@ -170,8 +170,8 @@ To test it:      ./manytalk test --project bank
 It holds `project.st`, `src/Bank/package.st` (requiring `Kernel-Objects`), `src/Bank-Tests/package.st` (requiring
 `Bank` and `SUnit`) and a `.gitignore` for `build/`; no class. The project and its first package have the name of
 the path's last part, with its first letter in upper case. So that part has the letters A to Z, digits, `-` and `_`
-alone and begins with a letter or a digit; it is no Windows device name and no name of a kernel's package, `system`
-for instance. The rest of the path may have spaces and any letters. The command makes the last part alone, so
+alone, 100 characters at the most, and begins with a letter or a digit; it is no Windows device name and no name of a
+kernel's package: neither `system` nor `sunit`, and nothing that begins with `kernel-`. The rest of the path may have spaces and any letters. The command makes the last part alone, so
 the directory it lies in must exist. It takes no option. A path that is there already is refused, unless it is an
 empty directory. Then, and when a step fails, nothing is left that the command made, no file is overwritten, and the
 exit status is 1; a missing path or a second one is a usage error, 2.

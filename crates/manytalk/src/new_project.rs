@@ -37,6 +37,15 @@ is ever overwritten.
 /// The project's sources root.
 const SOURCES: &str = "src";
 
+/// The most characters that a project's name has. The name is a part of others that the file system bounds
+/// at 255, and some at 143: the package of the tests, and the image with its temporary file
+/// (`.<name>.mtimage.writing-<pid>-<n>`, `crate::build`).
+const LONGEST_NAME: usize = 100;
+
+/// The kernel's packages whose names do not begin with `Kernel-`, as `PackageManager class >>
+/// isKernelPackage:` has them, for a program that finds no corpus beside it.
+const KERNEL_PACKAGES: [&str; 2] = ["System", "SUnit"];
+
 /// Parses the arguments after `new`: the path, or `None` for the command's help.
 pub fn parse(args: &[&String]) -> Result<Option<PathBuf>, String> {
     let mut path = None;
@@ -53,8 +62,8 @@ pub fn parse(args: &[&String]) -> Result<Option<PathBuf>, String> {
         }
     }
     match path {
-        Some(path) => Ok(Some(path)),
-        None => Err("`new` needs the folder to make: `manytalk new bank`".to_string()),
+        Some(path) if !path.as_os_str().is_empty() => Ok(Some(path)),
+        _ => Err("`new` needs the folder to make: `manytalk new bank`".to_string()),
     }
 }
 
@@ -122,8 +131,16 @@ fn shell_word(word: &str, windows: bool) -> String {
 /// Makes the project's folder at `path` and answers the project's name; `kernel` has the names of the
 /// kernel's packages. An error says why, and nothing is left of what was begun.
 fn make(path: &Path, kernel: &[String]) -> Result<String, String> {
+    // Without a `/` at its end, which would ask for what a link leads to and not for the link.
+    let path: &Path = &path.components().collect::<PathBuf>();
     let name = project_name(path, kernel)?;
     let exists = match fs::symlink_metadata(path) {
+        Ok(entry) if entry.is_symlink() && !path.exists() => {
+            return Err(format!(
+                "{} is a link to something that is not there: nothing was made",
+                path.display()
+            ));
+        }
         Ok(_) if !path.is_dir() => {
             return Err(format!(
                 "{} is there already, and it is no folder: nothing was made",
@@ -202,16 +219,29 @@ fn project_name(path: &Path, kernel: &[String]) -> Result<String, String> {
             "a package's name has the letters A to Z, digits, `-` and `_`, and does not begin with `-`",
         );
     }
+    if name.len() > LONGEST_NAME {
+        return refused(&format!(
+            "it has {} characters, and {LONGEST_NAME} are the most",
+            name.len()
+        ));
+    }
     if mt_syntax::tonel::parse_project(&path.join("project.st"), &project_text(&name)).is_err() {
         return refused(
             "it names the image's file too, so it begins with a letter or a digit and is no name that Windows keeps for a device, as CON and NUL",
         );
     }
     let tests = format!("{name}-Tests");
+    let mut own = kernel.iter().map(String::as_str).chain(KERNEL_PACKAGES);
     if let Some(taken) =
-        (kernel.iter()).find(|k| k.eq_ignore_ascii_case(&name) || k.eq_ignore_ascii_case(&tests))
+        own.find(|k| k.eq_ignore_ascii_case(&name) || k.eq_ignore_ascii_case(&tests))
     {
         return refused(&format!("ManyTalk has a package `{taken}` itself"));
+    }
+    // The image takes no class into such a package (`PackageManager class >> isKernelPackage:`).
+    if name.starts_with("Kernel-") || tests.starts_with("Kernel-") {
+        return refused(
+            "names that begin with `Kernel-` are for ManyTalk's own packages, into which it takes no class of yours",
+        );
     }
     Ok(name)
 }
@@ -414,6 +444,15 @@ mod tests {
             ("bank.2", "letters A to Z"),
             ("_bank", "begins with a letter"),
             ("con", "Windows keeps for a device"),
+            (
+                "kernel-tools",
+                "names that begin with `Kernel-` are for ManyTalk's own packages",
+            ),
+            (
+                &"x".repeat(248),
+                "it has 248 characters, and 100 are the most",
+            ),
+            (&"x".repeat(101), "it has 101 characters"),
             ("system", "ManyTalk has a package `System` itself"),
             ("sunit", "ManyTalk has a package `SUnit` itself"),
             // Its tests would be the kernel's.
@@ -427,6 +466,38 @@ mod tests {
             );
         }
         assert!(scratch.entries().is_empty());
+
+        // The same without the kernel's corpus at hand.
+        for folder in ["system", "sunit", "kernel", "kernel-tools"] {
+            assert!(make(&scratch.0.join(folder), &[]).is_err(), "{folder}");
+        }
+        assert!(scratch.entries().is_empty());
+        // The longest name, and one that only resembles the kernel's.
+        for folder in [&*"x".repeat(100), "kernels", "kernel_tools"] {
+            assert!(make(&scratch.0.join(folder), &kernel()).is_ok(), "{folder}");
+        }
+    }
+
+    /// A link that leads nowhere is left alone, with a `/` behind it too, by which the system would make
+    /// what the link names; a link to an empty folder is taken as the folder is.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_leads_nowhere_is_refused() {
+        let scratch = Scratch::new("links");
+        let link = scratch.0.join("link");
+        std::os::unix::fs::symlink(scratch.0.join("target"), &link).unwrap();
+        for path in [link.clone(), scratch.0.join("link/")] {
+            let refused = make(&path, &[]).unwrap_err();
+            assert!(
+                refused.contains("a link to something that is not there"),
+                "{refused}"
+            );
+        }
+        assert_eq!(scratch.entries(), ["link"]);
+
+        fs::create_dir(scratch.0.join("target")).unwrap();
+        assert_eq!(make(&scratch.0.join("link/"), &[]), Ok("Link".to_string()));
+        assert!(scratch.0.join("target/project.st").is_file());
     }
 
     #[test]
@@ -494,7 +565,9 @@ mod tests {
         };
         assert_eq!(parse(&["bank"]), Ok(Some(PathBuf::from("bank"))));
         assert_eq!(parse(&["bank", "--help"]), Ok(None));
-        assert!(parse(&[]).unwrap_err().contains("`manytalk new bank`"));
+        for none in [&[][..], &[""]] {
+            assert!(parse(none).unwrap_err().contains("`manytalk new bank`"));
+        }
         assert!(parse(&["my", "bank"]).unwrap_err().contains("in quotes"));
         assert!(
             parse(&["--here"])

@@ -88,7 +88,7 @@ capture plans:
                        manytalk build; no fix
   plan-selector        a keyword-per-facet plan selector (futureSnapshotting:,
                        execute:snapshotting:transferTo:, on:snapshotting:capacity:, and the
-                       specification's M4 forms of fork:, forkAll:, parallelCollect:,
+                       older forms of fork:, forkAll:, parallelCollect:,
                        parallelDo:, parallelCollectTransfer: and the reductions: fork:borrowing:,
                        fork:snapshotting:borrowing:allocating:,
                        parallelCollect:allocatingFrom:named:,

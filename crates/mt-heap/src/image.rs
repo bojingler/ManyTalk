@@ -1000,8 +1000,9 @@ fn validate(
                 .iter()
                 .any(|&(c, o)| c == class && index_of(o) != Some(i))
             {
+                // D190.
                 return Err(ImageError::Corrupt(
-                    "a second instance of nil's, true's or false's class (D190)",
+                    "a second instance of nil's, true's or false's class",
                 ));
             }
             i += shape.total_words();

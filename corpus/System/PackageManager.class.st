@@ -740,7 +740,7 @@ PackageManager class >> definableTypesOf: aKind [
 
 { #category : #classifying }
 PackageManager class >> isKernelPackage: aPackageNameOrNil [
-	"Whether a class of the package is the kernel's, whose header 0.1 changes only in its comment
+	"Whether a class of the package is the kernel's, whose header changes only in its comment
 	and category and which is never removed (ADR-021 C.4, C.6): Kernel-*, System and SUnit."
 	aPackageNameOrNil isNil ifTrue: [ ^ false ].
 	^ (aPackageNameOrNil asString beginsWith: 'Kernel-') or: [ #(#System #SUnit) includes: aPackageNameOrNil asSymbol ]
@@ -1447,7 +1447,7 @@ PackageManager >> applyClassSave: aClassSave [
 	(packages includesKey: aClassSave package)
 		ifFalse: [ ^ CodeChangeRefusal tag: #notFound text: 'no package named ', aClassSave package printString, ': a class is created into a package the image has (define it first, PackageDefinition)' ].
 	(self class isKernelPackage: aClassSave package)
-		ifTrue: [ ^ self refused: 'the package ', aClassSave package printString, ' is the kernel''s: 0.1 defines no class into Kernel-*, System or SUnit' properties: #(#package) ].
+		ifTrue: [ ^ self refused: 'the package ', aClassSave package printString, ' is the kernel''s: ManyTalk takes no class of yours into Kernel-*, System or SUnit; choose a package of your own' properties: #(#package) ].
 	headerPackage := definition extraAt: #package.
 	(headerPackage isNil or: [ headerPackage asSymbol == aClassSave package ])
 		ifFalse: [ ^ self refused: 'the header''s #package ', headerPackage asSymbol printString, ' is not the package ', aClassSave package printString, ' the class is defined into' properties: #(#package) ].
@@ -1491,7 +1491,7 @@ PackageManager >> applyClassRemoval: aClassRemoval [
 	class := self boundClassNamed: aClassRemoval className.
 	class == nil ifTrue: [ ^ self noClassNamed: aClassRemoval className ].
 	(self class isKernelPackage: (Behavior packageOf: class))
-		ifTrue: [ ^ self refused: (Behavior nameOf: class), ' belongs to the kernel package ', (Behavior packageOf: class) printString, ': 0.1 removes no class of Kernel-*, System or SUnit' properties: #(#package) ].
+		ifTrue: [ ^ self refused: (Behavior nameOf: class), ' belongs to the kernel package ', (Behavior packageOf: class) printString, ': no class of Kernel-*, System or SUnit can be removed' properties: #(#package) ].
 	subclasses := self class liveSubclassNamesOf: class.
 	subclasses isEmpty
 		ifFalse: [ ^ self refused: (Behavior nameOf: class), ' has subclasses (', (self listOf: subclasses), '): remove them first' properties: subclasses ].
@@ -1823,7 +1823,7 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 		beyond := (changing , ordinary) reject: [ :each | #(#comment #category) includes: each ].
 		beyond isEmpty ifFalse: [
 			refused addAll: beyond.
-			reasons add: (Behavior nameOf: aClass), ' belongs to the kernel package ', (oldPackage isNil ifTrue: [ newPackage ] ifFalse: [ oldPackage ]) printString, ': 0.1 changes only the comment and the category of a class of Kernel-*, System or SUnit' ] ].
+			reasons add: (Behavior nameOf: aClass), ' belongs to the kernel package ', (oldPackage isNil ifTrue: [ newPackage ] ifFalse: [ oldPackage ]) printString, ': only the comment and the category of a class of Kernel-*, System or SUnit can be changed' ] ].
 	kind := refused isEmpty
 		ifTrue: [ changing isEmpty
 			ifTrue: [ ordinary isEmpty ifTrue: [ #noChange ] ifFalse: [ #ordinary ] ]

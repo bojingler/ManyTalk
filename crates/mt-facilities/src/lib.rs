@@ -605,6 +605,40 @@ mod tests {
         }
     }
 
+    /// What a transaction refuses for an effect that could not be undone, and what it refuses for an answer
+    /// that it could not keep consistent (`PrimitiveEntry::outlasts_a_rollback`): the refusal says the
+    /// one or the other, and where the operation belongs instead.
+    #[test]
+    fn the_lasting_effects_are_rows_that_a_transaction_refuses() {
+        use mt_interp::primitives::LASTING_EFFECTS;
+        let registry =
+            mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
+        let row = |name: &str| {
+            let index = registry.lookup(name.as_bytes());
+            registry.entry(index.unwrap_or_else(|| panic!("no primitive {name}")))
+        };
+        for name in LASTING_EFFECTS {
+            assert_eq!(row(name).tx, mt_interp::TxClass::Forbidden, "{name}");
+            assert!(row(name).outlasts_a_rollback(), "{name}");
+        }
+        for (name, lasting) in [
+            ("childCreate", true),
+            ("actorSend", true),
+            ("classDefine", true),
+            ("compilerEvaluate", false),
+            ("clockWallMillis", false),
+            ("clockSleepMillis", false),
+            ("entropyBytes", false),
+            ("fileRead", false),
+            ("futureValue", false),
+            ("futureState", false),
+            ("sharedStorageCreate", false),
+        ] {
+            assert_eq!(row(name).tx, mt_interp::TxClass::Forbidden, "{name}");
+            assert_eq!(row(name).outlasts_a_rollback(), lasting, "{name}");
+        }
+    }
+
     #[test]
     fn the_structured_rows_fail_into_their_method_bodies() {
         // ADR-018 A.6, N: slice M4.0 registers the rows of J, each answering `Fail` until its

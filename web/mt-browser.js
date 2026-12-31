@@ -3146,7 +3146,7 @@ class MtBrowser extends HTMLElement {
       return;
     }
     if (tag === 'refused') {
-      this.#setStatus(refusalText('Not created', error), 'error', tagOf(error));
+      this.#setStatus(refusalText('Not saved', error), 'error', tagOf(error));
       return;
     }
     this.#setStatus(`Not saved: ${error.message || error}`, 'error', tag);
@@ -4025,8 +4025,9 @@ class MtBrowser extends HTMLElement {
     this.#updateUndo();
   }
 
-  /** Hides every view of the source pane. */
+  /** Hides every view of the source pane. The start pane ends with it: what comes instead is somebody's work. */
   #hidePanes() {
+    this.#starting = false;
     if (this.isPackageDirty && !this.#packagePane.hidden) {
       // Left with unsaved text (the review of slice WS-K45, 5): kept, and said so.
       this.#noteUnsavedPackage();
@@ -4123,7 +4124,6 @@ class MtBrowser extends HTMLElement {
   }
 
   #showText(text, heading) {
-    this.#starting = false;
     this.#heading.textContent = heading;
     delete this.#heading.dataset.changed;
     this.#editing = null;

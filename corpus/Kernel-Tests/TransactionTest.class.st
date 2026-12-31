@@ -222,6 +222,26 @@ TransactionTest >> testInScopeCleanupsRunTentativelyAndOuterOnesSeeTheRestoredSt
 ]
 
 { #category : #tests }
+TransactionTest >> testRefusalsSayWhereTheOperationBelongs [
+	"§16.6: what could not be undone belongs after the transaction. What only answers something changes
+	nothing, and its answer is often wanted inside: a generator's seed, a future's value and its state
+	belong before the transaction as well. The rule of a write-once binding refuses the same (§4.9.5).
+	The text names the message that the program sent, not the kernel's private one."
+	| future texts text |
+	future := [ 3 ] future.
+	texts := Transaction atomic: [
+		{ [ [ 3 ] future ]. [ Smalltalk at: #TransactionTestNoGlobal put: 1 ]. [ Random new ]. [ future value ]. [ future state ] } collect: [ :each |
+			[ each value. 'done' ] on: TransactionEffectError do: [ :e | e return: e messageText ] ] ].
+	self assert: (texts at: 1) equals: '#future inside a transaction: it could not be undone, so nothing was done; do it after the transaction, with its answer (§16.6)'.
+	self assert: ((texts at: 2) beginsWith: '#at:put: inside a transaction: it could not be undone').
+	#('#entropyBytes:' '#value' '#state') with: (texts allButFirst: 2) do: [ :selector :each |
+		self assert: each equals: selector , ' is not available inside a transaction, so nothing was done; do it before and use its answer inside, or do it afterwards (§16.6)' ].
+	text := [ (WriteOnce rule: [ future value ]) value ] on: TransactionEffectError do: [ :e | e return: e messageText ].
+	self assert: text equals: '#value is not available inside the initialization rule of a write-once binding, so nothing was done; such a rule may do only what a transaction may (§4.9.5)'.
+	self assert: 3 equals: future value
+]
+
+{ #category : #tests }
 TransactionTest >> testReflectiveStoresAreRolledBack [
 	"F-34.3-010 (§17.4; ADR-019 C.3, C.5): instVarAt:put: on an owned object, tempAt:put: on the
 	method's context and thisContext stored into an outer cell, in an aborted transaction: all
