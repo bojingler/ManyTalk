@@ -524,6 +524,12 @@ TesseraWorld >> homeOf: aNode [
 ]
 
 { #category : #inspecting }
+TesseraWorld >> homeConfigurations [
+	"Those of the first group's homes, in the order in which they opened, read-only."
+	^ ((self homesOfGroup: 1) collect: [ :each | configurations at: each ]) asArray asReadOnlyCopy
+]
+
+{ #category : #inspecting }
 TesseraWorld >> committedLog [
 	"The first group's committed entries from the first, read-only (committedLogOfGroup:; TM5's slice 5c)."
 	^ self committedLogOfGroup: 1

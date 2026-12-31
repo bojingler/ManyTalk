@@ -278,7 +278,9 @@ restoration', and what the administrator decided for the edition after 18):
   reservations of its allocation in this lineage; everything reserved to it in an earlier one, and not
   published by the position, is spent (§1.1.1: no allocation goes on from an abandoned incarnation's range).
 - **The entries of a restored group** begin at the index after the position's, in terms not below
-  the position's.
+  the position's. The state that the group began with is its first checkpoint: it stands in every machine's
+  store from the start, its cut the position's index, and no `cut` entry tells of it. An `inclusion` may name
+  that cut, and includes what the state held.
 - **An `invoke` and a `fault` name the lineage** whose machine they reached: `"lineage": n`, which with
   the home names the group. Several lineages' machines can answer at one time. A `reservation` names its
   `group`. A connection's number is used once in the whole history.
@@ -297,7 +299,12 @@ restoration', and what the administrator decided for the edition after 18):
     the home; the first reservations as in the header; `new` says that the home begins in this lineage, so
     that nothing can have been admitted at it before. Every session at or below the last fence is closed
     at the home from here on.
+    What the home's state holds as `complete` from an earlier lineage is recorded as complete again with
+    the fence (§6.4.4: "on that record alone"), and a proof for one key keeps its force: neither is written
+    a second time.
   - `{"control": "inService", "lineage": 2}`: the home admits work from here on.
+
+  A home that begins in the group commits both, its `fence` with `new`, before its `homeCreate`.
   - `{"control": "complete", "issuer": 1, "runs": [[low, high], ...]}`: proof that the home holds all
     that was admitted under these sessions, which lineage `issuer` issued.
   - `{"control": "notAdmitted", "issuer": 1, "session": n, "key": {"hex": "<digest>"}}`: proof that
@@ -319,9 +326,16 @@ restoration', and what the administrator decided for the edition after 18):
   where `lineage` completed the request, `record` is the receipt beside a commit and the `REJ` beside a
   rejection, and `homeRevision` is that of the `late` entry. `LATE` stands beside every answer about a key
   that a `late` entry names, after its retirement too. The `revision` of such an answer is that of the
-  `late` entry, and the receipt's is the old one. A home that was never restored writes neither field.
+  `late` entry, and the receipt's is the old one. After a further restoration `LATE` is still the record that
+  the finding made, and `lineages` names the lineage that answers. Every home of a group with a `from` writes
+  both fields, one that was created there among them; a home of any other group writes neither. Beside `read`,
+  `late` is `null`.
 - **A reason**: a restored home that is not in service yet answers a request under a session of its own
-  lineage `notAdmitted` with `"Unreconciled"`, and a query `unavailable`.
+  lineage `notAdmitted` with `"Unreconciled"`, a request to close such a session too, and a query `unavailable`.
+  To every other delivery about a key or a session it says `outcomeUnknown`.
+- **A home of a restored group dispatches nothing** (§6.4.1 L1637: the identifier that orders its dispatches is
+  not defined yet). A `journal` or `recipient` event is therefore about an item of a group whose `from` is
+  `null`, and names no lineage.
 - `"version": 13`. Everything else is version 12's.
 
 Since TM9 the run of a group that was restored is written in version 13, with the old group's run in the
