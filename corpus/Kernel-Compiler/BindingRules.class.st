@@ -23,8 +23,7 @@ isBinding: and isBoundByStatement:, and MethodCompiler reports firstViolation â€
 order â€” after code generation succeeded, as mt_compiler's check_bindings does, so that an
 undeclared or duplicate variable and the policy errors of the generator come first. The rule is
 syntactic and local to one method, so this analysis and the Rust one agree, which the fixpoint (B.4)
-proves; the inlining exclusions that follow from it (a re-executed inlined block whose binding a
-closure captures compiles as an ordinary send) are the CodeGenerator's (rebindsCapturedBinding:)."
+proves. Which blocks are inlined does not depend on it (CodeGenerator >> staysAClosure:)."
 Class {
 	#name : #BindingRules,
 	#superclass : #IdentityObject,
@@ -119,13 +118,6 @@ BindingRules >> isBoundByStatement: aTemporaryNode [
 	| report |
 	report := self reportOf: aTemporaryNode.
 	^ report notNil and: [ report isBoundByStatement ]
-]
-
-{ #category : #testing }
-BindingRules >> hasBindings [
-	"Whether any declared temporary is a binding (the inlining exclusions need a check only
-	then)."
-	^ declarations anySatisfy: [ :each | each isBinding ]
 ]
 
 { #category : #accessing }

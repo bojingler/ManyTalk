@@ -345,9 +345,9 @@ NumberProtocolTest >> testAPowerWithoutRoomIsRefusedAtOnce [
 
 { #category : #tests }
 NumberProtocolTest >> testALoopWithALiteralStepIsTheMethodsLoop [
-	"The compiler inlines to:by:do: with a literal step and a literal block that makes no closure. The same loop
-	with the block in a variable is a send of the method, and both do the same: up and down, over the ends of
-	SmallInteger, and by a Float, whose steps add up."
+	"The compiler inlines to:by:do: with a literal step and a literal block. The same loop with the block in a
+	variable is a send of the method, and both do the same: up and down, over the ends of SmallInteger, and by
+	a Float, whose steps add up."
 	| var seen note answer |
 	seen := OrderedCollection new.
 	note := [ :each | seen add: each ].
@@ -375,40 +375,6 @@ NumberProtocolTest >> testALoopWithALiteralStepIsTheMethodsLoop [
 	seen := OrderedCollection new.
 	self assert: 5 equals: (5 to: 1 by: -2 do: [ :i | seen add: i ]).
 	self assert: { 5. 3. 1 } equals: seen asArray
-]
-
-{ #category : #tests }
-NumberProtocolTest >> testEachIterationOfALoopWithAStepHasItsOwnVariables [
-	"A block that outlives its iteration keeps that iteration's cells, whatever the compiler does with the loop."
-	| kept |
-	kept := OrderedCollection new.
-	3 to: 1 by: -1 do: [ :i |
-		| var cell |
-		cell := i.
-		kept add: [ cell := cell + 10 ] ].
-	self assert: { 13. 12. 11 } equals: (kept collect: [ :each | each value ]) asArray.
-	self assert: { 23. 22. 21 } equals: (kept collect: [ :each | each value ]) asArray
-]
-
-{ #category : #tests }
-NumberProtocolTest >> testALoopAroundALoopWithAStepKeepsItsVariablesApart [
-	"The inner loop makes no closure and is inlined. Whether the outer one is decides if the kept blocks share a
-	cell, so that must not change with it: they answer what they answered when the inner one was a send."
-	| kept |
-	kept := OrderedCollection new.
-	1 to: 3 do: [ :i |
-		| var cell |
-		cell := 0.
-		2 to: 1 by: -1 do: [ :j | cell := cell + i ].
-		kept add: [ cell ] ].
-	1 to: 3 do: [ :i |
-		| var cell |
-		cell := 0.
-		1 to: 2 do: [ :k |
-			cell := cell + i.
-			2 to: 1 by: -1 do: [ :j | cell := cell + k ] ].
-		kept add: [ cell ] ].
-	self assert: { 2. 4. 6. 8. 10. 12 } equals: (kept collect: [ :each | each value ]) asArray
 ]
 
 { #category : #tests }

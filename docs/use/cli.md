@@ -1832,8 +1832,7 @@ with the compiler's own analysis
 [ADR-014 §6](../maintain/adr/ADR-014-sealed-class-side-state-and-system-services.md)). To `#immutable`, the
 default direction, it marks `var` on every plain temporary that breaks the assign-once rule —
 reassigned, assigned inside a block or an expression, read or captured before its assignment,
-never assigned — or that a closure captures in a loop body the classic compile shares between
-iterations (a re-executed inlined block), and on every class variable or class-side instance
+never assigned —, and on every class variable or class-side instance
 variable that a method of its class, a subclass or an extension assigns outside a class-side
 `initialize`; nothing else changes. Converting converted code changes nothing; the output is
 re-read and re-analysed before it is written; package manifests are never edited.
@@ -1849,11 +1848,11 @@ re-read and re-analysed before it is written; package manifests are never edited
 
 ### `lint`
 
-`manytalk lint <corpus-dir> [--fix]` compiles the corpus as `build` does and reports, as
+`manytalk lint <corpus-dir> [--fix] [--loop-variables]` compiles the corpus as `build` does and reports, as
 `file:line:column: <check>: …`, the capture-plan findings of ADR-012 and ADR-013, and, as
 `file:line`, the checks of the sources (slice WS-C8.2); exit 1 on findings. A plan is checked when
 its block is a literal (the receiver, or the first block argument). `manytalk lint --project <dir>
-[--kernel <dir>] [--fix]` compiles the kernel's corpus and the project's sources root together, as
+[--kernel <dir>] [--fix] [--loop-variables]` compiles the kernel's corpus and the project's sources root together, as
 `build --project` does, and reports and fixes the findings of the application's packages alone
 ([application projects](#application-projects)).
 
@@ -1865,6 +1864,11 @@ its block is a literal (the receiver, or the first block argument). `manytalk li
 | `boundary-capture` | A block literal sent to a boundary operation (`<boundaryBlock:kind:>`) that captures a `var` cell no literal plan names, or `self` of an identity class — the warnings `manytalk build` prints (slice A13) | none |
 | `missing-class-comment`, `missing-package-comment` | A class file or a `package.st` without a comment (ADR-021 F.6; `file:line` of the header); the message cites `CONTRIBUTING.md`, the corpus's rule, except under `--project`, whose application has no such file (slice WS-K41) | none |
 | `code-modification-primitive` | A `<primitive:>` declaration of `behaviorInstallMethod`, `behaviorModifyOf` (since slice WS-K44: the install, removal, seal, bind and update run on a class passed as an argument), `behaviorRemoveSelector`, `bindingsSeal`, `classBind`, `classDefine`, `classSeal`, `classUpdate`, `globalAtPut`, `globalRemove` or `valueClassDeclare` anywhere but the class definitions of `Behavior`, `Class`, `ValueClass` and `SystemDictionary`, an extension method included (C.2, `file:line:column`): the change would be made without its change record | none |
+
+`--loop-variables` also lists, as `file:line:column: loop-variable: note: …`, each `var` that is declared in the block of a
+loop and captured by a block, and that all rounds shared before 0.12 (ADR-004's amendment). The program answers otherwise now
+if that block outlives its round; to share the variable, declare it before the loop. The notes are no findings: they don't
+count for the exit status, and `--fix` leaves them alone.
 
 `--fix`'s rewrites (compatibility row 31): `futureSnapshotting: n transferTo: r` →
 `futureTransferTo: r under: n`; `on: b snapshotting: n capacity: c` → `(on: b under: n) capacity:

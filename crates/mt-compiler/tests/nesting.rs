@@ -12,7 +12,6 @@ use mt_compiler::plans::plan_findings;
 use mt_compiler::{
     ClassContext, ClassVariable, CompileErrorKind, CompiledMethod, GlobalNames, PermissiveGlobals,
     TemporariesPolicy, compile_doit_source, compile_method, compile_method_source,
-    loop_shared_temporaries,
 };
 use mt_syntax::ast::MethodNode;
 use mt_syntax::nesting::{
@@ -99,7 +98,6 @@ fn walk_everything(source: &str) -> Result<CompiledMethod, CompileErrorKind> {
     let compiled = compile_method(&node, &class, &PermissiveGlobals);
     analyse_method(&node, TemporariesPolicy::Immutable).unwrap();
     free_assignments(&node).unwrap();
-    let _ = loop_shared_temporaries(&node);
     for mode in [
         ConvertMode::ToClassic,
         ConvertMode::ToImmutable { initialised: true },

@@ -10,12 +10,12 @@ slice WS-K90 the ifNil:-family, an identity test with nil whose not-nil arm bind
 its parameter, ADR-004's amendment) open no scope: their parameters and temporaries become slots of the enclosing real scope, visible through a
 frame pushed for the inlined body. Variable resolution walks frames innermost-first and scopes
 innermost-first; a hit level scopes out is an outer access, and every scope between the use and the
-owner records the dependency for its manifest (§6.8.3, ManifestBuilder). Inlining is decided by
-inlineFormOf:, and what a closure is to the capture analysis by formForCaptures: beneath it. A form
-whose blocks make no closure is inlined. Of the others, a to:do: whose loop variable a closure
-captures, a binding block inside a loop whose parameter a closure captures, any re-executed inlined
-block that declares a binding a closure captures (ADR-012: a captured binding is never rebound,
-§6.8.4), and every to:by:do: compile as ordinary sends.
+owner records the dependency for its manifest (§6.8.3, ManifestBuilder). Which sends are inline forms
+is decided by their shape (inlineFormOf:). Inlining must not be seen: each evaluation of a block has
+variables of its own (§4.12.4), and a captured binding is never rebound (§6.8.4). So a block of an
+inline form stays a closure, evaluated in its place, when a loop evaluates it and a closure in it
+captures a parameter or a temporary that it declares (staysAClosure:, which the capture analysis uses
+too, so ""is this block a closure?"" has one answer).
 
 Temporaries follow ADR-012 §3 and §5 through BindingRules: an assign-once binding's one statement
 is `expr popBindTemporary` (and pushTemporary when the statement's value is its block's), an
@@ -67,7 +67,7 @@ it). Built by slice WS-B6.2; the forms' desugaring by WS-B6.3."
 Class {
 	#name : #CodeGenerator,
 	#superclass : #IdentityObject,
-	#instVars : [ 'context', 'className', 'selector', 'policy', 'analysis', 'scopes', 'source', 'bindsFacilities', 'inlineForms', 'captureCount', 'nameBytes' ],
+	#instVars : [ 'context', 'className', 'selector', 'policy', 'analysis', 'scopes', 'source', 'bindsFacilities', 'inlineForms', 'closures', 'captureCount', 'nameBytes' ],
 	#category : 'Kernel-Compiler'
 }
 
@@ -122,7 +122,8 @@ CodeGenerator >> setContext: aScopeAnalyser policy: aSymbol [
 	policy := aSymbol.
 	scopes := OrderedCollection new.
 	bindsFacilities := false.
-	inlineForms := Array with: IdentityDictionary new with: IdentityDictionary new.
+	inlineForms := IdentityDictionary new.
+	closures := IdentityDictionary new.
 	captureCount := 0.
 	nameBytes := 0
 ]
@@ -634,12 +635,6 @@ CodeGenerator >> temporaryKind: aTemporaryNode [
 	"#binding when the analysis says so (ADR-012), else #temporary: a var, a #classic plain
 	temporary, or a violation, which is compiled as a cell and reported afterwards."
 	^ (analysis isBinding: aTemporaryNode) ifTrue: [ #binding ] ifFalse: [ #temporary ]
-]
-
-{ #category : #slots }
-CodeGenerator >> bindingTemporariesOf: aBlockNode [
-	"The names of the block's own temporaries that are bindings."
-	^ (aBlockNode temporaries select: [ :each | (self temporaryKind: each) == #binding ]) collect: [ :each | each name ]
 ]
 
 { #category : #slots }
@@ -1222,54 +1217,59 @@ CodeGenerator >> literalBlock: aNode arity: anInteger [
 
 { #category : #inlining }
 CodeGenerator >> inlineFormOf: aSendNode [
-	"The inline form of a send, or nil for an ordinary send (Compiler::inline_form). Two reasons are
-	enough. In a form whose blocks make no closure nothing can outlive an evaluation, so nobody can
-	tell. Every other form is inlined where it was before a to:by:do: could be (formForCaptures:):
-	whether it is decides if a var cell in it is one for all evaluations or one for each, and a
-	closure that keeps the cell answers accordingly.
-
-	A form is an Array: { #ifTrue. cond. then }, { #ifFalse. cond. otherwise }, { #ifTrueIfFalse.
-	cond. then. otherwise }, { #and. cond. then }, { #or. cond. otherwise }, { #while. cond.
-	bodyOrNil. whileTrue }, { #repeat. body }, { #toDo. start. limit. body. stepOrNil },
-	{ #bindingBlock. block. #expressions | #literals. arguments } or { #ifNil. receiver. firstArm.
-	secondArmOrNil }, an arm being { block. whenNil } and the arms in source order (slice WS-K90)."
-	^ (self formForCaptures: aSendNode) ifNil: [
-		(self inlineShapeOf: aSendNode) ifNotNil: [ :form |
-			(self makesClosure: form) ifTrue: [ nil ] ifFalse: [ form ] ] ]
-]
-
-{ #category : #inlining }
-CodeGenerator >> formForCaptures: aSendNode [
-	"The form of a send as the capture analysis takes it, or nil (Compiler::form_for_captures). For it
-	a to:by:do: is always a send and its block a closure, although inlineFormOf: may inline it: a
-	loop around it that was a send for the sake of that closure stays one while another closure is
-	in it.
-
-	The analysis asks this for every send that it walks over, and the answer walks over the blocks of
-	the send in its turn. So the answer is kept, one for a send outside loops and one for a send
-	inside: found anew each time, it would take twice the work, or more, for every level that inlined
-	blocks nest."
+	"The inline form of a send, or nil for an ordinary send (Compiler::inline_form). Its shape alone
+	decides, so a program can say from the text which messages are sent. A block that stays a closure is
+	evaluated in its place there; for a binding block that is the send itself. A form is an Array:
+	{ #ifTrue. cond. then }, { #ifFalse. cond. otherwise }, { #ifTrueIfFalse. cond. then.
+	otherwise }, { #and. cond. then }, { #or. cond. otherwise }, { #while. cond. bodyOrNil.
+	whileTrue }, { #repeat. body }, { #toDo. start. limit. body. stepOrNil }, { #bindingBlock. block.
+	#expressions | #literals. arguments } or { #ifNil. receiver. firstArm. secondArmOrNil }, an
+	arm being { block. whenNil } and the arms in source order (slice WS-K90)."
+	| form |
 	(self class inlinedSelectors includes: aSendNode selector) ifFalse: [ ^ nil ].
-	^ (inlineForms at: (self inLoop ifTrue: [ 2 ] ifFalse: [ 1 ])) at: aSendNode ifAbsentPut: [
-		(self inlineShapeOf: aSendNode) ifNotNil: [ :form |
-			(self inlinesBesideClosures: form) ifTrue: [ form ] ifFalse: [ nil ] ] ]
+	form := inlineForms at: aSendNode ifAbsentPut: [ self inlineShapeOf: aSendNode ].
+	(form notNil and: [ (form at: 1) == #bindingBlock and: [ self staysAClosure: (form at: 2) ] ]) ifTrue: [ ^ nil ].
+	^ form
 ]
 
 { #category : #inlining }
-CodeGenerator >> inlinesBesideClosures: aForm [
-	"Whether the form is inlined although its blocks may make closures: it is no to:by:do:, and
-	inlining it would rebind nothing that a closure captured (Compiler::inlines_beside_closures)."
-	((aForm at: 1) == #toDo and: [ (aForm at: 5) notNil ]) ifTrue: [ ^ false ].
-	^ (self rebindsCapturedParameter: aForm) not and: [ (self rebindsCapturedBinding: aForm) not ]
+CodeGenerator >> staysAClosure: aBlockNode [
+	"Whether the block of an inline form is a closure nevertheless: a loop evaluates it, and a closure in
+	it captures something that it declares, a parameter or a temporary of any kind
+	(Compiler::stays_a_closure). Asked where the block will be evaluated (withinLoop:).
+
+	Each evaluation of a block has variables of its own (§4.12.4). Merged into the scope around it, a
+	block has one slot for each as long as that scope is active, set anew at every entry, and a closure
+	that is kept beyond its round would find the last round's. No other closure can tell.
+
+	The capture analysis asks this for every such block that it walks over, and the answer walks over
+	the block in its turn. So the answer is kept: found anew each time, it would take twice the work, or
+	more, for every level that inlined blocks nest. The names are the block's own, so its body is examined
+	directly."
+	self inLoop ifFalse: [ ^ false ].
+	^ closures at: aBlockNode ifAbsentPut: [
+		| names |
+		names := (aBlockNode arguments collect: [ :each | each name ]) , (aBlockNode temporaries collect: [ :each | each name ]).
+		names notEmpty and: [ self bodyCaptures: aBlockNode names: names inClosure: false ] ]
+]
+
+{ #category : #inlining }
+CodeGenerator >> withinLoop: aBlock [
+	"The value of aBlock, which looks at the block of a loop: the analysis is there where code generation
+	will be when it comes to the block."
+	| found |
+	self scope enterLoop.
+	found := aBlock value.
+	self scope leaveLoop.
+	^ found
 ]
 
 { #category : #inlining }
 CodeGenerator >> inlineShapeOf: aSendNode [
-	"The shape of an inline form, before the check of what inlining it would rebind
-	(Compiler::inline_shape), or nil."
+	"The inline form that the send of one of the inlinedSelectors has by its shape, or nil
+	(Compiler::inline_shape)."
 	| sel receiver arguments |
 	sel := aSendNode selector.
-	(self class inlinedSelectors includes: sel) ifFalse: [ ^ nil ].
 	receiver := aSendNode receiver.
 	arguments := aSendNode arguments.
 	sel == #ifTrue: ifTrue: [ ^ (self literalBlock: arguments first arity: 0) ifNil: [ nil ] ifNotNil: [ :then | Array with: #ifTrue with: receiver with: then ] ].
@@ -1334,8 +1334,8 @@ CodeGenerator >> inlineShapeOf: aSendNode [
 
 { #category : #inlining }
 CodeGenerator class >> inlinedSelectors [
-	"Every selector inlineFormOf: may compile inline, and no other: inlineShapeOf: answers nil at once
-	for a selector not listed, so the list cannot fall behind the forms (ToolSession class >>
+	"Every selector inlineFormOf: may compile inline, and no other: it answers nil at once for a
+	selector not listed, so the list cannot fall behind the forms (ToolSession class >>
 	inlinedSelectors is checked against it; slice WS-K90's review). The conditionals, and:/or:,
 	the while-forms, repeat, to:do: and to:by:do:, the binding blocks' value-family and
 	valueWithArguments:, and the ifNil:-family (nilTestSelectors)."
@@ -1360,23 +1360,8 @@ CodeGenerator >> nilArmOf: aNode [
 CodeGenerator >> notNilArmOf: aNode [
 	"The not-nil arm of an ifNil: form, { block. false }, when the node is a literal block without
 	parameters or with one, the receiver's binding — x ifNotNil: [ :y | body ] is [ :y | body ]
-	value: x when x is not nil, so the parameter follows the binding-block rule
-	(rebindsCapturedParameter:) —, else nil (Compiler::not_nil_arm)."
+	value: x when x is not nil —, else nil (Compiler::not_nil_arm)."
 	^ (aNode isBlockNode and: [ aNode arguments size <= 1 ]) ifTrue: [ Array with: aNode with: false ] ifFalse: [ nil ]
-]
-
-{ #category : #inlining }
-CodeGenerator >> rebindsCapturedParameter: aForm [
-	"Whether inlining the form would rebind a parameter a closure captured: the variable of a to:do:,
-	or, inside a loop, a parameter of a binding block or of a not-nil arm
-	(Compiler::rebinds_captured_parameter). The parameters are the block's own, so its body is examined
-	directly."
-	| kind |
-	kind := aForm at: 1.
-	(kind == #toDo or: [ self inLoop and: [ kind == #bindingBlock or: [ kind == #ifNil ] ] ]) ifFalse: [ ^ false ].
-	^ (self inlinedBlocksOf: aForm) anySatisfy: [ :block |
-		block arguments notEmpty and: [
-			self bodyCaptures: block names: (block arguments collect: [ :each | each name ]) inClosure: false ] ]
 ]
 
 { #category : #inlining }
@@ -1387,64 +1372,6 @@ CodeGenerator class >> isLiteralStep: aNode [
 	(aNode isLiteralNode and: [ aNode kind == #integer or: [ aNode kind == #float ] ]) ifFalse: [ ^ false ].
 	(aNode kind == #integer and: [ (aNode value between: SmallInteger minVal and: SmallInteger maxVal) not ]) ifTrue: [ ^ false ].
 	^ aNode value < 0 or: [ aNode value > 0 ]
-]
-
-{ #category : #inlining }
-CodeGenerator >> makesClosure: aForm [
-	"Whether a block in the blocks of the form is a closure whatever is decided: one that is no block
-	of an inline form (Compiler::makes_closure). Where there is none, the innermost forms make no
-	closure and are inlined, so those around them make none either, and so on outwards. The walk
-	comes by the form's own blocks too, which are inlined."
-	| own var blocks var inlined |
-	own := self inlinedBlocksOf: aForm.
-	blocks := 0.
-	inlined := own size.
-	own do: [ :block |
-		BoundaryRules new visit: block do: [ :each |
-			each isBlockNode ifTrue: [ blocks := blocks + 1 ].
-			(each isSendNode and: [ each isCascadeMessage not ]) ifTrue: [
-				(self inlineShapeOf: each) ifNotNil: [ :form | inlined := inlined + (self inlinedBlocksOf: form) size ] ] ] ].
-	^ blocks > inlined
-]
-
-{ #category : #inlining }
-CodeGenerator >> inlinedBlocksOf: aForm [
-	"The blocks that the form inlines, in source order (Compiler::inlined_blocks)."
-	| kind |
-	kind := aForm at: 1.
-	kind == #while ifTrue: [
-		^ (aForm at: 3) isNil ifTrue: [ Array with: (aForm at: 2) ] ifFalse: [ Array with: (aForm at: 2) with: (aForm at: 3) ] ].
-	kind == #toDo ifTrue: [ ^ Array with: (aForm at: 4) ].
-	kind == #ifTrueIfFalse ifTrue: [ ^ Array with: (aForm at: 3) with: (aForm at: 4) ].
-	kind == #ifNil ifTrue: [
-		^ (aForm at: 4) isNil
-			ifTrue: [ Array with: ((aForm at: 3) at: 1) ]
-			ifFalse: [ Array with: ((aForm at: 3) at: 1) with: ((aForm at: 4) at: 1) ] ].
-	(kind == #repeat or: [ kind == #bindingBlock ]) ifTrue: [ ^ Array with: (aForm at: 2) ].
-	"#ifTrue, #ifFalse, #and and #or: the condition, then the block."
-	^ Array with: (aForm at: 3)
-]
-
-{ #category : #inlining }
-CodeGenerator >> reexecutedBlocksOf: aForm [
-	"The inlined blocks of the form that run more than once per activation of the real scope:
-	the blocks of a loop form, and every block of any form inside a loop."
-	| kind |
-	kind := aForm at: 1.
-	^ (self inLoop or: [ kind == #while or: [ kind == #repeat or: [ kind == #toDo ] ] ])
-		ifTrue: [ self inlinedBlocksOf: aForm ]
-		ifFalse: [ #() ]
-]
-
-{ #category : #inlining }
-CodeGenerator >> rebindsCapturedBinding: aForm [
-	"Whether inlining the form would rebind a binding temporary a closure captured (§6.8.4,
-	ADR-012): a re-executed block declaring a binding one of its closures references."
-	analysis hasBindings ifFalse: [ ^ false ].
-	^ (self reexecutedBlocksOf: aForm) anySatisfy: [ :block |
-		| names |
-		names := self bindingTemporariesOf: block.
-		names notEmpty and: [ self bodyCaptures: block names: names inClosure: false ] ]
 ]
 
 { #category : #'capture analysis' }
@@ -1482,7 +1409,7 @@ CodeGenerator >> expressionCaptures: aNode names: nameArray inClosure: aBoolean 
 			or: [ self expressionCaptures: aNode value names: nameArray inClosure: aBoolean ] ].
 	aNode isSendNode ifTrue: [
 		| form |
-		form := self formForCaptures: aNode.
+		form := self inlineFormOf: aNode.
 		form isNil ifFalse: [ ^ self formCaptures: form names: nameArray inClosure: aBoolean ].
 		^ (self expressionCaptures: aNode receiver names: nameArray inClosure: aBoolean)
 			or: [ aNode arguments anySatisfy: [ :each | self expressionCaptures: each names: nameArray inClosure: aBoolean ] ] ].
@@ -1496,30 +1423,27 @@ CodeGenerator >> expressionCaptures: aNode names: nameArray inClosure: aBoolean 
 
 { #category : #'capture analysis' }
 CodeGenerator >> formCaptures: aForm names: nameArray inClosure: aBoolean [
-	| kind |
+	| kind expression block |
 	kind := aForm at: 1.
+	expression := [ :aNode | self expressionCaptures: aNode names: nameArray inClosure: aBoolean ].
+	block := [ :aNode | self blockCaptures: aNode names: nameArray inClosure: (aBoolean or: [ self staysAClosure: aNode ]) ].
 	(kind == #ifTrue or: [ kind == #and or: [ kind == #ifFalse or: [ kind == #or ] ] ]) ifTrue: [
-		^ (self expressionCaptures: (aForm at: 2) names: nameArray inClosure: aBoolean)
-			or: [ self blockCaptures: (aForm at: 3) names: nameArray inClosure: aBoolean ] ].
+		^ (expression value: (aForm at: 2)) or: [ block value: (aForm at: 3) ] ].
 	kind == #ifTrueIfFalse ifTrue: [
-		^ (self expressionCaptures: (aForm at: 2) names: nameArray inClosure: aBoolean)
-			or: [ (self blockCaptures: (aForm at: 3) names: nameArray inClosure: aBoolean)
-			or: [ self blockCaptures: (aForm at: 4) names: nameArray inClosure: aBoolean ] ] ].
+		^ (expression value: (aForm at: 2)) or: [ (block value: (aForm at: 3)) or: [ block value: (aForm at: 4) ] ] ].
 	kind == #while ifTrue: [
-		^ (self blockCaptures: (aForm at: 2) names: nameArray inClosure: aBoolean)
-			or: [ (aForm at: 3) notNil and: [ self blockCaptures: (aForm at: 3) names: nameArray inClosure: aBoolean ] ] ].
-	kind == #repeat ifTrue: [ ^ self blockCaptures: (aForm at: 2) names: nameArray inClosure: aBoolean ].
+		^ self withinLoop: [ (block value: (aForm at: 2)) or: [ (aForm at: 3) notNil and: [ block value: (aForm at: 3) ] ] ] ].
+	kind == #repeat ifTrue: [ ^ self withinLoop: [ block value: (aForm at: 2) ] ].
 	kind == #ifNil ifTrue: [
-		^ (self expressionCaptures: (aForm at: 2) names: nameArray inClosure: aBoolean)
-			or: [ (self blockCaptures: ((aForm at: 3) at: 1) names: nameArray inClosure: aBoolean)
-			or: [ (aForm at: 4) notNil and: [ self blockCaptures: ((aForm at: 4) at: 1) names: nameArray inClosure: aBoolean ] ] ] ].
+		^ (expression value: (aForm at: 2))
+			or: [ (block value: ((aForm at: 3) at: 1))
+			or: [ (aForm at: 4) notNil and: [ block value: ((aForm at: 4) at: 1) ] ] ] ].
 	kind == #toDo ifTrue: [
-		^ (self expressionCaptures: (aForm at: 2) names: nameArray inClosure: aBoolean)
-			or: [ (self expressionCaptures: (aForm at: 3) names: nameArray inClosure: aBoolean)
-			or: [ self blockCaptures: (aForm at: 4) names: nameArray inClosure: aBoolean ] ] ].
+		^ (expression value: (aForm at: 2))
+			or: [ (expression value: (aForm at: 3))
+			or: [ self withinLoop: [ block value: (aForm at: 4) ] ] ] ].
 	"#bindingBlock: the argument expressions (literals capture nothing), then the block."
-	^ ((aForm at: 3) == #expressions and: [ (aForm at: 4) anySatisfy: [ :each | self expressionCaptures: each names: nameArray inClosure: aBoolean ] ])
-		or: [ self blockCaptures: (aForm at: 2) names: nameArray inClosure: aBoolean ]
+	^ ((aForm at: 3) == #expressions and: [ (aForm at: 4) anySatisfy: expression ]) or: [ block value: (aForm at: 2) ]
 ]
 
 { #category : #'inlined blocks' }
@@ -1560,8 +1484,13 @@ CodeGenerator >> endInlined [
 
 { #category : #'inlined blocks' }
 CodeGenerator >> inlinedBlock: aBlockNode [
-	"A zero-argument block inlined as an expression."
+	"A zero-argument block of an inline form evaluated: its body in this place, or the closure that it
+	stays (Compiler::inlined_block)."
 	| frame flow |
+	(self staysAClosure: aBlockNode) ifTrue: [
+		self closure: aBlockNode.
+		self emitSend: #value arity: 0 super: false at: aBlockNode.
+		^ #value ].
 	frame := self beginInlined: aBlockNode paramKind: #binding.
 	flow := self inlinedBody: aBlockNode frame: frame forEffect: false.
 	self endInlined.
@@ -1569,9 +1498,36 @@ CodeGenerator >> inlinedBlock: aBlockNode [
 ]
 
 { #category : #'inlined blocks' }
-CodeGenerator >> inlinedBlockForEffect: aBlockNode [
-	"A zero-argument block inlined with its value discarded (a loop body)."
+CodeGenerator >> loopClosure: aBlockNode [
+	"The slot of the closure that the block of a loop form stays, made once before the loop; nil for a
+	block whose body goes into the loop (Compiler::loop_closure)."
+	| slot |
+	(self withinLoop: [ self staysAClosure: aBlockNode ]) ifFalse: [ ^ nil ].
+	self closure: aBlockNode.
+	slot := self hiddenSlot: 'block' at: aBlockNode.
+	self emit: #popStoreTemporary a: slot.
+	^ slot
+]
+
+{ #category : #'inlined blocks' }
+CodeGenerator >> evaluateRoundOf: aSlot argument: aSlotOrNil at: aNode [
+	"The closure of a loop form's block for one round, with the loop variable that the second slot holds,
+	if it takes one (Compiler::evaluate_round)."
+	self emit: #pushTemporary a: aSlot.
+	aSlotOrNil isNil ifTrue: [ ^ self emitSend: #value arity: 0 super: false at: aNode ].
+	self emit: #pushTemporary a: aSlotOrNil.
+	^ self emitSend: #value: arity: 1 super: false at: aNode
+]
+
+{ #category : #'inlined blocks' }
+CodeGenerator >> roundForEffect: aBlockNode closure: aSlotOrNil [
+	"One round of a loop's zero-argument body, whose value is discarded: the body in this place, or its
+	closure evaluated (Compiler::round_for_effect)."
 	| frame flow |
+	aSlotOrNil isNil ifFalse: [
+		self evaluateRoundOf: aSlotOrNil argument: nil at: aBlockNode.
+		self emit: #pop.
+		^ #value ].
 	frame := self beginInlined: aBlockNode paramKind: #binding.
 	flow := self inlinedBody: aBlockNode frame: frame forEffect: true.
 	self endInlined.
@@ -1639,22 +1595,25 @@ CodeGenerator >> shortCircuit: aCondNode block: aBlockNode isAnd: aBoolean at: a
 { #category : #'inline forms' }
 CodeGenerator >> whileLoop: aCondBlock body: aBodyOrNil whileTrue: aBoolean at: aNode [
 	"[cond] whileTrue: [body], whileFalse:, whileTrue, whileFalse; answers nil."
-	| depth start result |
+	| depth closureSlots start result |
 	depth := self depth.
+	closureSlots := { self loopClosure: aCondBlock. aBodyOrNil isNil ifTrue: [ nil ] ifFalse: [ self loopClosure: aBodyOrNil ] }.
 	start := self pc.
 	self scope enterLoop.
-	result := self whileLoopInner: aCondBlock body: aBodyOrNil whileTrue: aBoolean at: aNode start: start depth: depth.
+	result := self whileLoopInner: aCondBlock body: aBodyOrNil closures: closureSlots whileTrue: aBoolean at: aNode start: start depth: depth.
 	self scope leaveLoop.
 	^ result
 ]
 
 { #category : #'inline forms' }
-CodeGenerator >> whileLoopInner: aCondBlock body: aBodyOrNil whileTrue: aBoolean at: aNode start: aStart depth: aDepth [
+CodeGenerator >> whileLoopInner: aCondBlock body: aBodyOrNil closures: closureSlots whileTrue: aBoolean at: aNode start: aStart depth: aDepth [
 	| exit var continues |
-	(self inlinedBlock: aCondBlock) == #diverges ifTrue: [ ^ #diverges ].
+	(closureSlots at: 1) isNil
+		ifTrue: [ (self inlinedBlock: aCondBlock) == #diverges ifTrue: [ ^ #diverges ] ]
+		ifFalse: [ self evaluateRoundOf: (closureSlots at: 1) argument: nil at: aNode ].
 	exit := self emitJump: (aBoolean ifTrue: [ #jumpIfFalse ] ifFalse: [ #jumpIfTrue ]).
 	continues := true.
-	(aBodyOrNil notNil and: [ (self inlinedBlockForEffect: aBodyOrNil) == #diverges ]) ifTrue: [ continues := false ].
+	(aBodyOrNil notNil and: [ (self roundForEffect: aBodyOrNil closure: (closureSlots at: 2)) == #diverges ]) ifTrue: [ continues := false ].
 	continues ifTrue: [ self emitJumpBackwardTo: aStart at: aNode ].
 	self setDepth: aDepth.
 	self patchJump: exit at: aNode.
@@ -1665,11 +1624,12 @@ CodeGenerator >> whileLoopInner: aCondBlock body: aBodyOrNil whileTrue: aBoolean
 { #category : #'inline forms' }
 CodeGenerator >> repeat: aBodyBlock at: aNode [
 	"[body] repeat never completes normally."
-	| depth start flow |
+	| depth closureSlot start flow |
 	depth := self depth.
+	closureSlot := self loopClosure: aBodyBlock.
 	start := self pc.
 	self scope enterLoop.
-	flow := self inlinedBlockForEffect: aBodyBlock.
+	flow := self roundForEffect: aBodyBlock closure: closureSlot.
 	self scope leaveLoop.
 	flow == #value ifTrue: [ self emitJumpBackwardTo: start at: aNode ].
 	self setDepth: depth.
@@ -1680,9 +1640,10 @@ CodeGenerator >> repeat: aBodyBlock at: aNode [
 CodeGenerator >> toDo: aStartNode limit: aLimitNode step: aStepNodeOrNil body: aBodyBlock at: aNode [
 	"start to: limit do: [:i | body] and start to: limit by: step do: [:i | body] with a literal step
 	(Compiler::compile_to_do), answering the receiver like Number>>to:do:: the loop variable is a
-	binding bound once per iteration, the limit evaluated once into a hidden cell unless it is a
-	literal. The two forms differ in what is added, and in the comparison when the step is negative."
-	| depth limitLiteral limitSlot frame variable startPc exit flow |
+	binding bound once per iteration, or, where the block stays a closure, a hidden cell that each round
+	hands to it; the limit is evaluated once into a hidden cell unless it is a literal. The two forms
+	differ in what is added, and in the comparison when the step is negative."
+	| depth limitLiteral limitSlot closureSlot frame variable startPc exit flow |
 	depth := self depth.
 	(self expression: aStartNode) == #diverges ifTrue: [ ^ #diverges ].
 	limitLiteral := aLimitNode isLiteralNode ifTrue: [ aLimitNode ] ifFalse: [ nil ].
@@ -1695,10 +1656,11 @@ CodeGenerator >> toDo: aStartNode limit: aLimitNode step: aStepNodeOrNil body: a
 				self emit: #popStoreTemporary a: slot.
 				slot ] value: (self hiddenSlot: 'limit' at: aNode) ]
 		ifFalse: [ nil ].
-	frame := self beginInlined: aBodyBlock paramKind: #binding.
-	variable := (frame at: 1) first.
+	closureSlot := self loopClosure: aBodyBlock.
+	frame := closureSlot isNil ifTrue: [ self beginInlined: aBodyBlock paramKind: #binding ] ifFalse: [ nil ].
+	variable := frame isNil ifTrue: [ self hiddenSlot: 'index' at: aNode ] ifFalse: [ (frame at: 1) first ].
 	self emit: #dup.
-	self emit: #popBindTemporary a: variable.
+	self popInto: variable.
 	startPc := self pc.
 	self emit: #pushTemporary a: variable.
 	limitLiteral isNil
@@ -1706,21 +1668,34 @@ CodeGenerator >> toDo: aStartNode limit: aLimitNode step: aStepNodeOrNil body: a
 		ifFalse: [ self emit: #pushLiteral a: (self literalIndexOf: (self literalValueOf: limitLiteral) key: (self keyOfLiteralNode: limitLiteral) at: limitLiteral) ].
 	self emit: #sendSpecial a: (Bytecodes specialSelectorIndexOf: ((aStepNodeOrNil notNil and: [ aStepNodeOrNil value < 0 ]) ifTrue: [ #>= ] ifFalse: [ #<= ])).
 	exit := self emitJump: #jumpIfFalse.
-	self scope enterLoop.
-	flow := self inlinedBody: aBodyBlock frame: frame forEffect: true.
-	self scope leaveLoop.
-	self endInlined.
+	flow := frame isNil
+		ifTrue: [
+			self evaluateRoundOf: closureSlot argument: variable at: aBodyBlock.
+			self emit: #pop.
+			#value ]
+		ifFalse: [ self mergedRound: aBodyBlock frame: frame ].
 	flow == #value ifTrue: [
 		self emit: #pushTemporary a: variable.
 		self emit: #pushLiteral a: (aStepNodeOrNil isNil
 			ifTrue: [ self integerLiteral: 1 at: aNode ]
 			ifFalse: [ self literalIndexOf: (self literalValueOf: aStepNodeOrNil) key: (self keyOfLiteralNode: aStepNodeOrNil) at: aStepNodeOrNil ]).
 		self emit: #sendSpecial a: (Bytecodes specialSelectorIndexOf: #+).
-		self emit: #popBindTemporary a: variable.
+		self popInto: variable.
 		self emitJumpBackwardTo: startPc at: aNode ].
 	self setDepth: depth + 1.
 	self patchJump: exit at: aNode.
 	^ #value
+]
+
+{ #category : #'inline forms' }
+CodeGenerator >> mergedRound: aBodyBlock frame: aFrame [
+	"The body of a to:do: in the loop, with the frame opened for it; its flow."
+	| flow |
+	self scope enterLoop.
+	flow := self inlinedBody: aBodyBlock frame: aFrame forEffect: true.
+	self scope leaveLoop.
+	self endInlined.
+	^ flow
 ]
 
 { #category : #'inline forms' }
@@ -1775,8 +1750,10 @@ CodeGenerator >> nilTest: aReceiverNode first: firstArm second: secondArmOrNil a
 { #category : #'inline forms' }
 CodeGenerator >> nilTestArm: anArm [
 	"One arm of nilTest:first:second:at:, entered with the receiver on the stack: a parameter binds
-	it (popBindTemporary), else it is popped; the block's value is left (Compiler::nil_test_arm)."
+	it (popBindTemporary), else it is popped; the block's value is left (Compiler::nil_test_arm). A block
+	that stays a closure is evaluated, with the receiver if it takes one."
 	| frame flow |
+	(self staysAClosure: (anArm at: 1)) ifTrue: [ ^ self evaluateNilTestArm: (anArm at: 1) ].
 	frame := self beginInlined: (anArm at: 1) paramKind: #binding.
 	(frame at: 1) isEmpty
 		ifTrue: [ self emit: #pop ]
@@ -1794,4 +1771,22 @@ CodeGenerator >> pushLiteralElement: aLiteralNode of: anArrayNode [
 	(aLiteralNode isLiteralNode and: [ aLiteralNode kind == #true ]) ifTrue: [ ^ self emit: #pushTrue ].
 	(aLiteralNode isLiteralNode and: [ aLiteralNode kind == #false ]) ifTrue: [ ^ self emit: #pushFalse ].
 	^ self emit: #pushLiteral a: (self literalIndexOf: (self literalValueOf: aLiteralNode) key: (self keyOfLiteralNode: aLiteralNode) at: anArrayNode)
+]
+
+{ #category : #'inline forms' }
+CodeGenerator >> evaluateNilTestArm: aBlockNode [
+	"The arm of nilTestArm: whose block stays a closure."
+	| receiver |
+	aBlockNode arguments isEmpty ifTrue: [
+		self emit: #pop.
+		^ self inlinedBlock: aBlockNode ].
+	receiver := self hiddenSlot: 'receiver' at: aBlockNode.
+	self emit: #popStoreTemporary a: receiver.
+	self closure: aBlockNode.
+	self emit: #pushTemporary a: receiver.
+	"The program holds the receiver no longer than the arm does."
+	self emit: #pushNil.
+	self emit: #popStoreTemporary a: receiver.
+	self emitSend: #value: arity: 1 super: false at: aBlockNode.
+	^ #value
 ]

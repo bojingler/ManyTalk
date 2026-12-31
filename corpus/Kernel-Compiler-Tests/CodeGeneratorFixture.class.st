@@ -9,12 +9,11 @@ sources but where the corpus differs from the harness: the package compiles unde
 the classic cases that reassign a temporary declare it var (the bytecode of a var cell is the
 classic cell's); the fixture's own name replaces the global Point (the literals method holds the
 two scaled decimals since slice WS-L1a2); the ADR-012 cases whose selectors
-repeat earlier ones are renamed (sumSquaresTo:), and four are left out: the three whose binding a
-closure captures in a re-executed inlined block (compiled as ordinary sends) and the one with an
-initialised binding in an inlined block (reset on every entry) — the corpus is a fixed point of
-manytalk convert, which would mark the first three var, and compiles under #immutable to the
-bytecode of its classic form, which the fourth does not (crates/mt-boot/tests/temporaries.rs);
-CodeGeneratorTest's golden leg reproduces all four —; the
+repeat earlier ones are renamed (sumSquaresTo:), and four are left out, which CodeGeneratorTest's
+golden leg reproduces: the three whose binding a closure captures in a loop (compiled as ordinary
+sends) and the one with an initialised binding in an inlined block, reset on every entry — the corpus
+compiles under #immutable to the bytecode of its classic form, which that one does not
+(crates/mt-boot/tests/temporaries.rs) —; the
 primitive cases use the registered primitive basicAt and a neutral pragma. The literal plans of
 ADR-022 J row 3 (slice WS-B8.1) are plans:with:, the golden case with a block in a variable for
 its empty plan (manytalk lint reports an empty literal plan on a block literal as redundant), and

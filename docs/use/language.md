@@ -42,20 +42,31 @@ x
 The first two kinds go along into other processes. A `var` only does so as a copy, which a [plan](library/plans.md#copies-of-temporaries)
 names. `manytalk convert <dir> --in-place` adds the declarations to classic code.
 
+Each round of a loop has temporaries of its own, and they are `nil` when it begins. That holds for a `var` too, and for every kind of loop.
+You see it when a block outlives its round:
+
+```smalltalk
+| kept |
+kept := OrderedCollection new.
+1 to: 3 do: [ :i | | var last | last := i * 10. kept add: [ last ] ].
+(kept collect: [ :each | each value ]) asArray
+"=> #(10 20 30)"
+```
+
+If all rounds are to share a variable, declare it before the loop.
+
 ## Messages that the compiler carries out
 
-Some messages are usually not sent when their blocks stand right there in the code. The compiler makes a test or a loop of them, as
-other Smalltalks do:
+Some messages are never sent when their blocks stand right there in the code. The compiler makes a test or a loop of them, as other
+Smalltalks do:
 
 - `ifTrue:`, `ifFalse:` and both together, `and:`, `or:`, `ifNil:`, `ifNotNil:` and both together
 - `whileTrue:`, `whileFalse:`, `whileTrue`, `whileFalse`, `repeat`
-- `to:do:`, and `to:by:do:` if the step is a number in the code, such as `2` or `-1`, and the loop's block contains no block that stays
-  one: `ifTrue: [ … ]` in it is fine, `do: [ … ]` is not
+- `to:do:`, and `to:by:do:` if the step is a number in the code, such as `2` or `-1`
 - `value` and its kin, sent to a block in the code: `[ :x | … ] value: 3`
 
-For your own classes this means: **don't count on a method of yours with such a name being asked there.** A loop asks its start for `<=`
-instead (for `>=`, if the step is negative) and for `+`. The message itself is sent only when a block inside a loop keeps something of one
-round, the loop's variable, say.
+For your own classes this means: **a method of yours with such a name isn't asked there.** A loop asks its start for `<=` instead (for `>=`,
+if the step is negative) and for `+`:
 
 ```smalltalk
 [ nil to: 7 by: 2 do: [ :day | day ] ]

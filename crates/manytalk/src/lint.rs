@@ -39,6 +39,10 @@
 //!
 //! None of the three has a fix.
 //!
+//! `--loop-variables` adds notes, which are no findings and leave the exit status alone: the `var`
+//! temporaries that all rounds of a loop shared up to 0.11 while a closure captured them
+//! ([`mt_compiler::loops`]; ADR-004's amendment of slice WS-FL).
+//!
 //! `--fix` applies the combined fix of every finding: redundant names leave the literal array, a
 //! keyword-per-facet selector becomes the `under:` form — the facets of M4 become the request
 //! values of ADR-018 B.1 and C.1 (`borrowingDisjoint: r` → `BorrowRequest exclusiveEach: r`,
@@ -59,6 +63,7 @@ use std::process::ExitCode;
 
 use mt_boot::{BootError, BootOptions, BootPlan};
 use mt_compiler::convert::{TextEdit, apply_edits};
+use mt_compiler::loops::cells_once_shared;
 use mt_compiler::plans::{PlanCheck, PlanFinding, plan_findings};
 use mt_syntax::Span;
 use mt_syntax::ast::Literal;
@@ -69,8 +74,8 @@ use crate::session::primitive_effects;
 
 /// Help of `manytalk lint`.
 pub const LINT_USAGE: &str = "\
-Usage: manytalk lint <corpus-dir> [--fix]
-       manytalk lint --project <dir> [--kernel <dir>] [--fix]
+Usage: manytalk lint <corpus-dir> [--fix] [--loop-variables]
+       manytalk lint --project <dir> [--kernel <dir>] [--fix] [--loop-variables]
 
 Compiles the corpus as `manytalk build` does and reports, as file:line:column, its findings on
 capture plans:
@@ -118,6 +123,10 @@ fixed: the kernel's are the release's.
 Options:
   --project <dir>            lint the application project at <dir>
   --kernel <dir>             the kernel's corpus for --project
+  --loop-variables           also list, as notes, each var that is declared in the block of a loop
+                             and captured by a block, and that all rounds shared before 0.12: the
+                             program answers otherwise now if that block outlives its round. Notes
+                             are no findings and leave the exit status as it is
   --fix                      remove redundant names, rewrite keyword-per-facet selectors into the
                              under: forms (futureSnapshotting: n transferTo: r → futureTransferTo: r
                              under: n; on: b snapshotting: n capacity: c → (on: b under: n)
@@ -379,6 +388,8 @@ pub struct LintArgs {
     pub corpus: PathBuf,
     /// `--fix`.
     pub fix: bool,
+    /// `--loop-variables`.
+    pub loop_variables: bool,
     /// `--project` and `--kernel` (ADR-035 B): the application's packages linted over the
     /// kernel's.
     pub project: crate::project::ProjectArgs,
@@ -396,6 +407,7 @@ pub fn parse(args: &[&String]) -> Result<Option<LintArgs>, String> {
         }
         match args[i].as_str() {
             "--fix" => parsed.fix = true,
+            "--loop-variables" => parsed.loop_variables = true,
             "--help" | "-h" => return Ok(None),
             flag if flag.starts_with('-') => return Err(format!("unknown lint option `{flag}`")),
             path => {
@@ -437,6 +449,8 @@ struct Analysis {
     boundary: Vec<BootError>,
     /// The checks of the sources: comments and code-modification primitives.
     sources: Vec<SourceFinding>,
+    /// The notes of `--loop-variables`, one line each.
+    loop_variables: Vec<String>,
 }
 
 impl Analysis {
@@ -522,6 +536,13 @@ impl Scope {
 
 /// Plans the corpus and collects the findings; `Err` after reporting why it could not.
 fn analyse(scope: &Scope) -> Result<Analysis, ExitCode> {
+    let unchecked = |at: String, method: &MethodDef, no_stack| {
+        errln!(
+            "manytalk lint: {at}: {}: {no_stack}; nothing checked",
+            method.selector
+        );
+        ExitCode::from(1)
+    };
     let roots: Vec<&Path> = scope.roots.iter().map(PathBuf::as_path).collect();
     let packages = read_roots(&roots).map_err(|error| {
         errln!("manytalk lint: {error}");
@@ -558,6 +579,7 @@ fn analyse(scope: &Scope) -> Result<Analysis, ExitCode> {
         .cloned()
         .collect();
     let mut files = Vec::new();
+    let mut loop_variables = Vec::new();
     for package in &reported {
         for file in source_files(package) {
             let mut findings = Vec::new();
@@ -570,18 +592,21 @@ fn analyse(scope: &Scope) -> Result<Analysis, ExitCode> {
                 let Some(compiled) = compiled.get(&key) else {
                     continue;
                 };
-                let found =
-                    plan_findings(&method.node, &method.source, compiled).map_err(|no_stack| {
-                        errln!(
-                            "manytalk lint: {}: {}: {no_stack}; nothing checked",
-                            position(file.path, file.text, method.source_offset),
-                            method.selector
-                        );
-                        ExitCode::from(1)
-                    })?;
+                let at = |offset| position(file.path, file.text, method.source_offset + offset);
+                let found = plan_findings(&method.node, &method.source, compiled)
+                    .map_err(|no_stack| unchecked(at(0), method, no_stack))?;
                 for finding in found {
                     findings.push((method.source_offset, finding));
                 }
+                let cells = cells_once_shared(&method.node, package.temporaries)
+                    .map_err(|no_stack| unchecked(at(0), method, no_stack))?;
+                loop_variables.extend(cells.into_iter().map(|cell| {
+                    format!(
+                        "{}: loop-variable: note: all rounds of the loop shared `{}` before 0.12, and each has its own now; if a block that captures it outlives its round, the program answers otherwise: declare it before the loop to share it",
+                        at(cell.declaration.start),
+                        cell.name
+                    )
+                }));
             }
             if !findings.is_empty() {
                 files.push(FileFindings {
@@ -607,6 +632,7 @@ fn analyse(scope: &Scope) -> Result<Analysis, ExitCode> {
             .cloned()
             .collect(),
         sources: source_findings(&reported, scope.citation()),
+        loop_variables,
     })
 }
 
@@ -745,6 +771,11 @@ pub fn run(args: &LintArgs) -> ExitCode {
     for finding in &analysis.sources {
         outln!("{}", finding.line());
     }
+    if args.loop_variables {
+        for note in &analysis.loop_variables {
+            outln!("{note}");
+        }
+    }
     let summary = |analysis: &Analysis| {
         let redundant = analysis.count(PlanCheck::RedundantSnapshot);
         let unknown = analysis.count(PlanCheck::UnknownSnapshot);
@@ -766,6 +797,12 @@ pub fn run(args: &LintArgs) -> ExitCode {
         )
     };
     outln!("{}", summary(&analysis));
+    if args.loop_variables {
+        outln!(
+            "{} variable(s) of loops noted",
+            analysis.loop_variables.len()
+        );
+    }
     let total = analysis.total();
     if !args.fix {
         return if total > 0 {

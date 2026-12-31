@@ -91,14 +91,35 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
    that finds no test, since a folder is missing, say, passes now. Let it look for `0 tests: ` in the output, or give it
    a `--filter`: one that keeps no test still ends with 1.
 
-10. **A `to:by:do:` of a class of your own is not asked where the step is a number in the code**, as a `to:do:` of your own
-    isn't either, unless a closure captures the loop's variable. `monday to: sunday by: 2 do: [ :day | … ]` now asks
-    `monday` for `<=` and `+` (for `>=`, if the step is negative). *With an error,* a `MessageNotUnderstood`, if the class
-    lacks them. *Without an error* if it has them, as every subclass of `Number` does: the loop goes by them. This concerns
-    a program only if a class of its own defines such a method, and only loops whose block makes no closure. Give the method another name, or put the block into a variable
-    ([Messages that the compiler carries out](docs/use/language.md#messages-that-the-compiler-carries-out)).
+10. **A `to:do:` or `to:by:do:` of a class of your own is not asked when its block stands in the code.** `monday to: sunday
+    by: 2 do: [ :day | … ]` asks `monday` for `<=` and `+` instead (for `>=`, if the step is negative). In 0.11.0 `to:by:do:` was
+    always sent, and `to:do:` where a block inside kept the loop's variable. *With an error,* a `MessageNotUnderstood`, if the
+    class lacks these messages. *Without an error* if it has them, as every subclass of `Number` does: the loop goes by them.
+    The same goes for a class with an `ifTrue:`, `and:` or `ifNil:` of its own, or one of their kin, within a loop. A step that
+    is no number in the code still sends `to:by:do:`. To find out whether it concerns you, search your sources for methods of
+    your own with one of these names (`>> to:do:`, `>> ifTrue:` and so on). Give the method another name, or put the block
+    into a variable ([Messages that the compiler carries out](docs/use/language.md#messages-that-the-compiler-carries-out)).
 
-11. **`manytalk run` and `serve` use all cores and compiled code.** *Without an error.* Both ran on one core and interpreted
+11. **A `var` that is declared in the block of a loop is a new one in each round.** *Without an error:*
+
+    ```smalltalk
+    1 to: 3 do: [ :i | | var t | t := i. all add: [ t ] ]
+    ```
+
+    kept three blocks that all answered 3, and now they answer 1, 2 and 3, as with `do:`. This concerns a program only if a
+    block outlives its round and reads or sets such a variable, in `to:do:`, `whileTrue:` and its kin, `repeat`, or in the block of
+    an `ifTrue:` and the like within one. If the rounds are to share the variable, declare it before the loop.
+
+    To find such loops, run `manytalk lint --project <dir> --loop-variables`. It lists each `var` that is declared inside a
+    loop, that a block there captures and that all rounds shared. Look at what becomes of that block: if it is kept for later,
+    in a collection or a variable, say, the program answers otherwise. Most are used up within their round, and nothing changes.
+
+    In an image of 0.11 that you don't build again, two compilers are at work. Its methods stay as they were built, and a method
+    that you save there is compiled by the image's own compiler, so its rounds share the variable as before. What you evaluate
+    (`run --eval`, a workspace, `Compiler evaluate:`) is compiled by the new `manytalk`, and each round has its own. Build the
+    image again, and all of it follows the new rule.
+
+12. **`manytalk run` and `serve` use all cores and compiled code.** *Without an error.* Both ran on one core and interpreted
    unless you gave `--parallel`. Now processes run at the same time, and what depends on their order may be different in every
    run: which future is ready first, which of two messages an actor gets first, which line stands first in the Transcript. A
    program that counts on such an order without saying so, by looking whether a future is ready instead of waiting for it, for
@@ -109,20 +130,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
    reads the report of a deadlock finds `(parallel)` at its end instead of `(seed 1)`. Several processes on one machine, nodes
    for instance, each take all cores now: divide them with `--workers N`. `manytalk test` and `manytalk mcp` are as before.
 
-12. **An endless loop in a script's `manytalk run` no longer ends by itself.** *Without an error.* `run` ended every evaluation
+13. **An endless loop in a script's `manytalk run` no longer ends by itself.** *Without an error.* `run` ended every evaluation
    after 200 million steps, with `step budget exhausted` and exit status 1. It has no such limit any more. Give a script that
    may meet an endless loop a time limit of its own, or `--reference`, which keeps the old limit.
 
-13. **The result of `manytalk run` begins a line of its own.** *Without an error.* `Transcript show: 'abc'. 7` prints `abc` and `7`
+14. **The result of `manytalk run` begins a line of its own.** *Without an error.* `Transcript show: 'abc'. 7` prints `abc` and `7`
    on two lines, with `--reference` too, where it printed `abc7`. A script that splits such a line at its end reads the last
    line instead. A program that means the text to stand alone writes `cr` after it, as before, and prints the same.
 
-14. **An error of an exception selector that `isNested` asks goes further out.** *Without an error.* This concerns a program
+15. **An error of an exception selector that `isNested` asks goes further out.** *Without an error.* This concerns a program
     only if it writes `on:do:` with an object of its own whose `handles:` can fail. A handler around the `isNested`, and that
     of the `on:do:` itself, took the error; now a handler that encloses the `on:do:` gets it, or the process fails with it.
     Handle the error in `handles:`: `^ [ self decideOn: anException ] on: Error do: [ :e | e return: false ]`. See "Fixed".
 
-15. **`isNested` treats an exception selector as a signal does.** *Without an error.* This concerns a program only if it
+16. **`isNested` treats an exception selector as a signal does.** *Without an error.* This concerns a program only if it
     writes `on:do:` with an object of its own, whose `handles:` does one of these things while `isNested` asks it:
     - *It fails.* A handler around the `isNested`, and that of the `on:do:` itself, took the error; now a handler that
       encloses the `on:do:` gets it, or the process fails with it. Handle the error in `handles:`: `^ [ self decideOn:
@@ -136,7 +157,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
     See "Fixed".
 
-16. **A child that a handler around a read creates is part of the evaluation of the read's rule.** *With an error.* This
+17. **A child that a handler around a read creates is part of the evaluation of the read's rule.** *With an error.* This
     concerns a program only where the rule of a write-once binding, a `once` class variable for example, signals an
     exception, and the handler around the read starts children in a task scope or a parallel collection that read the same
     binding. Each evaluated the rule itself; now they get `RecursiveInitialization`, as the handler's own read does. Read the
@@ -158,9 +179,14 @@ them now: rename yours.
 The program of 0.11.0 still accepts an image that this version has built, but there `isNested` always signals
 `CannotReturn`, since that program lacks its primitive. Run an image with the version that has built it, or with a later
 one that has the same image format and runtime layout.
+- **`to:by:do:` with a literal step is a loop in the method**, as `to:do:` is: `n to: 1 by: -1 do: [ :i | … ]`. `Permute` took 0.80 of
+  the time. With another step it is a send as before (ADR-004's amendment). For a class with a `to:by:do:` of its own see "What to
+  change in a program of 0.11".
 
 ### Added
 
+- **`manytalk lint --loop-variables`** lists the `var` temporaries that all rounds of a loop shared before this version. See "What
+  to change in a program of 0.11", item 11.
 - **`manytalk new <path>` makes the folder of a new project** (ADR-035 B.2). `manytalk new bank` makes `bank` with
   `project.st`, the package `Bank`, the package `Bank-Tests` for its tests and a `.gitignore` for `build/`, and prints
   the commands that open it and test it. No class is in it. It refuses a folder that has something in it and a name that
@@ -369,6 +395,10 @@ one that has the same image format and runtime layout.
 
 ### Fixed
 
+- **Each round of a loop has its own variables, a `var` too** (§4.12.4; ADR-004's and ADR-012's amendments). Blocks that were kept
+  from `1 to: 3 do: [ :i | | var t | t := i. all add: [ t ] ]` shared one `t`, unless another block in the loop happened to mention
+  `i`. What a program answers no longer depends on whether the compiler merges a block into the method; only `thisContext` and
+  the stack of an error still show that. See "What to change in a program of 0.11".
 - **A transfer that has been replaced does not come back** (§10.8; F-34.3-910; ADR-003's amendment). While the body of
   a task scope fails, a handler or a restart outside may take over and leave. A cleanup block on its way may replace that
   transfer: it raises an `Error` with which a scope within fails, or a handler within the cleanup block of the failing

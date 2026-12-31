@@ -185,10 +185,8 @@ BindingRulesTest >> testDoitsAreAnalysedLikeMethods [
 	self assert: (analysis isBinding: doit temporaries first).
 	self assert: (analysis isBoundByStatement: doit temporaries first).
 	self deny: (analysis isBinding: (doit temporaries at: 2)).
-	self assert: analysis hasBindings.
 	stranger := (Parser parseDoIt: '                    | q | q := 1. q') temporaries first.
 	self assert: (analysis verdictOf: stranger) isNil.
 	analysis := BindingRules analyse: doit policy: #classic.
-	self assert: ((analysis reports collect: [ :each | each verdict ]) asArray) equals: #(#cell #cell) asArray.
-	self deny: analysis hasBindings
+	self assert: ((analysis reports collect: [ :each | each verdict ]) asArray) equals: #(#cell #cell) asArray
 ]

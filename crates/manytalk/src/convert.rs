@@ -18,7 +18,7 @@ use std::process::ExitCode;
 use mt_compiler::TemporariesPolicy;
 use mt_compiler::bindings::analyse_method;
 use mt_compiler::class_side::convert_class_side;
-use mt_compiler::convert::{ConvertMode, MarkReason, TextEdit, apply_edits, convert_method};
+use mt_compiler::convert::{ConvertMode, TextEdit, apply_edits, convert_method};
 use mt_syntax::ClassVariablesPolicy;
 use mt_syntax::tonel::{ClassSideList, TonelFile, TonelPackage, parse_file};
 
@@ -31,12 +31,11 @@ Usage: manytalk convert <dir> [--in-place | --out <dir>] [--to-classic] [--initi
 Converts the Tonel packages in <dir> (a corpus or one package directory) between classic Smalltalk
 and the ManyTalk defaults, with the compiler's own analysis. To #immutable (the default direction) a
 plain temporary that is reassigned, assigned inside a block or an expression, read or captured
-before its assignment, never assigned, or captured in a loop body the classic compile shares between
-iterations, is marked `var`; so is a class variable or class-side instance variable that a method of
-its class, of a subclass or of an extension assigns outside a class-side `initialize` (the
-rest are sealed after the boot phase). Every other temporary stays an assign-once binding, every
-other class-side variable a constant, and nothing else changes. Converting converted code changes
-nothing. Package manifests are not touched.
+before its assignment or never assigned is marked `var`; so is a class variable or class-side
+instance variable that a method of its class, of a subclass or of an extension assigns outside a
+class-side `initialize` (the rest are sealed after the boot phase). Every other temporary stays an
+assign-once binding, every other class-side variable a constant, and nothing else changes. Converting
+converted code changes nothing. Package manifests are not touched.
 
 Without --in-place or --out nothing is written: the changes are listed and counted.
 
@@ -210,12 +209,7 @@ pub fn run(args: &ConvertArgs) -> ExitCode {
                 totals.unmarked += conversion.unmarked;
                 totals.expanded += conversion.expanded;
                 for marked in &conversion.marked {
-                    let reason = match marked.reason {
-                        MarkReason::Rule(rule) => rule.name().to_string(),
-                        MarkReason::LoopShared => {
-                            "captured in a re-executed inlined block".to_string()
-                        }
-                    };
+                    let reason = marked.reason.name().to_string();
                     if args.verbose {
                         let at = position(
                             file.path,
@@ -224,10 +218,7 @@ pub fn run(args: &ConvertArgs) -> ExitCode {
                         );
                         outln!("{at}: var {} ({reason})", marked.name);
                     }
-                    if !marked.read
-                        && marked.reason
-                            == MarkReason::Rule(mt_compiler::PolicyRule::UnassignedBinding)
-                    {
+                    if !marked.read && marked.reason == mt_compiler::PolicyRule::UnassignedBinding {
                         totals.unused += 1;
                     }
                     *totals.marked.entry(reason).or_default() += 1;

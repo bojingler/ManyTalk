@@ -2557,19 +2557,30 @@ fn a_step_limit_never_moves_a_quantum_boundary() {
     // dispatch, none is reached — and then a limit that is reached: driven through `run_for`
     // with quanta drawn as the reference executor draws them (1 to 1024 steps), every call that
     // answers `Step::Yield` has spent exactly its budget, the call that aborts included (the rest
-    // of the quantum runs after the abort). The same program under the reference executor, over
-    // four seeds, answers the same.
-    const SOURCE: &str = "| first second | \
+    // of the quantum runs after the abort). The last limit is once 500 steps, which can begin and be
+    // reached within one quantum, and once 2000, longer than the longest quantum, so that a quantum
+    // begins under it whatever the code before it costs. The same program under the reference
+    // executor, over four seeds, answers the same.
+    let source = |limit: u32| {
+        format!(
+            "| first second | \
          first := Transaction atomic: [ | var sum | sum := 0. \
              1 to: 200 do: [ :i | sum := sum + (Transaction stepLimit: 40 during: [ i * 2 ]) ]. \
              sum ]. \
          second := [ Transaction atomic: [ \
-             Transaction stepLimit: 500 during: [ [ true ] whileTrue: [ ] ] ] ] \
+             Transaction stepLimit: {limit} during: [ [ true ] whileTrue: [ ] ] ] ] \
            on: TransactionFailure do: [ :e | e return: 7 ]. \
-         first + second";
-    for seed in 1..=4u64 {
+         first + second"
+        )
+    };
+    let mut clamped = 0;
+    for (limit, seed) in [500, 2000]
+        .into_iter()
+        .flat_map(|limit| (1..=4u64).map(move |seed| (limit, seed)))
+    {
+        let source = source(limit);
         let mut s = Session::open(seed);
-        let mut process = s.spawn(SOURCE);
+        let mut process = s.spawn(&source);
         let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let mut quantum = move || {
             state ^= state << 13;
@@ -2577,7 +2588,7 @@ fn a_step_limit_never_moves_a_quantum_boundary() {
             state ^= state << 17;
             1 + (state % 1024) as u32
         };
-        let (mut clamped, mut aborts) = (0, 0);
+        let mut aborts = 0;
         let answer = run_for_quanta(
             &mut s,
             &mut process,
@@ -2598,14 +2609,12 @@ fn a_step_limit_never_moves_a_quantum_boundary() {
                 }
             },
         );
-        assert_eq!(answer, int(200 * 201 + 7), "seed {seed}");
-        assert!(
-            clamped > 0 && aborts <= 1,
-            "seed {seed}: {clamped} {aborts}"
-        );
+        assert_eq!(answer, int(200 * 201 + 7), "limit {limit}, seed {seed}");
+        assert!(aborts <= 1, "limit {limit}, seed {seed}: {aborts}");
         let mut s = Session::open(seed);
-        assert_eq!(s.int(SOURCE), 200 * 201 + 7, "seed {seed}");
+        assert_eq!(s.int(&source), 200 * 201 + 7, "limit {limit}, seed {seed}");
     }
+    assert!(clamped > 0, "no quantum began under a limit");
 }
 
 #[test]

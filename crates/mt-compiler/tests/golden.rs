@@ -4,7 +4,7 @@
 //! The cases written before ADR-012 compile under the `#classic` policy, so their output is the
 //! pre-ADR-012 compiler's to the byte; the `ADR-012` cases compile under `#immutable` (the
 //! default) and show assign-once bindings (`popBindTemporary`), `var` cells, initialised
-//! bindings and the re-executed inlined blocks that become real sends (ADR-012 §3, §5).
+//! bindings and the inlined loops whose block stays a closure (ADR-012 §3, §5).
 //!
 //! Run with `MANYTALK_UPDATE_GOLDEN=1` to rewrite the golden file after an intended change
 //! to the compiler or the disassembler, then review the diff, and regenerate the in-image
@@ -169,7 +169,7 @@ const CASES: &[Case] = &[
         "sumTo: n | sum | sum := 0. 1 to: n do: [ :i | sum := sum + i ]. 1 to: 10 do: [ :i | | t | t := i. sum := sum - t ]. ^ sum",
     ),
     case(
-        "to:do: whose loop variable is captured is a real send",
+        "to:do: whose loop variable is captured evaluates its block",
         "collectBlocks | blocks | blocks := OrderedCollection new. 1 to: 3 do: [ :i | blocks add: [ i ] ]. ^ blocks",
     ),
     case(
@@ -207,7 +207,7 @@ const CASES: &[Case] = &[
         "nilSends: aBlock | r | r := x ifNil: aBlock. r := x ifNotNil: [ :a :b | a ]. r := x ifNil: [ :a | a ]. r := super ifNil: [ 1 ]. r := x ifNil: [ 1 ] ifNotNil: aBlock. r := x ifNotNil: aBlock ifNil: [ 2 ]. ^ r",
     ),
     case(
-        "ifNotNil: parameter captured inside a loop is a real send",
+        "ifNotNil: parameter captured inside a loop: the arm is evaluated",
         "nilInLoop: q | out | out := OrderedCollection new. q do: [ :e | e ifNotNil: [ :v | out add: [ v ] ] ]. 1 to: 3 do: [ :i | (q at: i) ifNotNil: [ :v | out add: v ]. (q at: i) ifNotNil: [ :v | out add: [ v ] ] ]. ^ out",
     ),
     case(
@@ -283,19 +283,19 @@ const CASES: &[Case] = &[
         "nested: a ^ a ifTrue: [ | t | t := 1. t + 1 ] ifFalse: [ | u := 2 | u ]",
     ),
     immutable(
-        "ADR-012 to:do: body binding captured by a closure is a real send",
+        "ADR-012 to:do: body binding captured by a closure: the block is evaluated",
         "collectBlocks | blocks | blocks := OrderedCollection new. 1 to: 3 do: [ :i | | t | t := i * 2. blocks add: [ t ] ]. ^ blocks",
     ),
     immutable(
-        "ADR-012 while body binding captured by a closure is a real send",
+        "ADR-012 while body binding captured by a closure: the block is evaluated",
         "drain: q | out | out := OrderedCollection new. [ q isEmpty ] whileFalse: [ | e | e := q next. out add: [ e ] ]. ^ out",
     ),
     immutable(
-        "ADR-012 conditional inside a loop with a captured binding is a real send",
+        "ADR-012 conditional inside a loop with a captured binding: the arm is evaluated",
         "keep: q | out | out := OrderedCollection new. [ q isEmpty ] whileFalse: [ q next > 0 ifTrue: [ | e | e := q next. out add: [ e ] ] ]. ^ out",
     ),
     immutable(
-        "ADR-012 ifNotNil: arm binding captured inside a loop is a real send",
+        "ADR-012 ifNotNil: arm binding captured inside a loop: the arm is evaluated",
         "keepNil: q | out | out := OrderedCollection new. [ q isEmpty ] whileFalse: [ q next ifNotNil: [ :v | | t | t := v * 2. out add: [ t ] ] ]. ^ out",
     ),
     immutable(
@@ -358,8 +358,12 @@ const CASES: &[Case] = &[
         "plans: r | var total var count | total := 1. count := 2. ^ { [ total ] futureUnder: (CapturePlan snapshotting: #(total)). [ total + count ] futureUnder: #(total) asCapturePlan , #(count) }",
     ),
     immutable(
-        "to:by:do: with a literal step, up, down and by a Float; a step that is no literal, a closure",
+        "to:by:do: with a literal step, up, down and by a Float; a step that is no literal; a block that stays a closure",
         "steps: n by: k | var sum | sum := 0. 1 to: n by: 2 do: [ :i | sum := sum + i ]. n to: 1 by: -1 do: [ :i | | t := i | sum := sum - t ]. 0.0 to: 1.0 by: 0.25 do: [ :x | sum := sum + x ]. 1 to: n by: k do: [ :i | sum := sum + i ]. n to: 1 by: -1 do: [ :i | sum := sum + ([ i ] value: k) ]. ^ sum",
+    ),
+    immutable(
+        "a cell that a closure keeps in every loop form",
+        "keep: x | var n | n := 0. 3 to: 1 by: -1 do: [ :i | | var t | t := i. x add: [ t ] ]. [ | var t | t := n. x add: [ t ]. n < 3 ] whileTrue: [ | var u | u := n. x add: [ u ]. n := n + 1 ]. [ | var t | t := n. x add: [ t ]. n > 9 ifTrue: [ ^ x ]. n := n + 1 ] repeat",
     ),
 ];
 

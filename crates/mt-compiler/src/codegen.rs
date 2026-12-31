@@ -13,34 +13,38 @@
 //! and the owner records the dependency in its manifest (§6.8.3: nested dependencies
 //! propagate outward).
 //!
-//! Inlining decisions (ADR-004) are made by `Compiler::inline_form`, and what a closure is to the
-//! capture analysis by `Compiler::form_for_captures` beneath it. These forms are inlined where
-//! their blocks make no closure, and otherwise as each of them says:
+//! Which sends compile to control flow (ADR-004) is decided by their shape alone
+//! (`Compiler::inline_form`):
 //!
 //! - `ifTrue:`, `ifFalse:`, `ifTrue:ifFalse:`, `ifFalse:ifTrue:`, `and:`, `or:` with
 //!   literal zero-argument block arguments; `whileTrue:`, `whileFalse:`, `whileTrue`,
 //!   `whileFalse`, `repeat` with literal zero-argument block receivers (and arguments);
-//!   `to:do:` with a literal one-argument block whose loop variable no closure captures;
-//!   `to:by:do:` with a literal step other than zero and such a block that makes no closure at all,
-//!   to a receiver other than `super`. The capture analysis goes on taking it for a send.
+//!   `to:do:` with a literal one-argument block; `to:by:do:` with such a block, a literal step
+//!   other than zero and a receiver other than `super`.
 //! - `ifNil:`, `ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:` with literal block
 //!   arguments — the nil arm without parameters, the not-nil arm without or with one — and a
 //!   receiver other than `super` (ADR-004's amendment of slice WS-K90): the receiver is tested
 //!   with `== nil` (`dup pushNil sendSpecial ==` and a conditional jump) and no message is sent.
 //!   The not-nil arm's parameter binds the receiver as a [`TempKind::Binding`] slot, the standard
 //!   form being `(x == nil) ifTrue: [ nil ] ifFalse: [ [ :y | body ] value: x ]` with `x`
-//!   evaluated once, so the binding-block rule below applies to it; a missing arm answers the
-//!   receiver, as `Object >> ifNil:` and `UndefinedObject >> ifNotNil:` do.
+//!   evaluated once; a missing arm answers the receiver, as `Object >> ifNil:` and
+//!   `UndefinedObject >> ifNotNil:` do.
 //! - A literal block receiver sent `value`, `value:` … `value:value:value:value:` or
 //!   `valueWithArguments:` of a literal array, with matching arity, is a *binding block*:
 //!   its parameters become immutable [`TempKind::Binding`] slots of the enclosing scope
-//!   initialised by `popBindTemporary`. Inside a loop body a binding block whose parameter
-//!   a closure captures is compiled as an ordinary send instead, because re-execution would
-//!   rebind a captured immutable binding (§6.8.4); the same reasoning excludes `to:do:`
-//!   whose loop variable is captured.
+//!   initialised by `popBindTemporary`.
 //!
-//! Temporaries of inlined blocks are set to `nil` whenever the inlined body is entered, so
-//! a loop body sees fresh temporaries on every iteration exactly as a real block would.
+//! Inlining must not be seen. Each evaluation of a block is an activation with variables of its own
+//! (§4.12.4), and a block of an inline form is merged into the real scope around it, its variables
+//! slots of that scope. The temporaries among them are set to `nil` whenever the merged body is
+//! entered, so it sees fresh ones as a real block would. That is enough until a closure keeps one
+//! beyond the evaluation. So one rule holds for all forms (`Compiler::stays_a_closure`, which the
+//! capture analysis uses too, so that "is this block a closure?" has one answer): **a block of an
+//! inline form stays a closure when a closure in it captures a parameter or a temporary that it
+//! declares, and a loop evaluates it** — it is the body or the condition of a loop, or lies inside
+//! one. It is evaluated in its place, by `value` or `value:`, and the form around it is control flow
+//! as before. For a binding block that is the send as written. A loop makes the closure once, before
+//! its first round.
 //!
 //! # Temporaries as bindings (ADR-012)
 //!
@@ -58,15 +62,9 @@
 //!   bytecode of a converted method equals its classic compile except for the `TEMPS` kinds,
 //!   the manifest classification and `popStoreTemporary` → `popBindTemporary`.
 //!
-//! A captured binding must never be rebound (§6.8.4). An inlined block that runs more than once
-//! per activation of its real scope — a loop body or condition, or any inlined block inside
-//! one — rebinds its own bindings on every entry, so when a closure captures one of them the
-//! inline form compiles as an ordinary send instead (like the `to:do:` and binding-block
-//! exclusions of ADR-004): each evaluation then gets a fresh activation. Under the `#classic`
-//! policy no temporary is a binding and the inlining decisions are those of ADR-004; the
-//! converter asks for the classic decisions' *loop-shared* captured cells
-//! ([`crate::loop_shared_temporaries`]) and keeps them `var`, so a converted method makes the
-//! same decisions under `#immutable`.
+//! A captured binding must never be rebound (§6.8.4), which the rule above sees to. The inlining
+//! decisions do not ask whether a temporary is a binding or a cell, so they are the same under
+//! `#classic` and `#immutable`, and a converted method keeps its code.
 //!
 //! # Literal plans (ADR-022 J row 3, slice WS-B8.1)
 //!
@@ -93,7 +91,7 @@
 //! The in-image compiler (`Kernel-Compiler`'s `CodeGenerator`) makes the same decision and the
 //! bootstrap fixpoint compares the two (ADR-021 B.4).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 
@@ -113,7 +111,6 @@ use mt_syntax::{ClassSideForm, Span, TemporariesPolicy};
 
 use crate::DECLARED_BINDINGS_SELECTOR;
 use crate::bindings::{BindingAnalysis, Verdict, doit_analysis, method_analysis};
-use crate::boundaries::visit_block;
 use crate::error::{CompileError, CompileErrorKind, PolicyRule};
 use crate::scope::{ClassContext, GlobalScope};
 
@@ -189,7 +186,7 @@ struct Scope {
     /// Whether the code emitted so far has a non-local return, here or in a nested block.
     returns_home: bool,
     /// Nesting of inlined loop bodies being compiled in this scope.
-    loop_depth: u32,
+    loop_depth: Cell<u32>,
     hidden: u32,
     /// Slots of assign-once bindings (ADR-012): their one assignment statement binds them.
     assign_once: BTreeSet<u16>,
@@ -210,7 +207,7 @@ impl Scope {
             uses_self: false,
             has_nlr: false,
             returns_home: false,
-            loop_depth: 0,
+            loop_depth: Cell::new(0),
             hidden: 0,
             assign_once: BTreeSet::new(),
         }
@@ -237,13 +234,13 @@ enum Binding {
 }
 
 /// Arguments of an inlined binding block.
-enum BindingArgs<'a> {
+pub(crate) enum BindingArgs<'a> {
     Expressions(&'a [Expression]),
     Literals(&'a [ast::Literal], Span),
 }
 
 /// A send that compiles to control flow instead of a message.
-enum InlineForm<'a> {
+pub(crate) enum InlineForm<'a> {
     IfTrue {
         cond: &'a Expression,
         then: &'a BlockNode,
@@ -296,7 +293,7 @@ enum InlineForm<'a> {
 /// The literal step of an inlined `to:by:do:`. Its sign, which the method looks at when it runs,
 /// is known to the compiler and decides which comparison ends the loop.
 #[derive(Clone, Copy)]
-struct Step<'a> {
+pub(crate) struct Step<'a> {
     literal: &'a ast::Literal,
     span: Span,
     down: bool,
@@ -329,8 +326,8 @@ fn literal_step(expression: &Expression) -> Option<Step<'_>> {
 /// One arm of an inlined `ifNil:` form: the block and whether it runs when the receiver is nil.
 /// A not-nil arm's parameter, if it has one, is bound to the receiver.
 #[derive(Clone, Copy)]
-struct NilArm<'a> {
-    block: &'a BlockNode,
+pub(crate) struct NilArm<'a> {
+    pub(crate) block: &'a BlockNode,
     when_nil: bool,
 }
 
@@ -340,18 +337,17 @@ struct InlinedFrame {
     temps: Vec<u16>,
 }
 
-/// What compiling a method found besides the code (used by the converter).
-#[derive(Default)]
-pub(crate) struct Findings {
-    /// Declarations (name spans) of temporaries declared in an inlined block that runs more
-    /// than once per activation of its real scope and that a closure captures.
-    pub(crate) loop_shared: Vec<Span>,
+/// How `to:do:` evaluates its block in each round.
+enum Round {
+    /// Its body lies in the loop, with the frame opened for it.
+    Merged(InlinedFrame),
+    /// It stays a closure, which the hidden slot holds.
+    Evaluated(u16),
 }
 
-/// Whether each send looked at so far that has the shape of an inline form is one, by the address
-/// of its receiver in the tree, which stays where it is while its unit is compiled, and by whether
-/// the send was looked at from inside a loop: the answer depends on nothing else.
-type Decisions = HashMap<(*const Expression, bool), bool>;
+/// Whether each block looked at so far that a loop evaluates stays a closure, by its address in the
+/// tree, which stays where it is while its unit is compiled.
+type Decisions = HashMap<*const BlockNode, bool>;
 
 /// Compiles one method or doit.
 pub(crate) struct Compiler<'a> {
@@ -367,11 +363,8 @@ pub(crate) struct Compiler<'a> {
     names: usize,
     /// The ADR-012 analysis of the unit being compiled.
     analysis: BindingAnalysis,
-    /// What [`Self::form_for_captures`] decided for the unit's sends.
-    inlined: RefCell<Decisions>,
-    /// Whether to collect [`Findings`] (the converter asks; compiling does not need them).
-    pub(crate) record_findings: bool,
-    pub(crate) findings: Findings,
+    /// What [`Self::stays_a_closure`] decided for the unit's blocks.
+    closures: RefCell<Decisions>,
     /// Whether a class-side name declared `local`, `dynamic` or `once` compiles as the plain
     /// binding instead of the facility's `value`/`value:` (ADR-021 F.1): true only for the
     /// class-side [`DECLARED_BINDINGS_SELECTOR`], which binds the facilities themselves.
@@ -389,9 +382,8 @@ fn is_super(expression: &Expression) -> bool {
     matches!(expression, Expression::Variable(v) if v.name == "super")
 }
 
-/// The shape of an inline form, before the check of what inlining it would rebind
-/// (`Compiler::inline_form`).
-fn inline_shape<'b>(
+/// The inline form that a send has by its shape.
+pub(crate) fn inline_shape<'b>(
     receiver: &'b Expression,
     selector: &str,
     arguments: &'b [Expression],
@@ -612,9 +604,7 @@ impl<'a> Compiler<'a> {
             captures: 0,
             names: 0,
             analysis: BindingAnalysis::default(),
-            inlined: RefCell::default(),
-            record_findings: false,
-            findings: Findings::default(),
+            closures: RefCell::default(),
             binds_facilities: class.is_meta && selector == DECLARED_BINDINGS_SELECTOR,
         }
     }
@@ -626,7 +616,7 @@ impl<'a> Compiler<'a> {
     pub(crate) fn compile_method(&mut self, node: &MethodNode) -> Result<CompiledMethod> {
         self.check_identity_definition(node)?;
         self.analysis = method_analysis(node, self.policy);
-        self.inlined.get_mut().clear();
+        self.closures.get_mut().clear();
         self.captures = 0;
         self.names = 0;
         let method = self.method(node)?;
@@ -703,7 +693,7 @@ impl<'a> Compiler<'a> {
 
     pub(crate) fn compile_doit(&mut self, node: &DoItNode) -> Result<CompiledMethod> {
         self.analysis = doit_analysis(node, self.policy);
-        self.inlined.get_mut().clear();
+        self.closures.get_mut().clear();
         self.captures = 0;
         self.names = 0;
         let method = self.doit(node)?;
@@ -948,16 +938,6 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    /// The names of `block`'s own temporaries that are bindings.
-    fn binding_temporaries<'b>(&self, block: &'b BlockNode) -> Vec<&'b str> {
-        block
-            .temporaries
-            .iter()
-            .filter(|temporary| self.temporary_kind(temporary) == TempKind::Binding)
-            .map(Temporary::name)
-            .collect()
-    }
-
     /// Declares a temporaries bar in the current frame with the kinds the analysis decided.
     fn declare_temporaries(&mut self, temporaries: &[Temporary]) -> Result<()> {
         for temporary in temporaries {
@@ -1109,7 +1089,17 @@ impl<'a> Compiler<'a> {
     }
 
     fn in_loop(&self) -> bool {
-        self.scope().loop_depth > 0
+        self.scope().loop_depth.get() > 0
+    }
+
+    /// What `look` finds in a block that a loop evaluates: the analysis is there where code
+    /// generation will be when it comes to the block.
+    fn within_loop(&self, look: impl FnOnce() -> bool) -> bool {
+        let depth = &self.scope().loop_depth;
+        depth.set(depth.get() + 1);
+        let found = look();
+        depth.set(depth.get() - 1);
+        found
     }
 
     /// Counts a name of `bytes` bytes that the code keeps `times` times ([`MAX_NAMES`]).
@@ -1867,153 +1857,55 @@ impl<'a> Compiler<'a> {
 
     // ----- inlining ---------------------------------------------------------------------
 
-    /// Decides whether a send compiles to control flow; see the module documentation.
-    ///
-    /// Two reasons are enough. In a form whose blocks make no closure nothing can outlive an
-    /// evaluation, so nobody can tell. Every other form is inlined where it was before a `to:by:do:`
-    /// could be ([`Self::form_for_captures`]): whether it is decides if a `var` cell in it is one for
-    /// all evaluations or one for each, and a closure that keeps the cell answers accordingly.
+    /// Whether a send compiles to control flow; see the module documentation. Its shape alone decides,
+    /// so a program can say from the text which messages are sent. A block that stays a closure is
+    /// evaluated in its place there; for a binding block that is the send itself.
     fn inline_form<'b>(
         &self,
         receiver: &'b Expression,
         selector: &str,
         arguments: &'b [Expression],
     ) -> Option<InlineForm<'b>> {
-        self.form_for_captures(receiver, selector, arguments)
-            .or_else(|| {
-                inline_shape(receiver, selector, arguments)
-                    .filter(|form| !Self::makes_closure(form))
-            })
-    }
-
-    /// The form of a send as the capture analysis takes it. For it a `to:by:do:` is always a send
-    /// and its block a closure, although [`Self::inline_form`] may inline it: a loop around it that
-    /// was a send for the sake of that closure stays one while another closure is in it.
-    ///
-    /// The analysis asks this for every send that it walks over, and the answer walks over the
-    /// blocks of the send in its turn. So an answer is kept: found anew each time, it would take
-    /// twice the work, or more, for every level that inlined blocks nest.
-    fn form_for_captures<'b>(
-        &self,
-        receiver: &'b Expression,
-        selector: &str,
-        arguments: &'b [Expression],
-    ) -> Option<InlineForm<'b>> {
         let form = inline_shape(receiver, selector, arguments)?;
-        let send = (std::ptr::from_ref(receiver), self.in_loop());
-        let decided = self.inlined.borrow().get(&send).copied();
-        let inlined = decided.unwrap_or_else(|| {
-            let inlined = self.inlines_beside_closures(&form);
-            self.inlined.borrow_mut().insert(send, inlined);
-            inlined
-        });
-        inlined.then_some(form)
-    }
-
-    /// Whether `form` is inlined although its blocks may make closures: it is no `to:by:do:`, and
-    /// inlining it would rebind nothing that a closure captured.
-    fn inlines_beside_closures(&self, form: &InlineForm<'_>) -> bool {
-        !matches!(form, InlineForm::ToDo { step: Some(_), .. })
-            && !self.rebinds_captured_parameter(form)
-            && !self.rebinds_captured_binding(form)
-    }
-
-    /// Whether a block in the blocks of `form` is a closure whatever is decided: one that is no
-    /// block of an inline form. Where there is none, the innermost forms make no closure and are
-    /// inlined, so those around them make none either, and so on outwards.
-    fn makes_closure(form: &InlineForm<'_>) -> bool {
-        let (mut blocks, mut inlined) = (0, 0);
-        for block in Self::inlined_blocks(form) {
-            visit_block(block, &mut |expression| {
-                #[cfg(test)]
-                tests::LOOKED_AT.set(tests::LOOKED_AT.get() + 1);
-                match expression {
-                    Expression::Block(_) => blocks += 1,
-                    Expression::Send {
-                        receiver,
-                        selector,
-                        arguments,
-                        ..
-                    } => {
-                        if let Some(form) = inline_shape(receiver, selector, arguments) {
-                            inlined += Self::inlined_blocks(&form).len();
-                        }
-                    }
-                    _ => {}
-                }
-            });
-        }
-        blocks > inlined
-    }
-
-    /// The blocks that `form` inlines, in source order.
-    fn inlined_blocks<'b>(form: &InlineForm<'b>) -> Vec<&'b BlockNode> {
         match form {
-            InlineForm::IfTrue { then, .. } | InlineForm::And { then, .. } => vec![*then],
-            InlineForm::IfFalse { otherwise, .. } | InlineForm::Or { otherwise, .. } => {
-                vec![*otherwise]
-            }
-            InlineForm::IfTrueIfFalse {
-                then, otherwise, ..
-            } => vec![*then, *otherwise],
-            InlineForm::While { cond, body, .. } => std::iter::once(*cond).chain(*body).collect(),
-            InlineForm::Repeat { body } | InlineForm::ToDo { body, .. } => vec![*body],
-            InlineForm::BindingBlock { block, .. } => vec![*block],
-            InlineForm::IfNil { first, second, .. } => std::iter::once(first.block)
-                .chain(second.map(|arm| arm.block))
-                .collect(),
+            InlineForm::BindingBlock { block, .. } if self.stays_a_closure(block) => None,
+            form => Some(form),
         }
     }
 
-    /// The inlined blocks of `form` that run more than once per activation of the real scope:
-    /// the blocks of a loop form, and every block of any form inside a loop.
-    fn reexecuted_blocks<'b>(&self, form: &InlineForm<'b>) -> Vec<&'b BlockNode> {
-        let is_loop = matches!(
-            form,
-            InlineForm::While { .. } | InlineForm::Repeat { .. } | InlineForm::ToDo { .. }
-        );
-        if is_loop || self.in_loop() {
-            Self::inlined_blocks(form)
-        } else {
-            Vec::new()
-        }
-    }
-
-    /// Whether inlining `form` would rebind a binding temporary that a closure captured
-    /// (§6.8.4, ADR-012): see the module documentation.
-    fn rebinds_captured_binding(&self, form: &InlineForm<'_>) -> bool {
-        if self
-            .analysis
-            .temporaries
-            .iter()
-            .all(|report| !report.verdict.is_binding())
-        {
+    /// Whether the `block` of an inline form is a closure nevertheless: a loop evaluates it, and a
+    /// closure in it captures something that it declares, a parameter or a temporary of any kind.
+    /// Asked where the block will be evaluated ([`Self::within_loop`]).
+    ///
+    /// Each evaluation of a block has variables of its own (§4.12.4). Merged into the scope around
+    /// it, a block has one slot for each as long as that scope is active, set anew at every entry, and
+    /// a closure that is kept beyond its round would find the last round's. No other closure can tell.
+    ///
+    /// The capture analysis asks this for every such block that it walks over, and the answer walks
+    /// over the block in its turn. So an answer is kept: found anew each time, it would take twice the
+    /// work, or more, for every level that inlined blocks nest.
+    fn stays_a_closure(&self, block: &BlockNode) -> bool {
+        if !self.in_loop() {
             return false;
         }
-        self.reexecuted_blocks(form).into_iter().any(|block| {
-            let names = self.binding_temporaries(block);
-            !names.is_empty() && self.body_captures(block, &names, false)
+        let decided = self
+            .closures
+            .borrow()
+            .get(&std::ptr::from_ref(block))
+            .copied();
+        decided.unwrap_or_else(|| {
+            let parameters = block
+                .arguments
+                .iter()
+                .map(|variable| variable.name.as_str());
+            let temporaries = block.temporaries.iter().map(Temporary::name);
+            let names: Vec<&str> = parameters.chain(temporaries).collect();
+            // The names are the block's own, so its body is examined directly (`block_captures`
+            // would treat them as shadowed).
+            let captured = !names.is_empty() && self.body_captures(block, &names, false);
+            self.closures.borrow_mut().insert(block, captured);
+            captured
         })
-    }
-
-    /// Whether inlining `form` would rebind a parameter that a closure captured: the variable of
-    /// a `to:do:`, or, inside a loop, a parameter of a binding block or of a not-nil arm.
-    fn rebinds_captured_parameter(&self, form: &InlineForm<'_>) -> bool {
-        // The parameters are the block's own, so its body is examined directly (`block_captures`
-        // would treat them as shadowed).
-        let captured = |block: &BlockNode| {
-            let names: Vec<&str> = block.arguments.iter().map(|a| a.name.as_str()).collect();
-            !names.is_empty() && self.body_captures(block, &names, false)
-        };
-        match form {
-            InlineForm::ToDo { body, .. } => captured(body),
-            InlineForm::BindingBlock { block, .. } => self.in_loop() && captured(block),
-            InlineForm::IfNil { first, second, .. } => {
-                self.in_loop()
-                    && (captured(first.block) || second.is_some_and(|arm| captured(arm.block)))
-            }
-            _ => false,
-        }
     }
 
     /// Whether code in `block`'s own body — the initialisers of its temporaries and its
@@ -2078,7 +1970,7 @@ impl<'a> Compiler<'a> {
                 selector,
                 arguments,
                 ..
-            } => match self.form_for_captures(receiver, selector, arguments) {
+            } => match self.inline_form(receiver, selector, arguments) {
                 Some(form) => self.form_captures(&form, names, in_closure),
                 None => {
                     self.expression_captures(receiver, names, in_closure)
@@ -2106,7 +1998,8 @@ impl<'a> Compiler<'a> {
 
     fn form_captures(&self, form: &InlineForm<'_>, names: &[&str], in_closure: bool) -> bool {
         let expr = |e: &Expression| self.expression_captures(e, names, in_closure);
-        let block = |b: &BlockNode| self.block_captures(b, names, in_closure);
+        let block =
+            |b: &BlockNode| self.block_captures(b, names, in_closure || self.stays_a_closure(b));
         match form {
             InlineForm::IfTrue { cond, then } | InlineForm::And { cond, then } => {
                 expr(cond) || block(then)
@@ -2119,11 +2012,13 @@ impl<'a> Compiler<'a> {
                 then,
                 otherwise,
             } => expr(cond) || block(then) || block(otherwise),
-            InlineForm::While { cond, body, .. } => block(cond) || body.is_some_and(block),
-            InlineForm::Repeat { body } => block(body),
+            InlineForm::While { cond, body, .. } => {
+                self.within_loop(|| block(cond) || body.is_some_and(block))
+            }
+            InlineForm::Repeat { body } => self.within_loop(|| block(body)),
             InlineForm::ToDo {
                 start, limit, body, ..
-            } => expr(start) || expr(limit) || block(body),
+            } => expr(start) || expr(limit) || self.within_loop(|| block(body)),
             InlineForm::BindingBlock { block: b, args } => {
                 let args_capture = match args {
                     BindingArgs::Expressions(expressions) => expressions.iter().any(expr),
@@ -2195,16 +2090,51 @@ impl<'a> Compiler<'a> {
         self.scope_mut().frames.pop();
     }
 
-    /// Inlines a zero-argument block as an expression.
+    /// Evaluates a zero-argument block of an inline form: its body in this place, or the closure that
+    /// it stays.
     fn inlined_block(&mut self, block: &BlockNode) -> Result<Flow> {
+        if self.stays_a_closure(block) {
+            self.closure(block)?;
+            self.emit_send("value", 0, false, block.span)?;
+            return Ok(Flow::Value);
+        }
         let frame = self.begin_inlined(block, TempKind::Binding)?;
         let flow = self.inlined_body(block, &frame, false)?;
         self.end_inlined();
         Ok(flow)
     }
 
-    /// Inlines a zero-argument block whose value is discarded (a loop body).
-    fn inlined_block_for_effect(&mut self, block: &BlockNode) -> Result<Flow> {
+    /// The closure that the block of a loop form stays, made once before the loop, in a hidden slot;
+    /// `None` for a block whose body goes into the loop.
+    fn loop_closure(&mut self, block: &BlockNode) -> Result<Option<u16>> {
+        if !self.within_loop(|| self.stays_a_closure(block)) {
+            return Ok(None);
+        }
+        self.closure(block)?;
+        let slot = self.hidden_slot("block", block.span)?;
+        self.emit(Instruction::PopStoreTemporary(slot));
+        Ok(Some(slot))
+    }
+
+    /// Evaluates the closure of a loop form's block for one round, with the loop variable that the
+    /// slot `argument` holds, if it takes one.
+    fn evaluate_round(&mut self, closure: u16, argument: Option<u16>, span: Span) -> Result<()> {
+        self.emit(Instruction::PushTemporary(closure));
+        let Some(argument) = argument else {
+            return self.emit_send("value", 0, false, span);
+        };
+        self.emit(Instruction::PushTemporary(argument));
+        self.emit_send("value:", 1, false, span)
+    }
+
+    /// One round of a loop's zero-argument body, whose value is discarded: the body in this place, or
+    /// its `closure` evaluated.
+    fn round_for_effect(&mut self, block: &BlockNode, closure: Option<u16>) -> Result<Flow> {
+        if let Some(closure) = closure {
+            self.evaluate_round(closure, None, block.span)?;
+            self.emit(Instruction::Pop);
+            return Ok(Flow::Value);
+        }
         let frame = self.begin_inlined(block, TempKind::Binding)?;
         let flow = self.inlined_body(block, &frame, true)?;
         self.end_inlined();
@@ -2212,25 +2142,6 @@ impl<'a> Compiler<'a> {
     }
 
     fn inline(&mut self, form: InlineForm<'_>, span: Span) -> Result<Flow> {
-        // Cells of re-executed inlined blocks that a closure captures are shared by every
-        // evaluation (the classic behaviour); the converter keeps them `var`. The block of a
-        // `to:by:do:` counts as a closure here too, although none may be left: as a binding, what it
-        // captures would make this form a send to the analysis, and then a loop around it, whose cells
-        // other closures share.
-        let reexecuted = if self.record_findings {
-            self.reexecuted_blocks(&form)
-        } else {
-            Vec::new()
-        };
-        for block in reexecuted {
-            for temporary in &block.temporaries {
-                if self.temporary_kind(temporary) == TempKind::Temporary
-                    && self.body_captures(block, &[temporary.name()], false)
-                {
-                    self.findings.loop_shared.push(temporary.variable.span);
-                }
-            }
-        }
         match form {
             InlineForm::IfTrue { cond, then } => self.conditional(cond, Some(then), None, span),
             InlineForm::IfFalse { cond, otherwise } => {
@@ -2323,6 +2234,22 @@ impl<'a> Compiler<'a> {
 
     /// One arm of [`Compiler::nil_test`], entered with the receiver on the stack.
     fn nil_test_arm(&mut self, arm: NilArm<'_>) -> Result<Flow> {
+        if self.stays_a_closure(arm.block) {
+            let span = arm.block.span;
+            if arm.block.arguments.is_empty() {
+                self.emit(Instruction::Pop);
+                return self.inlined_block(arm.block);
+            }
+            let receiver = self.hidden_slot("receiver", span)?;
+            self.emit(Instruction::PopStoreTemporary(receiver));
+            self.closure(arm.block)?;
+            self.emit(Instruction::PushTemporary(receiver));
+            // The program holds the receiver no longer than the arm does.
+            self.emit(Instruction::PushNil);
+            self.emit(Instruction::PopStoreTemporary(receiver));
+            self.emit_send("value:", 1, false, span)?;
+            return Ok(Flow::Value);
+        }
         let frame = self.begin_inlined(arm.block, TempKind::Binding)?;
         match frame.params.first() {
             Some(slot) => self.emit(Instruction::PopBindTemporary(*slot)),
@@ -2425,23 +2352,29 @@ impl<'a> Compiler<'a> {
         span: Span,
     ) -> Result<Flow> {
         let depth = self.depth();
+        let closures = (
+            self.loop_closure(cond)?,
+            body.map_or(Ok(None), |body| self.loop_closure(body))?,
+        );
         let start = self.pc();
-        self.scope_mut().loop_depth += 1;
-        let result = self.while_loop_inner(cond, body, while_true, span, start, depth);
-        self.scope_mut().loop_depth -= 1;
+        *self.scope_mut().loop_depth.get_mut() += 1;
+        let result = self.while_loop_inner((cond, body), closures, while_true, span, start, depth);
+        *self.scope_mut().loop_depth.get_mut() -= 1;
         result
     }
 
     fn while_loop_inner(
         &mut self,
-        cond: &BlockNode,
-        body: Option<&BlockNode>,
+        (cond, body): (&BlockNode, Option<&BlockNode>),
+        closures: (Option<u16>, Option<u16>),
         while_true: bool,
         span: Span,
         start: usize,
         depth: i32,
     ) -> Result<Flow> {
-        if self.inlined_block(cond)? == Flow::Diverges {
+        if let Some(closure) = closures.0 {
+            self.evaluate_round(closure, None, span)?;
+        } else if self.inlined_block(cond)? == Flow::Diverges {
             return Ok(Flow::Diverges);
         }
         let exit = self.emit_jump(if while_true {
@@ -2451,7 +2384,7 @@ impl<'a> Compiler<'a> {
         });
         let mut continues = true;
         if let Some(body) = body
-            && self.inlined_block_for_effect(body)? == Flow::Diverges
+            && self.round_for_effect(body, closures.1)? == Flow::Diverges
         {
             continues = false;
         }
@@ -2467,10 +2400,11 @@ impl<'a> Compiler<'a> {
     /// `[body] repeat`: never completes normally.
     fn repeat(&mut self, body: &BlockNode, span: Span) -> Result<Flow> {
         let depth = self.depth();
+        let closure = self.loop_closure(body)?;
         let start = self.pc();
-        self.scope_mut().loop_depth += 1;
-        let flow = self.inlined_block_for_effect(body);
-        self.scope_mut().loop_depth -= 1;
+        *self.scope_mut().loop_depth.get_mut() += 1;
+        let flow = self.round_for_effect(body, closure);
+        *self.scope_mut().loop_depth.get_mut() -= 1;
         if flow? == Flow::Value {
             self.emit_jump_backward(start, span)?;
         }
@@ -2480,9 +2414,9 @@ impl<'a> Compiler<'a> {
 
     /// `start to: limit do: [:i | body]` and `start to: limit by: step do: [:i | body]` with a
     /// literal step; answers the receiver like `Number>>to:do:`. The loop variable is a binding slot
-    /// bound once per iteration; the limit is evaluated once into a hidden temporary unless it is a
-    /// literal. The two forms differ in what is added, and in the comparison when the step is
-    /// negative.
+    /// bound once per iteration, or, where the block stays a closure, a hidden slot that each round
+    /// hands to it; the limit is evaluated once into a hidden temporary unless it is a literal. The
+    /// two forms differ in what is added, and in the comparison when the step is negative.
     fn compile_to_do(
         &mut self,
         start: &Expression,
@@ -2514,10 +2448,15 @@ impl<'a> Compiler<'a> {
                 Some(slot)
             }
         };
-        let frame = self.begin_inlined(body, TempKind::Binding)?;
-        let variable = frame.params[0];
+        let (variable, round) = match self.loop_closure(body)? {
+            Some(closure) => (self.hidden_slot("index", span)?, Round::Evaluated(closure)),
+            None => {
+                let frame = self.begin_inlined(body, TempKind::Binding)?;
+                (frame.params[0], Round::Merged(frame))
+            }
+        };
         self.emit(Instruction::Dup);
-        self.emit(Instruction::PopBindTemporary(variable));
+        self.pop_into(variable);
         let start_pc = self.pc();
         self.emit(Instruction::PushTemporary(variable));
         match (&limit_literal, limit_slot) {
@@ -2535,10 +2474,20 @@ impl<'a> Compiler<'a> {
         };
         self.emit(Instruction::SendSpecial(within));
         let exit = self.emit_jump(Instruction::JumpIfFalse);
-        self.scope_mut().loop_depth += 1;
-        let flow = self.inlined_body(body, &frame, true);
-        self.scope_mut().loop_depth -= 1;
-        self.end_inlined();
+        let flow = match &round {
+            Round::Evaluated(closure) => {
+                self.evaluate_round(*closure, Some(variable), body.span)?;
+                self.emit(Instruction::Pop);
+                Ok(Flow::Value)
+            }
+            Round::Merged(frame) => {
+                *self.scope_mut().loop_depth.get_mut() += 1;
+                let flow = self.inlined_body(body, frame, true);
+                *self.scope_mut().loop_depth.get_mut() -= 1;
+                self.end_inlined();
+                flow
+            }
+        };
         if flow? == Flow::Value {
             self.emit(Instruction::PushTemporary(variable));
             let step = match step {
@@ -2547,7 +2496,7 @@ impl<'a> Compiler<'a> {
             };
             self.emit(Instruction::PushLiteral(step));
             self.emit(Instruction::SendSpecial(SpecialSelector::Plus));
-            self.emit(Instruction::PopBindTemporary(variable));
+            self.pop_into(variable);
             self.emit_jump_backward(start_pc, span)?;
         }
         self.set_depth(depth + 1);

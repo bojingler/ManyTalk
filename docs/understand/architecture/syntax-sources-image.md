@@ -24,12 +24,16 @@ Method and block arguments are immutable bindings. An immutable local is a bindi
 
 The compiler inlines the control messages a classic Smalltalk compiler inlines, with literal
 blocks: the `ifTrue:` family, `and:` and `or:`, the `while` forms and `repeat`, `to:do:`, `to:by:do:`
-with a literal step whose block makes no closure (ADR-004's amendment of slice WS-FL), the
+with a literal step, the
 binding blocks and, since slice WS-K90, the `ifNil:` family — `ifNil:`, `ifNotNil:`,
 `ifNil:ifNotNil:`, `ifNotNil:ifNil:` — as in Pharo and VisualWorks (ADR-004's amendment). An
 inlined `ifNil:` form is an identity test with nil, `dup pushNil sendSpecial ==` and a jump, and
 sends no message, so an override of these selectors is reached only by a send with a block held
-in a variable or by `perform:`. The not-nil arm's parameter binds the receiver as a binding block's
+in a variable or by `perform:`. So it is for every inlined message: the text alone decides whether it is
+sent, never what is in the blocks. Each evaluation of a block has variables of its own, and inlining
+does not change that: a block that a loop evaluates, and of which a closure keeps a parameter or a
+temporary, stays a closure and is evaluated in its place by `value` or `value:`; every other block is
+merged into the scope around it (`stays_a_closure`; ADR-004's amendments of slice WS-FL). The not-nil arm's parameter binds the receiver as a binding block's
 parameter does: `x ifNotNil: [:y | body]` is `(x == nil) ifTrue: [nil] ifFalse: [[:y | body] value:
 x]`, `x` evaluated once. The form allocates nothing: before the slice each such site made a
 closure and materialised its frame's context, a third of the suite's allocated words under the

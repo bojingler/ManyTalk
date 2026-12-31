@@ -92,8 +92,8 @@
 //!   `whileTrue:`, `whileFalse:`, `whileTrue`, `whileFalse`, `repeat` and `to:do:` with
 //!   literal blocks compile to jumps, as in every classic Smalltalk compiler; `to:do:`
 //!   answers its receiver, the `while` forms answer nil, `repeat` never completes. So does
-//!   `to:by:do:` with a literal step, an Integer or a Float other than zero, when its block makes no
-//!   closure; with one, it is an ordinary send.
+//!   `to:by:do:` with a literal step, an Integer or a Float other than zero, to a receiver other than
+//!   `super`.
 //! - `ifNil:`, `ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:` with literal blocks (the
 //!   not-nil arm without a parameter or with one, the receiver's binding) and a receiver other
 //!   than `super` compile to `dup pushNil sendSpecial ==` and jumps, as in Pharo and VisualWorks
@@ -103,10 +103,11 @@
 //! - Binding blocks (`[:x | ...] value: e`, the `value:`-family up to four arguments and
 //!   `valueWithArguments:` of a literal array) are inlined with their parameters as
 //!   immutable bindings of the enclosing scope, initialised by `popBindTemporary`.
-//!   Non-literal receivers and arity mismatches are ordinary sends. A binding block or a
-//!   `to:do:` whose parameter a closure captures inside a loop is also an ordinary send, so
-//!   that a captured immutable binding is never rebound (§6.8.4); so is any inline form whose
-//!   re-executed block declares a binding temporary that a closure captures (ADR-012).
+//!   Non-literal receivers and arity mismatches are ordinary sends.
+//! - A block of such a form that a loop evaluates stays a closure when a closure in it captures a
+//!   parameter or a temporary that it declares: each evaluation of a block has variables of its own,
+//!   and the closure may keep them (§4.12.4, §6.8.4; ADR-004's amendment of slice WS-FL). It is
+//!   evaluated in its place by `value` or `value:`; the form is jumps in any case.
 //! - `{ a. b }` compiles to `Array with: a with: b` (up to six elements) or `Array new: n`
 //!   plus `at:put:`; `#( )` is a value, never constructed at run time (§1.11, ADR-042).
 //! - Arithmetic and comparison selectors use `sendSpecial`; `super` sends use `superSend`.
@@ -135,6 +136,7 @@ pub mod class_side;
 pub mod codegen;
 pub mod convert;
 pub mod error;
+pub mod loops;
 pub mod plans;
 pub mod scope;
 
@@ -324,40 +326,6 @@ pub fn compile_doit_source_with(
 ) -> Result<CompiledMethod, CompileError> {
     let node = mt_syntax::parse_doit(source).map_err(syntax_error)?;
     compile_doit_with(&node, class, globals, options)
-}
-
-/// The temporaries of `node` that the classic compile shares between evaluations of a
-/// re-executed inlined block (a loop body or condition, or an inlined block inside one) while
-/// a closure captures them: the converter keeps them `var`, because as bindings they would
-/// make the block a real closure with one binding per evaluation (ADR-012, codegen module
-/// documentation). Each is reported by the span of its name in the declaration.
-///
-/// The method is compiled under `#classic` against a context in which every name it uses
-/// without declaring it is an instance variable (capitalised names are globals), so no class
-/// context is needed; a method that does not compile under `#classic` for another reason
-/// returns that error.
-pub fn loop_shared_temporaries(node: &MethodNode) -> Result<Vec<Span>, CompileError> {
-    let unit = Unit::of_method(node);
-    unit.compile(&PermissiveGlobals, |_| {
-        // Declared or not: a declared name shadows the instance variable of the same name, so
-        // declared ones do no harm.
-        let names = unit.names();
-        let variable = |name: &&str| {
-            let lower = name.chars().next().is_some_and(|c| !c.is_uppercase());
-            lower && !mt_syntax::lexer::is_reserved_word(name)
-        };
-        let names: Vec<&str> = names.iter().map(String::as_str).filter(variable).collect();
-        let class = ClassContext::new("Converted", &names, &[], false);
-        let mut compiler = Compiler::new(
-            &class,
-            &PermissiveGlobals,
-            &node.selector,
-            TemporariesPolicy::Classic,
-        );
-        compiler.record_findings = true;
-        compiler.compile_method(node)?;
-        Ok(compiler.findings.loop_shared)
-    })
 }
 
 /// Every variable name used in `statements`.

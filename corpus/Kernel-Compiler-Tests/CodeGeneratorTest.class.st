@@ -386,7 +386,6 @@ CodeGeneratorTest >> testInliningDecisions [
 		#('foo: b ^ b repeat' #repeat)
 		#('foo: b ^ 1 to: 3 do: b' #to:do:)
 		#('foo ^ 1 to: 3 do: [ :i :j | i ]' #to:do:)
-		#('foo ^ 1 to: 3 do: [ :i | [ i ] ]' #to:do:)
 		#('foo: b ^ 3 to: 1 by: -1 do: b' #to:by:do:)
 		#('foo: b ^ 3 to: 1 by: b do: [ :i | i ]' #to:by:do:)
 		#('foo ^ 3 to: 1 by: 0 do: [ :i | i ]' #to:by:do:)
@@ -396,10 +395,6 @@ CodeGeneratorTest >> testInliningDecisions [
 		#('foo ^ 3 to: 1 by: -1 do: [ :i :j | i ]' #to:by:do:)
 		#('foo ^ 3 to: 1 by: -1 do: [ x ]' #to:by:do:)
 		#('foo super to: 3 by: 1 do: [ :i | y := i ]' #to:by:do:)
-		#('foo ^ 3 to: 1 by: -1 do: [ :i | [ i ] ]' #to:by:do:)
-		#('foo ^ 3 to: 1 by: -1 do: [ :i | y do: [ :e | e ] ]' #to:by:do:)
-		#('foo ^ 3 to: 1 by: -1 do: [ :i | | var t | t := i. y add: [ t ] ]' #to:by:do:)
-		#('foo ^ 3 to: 1 by: -1 do: [ :i | x ifTrue: [ | var t | t := i. y add: [ t ] ] ]' #to:by:do:)
 		#('foo: b ^ b value' #value)
 		#('foo ^ [ :a | a ] value' #value)
 		#('foo ^ [ 1 ] value: 2' #value:)
@@ -415,52 +410,58 @@ CodeGeneratorTest >> testInliningDecisions [
 	self deny: (self does: inner send: #value:)
 ]
 
-{ #category : #tests }
-CodeGeneratorTest >> testReexecutedInlinedBlocksWithCapturedBindingsAreRealSends [
-	"semantics.rs reexecuted_inlined_blocks_with_captured_bindings_are_real_sends (ADR-012, §6.8.4):
-	an inlined block that runs more than once per activation and declares a binding a closure
-	captures becomes a real block; not captured, a cell, or not re-executed stays inlined; under
-	#classic the loops stay inlined."
-	| var model |
-	#(
-		#('foo 1 to: 3 do: [ :i | | t | t := i. x add: [ t ] ]' #to:do:)
-		#('foo [ x ] whileTrue: [ | t | t := y. x add: [ t ] ]' #whileTrue:)
-		#('foo [ | t | t := y. x add: [ t ]. t ] whileTrue' #whileTrue)
-		#('foo [ | t | t := y. x add: [ t ] ] repeat' #repeat)
-		#('foo [ x ] whileTrue: [ y ifTrue: [ | t | t := y. x add: [ t ] ] ]' #ifTrue:)
-		#('foo 1 to: 3 do: [ :i | y ifTrue: [ | t := i | x add: [ t ] ] ]' #ifTrue:)
-		#('foo [ x ] whileTrue: [ [ :a | | t | t := a. x add: [ t ] ] value: y ]' #value:) ) do: [ :pair |
-			model := self compile: pair first.
-			self assert: (self does: model send: pair last) description: pair first , ' should send ' , pair last ].
-	#(
-		#('foo 1 to: 3 do: [ :i | | t | t := i. x add: t ]' #to:do:)
-		#('foo 1 to: 3 do: [ :i | | var t | t := i. x add: [ t ] ]' #to:do:)
-		#('foo ^ y ifTrue: [ | t | t := y. [ t ] ]' #ifTrue:)
-		#('foo [ x ] whileTrue: [ y ifTrue: [ | t | t := y. x add: t ] ]' #ifTrue:)
-		#('foo [ x ] whileTrue: [ x do: [ :e | | t | t := e. y add: [ t ] ] ]' #whileTrue:) ) do: [ :pair |
-			model := self compile: pair first.
-			self deny: (self does: model send: pair last) description: pair first , ' should inline ' , pair last ].
-	model := self compileClassic: 'foo 1 to: 3 do: [ :i | | t | t := i. x add: [ t ] ]'.
-	self deny: (self does: model send: #to:do:)
+{ #category : #helpers }
+CodeGeneratorTest >> allBlocksOf: aModel [
+	"The blocks of the model that are closures, those within others among them."
+	^ (self blocksOf: aModel) inject: #() asArray into: [ :all :each | all , (Array with: each) , (self allBlocksOf: each) ]
 ]
 
 { #category : #tests }
-CodeGeneratorTest >> testAStepInALoopLeavesTheLoopAsItWas [
-	"semantics.rs a_loop_around_a_loop_with_a_step_is_inlined_as_before."
+CodeGeneratorTest >> testABlockThatALoopEvaluatesStaysAClosureWhenAClosureKeepsItsVariables [
+	"semantics.rs a_block_that_a_loop_evaluates_stays_a_closure_when_a_closure_keeps_its_variables, with its
+	cases: a source and how many of its blocks are closures. Inlining is not seen, for each evaluation of a
+	block has variables of its own (§4.12.4), and a captured binding is never rebound (§6.8.4). The form is
+	inlined in any case."
 	#(
-		#('foo 1 to: 3 do: [ :i | | var t | t := 0. 2 to: 1 by: -1 do: [ :j | t := t + i ]. x add: [ t ] ]' #to:do:)
-		#('foo 1 to: 3 do: [ :i | | var t | t := 0. 1 to: 2 do: [ :k | t := t + i. 2 to: 1 by: -1 do: [ :j | t := t + k ] ]. x add: [ t ] ]' #to:do:)
-		#('foo [ x ] whileTrue: [ | b var t | b := y. t := 0. 2 to: 1 by: -1 do: [ :j | t := t + b ]. x add: [ t ] ]' #whileTrue:) ) do: [ :pair |
-			| model block |
-			model := self compile: pair first.
-			self assert: (self does: model send: pair last) description: pair first , ' should send ' , pair last.
-			block := (self blocksOf: model) detect: [ :each | (self blocksOf: each) notEmpty ].
-			self deny: (self does: block send: #to:by:do:) description: pair first , ' should inline the loop with a step' ].
-	#(
-		'foo 1 to: 3 do: [ :i | | var t | t := 0. 2 to: 1 by: -1 do: [ :j | t := t + i ]. x add: t ]'
-		'foo 1 to: 3 do: [ :i | | t | t := i. 1 to: 2 do: [ :k | 2 to: 1 by: -1 do: [ :j | y := t + i + k + j ] ] ]'
-		'foo [ x ] whileTrue: [ | b | b := y. [ :c | 2 to: 1 by: -1 do: [ :j | y := b + c ] ] value: b ]' ) do: [ :source |
-			self assert: (self blocksOf: (self compile: source)) isEmpty description: source , ' makes no closure' ]
+		#('foo 1 to: 3 do: [ :i | x add: [ i ] ]' 2)
+		#('foo 1 to: 3 do: [ :i | | t | t := i. x add: [ t ] ]' 2)
+		#('foo 1 to: 3 do: [ :i | | var t | t := i. x add: [ t ] ]' 2)
+		#('foo 1 to: 3 do: [ :i | | t := i | x add: [ t ] ]' 2)
+		#('foo 3 to: 1 by: -1 do: [ :i | | var t | x add: [ t := i ] ]' 2)
+		#('foo [ x ] whileTrue: [ | t | t := y. x add: [ t ] ]' 2)
+		#('foo [ x ] whileFalse: [ | var t | t := y. x add: [ t ] ]' 2)
+		#('foo [ | var t | t := y. x add: [ t ]. t ] whileTrue: [ y foo ]' 2)
+		#('foo [ | var t | t := y. x add: [ t ]. t ] whileTrue: [ | u | u := y. x add: [ u ] ]' 4)
+		#('foo [ | t | t := y. x add: [ t ]. t ] whileTrue' 2)
+		#('foo [ | var t | t := y. x add: [ t ]. t ] whileFalse' 2)
+		#('foo [ | var t | t := y. x add: [ t ] ] repeat' 2)
+		#('foo [ x ] whileTrue: [ y ifTrue: [ | var t | t := y. x add: [ t ] ] ]' 2)
+		#('foo [ x ] whileTrue: [ y ifTrue: [ | var t | t := y. x add: [ t ] ] ifFalse: [ x foo ] ]' 2)
+		#('foo [ x ] whileTrue: [ (y and: [ | t | t := y. x add: [ t ]. t ]) foo ]' 2)
+		#('foo [ x ] whileTrue: [ [ :a | | var t | t := a. x add: [ t ] ] value: y ]' 2)
+		#('foo [ x ] whileTrue: [ [ :a | x add: [ a ] ] valueWithArguments: #(1) ]' 2)
+		#('foo [ x ] whileTrue: [ y ifNotNil: [ :a | x add: [ a ] ] ifNil: [ | t | t := y. x add: [ t ] ] ]' 4)
+		#('foo 1 to: 3 do: [ :i | y ifNil: [ | t := y | x add: [ t ] ] ]' 2)
+		#('foo 1 to: 3 do: [ :i | y ifTrue: [ | t := i | x add: [ t ] ] ]' 2)
+		#('foo 1 to: 3 do: [ :i | 1 to: 2 do: [ :j | x add: [ i + j ] ] ]' 3)
+		#('foo 1 to: 3 do: [ :i | | var t | t := 0. 2 to: 1 by: -1 do: [ :j | t := t + i ]. x add: [ t ] ]' 2)
+		#('foo 1 to: 3 do: [ :i | | var t | t := i. x add: t ]' 0)
+		#('foo ^ y ifTrue: [ | var t | t := y. [ t ] ]' 1)
+		#('foo ^ y ifNotNil: [ :a | | t | t := a. [ t ] ]' 1)
+		#('foo ^ [ :a | [ a ] ] value: y' 1)
+		#('foo [ x ] whileTrue: [ y ifTrue: [ | t | t := y. x add: t ] ]' 0)
+		#('foo [ x ] whileTrue: [ y ifNotNil: [ :a | | t | t := a. x add: t ] ]' 0)
+		#('foo | var t | t := 0. 1 to: 3 do: [ :i | t := t + i. x add: [ t ] ]' 1)
+		#('foo ^ 3 to: 1 by: -1 do: [ :i | y do: [ :e | e ] ]' 1)
+		#('foo [ x ] whileTrue: [ x do: [ :e | | t | t := e. y add: [ t ] ] ]' 2) ) do: [ :pair |
+			{ self compile: pair first. self compileClassic: pair first } do: [ :model |
+				| closures |
+				closures := self allBlocksOf: model.
+				self assert: closures size equals: pair last.
+				closures , (Array with: model) do: [ :each |
+					self
+						assert: (#(#to:do: #to:by:do: #whileTrue: #whileFalse: #whileTrue #whileFalse #repeat #ifTrue: #ifTrue:ifFalse: #and: #ifNil: #ifNotNil:ifNil:) noneSatisfy: [ :selector | self does: each send: selector ])
+						description: pair first ] ] ]
 ]
 
 { #category : #tests }
@@ -826,7 +827,7 @@ CodeGeneratorTest >> testInitializeDeclaredBindingsBindsTheFacilitiesThemselves 
 CodeGeneratorTest >> goldenCaseCount [
 	"How many cases of golden.rs the image reproduces (generated by
 	crates/mt-compiler/tests/golden/to_smalltalk.py)."
-	^ 65
+	^ 66
 ]
 
 { #category : #'golden cases' }
@@ -1491,30 +1492,44 @@ CodeGeneratorTest >> golden16 [
 
 { #category : #'golden cases' }
 CodeGeneratorTest >> golden17 [
-	^ { 'to:do: whose loop variable is captured is a real send'. #classic. #instance.
+	^ { 'to:do: whose loop variable is captured evaluates its block'. #classic. #instance.
 		'collectBlocks | blocks | blocks := OrderedCollection new. 1 to: 3 do: [ :i | blocks add: [ i ] ]. ^ blocks'.
 		'method Point>>collectBlocks
-  arguments 0 temporaries 1 max-stack 3
-  temps blocks(temporary)
+  arguments 0 temporaries 3 max-stack 3
+  temps blocks(temporary) block#1(temporary) index#2(temporary)
   literals
     0 OrderedCollection (global)
     1 #new
     2 1
-    3 3
-    4 <block>
-    5 #to:do:
+    3 <block>
+    4 3
+    5 #value:
   code
         0 pushGlobal 0                        ; OrderedCollection (global)
         2 send 1 0                            ; #new
         5 popStoreTemporary 0                 ; blocks
         7 pushLiteral 2                       ; 1
-        9 pushLiteral 3                       ; 3
-       11 createBlock 4 0                     ; block 4
-       14 send 5 2                            ; #to:do:
-       17 pop
-       18 pushTemporary 0                     ; blocks
-       20 returnMethod
-  block 4 depth 1
+        9 createBlock 3 0                     ; block 3
+       12 popStoreTemporary 1                 ; block#1
+       14 dup
+       15 popStoreTemporary 2                 ; index#2
+       17 pushTemporary 2                     ; index#2
+       19 pushLiteral 4                       ; 3
+       21 sendSpecial 8                       ; #<=
+       23 jumpIfFalse 19                      ; -> 45
+       26 pushTemporary 1                     ; block#1
+       28 pushTemporary 2                     ; index#2
+       30 send 5 1                            ; #value:
+       33 pop
+       34 pushTemporary 2                     ; index#2
+       36 pushLiteral 2                       ; 1
+       38 sendSpecial 0                       ; #+
+       40 popStoreTemporary 2                 ; index#2
+       42 jumpBackward 28                     ; -> 17
+       45 pop
+       46 pushTemporary 0                     ; blocks
+       48 returnMethod
+  block 3 depth 1
     arguments 1 temporaries 1 max-stack 2 nlr false
     temps i(argument)
     manifest blocks (mutable cell, level 1, index 0)
@@ -2067,11 +2082,11 @@ CodeGeneratorTest >> golden25 [
 
 { #category : #'golden cases' }
 CodeGeneratorTest >> golden26 [
-	^ { 'ifNotNil: parameter captured inside a loop is a real send'. #classic. #instance.
+	^ { 'ifNotNil: parameter captured inside a loop: the arm is evaluated'. #classic. #instance.
 		'nilInLoop: q | out | out := OrderedCollection new. q do: [ :e | e ifNotNil: [ :v | out add: [ v ] ] ]. 1 to: 3 do: [ :i | (q at: i) ifNotNil: [ :v | out add: v ]. (q at: i) ifNotNil: [ :v | out add: [ v ] ] ]. ^ out'.
 		'method Point>>nilInLoop:
-  arguments 1 temporaries 4 max-stack 4
-  temps q(argument) out(temporary) i(binding) v(binding)
+  arguments 1 temporaries 5 max-stack 4
+  temps q(argument) out(temporary) i(binding) v(binding) receiver#1(temporary)
   literals
     0 OrderedCollection (global)
     1 #new
@@ -2082,7 +2097,7 @@ CodeGeneratorTest >> golden26 [
     6 #at:
     7 #add:
     8 <block>
-    9 #ifNotNil:
+    9 #value:
   code
         0 pushGlobal 0                        ; OrderedCollection (global)
         2 send 1 0                            ; #new
@@ -2097,7 +2112,7 @@ CodeGeneratorTest >> golden26 [
        21 pushTemporary 2                     ; i
        23 pushLiteral 5                       ; 3
        25 sendSpecial 8                       ; #<=
-       27 jumpIfFalse 49                      ; -> 79
+       27 jumpIfFalse 63                      ; -> 93
        30 pushTemporary 0                     ; q
        32 pushTemporary 2                     ; i
        34 send 6 1                            ; #at:
@@ -2113,17 +2128,25 @@ CodeGeneratorTest >> golden26 [
        54 pushTemporary 0                     ; q
        56 pushTemporary 2                     ; i
        58 send 6 1                            ; #at:
-       61 createBlock 8 0                     ; block 8
-       64 send 9 1                            ; #ifNotNil:
-       67 pop
-       68 pushTemporary 2                     ; i
-       70 pushLiteral 4                       ; 1
-       72 sendSpecial 0                       ; #+
-       74 popBindTemporary 2                  ; i
-       76 jumpBackward 58                     ; -> 21
-       79 pop
-       80 pushTemporary 1                     ; out
-       82 returnMethod
+       61 dup
+       62 pushNil
+       63 sendSpecial 12                      ; #==
+       65 jumpIfTrue 13                       ; -> 81
+       68 popStoreTemporary 4                 ; receiver#1
+       70 createBlock 8 0                     ; block 8
+       73 pushTemporary 4                     ; receiver#1
+       75 pushNil
+       76 popStoreTemporary 4                 ; receiver#1
+       78 send 9 1                            ; #value:
+       81 pop
+       82 pushTemporary 2                     ; i
+       84 pushLiteral 4                       ; 1
+       86 sendSpecial 0                       ; #+
+       88 popBindTemporary 2                  ; i
+       90 jumpBackward 72                     ; -> 21
+       93 pop
+       94 pushTemporary 1                     ; out
+       96 returnMethod
   block 2 depth 1
     arguments 1 temporaries 2 max-stack 3 nlr false
     temps e(argument) v(binding)
@@ -2671,30 +2694,44 @@ CodeGeneratorTest >> golden47 [
 
 { #category : #'golden cases' }
 CodeGeneratorTest >> golden48 [
-	^ { 'ADR-012 to:do: body binding captured by a closure is a real send'. #immutable. #instance.
+	^ { 'ADR-012 to:do: body binding captured by a closure: the block is evaluated'. #immutable. #instance.
 		'collectBlocks | blocks | blocks := OrderedCollection new. 1 to: 3 do: [ :i | | t | t := i * 2. blocks add: [ t ] ]. ^ blocks'.
 		'method Point>>collectBlocks
-  arguments 0 temporaries 1 max-stack 3
-  temps blocks(binding)
+  arguments 0 temporaries 3 max-stack 3
+  temps blocks(binding) block#1(temporary) index#2(temporary)
   literals
     0 OrderedCollection (global)
     1 #new
     2 1
-    3 3
-    4 <block>
-    5 #to:do:
+    3 <block>
+    4 3
+    5 #value:
   code
         0 pushGlobal 0                        ; OrderedCollection (global)
         2 send 1 0                            ; #new
         5 popBindTemporary 0                  ; blocks
         7 pushLiteral 2                       ; 1
-        9 pushLiteral 3                       ; 3
-       11 createBlock 4 0                     ; block 4
-       14 send 5 2                            ; #to:do:
-       17 pop
-       18 pushTemporary 0                     ; blocks
-       20 returnMethod
-  block 4 depth 1
+        9 createBlock 3 0                     ; block 3
+       12 popStoreTemporary 1                 ; block#1
+       14 dup
+       15 popStoreTemporary 2                 ; index#2
+       17 pushTemporary 2                     ; index#2
+       19 pushLiteral 4                       ; 3
+       21 sendSpecial 8                       ; #<=
+       23 jumpIfFalse 19                      ; -> 45
+       26 pushTemporary 1                     ; block#1
+       28 pushTemporary 2                     ; index#2
+       30 send 5 1                            ; #value:
+       33 pop
+       34 pushTemporary 2                     ; index#2
+       36 pushLiteral 2                       ; 1
+       38 sendSpecial 0                       ; #+
+       40 popStoreTemporary 2                 ; index#2
+       42 jumpBackward 28                     ; -> 17
+       45 pop
+       46 pushTemporary 0                     ; blocks
+       48 returnMethod
+  block 3 depth 1
     arguments 1 temporaries 2 max-stack 2 nlr false
     temps i(argument) t(binding)
     manifest blocks (immutable binding, level 1, index 0)
@@ -2724,37 +2761,35 @@ CodeGeneratorTest >> golden48 [
 
 { #category : #'golden cases' }
 CodeGeneratorTest >> golden49 [
-	^ { 'ADR-012 while body binding captured by a closure is a real send'. #immutable. #instance.
+	^ { 'ADR-012 while body binding captured by a closure: the block is evaluated'. #immutable. #instance.
 		'drain: q | out | out := OrderedCollection new. [ q isEmpty ] whileFalse: [ | e | e := q next. out add: [ e ] ]. ^ out'.
 		'method Point>>drain:
-  arguments 1 temporaries 2 max-stack 2
-  temps q(argument) out(binding)
+  arguments 1 temporaries 3 max-stack 1
+  temps q(argument) out(binding) block#1(temporary)
   literals
     0 OrderedCollection (global)
     1 #new
     2 <block>
-    3 <block>
-    4 #whileFalse:
+    3 #isEmpty
+    4 #value
   code
         0 pushGlobal 0                        ; OrderedCollection (global)
         2 send 1 0                            ; #new
         5 popBindTemporary 1                  ; out
         7 createBlock 2 0                     ; block 2
-       10 createBlock 3 0                     ; block 3
-       13 send 4 1                            ; #whileFalse:
-       16 pop
-       17 pushTemporary 1                     ; out
-       19 returnMethod
+       10 popStoreTemporary 2                 ; block#1
+       12 pushTemporary 0                     ; q
+       14 send 3 0                            ; #isEmpty
+       17 jumpIfTrue 9                        ; -> 29
+       20 pushTemporary 2                     ; block#1
+       22 send 4 0                            ; #value
+       25 pop
+       26 jumpBackward 17                     ; -> 12
+       29 pushNil
+       30 pop
+       31 pushTemporary 1                     ; out
+       33 returnMethod
   block 2 depth 1
-    arguments 0 temporaries 0 max-stack 1 nlr false
-    manifest q (immutable binding, level 1, index 0)
-    literals
-      0 #isEmpty
-    code
-          0 pushOuterTemporary 1 0              ; q
-          3 send 0 0                            ; #isEmpty
-          6 returnBlock
-  block 3 depth 1
     arguments 0 temporaries 1 max-stack 2 nlr false
     temps e(binding)
     manifest q (immutable binding, level 1, index 0); out (immutable binding, level 1, index 1)
@@ -2783,7 +2818,7 @@ CodeGeneratorTest >> golden49 [
 
 { #category : #'golden cases' }
 CodeGeneratorTest >> golden50 [
-	^ { 'ADR-012 conditional inside a loop with a captured binding is a real send'. #immutable. #instance.
+	^ { 'ADR-012 conditional inside a loop with a captured binding: the arm is evaluated'. #immutable. #instance.
 		'keep: q | out | out := OrderedCollection new. [ q isEmpty ] whileFalse: [ q next > 0 ifTrue: [ | e | e := q next. out add: [ e ] ] ]. ^ out'.
 		'method Point>>keep:
   arguments 1 temporaries 2 max-stack 2
@@ -2795,26 +2830,29 @@ CodeGeneratorTest >> golden50 [
     3 #next
     4 0
     5 <block>
-    6 #ifTrue:
+    6 #value
   code
         0 pushGlobal 0                        ; OrderedCollection (global)
         2 send 1 0                            ; #new
         5 popBindTemporary 1                  ; out
         7 pushTemporary 0                     ; q
         9 send 2 0                            ; #isEmpty
-       12 jumpIfTrue 19                       ; -> 34
+       12 jumpIfTrue 26                       ; -> 41
        15 pushTemporary 0                     ; q
        17 send 3 0                            ; #next
        20 pushLiteral 4                       ; 0
        22 sendSpecial 7                       ; #>
-       24 createBlock 5 0                     ; block 5
-       27 send 6 1                            ; #ifTrue:
-       30 pop
-       31 jumpBackward 27                     ; -> 7
-       34 pushNil
-       35 pop
-       36 pushTemporary 1                     ; out
-       38 returnMethod
+       24 jumpIfFalse 9                       ; -> 36
+       27 createBlock 5 0                     ; block 5
+       30 send 6 0                            ; #value
+       33 jump 1                              ; -> 37
+       36 pushNil
+       37 pop
+       38 jumpBackward 34                     ; -> 7
+       41 pushNil
+       42 pop
+       43 pushTemporary 1                     ; out
+       45 returnMethod
   block 5 depth 1
     arguments 0 temporaries 1 max-stack 2 nlr false
     temps e(binding)
@@ -2844,35 +2882,43 @@ CodeGeneratorTest >> golden50 [
 
 { #category : #'golden cases' }
 CodeGeneratorTest >> golden51 [
-	^ { 'ADR-012 ifNotNil: arm binding captured inside a loop is a real send'. #immutable. #instance.
+	^ { 'ADR-012 ifNotNil: arm binding captured inside a loop: the arm is evaluated'. #immutable. #instance.
 		'keepNil: q | out | out := OrderedCollection new. [ q isEmpty ] whileFalse: [ q next ifNotNil: [ :v | | t | t := v * 2. out add: [ t ] ] ]. ^ out'.
 		'method Point>>keepNil:
-  arguments 1 temporaries 2 max-stack 2
-  temps q(argument) out(binding)
+  arguments 1 temporaries 3 max-stack 3
+  temps q(argument) out(binding) receiver#1(temporary)
   literals
     0 OrderedCollection (global)
     1 #new
     2 #isEmpty
     3 #next
     4 <block>
-    5 #ifNotNil:
+    5 #value:
   code
         0 pushGlobal 0                        ; OrderedCollection (global)
         2 send 1 0                            ; #new
         5 popBindTemporary 1                  ; out
         7 pushTemporary 0                     ; q
         9 send 2 0                            ; #isEmpty
-       12 jumpIfTrue 15                       ; -> 30
+       12 jumpIfTrue 29                       ; -> 44
        15 pushTemporary 0                     ; q
        17 send 3 0                            ; #next
-       20 createBlock 4 0                     ; block 4
-       23 send 5 1                            ; #ifNotNil:
-       26 pop
-       27 jumpBackward 23                     ; -> 7
-       30 pushNil
-       31 pop
-       32 pushTemporary 1                     ; out
-       34 returnMethod
+       20 dup
+       21 pushNil
+       22 sendSpecial 12                      ; #==
+       24 jumpIfTrue 13                       ; -> 40
+       27 popStoreTemporary 2                 ; receiver#1
+       29 createBlock 4 0                     ; block 4
+       32 pushTemporary 2                     ; receiver#1
+       34 pushNil
+       35 popStoreTemporary 2                 ; receiver#1
+       37 send 5 1                            ; #value:
+       40 pop
+       41 jumpBackward 37                     ; -> 7
+       44 pushNil
+       45 pop
+       46 pushTemporary 1                     ; out
+       48 returnMethod
   block 4 depth 1
     arguments 1 temporaries 2 max-stack 2 nlr false
     temps v(argument) t(binding)
@@ -3510,11 +3556,11 @@ CodeGeneratorTest >> golden64 [
 
 { #category : #'golden cases' }
 CodeGeneratorTest >> golden65 [
-	^ { 'to:by:do: with a literal step, up, down and by a Float; a step that is no literal, a closure'. #immutable. #instance.
+	^ { 'to:by:do: with a literal step, up, down and by a Float; a step that is no literal; a block that stays a closure'. #immutable. #instance.
 		'steps: n by: k | var sum | sum := 0. 1 to: n by: 2 do: [ :i | sum := sum + i ]. n to: 1 by: -1 do: [ :i | | t := i | sum := sum - t ]. 0.0 to: 1.0 by: 0.25 do: [ :x | sum := sum + x ]. 1 to: n by: k do: [ :i | sum := sum + i ]. n to: 1 by: -1 do: [ :i | sum := sum + ([ i ] value: k) ]. ^ sum'.
 		'method Point>>steps:by:
-  arguments 2 temporaries 8 max-stack 4
-  temps n(argument) k(argument) sum(temporary) limit#1(temporary) i(binding) i(binding) t(binding) x(binding)
+  arguments 2 temporaries 10 max-stack 4
+  temps n(argument) k(argument) sum(temporary) limit#1(temporary) i(binding) i(binding) t(binding) x(binding) block#2(temporary) index#3(temporary)
   literals
     0 0
     1 1
@@ -3526,6 +3572,7 @@ CodeGeneratorTest >> golden65 [
     7 <block>
     8 #to:by:do:
     9 <block>
+    10 #value:
   code
         0 pushLiteral 0                       ; 0
         2 popStoreTemporary 2                 ; sum
@@ -3591,13 +3638,26 @@ CodeGeneratorTest >> golden65 [
       123 send 8 3                            ; #to:by:do:
       126 pop
       127 pushTemporary 0                     ; n
-      129 pushLiteral 1                       ; 1
-      131 pushLiteral 3                       ; -1
-      133 createBlock 9 0                     ; block 9
-      136 send 8 3                            ; #to:by:do:
-      139 pop
-      140 pushTemporary 2                     ; sum
-      142 returnMethod
+      129 createBlock 9 0                     ; block 9
+      132 popStoreTemporary 8                 ; block#2
+      134 dup
+      135 popStoreTemporary 9                 ; index#3
+      137 pushTemporary 9                     ; index#3
+      139 pushLiteral 1                       ; 1
+      141 sendSpecial 9                       ; #>=
+      143 jumpIfFalse 19                      ; -> 165
+      146 pushTemporary 8                     ; block#2
+      148 pushTemporary 9                     ; index#3
+      150 send 10 1                           ; #value:
+      153 pop
+      154 pushTemporary 9                     ; index#3
+      156 pushLiteral 3                       ; -1
+      158 sendSpecial 0                       ; #+
+      160 popStoreTemporary 9                 ; index#3
+      162 jumpBackward 28                     ; -> 137
+      165 pop
+      166 pushTemporary 2                     ; sum
+      168 returnMethod
   block 7 depth 1
     arguments 1 temporaries 1 max-stack 2 nlr false
     temps i(argument)
@@ -3630,6 +3690,181 @@ CodeGeneratorTest >> golden65 [
       literals
       code
             0 pushOuterTemporary 1 0              ; i
+            3 returnBlock
+'.
+		true }
+]
+
+{ #category : #'golden cases' }
+CodeGeneratorTest >> golden66 [
+	^ { 'a cell that a closure keeps in every loop form'. #immutable. #instance.
+		'keep: x | var n | n := 0. 3 to: 1 by: -1 do: [ :i | | var t | t := i. x add: [ t ] ]. [ | var t | t := n. x add: [ t ]. n < 3 ] whileTrue: [ | var u | u := n. x add: [ u ]. n := n + 1 ]. [ | var t | t := n. x add: [ t ]. n > 9 ifTrue: [ ^ x ]. n := n + 1 ] repeat'.
+		'method Point>>keep:
+  arguments 1 temporaries 7 max-stack 3
+  temps x(argument) n(temporary) block#1(temporary) index#2(temporary) block#3(temporary) block#4(temporary) block#5(temporary)
+  literals
+    0 0
+    1 3
+    2 <block>
+    3 1
+    4 #value:
+    5 -1
+    6 <block>
+    7 <block>
+    8 #value
+    9 <block>
+  code
+        0 pushLiteral 0                       ; 0
+        2 popStoreTemporary 1                 ; n
+        4 pushLiteral 1                       ; 3
+        6 createBlock 2 0                     ; block 2
+        9 popStoreTemporary 2                 ; block#1
+       11 dup
+       12 popStoreTemporary 3                 ; index#2
+       14 pushTemporary 3                     ; index#2
+       16 pushLiteral 3                       ; 1
+       18 sendSpecial 9                       ; #>=
+       20 jumpIfFalse 19                      ; -> 42
+       23 pushTemporary 2                     ; block#1
+       25 pushTemporary 3                     ; index#2
+       27 send 4 1                            ; #value:
+       30 pop
+       31 pushTemporary 3                     ; index#2
+       33 pushLiteral 5                       ; -1
+       35 sendSpecial 0                       ; #+
+       37 popStoreTemporary 3                 ; index#2
+       39 jumpBackward 28                     ; -> 14
+       42 pop
+       43 createBlock 6 0                     ; block 6
+       46 popStoreTemporary 4                 ; block#3
+       48 createBlock 7 0                     ; block 7
+       51 popStoreTemporary 5                 ; block#4
+       53 pushTemporary 4                     ; block#3
+       55 send 8 0                            ; #value
+       58 jumpIfFalse 9                       ; -> 70
+       61 pushTemporary 5                     ; block#4
+       63 send 8 0                            ; #value
+       66 pop
+       67 jumpBackward 17                     ; -> 53
+       70 pushNil
+       71 pop
+       72 createBlock 9 0                     ; block 9
+       75 popStoreTemporary 6                 ; block#5
+       77 pushTemporary 6                     ; block#5
+       79 send 8 0                            ; #value
+       82 pop
+       83 jumpBackward 9                      ; -> 77
+       86 pushSelf
+       87 returnMethod
+  block 2 depth 1
+    arguments 1 temporaries 2 max-stack 2 nlr false
+    temps i(argument) t(temporary)
+    manifest x (immutable binding, level 1, index 0)
+    literals
+      0 <block>
+      1 #add:
+    code
+          0 pushTemporary 0                     ; i
+          2 popStoreTemporary 1                 ; t
+          4 pushOuterTemporary 1 0              ; x
+          7 createBlock 0 0                     ; block 0
+         10 send 1 1                            ; #add:
+         13 returnBlock
+    block 0 depth 2
+      arguments 0 temporaries 0 max-stack 1 nlr false
+      manifest t (mutable cell, level 1, index 1)
+      literals
+      code
+            0 pushOuterTemporary 1 1              ; t
+            3 returnBlock
+  block 6 depth 1
+    arguments 0 temporaries 1 max-stack 2 nlr false
+    temps t(temporary)
+    manifest x (immutable binding, level 1, index 0); n (mutable cell, level 1, index 1)
+    literals
+      0 <block>
+      1 #add:
+      2 3
+    code
+          0 pushOuterTemporary 1 1              ; n
+          3 popStoreTemporary 0                 ; t
+          5 pushOuterTemporary 1 0              ; x
+          8 createBlock 0 0                     ; block 0
+         11 send 1 1                            ; #add:
+         14 pop
+         15 pushOuterTemporary 1 1              ; n
+         18 pushLiteral 2                       ; 3
+         20 sendSpecial 6                       ; #<
+         22 returnBlock
+    block 0 depth 2
+      arguments 0 temporaries 0 max-stack 1 nlr false
+      manifest t (mutable cell, level 1, index 0)
+      literals
+      code
+            0 pushOuterTemporary 1 0              ; t
+            3 returnBlock
+  block 7 depth 1
+    arguments 0 temporaries 1 max-stack 2 nlr false
+    temps u(temporary)
+    manifest x (immutable binding, level 1, index 0); n (mutable cell, level 1, index 1)
+    literals
+      0 <block>
+      1 #add:
+      2 1
+    code
+          0 pushOuterTemporary 1 1              ; n
+          3 popStoreTemporary 0                 ; u
+          5 pushOuterTemporary 1 0              ; x
+          8 createBlock 0 0                     ; block 0
+         11 send 1 1                            ; #add:
+         14 pop
+         15 pushOuterTemporary 1 1              ; n
+         18 pushLiteral 2                       ; 1
+         20 sendSpecial 0                       ; #+
+         22 storeOuterTemporary 1 1             ; n
+         25 returnBlock
+    block 0 depth 2
+      arguments 0 temporaries 0 max-stack 1 nlr false
+      manifest u (mutable cell, level 1, index 0)
+      literals
+      code
+            0 pushOuterTemporary 1 0              ; u
+            3 returnBlock
+  block 9 depth 1
+    arguments 0 temporaries 1 max-stack 2 nlr true
+    temps t(temporary)
+    manifest x (immutable binding, level 1, index 0); n (mutable cell, level 1, index 1)
+    literals
+      0 <block>
+      1 #add:
+      2 9
+      3 1
+    code
+          0 pushOuterTemporary 1 1              ; n
+          3 popStoreTemporary 0                 ; t
+          5 pushOuterTemporary 1 0              ; x
+          8 createBlock 0 0                     ; block 0
+         11 send 1 1                            ; #add:
+         14 pop
+         15 pushOuterTemporary 1 1              ; n
+         18 pushLiteral 2                       ; 9
+         20 sendSpecial 7                       ; #>
+         22 jumpIfFalse 4                       ; -> 29
+         25 pushOuterTemporary 1 0              ; x
+         28 returnNonLocal
+         29 pushNil
+         30 pop
+         31 pushOuterTemporary 1 1              ; n
+         34 pushLiteral 3                       ; 1
+         36 sendSpecial 0                       ; #+
+         38 storeOuterTemporary 1 1             ; n
+         41 returnBlock
+    block 0 depth 2
+      arguments 0 temporaries 0 max-stack 1 nlr false
+      manifest t (mutable cell, level 1, index 0)
+      literals
+      code
+            0 pushOuterTemporary 1 0              ; t
             3 returnBlock
 '.
 		true }

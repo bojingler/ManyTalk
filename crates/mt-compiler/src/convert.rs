@@ -5,16 +5,10 @@
 //! # To `#immutable` (the default direction)
 //!
 //! The input is read as classic code: every plain temporary is a mutable cell. A plain
-//! temporary is marked `var` (the text `var ` is inserted before its name) when
-//!
-//! - it breaks a rule of ADR-012 §2 (reassigned, assigned inside a block or inside an
-//!   expression, read or captured before its assignment, or never assigned — an unassigned or
-//!   unused temporary keeps the classic `nil` cell rather than being removed, so the conversion
-//!   stays reversible), or
-//! - it is declared in an inlined block that runs more than once per activation of its real
-//!   scope (a loop body or condition, or an inlined block inside one) and a closure captures it
-//!   ([`crate::loop_shared_temporaries`]): the classic compile shares that cell between
-//!   evaluations, a binding would get one per evaluation, so only `var` keeps the behaviour.
+//! temporary is marked `var` (the text `var ` is inserted before its name) when it breaks a rule of
+//! ADR-012 §2: reassigned, assigned inside a block or inside an expression, read or captured
+//! before its assignment, or never assigned — an unassigned or unused temporary keeps the classic
+//! `nil` cell rather than being removed, so the conversion stays reversible.
 //!
 //! A conforming temporary is left alone; nothing else changes. The result compiles under
 //! `#immutable` with the behaviour it had under `#classic` — `var` is exactly the classic cell
@@ -51,7 +45,6 @@ use mt_syntax::nesting::{NoStack, for_levels};
 
 use crate::bindings::{BindingAnalysis, DeclarationForm, Verdict, method_analysis};
 use crate::error::PolicyRule;
-use crate::loop_shared_temporaries;
 
 /// The direction of a conversion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,15 +83,6 @@ impl TextEdit {
     }
 }
 
-/// Why a temporary was marked `var`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MarkReason {
-    /// It breaks this rule of ADR-012 §2.
-    Rule(PolicyRule),
-    /// A closure captures it in a re-executed inlined block (see the module documentation).
-    LoopShared,
-}
-
 /// A temporary the conversion marked `var`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Marked {
@@ -106,8 +90,8 @@ pub struct Marked {
     pub name: String,
     /// The span of the name in its declaration.
     pub declaration: Span,
-    /// Why.
-    pub reason: MarkReason,
+    /// The rule of ADR-012 §2 that it breaks.
+    pub reason: PolicyRule,
     /// Whether the method reads it (an unread, unassigned temporary is unused).
     pub read: bool,
 }
@@ -127,9 +111,6 @@ pub struct MethodConversion {
     pub unmarked: usize,
     /// Initialised declarations expanded into statements (to classic).
     pub expanded: usize,
-    /// Whether the classic compile needed for the loop-shared check failed (the method does
-    /// not compile under `#classic` either; only the rules of ADR-012 §2 were applied).
-    pub classic_compile_failed: bool,
 }
 
 impl MethodConversion {
@@ -197,20 +178,12 @@ fn to_immutable(
     conversion: &mut MethodConversion,
 ) {
     let analysis = method_analysis(node, TemporariesPolicy::Immutable);
-    let loop_shared = match loop_shared_temporaries(node) {
-        Ok(spans) => spans,
-        Err(_) => {
-            conversion.classic_compile_failed = true;
-            Vec::new()
-        }
-    };
     for report in &analysis.temporaries {
         if report.form != DeclarationForm::Plain {
             continue;
         }
         let reason = match &report.verdict {
-            Verdict::Violation(violation) => Some(MarkReason::Rule(violation.rule)),
-            _ if loop_shared.contains(&report.declaration) => Some(MarkReason::LoopShared),
+            Verdict::Violation(violation) => Some(violation.rule),
             Verdict::Bound { .. } => None,
             Verdict::Cell | Verdict::Initialised => None,
         };
@@ -912,59 +885,29 @@ mod tests {
             [Marked {
                 name: "unused".into(),
                 declaration: Span::new(6, 12),
-                reason: MarkReason::Rule(PolicyRule::UnassignedBinding),
+                reason: PolicyRule::UnassignedBinding,
                 read: false,
             }]
         );
         assert_eq!(conversion.conforming, 0);
     }
 
+    /// Each round of a loop has variables of its own, whatever a closure keeps of them: a temporary
+    /// that conforms is left alone there as anywhere.
     #[test]
-    fn loop_shared_captures_keep_their_cell() {
-        // Classic code shares `t` between iterations: each closure sees the last value.
-        let source = "foo | blocks | blocks := OrderedCollection new. 1 to: 3 do: [ :i | | t | t := i. blocks add: [ t ] ]. ^ blocks";
-        let (text, conversion) =
-            convert_method_source(source, ConvertMode::ToImmutable { initialised: false }).unwrap();
-        assert!(text.contains("| var t |"), "{text}");
-        assert_eq!(conversion.marked[0].reason, MarkReason::LoopShared);
-        // A loop body temporary no closure captures, or one captured outside a loop, stays.
-        assert_eq!(
-            to_immutable("foo 1 to: 3 do: [ :i | | t | t := i. self bar: t ]"),
-            "foo 1 to: 3 do: [ :i | | t | t := i. self bar: t ]"
-        );
-        assert_eq!(
-            to_immutable("foo ^ true ifTrue: [ | t | t := 1. [ t ] ]"),
-            "foo ^ true ifTrue: [ | t | t := 1. [ t ] ]"
-        );
-        assert_eq!(
-            to_immutable("foo [ x ] whileTrue: [ | t | t := 1. y add: [ t ] ]"),
-            "foo [ x ] whileTrue: [ | var t | t := 1. y add: [ t ] ]"
-        );
-        // Inside a real block the activation is fresh: no sharing.
-        assert_eq!(
-            to_immutable("foo #(1 2) do: [ :e | | t | t := e. y add: [ t ] ]"),
-            "foo #(1 2) do: [ :e | | t | t := e. y add: [ t ] ]"
-        );
-        // The block of a `to:by:do:` is a closure to the analysis, with one in it or without.
+    fn what_a_closure_keeps_of_a_loop_stays_a_binding() {
         for source in [
+            "foo 1 to: 3 do: [ :i | | t | t := i. blocks add: [ t ] ]",
+            "foo 1 to: 3 do: [ :i | | t | t := i. self bar: t ]",
+            "foo [ x ] whileTrue: [ | t | t := 1. y add: [ t ] ]",
             "foo 3 to: 1 by: -1 do: [ :i | | t | t := i. y add: [ t ] ]",
-            "foo 1 to: 5 by: 2 do: [ :i | | t | t := i. self bar: t ]",
+            "foo #(1 2) do: [ :e | | t | t := e. y add: [ t ] ]",
         ] {
             assert_eq!(to_immutable(source), source);
         }
         assert_eq!(
-            to_immutable(
-                "foo 1 to: 3 do: [ :i | | t | t := i. 2 to: 1 by: -1 do: [ :j | self bar: t ] ]"
-            ),
-            "foo 1 to: 3 do: [ :i | | var t | t := i. 2 to: 1 by: -1 do: [ :j | self bar: t ] ]"
-        );
-        // As a binding, `t` would make the inner loop a send to the analysis. Its block would capture
-        // `i`, the outer loop would be a send as well, and `u` would be shared no more.
-        assert_eq!(
-            to_immutable(
-                "foo 1 to: 3 do: [ :i | | u | u := i. 1 to: 1 do: [ :k | | t | t := i. 2 to: 1 by: -1 do: [ :j | t even ] ]. y add: [ u ] ]"
-            ),
-            "foo 1 to: 3 do: [ :i | | var u | u := i. 1 to: 1 do: [ :k | | var t | t := i. 2 to: 1 by: -1 do: [ :j | t even ] ]. y add: [ u ] ]"
+            to_immutable("foo 1 to: 3 do: [ :i | | t | t := i. y add: [ t := t + 1 ] ]"),
+            "foo 1 to: 3 do: [ :i | | var t | t := i. y add: [ t := t + 1 ] ]"
         );
     }
 

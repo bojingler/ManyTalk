@@ -459,7 +459,7 @@ Number >> to: stop do: aBlock [
 { #category : #intervals }
 Number >> to: stop by: step do: aBlock [
 	"Evaluate aBlock for each number from the receiver to stop in steps of step, which may be negative.
-	The compiler inlines this form for a literal step and a literal block that makes no closure."
+	The compiler inlines this form for a literal step and a literal block; the method serves the others."
 	| var index |
 	step isZero ifTrue: [ ^ self error: 'step must not be zero' ].
 	index := self.

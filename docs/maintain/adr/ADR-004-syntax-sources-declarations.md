@@ -901,44 +901,79 @@ when these things hold:
 - the step is a literal, a SmallInteger or a Float, and not zero. Its sign decides between `<=` and `>=`,
   which `Number >> to:by:do:` decides when it runs;
 - the block is a literal with one parameter;
-- the block makes no closure: every block in it is a block of an inline form;
 - the receiver is not `super`, as for `ifNil:`.
 
 Everything else is a send as before. Standard Smalltalk is unchanged: there is no new syntax, and for a Number
-the loop answers its receiver, evaluates the limit once and adds the step as the method does.
+the loop answers its receiver, evaluates the limit once and adds the step as the method does. No instruction is
+new, and `BYTECODE_VERSION` stays 2.
 
-**A class with a `to:by:do:` of its own** is not asked from such a site: the receiver gets `<=` or `>=`, and
-`+`. That is the rule for every inlined message, `to:do:` and `ifTrue:` among them (the amendment of slice
-WS-K90 says it for an override): an inlined form is a control structure of the language. `thisContext` in the
-block is the method's. The reader finds the rule in `docs/use/language.md`, and the CHANGELOG lists it among
-what may need a change.
+## Amendment (slice WS-FL: the variables of a round, and which messages are sent, 2026-12-31)
 
-**Why the block must make no closure**, which `to:do:` doesn't ask. An inlined body has one set of `var` cells
-for all iterations, and a closure that outlives its iteration can tell: `3 to: 1 by: -1 do: [ :i | | var t |
-t := i. all add: [ t ] ]` keeps three blocks that answer 3, 2 and 1. Inlined as `to:do:` is, they would all
-answer 1. Programs that are written today must not change their answers because the compiler got faster.
+**The fault.** An inlined block has its variables in slots of the scope around it, one slot each for as long as
+that scope is active. In a loop all rounds used the same slots. For a parameter and a binding the compiler
+noticed when a closure captured one, and compiled the loop as a send (ADR-012, §6.8.4). For a `var` cell it did
+not:
 
-**The loops around it.** For the same reason the block of a `to:by:do:` stays a closure to the capture
-analysis, although it may be none any more. In `1 to: 3 do: [ :i | | var t | t := 0. 2 to: 1 by: -1 do: [ :j |
-t := t + i ]. all add: [ t ] ]` it captures `i`, so the outer loop was a send, and each kept block had a cell
-of its own. Without that capture the outer loop would be inlined and all of them would share one. So a form is
-inlined for one of two reasons:
+```smalltalk
+1 to: 3 do: [ :i | | var t | t := i. all add: [ t ] ]
+```
 
-1. its blocks make no closure. Then nobody can tell, and everything in it is inlined as well;
-2. it was inlined before there was this amendment. Whether a form is belongs to what the program means as soon
-   as a closure is in it.
+kept three blocks that all answered 3. With `do:` over `#(1 2 3)` they answer 1, 2 and 3, and so they did here as
+soon as any other closure in the block mentioned `i`, for then the loop was a send. A temporary lives as long as
+its activation (§4.12.4, "Variables"), and each evaluation of a block is one. Whether the compiler inlines a
+block must not change what a program answers. It can still be seen: in `thisContext` and in the stack of an error
+a block that stays a closure has an activation of its own, and a merged one has none.
 
-Both compilers decide alike: `Compiler::inline_form`, `form_for_captures` and `makes_closure`, and
-`CodeGenerator >> inlineFormOf:`, `formForCaptures:` and `makesClosure:`. No instruction is new, and
-`BYTECODE_VERSION` stays 2.
+**One rule for all forms.** A block of an inline form *stays a closure* when
 
-*Older, and left as it is:* the same can be seen with `to:do:` and the `while` forms alone. `1 to: 3 do: [ :i | |
-var t | t := i. all add: [ t ] ]` keeps three blocks that all answer 3, for a cell is shared (ADR-012). If any
-closure in the body mentions `i`, the loop is a send, and they answer 1, 2 and 3. With `whileTrue:` it is a
-closure that mentions a binding of the body.
+1. a loop evaluates it: it is the body or the condition of a loop, or lies inside one, not counting what is
+   inside a real block; and
+2. a closure in it captures a parameter or a temporary that it declares, a binding or a cell.
 
-Tests: the golden case `to:by:do: with a literal step …`, the inlining decisions and
-`a_loop_around_a_loop_with_a_step_is_inlined_as_before`, in both compilers; the whole corpus at the fixpoint; in
-`NumberProtocolTest` the loop against the method's, and the variables of each iteration, under every executor.
-Beside them 160,000 generated programs, which nest all inlined forms, sends of loops and closures and capture
-at every level, answered as those of the compiler before.
+Every other block is merged into the scope around it, as before. The rule is about a block, not about the form:
+the form is jumps in any case, and a block that stays a closure is evaluated in its place, by `value` or
+`value:`. So `1 to: 3 do: B` is `<=`, `+` and `B value: i`. A loop makes the closure once, before its first
+round, and keeps it in a hidden slot. For a binding block, evaluating the closure is the send as written.
+Nothing in the instructions is new. The captured variables lie in the context of the round's activation, so
+manifests, plans and the refusal of a `var` that crosses into another process are as for any block.
+
+**Which messages are sent** follows from the text alone. An inline form never sends its message when its blocks
+stand there as literals of the right shape, whatever is in them: a class with a `to:do:`, `to:by:do:` or
+`ifTrue:` of its own is not asked at such a site. Before, it was asked where a closure captured the loop's
+variable, or, for the other forms, something of a round. `perform:` and a block in a variable still send.
+
+**The loop's variable** needs nothing of its own: it is a parameter of the block, and rule 2 names it.
+
+**What it costs.** Only a loop whose block a closure keeps something of pays: an activation for each round, with
+a context, as the send did. The corpus has 15 methods in which a `var` of a round was shared, TESSERA 3 more,
+the well-known benchmarks none. All of them evaluate the closure within its round, so none relied on the sharing.
+Beside these, 51 methods of the corpus and 57 of TESSERA have other bytecodes now: sends that became jumps. Rounds
+with a captured `var` take 1.6 times as long as before; everything else takes as long as it did (measured on a
+machine in use).
+
+**The converter** marks a temporary `var` for ADR-012's rules alone. It had a reason of its own, "captured in a
+re-executed inlined block", which kept the sharing.
+
+**Which compiler decides.** `manytalk build` compiles with the Rust compiler of the binary, and so does every
+evaluation: `run --eval`, a workspace, `Compiler evaluate:`. A method that is saved in an image is compiled by the
+image's own compiler, which is as old as the image. So under a new binary an image of 0.11 evaluates by the new rule,
+while its methods, and those saved in it, keep the old one until the image is built again. Saving a method again
+does not change it.
+
+**Finding the loops.** `manytalk lint --loop-variables` notes each `var` that all rounds of a loop shared while a
+closure captured it. `mt_compiler::loops` decides that as the compiler of 0.11 did. Whether the closure outlives its
+round it does not know, so a note is no finding. In the corpus and TESSERA it names the methods counted above, and
+of 10,000 generated programs all 673 that answer otherwise have a note.
+
+*Rejected:* **the whole form as a send** when one of its blocks stays a closure, as it was for parameters and
+bindings. It answers the same, but then a kept variable decides whether a class's own `to:do:` is asked.
+*Rejected too:* **a box for each captured cell**, made anew in each round. A box is an object that a process
+owns, so a plan would copy a reference to it where it copies the variable today, and every tool that shows a
+variable would show the box.
+
+Both compilers decide alike (`Compiler::stays_a_closure`, `CodeGenerator >> staysAClosure:`). Tests: the cases of
+`a_block_that_a_loop_evaluates_stays_a_closure_when_a_closure_keeps_its_variables`, in both compilers, with their
+golden code; the whole corpus at the fixpoint; `LoopVariablesTest` in the image under every executor, of which six
+methods fail with the compiler before. Beside them 120,000 generated programs, which nest all inline forms and
+closures and capture at every level: each answers what the same program answers with every form written as a send.
+Of those programs 8,280 answered something else before.

@@ -33,9 +33,9 @@ these reasons (the `--verbose` wording):
 | use before assignment | `x printString. x := 3.` |
 | capture before assignment | `b := [ x ]. x := 3.` |
 | unassigned binding | `\| x \| ^ x` (it keeps the classic `nil` cell) |
-| captured in a re-executed inlined block | `1 to: 3 do: [ :i \| \| y \| y := i. blocks add: [ y ] ]` |
 
-The last one keeps the classic sharing of one cell between the closures of a loop. A class
+A temporary that a block keeps from a round of a loop is not marked for that: each round has its own
+(`manytalk:language`). A class
 variable or class-side instance variable gets `var` when a method of its class, of a subclass or of
 an extension of either assigns it outside a class-side `initialize` (for a class-side instance
 variable, class-side methods only); every other one stays a constant, sealed after the class-side
@@ -84,8 +84,8 @@ It does not fold when the expression reads a temporary of the same bar.
 ## manytalk lint
 
 ```text
-manytalk lint --project <dir> [--kernel <dir>] [--fix]
-manytalk lint <corpus-dir> [--fix]
+manytalk lint --project <dir> [--kernel <dir>] [--fix] [--loop-variables]
+manytalk lint <corpus-dir> [--fix] [--loop-variables]
 ```
 
 Under `--project` the kernel's corpus (the release's, or `--kernel`) and the project's sources
@@ -101,6 +101,10 @@ comment checks as `file:line`), then a summary line; the exit status is 1 while 
 | `boundary-capture` | a block literal sent to a boundary operation (`future`, `Task execute:`, `fork:`, `parallelCollect:` …) that captures `self` of an identity class (directly or through an instance variable) or a `var` cell no literal plan names | none: bind the values first, or name the cell in the plan |
 | `missing-class-comment`, `missing-package-comment` | a class file or `package.st` without its comment | none |
 | `code-modification-primitive` | a `<primitive:>` declaration of a code-modification primitive outside the kernel's own classes | none |
+
+`--loop-variables` adds notes, which are no findings and leave the exit status alone: `loop-variable` names each
+`var` declared in the block of a loop that a block captures and that all rounds shared before 0.12. If that
+block outlives its round, the program answers otherwise now; declare the variable before the loop to share it.
 
 The rewrites of `--fix`: `futureSnapshotting: n` → `future` when every name is a binding, else
 `futureUnder: n`; `futureSnapshotting: n transferTo: r` → `futureTransferTo: r under: n`;

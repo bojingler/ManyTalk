@@ -294,7 +294,6 @@ fn inlining_decisions() {
         ("foo: b ^ b repeat", "repeat"),
         ("foo: b ^ 1 to: 3 do: b", "to:do:"),
         ("foo ^ 1 to: 3 do: [ :i :j | i ]", "to:do:"),
-        ("foo ^ 1 to: 3 do: [ :i | [ i ] ]", "to:do:"),
         ("foo: b ^ 3 to: 1 by: -1 do: b", "to:by:do:"),
         ("foo: b ^ 3 to: 1 by: b do: [ :i | i ]", "to:by:do:"),
         ("foo ^ 3 to: 1 by: 0 do: [ :i | i ]", "to:by:do:"),
@@ -307,21 +306,6 @@ fn inlining_decisions() {
         ("foo ^ 3 to: 1 by: -1 do: [ :i :j | i ]", "to:by:do:"),
         ("foo ^ 3 to: 1 by: -1 do: [ x ]", "to:by:do:"),
         ("foo super to: 3 by: 1 do: [ :i | y := i ]", "to:by:do:"),
-        // With a closure in the body it stays a send, also where `to:do:` is inlined: each
-        // iteration has cells of its own.
-        ("foo ^ 3 to: 1 by: -1 do: [ :i | [ i ] ]", "to:by:do:"),
-        (
-            "foo ^ 3 to: 1 by: -1 do: [ :i | y do: [ :e | e ] ]",
-            "to:by:do:",
-        ),
-        (
-            "foo ^ 3 to: 1 by: -1 do: [ :i | | var t | t := i. y add: [ t ] ]",
-            "to:by:do:",
-        ),
-        (
-            "foo ^ 3 to: 1 by: -1 do: [ :i | x ifTrue: [ | var t | t := i. y add: [ t ] ] ]",
-            "to:by:do:",
-        ),
         ("foo: b ^ b value", "value"),
         ("foo ^ [ :a | a ] value", "value"),
         ("foo ^ [ 1 ] value: 2", "value:"),
@@ -340,7 +324,7 @@ fn inlining_decisions() {
         ("foo [ [ :a | [ a ] ] value: 1 ] repeat", "value:"),
         ("foo 1 to: 3 do: [ :i | [ :a | [ a ] ] value: i ]", "value:"),
         // The ifNil: family: a non-literal argument, a wrong arity, a `super` receiver (inlined,
-        // `super` would be a value), a not-nil parameter a closure captures inside a loop.
+        // `super` would be a value).
         ("foo: b ^ x ifNil: b", "ifNil:"),
         ("foo: b ^ x ifNotNil: b", "ifNotNil:"),
         ("foo ^ x ifNil: [ :a | a ]", "ifNil:"),
@@ -360,14 +344,6 @@ fn inlining_decisions() {
         ),
         ("foo ^ super ifNil: [ 1 ]", "ifNil:"),
         ("foo ^ super ifNotNil: [ :a | a ]", "ifNotNil:"),
-        (
-            "foo [ x ifNotNil: [ :a | y add: [ a ] ] ] repeat",
-            "ifNotNil:",
-        ),
-        (
-            "foo 1 to: 3 do: [ :i | x ifNil: [ 0 ] ifNotNil: [ :a | y add: [ a ] ] ]",
-            "ifNil:ifNotNil:",
-        ),
     ];
     for (source, selector) in not_inlined {
         let method = compile(source);
@@ -757,136 +733,130 @@ fn the_ifnil_family_is_an_identity_test_with_nil() {
     assert!(instructions(&method.bytecodes).contains(&PushThisContext));
 }
 
-/// A captured binding is never rebound (§6.8.4): an inlined block that runs more than once
-/// per activation and declares a binding a closure captures becomes a real block.
+/// Inlining is not seen: each evaluation of a block has variables of its own (§4.12.4), and a captured
+/// binding is never rebound (§6.8.4). A block of an inline form stays a closure when a closure in it
+/// captures a parameter or a temporary that it declares, whatever its kind, and a loop evaluates it.
+/// The form is inlined in any case: no message but the block's own `value` is sent for it.
 #[test]
-fn reexecuted_inlined_blocks_with_captured_bindings_are_real_sends() {
-    let sends = |method: &CompiledMethod, selector: &str| {
-        method
-            .literals
-            .iter()
-            .any(|l| matches!(l, Literal::Symbol(s) if s == selector))
-    };
-    let real = [
+fn a_block_that_a_loop_evaluates_stays_a_closure_when_a_closure_keeps_its_variables() {
+    fn look(literals: &[Literal], closures: &mut usize, selectors: &mut Vec<String>) {
+        for literal in literals {
+            match literal {
+                Literal::Symbol(selector) => selectors.push(selector.clone()),
+                Literal::Block(block) => {
+                    *closures += 1;
+                    look(&block.literals, closures, selectors);
+                }
+                _ => {}
+            }
+        }
+    }
+    let cases = [
+        // The block of a loop, for a parameter, a binding, a cell and an initialised binding that
+        // a closure keeps.
+        ("foo 1 to: 3 do: [ :i | x add: [ i ] ]", 2),
+        ("foo 1 to: 3 do: [ :i | | t | t := i. x add: [ t ] ]", 2),
+        ("foo 1 to: 3 do: [ :i | | var t | t := i. x add: [ t ] ]", 2),
+        ("foo 1 to: 3 do: [ :i | | t := i | x add: [ t ] ]", 2),
         (
-            "foo 1 to: 3 do: [ :i | | t | t := i. x add: [ t ] ]",
-            "to:do:",
+            "foo 3 to: 1 by: -1 do: [ :i | | var t | x add: [ t := i ] ]",
+            2,
+        ),
+        ("foo [ x ] whileTrue: [ | t | t := y. x add: [ t ] ]", 2),
+        (
+            "foo [ x ] whileFalse: [ | var t | t := y. x add: [ t ] ]",
+            2,
         ),
         (
-            "foo [ x ] whileTrue: [ | t | t := y. x add: [ t ] ]",
-            "whileTrue:",
+            "foo [ | var t | t := y. x add: [ t ]. t ] whileTrue: [ y foo ]",
+            2,
         ),
         (
-            "foo [ | t | t := y. x add: [ t ]. t ] whileTrue",
-            "whileTrue",
+            "foo [ | var t | t := y. x add: [ t ]. t ] whileTrue: [ | u | u := y. x add: [ u ] ]",
+            4,
         ),
-        ("foo [ | t | t := y. x add: [ t ] ] repeat", "repeat"),
+        ("foo [ | t | t := y. x add: [ t ]. t ] whileTrue", 2),
+        ("foo [ | var t | t := y. x add: [ t ]. t ] whileFalse", 2),
+        ("foo [ | var t | t := y. x add: [ t ] ] repeat", 2),
+        // A block inside a loop.
         (
-            "foo [ x ] whileTrue: [ y ifTrue: [ | t | t := y. x add: [ t ] ] ]",
-            "ifTrue:",
+            "foo [ x ] whileTrue: [ y ifTrue: [ | var t | t := y. x add: [ t ] ] ]",
+            2,
         ),
+        (
+            "foo [ x ] whileTrue: [ y ifTrue: [ | var t | t := y. x add: [ t ] ] ifFalse: [ x foo ] ]",
+            2,
+        ),
+        (
+            "foo [ x ] whileTrue: [ (y and: [ | t | t := y. x add: [ t ]. t ]) foo ]",
+            2,
+        ),
+        (
+            "foo [ x ] whileTrue: [ [ :a | | var t | t := a. x add: [ t ] ] value: y ]",
+            2,
+        ),
+        (
+            "foo [ x ] whileTrue: [ [ :a | x add: [ a ] ] valueWithArguments: #(1) ]",
+            2,
+        ),
+        (
+            "foo [ x ] whileTrue: [ y ifNotNil: [ :a | x add: [ a ] ] ifNil: [ | t | t := y. x add: [ t ] ] ]",
+            4,
+        ),
+        (
+            "foo 1 to: 3 do: [ :i | y ifNil: [ | t := y | x add: [ t ] ] ]",
+            2,
+        ),
+        // The block of the inner form would be a closure in the loop, and it mentions the loop's
+        // variable. So the loop's block is one, and in it the inner one is evaluated once.
         (
             "foo 1 to: 3 do: [ :i | y ifTrue: [ | t := i | x add: [ t ] ] ]",
-            "ifTrue:",
+            2,
         ),
         (
-            "foo [ x ] whileTrue: [ [ :a | | t | t := a. x add: [ t ] ] value: y ]",
-            "value:",
+            "foo 1 to: 3 do: [ :i | 1 to: 2 do: [ :j | x add: [ i + j ] ] ]",
+            3,
         ),
         (
-            "foo [ x ] whileTrue: [ y ifNotNil: [ :a | | t | t := a. x add: [ t ] ] ]",
-            "ifNotNil:",
+            "foo 1 to: 3 do: [ :i | | var t | t := 0. 2 to: 1 by: -1 do: [ :j | t := t + i ]. x add: [ t ] ]",
+            2,
         ),
-        (
-            "foo 1 to: 3 do: [ :i | y ifNil: [ | t := i | x add: [ t ] ] ]",
-            "ifNil:",
-        ),
-    ];
-    for (source, selector) in real {
-        let method = compile(source);
-        assert!(sends(&method, selector), "{source} should send {selector}");
-    }
-    let inlined = [
-        // Not captured, a cell, or not re-executed: inlined as before.
-        ("foo 1 to: 3 do: [ :i | | t | t := i. x add: t ]", "to:do:"),
-        (
-            "foo 1 to: 3 do: [ :i | | var t | t := i. x add: [ t ] ]",
-            "to:do:",
-        ),
-        ("foo ^ y ifTrue: [ | t | t := y. [ t ] ]", "ifTrue:"),
+        // Nothing is captured, or the block is evaluated once.
+        ("foo 1 to: 3 do: [ :i | | var t | t := i. x add: t ]", 0),
+        ("foo ^ y ifTrue: [ | var t | t := y. [ t ] ]", 1),
+        ("foo ^ y ifNotNil: [ :a | | t | t := a. [ t ] ]", 1),
+        ("foo ^ [ :a | [ a ] ] value: y", 1),
         (
             "foo [ x ] whileTrue: [ y ifTrue: [ | t | t := y. x add: t ] ]",
-            "ifTrue:",
-        ),
-        (
-            "foo [ x ] whileTrue: [ x do: [ :e | | t | t := e. y add: [ t ] ] ]",
-            "whileTrue:",
-        ),
-        (
-            "foo ^ y ifNotNil: [ :a | | t | t := a. [ t ] ]",
-            "ifNotNil:",
+            0,
         ),
         (
             "foo [ x ] whileTrue: [ y ifNotNil: [ :a | | t | t := a. x add: t ] ]",
-            "ifNotNil:",
+            0,
+        ),
+        // A closure that keeps nothing of the round.
+        (
+            "foo | var t | t := 0. 1 to: 3 do: [ :i | t := t + i. x add: [ t ] ]",
+            1,
+        ),
+        ("foo ^ 3 to: 1 by: -1 do: [ :i | y do: [ :e | e ] ]", 1),
+        (
+            "foo [ x ] whileTrue: [ x do: [ :e | | t | t := e. y add: [ t ] ] ]",
+            2,
         ),
     ];
-    for (source, selector) in inlined {
-        let method = compile(source);
-        assert!(
-            !sends(&method, selector),
-            "{source} should inline {selector}"
-        );
-    }
-    // Under #classic the same loops stay inlined (the cell is shared, as before ADR-012).
-    let method = compile_classic("foo 1 to: 3 do: [ :i | | t | t := i. x add: [ t ] ]");
-    assert!(!sends(&method, "to:do:"));
-}
-
-/// Whether a loop is inlined decides if a `var` cell in it is one for all iterations or one for each,
-/// which a closure that keeps the cell can tell. So a loop that is a send for the sake of the block of
-/// a `to:by:do:` in it stays one beside another closure, although that block is none any more; and
-/// where no closure is left, everything is inlined.
-#[test]
-fn a_loop_around_a_loop_with_a_step_is_inlined_as_before() {
-    let sends = |literals: &[Literal], selector: &str| {
-        let is = |l: &Literal| matches!(l, Literal::Symbol(s) if s == selector);
-        literals.iter().any(is)
-    };
-    let real = [
-        (
-            "foo 1 to: 3 do: [ :i | | var t | t := 0. 2 to: 1 by: -1 do: [ :j | t := t + i ]. x add: [ t ] ]",
-            "to:do:",
-        ),
-        (
-            "foo 1 to: 3 do: [ :i | | var t | t := 0. 1 to: 2 do: [ :k | t := t + i. 2 to: 1 by: -1 do: [ :j | t := t + k ] ]. x add: [ t ] ]",
-            "to:do:",
-        ),
-        (
-            "foo [ x ] whileTrue: [ | b var t | b := y. t := 0. 2 to: 1 by: -1 do: [ :j | t := t + b ]. x add: [ t ] ]",
-            "whileTrue:",
-        ),
-    ];
-    for (source, selector) in real {
-        let method = compile(source);
-        assert!(
-            sends(&method.literals, selector),
-            "{source} should send {selector}"
-        );
-        let mut blocks = method.literals.iter().filter_map(Literal::as_block);
-        let body = blocks
-            .find(|block| block.literals.iter().any(|l| l.as_block().is_some()))
-            .expect("the loop's block makes a closure");
-        assert!(!sends(&body.literals, "to:by:do:"), "{source}");
-    }
-    for source in [
-        "foo 1 to: 3 do: [ :i | | var t | t := 0. 2 to: 1 by: -1 do: [ :j | t := t + i ]. x add: t ]",
-        "foo 1 to: 3 do: [ :i | | t | t := i. 1 to: 2 do: [ :k | 2 to: 1 by: -1 do: [ :j | y := t + i + k + j ] ] ]",
-        "foo [ x ] whileTrue: [ | b | b := y. [ :c | 2 to: 1 by: -1 do: [ :j | y := b + c ] ] value: b ]",
-    ] {
-        let method = compile(source);
-        let closure = method.literals.iter().any(|l| l.as_block().is_some());
-        assert!(!closure, "{source} makes no closure");
+    for (source, expected) in cases {
+        for method in [compile(source), compile_classic(source)] {
+            let (mut closures, mut selectors) = (0, Vec::new());
+            look(&method.literals, &mut closures, &mut selectors);
+            assert_eq!(closures, expected, "closures of {source}");
+            let sent = selectors.iter().find(|s| {
+                ["to:", "while", "repeat", "if", "and:"]
+                    .iter()
+                    .any(|p| s.starts_with(p))
+            });
+            assert_eq!(sent, None, "{source}");
+        }
     }
 }
 

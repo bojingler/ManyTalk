@@ -345,3 +345,11 @@ test holds for every method it compiles.
   compiler's message: the `compilerEvaluate` primitive fails without passing the message on
   (mt-interp, the host's `compile_and_install`), so the workspace shows the generic text too; the
   message with its fix is visible in `manytalk build` and `manytalk run --eval`.
+
+## Amendment (slice WS-FL: the cells of a round, 2026-12-31)
+
+"Captured bindings in loops" above holds for a `var` cell now as for a binding: a closure that a loop's block
+makes keeps the cell of its own round, under `#classic` as under `#immutable`. The block of the inline form stays a
+closure then, and the form itself is no send any more (ADR-004's amendment of the same slice). So the classic
+compile shares no cell between evaluations, and the converter's reason *captured in a re-executed inlined block* is
+gone: such a temporary stays a binding if it keeps the rules of §2.

@@ -167,8 +167,9 @@ sum
 "=> 14"
 ```
 
-A closure made in a loop keeps the binding of its own iteration (the compiler stops inlining such
-a loop body so that each closure gets its own binding):
+A closure made in a loop keeps the variables of its own iteration, whichever loop it is and whatever they
+are: the loop variable, a binding, a `var` cell. To share a cell between iterations, declare it before the
+loop.
 
 ```smalltalk run
 | blocks |
@@ -178,16 +179,15 @@ blocks := OrderedCollection new.
 "=> #(2 4 6)"
 ```
 
-Classic Smalltalk would share one cell between those closures; `manytalk convert` marks such a
-temporary `var` to keep the classic behaviour (`manytalk:converting`).
+Until 0.11 an inlined loop shared a captured `var` cell between its iterations. An image built then keeps that
+for its methods and for every method saved in it, since it compiles them with its own compiler; evaluations
+(`run --eval`, a workspace, `Compiler evaluate:`) go through the binary's compiler and have a cell for each
+iteration. `manytalk build` ends the difference. `manytalk lint --loop-variables` lists the cells concerned.
 
-Inlined messages are usually not sent: the `ifTrue:` and `ifNil:` families, `and:`, `or:`, the `while` forms,
-`repeat`, `to:do:`, the `value` family of a literal block, and `to:by:do:` with a literal step other than 0
-whose block makes no closure (`ifTrue: [ … ]` in it is none, `do: [ … ]` is one). A loop asks its
-start for `<=` (`>=` for a negative step) and `+`. The message is sent after all when a block inside a loop
-captures something of one round (the loop variable, a binding or a parameter of a block in the loop). So do
-not rely on a class's own method of such a name at a literal site: give it another name, or pass the block in
-a variable, which always sends.
+Inlined messages are not sent: the `ifTrue:` and `ifNil:` families, `and:`, `or:`, the `while` forms,
+`repeat`, `to:do:`, the `value` family of a literal block, and `to:by:do:` with a literal step other than 0.
+A class's own method of such a name is not asked at a literal site; a loop asks its start for `<=` (`>=` for a
+negative step) and `+`. Give the method another name, or pass the block in a variable, which always sends.
 
 ## Reflection
 

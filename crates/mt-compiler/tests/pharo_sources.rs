@@ -21,9 +21,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::time::Instant;
 
 use mt_compiler::bindings::{DeclarationForm, analyse_method};
-use mt_compiler::convert::{
-    ConvertMode, MarkReason, apply_edits, convert_method, equivalent_modulo_bindings,
-};
+use mt_compiler::convert::{ConvertMode, apply_edits, convert_method, equivalent_modulo_bindings};
 use mt_compiler::{
     ClassContext, CompileErrorKind, CompileOptions, PermissiveGlobals, PolicyRule,
     TemporariesPolicy, compile_method_with,
@@ -188,7 +186,6 @@ struct ConversionCounts {
     marked: usize,
     by_reason: BTreeMap<String, usize>,
     unused: usize,
-    classic_compile_failed: usize,
 }
 
 /// The ADR-012 §8 check; see the module documentation.
@@ -236,17 +233,11 @@ fn converted_pharo_methods_compile_as_bindings() {
             ConvertMode::ToImmutable { initialised: false },
         )
         .unwrap();
-        if conversion.classic_compile_failed {
-            counts.classic_compile_failed += 1;
-        }
         counts.marked += conversion.marked.len();
         for marked in &conversion.marked {
-            let reason = match marked.reason {
-                MarkReason::Rule(rule) => rule.name().to_string(),
-                MarkReason::LoopShared => "captured in a re-executed inlined block".to_string(),
-            };
+            let reason = marked.reason.name().to_string();
             *counts.by_reason.entry(reason).or_default() += 1;
-            if marked.reason == MarkReason::Rule(PolicyRule::UnassignedBinding) && !marked.read {
+            if marked.reason == PolicyRule::UnassignedBinding && !marked.read {
                 counts.unused += 1;
             }
         }
@@ -310,13 +301,12 @@ fn converted_pharo_methods_compile_as_bindings() {
         counts.differing
     );
     println!(
-        "  temporaries: {} declared ({} plain); {} gained `var` ({:.1} % of the plain ones), {} stay assign-once bindings; {} methods without the loop-shared check",
+        "  temporaries: {} declared ({} plain); {} gained `var` ({:.1} % of the plain ones), {} stay assign-once bindings",
         counts.temporaries,
         counts.plain,
         counts.marked,
         percent(counts.marked, counts.plain),
-        counts.plain - counts.marked,
-        counts.classic_compile_failed
+        counts.plain - counts.marked
     );
     for (reason, count) in &counts.by_reason {
         println!("  var: {reason:<40} {count}");

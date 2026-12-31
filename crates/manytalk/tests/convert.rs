@@ -283,6 +283,37 @@ fn lint_reports_and_fixes_redundant_snapshot_plans() {
     assert!(stdout(&manytalk(&["help", "lint"])).contains("Usage: manytalk lint"));
 }
 
+#[test]
+fn lint_notes_the_variables_that_the_rounds_of_a_loop_shared() {
+    let dir = temp_dir("lint-loops");
+    let package = dir.join("Loops");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(
+        package.join("package.st"),
+        "\"Loops.\"\nPackage { #name : #Loops }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        package.join("Looper.class.st"),
+        "\"Loops.\"\nClass { #name : #Looper, #superclass : nil }\n\n{ #category : #a }\nLooper >> keep: all [\n\t1 to: 3 do: [ :i | | var t | t := i. all add: [ t ] ].\n\t1 to: 3 do: [ :i | | var u | u := i. all add: u ]\n]\n",
+    )
+    .unwrap();
+    let root = dir.to_str().unwrap();
+    let quiet = manytalk(&["lint", root]);
+    assert!(quiet.status.success(), "{}", stdout(&quiet));
+    assert!(!stdout(&quiet).contains("loop"), "{}", stdout(&quiet));
+    let noted = manytalk(&["lint", root, "--loop-variables"]);
+    assert!(noted.status.success(), "a note is no finding");
+    let report = stdout(&noted);
+    assert!(
+        report.contains(
+            "Looper.class.st:6:27: loop-variable: note: all rounds of the loop shared `t`"
+        ),
+        "{report}"
+    );
+    assert!(report.contains("1 variable(s) of loops noted"), "{report}");
+}
+
 /// Plans in the keyword-per-facet style of the specification and the M2 façades (ADR-013,
 /// compatibility row 31), and a literal plan with a name its block does not capture.
 const PLANS: &str = "\"Plans written one keyword per facet.\"
