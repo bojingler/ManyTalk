@@ -5266,7 +5266,7 @@ McpEndpointTest >> testAnAnswerThatComesTooLateIsToldHowTheEvaluationEnded [
 	handle := self open: 'late'.
 	waiting := self limitWaitsTo: 1 during: [ (self evaluateWaiting: '1 / 0' in: handle) at: 2 ].
 	self assert: 1 equals: (waiting at: 'secondsLeft').
-	self sleepServingUntil: [ (endpoint workspaceAt: handle) waitingNow isNil ].
+	self sleepServingUntil: [ ((endpoint workspaceAt: handle) endOf: (waiting at: 'number')) notNil ].
 	late := self answer: 'value' number: (waiting at: 'number') in: handle with: #('sources' #('5')).
 	self assert: 'evaluationNotWaiting' equals: (self tagOf: late).
 	self assert: 'evaluationFailed' equals: ((((self structured: late) at: 'error') at: 'ended') at: 'tag').
@@ -5274,11 +5274,95 @@ McpEndpointTest >> testAnAnswerThatComesTooLateIsToldHowTheEvaluationEnded [
 	waiting := (self evaluateWaiting: '[ 3 ] ensure: [ 1 / 0 ]' in: handle) at: 2.
 	pid := (endpoint workspaceAt: handle) evaluationPid.
 	self assert: true equals: ((self structured: (self call: 'cancel_evaluation' arguments: (Dictionary new at: 'pid' put: pid; yourself))) at: 'cancelled').
-	self serveUntil: [ (endpoint workspaceAt: handle) waitingNow isNil ].
+	self serveUntil: [ ((endpoint workspaceAt: handle) endOf: (waiting at: 'number')) notNil ].
 	late := self answer: 'value' number: (waiting at: 'number') in: handle with: #('sources' #('5')).
 	self assert: 'evaluationCancelled' equals: ((((self structured: late) at: 'error') at: 'ended') at: 'tag').
 	self deny: (((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'workspaces') first includesKey: 'waiting').
 	self assert: '7' equals: (self printed: (self evaluate: '3 + 4' in: handle))
+]
+
+{ #category : #'support - waiting evaluations' }
+McpEndpointTest >> waitingShownOf: aHandle [
+	"What image_info says of a wait of the workspace aHandle, which evaluates, or nil."
+	| shown |
+	shown := ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'workspaces') detect: [ :each | (each at: 'workspace') = aHandle ].
+	self assert: true equals: (shown at: 'evaluating').
+	^ shown at: 'waiting' ifAbsent: [ nil ]
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testNoWaitIsShownWhileAnAnswerRuns [
+	"An evaluation that goes on waits for nobody: neither image_info nor the gate's refusal of a second answer shows its wait."
+	| handle waiting var id var held |
+	handle := self open: 'answered'.
+	self removeFixtureSelector: #mcpAnswered.
+	self browserChange: 'mcpAnswered ^ 1'.
+	self sourceOf: #mcpAnswered in: handle.
+	waiting := (self evaluateWaiting: '1 / 0. LastingCleanupFixture cleanUpAfter42' in: handle) at: 2.
+	self assert: (waiting at: 'number') equals: ((self waitingShownOf: handle) at: 'number').
+	LastingCleanupFixture hold: #waiting.
+	[ id := self begin: 'answer_evaluation' with: { 'number'. waiting at: 'number'. 'choice'. 'value'. 'sources'. #('5') } in: handle.
+	self serveUntil: [ LastingCleanupFixture hasBegun ].
+	self assert: (self waitingShownOf: handle) isNil.
+	self browserChange: 'mcpAnswered ^ 2'.
+	held := self answer: 'value' number: (waiting at: 'number') in: handle with: #('sources' #('5')).
+	self assert: 'dependenciesChanged' equals: (self tagOf: held).
+	self deny: (((self structured: held) at: 'error') includesKey: 'waiting') ]
+		ensure: [
+			LastingCleanupFixture release.
+			self removeFixtureSelector: #mcpAnswered ].
+	self assert: '42' equals: (self printed: ((self awaitResponse: id) at: 'result'))
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testAnAnswerBetweenTheTimeAndTheEnd [
+	"The time is up and a cleanup of the evaluation still runs: image_info shows no wait, and an answer is told evaluationNotWaiting, with no end yet. Once the evaluation has ended, a later answer is told how, the one before notwithstanding."
+	| handle workspace var waiting var late |
+	handle := self open: 'between'.
+	workspace := endpoint workspaceAt: handle.
+	LastingCleanupFixture hold: #waiting.
+	[ waiting := self limitWaitsTo: 1 during: [ (self evaluateWaiting: '[ 1 / 0 ] ensure: [ LastingCleanupFixture cleanUp ]' in: handle) at: 2 ].
+	self sleepServingUntil: [ LastingCleanupFixture hasBegun ].
+	self serveSleepingUntil: [ workspace waitingNow isNil ].
+	self assert: (self waitingShownOf: handle) isNil.
+	late := self answer: 'value' number: (waiting at: 'number') in: handle with: #('sources' #('5')).
+	self assert: 'evaluationNotWaiting' equals: (self tagOf: late).
+	self deny: (((self structured: late) at: 'error') includesKey: 'ended') ]
+		ensure: [ LastingCleanupFixture release ].
+	self serveSleepingUntil: [ workspace evaluationPid isNil ].
+	self assert: '7' equals: (self printed: (self evaluate: '3 + 4' in: handle)).
+	late := self answer: 'value' number: (waiting at: 'number') in: handle with: #('sources' #('5')).
+	self assert: 'evaluationFailed' equals: ((((self structured: late) at: 'error') at: 'ended') at: 'tag')
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testTheEndOfAWaitNobodyWasToldOfIsNoOthers [
+	"A wait that a cancelled call was not told of ends under its own number: an answer to the wait before it, which a value ended, is not told of that end."
+	| handle workspace first id late |
+	handle := self open: 'own'.
+	workspace := endpoint workspaceAt: handle.
+	first := (self evaluateWaiting: '1 / 0' in: handle) at: 2.
+	self assert: '5' equals: (self printed: (self answer: 'value' number: (first at: 'number') in: handle with: #('sources' #('5')))).
+	id := self nextId.
+	self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: '1 / 0'; at: 'waitAtError' put: true; yourself) id: id.
+	self unservedUntil: [ workspace outbox isEmpty not ].
+	self cancelByItsClient: id.
+	self serveUntil: [ endpoint isQuiet ].
+	self assert: 'evaluationCancelled' equals: ((workspace endOf: (first at: 'number') + 1) at: 'tag').
+	late := self answer: 'value' number: (first at: 'number') in: handle with: #('sources' #('5')).
+	self assert: 'evaluationNotWaiting' equals: (self tagOf: late).
+	self deny: (((self structured: late) at: 'error') includesKey: 'ended')
+]
+
+{ #category : #'tests - waiting evaluations' }
+McpEndpointTest >> testARefusedTextIsNotWhatIsAdvised [
+	"An agent leaves out the String's own quotes: the refusal shows the source as it came and the JSON that is right."
+	| handle waiting text |
+	handle := self open: 'quotes'.
+	waiting := (self evaluateWaiting: '1 / 0' in: handle) at: 2.
+	text := ((self structured: (self answer: 'value' number: (waiting at: 'number') in: handle with: #('sources' #('a text')))) at: 'error') at: 'text'.
+	self assert: (text beginsWith: 'the source a text is neither a number nor a String. Write sources: ["42"], or ["''a text''"] with the String''s own quotes inside,') description: text.
+	self assert: '''a text''' equals: (self printed: (self answer: 'value' number: (waiting at: 'number') in: handle with: #('sources' #('''a text'''))))
 ]
 
 { #category : #'tests - waiting evaluations' }

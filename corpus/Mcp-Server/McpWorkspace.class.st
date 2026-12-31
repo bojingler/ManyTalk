@@ -12,7 +12,7 @@ The writer (the administrator's decision D144; slice WS-MV7): my client — the 
 Class {
 	#name : #McpWorkspace,
 	#superclass : #IdentityObject,
-	#instVars : [ 'handle', 'name', 'number', 'inbox', 'outbox', 'requests', 'control', 'observation', 'cancellation', 'lastUsed', 'queue', 'current', 'closed', 'opened', 'client', 'dependent', 'noticeQueue', 'notices', 'noticesMore', 'watchTask', 'approvalTask', 'lowSpaceTold', 'lastRequestId', 'stillRunning', 'waiting', 'waitingUntil', 'ended' ],
+	#instVars : [ 'handle', 'name', 'number', 'inbox', 'outbox', 'requests', 'control', 'observation', 'cancellation', 'lastUsed', 'queue', 'current', 'closed', 'opened', 'client', 'dependent', 'noticeQueue', 'notices', 'noticesMore', 'watchTask', 'approvalTask', 'lowSpaceTold', 'lastRequestId', 'stillRunning', 'waiting', 'waitingUntil', 'waitNumber', 'ended' ],
 	#category : 'Mcp-Server'
 }
 
@@ -287,30 +287,43 @@ McpWorkspace >> cancelRequestsOf: aCall [
 McpWorkspace >> noteWaiting: aDictionaryOrNil [
 	"What the session told of an evaluation of mine that waits at its error, or nil when none does."
 	waiting := aDictionaryOrNil.
-	waitingUntil := aDictionaryOrNil isNil ifTrue: [ nil ] ifFalse: [ SystemClock monotonicMillis + ((aDictionaryOrNil at: 'secondsLeft') * 1000) ]
+	waitingUntil := nil.
+	aDictionaryOrNil isNil ifTrue: [ ^ self ].
+	waitingUntil := SystemClock monotonicMillis + ((aDictionaryOrNil at: 'secondsLeft') * 1000).
+	self noteWaitNumber: (aDictionaryOrNil at: 'number')
+]
+
+{ #category : #waiting }
+McpWorkspace >> noteWaitNumber: anInteger [
+	"The number of the wait that the session told last. Kept when a reply says that nothing waits any more: the evaluation may still be on its way out, and its end is that wait's (noteEnd:)."
+	waitNumber := anInteger
 ]
 
 { #category : #waiting }
 McpWorkspace >> waitingNow [
-	"What was told of the evaluation that waits, with the seconds that are left now, or nil when none waits."
-	| told |
+	"What was told of the evaluation that waits, with the seconds that are left now, or nil when none waits for an answer: also while an answer runs, and once the time is up, though the evaluation may not have ended yet."
+	| told left |
 	waiting isNil ifTrue: [ ^ nil ].
+	(current notNil and: [ current kind == #choose ]) ifTrue: [ ^ nil ].
+	left := waitingUntil - SystemClock monotonicMillis.
+	left <= 0 ifTrue: [ ^ nil ].
 	told := waiting copy.
-	told at: 'secondsLeft' put: ((waitingUntil - SystemClock monotonicMillis max: 0) + 999) // 1000.
+	told at: 'secondsLeft' put: (left + 999) // 1000.
 	^ told
 ]
 
 { #category : #waiting }
 McpWorkspace >> noteEnd: aDictionary [
-	"An evaluation of mine ended while no call was open for it, aDictionary with its result or its error: the one that waited, by its time or a cancel."
+	"An evaluation of mine ended while no call was open for it, aDictionary with its result or its error: the one that waited last, by its time or a cancel."
 	| error |
-	waiting isNil ifTrue: [ ^ self ].
+	waitNumber isNil ifTrue: [ ^ self ].
 	error := aDictionary at: 'error' ifAbsent: [ nil ].
 	ended := Dictionary new
-		at: 'number' put: (waiting at: 'number');
+		at: 'number' put: waitNumber;
 		at: 'tag' put: ((error isKindOf: Dictionary) ifTrue: [ error at: 'tag' ifAbsent: [ nil ] ] ifFalse: [ nil ]);
 		at: 'text' put: ((error isKindOf: Dictionary) ifTrue: [ error at: 'text' ifAbsent: [ nil ] ] ifFalse: [ nil ]);
 		yourself.
+	waitNumber := nil.
 	self noteWaiting: nil
 ]
 

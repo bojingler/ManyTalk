@@ -96,7 +96,7 @@
       "type": "integer"
      },
      "waitAtError": {
-      "description": "Optional, false by default: true lets the evaluation wait at an error that leaves a choice instead of ending with it. The reply then has waiting, and answer_evaluation says how it goes on.",
+      "description": "Optional, false by default: true lets the evaluation wait at an error that leaves a choice instead of ending with it. The reply then has waiting, and answer_evaluation says how it goes on. Only when the work so far is worth keeping: until somebody answers, 600 seconds at most by default, this workspace evaluates nothing else, and what the evaluation has borrowed stays borrowed.",
       "type": "boolean"
      },
      "workspace": {

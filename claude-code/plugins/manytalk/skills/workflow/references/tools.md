@@ -77,7 +77,7 @@ Evaluate a Smalltalk expression in a workspace and answer its print string (cut 
 - `source` (string; required): The Smalltalk expression, or with arguments a block taking them.
 - `arguments` (array of integer; optional): Optional: handles of this workspace's objects, the block's arguments.
 - `timeoutSeconds` (integer; optional): Optional: the limit, 60 seconds by default; the evaluation is cancelled when it passes.
-- `waitAtError` (boolean; optional): Optional, false by default: true lets the evaluation wait at an error that leaves a choice instead of ending with it. The reply then has waiting, and answer_evaluation says how it goes on.
+- `waitAtError` (boolean; optional): Optional, false by default: true lets the evaluation wait at an error that leaves a choice instead of ending with it. The reply then has waiting, and answer_evaluation says how it goes on. Only when the work so far is worth keeping: until somebody answers, 600 seconds at most by default, this workspace evaluates nothing else, and what the evaluation has borrowed stays borrowed.
 
 ### `answer_evaluation`
 

@@ -1582,7 +1582,9 @@ McpEndpoint >> takeReply: aText from: aWorkspace [
 	call := aWorkspace current.
 	(call notNil and: [ call includesRequestId: id ]) ifFalse: [ ^ self ].
 	waiting := ((reply at: 'result' ifAbsent: [ nil ]) isKindOf: Dictionary) ifTrue: [ self waitingIn: (reply at: 'result') ] ifFalse: [ nil ].
-	(waiting notNil and: [ call isEvaluation and: [ call cancelling notNil ] ]) ifTrue: [ ^ call awaitEnd ].
+	(waiting notNil and: [ call isEvaluation and: [ call cancelling notNil ] ]) ifTrue: [
+		aWorkspace noteWaitNumber: (waiting at: 'number').
+		^ call awaitEnd ].
 	((reply at: 'error' ifAbsent: [ nil ]) isKindOf: Dictionary) ifTrue: [ waiting := self waitingIn: (reply at: 'error') ].
 	(call isEvaluation or: [ waiting notNil ]) ifTrue: [ aWorkspace noteWaiting: waiting ].
 	self take: reply asReplyTo: id of: call

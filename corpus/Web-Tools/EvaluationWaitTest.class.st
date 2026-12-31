@@ -483,6 +483,8 @@ EvaluationWaitTest >> testOnlyLiteralsAreRead [
 	#('secret' '3 + 4' '#(1 2)' '#symbol' 'nil' '$a' '3 4' '''a'' ''b''' '' '   ' '-' '''open' 'EvaluationWaitTest makeSideEffect' '3/4' 'thisContext') do: [ :source |
 		self assert: 'badRequest' equals: (self tagOf: (self choose: 'value' in: waiting args: { 'sources'. { source } })) ].
 	self deny: EvaluationWaitTest hasSideEffect.
+	{ 'a text'. 'the source a text is neither a number nor a String. Write 42, or ''a text'' with its quotes,'. '  '. 'the source is empty. Write 42,' } pairsDo: [ :source :text |
+		self assert: ((((self choose: 'value' in: waiting args: { 'sources'. { source } }) at: 'error') at: 'text') beginsWith: text) description: source ].
 	self assert: '''it''''s ü''' equals: (self printed: (self choose: 'value' in: waiting args: { 'sources'. { ' ''it''''s ü'' ' } })).
 	{ '16rFF'. '255'. '-1.5'. '-1.5'. ' 1.50s2 '. '1.50s2'. '100000000000000000000'. '100000000000000000000' } pairsDo: [ :source :shown |
 		self assert: shown equals: (self printed: (self choose: 'value' in: (self waiting: (self evaluate: '1 / 0')) args: { 'sources'. { source } })) ]

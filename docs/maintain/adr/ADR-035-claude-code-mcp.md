@@ -10440,7 +10440,8 @@ choice that does not fit and an answer to an old number all tell an agent that h
 report of a restart is cut at 120 characters in the text, so that 32 of them stay whole in Claude Code (E.6);
 `structuredContent` has it all. The endpoint keeps what it was told last (`McpWorkspace >> noteWaiting:`) for `image_info`, and
 the end that no call was open for, from the session's `eval.completed`: an answer that comes too late is told how that evaluation
-ended (`ended`).
+ended (`ended`), as soon as it has. A wait is shown only while an answer can be given: not while one runs, and not once the time
+is up, though a cleanup may still run. The number stays until the end is told, so that the end is never taken for another wait's.
 
 **What a waiting workspace answers.**
 

@@ -60,7 +60,7 @@ answer_evaluation {"number": 1, "choice": "sendAgain"}
 | `giveUp` | always | none | the evaluation ends with its error, as without `waitAtError` |
 
 A value is typed in or is an object that the workspace holds. `sources` holds literals, each a number or
-a String as Smalltalk writes it (`"42"`, `"'a text'"`); `handles` holds handles; with several arguments
+a String as Smalltalk writes it, with its own quotes inside (`"42"`, `"'a text'"`, not `"a text"`); `handles` holds handles; with several arguments
 `null` in one holds the place of a value in the other. **Nothing is evaluated**: an expression is
 refused. While the evaluation waits you cannot make an object in its workspace either, so make what you
 may need before.
@@ -73,7 +73,7 @@ evaluate {"source": "3 + 4"}
 => evaluationWaiting: not run: an evaluation of this session waits at its error, under number 1, …
 =>   choice "restart", restart "skip", no arguments — Answer nothing
 answer_evaluation {"number": 1, "choice": "value", "sources": ["3 + 4"]}
-=> badRequest: '3 + 4' is neither a number nor a String: …
+=> badRequest: the source 3 + 4 is neither a number nor a String. …
 answer_evaluation {"number": 1, "choice": "value", "sources": ["7"]}
 => #(2 7)
 answer_evaluation {"number": 1, "choice": "giveUp"}
@@ -113,7 +113,8 @@ One of these, whichever comes first:
 - `cancel_evaluation`, `close_workspace`, the user's **Cancel…** in the browser's Processes view, the
   end of the server.
 
-An answer after that is `evaluationNotWaiting`, with `ended`, how the evaluation ended: evaluate again.
+An answer after that is `evaluationNotWaiting`. It has `ended`, how the evaluation ended, as soon as it has: a
+cleanup (`ensure:`) may take a moment longer than the wait. Evaluate again.
 When Claude Code cancels a call that runs the evaluation, the evaluation ends with it; a cancel of
 `evaluate` after its reply, or of another call, leaves it waiting.
 

@@ -13,7 +13,7 @@ A tool that fails answers an error whose text begins with its tag:
 |---|---|
 | `evaluationFailed` | The evaluation signalled an error, or did not compile (`CompilationError: …`); the text, then the logical stack, innermost frame first. `CodeChangeConflict: …` names a method, a class or a global another writer changed last — or the image's own code, as the build loaded it (D143) —, which an evaluation — or an actor or a future it started — does not replace |
 | `evaluationWaiting` | Not run: an evaluation of the workspace waits at its error; `waiting` and the text have its number and the choices for `answer_evaluation` ([waiting.md](waiting.md)) |
-| `evaluationNotWaiting` | `answer_evaluation` for a wait that is over: `ended` says how that evaluation ended |
+| `evaluationNotWaiting` | `answer_evaluation` for a wait that is over: `ended` says how that evaluation ended, once it has |
 | `badRequest` | An argument that does not fit; from `answer_evaluation`, a choice that does not fit, the evaluation waiting as before |
 | `compileFailed` | A method or a header did not compile or parse; the position and the expected token |
 | `stale` | The target changed since the `base` given: read it again |

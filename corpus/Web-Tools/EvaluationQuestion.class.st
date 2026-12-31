@@ -233,7 +233,13 @@ EvaluationQuestion >> literalIn: aString [
 
 { #category : #reading }
 EvaluationQuestion >> refuseSource: aString [
-	^ InvalidArgument signal: (session cut: aString at: 100) printString, ' is neither a number nor a String: write 42 or ''a text'', or name an object that the workspace holds by its handle. Nothing is evaluated here'
+	"The source as it came, with no quotes around it: they would make a text without its own look like what is advised. An agent writes the source into JSON and is shown it there; a person types it."
+	| what how |
+	what := aString trimmed isEmpty ifTrue: [ 'the source is empty' ] ifFalse: [ 'the source ', (session cut: aString at: 100), ' is neither a number nor a String' ].
+	how := session origin isNil
+		ifTrue: [ 'Write 42, or ''a text'' with its quotes,' ]
+		ifFalse: [ 'Write sources: ["42"], or ["''a text''"] with the String''s own quotes inside,' ].
+	^ InvalidArgument signal: what, '. ', how, ' or name an object that the workspace holds by its handle. Nothing is evaluated here'
 ]
 
 { #category : #reading }
