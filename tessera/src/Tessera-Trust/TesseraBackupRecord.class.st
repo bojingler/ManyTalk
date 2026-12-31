@@ -121,6 +121,22 @@ TesseraBackupRecord >> suiteNumber [
 	^ self record at: 2
 ]
 
+{ #category : #registering }
+TesseraBackupRecord >> wordBy: aCredential key: aKeyName epoch: aServingEpoch suite: aSuite [
+	"What the replica that made the backup says about it, signed (statement type 11, for which the authority registers it): subject [null, null, group], fence [7, servingEpoch] of its lineage, body my digest."
+	^ aSuite
+		signRecord: (TesseraTrustRecords
+			statementSuite: aSuite suiteNumber
+			deployment: self deployment
+			lineage: self lineage
+			type: 11
+			signer: aCredential identity
+			subject: { nil. nil. self group }
+			fence: { 7. aServingEpoch }
+			body: self digest)
+		key: aKeyName
+]
+
 { #category : #initialization }
 TesseraBackupRecord >> setBytes: someBytes [
 	bytes := someBytes

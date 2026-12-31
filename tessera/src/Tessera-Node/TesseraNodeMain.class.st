@@ -4,11 +4,11 @@ run opens the machine's trust store in the process's data directory and has the 
 
 From the facts it builds each home's configuration (configurationFromFacts:index:root:classes:trust:), which a caller's history header builds too (TesseraNodeCaller), and its voter's lease holder (holderFor:facts:suite:); it spawns the homes' replicas and starts its loop (TesseraNodeLoop) over a file store in the data directory (SystemData, hood item H5), listening on its peer port and holding its voter's lease from the authority.
 
-Two Tasks run beside the loop. One serves the callers on the client port (serve:group:trust:suite:port:evidence:callers:listening:, TesseraNodeServer) over connections and a trust of its own, which the loop keeps equal to the machine's (TesseraSharedTrust; slice 7g): whatever a caller does to its channel, the voter's loop goes on. The other opens the homes: each is opened by whichever node leads first (TesseraHome openIfLeading), asked every 200 ms until this node's replica holds the root. 'tessera node <n> ready' goes on the Transcript once both listen; a node that cannot listen for its callers does not start. It runs until the process ends."
+Two Tasks run beside the loop, and a third where the node is told to make backups (backsUpEvery:keeping:; TesseraBackupKeeper). One serves the callers on the client port (serve:group:trust:suite:port:evidence:callers:listening:, TesseraNodeServer) over connections and a trust of its own, which the loop keeps equal to the machine's (TesseraSharedTrust; slice 7g): whatever a caller does to its channel, the voter's loop goes on. The other opens the homes: each is opened by whichever node leads first (TesseraHome openIfLeading), asked every 200 ms until this node's replica holds the root. 'tessera node <n> ready' goes on the Transcript once both listen; a node that cannot listen for its callers does not start. It runs until the process ends."
 Class {
 	#name : #TesseraNodeMain,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peerPorts', 'clientPorts', 'authorityPort', 'homes', 'intervals', 'journalMachine', 'journalPort', 'outboxQuota', 'evidence', 'callersBound', 'tells' ],
+	#instVars : [ 'id', 'peerPorts', 'clientPorts', 'authorityPort', 'homes', 'intervals', 'journalMachine', 'journalPort', 'outboxQuota', 'evidence', 'callersBound', 'tells', 'backups' ],
 	#category : 'Tessera-Node'
 }
 
@@ -232,6 +232,14 @@ TesseraNodeMain >> givesEvidence: aBoolean [
 ]
 
 { #category : #'what the node is told' }
+TesseraNodeMain >> backsUpEvery: someSeconds keeping: aCount [
+	"Have a backup of my group made every someSeconds and registered with the identity authority, the last aCount of them kept under backups in the data directory (TesseraBackupKeeper; TM9's slice 9g2). Each is a file that the operator copies to another disk. Not told, a node makes none. That a backup was registered goes on the Transcript of a node that tells its events; why there is none does at every node."
+	((someSeconds isKindOf: SmallInteger) and: [ someSeconds > 0 and: [ (aCount isKindOf: SmallInteger) and: [ aCount > 0 ] ] ])
+		ifFalse: [ ^ self error: 'a backup is made every so many seconds, and one at least is kept' ].
+	backups := { someSeconds * 1000. aCount } asReadOnlyCopy
+]
+
+{ #category : #'what the node is told' }
 TesseraNodeMain >> homes: someHomes [
 	"The deployment's homes, in its order, a replica of each on this node: { rootName. classNames } each (TM5's slice 5i1; T52)."
 	homes := someHomes asArray asReadOnlyCopy
@@ -332,6 +340,7 @@ TesseraNodeMain >> runOn: aDisk suite: aSuite [
 		told add: (event at: 2).
 		Transcript show: (self lineOf: event); cr ] ].
 	self startServing: served group: (facts at: 8) trust: shared suite: aSuite.
+	backups isNil ifFalse: [ self startKeepingOn: aDisk asking: base of: { facts first. facts at: 2. facts at: 8. trust lineage. aSuite suiteNumber } ].
 	Transcript show: 'tessera node ' , id printString , ' ready'; cr.
 	^ TesseraNodeLoop run: { loop }
 ]
@@ -345,7 +354,47 @@ TesseraNodeMain >> setNode: anId peerPorts: somePorts clientPorts: someClientPor
 	homes := #().
 	evidence := false.
 	callersBound := nil.
-	tells := false
+	tells := false.
+	backups := nil
+]
+
+{ #category : #running }
+TesseraNodeMain class >> keepBackupsOn: aDisk asking: anAddress of: someFacts every: someMillis keeping: aCount telling: aBoolean [
+	"In the Task that evaluates me, until the node's loop is gone."
+	^ TesseraBackupKeeper
+		run: anAddress newPort
+		rounds: [ :state | Task execute: [ self roundOn: aDisk asking: anAddress of: someFacts every: someMillis keeping: aCount telling: aBoolean from: state ] ]
+		telling: [ :event | self tellBackup: event of: anAddress node all: aBoolean ]
+]
+
+{ #category : #running }
+TesseraNodeMain class >> roundOn: aDisk asking: anAddress of: someFacts every: someMillis keeping: aCount telling: aBoolean from: aState [
+	| keeper |
+	keeper := TesseraBackupKeeper disk: aDisk port: anAddress newPort node: anAddress node of: someFacts.
+	keeper every: someMillis keeping: aCount telling: [ :event | self tellBackup: event of: anAddress node all: aBoolean ].
+	keeper state: aState; step.
+	^ keeper state
+]
+
+{ #category : #running }
+TesseraNodeMain class >> tellBackup: anEvent of: aNode all: aBoolean [
+	"Why there is no backup goes on the Transcript of every node; that one was registered, where the node tells its events."
+	| name |
+	name := 'tessera node ' , aNode printString.
+	anEvent first == #noBackup ifTrue: [ ^ Transcript show: name , ': no backup: ' , anEvent last; cr ].
+	aBoolean ifTrue: [ Transcript show: name , ': the backup ' , anEvent last , ' is registered'; cr ]
+]
+
+{ #category : #running }
+TesseraNodeMain >> startKeepingOn: aDisk asking: anAddress of: someFacts [
+	"The Task that makes the node's backups (backsUpEvery:keeping:). It is not watched as the one that serves callers is: a node without backups serves its group as before."
+	| main facts millis count telling |
+	main := self class.
+	facts := someFacts asReadOnlyCopy.
+	millis := backups first.
+	count := backups last.
+	telling := tells.
+	^ Task execute: [ main keepBackupsOn: aDisk asking: anAddress of: facts every: millis keeping: count telling: telling ]
 ]
 
 { #category : #running }

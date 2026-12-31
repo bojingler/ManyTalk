@@ -799,7 +799,9 @@ impl Places {
 /// (`homes:`, `{ rootName. classNames }` each, TM5's slice 5i1); and, where told, dispatching its
 /// outbox to the non-production journal's process on a port under an outbox quota
 /// (`journal:port:outboxQuota:`, TM6's slice 6k2); with a gate run's bound on the channels of
-/// callers (`callerChannels:`), and saying each event of its loop (`tellsEvents:`; TM7's slice 7z).
+/// callers (`callerChannels:`), and saying each event of its loop (`tellsEvents:`; TM7's slice 7z);
+/// and making a backup of its group every so many seconds, of which it keeps so many
+/// (`backsUpEvery:keeping:`; TM9's slice 9g2).
 #[derive(Clone, Copy, Default)]
 pub struct Start<'a> {
     pub scaled: Option<&'a str>,
@@ -807,6 +809,7 @@ pub struct Start<'a> {
     pub dispatch: Option<(u16, u64)>,
     pub caller_channels: Option<u32>,
     pub events: bool,
+    pub backups: Option<(u32, u32)>,
 }
 
 /// Starts the process of `machine` under `dir` on `eval`, granted the ports `connect`, its lines
@@ -972,6 +975,9 @@ pub fn start_node_as(
     }
     if how.events {
         eval.push_str("; tellsEvents: true");
+    }
+    if let Some((seconds, count)) = how.backups {
+        eval.push_str(&format!("; backsUpEvery: {seconds} keeping: {count}"));
     }
     eval.push_str("; givesEvidence: true; run");
     start_at(

@@ -178,7 +178,7 @@ TesseraRestorationCase >> backUp [
 	self
 		assert: (self tell: #registerBackup:statement:credential: with: {
 			backup description bytes.
-			backup wordBy: (TesseraCredential fromSigned: credential) key: 'its' epoch: lineage suite: TesseraOpenSuite open.
+			backup description wordBy: (TesseraCredential fromSigned: credential) key: 'its' epoch: lineage suite: TesseraOpenSuite open.
 			credential })
 		equals: backup description digest
 ]

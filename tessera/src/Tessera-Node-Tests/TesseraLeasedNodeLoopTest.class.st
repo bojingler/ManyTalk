@@ -137,6 +137,43 @@ TesseraLeasedNodeLoopTest >> testCommitsStopWhileNoVoterHoldsALeaseAndResume [
 			now notNil and: [ (resumed := self submit: #replenish: with: #(1) token: 'after' as: alice to: now) isCommitted ] ] millis: self patience) description: 'commits resume once the authority is back'
 ]
 
+{ #category : #helpers }
+TesseraLeasedNodeLoopTest >> descriptionOf: aHome [
+	"The description of a backup of the group with one home, as a node makes it (TM9's slice 9g2)."
+	| digest |
+	digest := TesseraSha384 digestOf: 'a copy' utf8Encoded.
+	^ TesseraBackupRecord
+		suite: TesseraTestDeployment suite suiteNumber
+		profile: TesseraProfile channelProfile
+		deployment: 'tessera-node' utf8Encoded
+		lineage: 1
+		group: 1
+		base: { 0. 0 }
+		position: { 5. 1 }
+		homes: { { aHome. 1. 5. 5. digest } }
+		entriesDigest: digest
+]
+
+{ #category : #tests }
+TesseraLeasedNodeLoopTest >> testTheAuthoritysProcessRegistersABackup [
+	"On the channel on which the voter asks for its leases (§6.5.5, 'Artifacts that outlive their group'; TM9's slice 9g2): what the node's machine says of a backup is signed under its credential of now, a repeat is answered as the first, a refusal comes back in words, the leases go on, and with the authority down the answer is that it cannot be reached."
+	| mine others word answers |
+	self assert: (self waitUntil: [ self leases allSatisfy: [ :each | each notNil and: [ each first ] ] ] millis: self patience) description: 'every voter holds a lease'.
+	mine := self descriptionOf: configuration home.
+	others := self descriptionOf: 99.
+	word := self ask: #wordOnBackup with: { mine bytes } at: 2.
+	self assert: (TesseraStatement fromSigned: word first) body equals: mine digest.
+	self assert: (TesseraCredential fromSigned: word last) machineId equals: 'node-2' utf8Encoded.
+	answers := (1 to: 2) collect: [ :i | self ask: #registerBackup with: { mine bytes } at: 2 ].
+	self assert: answers asArray equals: #(#registered #registered) asArray.
+	self assert: (self ask: #registerBackup with: { others bytes } at: 3) equals: 'no home 99 in timeline 1'.
+	self assert: (self ask: #registerBackup with: { mine bytes } at: 3) equals: #registered.
+	SystemClock sleepMillis: self leaseMillis.
+	self assert: (self leases allSatisfy: [ :each | each notNil and: [ each first ] ]) description: 'the leases were renewed'.
+	self assert: (self askAuthority: #crash) equals: true.
+	self assert: (self waitUntil: [ (self ask: #registerBackup with: { mine bytes } at: 2) == #unreachable ] millis: self patience) description: 'the authority is down'
+]
+
 { #category : #tests }
 TesseraLeasedNodeLoopTest >> testEveryVoterHoldsALease [
 	| var leases |

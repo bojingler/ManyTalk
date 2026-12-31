@@ -221,6 +221,43 @@ TesseraFileStore >> node [
 TesseraFileStore >> open [
 	"Recover from the disk (§7.3): the two copies of the term-and-vote record, the log's base, then every segment of the log, each record read and verified, then the checkpoints, each verified (openCheckpoints), then the record of eligibility. A torn tail of the last segment is cut; any other damage to the log, the record, the base or the record of eligibility stops me (stopWith:), and I serve nothing until rebuilt (§2.1); a damaged checkpoint is held as none, and stops me where my log begins after a base (L1015: the prefix is gone, and nothing stands in for it), as a base does that no verified copy covers or that a copy's cut lies before. A disk with neither copy, no base and no log is a fresh node's: term 0, no vote, epoch 0, written at once; but where the file beside my directory says that I was begun there (begunPath) the files are gone, and I stop. A rebuild or an installation that the process's end cut short is brought to its end first."
 	| absent |
+	self forget.
+	self removeStrayFilesIn: prefix.
+	self openBegun.
+	absent := self openTermAndVote.
+	(fault isNil and: [ restoring = 1 ]) ifTrue: [ self letGo ].
+	self openState.
+	fault isNil ifTrue: [ self openEligibility ].
+	(absent and: [ fault isNil ]) ifTrue: [
+		(locations isEmpty and: [ base = 0 ])
+			ifTrue: [
+				storageId isNil
+					ifTrue: [ self writeTerm: 0 vote: nil ]
+					ifFalse: [ self stopWith: 'the files of node ' , node printString , ' under ' , prefix , ' are gone, and with them what it acknowledged and voted for: it stops, and must not begin anew' ] ]
+			ifFalse: [ self stopWith: 'node ' , node printString , ' has log entries but no term-and-vote record: it stops' ] ].
+	(fault isNil and: [ storageId isNil and: [ self isUntouched not ] ]) ifTrue: [
+		self stopWith: 'node ' , node printString , ' has a log or a vote under ' , prefix , ' and no identity of its storage, in ' , self begunPath , ' nor in ' , self innerBegunPath , ': it was moved to another disk, or this is a part of a copy; it stops' ].
+	(fault isNil and: [ begunWhole not ]) ifTrue: [
+		storageId isNil ifTrue: [ storageId := self class newStorageId ].
+		self writeBegun ]
+]
+
+{ #category : #opening }
+TesseraFileStore >> openState [
+	"The log's base, the log, and the checkpoints, on which a log that begins after a base rests."
+	self openBase.
+	self openLog.
+	self openCheckpoints.
+	(fault isNil and: [ base > 0 and: [ checkpoints isEmpty or: [ checkpoints values inject: false into: [ :any :each | any or: [ (each at: 2) < base ] ] ] ] ]) ifTrue: [
+		self stopWith: 'the log of node ' , node printString , ' begins after ' , base printString , ' and no verified checkpoint covers it: it stops' ].
+	(fault isNil and: [ baseHomes notNil ]) ifTrue: [
+		(baseHomes reject: [ :each | checkpoints includesKey: each ]) do: [ :each |
+			self stopWith: 'the log of node ' , node printString , ' begins after ' , base printString , ' and the checkpoint of home ' , each printString , ', on which that rests, is gone: it stops' ] ]
+]
+
+{ #category : #opening }
+TesseraFileStore >> forget [
+	"I hold nothing yet: what a fresh node's directory gives."
 	segments := OrderedCollection new.
 	locations := OrderedCollection new.
 	tailSize := 0.
@@ -238,32 +275,37 @@ TesseraFileStore >> open [
 	eligibility := nil.
 	committed := 0.
 	storageId := nil.
-	begunWhole := false.
-	self removeStrayFilesIn: prefix.
-	self openBegun.
-	absent := self openTermAndVote.
-	(fault isNil and: [ restoring = 1 ]) ifTrue: [ self letGo ].
-	self openBase.
-	self openLog.
-	self openCheckpoints.
-	(fault isNil and: [ base > 0 and: [ checkpoints isEmpty or: [ checkpoints values inject: false into: [ :any :each | any or: [ (each at: 2) < base ] ] ] ] ]) ifTrue: [
-		self stopWith: 'the log of node ' , node printString , ' begins after ' , base printString , ' and no verified checkpoint covers it: it stops' ].
-	(fault isNil and: [ baseHomes notNil ]) ifTrue: [
-		(baseHomes reject: [ :each | checkpoints includesKey: each ]) do: [ :each |
-			self stopWith: 'the log of node ' , node printString , ' begins after ' , base printString , ' and the checkpoint of home ' , each printString , ', on which that rests, is gone: it stops' ] ].
-	fault isNil ifTrue: [ self openEligibility ].
-	(absent and: [ fault isNil ]) ifTrue: [
-		(locations isEmpty and: [ base = 0 ])
-			ifTrue: [
-				storageId isNil
-					ifTrue: [ self writeTerm: 0 vote: nil ]
-					ifFalse: [ self stopWith: 'the files of node ' , node printString , ' under ' , prefix , ' are gone, and with them what it acknowledged and voted for: it stops, and must not begin anew' ] ]
-			ifFalse: [ self stopWith: 'node ' , node printString , ' has log entries but no term-and-vote record: it stops' ] ].
-	(fault isNil and: [ storageId isNil and: [ self isUntouched not ] ]) ifTrue: [
-		self stopWith: 'node ' , node printString , ' has a log or a vote under ' , prefix , ' and no identity of its storage, in ' , self begunPath , ' nor in ' , self innerBegunPath , ': it was moved to another disk, or this is a part of a copy; it stops' ].
-	(fault isNil and: [ begunWhole not ]) ifTrue: [
-		storageId isNil ifTrue: [ storageId := self class newStorageId ].
-		self writeBegun ]
+	begunWhole := false
+]
+
+{ #category : #opening }
+TesseraFileStore >> openBeside [
+	"node:besideVoterOf:prefix:: what the running voter's files hold now. A file that went while I read, whatever the disk says of it, stops me, as damage does."
+	self forget.
+	[ self openState ] on: Error do: [ :e |
+		self stopWith: 'the files of node ' , node printString , ' could not be read beside its voter: ' , (e messageText ifNil: [ e class name asString ]).
+		e return: nil ]
+]
+
+{ #category : #'instance creation' }
+TesseraFileStore class >> node: aNode besideVoterOf: aDisk prefix: aName [
+	"What the files of a running voter, under aName on aDisk, hold now: read from another Task while the voter goes on, and without writing a byte of them (TesseraRetainedDisk), so that its loop never waits for a backup (TM9's slice 9g2). I hold the base, the log and the checkpoints, each verified as on open. The term, the vote and the record of eligibility I leave alone: the voter goes on changing them, and no backup holds them.
+
+	The voter may meanwhile compact its log, replace a checkpoint or cut off an end that was not committed. What I read then does not fit together, and I am stopped (isStopped); whoever asked reads again. An entry that I hold is a committed one only if the voter knew it to be so before I began: one read earlier may have been cut off since, and another committed in its place."
+	^ self new setNode: aNode beside: aDisk prefix: aName
+]
+
+{ #category : #initialization }
+TesseraFileStore >> setNode: aNode beside: aDisk prefix: aName [
+	node := aNode.
+	disk := TesseraRetainedDisk on: aDisk.
+	prefix := aName.
+	segmentBytes := SmallInteger maxVal.
+	quota := SmallInteger maxVal.
+	writer := nil.
+	withheld := false.
+	homes := nil.
+	self openBeside
 ]
 
 { #category : #opening }
@@ -710,6 +752,9 @@ TesseraFileStore >> openSegment: aName last: isLast after: anIndex [
 	| path size first bytes var offset var index |
 	path := self logDirectory , '/' , aName.
 	size := disk sizeOf: path.
+	size isNil ifTrue: [
+		self stopWith: 'segment ' , aName , ' of node ' , node printString , ' went as it was read: it stops'.
+		^ anIndex ].
 	first := aName asInteger.
 	(anIndex = 0 ifTrue: [ first <= (base + 1) ] ifFalse: [ first = (anIndex + 1) ]) ifFalse: [
 		self stopWith: 'segment ' , aName , ' of node ' , node printString , ' does not continue its log at entry ' , ((anIndex max: base) + 1) printString , ': it stops'.

@@ -1,4 +1,4 @@
-"I am a backup of one group (TESSERA §6.4.3, step 3; §6.5.5, 'Artifacts that outlive their group'; TM9's slice 9b): my description (TesseraBackupRecord), a copy of each home, its checkpoint's content, { home. cut. content }, in the description's order, and the entries of the group's log from the least cut on through my position, each the canonical bytes of its fields. A replica makes me from what its voter's store holds verified, through an index that it knows to be committed (of:through:...), and signs one word about me, my description's digest (wordBy:key:epoch:suite:), on which the identity authority registers me.
+"I am a backup of one group (TESSERA §6.4.3, step 3; §6.5.5, 'Artifacts that outlive their group'; TM9's slice 9b): my description (TesseraBackupRecord), a copy of each home, its checkpoint's content, { home. cut. content }, in the description's order, and the entries of the group's log from the least cut on through my position, each the canonical bytes of its fields. A replica makes me from what its voter's store holds verified, through an index that it knows to be committed (of:through:...), and signs one word about me, my description's digest (TesseraBackupRecord wordBy:key:epoch:suite:), on which the identity authority registers me.
 
 Whoever is handed my parts takes none of them on trust: with:copies:entries: compares each with the description, and checkRegistration:fences:... the description with the authority's registration, the only word about me that counts by then. copiesAtMyEndFor: replays my entries on my copies, so that every machine which installs me begins with the same bytes, the state of each home at my position; install:in:by: puts those into the empty store of a new voter, whose log begins after my position.
 
@@ -15,7 +15,7 @@ Class {
 { #category : #'instance creation' }
 TesseraBackup class >> of: aStore through: anIndex deployment: aDeployment lineage: aLineage group: aGroup timeline: aTimeline suite: aSuiteNumber [
 	"A backup of what aStore, a voter's (TesseraFileStore, TesseraMemoryStore), holds through anIndex, which its replica knows to be committed: every checkpoint and entry verified as it is read. TesseraStoreRefused where a home of the group has no checkpoint yet, or one cut after anIndex, and where the log does not reach anIndex."
-	| homes held base rows bytes |
+	| homes held base start rows bytes follow var end |
 	homes := aStore homes asArray.
 	homes isEmpty ifTrue: [ ^ TesseraStoreRefused new signal: 'the store was not told its group''s homes' ].
 	held := aStore snapshotCopies.
@@ -25,18 +25,24 @@ TesseraBackup class >> of: aStore through: anIndex deployment: aDeployment linea
 	anIndex <= aStore lastIndex ifFalse: [ ^ TesseraStoreRefused new signal: 'the log does not reach entry ' , anIndex printString ].
 	base := aStore snapshotCut.
 	rows := (held collect: [ :copy | { copy first. aTimeline. copy at: 2. (TesseraTce decode: copy last) at: 5. TesseraSha384 digestOf: copy last } ]) asArray.
-	bytes := ((base + 1 to: anIndex) collect: [ :i | TesseraTce encode: (aStore entryAt: i) fields ]) asArray.
+	start := { base. aStore termAt: base }.
+	follow := self followingFrom: start.
+	end := start.
+	bytes := ((base + 1 to: anIndex) collect: [ :i | | entry |
+		entry := aStore entryAt: i.
+		end := follow value: entry.
+		TesseraTce encode: entry fields ]) asArray.
 	^ self
-		with: (TesseraBackupRecord
+		of: (TesseraBackupRecord
 			suite: aSuiteNumber
 			profile: TesseraProfile channelProfile
 			deployment: aDeployment
 			lineage: aLineage
 			group: aGroup
-			base: { base. aStore termAt: base }
-			position: { anIndex. aStore termAt: anIndex }
+			base: start
+			position: end
 			homes: rows
-			entriesDigest: (TesseraSha384 digestOf: (TesseraTce encode: bytes)))
+			entriesDigest: (self digestOfEntries: bytes))
 		copies: (held collect: [ :copy | { copy first. copy at: 2. copy last } ]) asArray
 		entries: bytes
 ]
@@ -44,8 +50,14 @@ TesseraBackup class >> of: aStore through: anIndex deployment: aDeployment linea
 { #category : #'instance creation' }
 TesseraBackup class >> with: aDescription copies: someCopies entries: someEntries [
 	"The backup of these parts, each of which is what aDescription says: the copies in its order, each with its digest, its cut and its revision, and the entries without a gap from its base to its position, of one log, intact, in terms that never fall; TesseraTrustRefused otherwise."
-	self checkCopies: someCopies of: aDescription.
 	self checkEntries: someEntries of: aDescription.
+	^ self of: aDescription copies: someCopies entries: someEntries
+]
+
+{ #category : #private }
+TesseraBackup class >> of: aDescription copies: someCopies entries: someEntries [
+	"someEntries were looked at already."
+	self checkCopies: someCopies of: aDescription.
 	^ self basicNew
 		setDescription: aDescription
 			copies: (someCopies collect: [ :each | each asReadOnlyCopy ]) asArray asReadOnlyCopy
@@ -68,19 +80,44 @@ TesseraBackup class >> checkCopies: someCopies of: aDescription [
 
 { #category : #checking }
 TesseraBackup class >> checkEntries: someEntries of: aDescription [
+	| follow var end |
+	(self digestOfEntries: someEntries) = aDescription entriesDigest ifFalse: [ ^ self refuse: 'its entries are others' ].
+	end := aDescription base.
+	follow := self followingFrom: end.
+	someEntries do: [ :each | end := follow value: (self entryFrom: each) ].
+	end = aDescription position ifFalse: [ ^ self refuse: 'its entries do not end at its position' ]
+]
+
+{ #category : #checking }
+TesseraBackup class >> followingFrom: aPosition [
+	"A block to be given the entries after aPosition in turn: it answers the position [index, term] of each, and refuses one that is none (nil: damaged, TesseraLogEntry fromFields:), out of order, of a term below the one before, or of another log than the first."
 	| var index var term var log |
-	(TesseraSha384 digestOf: (TesseraTce encode: someEntries asArray)) = aDescription entriesDigest ifFalse: [ ^ self refuse: 'its entries are others' ].
-	index := aDescription base first.
-	term := aDescription base last.
+	index := aPosition first.
+	term := aPosition last.
 	log := nil.
-	someEntries do: [ :each | | entry |
-		entry := self entryFrom: each.
+	^ [ :entry |
 		index := index + 1.
-		(entry notNil and: [ entry isIntact and: [ entry index = index and: [ entry term >= term and: [ log isNil or: [ entry group = log ] ] ] ] ]) ifFalse: [
-			^ self refuse: 'its entry ' , index printString , ' is damaged, of another log or out of order' ].
+		(entry notNil and: [ entry index = index and: [ entry term >= term and: [ log isNil or: [ entry group = log ] ] ] ]) ifFalse: [
+			self refuse: 'its entry ' , index printString , ' is damaged, of another log or out of order' ].
 		log := entry group.
-		term := entry term ].
-	{ index. term } = aDescription position ifFalse: [ ^ self refuse: 'its entries do not end at its position' ]
+		term := entry term.
+		{ index. term } ]
+]
+
+{ #category : #checking }
+TesseraBackup class >> digestOfEntries: someEntries [
+	"H(TCE(entries)), someEntries an array of byte strings. A group's log is large, so that its canonical bytes are joined in one copy: an encoder's buffer, which doubles as it fills, takes several times as much."
+	| parts head |
+	parts := OrderedCollection new.
+	head := [ :major :count | | writer |
+		writer := TesseraByteWriter new.
+		TesseraTce putHead: major count: count on: writer.
+		parts add: writer contents ].
+	head value: 4 value: someEntries size.
+	someEntries do: [ :each |
+		head value: 2 value: each size.
+		parts add: each ].
+	^ TesseraSha384 digestOf: (TesseraByteWriter join: parts)
 ]
 
 { #category : #checking }
@@ -108,22 +145,6 @@ TesseraBackup >> copies [
 TesseraBackup >> entries [
 	"The canonical bytes of each entry's fields."
 	^ entries
-]
-
-{ #category : #registering }
-TesseraBackup >> wordBy: aCredential key: aKeyName epoch: aServingEpoch suite: aSuite [
-	"What the replica that made me says about me, signed (statement type 11, for which the authority registers me): subject [null, null, group], fence [7, servingEpoch] of its lineage, body my description's digest."
-	^ aSuite
-		signRecord: (TesseraTrustRecords
-			statementSuite: aSuite suiteNumber
-			deployment: description deployment
-			lineage: description lineage
-			type: 11
-			signer: aCredential identity
-			subject: { nil. nil. description group }
-			fence: { 7. aServingEpoch }
-			body: description digest)
-		key: aKeyName
 ]
 
 { #category : #registering }

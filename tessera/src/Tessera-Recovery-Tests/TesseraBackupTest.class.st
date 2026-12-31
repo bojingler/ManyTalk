@@ -161,6 +161,18 @@ TesseraBackupTest >> testNoBackupOfWhatTheVoterDoesNotHold [
 ]
 
 { #category : #tests }
+TesseraBackupTest >> testNoBackupOfALogThatNobodyCouldRestore [
+	"What a voter's store holds is looked at as what is handed over is: a backup that no new voter would take is found when it is made and not when it is needed. Here the last entry's term is below the one before."
+	| store entry |
+	store := self voterOn: self newStore with: copies.
+	entry := store entryAt: self last.
+	self assert: entry term > 1.
+	store append: (TesseraLogEntry group: entry group term: entry term - 1 index: self last + 1 home: 1 type: #noOp payload: #[1]) by: 1.
+	self assert: ((self refusalOf: [ TesseraBackup of: store through: self last + 1 deployment: 'deployment-1' utf8Encoded lineage: 1 group: 1 timeline: 1 suite: 0 ]) includesSubstring: 'damaged, of another log or out of order').
+	self assert: (self refusalOf: [ self backupOf: store ]) isNil
+]
+
+{ #category : #tests }
 TesseraBackupTest >> testWhatIsHandedOverIsComparedWithTheDescription [
 	"Each part in turn is another than the one described. The entries' digest covers all of them, so that a wrong one is found by it; a description made for wrong entries is found by the entries themselves."
 	| backup description parts of described last |
@@ -182,6 +194,7 @@ TesseraBackupTest >> testWhatIsHandedOverIsComparedWithTheDescription [
 	self assert: ((described value: (backup entries allButLast: 1) value: description position value: 0) endsWith: 'do not end at its position').
 	self assert: ((described value: (backup entries copyWithout: (of value: 2)) value: description position value: 0) includesSubstring: 'damaged, of another log or out of order').
 	self assert: ((described value: ((backup entries allButLast: 1) copyWith: #[1 2 3]) value: description position value: 0) includesSubstring: 'damaged, of another log or out of order').
+	self assert: ((described value: ((backup entries allButLast: 1) copyWith: (TesseraTce encode: ((TesseraTce decode: backup entries last) asArray copy at: 6 put: #[1 2 3]; yourself))) value: description position value: 0) includesSubstring: 'damaged, of another log or out of order').
 	last := [ :group :term | | entry |
 		entry := TesseraLogEntry fromFields: (TesseraTce decode: backup entries last).
 		(backup entries allButLast: 1) copyWith: (TesseraTce encode: (TesseraLogEntry group: group utf8Encoded term: term index: entry index home: entry home type: entry type payload: entry payload) fields) ].
@@ -231,7 +244,7 @@ TesseraBackupTest >> testTheAuthoritysWordAloneAdmitsABackup [
 		signRecord: (TesseraTrustRecords machineCredentialSuite: 0 deployment: 'deployment-1' utf8Encoded lineage: 1 epoch: 1 machine: 'node-1' utf8Encoded roles: { TesseraTrustRecords replicaOfGroup: 1 } publicKey: 'node-1' utf8Encoded)
 		key: TesseraTrustSuite issuerKeyName.
 	self
-		assert: (self tell: #registerBackup:statement:credential: with: { backup description bytes. backup wordBy: (TesseraCredential fromSigned: credential) key: 'node-1' epoch: 1 suite: suite. credential })
+		assert: (self tell: #registerBackup:statement:credential: with: { backup description bytes. backup description wordBy: (TesseraCredential fromSigned: credential) key: 'node-1' epoch: 1 suite: suite. credential })
 		equals: backup description digest.
 	self tell: #reserveLineageFor:groups:caller:key: with: { 1. { { 2. { 'node-4' utf8Encoded }. backup description digest } }. 'operator' utf8Encoded. #[1] }.
 	self tell: #fenceLineage:caller:key: with: { 1. 'operator' utf8Encoded. #[2] }.

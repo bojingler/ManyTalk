@@ -14,7 +14,7 @@ The non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1789): w
 Class {
 	#name : #TesseraNodeLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'connections', 'machines', 'groupNumber', 'ports', 'outgoing', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authority', 'leaseDueAt', 'validations', 'lookups', 'ranges', 'journalLinks', 'paused', 'keeper', 'sharing', 'toldTrust', 'untold', 'teller', 'going', 'arriving', 'number', 'stirredAt' ],
+	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'connections', 'machines', 'groupNumber', 'ports', 'outgoing', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authority', 'leaseDueAt', 'validations', 'lookups', 'ranges', 'journalLinks', 'paused', 'keeper', 'sharing', 'toldTrust', 'untold', 'teller', 'going', 'arriving', 'number', 'stirredAt', 'registering' ],
 	#category : 'Tessera-Node'
 }
 
@@ -133,6 +133,8 @@ TesseraNodeLoop >> answer: aQuestion into: someActions [
 			do: [ :e | e return: #refused ]) to: cell ].
 	selector = #holders ifTrue: [ ^ self reply: (self guarded: [ raft holders ] otherwise: #()) to: cell ].
 	selector = #storedCheckpoint ifTrue: [ ^ self reply: (self guarded: [ raft store checkpointBytesOf: arguments first ] otherwise: nil) to: cell ].
+	selector = #wordOnBackup ifTrue: [ ^ self reply: (self wordOnBackup: arguments first) to: cell ].
+	selector = #registerBackup ifTrue: [ ^ self registerBackup: arguments first reply: cell ].
 	selector = #startOf ifTrue: [ ^ self reply: (self guarded: [ raft store startOf: arguments first ] otherwise: nil) to: cell ].
 	self reply: nil to: cell
 ]
@@ -166,6 +168,44 @@ TesseraNodeLoop >> committed: anIndex [
 		anIndex >= waiting first ifTrue: [ | own |
 			own := [ (raft store entryAt: waiting first) term = (waiting at: 2) ] on: TesseraLogFault do: [ :e | e return: false ].
 			self answerPendingOf: each with: (own ifTrue: [ { waiting first. waiting at: 2 } asReadOnlyCopy ] ifFalse: [ #lost ]) ] ]
+]
+
+{ #category : #backups }
+TesseraNodeLoop class >> registeringMillis [
+	"How long I wait for the identity authority's word on a backup, on whichever channel it was asked."
+	^ 10000
+]
+
+{ #category : #backups }
+TesseraNodeLoop >> wordOnBackup: someBytes [
+	"{ what my machine says of the backup that someBytes describe, signed (TesseraBackupRecord wordBy:key:epoch:suite:). the credential it is signed under }, credential and key as my machine holds them now; nil where my voter holds no leases, and so has no authority to tell, and where the key cannot sign now: a backup is no reason to end a voter."
+	| trust |
+	holder isNil ifTrue: [ ^ nil ].
+	trust := connections trust.
+	^ [ {
+		(TesseraBackupRecord fromBytes: someBytes) wordBy: trust credential key: trust keyName epoch: holder servingEpoch suite: trust suite.
+		trust credential signed } asReadOnlyCopy ]
+			on: TesseraTrustUnavailable
+			do: [ :e | e return: nil ]
+]
+
+{ #category : #backups }
+TesseraNodeLoop >> registerBackup: someBytes reply: aCellReference [
+	"Have the identity authority register the backup that someBytes describe, on my channel to it (§6.5.5, 'Artifacts that outlive their group'). The cell is told #registered, why it was refused, or #unreachable where no answer comes within registeringMillis, as without a channel. One at a time; a refusal that names no request of my voter's is taken for this one's, and whoever asked asks again, since a repeat is answered as the first."
+	| word |
+	registering isNil ifFalse: [ self registeredWith: #unreachable ].
+	word := self wordOnBackup: someBytes.
+	word isNil ifTrue: [ ^ self reply: #unreachable to: aCellReference ].
+	registering := { TesseraSha384 digestOf: someBytes. aCellReference. self now + self class registeringMillis }.
+	self toAuthority: (TesseraAuthorityWire stepRequest: #register argument: { someBytes } , word key: ByteArray new)
+]
+
+{ #category : #backups }
+TesseraNodeLoop >> registeredWith: anAnswer [
+	| cell |
+	cell := registering at: 2.
+	registering := nil.
+	self reply: anAnswer to: cell
 ]
 
 { #category : #connections }
@@ -537,6 +577,7 @@ TesseraNodeLoop >> proposeInclusion: someFields into: someActions [
 TesseraNodeLoop >> readAuthority [
 	"What the authority sent on my channel to it, at most sixteen answers a pass, never waiting (authorityAnswered:). A channel that ends or carries what cannot be read is closed, to be made again after the backoff."
 	authority isNil ifTrue: [ ^ self ].
+	(registering notNil and: [ self now >= registering last ]) ifTrue: [ self registeredWith: #unreachable ].
 	connections read: authority links do: [ :link :payload | self authorityAnswered: (TesseraAuthorityWire answerFrom: payload) ]
 ]
 
@@ -642,7 +683,8 @@ TesseraNodeLoop >> setAddress: anAddress peers: someIds group: aGroup store: aSt
 	validations := 0.
 	journalLinks := #().
 	paused := Dictionary new.
-	teller := nil
+	teller := nil.
+	registering := nil
 ]
 
 { #category : #home }
@@ -835,7 +877,9 @@ TesseraNodeLoop >> authorityAnswered: anAnswer [
 			selector: #worldCertified:
 			arguments: { { anAnswer at: 5. anAnswer at: 2. anAnswer at: 3 } asReadOnlyCopy } ].
 	kind = #lookedUp ifTrue: [ self lookedUp: anAnswer ].
+	(kind = #step and: [ registering notNil and: [ anAnswer last = registering first ] ]) ifTrue: [ self registeredWith: #registered ].
 	kind = #refused ifTrue: [
+		(registering notNil and: [ (anAnswer at: 2) isNil ]) ifTrue: [ self registeredWith: (anAnswer at: 3) ].
 		self note: { ((anAnswer at: 3) beginsWith: TesseraAuthority otherStorage) ifTrue: [ #otherStorage ] ifFalse: [ #authorityRefused ]. anAnswer at: 3 }.
 		holder isNil ifFalse: [ holder refused: (anAnswer at: 2) ] ]
 ]

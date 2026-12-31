@@ -630,6 +630,29 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
 - **Why a node ended** is on its standard error: an error nothing handled ends the process with
   a line `Unhandled <class>: <text>`. Keep each node's standard error in a file.
 
+## Backups of a group
+
+**A group cannot be brought back from its backups yet** ("Limits"). A node can make them already, and has the identity
+authority register each, without which none can ever be used.
+
+Tell a node `backsUpEvery: 86400 keeping: 7` before `; run`, and it makes a backup of its group once a day and keeps the last seven.
+One node of the group is enough. A second one that does it too makes up for the loss of the first.
+
+- **Copy them to another machine.** Each is one file under `backups` in the node's data directory, on the same disk as what it is a
+  backup of. Its name says the group, the node, the recovery lineage and the entry of the log at which it ends: `g1.n2.l1.000000001234`.
+  No two nodes give the same name. A file that you copied while the node was writing it is no backup, and is refused when it is
+  read; the next copy of it is one.
+- **They hold what the homes hold,** readable by anybody who has the file. Keep them like a node's data directory.
+- **The first one** is made when every home of the group has a checkpoint, half an hour after a home's first request at the latest. The
+  next ones follow the interval by the wall clock, also after the node was started again. Where nothing was committed since, none is made.
+- **A node says when there is none:** `tessera node 2: no backup: ` and why, once for each reason. It tries again after a minute, and
+  after an hour where the memory did not suffice (`… ended on ResourceExhausted`), and goes on serving meanwhile. Watch for that line. `tellsEvents: true` has it say each backup that is registered too.
+- **The node deletes its own old ones:** all but the last so many, and the last one that is registered. A file that is damaged stays,
+  and is told. What you copied elsewhere is yours to delete.
+- **What it takes.** Leave room on the disk for two more files than are kept, each as large as the node's log with its
+  checkpoints. A backup of a log of 48 MiB, nearly all that a node stores, took 6 seconds of one processor core and up to 600 MB
+  of memory beside the node's own, and never held the node's loop up for as long as 0.2 seconds, measured on a Linux machine.
+
 ## Whom TESSERA trusts
 
 TESSERA keeps its promises when machines crash, stop, sleep, lose their network or their messages, and
@@ -642,8 +665,8 @@ keys where nobody else can read them, and exclude a machine as soon as you doubt
 ## Limits
 
 - **TESSERA is new and has run in tests only.** Do not keep anything in it that you have nowhere else.
-- **There is no way back from a backup yet.** A copy of a node's data directory is none that a group can be restored
-  from. Do not put one back: the node would return to a state that it has left, and what the group answered since
+- **There is no way back from a backup yet.** A node can make backups ("Backups of a group"), and no group can be restored from
+  them so far. A copy of a node's data directory is no backup. Do not put one back: the node would return to a state that it has left, and what the group answered since
   could be lost. Where two of three nodes have lost their data, the group's data are lost.
 - **A node stores 64 MiB** (`TesseraNodeMain quota`), its log and its checkpoints together. A home may take an
   eighth of it, **8 MiB** with its log and its pending effects, and all homes together 70 percent. A home

@@ -95,8 +95,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   `#outcomeUnknown` from then on, never "not admitted" and never run again, until something proves what became of it. Until the
   return to service new requests and reads get the reason `Unreconciled`.
 
-- **A backup of a group can be made and checked, and a new machine can begin from it,** as objects in the image: no command makes
-  one yet.
+- **A backup of a group can be made and checked, and a new machine can begin from it,** as objects in the image.
+
+- **A running node makes backups of its group** (`TesseraNodeMain backsUpEvery:keeping:`; `deploying.md`, "Backups of a group"). Each is one
+  file, which the identity authority registers. A task beside the voter's loop makes them from the voter's files, so that the group works on
+  meanwhile. No group can be brought back from them yet.
 
 - **In simulated time a whole group is restored from its backup,** while the old one runs on until its leases end, and with machines
   that fail in between. Real nodes cannot do it yet.

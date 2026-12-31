@@ -8177,3 +8177,30 @@ An independent reader took slices 9g0 and 9g1, asking first who gets a right tha
 - **Homes are added after a restoration** by the same step as before, with either certificate.
 - **A compaction reads each home's checkpoint once** and not twice; that second pass had come with the repair for nodes of several homes.
 - **Tested** by the reader's cases and three more; 16 deliberate breaks, all noticed, and the earlier ones repeated.
+
+## Implementation notes: the backups of a running node (TM9, slice 9g2; 2026-12-31)
+
+- **Beside the loop and not in it.** Reading and checking a log of 48 MiB takes five seconds, and elections begin after two. `TesseraBackupKeeper` runs
+  in a Task of its own and reads the voter's files itself (`TesseraFileStore node:besideVoterOf:prefix:`), through the disk that writes nothing
+  (`TesseraRetainedDisk`). It asks the loop three short questions: how far the log is committed, what the machine says of a backup
+  (statement type 11), and that the authority register it, on the channel on which the voter asks for its leases.
+- **A Task for each round.** What runs out of memory ends its Task, which then says nothing any more, and nobody would have noticed that a node makes no
+  backups. The Task that starts the rounds takes next to no memory; it tells how one ended and waits an hour before the next.
+- **The files change under the reader.** The voter may compact its log, replace a checkpoint or cut off an uncommitted end between any two reads. What was
+  read then does not fit together, and the reader stops as at damage and begins again a minute later. No lock and no pin: a compaction
+  follows a checkpoint, and those are half an hour apart. It does not look at the vote and the record of eligibility, which change with every entry.
+- **How far the log is committed is asked before any of it is read.** An entry read earlier may have been cut off since and another committed in its
+  place; the backup would then hold what no majority ever had.
+- **One file for a backup** (`TesseraBackupFile`), as records of the log's form: the description first, then the copies of the homes, the entries in
+  parts of about 8 MiB, and last what the replica says of it, signed. A file with that record is whole; one without is what a process left that ended, or
+  a copy taken too early. After it comes a note that the authority registered it. It is a sequence of appends in one file and not a directory, since the
+  data directory's operations make directories and remove none.
+- **The disk is the voter's too.** A full one would stop the voter. So the part of a backup that could not be written is deleted at once, and old
+  ones are let go whether or not the authority can be reached. The last registered one stays beside those kept, and a damaged file is told and left.
+- **The authority is not told of a deleted backup.** Its list names every backup that was registered and not destroyed on an operator's word
+  (record 121). Only who holds the files knows which are there; a node's word would say no more about the copies that were made of them.
+- **Measured** on a Linux machine, a log of 48 MiB in entries of 8 KiB and a copy of 8 MiB: opening 1.8 s, reading 3.4 s, writing 0.5 s. The longest time in which another
+  Task got no turn was 111 ms on one worker (up to 163 ms before the change below) and 12 ms on many, against 6 without a backup. The process's memory rose by 480 to 580 MB. It had been up to 930, until the
+  list of entries was joined in one copy for its digest and read once, not twice. 40,000 entries of 256 bytes take 20 s in all, on the reader's own time.
+- **Tested** over a disk that changes before each of the reader's calls in turn, over one that ends at each point of the writing or is full in its midst, over real loops with the
+  authority's process, and with three nodes as processes that back up every two seconds under a caller's load. 52 deliberate breaks, all noticed.

@@ -22,6 +22,12 @@ TesseraOpenLinkStub >> isOpen [
 ]
 
 { #category : #channel }
+TesseraOpenLinkStub >> links [
+	"What I am answered comes through my block, and never on a channel."
+	^ #()
+]
+
+{ #category : #channel }
 TesseraOpenLinkStub >> stepAt: aMillis [
 	^ self
 ]

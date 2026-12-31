@@ -143,6 +143,18 @@ TesseraNodeLogPort >> storedCheckpointOf: aHome [
 	^ self ask: #storedCheckpoint with: { aHome } otherwise: nil
 ]
 
+{ #category : #backups }
+TesseraNodeLogPort >> wordOnBackup: someBytes [
+	"{ what this node's machine says of the backup that someBytes describe, signed. the credential it is signed under } (TesseraNodeLoop wordOnBackup:); nil without an authority, or when the loop is gone."
+	^ self ask: #wordOnBackup with: { someBytes } otherwise: nil
+]
+
+{ #category : #backups }
+TesseraNodeLogPort >> registerBackup: someBytes [
+	"#registered once the identity authority has registered the backup that someBytes describe, #unreachable, or why it refused, in words (TesseraNodeLoop registerBackup:reply:)."
+	^ self ask: #registerBackup with: { someBytes } otherwise: #unreachable
+]
+
 { #category : #staging }
 TesseraNodeLogPort >> fetch: aFetch home: aHome token: aToken [
 	"A probe's fetch (TesseraHome probeFor:; §1.2 rule 8), as fetch:home:token:supplier: sends the first turn of a stager's."

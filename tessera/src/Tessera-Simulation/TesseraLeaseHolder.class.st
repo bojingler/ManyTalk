@@ -48,6 +48,11 @@ TesseraLeaseHolder >> machine [
 	^ machine
 ]
 
+{ #category : #accessing }
+TesseraLeaseHolder >> servingEpoch [
+	^ servingEpoch
+]
+
 { #category : #grants }
 TesseraLeaseHolder >> margin [
 	"M: when no more than this remains I ask again (Appendix A: 30 minutes of 60; half a scaled lease)."

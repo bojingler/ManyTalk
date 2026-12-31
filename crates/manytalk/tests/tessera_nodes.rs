@@ -60,6 +60,9 @@
 //! third forces the floor up, then a voter, and provisions that voter again, while a caller
 //! commits without a pause. A floor lists two revocations there, for 1,024 in the profile.
 //!
+//! The backups' case is TM9's slice 9g2: every node makes backups of the group beside its voter
+//! (§6.4.3, step 3; §6.5.5) and has them registered, while a caller commits without a pause.
+//!
 //! The caller writes the run as a history in the format of `tessera/docs/history-format.md`: its
 //! invocations, replies and lost replies in the order it saw them, then the group's committed
 //! log as a node gives it. The checker written apart from the implementation
@@ -886,6 +889,119 @@ fn a_key_retires_across_processes() {
         }
         println!("the history: {} lines", history.len());
         drop(processes);
+        case_ends(&deployed, &dir);
+    });
+}
+
+/// TM9's slice 9g2: every node of a group makes backups of it while it works (§6.4.3, step 3;
+/// §6.5.5, "Artifacts that outlive their group"), one every 2 s, which the identity authority
+/// registers, and keeps two, while a caller commits a request every 100 ms. A Task beside the
+/// voter's loop makes them: the commits go on, and the longest time without one is reported. Then
+/// the nodes are killed, and what lies under `backups` on each machine is read as an operator
+/// would find it: whole files, the last registered one among them, each comparing with its own
+/// description and replayed to its end.
+#[test]
+fn nodes_back_their_group_up_while_it_works() {
+    let Some((corpus, tessera)) = roots() else {
+        return;
+    };
+    let deployed = Deployed::shared(&tessera, &corpus);
+    with_fresh_ports_on_a_taken_port("backups", |dir| {
+        let dir = dir.to_path_buf();
+        deployed.equip(&dir);
+        let ports = free_ports(7);
+        let (peers, rest) = ports.split_at(3);
+        let (clients, authority) = rest.split_at(3);
+        let ports: Ports = (peers, clients, authority[0]);
+        let (lines, received) = std::sync::mpsc::channel();
+        let mut run = Timed {
+            received,
+            lines: Vec::new(),
+        };
+        let mut processes = Processes(Vec::new());
+        let how = Start {
+            scaled: Some(RETIREMENT_SCALE),
+            events: true,
+            backups: Some((2, 2)),
+            ..Start::default()
+        };
+        for id in 1..=3 {
+            let child = start_node(&deployed, &dir, id, ports, how, &lines);
+            processes.0.push(Some(child));
+        }
+        let child = start_authority(&deployed, &dir, authority[0], &lines);
+        processes.0.push(Some(child));
+        run.ready(&mut processes.0, &GROUP, &dir);
+        let eval = format!(
+            "TesseraNodeCaller commitsWithPorts: {} authorityPort: {}",
+            literal(clients),
+            authority[0]
+        );
+        let caller = start_caller(
+            &deployed,
+            &dir,
+            &[clients, authority].concat(),
+            &eval,
+            &lines,
+        );
+        processes.0.push(Some(caller));
+        let registered = |run: &Timed, id: usize| -> Vec<Instant> {
+            let mine = |tag: usize, line: &str| tag == id && line.ends_with(" is registered");
+            let lines = run.lines.iter().filter(|(_, tag, line)| mine(*tag, line));
+            lines.map(|(at, _, _)| *at).collect()
+        };
+        let began = Instant::now();
+        while (1..=3).any(|id| registered(&run, id).len() < 5) {
+            assert!(
+                began.elapsed() < Duration::from_secs(240),
+                "no five backups at every node:\n{}\n{}",
+                run.tail(),
+                errors(&dir)
+            );
+            run.drain(Duration::from_secs(1));
+        }
+        let first = (1..=3).map(|id| registered(&run, id)[0]).min().unwrap();
+        let now = Instant::now();
+        let commits = run.caller("commit ", first, now);
+        let gap = longest_gap(first, &commits, now);
+        println!(
+            "{:?} backups at the three nodes in {:?}, {} commits meanwhile, the longest time \
+             without one {gap:?}",
+            [1, 2, 3].map(|id| registered(&run, id).len()),
+            now - first,
+            commits.len()
+        );
+        assert!(
+            commits.len() > 20 && gap < Duration::from_secs(5),
+            "{gap:?} without a commit, {} commits:\n{}",
+            commits.len(),
+            run.tail()
+        );
+        drop(processes);
+        for id in 1..=3 {
+            let answer = deployed.step(
+                &dir,
+                &format!("node-{id}"),
+                "| files facts configuration whole |
+                files := ((SystemData list: 'backups') collect: [ :each |
+                    TesseraBackupFile on: SystemData at: 'backups/' , each key ]) asArray.
+                facts := TesseraNodeMain cachedFactsIn: SystemData.
+                configuration := TesseraNodeMain configurationFromFacts: facts
+                    root: #TesseraStock classes: #(#TesseraStock).
+                whole := files select: [ :each | each isWhole ].
+                ({ files size <= 4. files size - whole size <= 1. whole size >= 2.
+                  whole anySatisfy: [ :each | each isRegistered ].
+                  whole allSatisfy: [ :each | | backup |
+                    backup := each backup.
+                    ((backup copiesAtMyEndFor: { configuration }) first at: 2)
+                        = backup description position first ].
+                  whole last description position first > 20 }) printString",
+            );
+            assert!(
+                answer.contains("true true true true true true") && !answer.contains("false"),
+                "node {id}: {answer}"
+            );
+        }
         case_ends(&deployed, &dir);
     });
 }

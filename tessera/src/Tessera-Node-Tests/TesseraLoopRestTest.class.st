@@ -75,6 +75,46 @@ TesseraLoopRestTest >> leaseOf: aDuration [
 ]
 
 { #category : #tests }
+TesseraLoopRestTest >> testTheRegistrationOfABackupComesToAnEnd [
+	"Asked of an authority that never answers: whoever waits is told so once registeringMillis have passed, and where another registration is asked for meanwhile. An answer that comes after that is nobody's; neither is one about another backup, or a refusal that names a request of the voter's. Where the voter holds no leases, and where the machine's key cannot sign, the answer comes at once. (TM9's slice 9g2.)"
+	| backup digest var asked ask var cells passed |
+	digest := TesseraSha384 digestOf: 'a copy' utf8Encoded.
+	backup := TesseraBackupRecord suite: 0 profile: 'MT' deployment: 'rest' utf8Encoded lineage: 1 group: 1 base: { 0. 0 } position: { 5. 1 } homes: { { 1. 1. 5. 5. digest } } entriesDigest: digest.
+	ask := [ | cell |
+		cell := SharedQueue new: 1.
+		loop registerBackup: backup bytes reply: cell reference.
+		cell ].
+	self assert: ask value next equals: #unreachable.
+	self leaseOf: 100000000.
+	asked := 0.
+	loop instVarNamed: 'authority' put: (TesseraOpenLinkStub answering: [ asked := asked + 1 ]).
+	cells := (1 to: 2) collect: [ :i | ask value ].
+	self assert: asked equals: 2.
+	self assert: cells first next equals: #unreachable.
+	loop readAuthority.
+	loop authorityAnswered: { #step. #register. digest }.
+	loop authorityAnswered: { #refused. #[1 2 3]. 'a lease' }.
+	self assert: cells last isEmpty.
+	passed := loop instVarNamed: 'registering'.
+	self assert: (passed last - loop now between: TesseraNodeLoop registeringMillis - 5000 and: TesseraNodeLoop registeringMillis).
+	loop instVarNamed: 'registering' put: { passed first. passed at: 2. loop now }.
+	loop readAuthority.
+	self assert: cells last next equals: #unreachable.
+	loop authorityAnswered: { #step. #register. backup digest }.
+	loop authorityAnswered: { #refused. nil. 'too late' }.
+	self assert: cells last isEmpty.
+	cells := { ask value }.
+	loop authorityAnswered: { #step. #register. backup digest }.
+	self assert: cells first next equals: #registered.
+	cells := { ask value }.
+	loop authorityAnswered: { #refused. nil. 'no such group' }.
+	self assert: cells first next equals: 'no such group'.
+	connections trust instVarNamed: 'suite' put: (TesseraKeyRingSuite over: Set new).
+	self assert: (loop wordOnBackup: backup bytes) isNil.
+	self assert: ask value next equals: #unreachable
+]
+
+{ #category : #tests }
 TesseraLoopRestTest >> testARestEndsAtTheFirstDeadline [
 	"Each of the loop's deadlines ends a rest: the look at the channels, a home's wake, the voter's heartbeat, a channel to be made again, the lease's request. A wake that is over ends it at once."
 	| link |
