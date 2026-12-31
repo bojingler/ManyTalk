@@ -235,6 +235,13 @@ TesseraTrustSetup >> beginNextIssuer: aFileName [
 ]
 
 { #category : #authority }
+TesseraTrustSetup >> beginNextIssuerBy: anAuthority [
+	"beginNextIssuer:by: from the file as the root's step names it, for an operator that asks over a channel (TesseraRestorationDesk)."
+	anAuthority lineages reserved isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'no lineage is reserved' ].
+	^ self beginNextIssuer: (self issuerFile: 'cert' of: anAuthority lineages reserved) by: anAuthority
+]
+
+{ #category : #authority }
 TesseraTrustSetup >> beginNextIssuer: aFileName by: anAuthority [
 	"Begin the issuer of the reserved lineage, which the root certified in aFileName (TesseraIssuingAuthority beginNextWith:). It serves nobody until the present lineage is fenced."
 	anAuthority beginNextWith: (self fieldsOf: aFileName kind: 'issuer' count: 1) first.

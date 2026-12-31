@@ -105,3 +105,13 @@ TesseraAuthorityClient >> act: aName argument: anArgument key: aKey within: some
 	self send: (TesseraAuthorityWire actRequest: aName argument: anArgument key: aKey).
 	^ (self expect: #account from: (self nextWithin: someMillis)) at: 2
 ]
+
+{ #category : #restoring }
+TesseraAuthorityClient >> step: aName argument: anArgument key: aKey within: someMillis [
+	"What the authority answers to a step of a restoration (TesseraAuthorityWire stepRequest:argument:key:)."
+	| answer |
+	self send: (TesseraAuthorityWire stepRequest: aName argument: anArgument key: aKey).
+	answer := self expect: #step from: (self nextWithin: someMillis).
+	(answer at: 2) == aName ifFalse: [ ^ TesseraFrameError new signal: 'an answer to another step than ' , aName ].
+	^ answer at: 3
+]

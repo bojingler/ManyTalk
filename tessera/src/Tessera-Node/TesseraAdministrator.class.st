@@ -31,14 +31,20 @@ TesseraAdministrator class >> patienceMillis [
 
 { #category : #private }
 TesseraAdministrator >> act: aName argument: anArgument key: aKey [
-	"The account of the act, asked for until it comes. A revocation that raised the floor may have ended my channel before the answer: my machine's credential is asked for anew before each further attempt (TesseraCredentialKeeper refreshWithin:)."
+	"The account of the act, asked for until it comes (asking:). A revocation that raised the floor may have ended my channel before the answer."
+	^ self asking: [ :client | client act: aName argument: anArgument key: aKey within: TesseraProfile openingDeadlineMicros // 500 ]
+]
+
+{ #category : #private }
+TesseraAdministrator >> asking: aBlock [
+	"What aBlock, given a client of the authority, answers, asked until an answer comes, patienceMillis at most: my machine's credential is asked for anew before each further attempt (TesseraCredentialKeeper refreshWithin:)."
 	| deadline |
 	deadline := SystemClock monotonicMillis + self class patienceMillis.
-	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | account |
-		account := self tryAct: aName argument: anArgument key: aKey.
-		account isNil ifFalse: [ ^ account ].
+	[ SystemClock monotonicMillis < deadline ] whileTrue: [ | answer |
+		answer := self tryAsking: aBlock.
+		answer isNil ifFalse: [ ^ answer first ].
 		SystemClock sleepMillis: 100.
-		keeper refreshWithin: 5000 ].
+		keeper isNil ifFalse: [ keeper refreshWithin: 5000 ] ].
 	^ TesseraAuthorityRefused new signal: 'the identity authority did not answer'
 ]
 
@@ -113,14 +119,14 @@ TesseraAdministrator >> stateOf: aMachineName [
 ]
 
 { #category : #private }
-TesseraAdministrator >> tryAct: aName argument: anArgument key: aKey [
-	"The act asked for once, over a channel of its own; nil where none opens, it breaks, or no answer comes within two opening deadlines."
+TesseraAdministrator >> tryAsking: aBlock [
+	"{ what aBlock answers }, asked once over a channel of its own; nil where none opens, it breaks, or no answer comes in time."
 	| client |
 	client := [ TesseraAuthorityClient to: machine port: port role: role over: connections ]
 		on: TesseraTrustRefused
 		do: [ :e | e return: nil ].
 	client isNil ifTrue: [ ^ nil ].
-	^ [ [ client act: aName argument: anArgument key: aKey within: TesseraProfile openingDeadlineMicros // 500 ]
+	^ [ [ { aBlock value: client } ]
 			on: NetError, TesseraFrameError
 			do: [ :e | e return: nil ] ]
 		ensure: [ client close ]

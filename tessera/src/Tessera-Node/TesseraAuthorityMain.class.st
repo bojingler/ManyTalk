@@ -57,23 +57,34 @@ TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames perio
 { #category : #running }
 TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames period: someSeconds bound: aCount testing: aBoolean [
 	"runAuthority:obeying:period:bound:, and where aBoolean is true, at a rotation period of any length, for a test in a check, which shows the mechanism in seconds and is no gate run; its line about the period says so."
-	| authority loop lease |
+	^ self runAuthority: aPort obeying: someCallerNames restoredBy: #() bodiesGivenUpBy: #() period: someSeconds bound: aCount testing: aBoolean
+]
+
+{ #category : #running }
+TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames restoredBy: someCallers bodiesGivenUpBy: moreCallers period: someSeconds bound: aCount testing: aBoolean [
+	"runAuthority:obeying:period:bound:testing: of a deployment that gives someCallers the right to order a restoration and moreCallers the one to give up a body (TesseraAuthority restoredBy:bodiesGivenUpBy:; TM9's slice 9g1). Restoring is disabled in the profile: whatever the rights, the authority refuses it, except where aBoolean is true, for a test, and then a line says so."
+	| authority loop lease say |
 	SystemClock continuousMicros.
 	authority := self issuingAuthorityOn: SystemData suite: TesseraSignedSuite new.
 	authority checkStanding.
 	authority obeying: someCallerNames.
+	authority restoredBy: someCallers bodiesGivenUpBy: moreCallers.
+	(aBoolean and: [ someCallers notEmpty ]) ifTrue: [ authority restores: true ].
+	say := [ :line | Transcript show: 'tessera authority: ' , line; cr ].
 	aBoolean
 		ifTrue: [ authority issuer period: someSeconds * 1000000 bound: aCount ]
 		ifFalse: [ authority period: someSeconds * 1000000 bound: aCount ].
 	loop := TesseraAuthorityLoop authority: authority home: 1 inbox: nil connections: (TesseraConnections trust: authority trust).
 	loop provisioningBy: TesseraTrustSetup here.
 	(authority trust suite holdsSecret: authority masterSecretName) ifTrue: [
-		loop enrollingWith: authority masterSecretName announcing: [ :line | Transcript show: 'tessera authority: ' , line; cr ] ].
+		loop enrollingWith: authority masterSecretName announcing: say ].
+	loop announcing: say.
 	loop listenOn: aPort.
 	lease := authority leaseFacts.
 	Transcript show: 'tessera authority lease ' , ((lease at: 4) // 1000) printString , ' ms, margin ' , ((TesseraProfile leaseMarginMicrosFor: (lease at: 4)) // 1000) printString , ' ms, guard ' , ((lease at: 5) // 1000) printString , ' ms'; cr.
 	Transcript show: 'tessera authority rotation period ' , someSeconds printString , ' s, revocations ' , aCount printString , (aBoolean ifTrue: [ ', a test''s: a gate run''s has 60 s at least' ] ifFalse: [ '' ]); cr.
 	Transcript show: 'tessera authority session rate ' , authority sessionRate printString , ' a minute to one caller'; cr.
+	someCallers isEmpty ifFalse: [ Transcript show: 'tessera authority ' , (aBoolean ifTrue: [ 'restores, for a test: the profile disables it' ] ifFalse: [ 'restores nothing: the profile disables it' ]); cr ].
 	Transcript show: 'tessera authority ready'; cr.
 	^ TesseraNodeLoop run: { loop }
 ]

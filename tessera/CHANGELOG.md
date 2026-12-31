@@ -110,7 +110,7 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   are held and never sent, and the home lists it until a person has decided (`TesseraHome lateReport`).
 
 - **The runs of restored groups are judged by the checker written apart** (the history format's version 13).
-- **The identity authority of a deployment with keys can pass to a new recovery lineage** (`TesseraTrustSetup makeNextIssuer`, `beginNextIssuer:`). It needs the trust root's key, and every machine enrolls anew. No command orders it yet.
+- **The identity authority of a deployment with keys can pass to a new recovery lineage** (`TesseraTrustSetup makeNextIssuer`, `beginNextIssuer:`). It needs the trust root's key, and every machine enrolls anew. The steps are asked over channels (`TesseraRestorer`), by callers with a right of their own; the profile disables all of them.
 
 ### The runs across machines
 

@@ -1053,3 +1053,28 @@ TesseraAuthority >> lineageBegan [
 	"The fence is recorded, and I serve the lineage that takes the place of the fenced one: whatever I need to sign in it. Under TS-0, nothing."
 	^ self
 ]
+
+{ #category : #restoring }
+TesseraAuthority >> standingOfLineages [
+	"What an operator is told before and between the steps of a restoration: { my lineage. the one reserved, or nil. every lineage { number. serving epoch. fence or nil. whether its baseline is declared. whether its body is kept. its groups { number. machines. digest of the backup it starts from, or nil } each }. the usable backups, the newest at most that number (TesseraLineages usableBackups). how many there are. the empty places of my lineage, { group. machine } each. the homes that no usable backup holds. how many microseconds it takes until nothing of a fenced lineage can hold a lease }."
+	| usable held |
+	self checkAvailable.
+	usable := lineages usableBackups.
+	held := Set new.
+	usable do: [ :each | held addAll: each last ].
+	^ {
+		lineage.
+		lineages reserved.
+		(lineages all collect: [ :each | {
+			each number.
+			each epoch.
+			each fence.
+			each isDeclared.
+			each hasBody.
+			(each groups collect: [ :group | { group first. (group at: 2) asArray. (group at: 3) ifNotNil: [ :origin | origin at: 3 ] } ]) asArray } ]) asArray.
+		(usable copyFrom: 1 to: (usable size min: 64)) asArray.
+		usable size.
+		(lineages emptyPlacesAt: clock) asArray.
+		(incarnations keys reject: [ :each | held includes: each ]) asArray sorted: [ :a :b | a <= b ].
+		0 max: lineages activationAt - clock }
+]

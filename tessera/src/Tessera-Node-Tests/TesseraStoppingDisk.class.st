@@ -1,8 +1,8 @@
-"I am a disk in memory whose process stops before a change: once changesLeft: changes were made, the next append, replacement, truncation or deletion signals TesseraAuthorityUnavailable and changes nothing. changesLeft: nil lets every change through again, as the next start of the process finds me."
+"I am a disk in memory whose process stops before a change: once changesLeft: changes were made, the next append, replacement, truncation or deletion signals TesseraAuthorityUnavailable and changes nothing. changesLeft: nil lets every change through again, as the next start of the process finds me. failingWith: names another exception to signal, such as the SystemDataError of a process that goes on."
 Class {
 	#name : #TesseraStoppingDisk,
 	#superclass : #TesseraMemoryDisk,
-	#instVars : [ 'left' ],
+	#instVars : [ 'left', 'failure' ],
 	#category : 'Tessera-Node-Tests'
 }
 
@@ -20,7 +20,7 @@ TesseraStoppingDisk >> changesLeft: aCountOrNil [
 { #category : #stopping }
 TesseraStoppingDisk >> countChange [
 	left isNil ifTrue: [ ^ self ].
-	left = 0 ifTrue: [ ^ TesseraAuthorityUnavailable new signal: 'stopped' ].
+	left = 0 ifTrue: [ ^ (failure ifNil: [ TesseraAuthorityUnavailable ]) new signal: 'stopped' ].
 	left := left - 1
 ]
 
@@ -40,4 +40,9 @@ TesseraStoppingDisk >> replace: aPath bytes: someBytes [
 TesseraStoppingDisk >> truncate: aPath to: aSize [
 	self countChange.
 	^ super truncate: aPath to: aSize
+]
+
+{ #category : #stopping }
+TesseraStoppingDisk >> failingWith: anExceptionClass [
+	failure := anExceptionClass
 ]

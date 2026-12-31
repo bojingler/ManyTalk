@@ -8135,3 +8135,22 @@ order it over the wire yet (slice 9g1).
 - **A machine named `issuer`** at the authority had its own first key pair taken for the issuer's. It is refused now, in the first lineage too.
 - **Tested** with a stop before every change of the authority's disk from the next issuer's beginning to the fence, with true keys, and with 24
   deliberate breaks, two of which showed that nothing had checked that the new lineage lives without the old issuer's keys.
+
+## Implementation notes: the steps of a restoration over channels (TM9, slice 9g1; 2026-12-31)
+
+- **The wire** has one more request, `[13, step, argument, key]`, and its answer `[13, step, result]` (`TesseraAuthorityWire steps`): register, reserve,
+  makeIssuer, beginIssuer, fence, recover, confirm, show, declare, surrender, destroy, standing. It is the port's own; no approved format changes.
+- **Who may ask.** A replica of the group confirms its backup and shows its storage, for its own group, and its machine is the one that the channel
+  names. A backup is registered by such a replica, or brought by a caller with the right to restore, since the replicas of a fenced lineage have
+  no channel. Every other step is a caller's with that right, giving up a body one with the other right (T92). An administrator has neither.
+- **The switch stays off** (T95). `TesseraAuthorityMain runAuthority:obeying:restoredBy:bodiesGivenUpBy:period:bound:testing:` takes the rights, and
+  the authority refuses every step except in a test's process, which says so on its Transcript. No request leads to the switch.
+- **The fence names both lineages**, so that an operator never fences for another reservation than the one seen. It ends the operator's own
+  channel after the answer. The same step provisions that machine for the new lineage with the roles it had, and the answer names the files to
+  carry. Where they cannot be written the fence stands, and the answer says what is left to do at the authority's machine.
+- **`TesseraRestorer`** is the operator's side: `standing` lists lineages, usable backups with their digests, places that do not run yet, homes in no
+  backup and how long an old lease may last. A second `reserve:lineage:` of the same orders nothing.
+- **The facts of a deployment** as a node of 0.11 reads them name no lineage. Such a node would begin the homes of a restored lineage empty, so
+  they are refused there; a form that tells of the backup comes with the node that reads it (slice 9g3).
+- **Tested** over channels from the backup to the return to service; 19 deliberate breaks, all noticed. An operator's process of its own has not run
+  these steps yet: that comes with the backup of a running node, which they start from.

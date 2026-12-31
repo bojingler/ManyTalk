@@ -68,6 +68,7 @@ TesseraWireRoles class >> refusalOfAuthorityRequest: aRequest over: aChannel gro
 	selector = #close: ifTrue: [ ^ (self role: role isCaller: argument first) ifTrue: [ nil ] ifFalse: [ 'a session is closed by its own caller' ] ].
 	selector = #attest: ifTrue: [ ^ (self role: role isCaller: argument first) ifTrue: [ nil ] ifFalse: [ 'a session is attested for its own caller' ] ].
 	selector = #act: ifTrue: [ ^ (self isCaller: role) ifTrue: [ nil ] ifFalse: [ 'an act that only a caller asks for' ] ].
+	selector = #step: ifTrue: [ ^ self refusalOfStep: argument by: role group: aGroupNumber ].
 	role = (TesseraTrustRecords replicaOfGroup: aGroupNumber) ifFalse: [ ^ 'a request that only a replica of the group makes' ].
 	(selector = #lease: and: [ argument first ~= aChannel peer machineId or: [ (argument at: 2) ~= aGroupNumber ] ]) ifTrue: [ ^ 'a lease is granted to the voter that asks for it' ].
 	^ nil
@@ -102,4 +103,15 @@ TesseraWireRoles class >> refusalOfJournalRequest: aRequest over: aChannel [
 	"nil where the peer of aChannel may make aRequest, { #call. call } or { #notes. index } as TesseraJournalWire requestFrom: reads it, or why not: the notes are asked by a caller, a call is made by a replica (refusalOfCall:over:)."
 	aRequest first = #notes ifTrue: [ ^ (self isCaller: aChannel peerRole) ifTrue: [ nil ] ifFalse: [ 'the notes, which only a caller asks for' ] ].
 	^ self refusalOfCall: (aRequest at: 2) over: aChannel
+]
+
+{ #category : #requests }
+TesseraWireRoles class >> refusalOfStep: aStep by: aRole group: aGroupNumber [
+	"nil where a peer in aRole may ask the identity authority for aStep of a restoration, { name. argument. key }, or why not: a replica of the group confirms its backup and shows its storage, for its own group; a backup is registered by a replica of the group, or brought by a caller, since the replicas of a fenced lineage have no channel; and every other step is a caller's. Which caller may is the authority's to say (TesseraAuthority restoredBy:bodiesGivenUpBy:)."
+	| isReplica |
+	isReplica := aRole = (TesseraTrustRecords replicaOfGroup: aGroupNumber).
+	(#(#confirm #show) includes: aStep first) ifTrue: [
+		^ (isReplica and: [ (aStep at: 2) first = aGroupNumber ]) ifTrue: [ nil ] ifFalse: [ 'a step that only a machine of that group takes' ] ].
+	(aStep first == #register and: [ isReplica ]) ifTrue: [ ^ nil ].
+	^ (self isCaller: aRole) ifTrue: [ nil ] ifFalse: [ 'a step that only a caller asks for' ]
 ]

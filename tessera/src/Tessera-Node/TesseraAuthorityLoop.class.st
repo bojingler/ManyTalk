@@ -39,10 +39,11 @@ TesseraAuthorityLoop >> answerTo: aPayload from: aLink [
 	refusal isNil ifFalse: [
 		self note: { #refused. aLink peerMachine. selector }.
 		^ TesseraAuthorityWire refusedBytes: (selector = #lease: ifTrue: [ (request at: 2) first at: 3 ] ifFalse: [ nil ]) text: refusal ].
-	selector = #deployment ifTrue: [ ^ self refusing: nil during: [ TesseraAuthorityWire factsBytes: (authority deploymentFactsOf: home) ] ].
+	selector = #deployment ifTrue: [ ^ self refusing: nil during: [ TesseraAuthorityWire factsBytes: self facts ] ].
 	selector = #renew ifTrue: [ ^ self renew: aLink staying: ((request at: 2) notEmpty and: [ (request at: 2) first ]) rotating: (request at: 2) size = 2 ].
 	argument := (request at: 2) first.
 	selector = #act: ifTrue: [ ^ self act: argument from: aLink ].
+	selector = #step: ifTrue: [ ^ self step: argument from: aLink ].
 	selector = #attest: ifTrue: [ ^ self refusing: nil during: [ TesseraAuthorityWire sessionBytes: (authority attestSession: (argument at: 2) for: argument first) ] ].
 	(#(#session: #close: #runs:) includes: selector) ifTrue: [ self refusing: nil during: [ authority closeExpiredAt: self reading ] ].
 	selector = #session: ifTrue: [ ^ self refusing: nil during: [ TesseraAuthorityWire sessionBytes: (authority issueSessionTo: argument) ] ].
@@ -505,8 +506,9 @@ TesseraAuthorityLoop >> followLineage [
 	toldNow := nil.
 	heldActs := OrderedCollection new.
 	riseBy := nil.
+	desk isNil ifFalse: [
+		desk := (authority trust suite holdsSecret: authority masterSecretName) ifTrue: [ authority deskWith: authority masterSecretName ] ifFalse: [ nil ] ].
 	announcer isNil ifFalse: [
-		desk := (authority trust suite holdsSecret: authority masterSecretName) ifTrue: [ authority deskWith: authority masterSecretName ] ifFalse: [ nil ].
 		announcer value: 'this machine serves lineage ' , authority lineage printString , ' now' , (desk isNil ifTrue: [ ', and certifies no machine over a connection: it holds no enrollment master secret of it' ] ifFalse: [ '' ]) ].
 	port = 0 ifFalse: [ self listenOn: port ].
 	self note: { #lineage. authority lineage. waited }
@@ -516,4 +518,30 @@ TesseraAuthorityLoop >> followLineage [
 TesseraAuthorityLoop >> speakOver: someConnections [
 	connections := someConnections.
 	connections reporter: [ :link :text | self note: { #ended. link peerMachine. text } ]
+]
+
+{ #category : #restoring }
+TesseraAuthorityLoop >> step: aStep from: aLink [
+	"The answer to a step of a restoration, asked on aLink, my clock moved on first (TesseraRestorationDesk)."
+	self note: { #step. aLink peerMachine. aStep first }.
+	^ self refusing: nil during: [
+		authority closeExpiredAt: self reading.
+		(TesseraRestorationDesk
+			authority: authority
+			setup: setup
+			provisioning: [ :machine :roles | self expect: machine roles: roles ])
+				answer: aStep on: aLink channel ]
+]
+
+{ #category : #restoring }
+TesseraAuthorityLoop >> facts [
+	"The deployment's facts for a node. The form that a node of the first lineage reads names neither a lineage nor a backup: in a later one it would begin its homes empty, so it is refused there."
+	authority lineage = 1 ifFalse: [ ^ TesseraAuthorityRefused new signal: 'lineage ' , authority lineage printString , ' began from a backup, of which these facts do not tell' ].
+	^ authority deploymentFactsOf: home
+]
+
+{ #category : #restoring }
+TesseraAuthorityLoop >> announcing: aBlock [
+	"aBlock is given each line for the deployment's operator, where I certify no machine over a connection too (enrollingWith:announcing:)."
+	announcer := aBlock
 ]

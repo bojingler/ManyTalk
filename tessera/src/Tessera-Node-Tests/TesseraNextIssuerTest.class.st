@@ -1,27 +1,10 @@
 "A restoration of a deployment with keys as its identity authority sees it (TESSERA §6.4.3, §6.5.3; TM9's slice 9g0): a further recovery lineage has an issuer of its own, without which the present one is not fenced; the fence passes the authority's machine, its statements and its door to the new lineage; and whatever a machine still holds of the old one opens nothing, renews nothing and enrolls nowhere, after a start of the authority and after the old body was given up too."
 Class {
 	#name : #TesseraNextIssuerTest,
-	#superclass : #TesseraIssuerTestCase,
-	#instVars : [ 'digest', 'steps', 'root' ],
+	#superclass : #TesseraRestoringAuthorityCase,
+	#instVars : [ 'steps', 'root' ],
 	#category : 'Tessera-Node-Tests'
 }
-
-{ #category : #steps }
-TesseraNextIssuerTest >> backUp [
-	"node-1, a voter of group 1, makes a backup and the authority registers it."
-	| signed backup copy |
-	signed := (authority admit: 'node-1' utf8Encoded over: (self suite publicKeyOf: 'node-1') roles: { self voter }) at: 3.
-	copy := TesseraSha384 digestOf: 'a copy' utf8Encoded.
-	backup := TesseraBackupRecord suite: self suite suiteNumber profile: TesseraProfile channelProfile deployment: 'shop' utf8Encoded lineage: 1 group: 1 base: { 0. 0 } position: { 5. 1 } homes: { { 1. 1. 5. 5. copy } } entriesDigest: copy.
-	digest := authority registerBackup: backup bytes statement: (self wordOf: backup under: signed) credential: signed
-]
-
-{ #category : #steps }
-TesseraNextIssuerTest >> wordOf: aBackup under: signedCredential [
-	^ self suite
-		signRecord: (TesseraTrustRecords statementSuite: self suite suiteNumber deployment: 'shop' utf8Encoded lineage: 1 type: 11 signer: (TesseraCredential fromSigned: signedCredential) identity subject: { nil. nil. 1 } fence: { 7. 1 } body: aBackup digest)
-		key: 'node-1'
-]
 
 { #category : #steps }
 TesseraNextIssuerTest >> reserve [
@@ -30,13 +13,6 @@ TesseraNextIssuerTest >> reserve [
 	authority reserveLineageFor: 1 groups: { { 2. #('node-4' 'node-5' 'node-6') collect: [ :each | each utf8Encoded ]. digest } } caller: 'operator' utf8Encoded key: #[1].
 	steps := TesseraTrustSetup disk: TesseraMemoryDisk empty suite: self suite.
 	root := TesseraMemoryDisk empty
-]
-
-{ #category : #steps }
-TesseraNextIssuerTest >> certificateFor: aLineage key: aKeyName by: aRootName [
-	^ self suite
-		signRecord: (TesseraTrustRecords issuerSuite: self suite suiteNumber deployment: 'shop' utf8Encoded lineage: aLineage publicKey: (self suite publicKeyOf: aKeyName))
-		key: aRootName
 ]
 
 { #category : #steps }
@@ -61,20 +37,6 @@ TesseraNextIssuerTest >> returnToService [
 	names do: [ :each | authority confirmBackupTo: each in: 2 storage: (storage value: each) ].
 	names do: [ :each | authority showStorage: (storage value: each) of: each in: 2 ].
 	authority declareBaselineOf: 2 accepting: #() caller: 'operator' utf8Encoded key: #[5]
-]
-
-{ #category : #steps }
-TesseraNextIssuerTest >> storeOfNext: aName number: aNumber [
-	"The trust store of a machine that the operator provisioned for lineage 2 under aNumber."
-	| store |
-	store := TesseraTrustStore on: TesseraTrustJournal inMemory suite: self suite.
-	store provisionRootKey: (self suite publicKeyOf: 'root') deployment: 'shop' utf8Encoded lineage: 2 machine: aName utf8Encoded issuerMachine: TesseraTestDeployment authorityMachine number: aNumber.
-	^ store
-]
-
-{ #category : #steps }
-TesseraNextIssuerTest >> refusalOf: aBlock [
-	^ [ aBlock value. nil ] on: TesseraAuthorityRefused do: [ :e | e return: e messageText ]
 ]
 
 { #category : #tests }
@@ -171,7 +133,7 @@ TesseraNextIssuerTest >> testTheDoorPassesToTheNextLineage [
 	self reserve; beginNext.
 	links first write: (TesseraAuthorityWire sessionRequest: 'shop' utf8Encoded).
 	(links at: 2) write: TesseraAuthorityWire renewalRequest.
-	(links at: 3) write: (TesseraAuthorityWire leaseRequest: { 'node-2' utf8Encoded. 1. #[7] }).
+	(links at: 3) write: (TesseraAuthorityWire leaseRequest: { 'node-2' utf8Encoded. 1. ByteArray new: 16 }).
 	before := authority openSessionCount.
 	self fence.
 	got := OrderedCollection new.

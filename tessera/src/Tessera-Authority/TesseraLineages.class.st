@@ -418,3 +418,19 @@ TesseraLineages >> noteAct: anAct of: aRecord [
 TesseraLineages >> refuse: aString [
 	^ TesseraAuthorityRefused new signal: aString
 ]
+
+{ #category : #accessing }
+TesseraLineages >> all [
+	"Every lineage, a reserved one among them, ascending."
+	^ ((lineages keys asArray sorted: [ :a :b | a <= b ]) collect: [ :each | lineages at: each ]) asArray
+]
+
+{ #category : #backups }
+TesseraLineages >> usableBackups [
+	"{ digest. machine. lineage. group. the index its position names. its homes' numbers } of each registered backup that is not destroyed, the newest first by lineage and index."
+	| found |
+	found := OrderedCollection new.
+	backups keysAndValuesDo: [ :digest :held |
+		held last ifFalse: [ found add: { digest. held first. held at: 2. held at: 3. (held at: 4) first. ((held at: 5) collect: [ :home | home first ]) asArray } ] ].
+	^ (found asArray sorted: [ :a :b | (a at: 3) > (b at: 3) or: [ (a at: 3) = (b at: 3) and: [ (a at: 5) >= (b at: 5) ] ] ])
+]

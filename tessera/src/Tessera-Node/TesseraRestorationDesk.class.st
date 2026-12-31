@@ -1,0 +1,94 @@
+"I carry out, in the identity authority's process, the steps of a restoration that are asked over its channels (TESSERA §6.4.3; TM9's slice 9g1): TesseraAuthorityLoop hands me each with its channel, and I answer what the wire carries (TesseraAuthorityWire stepBytes:result:). The wire's roles were looked at before (TesseraWireRoles refusalOfStep:by:group:); which caller may order a restoration, and which may give a body up, the authority knows, and so whether it restores at all (TesseraAuthority restoredBy:bodiesGivenUpBy:, checkRestores).
+
+An operator's steps are keyed requests of the channel's caller (§6.3). A machine is the one that the channel names, never one that a message names.
+
+Two steps write or read files in the authority's data directory, as TesseraTrustSetup does, since the operator carries them to the trust root's machine and back: issuer.l2.req and issuer.l2.cert, by the number of the lineage reserved.
+
+The fence ends the operator's own channel too, and its machine's credential with it. So I provision that machine for the new lineage in the same step, with the roles it had, and say so in the answer; the operator carries the two files to it, and goes on."
+Class {
+	#name : #TesseraRestorationDesk,
+	#superclass : #IdentityObject,
+	#instVars : [ 'authority', 'setup', 'provisioner' ],
+	#category : 'Tessera-Node'
+}
+
+{ #category : #'instance creation' }
+TesseraRestorationDesk class >> authority: anAuthority setup: aSetupOrNil provisioning: aBlock [
+	"aSetupOrNil works on the directories of the authority's process (TesseraTrustSetup), nil in one that writes no files; aBlock provisions a machine, given its identity and roles, and answers what it did, in words."
+	^ self new setAuthority: anAuthority setup: aSetupOrNil provisioning: aBlock
+]
+
+{ #category : #initialization }
+TesseraRestorationDesk >> setAuthority: anAuthority setup: aSetupOrNil provisioning: aBlock [
+	authority := anAuthority.
+	setup := aSetupOrNil.
+	provisioner := aBlock
+]
+
+{ #category : #answering }
+TesseraRestorationDesk >> answer: aStep on: aChannel [
+	"The answer to aStep, { name. argument. key }, asked on aChannel. TesseraAuthorityRefused with the reason where it is refused, and nothing is changed then."
+	| name |
+	name := aStep first.
+	^ TesseraAuthorityWire
+		stepBytes: name
+		result: ([ (#(#register #confirm #show) includes: name)
+			ifTrue: [ self take: name with: (aStep at: 2) on: aChannel ]
+			ifFalse: [ self carryOut: name with: (aStep at: 2) key: (aStep at: 3) by: (aChannel peerRole at: 2) on: aChannel ] ]
+				on: TesseraTrustRefused
+				do: [ :e | ^ TesseraAuthorityRefused new signal: (e messageText ifNil: [ 'refused' ]) ])
+]
+
+{ #category : #private }
+TesseraRestorationDesk >> take: aName with: anArgument on: aChannel [
+	"A machine's step. A backup that a caller brings needs the right to order a restoration; what it says was signed by a replica of its group either way."
+	aName == #register ifTrue: [
+		(TesseraWireRoles isCaller: aChannel peerRole) ifTrue: [ authority checkRestorer: (aChannel peerRole at: 2) ].
+		^ authority registerBackup: anArgument first statement: (anArgument at: 2) credential: anArgument last ].
+	aName == #confirm ifTrue: [ ^ authority confirmBackupTo: aChannel peer machineId in: anArgument first storage: anArgument last ].
+	^ authority showStorage: anArgument last of: aChannel peer machineId in: anArgument first
+]
+
+{ #category : #private }
+TesseraRestorationDesk >> carryOut: aName with: anArgument key: aKey by: aCaller on: aChannel [
+	aName == #surrender ifTrue: [ ^ authority giveUpBodyOf: anArgument caller: aCaller key: aKey ].
+	authority checkRestorer: aCaller.
+	aName == #standing ifTrue: [ ^ authority standingOfLineages ].
+	aName == #reserve ifTrue: [ ^ authority reserveLineageFor: anArgument first groups: anArgument last caller: aCaller key: aKey ].
+	aName == #makeIssuer ifTrue: [ ^ (self filesOf: [ :steps | steps makeNextIssuerBy: authority ]) utf8Encoded ].
+	aName == #beginIssuer ifTrue: [ ^ (self filesOf: [ :steps | steps beginNextIssuerBy: authority ]) utf8Encoded ].
+	aName == #fence ifTrue: [ ^ self fence: anArgument first for: anArgument last caller: aCaller key: aKey on: aChannel ].
+	aName == #recover ifTrue: [ ^ authority recoverGroup: anArgument first in: (anArgument at: 2) from: anArgument last caller: aCaller key: aKey ].
+	aName == #declare ifTrue: [ ^ authority declareBaselineOf: anArgument first accepting: anArgument last caller: aCaller key: aKey ].
+	^ authority destroyBackup: anArgument caller: aCaller key: aKey
+]
+
+{ #category : #private }
+TesseraRestorationDesk >> filesOf: aBlock [
+	"What aBlock answers, given the steps on this process's directories. A file that cannot be written or read does not end the process: the step is refused with the reason, and may be asked again."
+	setup isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'this process writes no files of an issuer' ].
+	^ [ aBlock value: setup ]
+		on: SystemDataError, TesseraTrustUnavailable
+		do: [ :e | ^ TesseraAuthorityRefused new signal: 'the files of the next issuer: ' , (e messageText ifNil: [ e class name ]) ]
+]
+
+{ #category : #private }
+TesseraRestorationDesk >> fence: aLineage for: aReservedLineage caller: aCaller key: aKey on: aChannel [
+	"Fence aLineage for the one that the operator saw reserved: another reservation since is another decision. { the authority's statement of the fences. what became of the operator's own machine, in words }."
+	| machine record statement |
+	(authority lineage = aLineage and: [ authority lineages reserved ~= aReservedLineage ])
+		ifTrue: [ ^ TesseraAuthorityRefused new signal: 'lineage ' , aReservedLineage printString , ' is not the one reserved to take the place of lineage ' , aLineage printString ].
+	machine := aChannel peer machineId.
+	record := authority issuer enrollmentOf: machine.
+	statement := authority fenceLineage: aLineage caller: aCaller key: aKey.
+	^ { statement. (self provision: machine from: record) utf8Encoded }
+]
+
+{ #category : #private }
+TesseraRestorationDesk >> provision: aMachineId from: anEnrollmentRecord [
+	"The fence is made, whatever becomes of this: what fails is said, and is done at the authority's machine then (TesseraTrustSetup expect:roles:)."
+	(authority issuer enrollmentOf: aMachineId) isNil ifFalse: [ ^ 'this machine is provisioned for lineage ' , authority lineage printString , ' already' ].
+	^ [ provisioner value: aMachineId value: anEnrollmentRecord roles ]
+		on: Error
+		do: [ :e | e return: 'this machine is not provisioned for lineage ' , authority lineage printString , ', which is to be done at the authority''s machine: ' , (e messageText ifNil: [ e class name ]) ]
+]
