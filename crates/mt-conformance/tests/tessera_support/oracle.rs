@@ -154,6 +154,14 @@
 //! and its entries, where the versions before state `c`. What each of them changes of the home's
 //! published objects is checked against its completion's `changed` ([`Oracle::changes`]).
 //!
+//! **What version 13 adds** (TM9; TESSERA v1.6 §6.4.3, §6.4.4, §2.3 'Across a restoration', §1.4
+//! 'What a restored table does not determine'): a history of several recovery lineages, whose
+//! groups' logs it holds whole ([`lineages`]). Each lineage is judged as a history is, a restored
+//! home beginning with the state that the group it began from had at the position given; and
+//! beside that what a home may answer before its `fence` and its `inService`, what it may say of a
+//! key whose session an earlier lineage issued, whether each proof is true of that lineage's log,
+//! what stands beside an answer, and the identity authority's steps.
+//!
 //! **Stale reads** (§2.3) stand outside every order: each answer is checked against the state at
 //! the revision it names, which the committed log holds, in the home's timeline and the run's one
 //! recovery lineage, no lower than a minimum position given and in its lineage and timeline. A
@@ -164,17 +172,19 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
 
 use super::history::{
-    Binding, Body, DEPENDENCY_SET_REFUSAL, Declared, Dependency, Disposition, EffectRecord, Entry,
-    Event, Header, History, HomeSpec, Initial, Key, OUTBOX_REFUSAL, Observation, Oid, Op, Outcome,
-    Position, Profile, Query, QueryRef, RangeKind, Record, Response, Retired, RetiredKey, Value,
-    hex,
+    Beside, Binding, Body, DEPENDENCY_SET_REFUSAL, Declared, Dependency, Disposition, EffectRecord,
+    Entry, Event, Header, History, HomeSpec, Initial, Key, OUTBOX_REFUSAL, Observation, Oid, Op,
+    Outcome, Position, Profile, Query, QueryRef, RangeKind, Record, Response, Retired, RetiredKey,
+    Value, hex,
 };
 use super::sha384::sha384;
 use super::tce::{self, Tce};
 
+mod lineages;
 mod outbox;
 mod shop2;
 
+use lineages::{LateAt, Past};
 use shop2::{Kept, NodeKey, Turn, World};
 
 /// The check a finding names; its `name` is stable, for tests and reports.
@@ -307,6 +317,40 @@ pub enum Check {
     /// tests by the operation specification; or a dependency whose version differs from the one
     /// an earlier completion read of the object, with no change of it between them.
     Dependencies,
+    /// Version 13 (§6.4.3, §6.4.1): a step of the identity authority that its record does not
+    /// allow (a fence of a lineage that does not serve, one given again or that falls, a return to
+    /// service of another lineage than the one that took the last one's place), or a machine of a
+    /// fenced lineage that answers from a point after its leases ended.
+    Lineage,
+    /// Version 13 (§6.4.3 'The session fence', step 3; §7.6 L2688 and finding 49): a home's `fence`
+    /// that is not the authority's, an entry of the home that has to follow it, or an answer other
+    /// than `OutcomeUnknown` or `Unavailable` before it.
+    Fence,
+    /// Version 13 (§6.4.3 steps 4 and 6; finding 44): a home's `inService` before the authority's,
+    /// or a change admitted, a strict observation or an answer other than the format gives before it.
+    Service,
+    /// Version 13 (§6.4.3: "No new request key under a session at or below `S_fence` is ever
+    /// admitted"; §6.4.1: "Sessions are immutably associated with their issuing lineage"): a key
+    /// admitted in another lineage than the one that issued its session.
+    FencedSession,
+    /// Version 13 (§1.4 'What a restored table does not determine', rules 5 and 6; §6.4.4): an
+    /// answer, a refusal or a logged observation for a key of which the home knows nothing, its
+    /// session at or below the fence and the table not complete for it.
+    Incomplete,
+    /// Version 13 (§6.4.4): a proof (`complete`, `notAdmitted`, `late`) that is not true of the
+    /// issuing lineage's whole log or not about a session of it, or a `decided` of no late finding.
+    Proof,
+    /// Version 13 (§1.4 'Across restoration'; §6.4.4): an answer that a key of an earlier lineage
+    /// did not run, where that lineage carried it out.
+    Denial,
+    /// Version 13 (§2.3; finding 48): `lineages` beside an answer that are not the one that
+    /// completed the request and the one that serves, or that a home should or should not write.
+    AnswerLineages,
+    /// Version 13 (finding 43; `LATE`, code 51): `late` beside an answer that is not the canonical
+    /// bytes for the home's `late` entry of the key, or missing, or there without one.
+    Late,
+    /// Version 13 (§6.4.1 L1637): an attempt authorized after a return to service.
+    RestoredDispatch,
     /// Outside what the oracle can decide (an operation specification it does not know, or an
     /// operation the specification does not define).
     Unsupported,
@@ -350,6 +394,16 @@ impl Check {
             Check::NeverPublished => "never-published",
             Check::Range => "range",
             Check::Dependencies => "dependencies",
+            Check::Lineage => "lineage",
+            Check::Fence => "fence",
+            Check::Service => "service",
+            Check::FencedSession => "fenced-session",
+            Check::Incomplete => "fenced-incomplete",
+            Check::Proof => "proof",
+            Check::Denial => "denial",
+            Check::AnswerLineages => "answer-lineages",
+            Check::Late => "late",
+            Check::RestoredDispatch => "restored-dispatch",
             Check::Unsupported => "unsupported",
         }
     }
@@ -413,8 +467,11 @@ impl fmt::Display for Verdict {
 /// Checks a history: in versions 1 and 2 its one home; from version 3 each home and each group's
 /// log that binds them (`check_group`).
 pub fn check(h: &History) -> Verdict {
+    if h.header.version >= 13 {
+        return lineages::check(h);
+    }
     if h.header.version >= 3 {
-        return check_group(h);
+        return check_group(h, None).v;
     }
     // Version 2: a home alone in its group may run `shop-2` (the format), whose reads need what
     // its log publishes.
@@ -430,6 +487,21 @@ pub fn check(h: &History) -> Verdict {
 /// An invocation not yet answered, as [`check_group`] follows it: the home it is addressed to
 /// (`None` for one the header does not list), and its place in [`World::sent`] for a keyed request.
 type Unanswered = (Option<u64>, Option<usize>);
+
+/// What [`check_group`] finds, and for version 13 what a later lineage begins with: each home's
+/// states and outcomes, and the OIDs of the objects of graphs that the lineage's results named.
+struct Checked {
+    v: Verdict,
+    ends: HashMap<u64, End>,
+    names: BTreeMap<NodeKey, Oid>,
+}
+
+/// A home at the end of its log: its state before each entry and after the last, and the outcome
+/// that its operation specification gives each key it completed.
+struct End {
+    states: Vec<State>,
+    outcomes: HashMap<Key, Outcome>,
+}
 
 /// Version 3 of the format (TESSERA §1.1.2: several homes in one group). A group's homes share its
 /// log, its terms and its leader, and nothing else: each home is checked by the oracle of one home
@@ -453,13 +525,21 @@ type Unanswered = (Option<u64>, Option<usize>);
 /// itself (its indices, terms and homes' entries), every entry naming a group of the header and a
 /// home of that group; what binds the groups is what binds two homes beyond their log, which the
 /// homes' oracles decide over every group's entries.
-fn check_group(h: &History) -> Verdict {
+///
+/// Version 13: the history of one recovery lineage, as [`lineages`] makes it, with each home's
+/// `pasts`. What its homes inherited stands before its own events, at `seq` 0, and is judged where
+/// it happened: a finding there is dropped.
+fn check_group(h: &History, pasts: Option<&BTreeMap<u64, Past>>) -> Checked {
     let hd = &h.header;
     let mut top = Oracle::new(h);
     let go_on = top.profile();
     let mut v = top.v;
     if !go_on {
-        return v;
+        return Checked {
+            v,
+            ends: HashMap::new(),
+            names: BTreeMap::new(),
+        };
     }
     let reject = |v: &mut Verdict, check: Check, seq: u64, message: String| {
         v.rejections.push(Finding {
@@ -515,6 +595,7 @@ fn check_group(h: &History) -> Verdict {
                 kind,
                 number,
                 range,
+                ..
             } => {
                 if !listed.contains(home) {
                     v.notes.push(Finding {
@@ -537,6 +618,7 @@ fn check_group(h: &History) -> Verdict {
                 attempt,
                 home,
                 op,
+                ..
             } => {
                 let home = home.unwrap_or_default();
                 let known = listed.contains(&home);
@@ -575,6 +657,7 @@ fn check_group(h: &History) -> Verdict {
                 connection,
                 attempt,
                 response,
+                ..
             } => match open
                 .get_mut(&(*connection, attempt.clone()))
                 .and_then(VecDeque::pop_front)
@@ -701,13 +784,20 @@ fn check_group(h: &History) -> Verdict {
             }
             // Version 9: the leader's calls to the test journal and recipient are the outbox
             // lifecycle's, which [`outbox::check`] judges over the whole history.
-            Body::Dropped { .. } | Body::Fault | Body::Journal { .. } | Body::Recipient { .. } => {}
+            Body::Dropped { .. }
+            | Body::Fault
+            | Body::Lineage(_)
+            | Body::Journal { .. }
+            | Body::Recipient { .. } => {}
         }
     }
     if hd.version >= 6 {
         world.authority = Some(authority.oids());
     }
-    if hd.version >= 9 {
+    for (home, past) in pasts.into_iter().flatten() {
+        past.show(&mut world, *home);
+    }
+    if hd.version >= 9 && pasts.is_none() {
         let found = outbox::check(h);
         v.rejections.extend(found.rejections);
         v.notes.extend(found.notes);
@@ -742,11 +832,13 @@ fn check_group(h: &History) -> Verdict {
     // findings stand (the format, 'Shelves': an object is known from a result that names it).
     let mut found;
     let mut lineages: Vec<(u64, u64)>;
+    let mut ends;
     let mut round = 0;
     loop {
         round += 1;
         found = Verdict::default();
         lineages = Vec::new();
+        ends = HashMap::new();
         let mut learned: Vec<(NodeKey, Oid)> = Vec::new();
         for (home, group, sub) in &subs {
             let mut o = Oracle::new(sub);
@@ -757,8 +849,21 @@ fn check_group(h: &History) -> Verdict {
                 .collect();
             o.facts = Some(&world);
             o.group = *group;
+            o.past = pasts.and_then(|p| p.get(home));
             if o.specification() {
                 o.run();
+            }
+            if pasts.is_some() {
+                let outcomes = o.completions.iter();
+                ends.insert(
+                    *home,
+                    End {
+                        outcomes: outcomes
+                            .map(|(k, c)| (k.clone(), c.outcome.clone()))
+                            .collect(),
+                        states: std::mem::take(&mut o.states),
+                    },
+                );
             }
             lineages.extend(o.lineages.first().copied());
             learned.extend(o.learned.iter().map(|(n, oid, _)| (n.clone(), *oid)));
@@ -785,6 +890,13 @@ fn check_group(h: &History) -> Verdict {
     }
     v.rejections.extend(found.rejections);
     v.notes.extend(found.notes);
+    if pasts.is_some() {
+        v.rejections.retain(|f| f.seq != Some(0));
+        v.notes.retain(|f| f.seq != Some(0));
+        let mut names = std::mem::take(&mut world.bound);
+        names.extend(world.roots.iter().map(|(oid, n)| (n.clone(), *oid)));
+        return Checked { v, ends, names };
+    }
     // Each home's oracle holds its own stale answers to one lineage; across homes, the first of
     // each home to the first of the history (the run restores nothing, §2.3).
     lineages.sort_unstable();
@@ -800,7 +912,11 @@ fn check_group(h: &History) -> Verdict {
             }
         }
     }
-    v
+    Checked {
+        v,
+        ends,
+        names: BTreeMap::new(),
+    }
 }
 
 /// The OIDs an entry publishes (a home's creation or installation its root with them) and the
@@ -847,6 +963,8 @@ struct Delivery {
     attempt: String,
     op: Op,
     reply: Option<(u64, Response)>,
+    /// Version 13: what stands beside the reply.
+    beside: Beside,
 }
 
 impl Delivery {
@@ -939,6 +1057,31 @@ struct HomeFacts {
     ranges: Vec<Reserved>,
     /// Each key's first completion at the home: its binding, and its entry's index and term.
     completed: HashMap<Key, (Binding, u64, u64)>,
+    /// Version 13: what earlier lineages had reserved to the home.
+    earlier: Earlier,
+}
+
+/// Version 13: the OIDs reserved to a home in earlier lineages, whose allocation nothing goes on
+/// from (§1.1.1), seen from the revisions after `began`, the last one that the home inherited.
+/// What is not published there is spent: "it lies in a range of an allocation incarnation that has
+/// been abandoned". Of a range that the home's inherited state does not hold (`unseen`: reserved
+/// after the backup, or in a lineage that the backup does not come from) the committed prefix shows
+/// nothing, though the format calls it spent too; either answer is taken.
+#[derive(Clone, Default)]
+struct Earlier {
+    began: u64,
+    held: Vec<(u64, u64)>,
+    unseen: Vec<(u64, u64)>,
+}
+
+impl Earlier {
+    fn spent(&self, serial: u64, position: u64) -> bool {
+        position > self.began && holds(&self.held, serial)
+    }
+
+    fn open(&self, serial: u64, position: u64) -> bool {
+        position > self.began && !holds(&self.held, serial) && holds(&self.unseen, serial)
+    }
 }
 
 /// A range of OIDs that the identity authority reserved to a home, by serial: the format writes a
@@ -1274,6 +1417,9 @@ struct Completion {
     /// recorded part where the specification leaves one open), else the recorded one.
     outcome: Outcome,
     effects: Vec<EffectRecord>,
+    /// Version 13: of a `late` entry, what the lineage that completed the key recorded; `revision`
+    /// and `index` are then the entry's.
+    late: Option<LateAt>,
 }
 
 /// A completion's record as [`Oracle::dependency_set`] reads it beside its dependencies.
@@ -1372,10 +1518,15 @@ enum State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Status {
     Unrecorded,
-    Completed { committed: bool },
+    Completed {
+        committed: bool,
+    },
     ClosedSession,
     RetiredRequest(Retired),
     SessionRetired(Disposition),
+    /// Version 13: none of them is established (`FencedIncomplete`, §1.4 'What a restored table
+    /// does not determine').
+    Incomplete,
 }
 
 impl Status {
@@ -1387,6 +1538,7 @@ impl Status {
             Status::ClosedSession => "ClosedSession",
             Status::RetiredRequest(_) => "RetiredRequest",
             Status::SessionRetired(_) => "SessionRetired",
+            Status::Incomplete => "FencedIncomplete",
         }
     }
 
@@ -1404,6 +1556,7 @@ impl Status {
             Status::RetiredRequest(Retired::WasRejected) => &[9, 4],
             Status::SessionRetired(Disposition::NoAdmissions) => &[6, 5],
             Status::SessionRetired(Disposition::HadAdmissions) => &[7, 5],
+            Status::Incomplete => &[],
         }
     }
 }
@@ -1536,7 +1689,13 @@ fn record_type(r: &Record) -> &'static str {
         Record::SessionClose { .. }
         | Record::SessionCloseRange { .. }
         | Record::SessionCompactRange { .. }
-        | Record::SessionCompact { .. } => "sessionControl",
+        | Record::SessionCompact { .. }
+        | Record::SessionFence { .. }
+        | Record::ReturnToService { .. }
+        | Record::ProofOfSessions { .. }
+        | Record::ProofOfKey { .. }
+        | Record::LateFinding { .. }
+        | Record::Decided { .. } => "sessionControl",
         Record::Tick { .. } => "tick",
         Record::CheckpointCut | Record::CheckpointInclusion { .. } => "checkpointControl",
         Record::RangeReservation { .. } => "rangeReservation",
@@ -1865,6 +2024,22 @@ struct Oracle<'h> {
     versions_read: HashMap<Oid, ([u8; 16], u64)>,
     /// The stale answers' recovery lineages, with each reply's `seq`.
     lineages: Vec<(u64, u64)>,
+    /// Version 13: what the home inherited and what earlier lineages did ([`Past`]); and where the
+    /// replay stands: the segment of the log it reads and whether that is the lineage's own; the
+    /// segment's `fence` (its revision and index) and `inService`; every `fence` of the log, with
+    /// the session it closes up to; the sessions that a `complete` of the segment covers; every
+    /// proof for one key, by its digest; the keys' digests a person has decided about; and the
+    /// first of [`Oracle::blocks`] that the segment allocates from.
+    past: Option<&'h Past>,
+    segment: usize,
+    own: bool,
+    fence: Option<(u64, u64)>,
+    service: Option<u64>,
+    fences: Vec<(u64, u64, u64)>,
+    complete: Vec<(u64, (u64, u64))>,
+    proofs: HashMap<Vec<u8>, u64>,
+    decided: HashSet<Vec<u8>>,
+    block_from: usize,
 }
 
 impl<'h> Oracle<'h> {
@@ -1907,6 +2082,16 @@ impl<'h> Oracle<'h> {
             learned: Vec::new(),
             versions_read: HashMap::new(),
             lineages: Vec::new(),
+            past: None,
+            segment: 0,
+            own: true,
+            fence: None,
+            service: None,
+            fences: Vec::new(),
+            complete: Vec::new(),
+            proofs: HashMap::new(),
+            decided: HashSet::new(),
+            block_from: 0,
         }
     }
 
@@ -2008,14 +2193,19 @@ impl<'h> Oracle<'h> {
                         attempt: attempt.clone(),
                         op: op.clone(),
                         reply: None,
+                        beside: Beside::default(),
                     });
                 }
                 Body::Reply {
                     connection,
                     attempt,
                     response,
+                    beside,
                 } => match open.get_mut(&(*connection, attempt.clone())).and_then(VecDeque::pop_front) {
-                    Some(i) => self.deliveries[i].reply = Some((ev.seq, response.clone())),
+                    Some(i) => {
+                        self.deliveries[i].reply = Some((ev.seq, response.clone()));
+                        self.deliveries[i].beside = beside.clone();
+                    }
                     None => self.reject(
                         Check::Delivery,
                         Some(ev.seq),
@@ -2032,6 +2222,7 @@ impl<'h> Oracle<'h> {
                 // outbox lifecycle's ([`outbox::check`]); a home's history holds none.
                 Body::Dropped { .. }
                 | Body::Fault
+                | Body::Lineage(_)
                 | Body::Reservation { .. }
                 | Body::Journal { .. }
                 | Body::Recipient { .. } => {}
@@ -2120,7 +2311,11 @@ impl<'h> Oracle<'h> {
         let own = self.h.header.version < 3 || home_of(oid) == self.h.header.home;
         Some(
             self.published_at(oid, position)
-                || (own && in_earlier_block(&self.blocks, oid.serial(), position, term)),
+                || (own && in_earlier_block(&self.blocks, oid.serial(), position, term))
+                || (own
+                    && self
+                        .past
+                        .is_some_and(|p| p.earlier.spent(oid.serial(), position))),
         )
     }
 
@@ -2149,10 +2344,16 @@ impl<'h> Oracle<'h> {
             .iter()
             .find(|(_, _, (lo, hi))| (*lo..=*hi).contains(&session))
             .map(|&(r, i, _)| (r, i));
-        match (self.closed.get(&session).copied(), by_range) {
-            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
-            (a, b) => a.or(b),
-        }
+        // Version 13: "Every session at or below the last fence is closed at the home from here on."
+        let by_fence = self
+            .fences
+            .iter()
+            .find(|(_, _, s)| session <= *s)
+            .map(|&(r, i, _)| (r, i));
+        [self.closed.get(&session).copied(), by_range, by_fence]
+            .into_iter()
+            .flatten()
+            .min_by_key(|c| c.0)
     }
 
     /// The compaction that retired `session` at the home so far, its revision and the
@@ -2201,6 +2402,9 @@ impl<'h> Oracle<'h> {
                 committed: matches!(c.outcome, Outcome::Committed { .. }),
             };
         }
+        if let Some(st) = self.fenced_status(key, position) {
+            return st;
+        }
         if self
             .first_close(key.session)
             .is_some_and(|(r, _)| r < position)
@@ -2227,7 +2431,11 @@ impl<'h> Oracle<'h> {
                 kept: Kept::Nil,
             },
             Initial::Items(items) => State::Shop(items.clone()),
-            Initial::Unknown => unreachable!("the header refuses an unknown specification"),
+            Initial::Unknown | Initial::Inherited => {
+                unreachable!(
+                    "the header refuses an unknown specification, and a lineage's gives one"
+                )
+            }
         };
         let mut prev: Option<&Entry> = None;
         let mut batch_requests = 0u64;
@@ -2239,8 +2447,14 @@ impl<'h> Oracle<'h> {
         // `seq` (§2.3 L966).
         let mut since_publication: Option<Since<'h>> = None;
         let log = self.log.clone();
-        for (raw, e) in log {
+        let past = self.past;
+        for (at, (raw, e)) in log.into_iter().enumerate() {
             let seq = Some(raw);
+            if let Some(p) = past
+                && self.cross(p, at)
+            {
+                since_publication = None;
+            }
             if hd.version >= 3 {
                 self.placement(raw, e, prev.is_none(), &mut created);
             }
@@ -2295,6 +2509,7 @@ impl<'h> Oracle<'h> {
             }
             self.states.push(state.clone());
             let r = e.revision;
+            self.before_service(raw, e);
             if takes_the_slot(&e.record) {
                 since_publication = self.within_two_entries(raw, e, since_publication);
             }
@@ -2311,7 +2526,8 @@ impl<'h> Oracle<'h> {
                         );
                         self.reject(Check::Allocation, seq, msg);
                     }
-                    for b in self.blocks.clone() {
+                    let before = self.blocks[self.block_from..].to_vec();
+                    for b in before {
                         let below =
                             |new: Option<(u64, u64)>, old: Option<(u64, u64)>| match (new, old) {
                                 (Some((lo, _)), Some((_, hi))) => lo <= hi,
@@ -2442,10 +2658,25 @@ impl<'h> Oracle<'h> {
                         self.reject(Check::LogOrder, seq, msg);
                     }
                 }
+                // Version 13: what a restored home records of its fence, its return to service and
+                // what reconciliation found ([`lineages`]).
+                Record::SessionFence { .. }
+                | Record::ReturnToService { .. }
+                | Record::ProofOfSessions { .. }
+                | Record::ProofOfKey { .. }
+                | Record::LateFinding { .. }
+                | Record::Decided { .. } => self.restoration(raw, e),
+            }
+            // Version 13: what the home inherited is what the earlier lineage's oracle found there.
+            if let Some(before) = past.and_then(|p| self.inherited(p, at, e)) {
+                state = before;
             }
             prev = Some(e);
         }
         self.states.push(state);
+        if let Some(p) = past {
+            self.cross(p, self.log.len());
+        }
     }
 
     /// Version 3, for one entry of the home: a home's revision is its own, 1 at its first entry
@@ -2466,7 +2697,9 @@ impl<'h> Oracle<'h> {
             self.reject(Check::LogOrder, s, msg);
         }
         match (&e.record, *created) {
-            (Record::AllocationBlock { .. }, _) => {}
+            // Version 13: a home that begins in a later lineage records its fence too, before its
+            // creation or after it (the format's `new`; §6.4.3: "at `HomeCreate`").
+            (Record::AllocationBlock { .. } | Record::SessionFence { .. }, _) => {}
             (Record::HomeCreate { .. }, None) => *created = Some(e.revision),
             (Record::HomeCreate { .. }, Some(first)) => {
                 let msg = format!(
@@ -2824,8 +3057,8 @@ impl<'h> Oracle<'h> {
     /// A compaction (§1.5 'Compacting a closed session'): (1) the session's `SessionClose` is
     /// committed, (2) every completion under it is retired, (4) `T_retire` has elapsed since the
     /// verified inclusion of the `SessionClose` that first closed it; and the disposition is the
-    /// one the home's admissions give. Condition 3 concerns merges (disabled, Appendix A) and
-    /// condition 5 a restored home, which the format does not have.
+    /// one the home's admissions give. Condition 3 concerns merges (disabled, Appendix A), and
+    /// condition 5 a restored home ([`Oracle::table_incomplete`]), which only version 13 has.
     fn compaction(&mut self, seq: u64, e: &Entry, session: u64, disposition: Disposition) {
         let s = Some(seq);
         let r = e.revision;
@@ -2844,6 +3077,10 @@ impl<'h> Oracle<'h> {
                     self.reject(Check::Compaction, s, msg);
                 }
             }
+        }
+        if let Some(why) = self.table_incomplete(&[(session, session)]) {
+            let msg = format!("session {session} compacted at revision {r}: {why}");
+            self.reject(Check::Compaction, s, msg);
         }
         let mut unretired: Vec<String> = self
             .completions
@@ -2929,7 +3166,11 @@ impl<'h> Oracle<'h> {
     ///   marker "do not hold B in their runs"), none without an admission, and none left out.
     ///
     /// A run that retires no session keeps no record (L857); the entry is still a retired range.
-    /// Conditions 3 and 5 are not in the format, as for a `compact`.
+    /// Condition 3 is not in the format, as for a `compact`, and condition 5 is judged as for one.
+    /// Version 13: a `fence` closes every session up to it, and stands among the closures and the
+    /// coverage as a range from the lowest session: the identity authority closed them all as it
+    /// recorded the fence (§6.4.3 step 2). A run that rests on that coverage alone is noted, since
+    /// the format names the `closeRange` entries and nothing else.
     fn compact_range(&mut self, seq: u64, e: &Entry, (lo, hi): (u64, u64), admitted: &[u64]) {
         let s = Some(seq);
         let r = e.revision;
@@ -2939,8 +3180,27 @@ impl<'h> Oracle<'h> {
         let mut before: Vec<(u64, u64)> = self.range_compactions.iter().map(|c| c.range).collect();
         before.extend(self.compacted.keys().map(|&x| (x, x)));
         let run = less(&[(lo, hi)], &before);
+        let mut closures = self.range_closes.clone();
+        closures.extend(self.fences.iter().map(|&(rf, i, s)| (rf, i, (0, s))));
+        closures.sort_by_key(|c| c.0);
         let mut certified: Vec<(u64, u64)> = self.range_closes.iter().map(|&(_, _, g)| g).collect();
         certified.extend(self.range_compactions.iter().map(|c| c.range));
+        let named = less(&[(lo, hi)], &certified).is_empty();
+        certified.extend(closures.iter().map(|&(_, _, g)| g));
+        if !named && less(&[(lo, hi)], &certified).is_empty() {
+            let msg = format!(
+                "the retired range [{lo}, {hi}] at revision {r} lies outside the home's closeRange \
+                 entries, in what its fence closed: taken as covered, since the identity authority \
+                 closed every session up to a fence as it recorded it (§6.4.3 step 2)"
+            );
+            self.note(Check::Compaction, s, msg);
+        }
+        if let Some(why) = self.table_incomplete(&run) {
+            findings.push((
+                Check::Compaction,
+                format!("the run of [{lo}, {hi}] compacted at revision {r}: {why}"),
+            ));
+        }
         if let Some(&(a, b)) = less(&[(lo, hi)], &certified).first() {
             findings.push((
                 Check::Compaction,
@@ -2958,7 +3218,7 @@ impl<'h> Oracle<'h> {
         // first closeRange that holds it, unless its own close came first; its own close where
         // no range holds it.
         let mut rest = run.clone();
-        for &(rc, ic, g) in &self.range_closes {
+        for &(rc, ic, g) in &closures {
             let part = within(&rest, g);
             if part.is_empty() {
                 continue;
@@ -3153,7 +3413,9 @@ impl<'h> Oracle<'h> {
     ) {
         let s = Some(seq);
         let mut ok = true;
-        if cut >= e.index {
+        if !self.own {
+            // Inherited: the earlier lineage's oracle judged it, by that group's voters.
+        } else if cut >= e.index {
             let msg = format!(
                 "an inclusion at index {} of a checkpoint cut at {cut}, not below it",
                 e.index
@@ -3170,9 +3432,10 @@ impl<'h> Oracle<'h> {
         }
         let distinct: BTreeSet<u64> = holders.iter().copied().collect();
         let voters = self.h.header.voters;
-        if distinct.len() != holders.len()
-            || (distinct.len() as u64) < voters.min(2)
-            || distinct.len() as u64 > voters
+        if self.own
+            && (distinct.len() != holders.len()
+                || (distinct.len() as u64) < voters.min(2)
+                || distinct.len() as u64 > voters)
         {
             let msg = format!(
                 "an inclusion on the voters {holders:?} of {voters}: a manifest qualifies on verified copies on at least \
@@ -3289,12 +3552,33 @@ impl<'h> Oracle<'h> {
 
     /// Whether an ID was allocated from a block of `term` committed below `revision` (§1.1.1).
     fn in_own_block(&self, serial: u64, term: u64, revision: u64, effects: bool) -> bool {
-        self.blocks.iter().any(|b| {
+        self.blocks[self.block_from..].iter().any(|b| {
             b.term == term
                 && b.revision < revision
                 && (if effects { b.effects } else { b.serials })
                     .is_some_and(|(lo, hi)| (lo..=hi).contains(&serial))
         })
+    }
+
+    /// A key admitted under a session that the home had compacted or closed.
+    fn closed_to(&mut self, s: Option<u64>, key: &Key, r: u64) {
+        if let Some((rr, _)) = self.retired_at(key.session) {
+            // §1.5: "After compaction, every request bearing sessionId returns
+            // SessionRetired(sessionId, disposition)"; a session of a retired range that the home
+            // never saw is thereby retired at that home (L869).
+            let msg = format!(
+                "key {key} admitted at revision {r} under session {}, retired at revision {rr} \
+                 (§1.5 'Compacting a closed session', L869)",
+                key.session
+            );
+            self.reject(Check::Admission, s, msg);
+        } else if let Some((rc, _)) = self.first_close(key.session) {
+            let msg = format!(
+                "key {key} admitted at revision {r} under session {}, closed at revision {rc} (§1.5)",
+                key.session
+            );
+            self.reject(Check::Admission, s, msg);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3328,22 +3612,11 @@ impl<'h> Oracle<'h> {
             }
             return state.clone();
         }
-        if let Some((rr, _)) = self.retired_at(key.session) {
-            // §1.5: "After compaction, every request bearing sessionId returns
-            // SessionRetired(sessionId, disposition)"; a session of a retired range that the home
-            // never saw is thereby retired at that home (L869).
-            let msg = format!(
-                "key {key} admitted at revision {r} under session {}, retired at revision {rr} \
-                 (§1.5 'Compacting a closed session', L869)",
-                key.session
-            );
-            self.reject(Check::Admission, s, msg);
-        } else if let Some((rc, _)) = self.first_close(key.session) {
-            let msg = format!(
-                "key {key} admitted at revision {r} under session {}, closed at revision {rc} (§1.5)",
-                key.session
-            );
-            self.reject(Check::Admission, s, msg);
+        // Version 13: what earlier lineages carried out, and whose session it is.
+        match self.of_earlier_lineages(seq, key, r) {
+            Some(true) => return state.clone(),
+            Some(false) => {}
+            None => self.closed_to(s, key, r),
         }
         if binding
             .receiver_timeline
@@ -3590,6 +3863,7 @@ impl<'h> Oracle<'h> {
                 binding: binding.clone(),
                 outcome,
                 effects: effects.to_vec(),
+                late: None,
             },
         );
         after
@@ -4019,7 +4293,7 @@ impl<'h> Oracle<'h> {
                             || (b.selector == ENQUEUE_MANY && b.args == [Value::Int(0)])))
             }
             Initial::Items(_) => b.selector == "bytesOfSize:",
-            Initial::Unknown => false,
+            Initial::Unknown | Initial::Inherited => false,
         }
     }
 
@@ -4555,6 +4829,13 @@ impl<'h> Oracle<'h> {
         if let Some(found) = self.own_range_error(oid, p, start) {
             return Some(found);
         }
+        if home_of(&oid) == self.h.header.home
+            && self
+                .past
+                .is_some_and(|past| past.earlier.open(oid.serial(), p))
+        {
+            return None;
+        }
         match (reason, self.spent_at(&oid, p)) {
             (_, None) => Some((
                 Check::Spent,
@@ -4924,8 +5205,10 @@ impl<'h> Oracle<'h> {
             Some(&(q, pseq)) => Some((q, pseq)),
             None => None,
         };
-        let spent = in_earlier_block(&there.blocks, x.serial(), p, at.term);
+        let spent = in_earlier_block(&there.blocks, x.serial(), p, at.term)
+            || there.earlier.spent(x.serial(), p);
         let wrong = match (reason, spent) {
+            _ if there.earlier.open(x.serial(), p) => None,
             (11, false) => Some("does not show it spent: it lies in no block of a term before"),
             (10, true) => Some("shows it spent: it lies in a block of a term before"),
             _ => None,
@@ -4955,9 +5238,16 @@ impl<'h> Oracle<'h> {
     fn observations(&mut self) {
         let log = self.log.clone();
         for (seq, e) in log {
+            // Version 13: inherited, and judged where it was logged.
+            if seq == 0 {
+                continue;
+            }
             let r = e.revision;
             match &e.record {
                 Record::StrictObservation(Observation::Status { key, answer }) => {
+                    if self.observed_across_lineages(seq, key, r, answer.0) {
+                        continue;
+                    }
                     let status = self.status_at(key, r);
                     if !status.codes().contains(&answer.0) {
                         let msg = format!(
@@ -5039,6 +5329,10 @@ impl<'h> Oracle<'h> {
             let Some((rseq, resp)) = d.reply.clone() else {
                 continue;
             };
+            if self.across_lineages(i) {
+                continue;
+            }
+            let d = &self.deliveries[i];
             let s = Some(rseq);
             let invoke = d.seq;
             let requester = d.caller.clone();
@@ -5100,7 +5394,7 @@ impl<'h> Oracle<'h> {
                                         "Unrecorded at revision {r}, where key {key} is {} (§1.4's order)",
                                         st.name()
                                     );
-                                    self.reject(Check::StatusOrder, s, msg);
+                                    self.reject(Self::misplaced(st), s, msg);
                                     None
                                 }
                             }
@@ -5108,8 +5402,17 @@ impl<'h> Oracle<'h> {
                         Response::ClosedSession => {
                             let p = self.positions(&key, false, |st| st == Status::ClosedSession);
                             if p.is_empty() {
+                                let end = self.last_revision().unwrap_or_default() + 1;
+                                let st = self.status_at(&key, end);
                                 let why = if let Some(c) = self.completions.get(&key) {
                                     format!("key {key} has a completion at revision {}", c.revision)
+                                } else if st == Status::Incomplete {
+                                    format!(
+                                        "its session {} is at or below the home's fence, the table \
+                                         is not complete for it, and no proof of non-admission of \
+                                         the key is committed (§1.4 rule 4)",
+                                        key.session
+                                    )
                                 } else if self.first_close(key.session).is_none() {
                                     format!("session {} is not closed", key.session)
                                 } else {
@@ -5117,7 +5420,7 @@ impl<'h> Oracle<'h> {
                                 };
                                 let msg =
                                     format!("ClosedSession for key {key}: {why} (§1.4's order)");
-                                self.reject(Check::StatusOrder, s, msg);
+                                self.reject(Self::misplaced(st), s, msg);
                                 None
                             } else {
                                 Some((p, format!("ClosedSession for key {key}")))
@@ -5426,7 +5729,9 @@ impl<'h> Oracle<'h> {
         }
         // The format's history is of one recovery lineage: the run restores nothing (§2.3: a stale
         // reply names the lineage it read).
-        if let Some(&(_, first)) = lineages.first() {
+        if self.past.is_none()
+            && let Some(&(_, first)) = lineages.first()
+        {
             for &(seq, lineage) in &lineages {
                 if lineage != first {
                     let msg = format!(
@@ -5594,12 +5899,17 @@ impl<'h> Oracle<'h> {
     /// The revisions of the log's closes of `session`, in order (§1.5 'Closing a session'): its
     /// own, and from version 7 each `closeRange` whose range holds it (the format: `closed` answers
     /// a close where the log holds "a `closeRange` entry whose range holds the session").
+    /// Version 13: and each `fence` at or above it.
     fn closes_of(&self, session: u64) -> Vec<u64> {
         self.log
             .iter()
-            .filter(|(_, e)| match e.record {
-                Record::SessionClose { session: s } => s == session,
-                Record::SessionCloseRange { range: (lo, hi) } => (lo..=hi).contains(&session),
+            .filter(|(_, e)| match &e.record {
+                Record::SessionClose { session: s } => *s == session,
+                Record::SessionCloseRange { range: (lo, hi) } => (*lo..=*hi).contains(&session),
+                Record::SessionFence { .. } => self
+                    .fences
+                    .iter()
+                    .any(|(r, _, s)| *r == e.revision && session <= *s),
                 _ => false,
             })
             .map(|(_, e)| e.revision)
@@ -5725,7 +6035,10 @@ impl<'h> Oracle<'h> {
             self.reject(Check::StaleRead, s, msg);
             return;
         }
-        let low = self.base.max(minimum.map_or(0, |m| m.revision));
+        let low = self
+            .base
+            .max(minimum.map_or(0, |m| m.revision))
+            .max(self.fence_floor());
         let fails = self.last_revision().is_some_and(|last| {
             (low..=last).any(|r| self.query_fails_so(q, r + 1, resp, true, None, None))
         });
@@ -5817,6 +6130,18 @@ impl<'h> Oracle<'h> {
                 }
             }
             let mut wrong = Vec::new();
+            if let Some((seq, earlier)) = self.past.and_then(|p| p.receipts.get(key))
+                && earlier != first
+            {
+                wrong.push((
+                    *first_seq,
+                    format!(
+                        "the receipt of key {key} differs from the one that a machine of an \
+                         earlier lineage gave at seq {seq} (§1.4 'Across restoration'; finding 48: \
+                         the receipt keeps its bytes)"
+                    ),
+                ));
+            }
             if let Some(c) = self.completions.get(key) {
                 let mut distinct: Vec<&(u64, Vec<u8>)> = Vec::new();
                 for item in list {
@@ -5890,10 +6215,11 @@ impl<'h> Oracle<'h> {
         if !matches!(manifest, Tce::Bytes(b) if b.len() == 48) {
             return Err("the manifest identity is 48 bytes (H, R4)".into());
         }
-        if *revision != Tce::Int(i128::from(c.revision)) {
+        // Version 13: of a late finding, the revision that the completion had in its own lineage.
+        let completed = c.late.as_ref().map_or(c.revision, |l| l.completed.1);
+        if *revision != Tce::Int(i128::from(completed)) {
             return Err(format!(
-                "it names revision {revision:?}; the completion is at revision {}",
-                c.revision
+                "it names revision {revision:?}; the completion is at revision {completed}"
             ));
         }
         let expected = match &c.outcome {
@@ -5957,7 +6283,14 @@ impl<'h> Oracle<'h> {
         let mut keys: Vec<Key> = self.completions.keys().cloned().collect();
         keys.sort();
         for key in keys {
+            // Version 13: what the home inherited, and what a late finding tells of, ran in an
+            // earlier lineage.
+            let c = &self.completions[&key];
+            if c.seq == 0 || c.late.is_some() {
+                continue;
+            }
             if let Some(start) = self.execution_start(&key) {
+                self.executed_in_time(&key, start);
                 points.push((start, Point::Start(key)));
             }
         }
@@ -5969,6 +6302,9 @@ impl<'h> Oracle<'h> {
             Setter::Response(n) => format!(
                 "{} (invoked at seq {}, received at seq {})",
                 items[n].what, deliveries[items[n].delivery].seq, items[n].reply
+            ),
+            Setter::Entry { revision, seq: 0 } => format!(
+                "the state that the home began with in its lineage (through revision {revision})"
             ),
             Setter::Entry { revision, seq } => {
                 format!("the entry of revision {revision} (seen committed at seq {seq})")

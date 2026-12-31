@@ -222,15 +222,24 @@
 //! ID"); one sent after its attempt was closed at the journal is noted. The order in which the
 //! recipient handled the calls still decides `created` and `exists`.
 //!
+//! **Several lineages** (version 13). The journal and the recipient stand outside a restoration, so
+//! what they show is one record over the whole history (§6.4.1 L1609: "keyed by the stable logical
+//! request key, not placement or recovery lineage"). The items are each group's: a restored group's outbox
+//! begins with what the group it began from held at the position, each item in its state there
+//! ([`outboxes`]), and one that the old lineage enqueued afterwards is none of its items, a `late`
+//! finding's effects among them, which are "held here and never dispatched" (the format), so no
+//! change names it. A leader of the old lineage may hold an authorization that the restored one
+//! knows nothing of, so what only one term of a log shows is not concluded in a restored group.
+//!
 //! The refusal `OutboxBacklogExceeded` is judged by each home's oracle (`Oracle::outbox_refusal`)
 //! from what [`Backlog`] gathers of each group's log.
 
 use std::collections::{HashMap, HashSet};
 
 use super::super::history::{
-    Body, Delivered, Dispatch, Entry, Fault, History, ItemState, JournalAnswer, JournalCall,
-    JournalState, Key, Oid, OutboxChange, Outcome, RecipientAnswer, RecipientKind, Record,
-    Resolution, RestsOn, Sending,
+    Body, Delivered, Dispatch, Entry, Fault, GroupSpec, History, Initial, ItemState, JournalAnswer,
+    JournalCall, JournalState, Key, Oid, OutboxChange, Outcome, RecipientAnswer, RecipientKind,
+    Record, Resolution, RestsOn, Sending,
 };
 use super::{Check, Finding, Verdict};
 
@@ -342,6 +351,7 @@ impl At {
 
 /// An item at its home: its state, its last attempt (0 before any), and the `seq` of the
 /// journal's answer that showed its last attempt authorized.
+#[derive(Clone)]
 struct HomeItem {
     at: At,
     last: u64,
@@ -578,7 +588,11 @@ struct Lifecycle {
     /// effects; what it still holds of them is not in the format.
     forgotten_keys: HashSet<(u64, Key)>,
     shown: HashMap<Oid, Shown>,
-    at_home: HashMap<Oid, HomeItem>,
+    /// Each item's state in the group whose outbox holds it: in version 13 an item may stand in
+    /// one group of each lineage.
+    at_home: HashMap<(Option<u64>, Oid), HomeItem>,
+    /// Version 13: the items that each group's outbox holds at any point.
+    held_by: Option<HashMap<u64, HashSet<Oid>>>,
     /// Version 12: the time of the event being judged (0 of an entry, and before version 12), and
     /// for an entry [`Suspended::committed`] and [`Suspended::alone`].
     now: u64,
@@ -623,6 +637,7 @@ pub(super) fn check(h: &History) -> Verdict {
                 });
         }
     }
+    let (began, held_by) = outboxes(h).map_or((HashMap::new(), None), |(b, i)| (b, Some(i)));
     let mut l = Lifecycle {
         kind,
         items,
@@ -630,7 +645,8 @@ pub(super) fn check(h: &History) -> Verdict {
         held: HashMap::new(),
         forgotten_keys: HashSet::new(),
         shown: HashMap::new(),
-        at_home: HashMap::new(),
+        at_home: began,
+        held_by,
         now: 0,
         committed: None,
         alone: false,
@@ -660,7 +676,9 @@ pub(super) fn check(h: &History) -> Verdict {
     for (i, ev) in h.events.iter().enumerate() {
         l.now = ev.time.unwrap_or_default();
         if let Body::Entry(e) = &ev.body {
-            let (term, several) = terms.entry(e.group).or_insert((e.term, false));
+            let restored = |g: &GroupSpec| g.from.is_some() && Some(g.group) == e.group;
+            let restored = h.header.groups.iter().any(restored);
+            let (term, several) = terms.entry(e.group).or_insert((e.term, restored));
             *several |= *term != e.term;
             l.committed = next[i];
             l.alone = !*several;
@@ -695,6 +713,90 @@ pub(super) fn check(h: &History) -> Verdict {
         }
     }
     l.v
+}
+
+/// What each group's outbox began with, and each group's items.
+type Outboxes = (
+    HashMap<(Option<u64>, Oid), HomeItem>,
+    HashMap<u64, HashSet<Oid>>,
+);
+
+/// Version 13: the state of each item with which a restored group began, as the changes of the
+/// group it began from had taken it by the position (which changes are right, the group's own
+/// judgement says), and the items that each group's outbox holds: those it began with and those its
+/// own completions enqueue. `None` before version 13, where an item is its one group's.
+fn outboxes(h: &History) -> Option<Outboxes> {
+    if h.header.version < 13 {
+        return None;
+    }
+    let mut groups: Vec<&GroupSpec> = h.header.groups.iter().collect();
+    groups.sort_by_key(|g| g.lineage);
+    let mut began: HashMap<(Option<u64>, Oid), HomeItem> = HashMap::new();
+    let mut items: HashMap<u64, HashSet<Oid>> = HashMap::new();
+    for g in groups {
+        // The group's outbox at a position: what it began with, and then its own entries.
+        let state_at = |group: u64, index: u64, began: &HashMap<(Option<u64>, Oid), HomeItem>| {
+            let mut state: HashMap<Oid, HomeItem> = began
+                .iter()
+                .filter(|((x, _), _)| *x == Some(group))
+                .map(|((_, id), item)| (*id, item.clone()))
+                .collect();
+            for ev in &h.events {
+                let Body::Entry(e) = &ev.body else {
+                    continue;
+                };
+                if e.group != Some(group) || e.index > index {
+                    continue;
+                }
+                match &e.record {
+                    Record::MutationCompletion { effects, .. } => {
+                        for x in effects {
+                            state.entry(x.effect_id).or_insert(HomeItem {
+                                at: At::Pending,
+                                last: 0,
+                                authorized_at: 0,
+                            });
+                        }
+                    }
+                    Record::OutboxControl { changes } => {
+                        for c in changes {
+                            if let Some(item) = state.get_mut(&c.effect_id) {
+                                item.at = At::of(c.state, c.attempt);
+                                item.last = item.last.max(c.attempt);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            state
+        };
+        if let Some(f) = g.from {
+            let homes: HashSet<u64> = g
+                .homes
+                .iter()
+                .filter(|s| s.initial == Initial::Inherited)
+                .map(|s| s.home)
+                .collect();
+            let mine: HashSet<Oid> = h
+                .events
+                .iter()
+                .filter_map(|ev| match &ev.body {
+                    Body::Entry(e) if homes.contains(&e.home) => Some(e),
+                    _ => None,
+                })
+                .flat_map(|e| super::ids_of(e).1)
+                .collect();
+            for (id, item) in state_at(f.group, f.index, &began) {
+                if mine.contains(&id) {
+                    began.insert((Some(g.group), id), item);
+                }
+            }
+        }
+        let all = state_at(g.group, u64::MAX, &began);
+        items.insert(g.group, all.into_keys().collect());
+    }
+    Some((began, items))
 }
 
 /// A run whose profile's dispatch is `none`: no item leaves the outbox (the format; Phase 0a),
@@ -1077,9 +1179,12 @@ impl Lifecycle {
         // pending item is.
         for id in named {
             let forgotten = self.shown.get(id).and_then(|s| s.forgotten);
-            let at = self.at_home.get(id).map(|i| i.at);
+            // Version 13: the call names no lineage, so it is judged where every group whose outbox
+            // holds the item holds it so.
+            let mut held = self.at_home.iter().filter(|((_, x), _)| x == id);
+            let at = held.clone().map(|(_, i)| i.at).next();
             if let (Some(f), Some(at)) = (forgotten, at)
-                && at != At::Pending
+                && held.all(|(_, i)| i.at != At::Pending)
             {
                 wrong.push(format!(
                     "home {home}'s leader registers effect ID {id} of key {key} again, which the \
@@ -1686,10 +1791,24 @@ impl Lifecycle {
             self.reject(Check::Outbox, seq, msg);
             return;
         };
+        let group = e.group.unwrap_or_default();
+        if let Some(held) = &self.held_by
+            && !held.get(&group).is_some_and(|ids| ids.contains(&id))
+        {
+            let msg = format!(
+                "an outboxControl of home {} in group {group} names effect ID {id}, an item of an \
+                 earlier lineage that the group's outbox never held: the state that the group began \
+                 with lacks it, and what a late finding tells of it is \"held here and never \
+                 dispatched\" (the format, version 13; finding 43)",
+                e.home
+            );
+            self.reject(Check::Outbox, seq, msg);
+            return;
+        }
         let kind = self.kind;
         let empty = Shown::default();
         let s = self.shown.get(&id).unwrap_or(&empty);
-        let cur = self.at_home.entry(id).or_insert(HomeItem {
+        let cur = self.at_home.entry((e.group, id)).or_insert(HomeItem {
             at: At::Pending,
             last: 0,
             authorized_at: 0,

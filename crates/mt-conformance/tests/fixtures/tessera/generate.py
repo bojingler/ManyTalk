@@ -9,14 +9,16 @@ group (§1.1.2), written by `Group`, each home with its own revision, keys, rece
 (TM5's slice 5e1) version 3's observations of publication (§2.3 'Observations of publication'),
 and (TM5's slice 5e2) the rejections NotYetPublished and ObjectGone at one home that name another
 home and the revision of an observation of publication there (§1.2 rule 5); and the later versions'
-fixtures (`*-v4-*` to `*-v12-*`), each section below naming its slice, version 7's (slice
+fixtures (`*-v4-*` to `*-v13-*`), each section below naming its slice, version 7's (slice
 tessera-checker-v7) the closure of a certified range of sessions (§1.5), version 8's (slice
 tessera-checker-v8) the compaction of a run of sessions to a retired range (§1.5), version
 9's (slice tessera-checker-v9) the outbox lifecycle against the test journal and recipient
 (§6.4.1, §6.4.2, §6.4.5), version 10's (slice tessera-checker-v10) two effects in one request,
 version 11's (slice tessera-checker-v11) a journal that does not know an item (§6.4.1 L1631),
-and version 12's (slice tessera-checker-v12) the attempt a call to the recipient was sent under and
-when (§6.4.2 L1649, L1651), and three more requests of shop-2.
+version 12's (slice tessera-checker-v12) the attempt a call to the recipient was sent under and
+when (§6.4.2 L1649, L1651), and three more requests of shop-2; and version 13's (TM9, `World` and
+`Lineage`) groups of several recovery lineages, one restored from a backup of another (§6.4.3,
+§6.4.4).
 
 A history is written in version 1 unless it holds an entry or an invocation that only version 2
 knows (`V2_TYPES`, `close`), or asks for version 2: then its header is version 2's, with the
@@ -34,6 +36,7 @@ rewrites every fixture and prints, for each rejected one, the `seq` of the event
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -7459,6 +7462,1994 @@ def m_v11_finding(g: Group):
     g.mark("line", reconcile(g, a, "resolve", "resolved", "ordered") + 1)
 
 
+# ----- version 13 (TM9): several recovery lineages (TESSERA v1.6 §6.4.3, §6.4.4, §2.3) -----------
+
+# The highest session issued before lineage 1 is fenced, and one of lineage 2 (above it).
+FENCE = 20
+NEW = 21
+FENCE_2 = 30
+
+
+class Lineage(Group):
+    """One group of one recovery lineage of a version 13 history (the format, 'What version 13
+    changes from version 12'): a `Group` of version 12 whose events stand among those of the other
+    lineages ([`World`]). Its machines' connections have numbers of their own (100 for each lineage
+    before), its ranges and blocks are the lineage's, and an answer of a restored home names the
+    lineages and carries `LATE` for a key that a `late` entry names."""
+
+    def __init__(self, world, n: int, group: int):
+        super().__init__(13)
+        self.world = world
+        self.events = world.events
+        self.marks = world.marks
+        self.n = n
+        self.grp = group
+        self.origin = None
+        self.dispatch = world.dispatch
+
+    def home(self, n: int, operations: str = "stock-1", initial=None, group=None) -> Home:
+        h = super().home(n, operations, initial, self.grp)
+        self.begin(h)
+        h.lineages = {}
+        h.records = {}
+        h.late = {}
+        h.restored = False
+        # Each lineage's allocation is its own: a new home's objects are not an old one's.
+        h.root = oid_at(n, h.oids[0])
+        h.items = oid_at(n, h.oids[0] + 1)
+        h.next_oid = h.oids[0] + 2
+        return h
+
+    def begin(self, h: Home):
+        """The first reservations of the home's allocation in this lineage, and no block yet."""
+        h.group = self.grp
+        h.oids = [((self.n - 1) << 20) + 1, self.n << 20]
+        h.effects = [((self.n - 1) << 16) + 1, self.n << 16]
+        h.blocks = 0
+        h.next_effect = {}
+
+    def block(self, home: int, serials=None) -> tuple[int, int]:
+        h, term = self.homes[home], self.term_of(home)
+        lo, eff = h.oids[0] + h.blocks * 16384, h.effects[0] + h.blocks * 256
+        h.blocks += 1
+        h.next_effect[term] = eff
+        h.next_oid = max(h.next_oid, lo + 2)
+        record = {
+            "term": term,
+            "serials": serials or [lo, lo + 16383],
+            "effects": [eff, eff + 255],
+        }
+        return self.entry(home, "allocationBlock", record)
+
+    def alloc(self, home: int, n: int = 1) -> list:
+        h = self.homes[home]
+        h.next_oid += n
+        return [oid_at(home, h.next_oid - n + i) for i in range(n)]
+
+    # The machines of this lineage.
+
+    def conn(self, connection: int) -> int:
+        return connection + 100 * (self.n - 1)
+
+    def invoke(self, home, caller, conn, attempt, op, k=None, b=None, query=None) -> int:
+        seq = super().invoke(home, caller, self.conn(conn), attempt, op, k, b, query)
+        self.events[seq - 1]["lineage"] = self.n
+        return seq
+
+    def close_request(self, home, caller, conn, attempt, session, certified) -> int:
+        seq = super().close_request(home, caller, self.conn(conn), attempt, session, certified)
+        self.events[seq - 1]["lineage"] = self.n
+        return seq
+
+    def stale(self, home: int, conn: int, attempt: str, minimum=None) -> int:
+        return self.ev(
+            {
+                "kind": "invoke",
+                "caller": "reader",
+                "connection": self.conn(conn),
+                "attempt": attempt,
+                "op": "readStale",
+                "node": 2,
+                "home": home,
+                "lineage": self.n,
+                "query": self.homes[home].count(),
+                "minimum": minimum,
+            }
+        )
+
+    def reply(self, conn: int, attempt: str, response: dict) -> int:
+        return super().reply(self.conn(conn), attempt, response)
+
+    def reserve(self, home: int, what: str, rng: list, number=None) -> int:
+        seq = super().reserve(home, what, rng, number)
+        self.events[seq - 1]["group"] = self.grp
+        return seq
+
+    def ask(self, home: int, conn: int, attempt: str, op: str, k: dict, b: dict, answer) -> int:
+        """A keyed delivery and its answer, a kind or a whole response; returns the reply's seq."""
+        self.invoke(home, k["caller"], conn, attempt, op, k, b)
+        return self.reply(conn, attempt, {"kind": answer} if isinstance(answer, str) else answer)
+
+    def observed(self, home: int, conn: int, attempt: str, k: dict, b: dict, code, answer) -> int:
+        """A lookup answered from a logged observation; returns the reply's seq."""
+        self.invoke(home, k["caller"], conn, attempt, "lookup", k, b)
+        self.status(home, k, code)
+        return self.reply(conn, attempt, {"kind": answer} if isinstance(answer, str) else answer)
+
+    def read_count(self, home: int, conn: int, attempt: str, result: int, lineages=None) -> int:
+        """A strict read of the count; returns the reply's seq."""
+        h = self.homes[home]
+        self.invoke(home, "dave", conn, attempt, "query", query=h.count())
+        _, r = self.read(home, result, h.count())
+        response = {"kind": "read", "result": result, "revision": r}
+        if h.restored or lineages:
+            response["lineages"] = lineages or [None, self.n]
+        return self.reply(conn, attempt, response)
+
+    # What the home records.
+
+    def complete(self, home: int, k: dict, b: dict, outcome: tuple, **kw) -> tuple[int, int]:
+        seq, rev = super().complete(home, k, b, outcome, **kw)
+        h = self.homes[home]
+        h.lineages[kid(k)] = self.n
+        h.records[kid(k)] = (b, self.last_effects)
+        return seq, rev
+
+    def fence(self, home: int, **change) -> tuple[int, int]:
+        """The home's `fence`: every fence the authority recorded before this lineage, and the first
+        reservations of its allocation here."""
+        h = self.homes[home]
+        record = {
+            "control": "fence",
+            "lineage": self.n,
+            "fences": [f for f in self.world.fences if f[0] < self.n],
+            "oids": h.oids,
+            "effectIds": h.effects,
+            "new": not h.restored,
+        }
+        return self.entry(home, "sessionControl", {**record, **change})
+
+    def in_service(self, home: int) -> tuple[int, int]:
+        return self.entry(home, "sessionControl", {"control": "inService", "lineage": self.n})
+
+    def proved(self, home: int, issuer: int, *runs) -> tuple[int, int]:
+        record = {"control": "complete", "issuer": issuer, "runs": [list(r) for r in runs]}
+        return self.entry(home, "sessionControl", record)
+
+    def not_admitted(self, home: int, issuer: int, k: dict, session=None) -> tuple[int, int]:
+        record = {
+            "control": "notAdmitted",
+            "issuer": issuer,
+            "session": k["session"] if session is None else session,
+            "key": {"hex": h384(tce(key3_tce(home, k))).hex()},
+        }
+        return self.entry(home, "sessionControl", record)
+
+    def found_late(self, home: int, source, k: dict, **change) -> tuple[int, int]:
+        """A `late` entry of the key that `source`'s home completed; from here on this home answers
+        it so, with `LATE`."""
+        there, h = source.homes[home], self.homes[home]
+        rev, outcome, receipt = there.done[kid(k)]
+        b, effects = there.records[kid(k)]
+        issuer = there.lineages[kid(k)]
+        if outcome[0] == "committed":
+            out = {"kind": "committed", "result": outcome[1]}
+            record = bytes.fromhex(receipt)
+        else:
+            out = {"kind": "rejected", "reason": outcome[1], "detail": outcome[2]}
+            record = tce([21, outcome[1], detail_tce(outcome[1], outcome[2])])
+        entry = {
+            "control": "late",
+            "issuer": issuer,
+            "key": k,
+            "binding": {"hex": h384(bind3_tce(b)).hex()},
+            "outcome": out,
+            "receipt": {"hex": receipt},
+            "effects": [e["effectId"] for e in effects],
+        }
+        seq, r = self.entry(home, "sessionControl", {**entry, **change})
+        h.done[kid(k)] = (r, outcome, receipt)
+        h.lineages[kid(k)] = issuer
+        h.completed_at = rev
+        h.records[kid(k)] = (b, effects)
+        h.late[kid(k)] = late_tce(home, k, issuer, record, self.n, r)
+        return seq, r
+
+    def decided(self, home: int, k: dict) -> tuple[int, int]:
+        digest = h384(tce(key3_tce(home, k))).hex()
+        record = {"control": "decided", "key": {"hex": digest}}
+        return self.entry(home, "sessionControl", record)
+
+    def beside(self, home: int, k: dict) -> dict:
+        """What stands beside an answer about the key: nothing at a home never restored."""
+        h = self.homes[home]
+        if not h.restored:
+            return {}
+        late = h.late.get(kid(k))
+        return {
+            "lineages": [h.lineages[kid(k)], self.n],
+            "late": None if late is None else {"hex": late},
+        }
+
+    def resp(self, home: int, k: dict) -> dict:
+        return {**super().resp(home, k), **self.beside(home, k)}
+
+    def retired_resp(self, home: int, k: dict) -> dict:
+        outcome = self.homes[home].done[kid(k)][1]
+        disposition = "wasCommitted" if outcome[0] == "committed" else "wasRejected"
+        return {"kind": "retiredRequest", "disposition": disposition, **self.beside(home, k)}
+
+    def backup(self) -> dict:
+        """What the group holds now, and the position."""
+        return {
+            "group": self.grp,
+            "position": [self.gindex[self.grp], self.gterm[self.grp]],
+            "homes": copy.deepcopy(self.homes),
+            "versions": dict(self.versions),
+            "pub_of": dict(self.pub_of),
+        }
+
+
+def late_tce(home: int, k: dict, issuer: int, record: bytes, serving: int, revision: int) -> str:
+    """LATE = [51, KEY, lineage, H(TCE(record)), [servingLineage, homeRevision]] (code 51)."""
+    return tce([51, key3_tce(home, k), issuer, h384(record), [serving, revision]]).hex()
+
+
+class World:
+    """A version 13 history being written: the groups of every lineage, one sequence of events, and
+    what the identity authority recorded."""
+
+    def __init__(self):
+        self.events: list[dict] = []
+        self.marks = {}
+        self.fences: list = []
+        self.groups: list[Lineage] = []
+        self.dispatch = "none"
+        self.edit = None
+
+    def group(self, lineage: int, group: int) -> Lineage:
+        g = Lineage(self, lineage, group)
+        self.groups.append(g)
+        return g
+
+    def restore(self, b: dict, lineage: int, group: int, homes=None, term=None) -> Lineage:
+        """A group of a later lineage that begins with the backup `b`: its homes, or those named."""
+        g = self.group(lineage, group)
+        g.origin = {"group": b["group"], "position": b["position"]}
+        g.gindex[group] = b["position"][0]
+        g.gterm[group] = b["position"][1] + 1 if term is None else term
+        g.versions, g.pub_of = dict(b["versions"]), dict(b["pub_of"])
+        for n, h in copy.deepcopy(b["homes"]).items():
+            if homes is None or n in homes:
+                g.homes[n] = h
+                g.begin(h)
+                h.restored = True
+        return g
+
+    def ev(self, d: dict) -> int:
+        seq = len(self.events) + 1
+        self.events.append({"seq": seq, "time": 1000 * seq, **d})
+        return seq
+
+    def mark(self, name: str, seq: int) -> int:
+        self.marks[name] = seq
+        return seq
+
+    def fenced(self, lineage: int, session: int, by: int) -> int:
+        self.fences.append([lineage, session])
+        return self.ev(
+            {"kind": "lineage", "act": "fenced", "lineage": lineage, "session": session, "by": by}
+        )
+
+    def service(self, lineage: int) -> int:
+        return self.ev({"kind": "lineage", "act": "inService", "lineage": lineage})
+
+    def write(self, name: str, directory: str = HERE):
+        profile = {**V3_PROFILE, "dispatch": self.dispatch}
+        if self.dispatch == "nonProduction":
+            profile["recipient"] = "idempotent"
+        header = {
+            "format": "tessera-history",
+            "version": 13,
+            "timeline": TIMELINE,
+            "maxBatch": 1,
+            "profile": profile,
+            "groups": [
+                {
+                    "group": g.grp,
+                    "lineage": g.n,
+                    "voters": 3,
+                    "from": g.origin,
+                    "homes": [
+                        {
+                            **h.spec(),
+                            "initial": None if h.restored else h.initial,
+                            "oids": h.oids,
+                            "effectIds": h.effects,
+                        }
+                        for h in g.homes.values()
+                    ],
+                }
+                for g in sorted(self.groups, key=lambda g: g.grp)
+            ],
+        }
+        if self.edit is not None:
+            self.edit(header)
+        with open(os.path.join(directory, name), "w", encoding="utf-8") as f:
+            f.write(json.dumps(header, separators=(", ", ": ")) + "\n")
+            for e in self.events:
+                f.write(json.dumps(e, separators=(", ", ": ")) + "\n")
+
+
+FIXTURES13 = {}
+
+
+def fixture13(fn):
+    """A version 13 fixture (`a-v13-*`, `r-v13-*`), or a history the reader refuses (`m-*`)."""
+    FIXTURES13[fn.__name__.replace("_", "-") + ".jsonl"] = fn
+    return fn
+
+
+def buys(g: Lineage, caller: str, session: int, token: str) -> tuple[dict, dict]:
+    """A key and its sale at home 2."""
+    root = g.homes[2].root if 2 in g.homes else oid_at(2, 1)
+    return key(caller, session, token), binding3("sellOneFor:", [token], root)
+
+
+def sells(g: Lineage, conn: int, caller: str, session: int, token: str, answered=True) -> int:
+    """A sale at home 2 that commits, answered or its reply lost; returns the completion's seq."""
+    k, b = buys(g, caller, session, token)
+    h = g.homes[2]
+    g.invoke(2, caller, conn, token, "request", k, b)
+    h.stock -= 1
+    seq, _ = g.complete(2, k, b, ("committed", h.stock, [ship(token)]))
+    if answered:
+        g.reply(conn, token, g.resp(2, k))
+    return seq
+
+
+# What lineage 1 did: alice's sale a-1 (session 5) before the backup, bob's b-1 (session 6) after it.
+A1 = key("alice", 5, "a-1")
+B1 = key("bob", 6, "b-1")
+# Never admitted anywhere, under bob's session.
+B2 = key("bob", 6, "b-2")
+
+
+def backed_up(w: World, dispatch: str = "none") -> tuple[Lineage, dict]:
+    """Lineage 1, home 2 of group 1, stock-1, replenished with 5: a-1 sold, a backup, and b-1 sold
+    after it. Returns the group and the backup."""
+    w.dispatch = dispatch
+    one = w.group(1, 1)
+    h = one.home(2)
+    one.open(2)
+    stock_request(one, 2, "r-1", "replenish:", [5], ("committed", 5, []))
+    h.stock = 5
+    sells(one, 1, "alice", 5, "a-1")
+    b = one.backup()
+    sells(one, 2, "bob", 6, "b-1")
+    return one, b
+
+
+def restored(w: World, dispatch: str = "none") -> tuple[Lineage, Lineage]:
+    """[`backed_up`], lineage 1 fenced at session 20, and lineage 2 begun from the backup as group
+    2, its home's fence installed and nothing else."""
+    one, b = backed_up(w, dispatch)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.fence(2)
+    return one, two
+
+
+def serves(w: World, g: Lineage, home: int = 2):
+    """The return to service, the home's `inService`, and its leader's block."""
+    w.service(g.n)
+    g.in_service(home)
+    g.block(home)
+
+
+def in_service(w: World, dispatch: str = "none") -> tuple[Lineage, Lineage]:
+    one, two = restored(w, dispatch)
+    serves(w, two)
+    return one, two
+
+
+def waits(g: Lineage, home: int):
+    """T_retire credited since a verified inclusion of everything so far."""
+    g.include(home)
+    g.tick(home, RETIRE_SPAN)
+
+
+def unreconciled() -> dict:
+    return {"kind": "notAdmitted", "reason": "Unreconciled"}
+
+
+def shed() -> dict:
+    return {"kind": "notAdmitted", "reason": "QueueFull"}
+
+
+@fixture13
+def a_v13_restored(w: World):
+    """§7.6 'For a restoration', §6.4.3, §1.4 rules 5 and 6: lineage 2 begins from a backup of
+    lineage 1, which goes on. Before the fence its home answers OutcomeUnknown and Unavailable. Until
+    the return to service it refuses a new session's request Unreconciled, and a stale read names its
+    lineage and a revision from the fence on. Then a new session's sale commits on the state of the
+    backup, a-1 is answered from it with the lineages [1, 2], and of b-1 and of a key never
+    admitted the home says OutcomeUnknown, at every attempt, shed or not. A machine of lineage 1
+    commits between the fence and the end of its lease, and gives a late answer after it."""
+    one, b = backed_up(w)
+    two = w.restore(b, 2, 2)
+    k1, b1 = buys(two, "bob", 6, "b-1")
+    kn, bn = buys(two, "erin", NEW, "e-1")
+    two.ask(2, 1, "x-1", "lookup", A1, buys(two, "alice", 5, "a-1")[1], "outcomeUnknown")
+    two.ask(2, 1, "x-2", "request", k1, b1, "outcomeUnknown")
+    two.invoke(2, "dave", 2, "x-3", "query", query=two.homes[2].count())
+    two.reply(2, "x-3", {"kind": "unavailable"})
+    two.stale(2, 3, "x-4")
+    two.reply(3, "x-4", {"kind": "unavailable"})
+    w.fenced(1, FENCE, 2)
+    _, f = two.fence(2)
+    sells(one, 5, "carol", 7, "c-1")
+    late, blate = buys(one, "carol", 7, "c-1")
+    one.invoke(2, "carol", 5, "late", "request", late, blate)
+    one.status(2, late, 1)
+    two.ask(2, 1, "x-5", "request", kn, bn, unreconciled())
+    two.ask(2, 1, "x-6", "request", k1, b1, "outcomeUnknown")
+    two.ask(2, 1, "x-7", "lookup", kn, bn, "outcomeUnknown")
+    two.stale(2, 3, "x-8")
+    two.reply(3, "x-8", stale_of(4, f, 2))
+    two.stale(2, 3, "x-9", {"lineage": 1, "timeline": TIMELINE, "revision": 1})
+    two.reply(3, "x-9", {"kind": "noCachedValue"})
+    serves(w, two)
+    one.reply(5, "late", one.resp(2, late))
+    one.ask(2, 6, "gone", "lookup", late, blate, "outcomeUnknown")
+    sells(two, 4, "erin", NEW, "e-1")
+    two.read_count(2, 2, "x-10", 3)
+    ka, ba = buys(two, "alice", 5, "a-1")
+    two.observed(2, 1, "x-11", ka, ba, 1, two.resp(2, ka))
+    two.observed(2, 1, "x-12", ka, binding3("sellOneFor:", ["other"], ba["receiver"]), 1, "requestIdConflict")
+    two.ask(2, 1, "x-13", "lookup", k1, b1, "outcomeUnknown")
+    two.ask(2, 1, "x-14", "request", *buys(two, "bob", 6, "b-2"), "outcomeUnknown")
+    two.ask(2, 1, "x-15", "request", *buys(two, "erin", NEW, "e-2"), shed())
+    two.observed(2, 1, "x-16", *buys(two, "erin", NEW, "e-3"), 0, {"kind": "unrecorded", "revision": two.homes[2].revision + 1})
+
+
+def stale_of(result: int, revision: int, lineage: int) -> dict:
+    return {
+        "kind": "stale",
+        "result": result,
+        "revision": revision,
+        "timeline": TIMELINE,
+        "lineage": lineage,
+    }
+
+
+def reconciled(w: World) -> tuple[Lineage, Lineage]:
+    """[`in_service`], b-1 found late, and the table proved complete for every session to 20."""
+    one, two = in_service(w)
+    two.found_late(2, one, B1)
+    two.proved(2, 1, (1, FENCE))
+    return one, two
+
+
+@fixture13
+def a_v13_reconciled(w: World):
+    """§6.4.4, findings 43 and 48: b-1 found late is answered Committed with the receipt of then, the
+    late entry's revision and LATE; another binding is a conflict; the state lacks its change. With
+    the table complete, a key never admitted is ClosedSession, and an attempt under an old session
+    may be shed. A person decides. The keys retire, b-1 still with LATE, and the sessions to 20 are
+    compacted to a range that names b-1's session admitted (§1.5, condition 5)."""
+    one, two = reconciled(w)
+    kb, bb = buys(two, "bob", 6, "b-1")
+    two.observed(2, 1, "x-1", kb, bb, 1, two.resp(2, kb))
+    two.observed(2, 1, "x-2", kb, binding3("sellOneFor:", ["other"], bb["receiver"]), 1, "requestIdConflict")
+    two.read_count(2, 2, "x-3", 4)
+    two.observed(2, 1, "x-4", *buys(two, "bob", 6, "b-2"), 3, "closedSession")
+    two.ask(2, 1, "x-5", "request", kb, bb, shed())
+    two.close_request(2, "bob", 3, "x-6", 6, False)
+    two.reply(3, "x-6", {"kind": "closed"})
+    two.decided(2, B1)
+    two.close_range(2, 1, FENCE)
+    for k in (key("alice", 5, "r-1"), A1, B1):
+        two.retire(2, k)
+    two.observed(2, 1, "x-7", kb, bb, 4, two.retired_resp(2, kb))
+    waits(two, 2)
+    two.compact_range(2, 1, FENCE, [5, 6])
+    two.observed(2, 1, "x-8", kb, bb, 7, {"kind": "sessionRetired", "disposition": "hadAdmissions"})
+    two.observed(2, 1, "x-9", *buys(two, "carol", 7, "c-9"), 6, {"kind": "sessionRetired", "disposition": "noAdmissions"})
+    sells(two, 4, "erin", NEW, "e-1")
+
+
+@fixture13
+def a_v13_proof_for_one_key(w: World):
+    """§6.4.4 'Proof for one key', §7.6: a proof of non-admission for b-2 makes its lookup
+    ClosedSession, and does nothing else: b-1 of the same session stays OutcomeUnknown, and an
+    attempt of b-2 is answered OutcomeUnknown where it is shed."""
+    _, two = in_service(w)
+    two.not_admitted(2, 1, B2)
+    two.observed(2, 1, "x-1", *buys(two, "bob", 6, "b-2"), 3, "closedSession")
+    two.ask(2, 1, "x-2", "lookup", *buys(two, "bob", 6, "b-1"), "outcomeUnknown")
+    two.ask(2, 1, "x-3", "request", *buys(two, "bob", 6, "b-2"), "outcomeUnknown")
+    # The fence closed the session at the home already.
+    two.close_request(2, "bob", 3, "x-4", 6, False)
+    two.reply(3, "x-4", {"kind": "closed"})
+
+
+def refused_after_the_backup(w: World) -> tuple[Lineage, Lineage, dict, dict]:
+    """A sale that changes its mind is rejected in lineage 1 after the backup, and lineage 2 serves."""
+    one, b = backed_up(w)
+    k = key("carol", 7, "c-1")
+    bind = binding3("sellOneThenChangeMindFor:", ["c-1"], one.homes[2].root)
+    g_request(one, 2, "carol", 3, "c-1", k, bind, ("rejected", 1, CHANGED))
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.fence(2)
+    serves(w, two)
+    return one, two, k, bind
+
+
+@fixture13
+def a_v13_late_rejection(w: World):
+    """Finding 43: a request recorded as rejected and found late is answered Rejected with LATE,
+    whose record is the REJ; retired, it keeps LATE."""
+    one, two, k, bind = refused_after_the_backup(w)
+    two.found_late(2, one, k)
+    two.observed(2, 1, "x-1", k, bind, 2, two.resp(2, k))
+    two.retire(2, k)
+    two.observed(2, 1, "x-2", k, bind, 4, two.retired_resp(2, k))
+
+
+def twice(w: World) -> tuple[Lineage, Lineage, Lineage]:
+    """[`reconciled`] with a proof for a key of bob's, a backup of lineage 2, erin's e-1 after it, and
+    lineage 3 begun from that backup, in service."""
+    one, two = in_service(w)
+    two.found_late(2, one, B1)
+    two.not_admitted(2, 1, B2)
+    b = two.backup()
+    two.homes[2].stock = 4
+    sells(two, 4, "erin", NEW, "e-1")
+    w.fenced(2, FENCE_2, 3)
+    three = w.restore(b, 3, 3)
+    three.homes[2].stock = 4
+    three.fence(2)
+    serves(w, three)
+    return one, two, three
+
+
+@fixture13
+def a_v13_restored_twice(w: World):
+    """§6.4.4 'Restoring more than once', §7.6 'restoring twice': lineage 3 begins from a backup of
+    lineage 2. The proof for b-2 and the finding of b-1 that lineage 2 committed keep their force,
+    LATE names lineage 2 as the one that found it, and the answer [1, 3]. A key that only lineage 1's
+    log could tell of, and e-1 of lineage 2, are OutcomeUnknown, until each lineage's own log proves
+    its sessions."""
+    _, two, three = twice(w)
+    three.observed(2, 1, "x-1", *buys(three, "bob", 6, "b-2"), 3, "closedSession")
+    three.observed(2, 1, "x-2", *buys(three, "bob", 6, "b-1"), 1, three.resp(2, B1))
+    three.observed(2, 1, "x-3", *buys(three, "alice", 5, "a-1"), 1, three.resp(2, A1))
+    three.ask(2, 1, "x-4", "lookup", *buys(three, "carol", 7, "c-9"), "outcomeUnknown")
+    e1 = key("erin", NEW, "e-1")
+    three.ask(2, 1, "x-5", "lookup", *buys(three, "erin", NEW, "e-1"), "outcomeUnknown")
+    three.found_late(2, two, e1)
+    three.proved(2, 1, (1, FENCE))
+    three.proved(2, 2, (NEW, FENCE_2))
+    three.observed(2, 1, "x-6", *buys(three, "erin", NEW, "e-1"), 1, three.resp(2, e1))
+    three.observed(2, 1, "x-7", *buys(three, "carol", 7, "c-9"), 3, "closedSession")
+    sells(three, 4, "frank", FENCE_2 + 1, "f-1")
+
+
+@fixture13
+def a_v13_first_backup_again(w: World):
+    """The same, lineage 3 begun from lineage 1's backup: what lineage 2 did is none of its state,
+    and e-1 of lineage 2 is found late there as b-1 of lineage 1 is."""
+    one, b = backed_up(w)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.fence(2)
+    serves(w, two)
+    sells(two, 4, "erin", NEW, "e-1")
+    w.fenced(2, FENCE_2, 3)
+    three = w.restore(b, 3, 3)
+    three.fence(2)
+    serves(w, three)
+    three.found_late(2, one, B1)
+    e1 = key("erin", NEW, "e-1")
+    three.found_late(2, two, e1)
+    three.proved(2, 1, (1, 10), (11, FENCE))
+    three.proved(2, 2, (NEW, FENCE_2))
+    three.observed(2, 1, "x-1", *buys(three, "erin", NEW, "e-1"), 1, three.resp(2, e1))
+    three.read_count(2, 2, "x-2", 4)
+
+
+@fixture13
+def a_v13_new_home(w: World):
+    """§6.4.3 ("A home created in the new lineage records S_fence at HomeCreate ... its table is
+    complete for those sessions"), §7.6 'new-lineage home': home 3 begins in lineage 2, beside the
+    restored home 2 in its group. A key under an old session is ClosedSession on lookup and may be
+    shed; its answers name no lineage, or name them rightly."""
+    _, b = backed_up(w)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    three = two.home(3)
+    two.fence(2)
+    two.block(3)
+    two.create(3)
+    two.fence(3)
+    w.service(2)
+    two.in_service(2)
+    two.in_service(3)
+    k = key("bob", 6, "b-7")
+    bind = binding3("replenish:", [2], three.root)
+    two.observed(3, 1, "x-1", k, bind, 3, "closedSession")
+    two.ask(3, 1, "x-2", "request", k, bind, shed())
+    kn = key("erin", NEW, "e-1")
+    g_request(two, 3, "erin", 2, "e-1", kn, bind, ("committed", 2, []))
+    two.invoke(3, "erin", 2, "e-2", "lookup", kn, bind)
+    two.status(3, kn, 1)
+    two.reply(2, "e-2", {**two.resp(3, kn), "lineages": [2, 2], "late": None})
+
+
+@fixture13
+def a_v13_again_changes_nothing(w: World):
+    """The format: "except a `fence` or an `inService` that the home has committed already, which
+    changes nothing": each again, at the next index and the revision that the home has."""
+    _, two = restored(w)
+    two.homes[2].revision -= 1
+    two.fence(2)
+    serves(w, two)
+    two.homes[2].revision -= 1
+    two.in_service(2)
+    sells(two, 4, "erin", NEW, "e-1")
+
+
+@fixture13
+def a_v13_abandoned_oids(w: World):
+    """§1.1.1 'Spent OIDs' ("it lies in a range of an allocation incarnation that has been
+    abandoned"): at home 2 of lineage 2 an OID of lineage 1's first range, never given out, is
+    ObjectGone, and one of the home's new range NotYetPublished; a range reserved in lineage 1 after
+    the backup is not in the home's state, and the other home of the group names home 2 for it. A
+    further range of lineage 2 is number 2 of its own. A second range that lineage 1's home had taken
+    before the backup is abandoned with the first."""
+    second = [(7 << 20) + 1, 8 << 20]
+    one = w.group(1, 1)
+    one.home(2)
+    one.open(2)
+    one.reserve(2, "oids", second)
+    one.entry(2, "rangeReservation", {"kind": "oids", "number": 2, "range": second})
+    b = one.backup()
+    one.reserve(2, "oids", [(5 << 20) + 1, 6 << 20])
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.home(3)
+    two.fence(2)
+    two.fence(3)
+    w.service(2)
+    two.in_service(2)
+    two.block(2)
+    two.block(3)
+    two.create(3)
+    two.in_service(3)
+    own = [(900_000, 11), ((1 << 20) + 9_000, 10), ((7 << 20) + 5, 11), ((5 << 20) + 7, 11)]
+    for n, (serial, reason) in enumerate(own):
+        k, bind = send_to(oid_at(2, serial), "erin", NEW, f"g-{n}", [])
+        two.invoke(2, "erin", 1, f"g-{n}", "request", k, bind)
+        position = two.homes[2].revision
+        two.complete(2, k, bind, ("rejected", reason, [ref(bind["receiver"]), 2, position]))
+        two.reply(1, f"g-{n}", two.resp(2, k))
+    for n, serial in enumerate([900_000, (5 << 20) + 7]):
+        k, bind = send_to(oid_at(2, serial), "erin", NEW, f"h-{n}")
+        awaits(two, 3, 2, f"h-{n}", k, bind, 11, 2)
+    two.reserve(2, "oids", [(3 << 20) + 1, 4 << 20])
+    two.entry(2, "rangeReservation", {"kind": "oids", "number": 2, "range": [(3 << 20) + 1, 4 << 20]})
+
+
+def item13(g: Lineage, k: dict) -> dict:
+    """The outbox item of a sale at home 2, by its effect ID and the instruction's place."""
+    rev = g.homes[2].done[kid(k)][0]
+    return {"key": k, "id": g.homes[2].records[kid(k)][1][0]["effectId"], "order": [2, rev, 1]}
+
+
+@fixture13
+def a_v13_outbox_of_two_lineages(w: World):
+    """§6.4.1 (the journal is keyed "not placement or recovery lineage"), finding 43: the item of
+    a-1 was pending at the backup; lineage 1 takes it to compacted before it is fenced, and lineage
+    2, whose own is pending still, registers it again, finds at the journal what became of it, and
+    compacts its own. Of b-1, found late, the effect is held here and no item. A new sale's item stays
+    pending: nothing is dispatched after a restoration (L1637)."""
+    one, b = backed_up(w, "nonProduction")
+    a = item13(one, A1)
+    through13(one, a)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.fence(2)
+    serves(w, two)
+    register(two, a)
+    obc(two, (a, "registered", 0))
+    lookup9(two, a, "acknowledged", 1)
+    obc(two, (a, "dispatching", 1), (a, "resolved", 1))
+    obc(two, (a, "compacted", 1))
+    two.found_late(2, one, B1)
+    sells(two, 4, "erin", NEW, "e-1")
+    register(two, item13(two, key("erin", NEW, "e-1")))
+    obc(two, (item13(two, key("erin", NEW, "e-1")), "registered", 0))
+
+
+def through13(g: Lineage, it: dict):
+    """The item registered, dispatched once, created, resolved and compacted."""
+    registered9(g, it)
+    dispatching9(g, it, 1)
+    call(g, it, 1, "created")
+    resolved9(g, it, 1)
+    compacted9(g, it, 1)
+
+
+@fixture13
+def a_v13_shop_2_kept(w: World):
+    """Two groups backed up at different positions (shop-2): home 3 keeps an entry of a catalogue
+    that home 2 published after its own backup. In lineage 2 home 2 has not that catalogue, and
+    another at the same revision: the reference that home 3 kept still names the object of lineage
+    1, under whose OID nothing is published in lineage 2, and not the new one."""
+    shops = [w.group(1, 1), w.group(1, 2)]
+    shops[0].home(2, "shop-2")
+    shops[1].home(3, "shop-2")
+    shops[0].open(2)
+    shops[1].open(3)
+
+    def publishes(g: Lineage, token: str, session: int, conn: int) -> list:
+        oids = g.alloc(2, 3)
+        k = key("carol", session, token)
+        bind = binding3("publishCatalogue:of:", [1, 4], g.homes[2].root)
+        g_request(g, 2, "carol", conn, token, k, bind, ok(ref(oids[0])), published=oids, changed=[])
+        return oids
+
+    first = shops[0].backup()
+    old = publishes(shops[0], "p-1", 5, 1)
+    k = key("carol", 5, "k-1")
+    bind = binding3("keepFirstOf:", [ref(old[0])], shops[1].homes[3].root, declares(old[0]))
+    g_request(shops[1], 3, "carol", 2, "k-1", k, bind, ok(True))
+    query = s2_query(shops[1], 3, "firstOf:", [ref(old[0])], declares(old[0]))
+    q_read(shops[1], 3, "q-1", query, ref(old[1]))
+    second = shops[1].backup()
+    w.fenced(1, FENCE, 2)
+    two, three = w.restore(first, 2, 3), w.restore(second, 2, 4)
+    two.fence(2)
+    three.fence(3)
+    w.service(2)
+    two.in_service(2)
+    three.in_service(3)
+    two.block(2)
+    # Nothing of lineage 2 stands at revision 3 but what the home committed there.
+    publishes(two, "p-2", NEW, 1)
+    query = s2_query(three, 3, "labelOfKept", [], declares(old[1]))
+    three.invoke(3, "dave", 5, "q-2", "query", query=query)
+    _, p = two.publication(2)
+    three.noop(3)
+    detail = [ref(old[1]), 2, p]
+    three.reply(5, "q-2", {"kind": "queryFailed", "reason": 11, "detail": detail})
+
+
+@fixture13
+def a_v13_new_group(w: World):
+    """§6.4.3, the format ("in a restored group alone"): home 4 begins in a group of lineage 2 that
+    began with nothing, and records neither fence nor inService: it holds the fence from its
+    creation on."""
+    _, two = restored(w)
+    four = w.group(2, 3)
+    four.home(4)
+    four.open(4)
+    serves(w, two)
+    root = four.homes[4].root
+    old, new = key("bob", 6, "b-7"), key("erin", NEW, "e-1")
+    bind = binding3("replenish:", [2], root)
+    four.observed(4, 11, "y-1", old, bind, 3, "closedSession")
+    g_request(four, 4, "erin", 12, "e-1", new, bind, ("committed", 2, []))
+
+
+@fixture13
+def a_v13_backup_at_an_idle_fence(w: World):
+    """A backup of lineage 2 that ends at a fence which changed nothing, whose index is the
+    position's all the same. Before the fence of either stand only a tick and a NoOp, which say
+    nothing of the home."""
+    _, b = backed_up(w)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.tick(2)
+    two.noop(2)
+    two.fence(2)
+    two.homes[2].revision -= 1
+    two.fence(2)
+    b = two.backup()
+    w.fenced(2, FENCE_2, 3)
+    three = w.restore(b, 3, 3)
+    three.fence(2)
+    serves(w, three)
+    three.homes[2].stock = 4
+    sells(three, 4, "frank", FENCE_2 + 1, "f-1")
+
+
+@fixture13
+def a_v13_compacted_on_the_fence(w: World):
+    """§6.4.3 step 2, §1.5 'Certified coverage': the sessions to 20 compacted with no closeRange,
+    on the fence that closed them (a note)."""
+    _, two = reconciled(w)
+    for k in (key("alice", 5, "r-1"), A1, B1):
+        two.retire(2, k)
+    two.compact_range(2, 1, FENCE, [5, 6])
+
+
+@fixture13
+def a_v13_decided_twice(w: World):
+    """Of a second decision about one finding the format says nothing (a note)."""
+    _, two = reconciled(w)
+    two.decided(2, B1)
+    two.decided(2, B1)
+
+
+@fixture13
+def a_v13_unreconciled_after_service(w: World):
+    """A machine that does not know the return to service refuses a request Unreconciled, after
+    another has served (a note)."""
+    _, two = in_service(w)
+    sells(two, 4, "erin", NEW, "e-1")
+    two.ask(2, 1, "x-1", "request", *buys(two, "erin", NEW, "e-2"), unreconciled())
+
+
+@fixture13
+def a_v13_sent_after_service(w: World):
+    """§6.4.3 ("An already authorized external attempt may also still arrive"): a call under an
+    attempt that lineage 1 authorized before the fence, sent after the return to service (a
+    note)."""
+    one, b = backed_up(w, "nonProduction")
+    it = item13(one, B1)
+    registered9(one, it)
+    dispatching9(one, it, 1)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.fence(2)
+    serves(w, two)
+    call(one, it, 1, "created")
+
+
+@fixture13
+def a_v13_old_leader_sends_late(w: World):
+    """§6.4.2 L1651 in two lineages: the restored home takes an item that it finds dispatching to
+    unresolvedDelivery, in the first term of its log, and lineage 1's leader, which holds the
+    attempt and knows nothing of that, sends it before its lease ends (a note)."""
+    w.dispatch = "nonProduction"
+    one = w.group(1, 1)
+    h = one.home(2)
+    one.open(2)
+    stock_request(one, 2, "r-1", "replenish:", [5], ("committed", 5, []))
+    h.stock = 5
+    sells(one, 1, "alice", 5, "a-1")
+    it = item13(one, A1)
+    registered9(one, it)
+    dispatching9(one, it, 1)
+    b = one.backup()
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.fence(2)
+    obc(two, (it, "unresolvedDelivery", 1))
+    w.ev({"kind": "fault", "what": "suspend", "node": 1, "lineage": 1, "detail": "resumed"})
+    call(one, it, 1, "created")
+
+
+@fixture13
+def a_v13_retried_across_observations_in_a_row(w: World):
+    """§2.3 L966: lineage 1 made two observations of publication in a row, and what waited then is
+    not judged by the retries at lineage 2, which come in another order."""
+    one = w.group(1, 1)
+    h = one.home(2)
+    one.open(2)
+    stock_request(one, 2, "r-1", "replenish:", [5], ("committed", 5, []))
+    h.stock = 5
+    sells(one, 1, "alice", 5, "a-1")
+    one.publication(2)
+    one.publication(2)
+    sells(one, 2, "bob", 6, "b-1")
+    b = one.backup()
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.fence(2)
+    serves(w, two)
+    kb, ka = buys(two, "bob", 6, "b-1"), buys(two, "alice", 5, "a-1")
+    for conn, (k, bind) in ((1, kb), (2, ka)):
+        two.invoke(2, k["caller"], conn, k["token"], "request", k, bind)
+        two.status(2, k, 1)
+        two.reply(conn, k["token"], two.resp(2, k))
+
+
+# --- the identity authority's steps
+
+
+@fixture13
+def r_v13_fence_falls(w: World):
+    """§6.4.3 "only increases": lineage 2 is fenced at a session below lineage 1's fence."""
+    in_service(w)
+    w.mark("reject", w.fenced(2, FENCE - 1, 3))
+
+
+@fixture13
+def r_v13_fenced_twice(w: World):
+    """A lineage fenced already is fenced again."""
+    in_service(w)
+    w.mark("reject", w.fenced(1, FENCE, 3))
+
+
+@fixture13
+def r_v13_service_of_a_fenced_lineage(w: World):
+    """§6.4.3 step 6: the return to service is declared of the lineage that was fenced."""
+    restored(w)
+    w.mark("reject", w.service(1))
+
+
+@fixture13
+def r_v13_old_lineage_answers_after_service(w: World):
+    """§6.4.3 ("No old read or mutation may establish a new ordering point after the fence"): a
+    strict read invoked at a machine of lineage 1 after the return to service is answered."""
+    one, _ = in_service(w)
+    w.mark("reject", one.read_count(2, 7, "x-1", 3))
+
+
+@fixture13
+def r_v13_old_lineage_runs_after_service(w: World):
+    """The same of a mutation, whose reply is lost: its one delivery came after the return to
+    service, and lineage 1 committed it."""
+    one, _ = in_service(w)
+    w.mark("reject", sells(one, 7, "carol", 7, "c-1", answered=False))
+
+
+# --- the home's fence
+
+
+@fixture13
+def r_v13_fence_not_the_authoritys(w: World):
+    """§6.4.3: the home installs a fence below the one the authority recorded."""
+    _, b = backed_up(w)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    w.mark("reject", two.fence(2, fences=[[1, FENCE - 1]])[0])
+
+
+@fixture13
+def r_v13_fence_leaves_a_lineage_out(w: World):
+    """§7.6 'restoring twice' ("It is not enough that the numeric S_fence survived"): the fence of
+    lineage 3 names lineage 2 alone."""
+    _, two = in_service(w)
+    b = two.backup()
+    w.fenced(2, FENCE_2, 3)
+    three = w.restore(b, 3, 3)
+    w.mark("reject", three.fence(2, fences=[[2, FENCE_2]])[0])
+
+
+@fixture13
+def r_v13_fence_new_at_a_restored_home(w: World):
+    """§6.4.3: a restored home whose fence says that it begins in this lineage would take its table
+    for complete."""
+    _, b = backed_up(w)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    w.mark("reject", two.fence(2, new=True)[0])
+
+
+@fixture13
+def r_v13_fence_with_other_ranges(w: World):
+    """The fence installs other first reservations than the header gives the home."""
+    _, b = backed_up(w)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    w.mark("reject", two.fence(2, oids=[1, 1 << 20])[0])
+
+
+@fixture13
+def r_v13_fence_before_the_authoritys(w: World):
+    """§6.4.3 step 2: the home's fence is seen committed before the authority recorded it."""
+    _, b = backed_up(w)
+    two = w.restore(b, 2, 2)
+    w.fences.append([1, FENCE])
+    w.mark("reject", two.fence(2)[0])
+    w.fences.clear()
+    w.fenced(1, FENCE, 2)
+
+
+@fixture13
+def r_v13_entry_before_the_fence(w: World):
+    """§6.4.3 step 3: the leader takes a block before the home's fence."""
+    _, b = backed_up(w)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    w.mark("reject", two.block(2)[0])
+    two.fence(2)
+
+
+@fixture13
+def r_v13_refused_before_the_fence(w: World):
+    """§7.6 L2688 as finding 49 decides it: a refusal before the authority had fenced lineage 1."""
+    _, b = backed_up(w)
+    two = w.restore(b, 2, 2)
+    w.mark("reject", two.ask(2, 1, "x-1", "request", *buys(two, "bob", 6, "b-1"), unreconciled()))
+    w.fenced(1, FENCE, 2)
+    two.fence(2)
+
+
+@fixture13
+def r_v13_stale_before_the_fence(w: World):
+    """The same, "diagnostic access included": a stale read at the revision of the backup, which
+    stands before the home's fence."""
+    _, two = restored(w)
+    two.stale(2, 3, "x-1")
+    w.mark("reject", two.reply(3, "x-1", stale_of(4, two.homes[2].revision - 1, 2)))
+
+
+# --- the return to service
+
+
+@fixture13
+def r_v13_in_service_before_the_authority(w: World):
+    """§6.4.3 step 6: the home's inService is seen committed before the authority declared it."""
+    _, two = restored(w)
+    w.mark("reject", two.in_service(2)[0])
+    w.service(2)
+
+
+@fixture13
+def r_v13_in_service_never_declared(w: World):
+    """The same, and the authority never declares it."""
+    _, two = restored(w)
+    w.mark("reject", two.in_service(2)[0])
+
+
+@fixture13
+def r_v13_in_service_again_advances(w: World):
+    """The format: an inService committed already "changes nothing", and this one advances the
+    home's revision."""
+    _, two = in_service(w)
+    w.mark("reject", two.in_service(2)[0])
+
+
+@fixture13
+def r_v13_admitted_before_service(w: World):
+    """§6.4.3 steps 4 and 6: a new session's sale commits before the home's inService."""
+    _, two = restored(w)
+    two.block(2)
+    w.service(2)
+    w.mark("reject", sells(two, 4, "erin", NEW, "e-1"))
+    two.in_service(2)
+
+
+@fixture13
+def r_v13_observed_before_service(w: World):
+    """Finding 44: a status lookup is observed before the home's inService, its reply lost."""
+    _, two = restored(w)
+    w.service(2)
+    k, b = buys(two, "alice", 5, "a-1")
+    two.invoke(2, "alice", 1, "x-1", "lookup", k, b)
+    w.mark("reject", two.status(2, k, 1)[0])
+    two.in_service(2)
+
+
+@fixture13
+def r_v13_answered_before_the_authority(w: World):
+    """The same by time: a query is answered with a failure before the authority declared the return
+    to service, where it is Unavailable."""
+    _, two = restored(w)
+    h = two.homes[2]
+    two.invoke(2, "dave", 2, "x-1", "query", query={**h.count(), "selector": "sellOneFor:", "args": ["q"]})
+    w.mark("reject", two.reply(2, "x-1", MRR))
+    serves(w, two)
+    two.noop(2)
+
+
+@fixture13
+def r_v13_shed_before_service(w: World):
+    """Finding 44: a new session's request is refused QueueFull before the return to service."""
+    _, two = restored(w)
+    w.mark("reject", two.ask(2, 1, "x-1", "request", *buys(two, "erin", NEW, "e-1"), shed()))
+    serves(w, two)
+
+
+@fixture13
+def r_v13_unreconciled_lookup(w: World):
+    """Finding 44: a status lookup answered Unreconciled, where it is OutcomeUnknown."""
+    _, two = restored(w)
+    w.mark("reject", two.ask(2, 1, "x-1", "lookup", *buys(two, "erin", NEW, "e-1"), unreconciled()))
+    serves(w, two)
+
+
+@fixture13
+def r_v13_unreconciled_at_the_first_lineage(w: World):
+    """A home that was never restored is in service, and refuses nothing as Unreconciled."""
+    one, _ = backed_up(w)
+    w.mark("reject", one.ask(2, 3, "x-1", "request", *buys(one, "carol", 7, "c-1"), unreconciled()))
+
+
+@fixture13
+def r_v13_read_before_service(w: World):
+    """Finding 44: a strict read is observed before the home's inService, its reply lost."""
+    _, two = restored(w)
+    w.service(2)
+    query = two.homes[2].count()
+    two.invoke(2, "dave", 2, "x-1", "query", query=query)
+    w.mark("reject", two.read(2, 4, query)[0])
+    two.in_service(2)
+
+
+# --- what runs
+
+
+@fixture13
+def r_v13_runs_twice(w: World):
+    """§1.4, §7.6: b-1 committed in lineage 1 after the backup, and runs again in lineage 2."""
+    _, two = in_service(w)
+    w.mark("reject", sells(two, 4, "bob", 6, "b-1", answered=False))
+
+
+@fixture13
+def r_v13_old_session_admitted(w: World):
+    """§7.6 "a broken variant that omits installation": a key never admitted, under a session that
+    lineage 1 issued, runs in lineage 2."""
+    _, two = in_service(w)
+    w.mark("reject", sells(two, 4, "bob", 6, "b-2"))
+
+
+@fixture13
+def r_v13_old_session_admitted_when_complete(w: World):
+    """§6.4.3: the same once the table is complete: the session stays closed."""
+    _, two = reconciled(w)
+    w.mark("reject", sells(two, 4, "bob", 6, "b-2"))
+
+
+@fixture13
+def r_v13_later_session_in_the_old_lineage(w: World):
+    """§6.4.1: a machine of lineage 1 admits a key under a session above its fence, which a later
+    lineage issued."""
+    one, _ = restored(w)
+    w.mark("reject", sells(one, 7, "erin", NEW, "e-1"))
+
+
+@fixture13
+def r_v13_state_beyond_the_position(w: World):
+    """§6.4.3, the format's `from`: lineage 2's first sale finds the count that lineage 1 had after
+    the backup."""
+    _, two = in_service(w)
+    two.homes[2].stock = 3
+    w.mark("reject", sells(two, 4, "erin", NEW, "e-1", answered=False))
+
+
+@fixture13
+def r_v13_late_changes_the_state(w: World):
+    """Finding 43 ("it changes no object"): after b-1 is found late, a strict read finds the count
+    less by it; the reply is lost."""
+    _, two = reconciled(w)
+    h = two.homes[2]
+    two.invoke(2, "dave", 2, "x-1", "query", query=h.count())
+    w.mark("reject", two.read(2, 3, h.count())[0])
+
+
+# --- what the home does not know
+
+
+@fixture13
+def r_v13_unknown_key_observed_closed(w: World):
+    """§1.4 'What a restored table does not determine', §7.6: a lookup of a key never admitted is
+    observed ClosedSession, though nothing proves it; the reply is lost."""
+    _, two = in_service(w)
+    k, b = buys(two, "bob", 6, "b-2")
+    two.invoke(2, "bob", 1, "x-1", "lookup", k, b)
+    w.mark("reject", two.status(2, k, 3)[0])
+
+
+@fixture13
+def r_v13_unknown_key_answered_closed(w: World):
+    """The same, answered from no observation."""
+    _, two = in_service(w)
+    w.mark("reject", two.ask(2, 1, "x-1", "lookup", *buys(two, "bob", 6, "b-2"), "closedSession"))
+
+
+@fixture13
+def r_v13_unknown_key_unrecorded(w: World):
+    """§6.4.4 ("It MUST NOT return Unrecorded"): the same observed Unrecorded."""
+    _, two = in_service(w)
+    k, b = buys(two, "bob", 6, "b-2")
+    two.invoke(2, "bob", 1, "x-1", "lookup", k, b)
+    w.mark("reject", two.status(2, k, 0)[0])
+
+
+@fixture13
+def r_v13_closed_before_the_backup(w: World):
+    """§6.4.3 ("This covers sessions present in the backup image"): lineage 1 closed carol's session
+    before the backup, and lineage 2 answers a key of it ClosedSession on that closure; the reply
+    is lost."""
+    one = w.group(1, 1)
+    one.home(2).stock = 0
+    one.open(2)
+    one.close(2, 7)
+    b = one.backup()
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.fence(2)
+    serves(w, two)
+    k, bind = buys(two, "carol", 7, "c-1")
+    two.invoke(2, "carol", 1, "x-1", "lookup", k, bind)
+    w.mark("reject", two.status(2, k, 3)[0])
+
+
+@fixture13
+def r_v13_shed_under_the_fence(w: World):
+    """§7.6 'shedding before reconciliation': a retry of a-1, whose completion is in the restored
+    state, is refused QueueFull."""
+    _, two = in_service(w)
+    w.mark("reject", two.ask(2, 1, "x-1", "request", *buys(two, "alice", 5, "a-1"), shed()))
+
+
+@fixture13
+def r_v13_shed_after_a_proof_for_one_key(w: World):
+    """§6.4.4 ("An attempt shed before the slot, this key's included, is still answered
+    OutcomeUnknown")."""
+    _, two = in_service(w)
+    two.not_admitted(2, 1, B2)
+    w.mark("reject", two.ask(2, 1, "x-1", "request", *buys(two, "bob", 6, "b-2"), shed()))
+
+
+@fixture13
+def r_v13_complete_in_the_backup(w: World):
+    """§6.4.3, §6.4.4: what lineage 2 proved complete, lineage 3 has to record again before it says
+    ClosedSession; the reply is lost."""
+    _, two = reconciled(w)
+    b = two.backup()
+    w.fenced(2, FENCE_2, 3)
+    three = w.restore(b, 3, 3)
+    three.fence(2)
+    serves(w, three)
+    k, bind = buys(three, "bob", 6, "b-2")
+    three.invoke(2, "bob", 1, "x-1", "lookup", k, bind)
+    w.mark("reject", three.status(2, k, 3)[0])
+
+
+@fixture13
+def r_v13_incomplete_run_compacted(w: World):
+    """§1.5, condition 5, §6.4.4: every completion under sessions 1 to 20 that the home holds is
+    retired, the range is certified and the delay has passed, and no proof covers it."""
+    _, two = in_service(w)
+    two.close_range(2, 1, FENCE)
+    two.retire(2, key("alice", 5, "r-1"))
+    two.retire(2, A1)
+    w.mark("reject", two.compact_range(2, 1, FENCE, [5])[0])
+
+
+@fixture13
+def r_v13_incomplete_session_compacted(w: World):
+    """The same of one session, alone, with a proof for one key of it."""
+    _, two = in_service(w)
+    two.not_admitted(2, 1, key("carol", 7, "c-1"))
+    waits(two, 2)
+    w.mark("reject", two.compact(2, 7, "noAdmissions")[0])
+
+
+# --- proofs
+
+
+@fixture13
+def r_v13_complete_lacks_a_completion(w: World):
+    """§6.4.4: the table is said complete to session 20, and the home lacks b-1."""
+    _, two = in_service(w)
+    w.mark("reject", two.proved(2, 1, (1, FENCE))[0])
+
+
+@fixture13
+def r_v13_complete_by_the_later_lineage(w: World):
+    """§7.6 'restoring twice': lineage 2's log as proof for sessions that lineage 1 issued."""
+    _, _, three = twice(w)
+    w.mark("reject", three.proved(2, 2, (1, FENCE))[0])
+
+
+@fixture13
+def r_v13_complete_beyond_the_fence(w: World):
+    """A proof by lineage 1 of a session above its fence."""
+    one, two = in_service(w)
+    two.found_late(2, one, B1)
+    w.mark("reject", two.proved(2, 1, (1, FENCE + 1))[0])
+
+
+@fixture13
+def r_v13_complete_by_the_serving_lineage(w: World):
+    """A proof by lineage 2, which no fence has ended, of its own sessions."""
+    _, two = in_service(w)
+    w.mark("reject", two.proved(2, 2, (NEW, NEW))[0])
+
+
+@fixture13
+def r_v13_not_admitted_but_ran(w: World):
+    """§6.4.4: a proof of non-admission for b-1, which lineage 1 completed."""
+    _, two = in_service(w)
+    w.mark("reject", two.not_admitted(2, 1, B1)[0])
+
+
+@fixture13
+def r_v13_not_admitted_of_another_session(w: World):
+    """A proof under session 7 by the digest of b-2, a key of session 6 that was asked for."""
+    _, two = in_service(w)
+    two.ask(2, 1, "x-1", "lookup", *buys(two, "bob", 6, "b-2"), "outcomeUnknown")
+    w.mark("reject", two.not_admitted(2, 1, B2, session=7)[0])
+
+
+@fixture13
+def r_v13_not_admitted_by_a_lineage_without_the_session(w: World):
+    """A proof by lineage 2 of a key whose session lineage 1 issued."""
+    _, _, three = twice(w)
+    w.mark("reject", three.not_admitted(2, 2, key("carol", 7, "c-9"))[0])
+
+
+@fixture13
+def r_v13_late_never_completed(w: World):
+    """§6.4.4 ("A completion is recovered for a key only from an entry shown committed"): b-2 found
+    completed, which no lineage completed."""
+    one, two = in_service(w)
+    w.mark("reject", two.found_late(2, one, B1, key=B2)[0])
+
+
+@fixture13
+def r_v13_late_in_the_state(w: World):
+    """Finding 43: a-1 found late, whose completion the backup holds."""
+    one, two = in_service(w)
+    w.mark("reject", two.found_late(2, one, A1)[0])
+
+
+def late_with(w: World, **change):
+    one, two = in_service(w)
+    w.mark("reject", two.found_late(2, one, B1, **change)[0])
+
+
+@fixture13
+def r_v13_late_with_another_outcome(w: World):
+    """b-1 found late with another result than lineage 1 recorded."""
+    late_with(w, outcome={"kind": "committed", "result": 2})
+
+
+@fixture13
+def r_v13_late_with_another_binding(w: World):
+    """b-1 found late with the digest of another binding."""
+    late_with(w, binding={"hex": h384(b"another").hex()})
+
+
+@fixture13
+def r_v13_late_without_its_effect(w: World):
+    """b-1 found late with no effect, where its completion recorded one."""
+    late_with(w, effects=[])
+
+
+@fixture13
+def r_v13_late_with_another_receipt(w: World):
+    """carol's c-1, whose reply was lost, found late with a-1's receipt."""
+    one, b = backed_up(w)
+    sells(one, 5, "carol", 7, "c-1", answered=False)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.fence(2)
+    receipt = {"hex": one.homes[2].done[kid(A1)][2]}
+    w.mark("reject", two.found_late(2, one, key("carol", 7, "c-1"), receipt=receipt)[0])
+
+
+@fixture13
+def r_v13_late_receipt_not_the_one_given(w: World):
+    """b-1 found late with a receipt that says the same under another manifest than the one that
+    bob got from lineage 1."""
+    one, two = in_service(w)
+    receipt = one.homes[2].done[kid(B1)][2]
+    other = receipt.replace(MANIFEST.hex(), h384(b"another manifest").hex())
+    w.mark("reject", two.found_late(2, one, B1, receipt={"hex": other})[0])
+
+
+@fixture13
+def r_v13_late_by_another_lineage(w: World):
+    """b-1 found late as lineage 2 completed it, in lineage 3; lineage 1 did."""
+    one, b = backed_up(w)
+    w.fenced(1, FENCE, 2)
+    w.restore(b, 2, 2).fence(2)
+    w.fenced(2, FENCE_2, 3)
+    three = w.restore(b, 3, 3)
+    three.fence(2)
+    w.mark("reject", three.found_late(2, one, B1, issuer=2)[0])
+
+
+@fixture13
+def r_v13_decided_of_no_finding(w: World):
+    """A person's decision about a-1, of which no late entry tells."""
+    _, two = in_service(w)
+    w.mark("reject", two.decided(2, A1)[0])
+
+
+# --- denials
+
+
+@fixture13
+def r_v13_committed_request_denied(w: World):
+    """§7.6 ("proof that stops at the backup cut must not yield ClosedSession"): b-1, which
+    lineage 1 committed and answered, is observed ClosedSession in lineage 2; the reply is lost."""
+    _, two = in_service(w)
+    k, b = buys(two, "bob", 6, "b-1")
+    two.invoke(2, "bob", 1, "x-1", "lookup", k, b)
+    w.mark("reject", two.status(2, k, 3)[0])
+
+
+@fixture13
+def r_v13_committed_request_answered_closed(w: World):
+    """The same answered, from no observation."""
+    _, two = in_service(w)
+    w.mark("reject", two.ask(2, 1, "x-1", "lookup", *buys(two, "bob", 6, "b-1"), "closedSession"))
+
+
+@fixture13
+def r_v13_session_answered_without_admissions(w: World):
+    """§1.5, §6.4.4: a key never admitted under bob's session is answered SessionRetired with
+    NoAdmissions, where b-1 ran under it."""
+    _, two = in_service(w)
+    answer = {"kind": "sessionRetired", "disposition": "noAdmissions"}
+    w.mark("reject", two.ask(2, 1, "x-1", "lookup", *buys(two, "bob", 6, "b-2"), answer))
+
+
+@fixture13
+def r_v13_closed_as_before_the_backup(w: World):
+    """§6.4.4: lineage 1 observed and answered ClosedSession for a key before the backup; a machine of
+    lineage 2 answers it so again, from no observation of its own."""
+    one = w.group(1, 1)
+    one.home(2).stock = 0
+    one.open(2)
+    one.close(2, 7)
+    k, bind = buys(one, "carol", 7, "c-1")
+    one.observed(2, 1, "g-1", k, bind, 3, "closedSession")
+    b = one.backup()
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.fence(2)
+    serves(w, two)
+    w.mark("reject", two.ask(2, 1, "x-1", "lookup", k, bind, "closedSession"))
+
+
+@fixture13
+def r_v13_receipt_changed_across(w: World):
+    """§1.4 'Across restoration', finding 48: a-1's receipt in lineage 2 names another manifest
+    than the one lineage 1 gave."""
+    _, two = in_service(w)
+    k, b = buys(two, "alice", 5, "a-1")
+    r = two.resp(2, k)
+    r["receipt"] = {"hex": r["receipt"]["hex"].replace(MANIFEST.hex(), h384(b"another").hex())}
+    w.mark("reject", two.observed(2, 1, "x-1", k, b, 1, r))
+
+
+@fixture13
+def r_v13_range_leaves_out_the_late(w: World):
+    """§1.5 (the record of a compaction "counts what reconciliation recovered from the fenced
+    lineage"): the retired range names session 5 admitted and not 6, whose b-1 was found late."""
+    _, two = reconciled(w)
+    two.close_range(2, 1, FENCE)
+    for k in (key("alice", 5, "r-1"), A1, B1):
+        two.retire(2, k)
+    w.mark("reject", two.compact_range(2, 1, FENCE, [5])[0])
+
+
+# --- what stands beside an answer
+
+
+def retried(w: World, k: dict, change) -> None:
+    """b-1 found late, and a lookup of `k` answered with its response changed by `change`."""
+    _, two = reconciled(w)
+    response = two.resp(2, k)
+    change(response, two)
+    b = buys(two, k["caller"], k["session"], k["token"])[1]
+    w.mark("reject", two.observed(2, 1, "x-1", k, b, 1, response))
+
+
+@fixture13
+def r_v13_answer_without_lineages(w: World):
+    """Finding 48: a restored home answers a-1 and names no lineages."""
+
+    def change(r, _):
+        del r["lineages"], r["late"]
+
+    retried(w, A1, change)
+
+
+@fixture13
+def r_v13_answer_names_the_serving_lineage_twice(w: World):
+    """Finding 48: a-1, which lineage 1 completed, answered with the lineages [2, 2]."""
+    retried(w, A1, lambda r, _: r.update({"lineages": [2, 2]}))
+
+
+@fixture13
+def r_v13_read_names_the_old_lineage(w: World):
+    """§2.3: a strict read's reply names lineage 1 as the one that serves."""
+    _, two = in_service(w)
+    w.mark("reject", two.read_count(2, 2, "x-1", 4, [None, 1]))
+
+
+@fixture13
+def r_v13_first_lineage_names_lineages(w: World):
+    """The format: "A home that was never restored writes neither field"."""
+    one, _ = backed_up(w)
+    w.mark("reject", one.read_count(2, 3, "x-1", 3, [None, 1]))
+
+
+@fixture13
+def r_v13_late_missing(w: World):
+    """Finding 43: b-1 answered Committed without LATE ("never the receipt alone")."""
+    retried(w, B1, lambda r, _: r.update({"late": None}))
+
+
+@fixture13
+def r_v13_late_names_the_old_revision(w: World):
+    """LATE of b-1 with the revision of the completion in the place of the late entry's."""
+
+    def change(r, g):
+        receipt = bytes.fromhex(r["receipt"]["hex"])
+        r["late"] = {"hex": late_tce(2, B1, 1, receipt, g.n, r["revision"] - 1)}
+
+    retried(w, B1, change)
+
+
+@fixture13
+def r_v13_late_beside_a_restored_key(w: World):
+    """LATE beside a-1, whose change the restored state holds."""
+
+    def change(r, g):
+        r["late"] = {"hex": g.homes[2].late[kid(B1)]}
+
+    retried(w, A1, change)
+
+
+@fixture13
+def r_v13_late_answered_at_the_old_revision(w: World):
+    """The format: "The `revision` of such an answer is that of the `late` entry", and here it is the
+    receipt's."""
+    retried(w, B1, lambda r, g: r.update({"revision": g.homes[2].completed_at}))
+
+
+@fixture13
+def r_v13_retired_without_late(w: World):
+    """Finding 43 ("LATE ... goes with that answer too"): b-1 retired and answered without it."""
+    _, two = reconciled(w)
+    two.retire(2, B1)
+    answer = {**two.retired_resp(2, B1), "late": None}
+    w.mark("reject", two.observed(2, 1, "x-1", *buys(two, "bob", 6, "b-1"), 4, answer))
+
+
+@fixture13
+def r_v13_late_rejection_over_the_receipt(w: World):
+    """`LATE` of a rejection taken over the receipt, where its record is the REJ."""
+    one, two, k, bind = refused_after_the_backup(w)
+    _, r = two.found_late(2, one, k)
+    answer = two.resp(2, k)
+    receipt = bytes.fromhex(answer["receipt"]["hex"])
+    answer["late"] = {"hex": late_tce(2, k, 1, receipt, 2, r)}
+    w.mark("reject", two.observed(2, 1, "x-1", k, bind, 2, answer))
+
+
+# --- allocation, time and the log
+
+
+@fixture13
+def r_v13_block_of_the_abandoned_range(w: World):
+    """§1.1.1: lineage 2's leader takes the next block of lineage 1's reservation."""
+    _, two = restored(w)
+    w.service(2)
+    two.in_service(2)
+    w.mark("reject", two.block(2, [16385, 32768])[0])
+
+
+@fixture13
+def r_v13_block_of_abandoned_effect_ids(w: World):
+    """The same of effect IDs: the block's OIDs are the lineage's own, and its effect IDs are not."""
+    _, two = restored(w)
+    w.service(2)
+    two.in_service(2)
+    h = two.homes[2]
+    record = {"term": 2, "serials": [h.oids[0], h.oids[0] + 16383], "effects": [257, 512]}
+    w.mark("reject", two.entry(2, "allocationBlock", record)[0])
+
+
+@fixture13
+def r_v13_effect_of_the_abandoned_block(w: World):
+    """§1.1.1: lineage 2 records an effect under the next ID of the block that lineage 1's leader
+    held at the backup, in the same term, which lineage 1 did not give out."""
+    one, b = backed_up(w)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2, term=1)
+    two.fence(2)
+    serves(w, two)
+    two.homes[2].next_effect[1] = 100
+    w.mark("reject", sells(two, 4, "erin", NEW, "e-1", answered=False))
+
+
+@fixture13
+def r_v13_range_given_again(w: World):
+    """§1.1.1: the authority reserves lineage 2 the range that it had reserved lineage 1."""
+    _, b = backed_up(w)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.homes[2].oids = [1 << 19, 1 << 21]
+    w.mark("reject", two.fence(2)[0])
+
+
+@fixture13
+def r_v13_event_reserves_an_old_range(w: World):
+    """The same by an event, of effect IDs."""
+    _, two = in_service(w)
+    w.mark("reject", two.reserve(2, "effectIds", [60_000, 60_100]))
+
+
+@fixture13
+def r_v13_abandoned_oid_not_yet_published(w: World):
+    """§1.1.1 'Spent OIDs': an OID of lineage 1's range, never published, recorded NotYetPublished."""
+    _, two = in_service(w)
+    k, bind = send_to(oid_at(2, 900_000), "erin", NEW, "g-1", [])
+    two.invoke(2, "erin", 1, "g-1", "request", k, bind)
+    position = two.homes[2].revision
+    detail = [ref(bind["receiver"]), 2, position]
+    w.mark("reject", two.complete(2, k, bind, ("rejected", 10, detail))[0])
+
+
+@fixture13
+def r_v13_time_across_the_restoration(w: World):
+    """§1.5 'What it is' ("the time between a backup and its restoration is not credited"): lineage
+    2, in the same term, retires a-1 by the difference of its leader's first reading and lineage 1's
+    last."""
+    one = w.group(1, 1)
+    h = one.home(2)
+    one.open(2)
+    stock_request(one, 2, "r-1", "replenish:", [5], ("committed", 5, []))
+    h.stock = 5
+    sells(one, 1, "alice", 5, "a-1")
+    one.include(2)
+    b = one.backup()
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2, term=1)
+    two.reading = one.reading
+    two.fence(2)
+    two.tick(2, RETIRE_SPAN)
+    digest = h384(tce(key3_tce(2, A1))).hex()
+    keys = [{"keyDigest": digest, "key": A1, "disposition": "wasCommitted"}]
+    w.mark("reject", two.entry(2, "retirement", {"keys": keys})[0])
+
+
+@fixture13
+def r_v13_begins_at_another_index(w: World):
+    """The format: a restored group's entries "begin at the index after the position's"."""
+    _, b = backed_up(w)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.gindex[2] += 1
+    w.mark("reject", two.fence(2)[0])
+
+
+@fixture13
+def r_v13_position_not_in_the_log(w: World):
+    """The header: lineage 2 began at a position that group 1's log does not hold (at no event)."""
+    restored(w)
+
+    def edit(header):
+        header["groups"][1]["from"]["position"][1] += 5
+
+    w.edit = edit
+    w.mark("reject", 0)
+
+
+@fixture13
+def r_v13_restored_home_begins_anew(w: World):
+    """The header: home 2 of lineage 2 has an initial, though group 1 had created it (at no
+    event)."""
+    restored(w)
+
+    def edit(header):
+        header["groups"][1]["homes"][0]["initial"] = {"count": 0}
+
+    w.edit = edit
+    w.mark("reject", 0)
+
+
+@fixture13
+def r_v13_object_of_two_oids(w: World):
+    """§1.1.1 ("Reconstructing an existing object preserves its OID"; shop-2): a query of lineage 1
+    named the first entry of a catalogue, and one of lineage 2 names it by another OID that the
+    catalogue's publication published. The reply is lost."""
+    one = w.group(1, 1)
+    one.home(2, "shop-2")
+    one.open(2)
+    oids = one.alloc(2, 5)
+    k = key("carol", 5, "p-1")
+    bind = binding3("publishCatalogue:of:", [2, 4], one.homes[2].root)
+    g_request(one, 2, "carol", 1, "p-1", k, bind, ok(ref(oids[0])), published=oids, changed=[])
+    first = s2_query(one, 2, "firstOf:", [ref(oids[0])])
+    q_read(one, 2, "q-1", first, ref(oids[1]))
+    b = one.backup()
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.fence(2)
+    serves(w, two)
+    two.invoke(2, "dave", 5, "q-2", "query", query=first)
+    w.mark("reject", two.read(2, ref(oids[2]), first)[0])
+
+
+# --- deliveries, stale reads and effects
+
+
+@fixture13
+def r_v13_connection_of_two_lineages(w: World):
+    """The format: "A connection's number is used once in the whole history"."""
+    _, two = in_service(w)
+    seq = two.invoke(2, "alice", 1, "x-1", "lookup", *buys(two, "alice", 5, "a-1"))
+    w.events[seq - 1]["connection"] = 1
+    w.mark("reject", seq)
+
+
+@fixture13
+def r_v13_lineage_not_listed(w: World):
+    """An invocation at a machine of a lineage of which the header lists no group."""
+    one, _ = backed_up(w)
+    seq = one.invoke(2, "alice", 1, "x-1", "lookup", *buys(one, "alice", 5, "a-1"))
+    w.events[seq - 1]["lineage"] = 2
+    w.mark("reject", seq)
+
+
+@fixture13
+def r_v13_stale_names_the_old_lineage(w: World):
+    """§2.3: a machine of lineage 2 answers a stale read as of lineage 1."""
+    _, two = in_service(w)
+    two.stale(2, 3, "x-1")
+    w.mark("reject", two.reply(3, "x-1", stale_of(4, two.homes[2].revision, 1)))
+
+
+@fixture13
+def r_v13_stale_at_the_old_lineages_position(w: World):
+    """§2.3 'Across a restoration': a minimum position of lineage 1 is answered in lineage 2, where
+    it is NoCachedValue."""
+    _, two = in_service(w)
+    two.stale(2, 3, "x-1", {"lineage": 1, "timeline": TIMELINE, "revision": 2})
+    w.mark("reject", two.reply(3, "x-1", stale_of(4, two.homes[2].revision, 2)))
+
+
+@fixture13
+def r_v13_late_effect_in_the_outbox(w: World):
+    """Finding 43 ("the effects are held here and never dispatched"): lineage 1 had registered b-1's
+    effect, and the home of lineage 2, which found b-1 late, changes it as an item of its own."""
+    one, b = backed_up(w, "nonProduction")
+    it = item13(one, B1)
+    registered9(one, it)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.fence(2)
+    two.found_late(2, one, B1)
+    w.mark("reject", obc(two, (it, "registered", 0)))
+
+
+@fixture13
+def r_v13_late_effect_authorized(w: World):
+    """The same at the journal: after the return to service an attempt of b-1's effect is
+    authorized."""
+    one, b = backed_up(w, "nonProduction")
+    it = item13(one, B1)
+    registered9(one, it)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.fence(2)
+    two.found_late(2, one, B1)
+    serves(w, two)
+    w.mark("reject", authorize(two, it, attempt=1))
+
+
+@fixture13
+def r_v13_dispatch_after_the_restoration(w: World):
+    """§6.4.1 L1637: an attempt of an instruction that lineage 2 committed is authorized, while no
+    identifier orders instructions across a restoration."""
+    _, two = in_service(w, "nonProduction")
+    sells(two, 4, "erin", NEW, "e-1")
+    it = item13(two, key("erin", NEW, "e-1"))
+    registered9(two, it)
+    w.mark("reject", authorize(two, it, attempt=1))
+
+
+@fixture13
+def r_v13_fenced_by_an_earlier_lineage(w: World):
+    """§6.4.3 ("creates a new recovery lineage"): lineage 2 is fenced, and lineage 1 takes its
+    place."""
+    in_service(w)
+    w.mark("reject", w.fenced(2, FENCE_2, 1))
+
+
+@fixture13
+def r_v13_service_declared_twice(w: World):
+    """§6.4.3 step 6: the return to service of lineage 2 is declared again."""
+    in_service(w)
+    w.mark("reject", w.service(2))
+
+
+@fixture13
+def r_v13_fence_in_the_first_lineage(w: World):
+    """The format: the records of a restored home "in a restored group alone"."""
+    one, _ = backed_up(w)
+    w.mark("reject", one.fence(2)[0])
+
+
+@fixture13
+def r_v13_fence_again_advances(w: World):
+    """The format: a fence committed already "changes nothing", and this one advances the home's
+    revision."""
+    _, two = restored(w)
+    w.mark("reject", two.fence(2)[0])
+
+
+@fixture13
+def r_v13_in_service_of_another_lineage(w: World):
+    """An inService of lineage 1 at a home of lineage 2."""
+    _, two = restored(w)
+    w.service(2)
+    record = {"control": "inService", "lineage": 1}
+    w.mark("reject", two.entry(2, "sessionControl", record)[0])
+
+
+@fixture13
+def r_v13_abandoned_oid_at_another_home(w: World):
+    """§1.2 rule 5, §1.1.1 'Spent OIDs': home 3 records NotYetPublished naming home 2 for an OID of
+    home 2's abandoned range."""
+    _, b = backed_up(w)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.home(3)
+    two.fence(2)
+    two.fence(3)
+    two.create(3)
+    w.service(2)
+    two.in_service(2)
+    two.in_service(3)
+    k, bind = send_to(oid_at(2, 900_000), "erin", NEW, "h-1")
+    w.mark("reject", awaits(two, 3, 2, "h-1", k, bind, 10, 2))
+
+
+@fixture13
+def r_v13_stale_failure_at_the_old_lineages_position(w: World):
+    """§2.3 'Across a restoration': a query that would store, read stale with a minimum position of
+    lineage 1, is answered MutationRequiresRequest in lineage 2, where it is NoCachedValue."""
+    _, two = in_service(w)
+    seq = two.stale(2, 3, "x-1", {"lineage": 1, "timeline": TIMELINE, "revision": 2})
+    w.events[seq - 1]["query"] = {**two.homes[2].count(), "selector": "sellOneFor:", "args": ["q"]}
+    w.mark("reject", two.reply(3, "x-1", MRR))
+
+
+@fixture13
+def r_v13_stale_failure_of_an_inherited_state(w: World):
+    """Finding 49: a stale read fails as sold out, as it does at no revision from the home's fence
+    on; before it was replenished, in lineage 1, it did."""
+    _, two = in_service(w)
+    seq = two.stale(2, 3, "x-1")
+    w.events[seq - 1]["query"] = {**two.homes[2].count(), "selector": "sellOneFor:", "args": ["q"]}
+    answer = {"kind": "queryFailed", "reason": 1, "detail": SOLD_OUT}
+    w.mark("reject", two.reply(3, "x-1", answer))
+
+
+@fixture13
+def r_v13_reservation_of_an_unlisted_home(w: World):
+    """A reservation to a home that its group does not have."""
+    _, two = in_service(w)
+    w.mark("reject", two.reserve(9, "oids", [(3 << 20) + 1, 4 << 20]))
+
+
+@fixture13
+def r_v13_reply_to_nobody(w: World):
+    """§1.4: a second reply on a connection whose one delivery is answered."""
+    _, two = in_service(w)
+    two.ask(2, 1, "x-1", "lookup", *buys(two, "bob", 6, "b-1"), "outcomeUnknown")
+    w.mark("reject", two.reply(1, "x-1", {"kind": "outcomeUnknown"}))
+
+
+@fixture13
+def r_v13_entry_of_an_unlisted_group(w: World):
+    """An entry of a group that the header does not list."""
+    _, two = in_service(w)
+    seq, _ = two.noop(2)
+    w.events[seq - 1]["group"] = 7
+    w.mark("reject", seq)
+
+
+@fixture13
+def r_v13_term_below_the_position(w: World):
+    """The format: a restored group's entries stand "in terms not below the position's"."""
+    one, _ = backed_up(w)
+    one.new_term(2)
+    w.events[-2]["lineage"] = 1
+    b = one.backup()
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2, term=1)
+    w.mark("reject", two.fence(2)[0])
+
+
+@fixture13
+def r_v13_root_given_out_again(w: World):
+    """§1.1.1 ("An OID MUST NOT be allocated twice across ... recovery lineages"): home 3 was created
+    in lineage 1 after the backup, and begins anew in lineage 2 with the same root."""
+    one, b = backed_up(w)
+    root = one.home(3).root
+    one.open(3)
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.home(3).root = root
+    two.fence(2)
+    two.fence(3)
+    w.mark("reject", two.create(3)[0])
+
+
+@fixture13
+def r_v13_item_registered_at_the_backup(w: World):
+    """§6.4.1 L1618: the restored home registers an item again that it held registered at the
+    position."""
+    w.dispatch = "nonProduction"
+    one = w.group(1, 1)
+    h = one.home(2)
+    one.open(2)
+    stock_request(one, 2, "r-1", "replenish:", [5], ("committed", 5, []))
+    h.stock = 5
+    sells(one, 1, "alice", 5, "a-1")
+    it = item13(one, A1)
+    registered9(one, it)
+    b = one.backup()
+    w.fenced(1, FENCE, 2)
+    two = w.restore(b, 2, 2)
+    two.fence(2)
+    w.mark("reject", obc(two, (it, "registered", 0)))
+
+
+@fixture13
+def r_v13_another_operation_specification(w: World):
+    """The header: home 2 runs stock-1 in lineage 1 and shop-1 in lineage 2 (at no event)."""
+    restored(w)
+
+    def edit(header):
+        header["groups"][1]["homes"][0]["operations"] = "shop-1"
+
+    w.edit = edit
+    w.mark("reject", 0)
+
+
+# --- the reader
+
+
+@fixture13
+def m_v13_late_without_lineages(w: World):
+    """The reader: `late` beside an answer without `lineages`."""
+    _, two = in_service(w)
+    k, b = buys(two, "alice", 5, "a-1")
+    r = two.resp(2, k)
+    del r["lineages"]
+    w.mark("line", two.observed(2, 1, "x-1", k, b, 1, r) + 1)
+
+
+@fixture13
+def m_v13_invoke_without_lineage(w: World):
+    """The reader: an invocation of version 13 that names no lineage."""
+    one, _ = backed_up(w)
+    seq = one.invoke(2, "alice", 1, "x-1", "lookup", *buys(one, "alice", 5, "a-1"))
+    del w.events[seq - 1]["lineage"]
+    w.mark("line", seq + 1)
+
+
+@fixture13
+def m_v13_from_the_same_lineage(w: World):
+    """The reader: a group that began from one of its own lineage."""
+    restored(w)
+
+    def edit(header):
+        header["groups"][1]["lineage"] = 1
+        header["groups"][1]["homes"][0]["home"] = 9
+
+    w.edit = edit
+    w.mark("line", 1)
+
+
+@fixture13
+def m_v12_restored_header(w: World):
+    """The reader: the header of version 13 in a history of version 12."""
+    restored(w)
+    w.edit = lambda header: header.update({"version": 12})
+    w.mark("line", 1)
+
+
 def m_v2_invocation_home(h: Hist):
     """The reader: a field of version 3, an invocation's home, in a version 2 history."""
     h.version = 2
@@ -7511,6 +9502,16 @@ def main():
             print(f"{name}: reject at seq {g.marks['reject']}")
         elif name.startswith("m-"):
             print(f"{name}: malformed at line {g.marks['line']}")
+        else:
+            print(f"{name}: accept")
+    for name, fn in FIXTURES13.items():
+        w = World()
+        fn(w)
+        w.write(name)
+        if name.startswith("r-"):
+            print(f"{name}: reject at seq {w.marks['reject']}")
+        elif name.startswith("m-"):
+            print(f"{name}: malformed at line {w.marks['line']}")
         else:
             print(f"{name}: accept")
 

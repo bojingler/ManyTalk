@@ -1,4 +1,4 @@
-//! The history reader: `tessera/docs/history-format.md`, versions 1 to 12, into Rust values.
+//! The history reader: `tessera/docs/history-format.md`, versions 1 to 13, into Rust values.
 //! Malformed input is an error naming its line, and so is what the history's version does not
 //! know: an entry type, a status answer or a field of another version.
 //!
@@ -104,6 +104,19 @@
 //! 11 do not know it. It also adds `shop-2`'s requests `countOf:`, `enqueueMany:` and `keepItems:`,
 //! and `publishPriceList: c of: s` publishes `c + 1` objects: operations, which the reader reads in
 //! every version and the oracle judges by the history's. Everything else is version 11's.
+//!
+//! Version 13 (TM9: a group restored from a backup in a new recovery lineage, TESSERA v1.6 §6.4.3,
+//! §6.4.4, §2.3 'Across a restoration') lists the groups of every lineage: a group of the header
+//! names its `lineage` and what it began `from`, `null` or a group of an earlier lineage and a
+//! position in its log, and a home's `initial` is `null` where a restored group's home begins as
+//! that group left it ([`Initial::Inherited`]). A home stands in one group of each lineage at the
+//! most. An `invoke` names the `lineage` whose machine it reached, a `fault` too, a `reservation`
+//! its `group`. The event `lineage` is a step that the identity authority recorded ([`Step`]), and
+//! `sessionControl` has six more records: `fence`, `inService`, `complete`, `notAdmitted`, `late`
+//! and `decided`. `committed`, `rejected` and `retiredRequest` may carry `lineages` and `late`,
+//! both or neither, and `read` `lineages` ([`Beside`]); and `notAdmitted` may say
+//! `"Unreconciled"`. Versions 1 to 12 know none of these. Which of them a home may write, and
+//! whether what they say is true, is the oracle's to judge. Everything else is version 12's.
 //!
 //! The header's `operations` names the operation specification, `stock-1`, `shop-1` or (from
 //! version 2) `shop-2`, and its `initial` the starting state, read by the specification:
@@ -494,6 +507,35 @@ pub enum RangeKind {
     EffectIds,
 }
 
+/// Version 13: what an answer from a restored home carries beside itself (§2.3, 'Across a
+/// restoration'), each `None` where the reply does not have the field.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Beside {
+    /// `lineages`: the lineage that completed the request (`None` for `null`, a read's) and the
+    /// one that serves.
+    pub lineages: Option<(Option<u64>, u64)>,
+    /// `late`: `null`, or the canonical bytes of `LATE`.
+    pub late: Option<Option<Vec<u8>>>,
+}
+
+/// Version 13: a step that the identity authority recorded (the event `lineage`; §6.4.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// `fenced`: `lineage` is fenced with the session fence `session`, and `by` takes its place.
+    Fenced { lineage: u64, session: u64, by: u64 },
+    /// `inService`: the return to service of `lineage` (step 6).
+    InService { lineage: u64 },
+}
+
+/// Version 13: what a restored group began from: the state that `group`, of an earlier lineage,
+/// had once it had applied its log through `[index, term]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Began {
+    pub group: u64,
+    pub index: u64,
+    pub term: u64,
+}
+
 /// An entry's record, by the entry's `type`.
 // A completion is the most frequent record and the largest; a history is read once into one
 // vector, so boxing its fields would only add an indirection to every match on it.
@@ -583,6 +625,48 @@ pub enum Record {
         kind: RangeKind,
         number: u64,
         range: (u64, u64),
+    },
+    /// Version 13: `sessionControl` `fence`: every fence before the home's lineage, `[lineage,
+    /// S_fence]`, installed in the home, with the first reservations of its allocation there;
+    /// `new` where the home begins in this lineage (§6.4.3 'The session fence').
+    SessionFence {
+        lineage: u64,
+        fences: Vec<(u64, u64)>,
+        oids: (u64, u64),
+        effect_ids: (u64, u64),
+        new: bool,
+    },
+    /// Version 13: `sessionControl` `inService`: the home admits work from here on.
+    ReturnToService {
+        lineage: u64,
+    },
+    /// Version 13: `sessionControl` `complete`: proof that the home holds all that was admitted
+    /// under the sessions of `runs`, which lineage `issuer` issued (§6.4.4).
+    ProofOfSessions {
+        issuer: u64,
+        runs: Vec<(u64, u64)>,
+    },
+    /// Version 13: `sessionControl` `notAdmitted`: proof that the one key of this digest was never
+    /// admitted (§6.4.4 'Proof for one key').
+    ProofOfKey {
+        issuer: u64,
+        session: u64,
+        key: Vec<u8>,
+    },
+    /// Version 13: `sessionControl` `late`: the key completed in lineage `issuer`, so, and the
+    /// home's state lacks the change. `binding` is `H(TCE(BIND))`.
+    LateFinding {
+        issuer: u64,
+        key: Key,
+        binding: Vec<u8>,
+        outcome: Outcome,
+        receipt: Vec<u8>,
+        effects: Vec<Oid>,
+    },
+    /// Version 13: `sessionControl` `decided`: a person has decided about the late finding of the
+    /// key of this digest.
+    Decided {
+        key: Vec<u8>,
     },
     /// Version 9: `outboxControl` (OBC; §6.4.1 L1627, "Each home-side state change is an
     /// `OutboxControl` transition and may be batched"), one change or more, in order.
@@ -845,11 +929,15 @@ pub enum Body {
         op: Op,
         /// Version 3: the home the delivery is addressed to; `None` in versions 1 and 2.
         home: Option<u64>,
+        /// Version 13: the lineage whose machine the delivery reached; `None` before.
+        lineage: Option<u64>,
     },
     Reply {
         connection: u64,
         attempt: String,
         response: Response,
+        /// Version 13: the lineages and `LATE` beside the answer; nothing before.
+        beside: Beside,
     },
     Dropped {
         connection: u64,
@@ -866,7 +954,11 @@ pub enum Body {
         kind: RangeKind,
         number: u64,
         range: (u64, u64),
+        /// Version 13: the group whose home it is reserved to; `None` before.
+        group: Option<u64>,
     },
+    /// Version 13: a step that the identity authority recorded of the recovery lineages.
+    Lineage(Step),
     /// Version 9: a call of a home's leader to the test journal, or the test's own
     /// reconciliation (no home), with the answer the caller got (§6.4.1, §6.4.5).
     Journal {
@@ -927,6 +1019,8 @@ pub enum Initial {
     Count(i128),
     /// `shop-1`: each label's count, a non-negative Integer.
     Items(BTreeMap<String, i128>),
+    /// Version 13, `null`: the home of a restored group as the group it began from left it.
+    Inherited,
     /// A specification the reader does not know: its `initial` is not read.
     Unknown,
 }
@@ -943,10 +1037,13 @@ pub struct HomeSpec {
 }
 
 /// One group of a version 4 header's `groups`: its ID, its number of voters, and its homes as
-/// version 3's `homes` gives them.
+/// version 3's `homes` gives them; from version 13 its recovery lineage (1 before, whose histories
+/// have one) and what it began from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GroupSpec {
     pub group: u64,
+    pub lineage: u64,
+    pub from: Option<Began>,
     pub voters: u64,
     pub homes: Vec<HomeSpec>,
 }
@@ -958,7 +1055,7 @@ pub struct GroupSpec {
 /// version 4 `groups` holds every group, and `homes` is empty and `voters` 0 as well.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// The format's version, 1 to 12.
+    /// The format's version, 1 to 13.
     pub version: u64,
     /// The operation specification: `stock-1`, `shop-1`, or a name the checker does not know.
     pub operations: String,
@@ -1368,6 +1465,13 @@ fn response(r: &Json, version: u64) -> R<Response> {
                      know"
                 ));
             }
+            // Version 13's refusal before a restored home is in service.
+            if reason == UNRECONCILED && version < 13 {
+                return Err(format!(
+                    "notAdmitted with {reason:?}, which version {version} of the format does not \
+                     know (version 13)"
+                ));
+            }
             // Version 5's refusal for the bound of the dependency set (Appendix A L3332).
             if reason == DEPENDENCY_SET_REFUSAL && version < 5 {
                 return Err(format!(
@@ -1504,6 +1608,10 @@ const V5_TYPE: &str = "publicationObservation";
 /// Version 5's refusal of a delivery whose dependency set passes its bound (Appendix A L3332),
 /// as the format spells it.
 pub const DEPENDENCY_SET_REFUSAL: &str = "LimitExceeded(dependencySet)";
+
+/// Version 13's refusal of a request at a restored home that is not in service yet (§6.4.3 step
+/// 4), as the format spells it.
+pub const UNRECONCILED: &str = "Unreconciled";
 
 /// The entry type version 9 adds: the outbox's control transitions (OBC, §6.4.1 L1627).
 const V9_TYPE: &str = "outboxControl";
@@ -1790,6 +1898,13 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
                     "a compaction records a disposition, \"noAdmissions\" or \"hadAdmissions\"",
                 )?,
             },
+            kind if V13_CONTROLS.contains(&kind) && version >= 13 => restoration(kind, r)?,
+            kind if V13_CONTROLS.contains(&kind) => {
+                return Err(format!(
+                    "a session control {kind:?}, which version {version} of the format does not \
+                     know (version 13)"
+                ));
+            }
             other => return Err(format!("a session control of an unknown kind {other:?}")),
         },
         "tick" => Record::Tick {
@@ -1820,6 +1935,178 @@ fn record(kind: &str, r: &Json, version: u64) -> R<Record> {
         },
         other => unreachable!("an entry type checked above: {other}"),
     })
+}
+
+/// Version 13's records of `sessionControl`.
+const V13_CONTROLS: &[&str] = &[
+    "fence",
+    "inService",
+    "complete",
+    "notAdmitted",
+    "late",
+    "decided",
+];
+
+/// The 48 bytes of a digest (`H`, R0) written as a value, `{"hex": ...}`, as version 13's records
+/// write one.
+fn digest_value(j: &Json, name: &str) -> R<Vec<u8>> {
+    match value(field(j, name)?)? {
+        Value::Bytes(b) if b.len() == 48 => Ok(b),
+        _ => Err(format!(
+            "\"{name}\" is not {{\"hex\": ...}} of 48 bytes (H, R0)"
+        )),
+    }
+}
+
+/// An array of pairs of unsigned integers.
+fn pairs(j: &Json, name: &str) -> R<Vec<(u64, u64)>> {
+    let Json::Arr(items) = field(j, name)? else {
+        return Err(format!("\"{name}\" is not an array"));
+    };
+    items
+        .iter()
+        .map(|i| match i {
+            Json::Arr(p) => match p.as_slice() {
+                [Json::Num(a), Json::Num(b)] if *a >= 0 && *b >= 0 => Ok((*a as u64, *b as u64)),
+                _ => Err(format!(
+                    "\"{name}\" holds what is no pair of unsigned integers"
+                )),
+            },
+            other => Err(format!("\"{name}\" holds {}, not a pair", other.kind())),
+        })
+        .collect()
+}
+
+/// Version 13's `sessionControl` records of a restored home (the format's 'What version 13
+/// changes from version 12').
+fn restoration(control: &str, r: &Json) -> R<Record> {
+    let first = |name: &str| range(r, name)?.ok_or(format!("\"{name}\" is not [low, high]"));
+    Ok(match control {
+        "fence" => Record::SessionFence {
+            lineage: uint(r, "lineage")?,
+            fences: pairs(r, "fences")?,
+            oids: first("oids")?,
+            effect_ids: first("effectIds")?,
+            new: match field(r, "new")? {
+                Json::Bool(b) => *b,
+                other => return Err(format!("\"new\" is {}, not a boolean", other.kind())),
+            },
+        },
+        "inService" => Record::ReturnToService {
+            lineage: uint(r, "lineage")?,
+        },
+        "complete" => {
+            let runs = pairs(r, "runs")?;
+            if let Some((lo, hi)) = runs.iter().find(|(lo, hi)| lo > hi) {
+                return Err(format!(
+                    "a run [{lo}, {hi}] of sessions, not [low, high], low <= high"
+                ));
+            }
+            Record::ProofOfSessions {
+                issuer: uint(r, "issuer")?,
+                runs,
+            }
+        }
+        "notAdmitted" => Record::ProofOfKey {
+            issuer: uint(r, "issuer")?,
+            session: uint(r, "session")?,
+            key: digest_value(r, "key")?,
+        },
+        "late" => Record::LateFinding {
+            issuer: uint(r, "issuer")?,
+            key: key(r)?,
+            binding: digest_value(r, "binding")?,
+            outcome: outcome(r)?,
+            receipt: match value(field(r, "receipt")?)? {
+                Value::Bytes(b) => b,
+                _ => return Err("\"receipt\" is not {\"hex\": ...}".into()),
+            },
+            effects: match field(r, "effects")? {
+                Json::Arr(_) => oids(r, "effects")?,
+                other => return Err(format!("\"effects\" is {}, not an array", other.kind())),
+            },
+        },
+        "decided" => Record::Decided {
+            key: digest_value(r, "key")?,
+        },
+        other => unreachable!("a control checked by the caller: {other}"),
+    })
+}
+
+/// Version 13: `lineages` and `late` of a response (the format's 'An answer from a restored home
+/// names lineages'): both or neither beside `committed`, `rejected` and `retiredRequest`, and
+/// `lineages` beside `read`, whose first is `null`; no other kind has them, nor any version before.
+fn beside(r: &Json, version: u64) -> R<Beside> {
+    let kind = string(r, "kind")?;
+    let (names, late) = (r.get("lineages"), r.get("late"));
+    if names.is_none() && late.is_none() {
+        return Ok(Beside::default());
+    }
+    if version < 13 {
+        return Err(format!(
+            "\"lineages\" or \"late\" beside {kind:?}, which version {version} of the format does \
+             not know (version 13)"
+        ));
+    }
+    let keyed = matches!(kind.as_str(), "committed" | "rejected" | "retiredRequest");
+    if !keyed && kind != "read" {
+        return Err(format!(
+            "\"lineages\" or \"late\" beside {kind:?}, which carries neither (the format, version \
+             13)"
+        ));
+    }
+    let lineages = match names {
+        Some(Json::Arr(p)) => match p.as_slice() {
+            [Json::Num(a), Json::Num(b)] if keyed && *a >= 0 && *b >= 0 => {
+                (Some(*a as u64), *b as u64)
+            }
+            [Json::Null, Json::Num(b)] if !keyed && *b >= 0 => (None, *b as u64),
+            _ => {
+                return Err(format!(
+                    "\"lineages\" beside {kind:?} is not [{}, serving]",
+                    if keyed { "completed" } else { "null" }
+                ));
+            }
+        },
+        Some(other) => return Err(format!("\"lineages\" is {}, not a pair", other.kind())),
+        None => return Err("\"late\" without \"lineages\"".into()),
+    };
+    let late = match late {
+        Some(Json::Null) => Some(None),
+        None if keyed => return Err("\"lineages\" without \"late\"".into()),
+        None => None,
+        Some(_) if !keyed => return Err("\"late\" beside a read is not null".into()),
+        Some(l) => match value(l)? {
+            Value::Bytes(b) => Some(Some(b)),
+            _ => return Err("\"late\" is neither null nor {\"hex\": ...}".into()),
+        },
+    };
+    Ok(Beside {
+        lineages: Some(lineages),
+        late,
+    })
+}
+
+/// Version 13's event `lineage`.
+fn step(j: &Json) -> R<Body> {
+    let at = |e: String| format!("lineage: {e}");
+    Ok(Body::Lineage(
+        match string(j, "act").map_err(at)?.as_str() {
+            "fenced" => Step::Fenced {
+                lineage: uint(j, "lineage").map_err(at)?,
+                session: uint(j, "session").map_err(at)?,
+                by: uint(j, "by").map_err(at)?,
+            },
+            "inService" => Step::InService {
+                lineage: uint(j, "lineage").map_err(at)?,
+            },
+            other => {
+                return Err(at(format!(
+                    "an act {other:?}, not \"fenced\" or \"inService\""
+                )));
+            }
+        },
+    ))
 }
 
 /// The header's `initial`, read by the operation specification: `stock-1`'s `count`, an
@@ -1867,8 +2154,9 @@ fn first_range(j: &Json, name: &str) -> R<(u64, u64)> {
 }
 
 /// Version 3's `homes`: at least one, each with its `home`, `operations`, `initial`, `oids` and
-/// `effectIds`, no home twice.
-fn homes(j: &Json) -> R<Vec<HomeSpec>> {
+/// `effectIds`, no home twice. In a restored group of version 13 (`restored`) an `initial` may be
+/// `null`.
+fn homes(j: &Json, restored: bool) -> R<Vec<HomeSpec>> {
     let Json::Arr(items) = field(j, "homes")? else {
         return Err("\"homes\" is not an array".into());
     };
@@ -1883,9 +2171,13 @@ fn homes(j: &Json) -> R<Vec<HomeSpec>> {
             return Err(at(format!("home {home} is listed twice")));
         }
         let operations = string(h, "operations").map_err(at)?;
+        let begins = field(h, "initial").map_err(at)?;
         out.push(HomeSpec {
             home,
-            initial: initial(&operations, field(h, "initial").map_err(at)?).map_err(at)?,
+            initial: match (begins, operations.as_str()) {
+                (Json::Null, "stock-1" | "shop-1" | "shop-2") if restored => Initial::Inherited,
+                _ => initial(&operations, begins).map_err(at)?,
+            },
             operations,
             oids: first_range(h, "oids").map_err(at)?,
             effect_ids: first_range(h, "effectIds").map_err(at)?,
@@ -1894,10 +2186,33 @@ fn homes(j: &Json) -> R<Vec<HomeSpec>> {
     Ok(out)
 }
 
-/// The `groups` of versions 4 to 11: at least one, each with its `group`, its `voters` and its
-/// `homes` as version 3 gives them, in the order of their IDs, no group twice and no home in two
-/// groups (a home is served by one group, §1.1.2).
-fn groups(j: &Json) -> R<Vec<GroupSpec>> {
+/// Version 13: a group's `from`, always present: `null`, or `{"group", "position": [index, term]}`.
+fn began(g: &Json) -> R<Option<Began>> {
+    let f = match field(g, "from")? {
+        Json::Null => return Ok(None),
+        f @ Json::Obj(_) => f,
+        other => return Err(format!("\"from\" is {}", other.kind())),
+    };
+    let (index, term) = match field(f, "position")? {
+        Json::Arr(p) => match p.as_slice() {
+            [Json::Num(i), Json::Num(t)] if *i >= 0 && *t >= 0 => (*i as u64, *t as u64),
+            _ => return Err("from: \"position\" is not [index, term]".into()),
+        },
+        other => return Err(format!("from: \"position\" is {}", other.kind())),
+    };
+    Ok(Some(Began {
+        group: uint(f, "group").map_err(|e| format!("from: {e}"))?,
+        index,
+        term,
+    }))
+}
+
+/// The `groups` of the versions from 4 on: at least one, each with its `group`, its `voters` and
+/// its `homes` as version 3 gives them, in the order of their IDs, no group twice and no home in
+/// two groups (a home is served by one group, §1.1.2), from version 13 of one lineage; and from
+/// version 13 each with its `lineage` and its `from`, which names a listed group of an earlier
+/// lineage.
+fn groups(j: &Json, version: u64) -> R<Vec<GroupSpec>> {
     let Json::Arr(items) = field(j, "groups")? else {
         return Err("\"groups\" is not an array".into());
     };
@@ -1918,10 +2233,23 @@ fn groups(j: &Json) -> R<Vec<GroupSpec>> {
             )));
         }
         let voters = uint(g, "voters").map_err(at)?;
-        let homes = homes(g).map_err(at)?;
+        let (lineage, from) = if version >= 13 {
+            (uint(g, "lineage").map_err(at)?, began(g).map_err(at)?)
+        } else if let Some(name) = ["lineage", "from"].iter().find(|n| g.get(n).is_some()) {
+            return Err(at(format!(
+                "\"{name}\", which version {version} of the format does not know (version 13)"
+            )));
+        } else {
+            (1, None)
+        };
+        if lineage == 0 {
+            return Err(at("\"lineage\" is 0: a lineage is numbered from 1".into()));
+        }
+        let homes = homes(g, from.is_some()).map_err(at)?;
         for h in &homes {
             if let Some(other) = out
                 .iter()
+                .filter(|o| o.lineage == lineage)
                 .find(|o| o.homes.iter().any(|x| x.home == h.home))
             {
                 return Err(at(format!(
@@ -1933,9 +2261,24 @@ fn groups(j: &Json) -> R<Vec<GroupSpec>> {
         }
         out.push(GroupSpec {
             group,
+            lineage,
+            from,
             voters,
             homes,
         });
+    }
+    for (n, g) in out.iter().enumerate() {
+        if let Some(f) = g.from
+            && !out
+                .iter()
+                .any(|o| o.group == f.group && o.lineage < g.lineage)
+        {
+            return Err(format!(
+                "groups[{n}]: group {} of lineage {} began from group {}, which is no listed group \
+                 of an earlier lineage",
+                g.group, g.lineage, f.group
+            ));
+        }
     }
     Ok(out)
 }
@@ -1945,15 +2288,15 @@ fn header(j: &Json) -> R<Header> {
         return Err("the header's \"format\" is not \"tessera-history\"".into());
     }
     let version = uint(j, "version")?;
-    if !(1..=12).contains(&version) {
+    if !(1..=13).contains(&version) {
         return Err(format!(
-            "the header's \"version\" is {version}, not 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 or 12"
+            "the header's \"version\" is {version}, not one from 1 to 13"
         ));
     }
     let p = field(j, "profile")?;
-    // Version 3 gives each home's in `homes`, and versions 4 to 11 each group's in `groups` (from
+    // Version 3 gives each home's in `homes`, and those from 4 on each group's in `groups` (from
     // version 5 whatever the run's shape, one home in one group included), and none of them has
-    // these; versions 1 and 2 have no `homes`, and only versions 4 to 11 have `groups`.
+    // these; versions 1 and 2 have no `homes`, and only those from 4 on have `groups`.
     if version >= 3 {
         let per = if version >= 4 {
             "of its \"groups\""
@@ -1994,8 +2337,14 @@ fn header(j: &Json) -> R<Header> {
         ));
     }
     let (operations, home, initial, homes, groups) = match version {
-        4.. => (String::new(), 0, Initial::Unknown, Vec::new(), groups(j)?),
-        3 => (String::new(), 0, Initial::Unknown, homes(j)?, Vec::new()),
+        4.. => {
+            let groups = groups(j, version)?;
+            (String::new(), 0, Initial::Unknown, Vec::new(), groups)
+        }
+        3 => {
+            let homes = homes(j, false)?;
+            (String::new(), 0, Initial::Unknown, homes, Vec::new())
+        }
         _ => {
             let operations = string(j, "operations")?;
             if operations == "shop-2" && version < 2 {
@@ -2357,8 +2706,18 @@ fn recipient(j: &Json, version: u64) -> R<Body> {
 /// home's key with `low` ≤ `high` (the format's 'Events'). Its `time` is for the reader. What the
 /// numbers and ranges must be of each other and of the header's first ranges, and the log's
 /// `rangeReservation` entries of them, is the oracle's to check, which names the event.
-fn reservation(j: &Json) -> R<Body> {
+/// From version 13 it names the `group` whose home it is.
+fn reservation(j: &Json, version: u64) -> R<Body> {
     let at = |e: String| format!("reservation: {e}");
+    let group = match (j.get("group"), version >= 13) {
+        (_, true) => Some(uint(j, "group").map_err(at)?),
+        (None, false) => None,
+        (Some(_), false) => {
+            return Err(at(format!(
+                "\"group\", which version {version} of the format does not know (version 13)"
+            )));
+        }
+    };
     let kind = match string(j, "what").map_err(at)?.as_str() {
         "oids" => RangeKind::Oids,
         "effectIds" => RangeKind::EffectIds,
@@ -2382,7 +2741,20 @@ fn reservation(j: &Json) -> R<Body> {
         range: range(j, "range")
             .map_err(at)?
             .ok_or_else(|| at("\"range\" is not [low, high], low <= high".into()))?,
+        group,
     })
+}
+
+/// Version 13: the `lineage` whose machine an `invoke` or a `fault` reached, always present; no
+/// version before knows it.
+fn lineage(j: &Json, what: &str, version: u64) -> R<Option<u64>> {
+    match (j.get("lineage"), version >= 13) {
+        (_, true) => Ok(Some(uint(j, "lineage")?)),
+        (None, false) => Ok(None),
+        (Some(_), false) => Err(format!(
+            "{what}'s \"lineage\", which version {version} of the format does not know (version 13)"
+        )),
+    }
 }
 
 fn event(j: &Json, version: u64) -> R<(u64, Option<u64>, Body)> {
@@ -2463,6 +2835,7 @@ fn event(j: &Json, version: u64) -> R<(u64, Option<u64>, Body)> {
                 attempt: ident(j, "attempt")?,
                 op,
                 home,
+                lineage: lineage(j, "an invocation", version)?,
             }
         }
         "reply" => Body::Reply {
@@ -2470,13 +2843,27 @@ fn event(j: &Json, version: u64) -> R<(u64, Option<u64>, Body)> {
             attempt: ident(j, "attempt")?,
             response: response(field(j, "response")?, version)
                 .map_err(|e| format!("response: {e}"))?,
+            beside: beside(field(j, "response")?, version).map_err(|e| format!("response: {e}"))?,
         },
         "dropped" => Body::Dropped {
             connection: uint(j, "connection")?,
             attempt: ident(j, "attempt")?,
         },
-        "fault" => Body::Fault,
-        "reservation" if version >= 6 => reservation(j)?,
+        "fault" => {
+            // A fault of the authority or of the test's own reaches no lineage's machine: `null`.
+            if version < 13 || j.get("lineage") != Some(&Json::Null) {
+                lineage(j, "a fault", version)?;
+            }
+            Body::Fault
+        }
+        "lineage" if version >= 13 => step(j)?,
+        "lineage" => {
+            return Err(format!(
+                "an event of kind \"lineage\", which version {version} of the format does not know \
+                 (version 13)"
+            ));
+        }
+        "reservation" if version >= 6 => reservation(j, version)?,
         "reservation" => {
             return Err(format!(
                 "an event of kind \"reservation\", which version {version} of the format does not \

@@ -5,20 +5,21 @@ the implementation"; TESSERA's decision T27): the oracle of §7.2 and the execut
 §7.8, in Rust, from the specification (`spec/TESSERA_foundation_specification.md`, edition 18's
 `spec/TESSERA-A1-edition-18.md`, and for the status answers 8 and 9 the port's edition MT-1,
 [edition.md](edition.md) §2, decision T40) and the history format
-([history-format.md](history-format.md), versions 1 to 12) alone. Its authors read no line of the
+([history-format.md](history-format.md), versions 1 to 13) alone. Its authors read no line of the
 Smalltalk. It lives in `crates/mt-conformance`:
 
 | File | What |
 |---|---|
 | `tests/tessera_support/json.rs` | a JSON reader of its own (ADR-007: no JSON crate) |
-| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 12, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
+| `tests/tessera_support/history.rs` | the format's JSON Lines, versions 1 to 13, into Rust values; malformed input, and what the history's version does not know, is an error naming its line |
 | `tests/tessera_support/tce.rs` | edition 18's `TCE-1` (R1), R2's values and R6's `KEY`, `BIND` and `QUERY` with their declared dependencies, for receipts (R7), read observations (R8) and retirements |
 | `tests/tessera_support/sha384.rs` | edition 18's `H` (R0), SHA-384, for the digests of keys, bindings and queries |
 | `tests/tessera_support/oracle.rs` | the oracle of §7.2 for one home and `stock-1` or `shop-1`, in version 3 for each home of the group and the log that binds them, in version 4 for each group's log, in version 5 each completion's dependency set, in version 6 the identity authority's reservations as events, in version 7 the closure of a certified range of sessions, in version 8 the compaction of a run of sessions to a retired range with its record of dispositions, in version 9 the refusal `OutboxBacklogExceeded` and `stock-1`'s `replenish:reorderingBelow:`, in version 10 `stock-1`'s `sellOneFor:andOneFor:`, and in version 12 the price list's `c + 1` objects |
 | `tests/tessera_support/oracle/outbox.rs` | version 9's outbox lifecycle against the test journal and the test recipient, over the whole history (§6.4.1, §6.4.2, §6.4.5), the associations of keys that own several items (version 10; L1607 to L1609), a journal that does not know an item (version 11; L1627, L1631), and a call to the recipient by the attempt it was sent under and the time it was sent (version 12; L1613, L1631, L1649, L1651) |
+| `tests/tessera_support/oracle/lineages.rs` | version 13: a history of several recovery lineages, each judged with what its groups inherited, what a restored home may say of an earlier one's keys, the proofs, what stands beside an answer, and the identity authority's steps (§6.4.3, §6.4.4, §1.4, §2.3) |
 | `tests/tessera_support/oracle/shop2.rs` | `shop-2`: the shelves each home's log publishes, in every group, and what a turn or a query that reaches them gives (§1.1.3, §1.1.4, §1.2), with version 6's `republish:` and version 12's requests `countOf:`, `enqueueMany:` and `keepItems:` |
 | `tests/tessera_oracle.rs` | the oracle on the fixtures, and on a directory of gate histories |
-| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-v5-*` for version 5's, `*-v6-*` for version 6's, `*-v7-*` for version 7's, `*-v8-*` for version 8's, `*-v9-*` for version 9's, `*-v10-*` for version 10's, `*-v11-*` for version 11's, `*-v12-*` for version 12's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
+| `tests/fixtures/tessera/` | one small history per case (`a-*` accepted, `r-*` rejected, `m-*` refused by the reader; `*-v2-*` for the checks version 2 adds, `*-v3-*` for version 3's, `*-v4-*` for version 4's and `shop-2`, `*-v5-*` for version 5's, `*-v6-*` for version 6's, `*-v7-*` for version 7's, `*-v8-*` for version 8's, `*-v9-*` for version 9's, `*-v10-*` for version 10's, `*-v11-*` for version 11's, `*-v12-*` for version 12's, `*-v13-*` for version 13's, `*-shop-1*` for `shop-1`, `*-stale-*` for stale reads), written by `generate.py`; `gate/` holds gate runs' histories as they were written |
 | `tests/tessera_model.rs` | the executable model of §7.8 for 0a, on `stateright` |
 | `tests/tessera_staging_model.rs` | the executable model of §7.8's staging progress (L2821–L2842) and its staging faults, on `stateright` (TM5) |
 | `tests/tessera_query_model.rs` | the executable model of §7.8's queries with declared dependencies and the joined query after a publication (L2839, L2840) and their faults, on `stateright` (TM5) |
@@ -57,7 +58,9 @@ version 11, a journal that does not know an item, which its home takes to `Unres
 (TESSERA v1.6's third draft, §6.4.1 L1627 to L1631; below, 'A journal that does not know an
 item'); and from TM6's slice 6o, with version 12, the attempt each call to the recipient was sent
 under and when (§6.4.2 L1649), and three more requests of `shop-2`, one with up to sixteen effects
-(Appendix A L3336; below, 'The attempt a call was sent under').
+(Appendix A L3336; below, 'The attempt a call was sent under'); and from TM9, with version 13, a
+group restored from a backup in a new recovery lineage while the old one may still run (§6.4.3,
+§6.4.4, §2.3; below, 'Several lineages').
 A history whose `operations` names another specification, or a home of one, is refused as
 unsupported: the oracle cannot compute its results again (§7.2, L2144).
 
@@ -156,7 +159,7 @@ recorded part is taken, and what the specification fixes of it is checked.
   below). Its disposition is `HadAdmissions` exactly when a key of the session completed at the
   home (§1.5 'The disposition of a compacted session'). No key is admitted under a closed session
   (§1.5 'Closing a session'). Condition 3 concerns merges, which the profile disables, and
-  condition 5 a restored home, which the format does not have.
+  condition 5 a restored home, which only version 13 has (below, 'Several lineages').
 - **The ledger of elapsed time** (version 2; §1.5 'Ticks', 'Credited time'): every tick, a `tick`
   or the tick an `inclusion` carries, has a committed position below its own index (its leader
   takes the position as it proposes the tick); within one term the readings do not decrease (one
@@ -193,8 +196,8 @@ recorded part is taken, and what the specification fixes of it is checked.
   query's result against the state at the revision it names, which the committed log holds (a
   revision committed and applied, from the log's first), in the header's timeline; with a minimum
   position, in its lineage and timeline at a revision no lower than its revision; and every `stale`
-  answer of a history names one lineage (the run restores nothing). A `queryFailed` or
-  `mutationRequiresRequest` is the query's answer at some revision the log holds, no lower than the
+  answer of a history names one lineage (before version 13 a run restores nothing). A `queryFailed`
+  or `mutationRequiresRequest` is the query's answer at some revision the log holds, no lower than the
   minimum; a minimum of another timeline is answered `noCachedValue`. A stale read stores nothing: a
   query that would store gets `mutationRequiresRequest`, never a result; and no logged observation
   is taken to answer a stale read. `noCachedValue` and `unavailable` say nothing of the state and
@@ -334,8 +337,8 @@ header lists; the log is one sequence of indices, with one term at each index an
 decreasing, and an entry (a batch) carries transitions of one home (§1.2 'Home batches'); no OID is
 published, and no effect ID recorded, by two homes (§1.1.1: no ID is allocated twice across homes,
 the identity authority's ranges are disjoint; §1.1.2: an object belongs to the one home whose
-commit published it); and the stale reads of the whole history name one recovery lineage. In
-`stock-1` and `shop-1` a send to an object that another home published (a receiver of another home)
+commit published it); and the stale reads of the whole history name one recovery lineage (before
+version 13). In `stock-1` and `shop-1` a send to an object that another home published (a receiver of another home)
 is §1.1.4's and refused as unsupported, unless it is recorded `NotYetPublished` or `ObjectGone`
 naming that home, which the other home's log decides (above, 'Rejections naming another home');
 `shop-2`'s sends to other homes' objects are decided (below).
@@ -794,7 +797,8 @@ changes, `journal` for the journal's calls and answers, `recipient` for the disp
   accepted from `dispatching` under the same attempt.
 - The content of a registration beyond its effect IDs (the binding, result evidence and
   committed-transition evidence of L1607), the dispatch mode an item records and its never being
-  re-targeted (§6.4.5 L1789), and the fences of a restoration (§6.4.3; the format has none).
+  re-targeted (§6.4.5 L1789), and the fences of a restoration (§6.4.3; from version 13 below,
+  'Several lineages').
 - The quotas and each item's charge (§2.4 L1031, §7.3 item 1), beyond the empty outbox above.
 - Progress: that items are registered once the journal recovers, from the item alone (§7.3 step 8),
   dispatched, resolved and compacted, and that effect-producing admission resumes (§7.3 item 4,
@@ -1139,6 +1143,168 @@ with `MutationRequiresRequest` from version 12 also at `c` = 0, where it publish
 - That `keepItems:` publishes a list and items (no operation reads them), and the detail of
   `countOf:`'s rejection.
 
+## Several lineages (version 13)
+
+**Version 13** (TM9; the format's 'What version 13 changes from version 12') tells a restoration: a
+group that began, in a new recovery lineage, with the state that another had at a position of its
+log, while the old one may go on. The specification is TESSERA v1.6's §6.4.3, §6.4.4, §1.4 ('What a
+restored table does not determine', the rules of the outcome decision, 'Across restoration'), §2.3
+('Across a restoration'), §1.5 and §1.1.1, with §7.6's cases; and beyond it what the administrator
+decided for the edition after 18: findings 42 to 50, cited here by number, and the record `LATE`.
+The reader refuses in versions 1 to 12 what version 13 adds: a group's `lineage` and `from`, the
+`lineage` of an `invoke` and a `fault`, the `group` of a `reservation`, the event `lineage`, the
+six `sessionControl` records, `lineages` and `late` beside an answer, and the reason
+`Unreconciled`. A history of versions 5 to 12 written as version 13, all of lineage 1, gets the
+verdict it has (`a_history_of_one_lineage_is_judged_as_before_version_13`).
+
+**How a history of several lineages is judged** (`oracle/lineages.rs`). The history holds the whole
+committed log of every group, so what each lineage carried out is known. Each lineage is judged by
+itself, the earliest first, as a history of version 12 is: its homes' logs are what they inherited,
+up to the position, followed by the lineage's own entries, and its deliveries are those that
+reached its machines. Everything above therefore holds of a restored home with no rule of its own:
+its revisions go on, a key that the backup holds is answered with its receipt from an observation
+of the new lineage, results follow from the state of the backup, a kept state and an object's
+version are those of the position, and what was retired, compacted or credited stays so. What an
+entry of the inherited part breaks is found in the lineage that wrote it, and there alone. Four
+things do not go on (§1.1.1, §1.5, §6.4.4): the allocation, whose reservations and blocks are the
+new lineage's; the ledger's last tick, so that the first tick credits nothing ("the time between a
+backup and its restoration is not credited"); the completeness of the table; and the home's `fence`
+and `inService`.
+
+**When something was said.** An entry's `seq` bounds its commit from above only, and most histories
+hold every entry at their end. What a home may say at a time is therefore judged by the authority's
+events: before the event `fenced` that a lineage took the place after, its homes hold no `fence`,
+and before its `inService` event none is in service. In between the authority's event and the
+home's own entry the history shows nothing of a refusal or an unknown outcome, and either is taken.
+An answer that names a position is judged by the log besides.
+
+What the oracle rejects, by the check's name:
+
+- **`header`**: a `from` whose position the named group's log does not hold; an `initial` that is
+  `null` where that group had not created the home by the position, or not `null` where it had;
+  another operation specification than the home ran before. The rest of the history is then not
+  judged.
+- **`lineage`**, the authority's steps (§6.4.3, the procedure's steps 2 and 6; §6.4.1): a fence of
+  a lineage that does not serve, so of one fenced before, or that an earlier one replaces; a
+  session fence below the one before ("only increases"); a return to service of another lineage
+  than the one that took the last one's place, or a second one. And an old lineage that serves
+  after a later one's `inService`, when "no machine of an earlier lineage holds a lease": an
+  authoritative answer to a delivery invoked after it, and a completion no delivery of which could
+  have run before it. An answer that comes late to a delivery invoked before is taken (§6.4.3: "A
+  response already ordered before fencing may arrive afterward").
+- **`fence`**, the home's `fence` (step 3; finding 49): one that is not of its lineage, whose
+  `fences` are not every fence of the authority before it, whose ranges are not the header's, whose
+  `new` is wrong, that is seen before the authority's event, or that comes a second time and
+  advances the home; any entry of the home before it but a tick, a checkpoint's control and a
+  `noOp`, and at a home that begins in the lineage its blocks and its creation; an answer other
+  than `outcomeUnknown` and `unavailable` before the authority fenced the lineage before
+  ("diagnostic access included"); a stale read at a revision below it, or one that fails so at none
+  from it on; and any of the six records in a lineage that no restoration began.
+- **`service`**, the home's `inService` (steps 4 and 6; finding 44): one of another lineage, seen
+  before the authority's event or without one, or that advances the home a second time; a
+  completion, a status or a read observed before it; an authoritative answer before the authority's
+  event; a refusal with another reason than `Unreconciled` before it, to a request under a session
+  of the home's own lineage; and `Unreconciled` to a lookup, or at a home that was never restored.
+- **`fenced-session`** (§6.4.3 'The session fence', §6.4.1): a key admitted in another lineage than
+  the one that issued its session. A session up to a fence and above the one before is of the
+  fenced lineage, and one above the last of the lineage that serves.
+- **`duplicate-application`**: a key that ran in an earlier lineage runs again, also where the
+  backup does not show it (§1.4; the state the backup shows is the existing rule's).
+- **`fenced-incomplete`** (§1.4 'What a restored table does not determine', rules 4 to 6; §6.4.4):
+  of a key whose session is at or below the fence, with no completion, retirement or compaction at
+  the home, no proof that names it and no `complete` of this lineage that covers its session, a
+  logged status observation, or an answer `closedSession` or `unrecorded`. A closure that the home
+  had committed before the backup does not help it, nor a `complete` that the backup holds, which
+  the home records again; a proof for one key that the backup holds does. And `notAdmitted`, or
+  `bindingNotRetained`, to any delivery under a session at or below the fence that no `complete`
+  covers, whatever the restored state holds of its key ('Shedding before the slot').
+- **`compaction`**: a session of a run, or one compacted alone, for which the table is not complete
+  (§1.5, condition 5).
+- **`proof`** (§6.4.4): each proof is checked against the whole log of the lineage it names as
+  issuer, the entries after the backup and after the fence among them. A `complete` whose runs hold
+  a session that the issuer did not issue, or under which it completed a key that the home lacks; a
+  `notAdmitted` of a key that ran, or under another session than the key's; a `late` of a key that
+  the issuer did not complete, that the home holds already, or whose outcome, binding digest,
+  effect IDs or receipt are not that completion's; a `decided` of a key that no `late` names.
+  Whether the evidence was such that reconciliation could give the proof is not in the history: a
+  true one is taken.
+- **`denial`** (§1.4 'Across restoration'; §6.4.4): `closedSession`, `unrecorded`, or
+  `sessionRetired` with `noAdmissions`, as an answer or in a logged observation, of a key that an
+  earlier lineage completed, and the last of any key under a session of which it completed one. It
+  comes before the others: a request that was carried out is denied, whatever the home had proved.
+- **`receipt`**: a receipt that is not, byte for byte, the one that a machine of an earlier lineage
+  gave of the key; one of a key found late that does not name the revision it had then.
+- **`answer-lineages`** (finding 48): `lineages` other than the lineage that completed the request
+  and the machine's, `null` and the machine's beside a read; none at a restored home; any at a home
+  of the first lineage.
+- **`late`** (finding 43): `late` other than the canonical bytes of `LATE = [51, KEY, lineage,
+  H(TCE(record)), [servingLineage, homeRevision]]` where the home's log holds a `late` entry of the
+  key, computed again from it, and other than `null` where it holds none; after the key's
+  retirement too. The record is the receipt beside a commit and `REJ` beside a rejection. The
+  answer's `revision` is the entry's (check `response`).
+- **`reservation`** and **`allocation`** (§1.1.1): a range reserved to a home in one lineage that
+  overlaps one of an earlier lineage, by the header (found at the `fence` that installs it) or by
+  an event; a block outside the ranges of the lineage; an OID or an effect ID that comes from no
+  block of the lineage, or that an earlier one gave out.
+- **`spent`**: an OID in a range of an earlier lineage that the home's inherited state holds, and
+  under which nothing is published, is `ObjectGone` in the new one, at the home and as another home
+  names it (§1.1.1: "it lies in a range of an allocation incarnation that has been abandoned").
+- **`stale-read`** (§2.3): a stale read's `lineage` is the machine's, and a minimum position of
+  another lineage is answered `noCachedValue`.
+- **`outbox`**: a restored group's outbox begins with the items that the other's held at the
+  position, each in its state there; a change that names an item enqueued afterwards, a late
+  finding's effect among them ("held here and never dispatched"), names none of the group's.
+- **`restored-dispatch`** (§6.4.1 L1637): an `authorize` answered `authorized` after the first
+  return to service. "No instruction is dispatched after" a restoration, "neither an instruction
+  that the restored lineage commits, nor one that the old lineage registered", until an edition
+  defines what orders instructions across one.
+- **`delivery`**, **`log-order`**: an `invoke` of a lineage and home that the header does not list;
+  a connection number that reaches machines of two lineages; a restored group whose first entry
+  does not stand at the index after the position's, or in a lower term.
+
+A `late` entry changes no state, which the results after it show: a home that applied the change
+gives other ones, and they are rejected as any wrong result is.
+
+**What is accepted with a note.**
+
+- A `compactRange` within what the `fence` closed and no `closeRange` covers (check `compaction`):
+  the authority closed every session up to the fence as it recorded it (§6.4.3 step 2), so the
+  certified coverage's purpose is met, and the format names the `closeRange` entries alone.
+- `Unreconciled` after the home had answered from its strict history (`service`): only a machine
+  that does not know it can say so.
+- A second `decided` of one key (`proof`).
+- A call to the recipient sent after the return to service under an attempt authorized before
+  (`restored-dispatch`): "Fencing is not recall" (§6.4.3).
+
+**What is not decided, and why.**
+
+- What a home said between the authority's `fenced` and its own `fence`, or between the authority's
+  `inService` and its own, where the answer names no position: no entry has a time.
+- Whether a `redirect`, `malformed` or `unauthorized` before the `fence` is an answer in the sense
+  of finding 49. Each says that the delivery was none of the home's, and is taken.
+- An observation of publication between the `fence` and the `inService`. Step 4 permits "only
+  explicitly diagnostic or stale access" and speaks of the home's callers; such an observation
+  answers other homes, and what they decide on it is judged at them. So also the home's control
+  entries there.
+- An OID in a range that an earlier lineage's home got after the backup, or in a lineage that the
+  backup does not come from: the format calls "everything reserved to it in an earlier one" spent,
+  and §1.1.1 makes spent "a function of the committed prefix", which does not hold such a range.
+  Either reason is taken.
+- What evidence a proof rested on, which voters were read, and whether a key left `outcomeUnknown`
+  could have been proved: §6.4.4's rules for what a recovered log shows are
+  `tessera_verdict_model.rs`'s. `outcomeUnknown` is always taken.
+- Whether a key found late may be retired before a person has `decided`: §1.5's conditions do not
+  ask for it, and the retirement is judged by them alone.
+- A home that begins in a later lineage. Whether it was "never restored" and so writes no `lineages`:
+  it may write none, or the right ones. In a group whose `from` is `null` the format has it write none
+  of the six records ("in a restored group alone"), and §6.4.3 has it record the fence "at
+  `HomeCreate`": it is taken to hold the fence from its creation on, unless its log has the records,
+  which are then judged. In a restored group it writes them as every home there.
+- Which lineage's leader made a call to the journal or the recipient: their events name a home and
+  no lineage.
+- That a `complete` or a `late` that was due was committed, and when: no progress obligation of
+  reconciliation is one the history shows.
+
 ## What the fixtures cover
 
 The fixtures cover L2148, L2149, L2150, L2151–L2159, L2161 and L2162, §7.2's requirements
@@ -1442,6 +1608,18 @@ list, with the root unchanged, and an item read as immutable; a price list of `c
 12 and of `c + 1` in version 11; the three requests in version 11; and the reader's refusal of
 `attempt` and of `sent` in version 11, of a version 12 event without either, and of one sent later
 than handled, and of a `finding` missing, in version 11, and with `another`.
+
+For version 13 (TM9) they cover a group restored while the old one goes on, commits between the
+fence and the end of its lease, and gives a late answer; what reconciliation finds, by a late
+commit, a late rejection, a proof for one key and proofs for sessions, through retirement and
+compaction; a restoration of the second lineage's backup and one of the first's again; a home that
+begins in the later lineage, in a restored group and in one that began with nothing; a `fence` and
+an `inService` again, and a backup that ends at one; the OIDs of abandoned ranges; one item in the
+outboxes of two lineages, and a call that the old leader sends late; and an object that a shop
+keeps and its lineage has not. The seeded defects are one for each rule of 'Several lineages', each
+rejected once and at the event that breaks it (`v13_each_rejection_is_its_own`). Each rule was then
+taken out of the checker, one at a time, and a fixture noticed every one (128 breaks).
+
 
 ## What the model checks
 
@@ -1964,8 +2142,7 @@ been rebuilt, which the evidence does not show once it is over.
   once in each tick interval, and one for each event a delay runs from, are progress obligations;
   the header does not carry the tick interval, and the checker checks only what a tick in the log
   may credit.
-- `FencedIncomplete` (L2160) needs restoration, a separate gate (§7.1), and abandoned allocation
-  incarnations, which spend a range, do not appear in the format.
+- **Several lineages** (version 13): what 'Several lineages' above lists as not decided.
 - Of declared dependencies, outside `shop-2`: what one allows a turn to read and sends and queries
   to another home's objects (refused as unsupported); in every specification their staging (a
   refusal `UnstagedDependency` or `LimitExceeded(stagedBytes)` stands outside the order), the

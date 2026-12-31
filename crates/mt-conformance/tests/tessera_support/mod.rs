@@ -6,7 +6,7 @@
 //! on what assumptions, and how to run it on a directory of histories.
 //!
 //! - [`json`]: a JSON reader of its own (ADR-007);
-//! - [`history`]: the format's JSON Lines, versions 1 to 12, into Rust values, malformed input an
+//! - [`history`]: the format's JSON Lines, versions 1 to 13, into Rust values, malformed input an
 //!   error naming the line; the operation specifications `stock-1`, `shop-1` and `shop-2`;
 //! - [`tce`]: edition 18's canonical encoding, for receipts and the digests of keys, bindings
 //!   (with their declared dependencies) and queries (R1, R2, R6, R7);
@@ -26,7 +26,8 @@
 //!   L1609); in version 11 a journal that no longer knows an item, and the home's
 //!   `UnresolvedDelivery` of it (§6.4.1 L1627, L1631); in version 12 each call to the recipient by
 //!   the attempt it was sent under and the time it was sent (§6.4.2 L1649), and `shop-2`'s
-//!   `countOf:`, `enqueueMany:` and `keepItems:` as requests.
+//!   `countOf:`, `enqueueMany:` and `keepItems:` as requests; in version 13 a group restored from a
+//!   backup in a new recovery lineage, beside the one it began from (§6.4.3, §6.4.4, §1.4, §2.3).
 
 #![allow(dead_code)]
 

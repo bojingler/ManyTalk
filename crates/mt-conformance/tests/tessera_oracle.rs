@@ -21,9 +21,10 @@
 //! (`*-v10-*`, slice tessera-checker-v10) for version 10's two sales in one request and a key
 //! whose association holds two items (§6.4.1 L1607 to L1609, §7.6 L2674 and L2675),
 //! (`*-v11-*`, slice tessera-checker-v11) for version 11's journal that does not know an item
-//! (§6.4.1 L1627, L1631), and (`*-v12-*`, slice tessera-checker-v12) for version 12's attempt
+//! (§6.4.1 L1627, L1631), (`*-v12-*`, slice tessera-checker-v12) for version 12's attempt
 //! and time of sending of a call to the recipient (§6.4.2 L1649, L1651) and `shop-2`'s three
-//! requests; each test asserts that
+//! requests, and (`*-v13-*`, TM9) for version 13's groups of several recovery lineages (§6.4.3,
+//! §6.4.4, §1.4, §2.3); each test asserts that
 //! the oracle accepts it, or rejects it naming the check and the event
 //! (`seq`) the case states, and for an `m-*` history that the reader refuses it naming its line.
 //! `generate.py` beside them writes them (receipts need edition 18's encoding). `gate/` holds
@@ -316,6 +317,32 @@ accept! {
     v12_price_list: "a-v12-price-list.jsonl",
     v12_price_list_of_shop_1: "a-v12-price-list-of-shop-1.jsonl",
     v11_price_list: "a-v11-price-list.jsonl",
+
+    // Version 13 (TM9; TESSERA v1.6 §6.4.3, §6.4.4, §2.3, §1.4; findings 42 to 50): a group restored
+    // from a backup in a new lineage while the old one goes on; what reconciliation finds; two
+    // restorations in a row, from the second lineage's backup and from the first's; a home that
+    // begins in the later lineage; a fence and an inService again; the OIDs of an abandoned range;
+    // one item in the outboxes of two lineages; and what a shop keeps of an object that its
+    // lineage has not.
+    v13_restored: "a-v13-restored.jsonl",
+    v13_reconciled: "a-v13-reconciled.jsonl",
+    v13_proof_for_one_key: "a-v13-proof-for-one-key.jsonl",
+    v13_late_rejection: "a-v13-late-rejection.jsonl",
+    v13_restored_twice: "a-v13-restored-twice.jsonl",
+    v13_first_backup_again: "a-v13-first-backup-again.jsonl",
+    v13_new_home: "a-v13-new-home.jsonl",
+    v13_again_changes_nothing: "a-v13-again-changes-nothing.jsonl",
+    v13_abandoned_oids: "a-v13-abandoned-oids.jsonl",
+    v13_outbox_of_two_lineages: "a-v13-outbox-of-two-lineages.jsonl",
+    v13_shop_2_kept: "a-v13-shop-2-kept.jsonl",
+    v13_retried_across_observations_in_a_row: "a-v13-retried-across-observations-in-a-row.jsonl",
+    v13_new_group: "a-v13-new-group.jsonl",
+    v13_backup_at_an_idle_fence: "a-v13-backup-at-an-idle-fence.jsonl",
+    v13_compacted_on_the_fence: "a-v13-compacted-on-the-fence.jsonl",
+    v13_decided_twice: "a-v13-decided-twice.jsonl",
+    v13_unreconciled_after_service: "a-v13-unreconciled-after-service.jsonl",
+    v13_sent_after_service: "a-v13-sent-after-service.jsonl",
+    v13_old_leader_sends_late: "a-v13-old-leader-sends-late.jsonl",
 }
 
 reject! {
@@ -819,6 +846,136 @@ reject! {
     v11_count_of_request: "r-v11-count-of-request.jsonl" => Unsupported at 4,
     v11_enqueue_many: "r-v11-enqueue-many.jsonl" => Unsupported at 4,
     v11_keep_items: "r-v11-keep-items.jsonl" => Unsupported at 4,
+
+    // Version 13. The identity authority's steps (§6.4.3, §6.4.1), and a machine of a fenced
+    // lineage that answers or runs a key once a later one is in service.
+    v13_fence_falls: "r-v13-fence-falls.jsonl" => Lineage at 17,
+    v13_fenced_twice: "r-v13-fenced-twice.jsonl" => Lineage at 17,
+    v13_service_of_a_fenced_lineage: "r-v13-service-of-a-fenced-lineage.jsonl" => Lineage at 14,
+    v13_old_lineage_answers_after_service: "r-v13-old-lineage-answers-after-service.jsonl" => Lineage at 19,
+    v13_old_lineage_runs_after_service: "r-v13-old-lineage-runs-after-service.jsonl" => Lineage at 18,
+
+    // Version 13. The home's fence (§6.4.3 step 3; §7.6 L2688, finding 49): what it holds, and
+    // what comes before it.
+    v13_fence_not_the_authoritys: "r-v13-fence-not-the-authoritys.jsonl" => Fence at 13,
+    v13_fence_leaves_a_lineage_out: "r-v13-fence-leaves-a-lineage-out.jsonl" => Fence at 18,
+    v13_fence_new_at_a_restored_home: "r-v13-fence-new-at-a-restored-home.jsonl" => Fence at 13,
+    v13_fence_with_other_ranges: "r-v13-fence-with-other-ranges.jsonl" => Fence at 13,
+    v13_fence_before_the_authoritys: "r-v13-fence-before-the-authoritys.jsonl" => Fence at 12,
+    v13_entry_before_the_fence: "r-v13-entry-before-the-fence.jsonl" => Fence at 13,
+    v13_refused_before_the_fence: "r-v13-refused-before-the-fence.jsonl" => Fence at 13,
+    v13_stale_before_the_fence: "r-v13-stale-before-the-fence.jsonl" => Fence at 15,
+
+    // Version 13. The return to service (§6.4.3 steps 4 and 6; finding 44).
+    v13_in_service_before_the_authority: "r-v13-in-service-before-the-authority.jsonl" => Service at 14,
+    v13_in_service_never_declared: "r-v13-in-service-never-declared.jsonl" => Service at 14,
+    v13_in_service_again_advances: "r-v13-in-service-again-advances.jsonl" => Service at 17,
+    v13_admitted_before_service: "r-v13-admitted-before-service.jsonl" => Service at 17,
+    v13_observed_before_service: "r-v13-observed-before-service.jsonl" => Service at 16,
+    v13_answered_before_the_authority: "r-v13-answered-before-the-authority.jsonl" => Service at 15,
+    v13_shed_before_service: "r-v13-shed-before-service.jsonl" => Service at 15,
+    v13_unreconciled_lookup: "r-v13-unreconciled-lookup.jsonl" => Service at 15,
+    v13_unreconciled_at_the_first_lineage: "r-v13-unreconciled-at-the-first-lineage.jsonl" => Service at 13,
+
+    // Version 13. What runs: once across lineages (§1.4), under a session of its own lineage
+    // (§6.4.3, §6.4.1), on the state of the backup, which a late finding leaves as it is (finding
+    // 43).
+    v13_runs_twice: "r-v13-runs-twice.jsonl" => DuplicateApplication at 18,
+    v13_old_session_admitted: "r-v13-old-session-admitted.jsonl" => FencedSession at 18,
+    v13_old_session_admitted_when_complete: "r-v13-old-session-admitted-when-complete.jsonl" => FencedSession at 20,
+    v13_later_session_in_the_old_lineage: "r-v13-later-session-in-the-old-lineage.jsonl" => FencedSession at 15,
+    v13_state_beyond_the_position: "r-v13-state-beyond-the-position.jsonl" => Outcome at 18,
+    v13_late_changes_the_state: "r-v13-late-changes-the-state.jsonl" => Observation at 20,
+
+    // Version 13. What a restored home does not know (§1.4 'What a restored table does not
+    // determine', rules 4 to 6; §6.4.4; §1.5, condition 5).
+    v13_unknown_key_observed_closed: "r-v13-unknown-key-observed-closed.jsonl" => Incomplete at 18,
+    v13_unknown_key_answered_closed: "r-v13-unknown-key-answered-closed.jsonl" => Incomplete at 18,
+    v13_unknown_key_unrecorded: "r-v13-unknown-key-unrecorded.jsonl" => Incomplete at 18,
+    v13_closed_before_the_backup: "r-v13-closed-before-the-backup.jsonl" => Incomplete at 10,
+    v13_shed_under_the_fence: "r-v13-shed-under-the-fence.jsonl" => Incomplete at 18,
+    v13_shed_after_a_proof_for_one_key: "r-v13-shed-after-a-proof-for-one-key.jsonl" => Incomplete at 19,
+    v13_complete_in_the_backup: "r-v13-complete-in-the-backup.jsonl" => Incomplete at 25,
+    v13_incomplete_run_compacted: "r-v13-incomplete-run-compacted.jsonl" => Compaction at 26,
+    v13_incomplete_session_compacted: "r-v13-incomplete-session-compacted.jsonl" => Compaction at 21,
+    v13_range_leaves_out_the_late: "r-v13-range-leaves-out-the-late.jsonl" => Disposition at 32,
+
+    // Version 13. Proofs (§6.4.4): true of the issuing lineage's whole log, and about a session of
+    // it.
+    v13_complete_lacks_a_completion: "r-v13-complete-lacks-a-completion.jsonl" => Proof at 17,
+    v13_complete_by_the_later_lineage: "r-v13-complete-by-the-later-lineage.jsonl" => Proof at 27,
+    v13_complete_beyond_the_fence: "r-v13-complete-beyond-the-fence.jsonl" => Proof at 18,
+    v13_complete_by_the_serving_lineage: "r-v13-complete-by-the-serving-lineage.jsonl" => Proof at 17,
+    v13_not_admitted_but_ran: "r-v13-not-admitted-but-ran.jsonl" => Proof at 17,
+    v13_not_admitted_of_another_session: "r-v13-not-admitted-of-another-session.jsonl" => Proof at 19,
+    v13_not_admitted_by_a_lineage_without_the_session: "r-v13-not-admitted-by-a-lineage-without-the-session.jsonl" => Proof at 27,
+    v13_late_never_completed: "r-v13-late-never-completed.jsonl" => Proof at 17,
+    v13_late_in_the_state: "r-v13-late-in-the-state.jsonl" => Proof at 17,
+    v13_late_with_another_outcome: "r-v13-late-with-another-outcome.jsonl" => Proof at 17,
+    v13_late_with_another_binding: "r-v13-late-with-another-binding.jsonl" => Proof at 17,
+    v13_late_without_its_effect: "r-v13-late-without-its-effect.jsonl" => Proof at 17,
+    v13_late_with_another_receipt: "r-v13-late-with-another-receipt.jsonl" => Proof at 16,
+    v13_late_receipt_not_the_one_given: "r-v13-late-receipt-not-the-one-given.jsonl" => Proof at 17,
+    v13_late_by_another_lineage: "r-v13-late-by-another-lineage.jsonl" => Proof at 16,
+    v13_decided_of_no_finding: "r-v13-decided-of-no-finding.jsonl" => Proof at 17,
+
+    // Version 13. What an earlier lineage carried out or gave, denied or changed (§1.4 'Across
+    // restoration').
+    v13_committed_request_denied: "r-v13-committed-request-denied.jsonl" => Denial at 18,
+    v13_committed_request_answered_closed: "r-v13-committed-request-answered-closed.jsonl" => Denial at 18,
+    v13_session_answered_without_admissions: "r-v13-session-answered-without-admissions.jsonl" => Denial at 18,
+    v13_receipt_changed_across: "r-v13-receipt-changed-across.jsonl" => Receipt at 19,
+
+    // Version 13. What stands beside an answer (§2.3; findings 43 and 48).
+    v13_answer_without_lineages: "r-v13-answer-without-lineages.jsonl" => AnswerLineages at 21,
+    v13_answer_names_the_serving_lineage_twice: "r-v13-answer-names-the-serving-lineage-twice.jsonl" => AnswerLineages at 21,
+    v13_read_names_the_old_lineage: "r-v13-read-names-the-old-lineage.jsonl" => AnswerLineages at 19,
+    v13_first_lineage_names_lineages: "r-v13-first-lineage-names-lineages.jsonl" => AnswerLineages at 14,
+    v13_late_missing: "r-v13-late-missing.jsonl" => Late at 21,
+    v13_late_names_the_old_revision: "r-v13-late-names-the-old-revision.jsonl" => Late at 21,
+    v13_late_beside_a_restored_key: "r-v13-late-beside-a-restored-key.jsonl" => Late at 21,
+    v13_retired_without_late: "r-v13-retired-without-late.jsonl" => Late at 25,
+    v13_late_rejection_over_the_receipt: "r-v13-late-rejection-over-the-receipt.jsonl" => Late at 23,
+
+    // Version 13. Allocation (§1.1.1), elapsed time (§1.5) and the log.
+    v13_block_of_the_abandoned_range: "r-v13-block-of-the-abandoned-range.jsonl" => Reservation at 16,
+    v13_effect_of_the_abandoned_block: "r-v13-effect-of-the-abandoned-block.jsonl" => Allocation at 18,
+    v13_range_given_again: "r-v13-range-given-again.jsonl" => Reservation at 13,
+    v13_event_reserves_an_old_range: "r-v13-event-reserves-an-old-range.jsonl" => Reservation at 17,
+    v13_abandoned_oid_not_yet_published: "r-v13-abandoned-oid-not-yet-published.jsonl" => Spent at 18,
+    v13_time_across_the_restoration: "r-v13-time-across-the-restoration.jsonl" => Retirement at 14,
+    v13_begins_at_another_index: "r-v13-begins-at-another-index.jsonl" => LogOrder at 13,
+
+    // Version 13. Deliveries (the format), stale reads (§2.3) and effects (§6.4.1 L1637; finding
+    // 43).
+    v13_connection_of_two_lineages: "r-v13-connection-of-two-lineages.jsonl" => Delivery at 17,
+    v13_lineage_not_listed: "r-v13-lineage-not-listed.jsonl" => Delivery at 12,
+    v13_stale_names_the_old_lineage: "r-v13-stale-names-the-old-lineage.jsonl" => StaleRead at 18,
+    v13_stale_at_the_old_lineages_position: "r-v13-stale-at-the-old-lineages-position.jsonl" => StaleRead at 18,
+    v13_late_effect_in_the_outbox: "r-v13-late-effect-in-the-outbox.jsonl" => Outbox at 17,
+    v13_late_effect_authorized: "r-v13-late-effect-authorized.jsonl" => RestoredDispatch at 20,
+    v13_dispatch_after_the_restoration: "r-v13-dispatch-after-the-restoration.jsonl" => RestoredDispatch at 22,
+
+    // Version 13, more of the same.
+    v13_fenced_by_an_earlier_lineage: "r-v13-fenced-by-an-earlier-lineage.jsonl" => Lineage at 17,
+    v13_service_declared_twice: "r-v13-service-declared-twice.jsonl" => Lineage at 17,
+    v13_fence_in_the_first_lineage: "r-v13-fence-in-the-first-lineage.jsonl" => Fence at 12,
+    v13_fence_again_advances: "r-v13-fence-again-advances.jsonl" => Fence at 14,
+    v13_in_service_of_another_lineage: "r-v13-in-service-of-another-lineage.jsonl" => Service at 15,
+    v13_abandoned_oid_at_another_home: "r-v13-abandoned-oid-at-another-home.jsonl" => Spent at 21,
+    v13_stale_failure_at_the_old_lineages_position: "r-v13-stale-failure-at-the-old-lineages-position.jsonl" => StaleRead at 18,
+    v13_stale_failure_of_an_inherited_state: "r-v13-stale-failure-of-an-inherited-state.jsonl" => StaleRead at 18,
+    v13_reservation_of_an_unlisted_home: "r-v13-reservation-of-an-unlisted-home.jsonl" => Reservation at 17,
+    v13_reply_to_nobody: "r-v13-reply-to-nobody.jsonl" => Delivery at 19,
+    v13_entry_of_an_unlisted_group: "r-v13-entry-of-an-unlisted-group.jsonl" => LogOrder at 17,
+    v13_term_below_the_position: "r-v13-term-below-the-position.jsonl" => LogOrder at 15,
+    v13_root_given_out_again: "r-v13-root-given-out-again.jsonl" => Allocation at 17,
+    v13_item_registered_at_the_backup: "r-v13-item-registered-at-the-backup.jsonl" => Outbox at 13,
+    v13_read_before_service: "r-v13-read-before-service.jsonl" => Service at 16,
+    v13_late_answered_at_the_old_revision: "r-v13-late-answered-at-the-old-revision.jsonl" => Response at 21,
+    v13_closed_as_before_the_backup: "r-v13-closed-as-before-the-backup.jsonl" => Incomplete at 13,
+    v13_block_of_abandoned_effect_ids: "r-v13-block-of-abandoned-effect-ids.jsonl" => Reservation at 16,
+    v13_object_of_two_oids: "r-v13-object-of-two-oids.jsonl" => Observation at 15,
 }
 
 /// One test per history the reader must refuse, naming the line.
@@ -2465,6 +2622,361 @@ fn v12_what_the_history_does_not_show_is_noted() {
     }
 }
 
+/// The reader (TM9): version 13 is version 12 with the groups of every lineage, each with its
+/// `lineage` and what it began `from`, a restored home's `initial` `null`; the `lineage` of an
+/// `invoke` and a `fault` and the `group` of a `reservation`, always present; the event `lineage`;
+/// the six records of a restored home; `lineages` and `late` beside an answer, both or neither, and
+/// beside a read `lineages` alone; and the refusal `Unreconciled` (the format's 'What version 13
+/// changes from version 12'). Version 12 knows none of them, and no version is above 13.
+#[test]
+fn what_version_13_and_the_others_do_not_know_names_its_line() {
+    use tessera_support::history::{Beside, Body, History, Record, Step};
+    let header = |name: &str| -> String {
+        let text = std::fs::read_to_string(fixture(name)).expect("a fixture");
+        text.lines().next().expect("a header").to_string()
+    };
+    let v12 = header("a-v12-deposed-packet.jsonl");
+    let v13 = header("a-v13-restored.jsonl");
+    assert!(v13.contains("\"version\": 13"), "{v13}");
+    let of = |version: u64, line: &str| {
+        let header = if version == 13 { &v13 } else { &v12 };
+        format!("{header}\n{line}\n")
+    };
+    let digest = "ab".repeat(48);
+    let event = |fields: &str| format!("{{\"seq\": 1, \"time\": 7, {fields}}}");
+    let control = |group: u64, fields: &str| {
+        event(&format!(
+            "\"kind\": \"entry\", \"group\": {group}, \"index\": 9, \"term\": 2, \"home\": 2, \
+             \"type\": \"sessionControl\", \"revision\": 9, \"record\": {{{fields}}}"
+        ))
+    };
+    let answer = |fields: &str| {
+        event(&format!(
+            "\"kind\": \"reply\", \"connection\": 1, \"attempt\": \"x\", \"response\": {{{fields}}}"
+        ))
+    };
+    let committed = "\"kind\": \"committed\", \"result\": 1, \"revision\": 4, \"receipt\": {\"hex\": \
+                     \"00\"}";
+    let read = "\"kind\": \"read\", \"result\": 1, \"revision\": 4";
+    let fence = "\"control\": \"fence\", \"lineage\": 2, \"fences\": [[1, 20]], \"oids\": [1, 2], \
+                 \"effectIds\": [1, 2], \"new\": false";
+    let late = format!(
+        "\"control\": \"late\", \"issuer\": 1, \"key\": {{\"caller\": \"bob\", \"session\": 6, \
+         \"token\": \"b\"}}, \"binding\": {{\"hex\": \"{digest}\"}}, \"outcome\": {{\"kind\": \
+         \"committed\", \"result\": 1}}, \"receipt\": {{\"hex\": \"00\"}}, \"effects\": []"
+    );
+    let key = format!("\"key\": {{\"hex\": \"{digest}\"}}");
+    // Each form of version 13, which it reads and version 12 refuses.
+    let forms = [
+        event(
+            "\"kind\": \"lineage\", \"act\": \"fenced\", \"lineage\": 1, \"session\": 20, \"by\": 2",
+        ),
+        event("\"kind\": \"lineage\", \"act\": \"inService\", \"lineage\": 2"),
+        control(1, fence),
+        control(1, "\"control\": \"inService\", \"lineage\": 2"),
+        control(
+            1,
+            "\"control\": \"complete\", \"issuer\": 1, \"runs\": [[1, 5], [7, 20]]",
+        ),
+        control(
+            1,
+            &format!("\"control\": \"notAdmitted\", \"issuer\": 1, \"session\": 6, {key}"),
+        ),
+        control(1, &late),
+        control(1, &format!("\"control\": \"decided\", {key}")),
+        answer(&format!(
+            "{committed}, \"lineages\": [1, 2], \"late\": null"
+        )),
+        answer(&format!(
+            "{committed}, \"lineages\": [1, 2], \"late\": {{\"hex\": \"85\"}}"
+        )),
+        answer(
+            "\"kind\": \"retiredRequest\", \"disposition\": \"wasCommitted\", \"lineages\": [1, 2], \"late\": null",
+        ),
+        answer(&format!("{read}, \"lineages\": [null, 2]")),
+        answer("\"kind\": \"notAdmitted\", \"reason\": \"Unreconciled\""),
+        event("\"kind\": \"fault\", \"what\": \"crash\", \"node\": 1, \"lineage\": 1"),
+        event(
+            "\"kind\": \"reservation\", \"home\": 2, \"what\": \"oids\", \"number\": 2, \"range\": [1, 2], \"group\": 2",
+        ),
+    ];
+    for line in &forms {
+        History::parse(&of(13, line)).unwrap_or_else(|e| panic!("{line}: {e}"));
+        let err = History::parse(&of(12, line)).expect_err(line);
+        assert_eq!(err.line, 2, "{err}");
+    }
+    // What version 13 refuses.
+    let wrong = [
+        event("\"kind\": \"lineage\", \"act\": \"restored\", \"lineage\": 2"),
+        event("\"kind\": \"lineage\", \"act\": \"fenced\", \"lineage\": 1, \"session\": 20"),
+        control(1, &fence.replace("[[1, 20]]", "[1, 20]")),
+        control(1, &fence.replace("\"oids\": [1, 2]", "\"oids\": []")),
+        control(1, &fence.replace("false", "0")),
+        control(
+            1,
+            "\"control\": \"complete\", \"issuer\": 1, \"runs\": [[5, 1]]",
+        ),
+        control(
+            1,
+            "\"control\": \"notAdmitted\", \"issuer\": 1, \"session\": 6, \"key\": {\"hex\": \"ab\"}",
+        ),
+        control(1, &late.replace(", \"effects\": []", "")),
+        control(1, "\"control\": \"undecided\""),
+        answer(&format!("{committed}, \"lineages\": [1, 2]")),
+        answer(&format!(
+            "{committed}, \"lineages\": [null, 2], \"late\": null"
+        )),
+        answer(&format!(
+            "{committed}, \"lineages\": [1, 2], \"late\": \"85\""
+        )),
+        answer(&format!("{read}, \"lineages\": [2, 2]")),
+        answer(&format!(
+            "{read}, \"lineages\": [null, 2], \"late\": {{\"hex\": \"85\"}}"
+        )),
+        answer("\"kind\": \"unrecorded\", \"revision\": 4, \"lineages\": [1, 2], \"late\": null"),
+        event("\"kind\": \"fault\", \"what\": \"crash\", \"node\": 1"),
+        event(
+            "\"kind\": \"reservation\", \"home\": 2, \"what\": \"oids\", \"number\": 2, \"range\": [1, 2]",
+        ),
+    ];
+    for line in &wrong {
+        let err = History::parse(&of(13, line)).expect_err(line);
+        assert_eq!(err.line, 2, "{err}");
+    }
+    // The header: a lineage from 1, a `from` always present and of an earlier lineage, an `initial`
+    // `null` only of a group that began from another, and a home once in each lineage.
+    let second = "\"group\": 2, \"lineage\": 2";
+    assert!(v13.contains(second), "{v13}");
+    for (what, by) in [
+        (second, "\"group\": 2, \"lineage\": 0"),
+        (second, "\"group\": 2, \"lineage\": 1"),
+        (second, "\"group\": 2"),
+        (", \"from\": null", ""),
+        ("\"initial\": {\"count\": 0}", "\"initial\": null"),
+        ("{\"group\": 1, \"position\"", "{\"group\": 3, \"position\""),
+        ("{\"group\": 1, \"position\"", "{\"group\": 2, \"position\""),
+        ("\"version\": 13", "\"version\": 14"),
+        ("\"version\": 13", "\"version\": 12"),
+    ] {
+        assert!(v13.contains(what), "{what}: {v13}");
+        let err = History::parse(&v13.replacen(what, by, 1)).expect_err(by);
+        assert_eq!(err.line, 1, "{by}: {err}");
+    }
+    // What the reader makes of them.
+    let read = |line: &str| {
+        History::parse(&of(13, line))
+            .expect(line)
+            .events
+            .remove(0)
+            .body
+    };
+    assert_eq!(
+        read(&forms[0]),
+        Body::Lineage(Step::Fenced {
+            lineage: 1,
+            session: 20,
+            by: 2
+        })
+    );
+    let Body::Entry(e) = read(&forms[2]) else {
+        panic!("an entry");
+    };
+    assert!(
+        matches!(&e.record, Record::SessionFence { lineage: 2, fences, new: false, .. }
+            if fences[..] == [(1, 20)]),
+        "{e:?}"
+    );
+    let beside = |body: Body| match body {
+        Body::Reply { beside, .. } => beside,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        beside(read(&forms[9])),
+        Beside {
+            lineages: Some((Some(1), 2)),
+            late: Some(Some(vec![0x85]))
+        }
+    );
+    assert_eq!(
+        beside(read(&forms[11])),
+        Beside {
+            lineages: Some((None, 2)),
+            late: None
+        }
+    );
+    assert_eq!(beside(read(&forms[12])), Beside::default());
+}
+
+/// The oracle (TM9): a history of versions 5 to 12 written as version 13, its groups all of lineage 1
+/// and begun with nothing, gets the verdict and the notes it has: what version 13 adds is of a
+/// restoration. Left out are the histories whose own version is what they show (an operation, a
+/// price list's objects, the attempt and the finding that version 12 adds).
+#[test]
+fn a_history_of_one_lineage_is_judged_as_before_version_13() {
+    use tessera_support::history::History;
+    use tessera_support::oracle::check;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tessera");
+    let (mut n, mut wrong) = (0, Vec::new());
+    for entry in std::fs::read_dir(&dir).expect("the fixtures") {
+        let name = entry.expect("an entry").file_name();
+        let name = name.to_string_lossy().to_string();
+        if !name.ends_with(".jsonl") || name.starts_with("m-") {
+            continue;
+        }
+        let text = std::fs::read_to_string(fixture(&name)).expect("a fixture");
+        let h = History::parse(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let version = h.header.version;
+        let calls = text.contains("\"kind\": \"recipient\"") || text.contains("\"reconcile\"");
+        let of_its_version = [
+            "before-version",
+            "price-list",
+            "count-of-request",
+            "enqueue-many",
+        ]
+        .iter()
+        .chain(&["keep-items"])
+        .any(|w| name.contains(w));
+        if !(5..=12).contains(&version) || of_its_version || (version < 12 && calls) {
+            continue;
+        }
+        n += 1;
+        let mut lines = text.lines();
+        let mut header = lines
+            .next()
+            .expect("a header")
+            .replace(&format!("\"version\": {version}"), "\"version\": 13");
+        if version < 9 {
+            header = header.replace("\"profile\": {", "\"profile\": {\"dispatch\": \"none\", ");
+        }
+        header = header.replace("\"voters\":", "\"lineage\": 1, \"from\": null, \"voters\":");
+        let mut out = header;
+        for line in lines {
+            let mut line = line.to_string();
+            for kind in ["invoke", "fault"] {
+                let of = format!("\"kind\": \"{kind}\",");
+                line = line.replacen(&of, &format!("{of} \"lineage\": 1,"), 1);
+            }
+            for g in &h.header.groups {
+                for s in &g.homes {
+                    let of = format!("\"kind\": \"reservation\", \"home\": {},", s.home);
+                    line = line.replacen(&of, &format!("{of} \"group\": {},", g.group), 1);
+                }
+            }
+            out.push('\n');
+            out.push_str(&line);
+        }
+        let again = History::parse(&out).unwrap_or_else(|e| panic!("{name}: {e}\n{out}"));
+        let found = |h: &History| {
+            let v = check(h);
+            let mut all: Vec<String> = v
+                .rejections
+                .iter()
+                .map(|f| format!("{} at {:?}", f.check.name(), f.seq))
+                .chain(
+                    v.notes
+                        .iter()
+                        .map(|f| format!("note {} at {:?}", f.check.name(), f.seq)),
+                )
+                .collect();
+            all.sort();
+            all
+        };
+        let (before, after) = (found(&h), found(&again));
+        if before != after {
+            wrong.push(format!(
+                "{name}: {before:?} as version {version}, {after:?} as 13"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(n, 153, "the histories of one lineage");
+}
+
+/// Version 13: each rejected fixture is rejected for its own rule and once, so that no check finds
+/// what the fixture does not break; the header's two name no event.
+#[test]
+fn v13_each_rejection_is_its_own() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tessera");
+    let (mut n, mut several) = (0, Vec::new());
+    for entry in std::fs::read_dir(&dir).expect("the fixtures") {
+        let name = entry.expect("an entry").file_name();
+        let name = name.to_string_lossy().to_string();
+        if !name.starts_with("r-v13-") {
+            continue;
+        }
+        n += 1;
+        let v = verdict(&name);
+        if v.rejections.len() != 1 {
+            several.push(format!("{name}:\n{v}"));
+        }
+    }
+    assert!(several.is_empty(), "{}", several.join("\n"));
+    assert_eq!(n, 103, "the rejected histories of version 13");
+    for (name, what) in [
+        ("r-v13-position-not-in-the-log.jsonl", "position"),
+        ("r-v13-restored-home-begins-anew.jsonl", "initial"),
+        (
+            "r-v13-another-operation-specification.jsonl",
+            "operation specification",
+        ),
+    ] {
+        let v = verdict(name);
+        assert!(
+            v.rejections
+                .iter()
+                .all(|f| f.check == Check::Header && f.seq.is_none() && f.message.contains(what)),
+            "{name}:\n{v}"
+        );
+    }
+}
+
+/// Version 13: a home restored from a group that does not list it, though its log has the home's
+/// entries: the header is not true of the log, and nothing more is judged.
+#[test]
+fn v13_a_home_restored_from_a_group_without_it() {
+    use tessera_support::history::History;
+    use tessera_support::oracle::check;
+    let text = std::fs::read_to_string(fixture("a-v13-reconciled.jsonl")).expect("a fixture");
+    let first = "\"homes\": [{\"home\": 2,";
+    assert!(text.contains(first), "{text}");
+    let text = text.replacen(first, "\"homes\": [{\"home\": 9,", 1);
+    let v = check(&History::parse(&text).unwrap_or_else(|e| panic!("{e}")));
+    assert!(
+        v.rejections
+            .iter()
+            .any(|f| f.check == Check::Header && f.message.contains("does not list it")),
+        "{v}"
+    );
+}
+
+/// Version 13: an accepted history is accepted without a note, but where the oracle takes what the
+/// format or the specification leaves open, or what the history does not show, which it notes once.
+#[test]
+fn v13_what_is_left_open_is_noted() {
+    let open = [
+        ("a-v13-compacted-on-the-fence.jsonl", Check::Compaction),
+        ("a-v13-decided-twice.jsonl", Check::Proof),
+        ("a-v13-unreconciled-after-service.jsonl", Check::Service),
+        ("a-v13-sent-after-service.jsonl", Check::RestoredDispatch),
+        ("a-v13-old-leader-sends-late.jsonl", Check::Recipient),
+    ];
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tessera");
+    let mut wrong = Vec::new();
+    for entry in std::fs::read_dir(&dir).expect("the fixtures") {
+        let name = entry.expect("an entry").file_name();
+        let name = name.to_string_lossy().to_string();
+        if name.starts_with("a-v13-") {
+            let v = verdict(&name);
+            let noted: Vec<Check> = v.notes.iter().map(|f| f.check).collect();
+            let expected = open.iter().filter(|(n, _)| *n == name).map(|(_, c)| *c);
+            if noted != expected.collect::<Vec<_>>() {
+                wrong.push(format!("{name}:\n{v}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A version 5 history of one shop-1 home: its creation, a price list of `listed` objects, a
 /// `stock:count:` whose dependency set names the root, the map of items and the first `named - 2`
 /// objects of the list (`named` in all), and a delivery refused `LimitExceeded(dependencySet)`.
@@ -2636,7 +3148,7 @@ fn every_fixture_has_its_verdict() {
         let v = verdict(&name);
         assert_eq!(v.accepted(), name.starts_with("a-"), "{name}:\n{v}");
     }
-    assert_eq!(n, 384, "the fixtures generate.py writes");
+    assert_eq!(n, 510, "the fixtures generate.py writes");
 }
 
 /// Every `*.jsonl` under `TESSERA_HISTORIES`, recursively, through the oracle.
