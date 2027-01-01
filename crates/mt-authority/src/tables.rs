@@ -2382,10 +2382,73 @@ impl AuthorityTables {
             for tag in a..b {
                 assert!(
                     !self.subdivisions.contains_key(&tag) && !named.contains(&tag),
-                    "a reissued tag {tag} is named by a live record, grant or lease"
+                    "a reissued tag {tag} is named by a live record, grant or lease: {}",
+                    self.who_names(tag).join("; ")
                 );
             }
         }
+    }
+
+    /// Who names `tag`, for the text of the assertion above: its own record, grants, allocation and
+    /// default leases, and the records whose parent it is, in the map or in a worker's batch.
+    #[cfg(debug_assertions)]
+    fn who_names(&self, tag: u32) -> Vec<String> {
+        use crate::grants::Coverage;
+        fn covers(coverage: &Coverage, tag: u32) -> bool {
+            match coverage {
+                Coverage::Subtree(sub) | Coverage::Fresh(sub) | Coverage::Range { sub, .. } => {
+                    sub.0 == tag
+                }
+                Coverage::Union(parts) => parts.iter().any(|part| covers(part, tag)),
+                Coverage::SharedCells { .. } => false,
+            }
+        }
+        let region = |id: RegionId| match self.region(id) {
+            Some(record) => format!("region {} of {:?}", id.0, record.domain),
+            None => format!("region {}, which has retired", id.0),
+        };
+        let mut who = Vec::new();
+        if let Some(own) = self.subdivisions.get(&tag) {
+            let place = region(own.region);
+            who.push(format!("its own record, {:?} in {place}", own.kind));
+        }
+        for &id in self.regions.keys() {
+            for grant in self.grants_of_region(RegionId(id)) {
+                if covers(&grant.coverage, tag) {
+                    who.push(format!(
+                        "the {:?} grant of {:?}, held by {:?} and {} more, in {}",
+                        grant.kind,
+                        grant.lease,
+                        grant.holder,
+                        grant.span.saturating_sub(1),
+                        region(RegionId(id))
+                    ));
+                }
+            }
+        }
+        who.extend(self.leases_naming(SubdivisionId(tag), &region));
+        let is_parent = |record: &Subdivision| record.parent.is_some_and(|p| p.0 == tag);
+        for (child, record) in &self.subdivisions {
+            if is_parent(record) {
+                let place = region(record.region);
+                who.push(format!(
+                    "the parent of tag {child}, {:?} in {place}",
+                    record.kind
+                ));
+            }
+        }
+        for batch in &self.batches {
+            for (child, slot) in batch.taken_slots() {
+                if let Some(record) = slot.record().filter(|record| is_parent(record)) {
+                    let place = region(record.region);
+                    who.push(format!(
+                        "the parent of tag {child} in a worker's batch, {:?} in {place}",
+                        record.kind
+                    ));
+                }
+            }
+        }
+        who
     }
 
     /// Secures `n` tag credits for an admission (ADR-018 D.2) under the read lock: `Err` when the
@@ -4716,6 +4779,30 @@ mod reissue_tests {
             Some(other),
             "the new record lives"
         );
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn the_assertion_of_the_reissue_says_who_names_a_tag() {
+        let mut t = AuthorityTables::new();
+        let dest = t.create_region(Domain::Process(1));
+        let root = SubdivisionId(t.root_tag(dest).0);
+        t.reserve_tag_credits(1).unwrap();
+        let p = t.create_default_from_credit(Pid(10), dest, root);
+        let batch = t.open_batch(None, SubdivisionBatch::slots(2)).unwrap();
+        let g = batch.take(Pid(11), dest, p, false).unwrap();
+        assert_eq!(
+            t.who_names(p.0),
+            [
+                "its own record, Default(Pid(10)) in region 1 of Process(1)".to_owned(),
+                "the default lease of process 10, live, in region 1 of Process(1)".to_owned(),
+                format!(
+                    "the parent of tag {} in a worker's batch, Default(Pid(11)) in region 1 of Process(1)",
+                    g.0
+                ),
+            ]
+        );
+        assert_eq!(t.who_names(t.next_tag()), [""; 0]);
     }
 
     #[test]

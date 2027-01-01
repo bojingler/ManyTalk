@@ -700,6 +700,33 @@ impl AuthorityTables {
             .chain(self.fresh.defaults.values().map(|default| default.sub))
     }
 
+    /// The allocation and default leases that name `sub`, in words, their regions by `region`
+    /// (`AuthorityTables::who_names`).
+    #[cfg(debug_assertions)]
+    pub(crate) fn leases_naming(
+        &self,
+        sub: SubdivisionId,
+        region: &dyn Fn(RegionId) -> String,
+    ) -> Vec<String> {
+        let leases = (self.fresh.leases.iter())
+            .filter(|(_, record)| record.fresh == sub)
+            .map(|(lease, record)| {
+                let place = region(record.region);
+                format!("{lease:?}, held by {:?}, in {place}", record.holder)
+            });
+        let defaults = (self.fresh.defaults.iter())
+            .filter(|(_, record)| record.sub == sub)
+            .map(|(pid, record)| {
+                let state = match record.live.load(Ordering::Acquire) {
+                    true => "live",
+                    false => "settled and not forgotten yet",
+                };
+                let place = region(record.region);
+                format!("the default lease of process {pid}, {state}, in {place}")
+            });
+        leases.chain(defaults).collect()
+    }
+
     /// Whether `sub` is `pid`'s live default subdivision or lies beneath it (A9.1; the ancestry
     /// arm of `validate_result` for an invoker whose own storage is its default lease's).
     pub fn default_covers(&self, pid: Pid, sub: SubdivisionId) -> bool {
