@@ -3,6 +3,7 @@
 
 crates/manytalk/src/test.rs | ask_class | SYMBOL | read | the text of a test's name goes into a set
 crates/mt-facilities/src/carry.rs | copy_out | SYMBOL | interned | a completed value of the payload, whose copy outside the attempt is the interned Symbol
+crates/mt-facilities/src/events.rs | await_event | SYMBOL | read | only its class, which tells a wait without a limit from a number of milliseconds
 crates/mt-facilities/src/failure.rs | encode_text | STRING | made | the String that a long text is cut to
 crates/mt-facilities/src/failure.rs | tag_of | SYMBOL | completed | the class or its schema has it, and the host has interned it from the text of the definition
 crates/mt-facilities/src/offers.rs | restart | SYMBOL | completed | the kind of a resumption value, which the class's schema has
