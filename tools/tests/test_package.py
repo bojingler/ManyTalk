@@ -89,6 +89,16 @@ PE_IMPORTS = textwrap.dedent('''
 ''').lstrip("\n")
 
 
+# A stand-in for tools/elf_needs.py, as for tools/pe_imports.py.
+ELF_NEEDS = textwrap.dedent('''
+    import sys
+    print("elf_needs: stub: " + " ".join(sys.argv[1:]))
+    if EXIT:
+        print("elf_needs: FAILED: it asks for GLIBC_2.34, above glibc 2.28", file=sys.stderr)
+    sys.exit(EXIT)
+''').lstrip("\n")
+
+
 # A stand-in for tools/third_party_notices.py (the binary is a shell script, no executable of the
 # toolchain): it writes a notice as the real tool does, its first line naming the version, or
 # refuses as the real tool refuses a binary that links a crate the notice would not cover.
@@ -126,13 +136,15 @@ def native_suffix() -> str:
 
 class StubRepository:
     """A temporary checkout with the script, a stub binary and the files the archive takes; with
-    ``windows`` the Windows branch's (``manytalk.exe`` and the tools it runs)."""
+    ``windows`` the Windows branch's (``manytalk.exe`` and the tools it runs), with ``linux`` the
+    Linux branch's anywhere."""
 
     def __init__(self, root: Path, version_line: str = VERSION_LINE, answer: str = "7",
                  embed_check_exit: int = 0, readme: str = README, windows: bool = WINDOWS,
-                 imports_exit: int = 0, notices_exit: int = 0) -> None:
+                 imports_exit: int = 0, notices_exit: int = 0, linux: bool = False, needs_exit: int = 0) -> None:
         self.root = root
         self.windows = windows
+        self.linux = linux
         self.write("scripts/package.sh", SCRIPT.read_text(encoding="utf-8"), executable=True)
         self.write("scripts/release-flags.sh", FLAGS.read_text(encoding="utf-8"))
         stub = STUB.replace("VERSION_LINE", version_line).replace("ANSWER", answer)
@@ -140,6 +152,7 @@ class StubRepository:
         self.write("tools/docs_check.py", DOCS_CHECK.read_text(encoding="utf-8"))
         self.write("tools/docs_check_allow.txt", DOCS_CHECK_ALLOW.read_text(encoding="utf-8"))
         self.write("tools/third_party_notices.py", NOTICES.replace("EXIT", str(notices_exit)))
+        self.write("tools/elf_needs.py", ELF_NEEDS.replace("EXIT", str(needs_exit)))
         if windows:
             for tool in ("proctree.py", "package_zip.py"):
                 self.write(f"tools/{tool}", (REPO / "tools" / tool).read_text(encoding="utf-8"))
@@ -190,6 +203,8 @@ class StubRepository:
         environ.pop("MT_PLATFORM", None)
         if self.windows and not WINDOWS:
             environ["MT_PLATFORM"] = "windows"  # the Windows branch on another platform (ADR-024 C.2)
+        if self.linux:
+            environ["MT_PLATFORM"] = "Linux"
         return subprocess.run([BASH, str(self.root / "scripts" / "package.sh"),
                                *([] if build else ["--no-build"]), "--out", str(self.root / "out"), *args],
                               capture_output=True, text=True, env=environ, cwd=self.root, timeout=120)
@@ -326,6 +341,34 @@ class PackageScriptTests(unittest.TestCase):
         self.assertIn(f"sha256: {hashlib.sha256(archive.read_bytes()).hexdigest()}", out)
         self.assertIn(f"  {name}/manytalk.exe", out)
         self.assertIn("package: ok", out)
+
+    @unittest.skipIf(WINDOWS, "the Linux archive is packed by tar, whose options Git Bash's has not")
+    def test_the_linux_archive_says_what_it_needs_and_is_linked_in_an_older_system(self):
+        repo = StubRepository(self.tmp, windows=False, linux=True)
+        # The script that builds in an older system: here it puts the stand-in where cargo would.
+        repo.write("scripts/linux-build.sh", "#!/bin/sh\necho stub linux-build\n"
+                                             "mv target/kept target/release/manytalk\n", executable=True)
+        repo.binary.rename(self.tmp / "target" / "kept")
+        result = repo.package(build=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        name = f"manytalk-0.11.0-linux-{architecture()}"
+        self.assertEqual(sorted(p.name for p in (self.tmp / "out").iterdir()),
+                         [f"{name}.tar.gz", f"{name}.tar.gz.sha256"])
+        with tarfile.open(self.tmp / "out" / f"{name}.tar.gz") as tar:
+            self.assertEqual({n.split("/")[1] for n in tar.getnames() if "/" in n}, CONTENTS)
+        out = result.stdout
+        self.assertLess(out.index("stub linux-build"), out.index("elf_needs: stub: --check ./target/release/manytalk"))
+        self.assertIn("./manytalk run --eval '3 + 4': 7", out)
+        self.assertIn("package: ok", out)
+
+    @unittest.skipIf(WINDOWS, "the Linux archive's branch")
+    def test_a_program_that_needs_a_newer_system_is_no_linux_archive(self):
+        repo = StubRepository(self.tmp, windows=False, linux=True, needs_exit=1)
+        result = repo.package()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("it asks for GLIBC_2.34, above glibc 2.28", result.stderr)
+        self.assertIn("build it with scripts/linux-build.sh", result.stderr)
+        self.assertFalse((self.tmp / "out").exists(), "nothing is staged")
 
     def test_the_import_check_fails_the_windows_archive(self):
         repo = StubRepository(self.tmp, windows=True, imports_exit=1)

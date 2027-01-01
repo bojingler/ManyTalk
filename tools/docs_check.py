@@ -263,12 +263,12 @@ def present_problems(root: Path) -> list[str]:
 
 def load_allow_list(path: Path | None) -> list[Link]:
     """The allowed links of ``path``: ``<file> <destination>`` and perhaps ``archive`` per line,
-    ``#`` comments."""
+    ``#`` comments, but for a destination's own ``#``, which has no blank before it."""
     if path is None or not path.exists():
         return []
     allowed = []
     for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        line = raw.split("#", 1)[0].strip()
+        line = re.split(r"(?:^|\s)#", raw, maxsplit=1)[0].strip()
         if not line:
             continue
         parts = line.split()

@@ -1,8 +1,9 @@
-Third-party notices for ManyTalk, macOS arm64 and Windows x86_64
-================================================================
+Third-party notices for ManyTalk, macOS arm64, Windows x86_64 and Linux x86_64
+==============================================================================
 
 Targets aarch64-apple-darwin (macOS arm64), x86_64-pc-windows-msvc (Windows
-x86_64), built by rustc 1.100.1 (20ddd0171 2026-11-25).
+x86_64), x86_64-unknown-linux-gnu (Linux x86_64), built by rustc 1.100.1
+(20ddd0171 2026-11-25).
 
 ManyTalk is licensed under the MIT License: see LICENSE beside this file.
 
@@ -13,10 +14,10 @@ licences and copyright notices follow. Where a crate offers a choice of
 licences, ManyTalk elects the MIT License where it is one of them. ManyTalk
 links no other crate.
 
-This file covers the executables of the release archives, macOS arm64 and
-Windows x86_64; each archive carries beside its LICENSE, under this file's
-name, the notice for its own target alone. The texts the targets share stand
-here once. It is generated from the toolchain's copyright records by
+This file covers the executables of the release archives, macOS arm64, Windows
+x86_64 and Linux x86_64; each archive carries beside its LICENSE, under this
+file's name, the notice for its own target alone. The texts the targets share
+stand here once. It is generated from the toolchain's copyright records by
 tools/third_party_notices.py combined, and scripts/check.sh keeps it equal to
 what the generator writes.
 
@@ -59,6 +60,22 @@ What each target links:
       0.12.0, shake 0.1.0, signature 3.0.0, slh-dsa 0.2.0, spki 0.8.1,
       sponge-cursor 0.1.0, subtle 2.6.1, typenum 1.20.1, universal-hash 0.6.1,
       untrusted 0.9.0, x25519-dalek 3.0.0, zerocopy 0.8.63, zeroize 1.9.2.
+  Linux x86_64 (x86_64-unknown-linux-gnu): sections 1, 2, 3, 4, 5; the
+      standard library's crates addr2line 0.27.1, adler2 2.0.1, cfg-if 1.0.4,
+      gimli 0.34.0, hashbrown 0.17.1, libc 0.2.189, memchr 2.8.3, miniz_oxide
+      0.9.1, object 0.39.1, rustc-demangle 0.1.28; ManyTalk's aead 0.6.1, aes
+      0.9.4, aes-gcm 0.11.1, block-buffer 0.12.3, cfg-if 1.0.5, cipher 0.5.3,
+      cmov 0.5.4, const-oid 0.10.3, cpubits 0.1.1, cpufeatures 0.3.2,
+      crypto-common 0.2.2, ctr 0.10.1, ctutils 0.4.9, curve25519-dalek 5.1.0,
+      der 0.8.3, digest 0.11.3, ed25519 3.0.0, ed25519-dalek 3.0.0, ghash
+      0.6.0, hkdf 0.13.0, hmac 0.13.0, hybrid-array 0.4.16, inout 0.2.6,
+      keccak 0.2.4, kem 0.3.0, ml-dsa 0.1.3, ml-kem 0.3.8, module-lattice
+      0.2.7, num-traits 0.2.19, once_cell 1.21.4, pkcs8 0.11.0, polyval 0.7.3,
+      rand_core 0.10.1, rustls 0.23.49, rustls-pki-types 1.16.0, rustls-webpki
+      0.103.17, sha2 0.11.3, sha3 0.12.0, shake 0.1.0, signature 3.0.0,
+      slh-dsa 0.2.0, spki 0.8.1, sponge-cursor 0.1.0, subtle 2.6.1, typenum
+      1.20.1, universal-hash 0.6.1, untrusted 0.9.0, x25519-dalek 3.0.0,
+      zerocopy 0.8.63, zeroize 1.9.2.
 
 ------------------------------------------------------------------------------
 1. The Rust standard library
@@ -70,6 +87,9 @@ Crates (macOS arm64): alloc, compiler_builtins, core, panic_abort,
 Crates (Windows x86_64): alloc, compiler_builtins, core, panic_abort,
     panic_unwind, rustc_std_workspace_alloc, rustc_std_workspace_core, std,
     std_detect, unwind, windows_link
+Crates (Linux x86_64): alloc, compiler_builtins, core, panic_abort,
+    panic_unwind, rustc_std_workspace_alloc, rustc_std_workspace_core, std,
+    std_detect, unwind
 License: MIT (elected from Apache-2.0 OR MIT)
 Copyright: The Rust Project Developers (see https://thanks.rust-lang.org)
 
@@ -113,7 +133,7 @@ SOFTWARE.
 
 2.1 addr2line 0.27.1
   https://crates.io/crates/addr2line/0.27.1
-  Linked on: macOS arm64
+  Linked on: macOS arm64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Text: LICENSE-MIT, from its crates.io package (the records lack it)
 
@@ -145,7 +165,7 @@ DEALINGS IN THE SOFTWARE.
 
 2.2 adler2 2.0.1
   https://crates.io/crates/adler2/2.0.1
-  Linked on: macOS arm64
+  Linked on: macOS arm64 and Linux x86_64
   License: MIT (elected from 0BSD OR MIT OR Apache-2.0)
   Authors: Jonas Schievink <jonasschievink@gmail.com>, oyvindln
       <oyvindln@users.noreply.github.com>
@@ -179,7 +199,7 @@ DEALINGS IN THE SOFTWARE.
 
 2.3 cfg-if 1.0.4
   https://crates.io/crates/cfg-if/1.0.4
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: Alex Crichton <alex@alexcrichton.com>
   Text: LICENSE-MIT, from the toolchain's COPYRIGHT-library.html
@@ -212,7 +232,7 @@ DEALINGS IN THE SOFTWARE.
 
 2.4 gimli 0.34.0
   https://crates.io/crates/gimli/0.34.0
-  Linked on: macOS arm64
+  Linked on: macOS arm64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Text: LICENSE-MIT, from the toolchain's COPYRIGHT-library.html
 
@@ -244,7 +264,7 @@ DEALINGS IN THE SOFTWARE.
 
 2.5 hashbrown 0.17.1
   https://crates.io/crates/hashbrown/0.17.1
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Text: LICENSE-MIT, from the toolchain's COPYRIGHT-library.html
 
@@ -276,7 +296,7 @@ DEALINGS IN THE SOFTWARE.
 
 2.6 libc 0.2.189
   https://crates.io/crates/libc/0.2.189
-  Linked on: macOS arm64
+  Linked on: macOS arm64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Text: LICENSE-MIT, from the toolchain's COPYRIGHT-library.html
 
@@ -308,7 +328,7 @@ DEALINGS IN THE SOFTWARE.
 
 2.7 memchr 2.8.3
   https://crates.io/crates/memchr/2.8.3
-  Linked on: macOS arm64
+  Linked on: macOS arm64 and Linux x86_64
   License: MIT (elected from Unlicense OR MIT)
   Authors: Andrew Gallant <jamslam@gmail.com>, bluss
   Text: LICENSE-MIT, from its crates.io package (the records lack it)
@@ -337,7 +357,7 @@ THE SOFTWARE.
 
 2.8 miniz_oxide 0.9.1
   https://crates.io/crates/miniz_oxide/0.9.1
-  Linked on: macOS arm64
+  Linked on: macOS arm64 and Linux x86_64
   License: MIT (elected from MIT OR Zlib OR Apache-2.0)
   Authors: Frommi <daniil.liferenko@gmail.com>, oyvindln
       <oyvindln@users.noreply.github.com>, Rich Geldreich richgel99@gmail.com
@@ -370,7 +390,7 @@ SOFTWARE.
 
 2.9 object 0.39.1
   https://crates.io/crates/object/0.39.1
-  Linked on: macOS arm64
+  Linked on: macOS arm64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Text: LICENSE-MIT, from the toolchain's COPYRIGHT.html
 
@@ -402,7 +422,7 @@ DEALINGS IN THE SOFTWARE.
 
 2.10 rustc-demangle 0.1.28
   https://crates.io/crates/rustc-demangle/0.1.28
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT/Apache-2.0)
   Authors: Alex Crichton <alex@alexcrichton.com>
   Text: LICENSE-MIT, from the toolchain's COPYRIGHT-library.html
@@ -442,7 +462,7 @@ each under its own copyright, with its own licence text.
 
 3.1 aead 0.6.1
   https://crates.io/crates/aead/0.6.1
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -476,7 +496,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.2 aes 0.9.4
   https://crates.io/crates/aes/0.9.4
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -510,7 +530,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.3 aes-gcm 0.11.1
   https://crates.io/crates/aes-gcm/0.11.1
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -543,7 +563,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.4 block-buffer 0.12.3
   https://crates.io/crates/block-buffer/0.12.3
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -576,7 +596,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.5 cfg-if 1.0.5
   https://crates.io/crates/cfg-if/1.0.5
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: Alex Crichton <alex@alexcrichton.com>
   Text: LICENSE-MIT, from its crates.io package
@@ -609,7 +629,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.6 cipher 0.5.3
   https://crates.io/crates/cipher/0.5.3
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -642,7 +662,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.7 cmov 0.5.4
   https://crates.io/crates/cmov/0.5.4
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -675,7 +695,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.8 const-oid 0.10.3
   https://crates.io/crates/const-oid/0.10.3
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -708,7 +728,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.9 cpubits 0.1.1
   https://crates.io/crates/cpubits/0.1.1
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -741,7 +761,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.10 cpufeatures 0.3.2
   https://crates.io/crates/cpufeatures/0.3.2
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -774,7 +794,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.11 crypto-common 0.2.2
   https://crates.io/crates/crypto-common/0.2.2
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -807,7 +827,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.12 ctr 0.10.1
   https://crates.io/crates/ctr/0.10.1
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -841,7 +861,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.13 ctutils 0.4.9
   https://crates.io/crates/ctutils/0.4.9
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -874,7 +894,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.14 curve25519-dalek 5.1.0
   https://crates.io/crates/curve25519-dalek/5.1.0
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: BSD-3-Clause
   Authors: Isis Lovecruft <isis@patternsinthevoid.net>, Henry de Valence
       <hdevalence@hdevalence.ca>
@@ -913,7 +933,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 3.15 der 0.8.3
   https://crates.io/crates/der/0.8.3
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -946,7 +966,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.16 digest 0.11.3
   https://crates.io/crates/digest/0.11.3
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -980,7 +1000,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.17 ed25519 3.0.0
   https://crates.io/crates/ed25519/3.0.0
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1013,7 +1033,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.18 ed25519-dalek 3.0.0
   https://crates.io/crates/ed25519-dalek/3.0.0
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: BSD-3-Clause
   Authors: isis lovecruft <isis@patternsinthevoid.net>, Tony Arcieri
       <bascule@gmail.com>, Michael Rosenberg <michael@mrosenberg.pub>
@@ -1050,7 +1070,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 3.19 ghash 0.6.0
   https://crates.io/crates/ghash/0.6.0
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1083,7 +1103,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.20 hkdf 0.13.0
   https://crates.io/crates/hkdf/0.13.0
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1117,7 +1137,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.21 hmac 0.13.0
   https://crates.io/crates/hmac/0.13.0
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1150,7 +1170,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.22 hybrid-array 0.4.16
   https://crates.io/crates/hybrid-array/0.4.16
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1183,7 +1203,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.23 inout 0.2.6
   https://crates.io/crates/inout/0.2.6
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1217,7 +1237,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.24 keccak 0.2.4
   https://crates.io/crates/keccak/0.2.4
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1250,7 +1270,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.25 kem 0.3.0
   https://crates.io/crates/kem/0.3.0
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1315,7 +1335,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.27 ml-dsa 0.1.3
   https://crates.io/crates/ml-dsa/0.1.3
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Text: LICENSE-MIT, from its crates.io package
 
@@ -1347,7 +1367,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.28 ml-kem 0.3.8
   https://crates.io/crates/ml-kem/0.3.8
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Text: LICENSE-MIT, from its crates.io package
 
@@ -1373,7 +1393,7 @@ SOFTWARE.
 
 3.29 module-lattice 0.2.7
   https://crates.io/crates/module-lattice/0.2.7
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Text: LICENSE-MIT, from its crates.io package
 
@@ -1399,7 +1419,7 @@ SOFTWARE.
 
 3.30 num-traits 0.2.19
   https://crates.io/crates/num-traits/0.2.19
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: The Rust Project Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1432,7 +1452,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.31 once_cell 1.21.4
   https://crates.io/crates/once_cell/1.21.4
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: Aleksey Kladov <aleksey.kladov@gmail.com>
   Copyright: its authors, Aleksey Kladov <aleksey.kladov@gmail.com> (the
@@ -1465,7 +1485,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.32 pkcs8 0.11.0
   https://crates.io/crates/pkcs8/0.11.0
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1498,7 +1518,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.33 polyval 0.7.3
   https://crates.io/crates/polyval/0.7.3
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1531,7 +1551,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.34 rand_core 0.10.1
   https://crates.io/crates/rand_core/0.10.1
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: The Rand Project Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1564,7 +1584,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.35 rustls 0.23.49
   https://crates.io/crates/rustls/0.23.49
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR ISC OR MIT)
   Text: LICENSE-MIT, from its crates.io package
 
@@ -1596,7 +1616,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.36 rustls-pki-types 1.16.0
   https://crates.io/crates/rustls-pki-types/1.16.0
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Text: LICENSE-MIT, from its crates.io package
 
@@ -1628,7 +1648,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.37 rustls-webpki 0.103.17
   https://crates.io/crates/rustls-webpki/0.103.17
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: ISC
   Text: LICENSE, from its crates.io package
 
@@ -1654,7 +1674,7 @@ third-party/chromium/LICENSE.
 
 3.38 sha2 0.11.3
   https://crates.io/crates/sha2/0.11.3
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1690,7 +1710,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.39 sha3 0.12.0
   https://crates.io/crates/sha3/0.12.0
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1727,7 +1747,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.40 shake 0.1.0
   https://crates.io/crates/shake/0.1.0
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1760,7 +1780,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.41 signature 3.0.0
   https://crates.io/crates/signature/3.0.0
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1793,7 +1813,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.42 slh-dsa 0.2.0
   https://crates.io/crates/slh-dsa/0.2.0
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Text: LICENSE-MIT, from its crates.io package
 
@@ -1825,7 +1845,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.43 spki 0.8.1
   https://crates.io/crates/spki/0.8.1
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1858,7 +1878,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.44 sponge-cursor 0.1.0
   https://crates.io/crates/sponge-cursor/0.1.0
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1891,7 +1911,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.45 subtle 2.6.1
   https://crates.io/crates/subtle/2.6.1
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: BSD-3-Clause
   Authors: Isis Lovecruft <isis@patternsinthevoid.net>, Henry de Valence
       <hdevalence@hdevalence.ca>
@@ -1929,7 +1949,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 3.46 typenum 1.20.1
   https://crates.io/crates/typenum/1.20.1
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Text: LICENSE-MIT, from its crates.io package
 
@@ -1957,7 +1977,7 @@ SOFTWARE.
 
 3.47 universal-hash 0.6.1
   https://crates.io/crates/universal-hash/0.6.1
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from MIT OR Apache-2.0)
   Authors: RustCrypto Developers
   Text: LICENSE-MIT, from its crates.io package
@@ -1990,7 +2010,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.48 untrusted 0.9.0
   https://crates.io/crates/untrusted/0.9.0
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: ISC
   Authors: Brian Smith <brian@briansmith.org>
   Text: LICENSE.txt, from its crates.io package
@@ -2011,7 +2031,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.49 x25519-dalek 3.0.0
   https://crates.io/crates/x25519-dalek/3.0.0
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: BSD-3-Clause
   Authors: Isis Lovecruft <isis@patternsinthevoid.net>, DebugSteven
       <debugsteven@gmail.com>, Henry de Valence <hdevalence@hdevalence.ca>
@@ -2049,7 +2069,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 3.50 zerocopy 0.8.63
   https://crates.io/crates/zerocopy/0.8.63
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from BSD-2-Clause OR Apache-2.0 OR MIT)
   Text: LICENSE-MIT, from its crates.io package
 
@@ -2081,7 +2101,7 @@ DEALINGS IN THE SOFTWARE.
 
 3.51 zeroize 1.9.2
   https://crates.io/crates/zeroize/1.9.2
-  Linked on: macOS arm64 and Windows x86_64
+  Linked on: macOS arm64 and Windows x86_64 and Linux x86_64
   License: MIT (elected from Apache-2.0 OR MIT)
   Authors: The RustCrypto Project Developers
   Text: LICENSE-MIT, from its crates.io package

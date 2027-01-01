@@ -192,9 +192,10 @@ class PartsTests(unittest.TestCase):
         for what in ("clippy and rustdoc for Windows (ADR-024 A.5): not installed: x86_64-pc-windows-msvc "
                      "aarch64-pc-windows-msvc", "the JIT's arm64 golden encodings: no assembler installed",
                      "the JIT's x86-64 golden encodings and listing: no assembler installed",
-                     f"the JIT's gates (ADR-036 B.8, B.11): on {LINUX}",
-                     "the third-party notice's list against the toolchain (D154): no release is made for"):
+                     f"the JIT's gates (ADR-036 B.8, B.11): on {LINUX}"):
             self.assertIn(f"  {what}", end)
+        # Since 0.12 an archive is made for Linux on x86-64 too, so the notice's list has it.
+        self.assertNotIn("the third-party notice's list", end)
         self.assertEqual([call for call in calls if "windows-msvc" in call or "test --jit on" in call], [])
 
     def test_with_the_targets_linux_lints_for_windows(self):
@@ -218,9 +219,11 @@ class PartsTests(unittest.TestCase):
 class WorkflowTests(unittest.TestCase):
     """The workflow as text: the tools read no YAML (standard library only)."""
 
+    workflow = WORKFLOW
+
     def setUp(self) -> None:
         # Without its comments, but with the version beside an action's hash.
-        text = WORKFLOW.read_text(encoding="utf-8")
+        text = self.workflow.read_text(encoding="utf-8")
         self.lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
         self.text = "\n".join(self.lines)
 
@@ -250,6 +253,26 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(actions)
         for action in actions:
             self.assertRegex(action, r"^(- )?uses: actions/[\w-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$")
+
+
+class PackageWorkflowTests(WorkflowTests):
+    """The Linux archive's own workflow (.github/workflows/package.yml), with the same rights."""
+
+    workflow = WORKFLOW.with_name("package.yml")
+
+    def test_every_part_has_its_job(self):
+        # Another workflow than the check's: it makes the archive and tries it, and runs for no push to main.
+        self.assertNotIn("check.sh", self.text)
+        self.assertIn('on:\n  push:\n    branches: ["package/**"]\n  workflow_dispatch:\n', self.text)
+        self.assertIn("\nname: package\n", "\n" + self.text)
+        self.assertIn("group: ${{ github.workflow }}-${{ github.ref }}", self.text)
+        self.assertIn("scripts/package.sh --out", self.text)
+        self.assertGreaterEqual(len(re.findall(r"^ +try \S+:\S+", self.text, re.MULTILINE)), 2)
+        self.assertNotIn("upload", self.text, "the archive stays on the machine that made it")
+
+    def test_there_is_no_other_workflow(self):
+        # So that each one's rights are tested here.
+        self.assertEqual(sorted(path.name for path in WORKFLOW.parent.iterdir()), ["checks.yml", "package.yml"])
 
 
 if __name__ == "__main__":

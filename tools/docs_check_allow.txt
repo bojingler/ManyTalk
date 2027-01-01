@@ -12,3 +12,9 @@
 README.md tessera/README.md archive   # no archive holds tessera/ yet (T82)
 docs/README.md ../tessera/README.md archive
 docs/use/releases.md ../../tessera/README.md archive
+# Pages for whoever works on ManyTalk, and so has a checkout.
+CONTRIBUTING.md tessera/docs/update-run.md archive
+docs/maintain/development.md ../../tessera/docs/update-run.md archive
+docs/maintain/roadmap.md ../../examples/are-we-fast-yet/README.md#compared-with-pharo archive
+docs/maintain/web-tools.md ../../web/README.md archive
+docs/maintain/web-tools.md ../../web/EMBED.md archive

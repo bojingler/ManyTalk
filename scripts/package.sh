@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The release archive of ManyTalk for macOS arm64 (ADR-021 G.1 and J.1 step 9; slice WS-H1.1) and,
-# since slice WS-N1.2, for Windows x86_64 (ADR-024 E.1):
+# The release archive of ManyTalk for macOS arm64 (ADR-021 G.1 and J.1 step 9; slice WS-H1.1),
+# since slice WS-N1.2 for Windows x86_64 (ADR-024 E.1) and since 0.12 for Linux x86_64 (G.1's
+# amendment of 2027-01-01):
 #
 #   scripts/package.sh [--out DIR] [--no-build]
 #
@@ -57,6 +58,11 @@
 # the same tool, runs ./manytalk.exe as above, and checks one more thing: the executable's import
 # table names no C runtime DLL and its main thread's stack reserve is 8 MiB
 # (tools/pe_imports.py --check); every limit runs as a Job Object (tools/proctree.py).
+#
+# On Linux (MT_PLATFORM=Linux takes the branch anywhere) step 1 builds with scripts/linux-build.sh,
+# which links the program in an older system, and the script refuses a program, also --no-build's,
+# that asks for more than glibc 2.28 and GCC's runtime library (tools/elf_needs.py --check). The
+# archive is manytalk-<version>-linux-x86_64.tar.gz, made as macOS's is.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -77,9 +83,11 @@ fail() { printf 'package: FAILED: %s\n' "$*" >&2; exit 1; }
 # branch anywhere. The tools by absolute path: the smoke test changes directory.
 platform=${MT_PLATFORM:-$(uname -s)}
 windows=
+linux=
 exe=
 python=python3
 case $platform in
+    Linux) linux=1 ;;
     MINGW*|MSYS*|CYGWIN*|windows)
         windows=1
         exe=.exe
@@ -123,8 +131,13 @@ if [[ -n $build ]]; then
     fi
     . scripts/release-flags.sh
     release_flags || fail "no flags for the release build (above)"
-    step "cargo build --release -p manytalk"
-    limit 1800 cargo build --release -p manytalk || fail "the release build failed"
+    if [[ -n $linux ]]; then
+        step "cargo build --release -p manytalk, linked in an older system (scripts/linux-build.sh)"
+        limit 1800 scripts/linux-build.sh || fail "the release build failed"
+    else
+        step "cargo build --release -p manytalk"
+        limit 1800 cargo build --release -p manytalk || fail "the release build failed"
+    fi
 fi
 [[ -x $manytalk ]] || fail "$manytalk is not built (run without --no-build)"
 
@@ -133,6 +146,12 @@ version_line=$(limit 60 "$manytalk" --version) || fail "$manytalk --version fail
 echo "$version_line"
 version=$(printf '%s\n' "$version_line" | sed -n 's/^manytalk \([0-9][0-9.]*\) (.*$/\1/p')
 [[ -n $version ]] || fail "cannot read the version from \"$version_line\""
+if [[ -n $linux ]]; then
+    step "the systems it runs on (tools/elf_needs.py --check)"
+    "$python" -I "$tools/elf_needs.py" --check "$manytalk" \
+        || fail "$manytalk would not run on every system that the archive is for (above): build it with scripts/linux-build.sh, as this script does without --no-build"
+fi
+
 case $platform in
     Darwin) os=macos ;;
     MINGW*|MSYS*|CYGWIN*|windows) os=windows ;;
