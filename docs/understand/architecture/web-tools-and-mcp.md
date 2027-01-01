@@ -653,7 +653,7 @@ model's repeated call find the page's answer, and `--approve-in browser` makes i
 **Values of objects** go over MCP on the user's yes alone (§28.3, D274), whoever wrote the class. `lossesOf:in:` counts them before `define_class` asks, and
 the approval has each variable with its number among its targets (`McpApproval >> losses`), beside another writer's code if there is any, so
 that one dialog asks for both. The change is made with the numbers of the yes (`agreed`), which the event compares with the objects; the call's
-`removed` only says that the model knows, and without it nobody is asked. More objects by then, and the user is asked again. `adopt_changes` has them
+`removed` only says that the model knows, and without it nobody is asked. More objects by then, and the user is asked again. A replay can't ask: it is refused, and says how to make the change with `define_class`. `adopt_changes` has them
 from `code.loadFromDisk`'s `check`. A standing grant covers code, never values. An evaluation's `ClassUpdate` that would take any is refused with
 `CodeChangeConflict`, and the sentence names `define_class` (`lossesOfEvaluation:`).
 

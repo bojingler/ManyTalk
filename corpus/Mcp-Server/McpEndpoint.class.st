@@ -3670,6 +3670,23 @@ McpEndpoint >> replay: aSeq for: aCall [
 ]
 
 { #category : #journal }
+McpEndpoint >> textOfReplayedLosses: aChange error: anError [
+	"How to go on where the replay of a class's change was refused since it takes values from objects of now, or nil for another refusal: a replay asks nobody and takes no removed, so its text for define_class would lead nowhere. What the user said when the change was made was about the objects of then."
+	| classification changes losses |
+	(anError isKindOf: Dictionary) ifFalse: [ ^ nil ].
+	classification := anError at: 'classification' ifAbsent: [ nil ].
+	changes := (classification isKindOf: Dictionary) ifTrue: [ classification at: 'changes' ifAbsent: [ nil ] ] ifFalse: [ nil ].
+	((changes isKindOf: Dictionary) and: [ (changes at: 'users' ifAbsent: [ #() ]) isEmpty ]) ifFalse: [ ^ nil ].
+	losses := (changes at: 'removed' ifAbsent: [ #() ]) select: [ :each | ((each at: 'objects' ifAbsent: [ nil ]) ifNil: [ 0 ]) > 0 ].
+	losses isEmpty ifTrue: [ ^ nil ].
+	^ 'refused: ', (VariableChanges textOfLosses: (losses collect: [ :each | { each at: 'name'. each at: 'objects' } ])), ', which would be gone, and a replay can''t ask the user about them. Make the change with define_class and "removed": {', (PackageManager textOfPairs: (losses collect: [ :each | { each at: 'name'. each at: 'objects' } ]) format: [ :name :count | '"', name, '": ', count ]), '}, which asks them. Its definition:
+', (aChange at: 'definition' ifAbsent: [ '' ]) asString, (((aChange at: 'methods' ifAbsent: [ nil ]) ifNil: [ #() ]) inject: '' into: [ :text :each |
+		text, '
+Its method ', ((each at: 'class' ifAbsent: [ nil ]) ifNil: [ '' ] ifNotNil: [ :class | 'of ', class asString, ' ' ]), '(', (each at: 'side' ifAbsent: [ 'instance' ]) asString, '):
+', (each at: 'source' ifAbsent: [ '' ]) asString ])
+]
+
+{ #category : #journal }
 McpEndpoint >> replayChange: aLine seq: aSeq for: aCall into: aResult [
 	"A code change's replay through the operation that makes it (argumentsOfChange:), expecting its target in the entry's prior state, and refused before any effect when its target's files differ from the image (J.7 per target)."
 	| change operation reply conflicts |
@@ -3685,7 +3702,7 @@ McpEndpoint >> replayChange: aLine seq: aSeq for: aCall into: aResult [
 	(reply includesKey: 'error') ifTrue: [
 		^ aResult
 			at: 'outcome' put: 'refused';
-			at: 'text' put: (self textOfError: (reply at: 'error'));
+			at: 'text' put: ((self textOfReplayedLosses: change error: (reply at: 'error')) ifNil: [ self textOfError: (reply at: 'error') ]);
 			at: 'error' put: (reply at: 'error');
 			yourself ].
 	replayed add: aSeq.

@@ -357,7 +357,8 @@ with the version that has built it, or with a later one that has the same image 
     that asks you for the files says what becomes of how many objects. If there are more by your yes, it asks again. Where no object has a value and no name is open, nothing is asked. The header brings along what the
     files have of the methods that use the variable; until now it was refused because of their old versions. Afterwards the page and the answer say
     what has happened to how many objects. If a new name has to come into a method whose file has other changes on disk, both files are taken in
-    together or none is, and the refusal names the one that is missing.
+    together or none is, and the refusal names the one that is missing. Two classes, one below the other, may get new names in one load, also
+    where one method uses both.
   - Code that runs while its variable is removed gets a `FieldRemoved` error at the access, and nothing else happens to it.
   - An exception class that has an escape schema still needs a new version. The classes of the packages `Kernel-…`, `System` and `SUnit` get no variable, nor does a
     subclass of `RemoteObject`, whose sentence says what to do.
@@ -645,6 +646,8 @@ with the version that has built it, or with a later one that has the same image 
   evaluation still runs in the image and can do harm if it means to; this way none does by mistake.
 - **`rewind_image` asks you before it takes back what somebody else has changed.** It rebuilt the image from an older unit and took along what you
   had saved in the browser since, or another session, and told only Claude where to find it again. Now the question names these changes, and how many objects go.
+- **A change that `replay_entry` can't make again, for objects have values in a variable that goes,** is refused with the call of `define_class` that makes it
+  and asks you. It said to send the replay again with an argument that a replay doesn't take.
 - **The methods that come with a new class belong to whoever wrote them.** Claude asks you before it replaces a method that you, or
   another session, wrote last. For a method that was defined together with its class, or with a new version of it, ManyTalk noted nobody,
   so another session could replace it without asking, by a tool or in an evaluation. This was so in every version from 0.6.0 to 0.11.1. Now it

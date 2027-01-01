@@ -10635,6 +10635,7 @@ journal from before a restart is compared by its time. The yes is bound to the u
 values from objects, and the objects are nobody's version of anything. So that is a reason of its own to ask, whoever wrote the class: the kind
 `#values`, or a part of the approval of a write where that is asked for anyway. Its targets name the variable and the number of objects that
 have a value, as the image counts them. The yes is good for so many, and the grant (D145) for none. The call's `removed` is what the model says it
-knows, and is only compared before anybody is asked; what the change is made with is the yes. An evaluation can ask nobody, so its
+knows, and is only compared before anybody is asked; what the change is made with is the yes. A replay asks nobody and is refused where objects
+of now have values; its sentence names `define_class`, with all that the call needs (`textOfReplayedLosses:error:`). An evaluation can ask nobody, so its
 `ClassUpdate` takes no values, whatever it says in `removed`, and a test run's neither: a test that wants to see values go runs in `manytalk test`. This
 holds for `PackageManager apply:`, not for the system's own `Behavior primReshape:`. Details: ADR-021, "the tools say what happens".

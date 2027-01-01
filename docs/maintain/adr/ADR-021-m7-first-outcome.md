@@ -9958,7 +9958,9 @@ answer; slice WS-LY6).
   class, answer them; the page asks a person, and `adopt_changes` is refused before the user is asked for the files. Its dialog names the objects, and the
   files are loaded with the numbers that it named. The header is applied with the files'
   versions of the methods that use the variable, in one event, and is tried again after the others where it clashes with them. A method
-  that no file corrects keeps it out. Where a method gets the new name by itself, its file is written, the one thing that taking files in writes.
+  that no file corrects keeps it out. Where the files change the header of a class below too, a method of that class into which the new name comes by
+  itself doesn't come along: the files' version may use what only its own class's header brings. The image's version gets the
+  name, and the files' one comes with its own class. Before, two renamings that one method uses kept each other out for good. Where a method gets the new name by itself, its file is written, the one thing that taking files in writes.
   If that file differs on disk and isn't taken in too, nothing is, as a save is refused then: the method is no change on disk, so nothing would show
   that the file has the old name still, and no image could be built from it. One that stays out for another reason, a method that doesn't compile,
   is owed the name, and the `SourcesWriter` writes it when the file is taken in or is back at its base (`writeNewNames:`).

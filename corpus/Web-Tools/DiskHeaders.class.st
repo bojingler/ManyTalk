@@ -80,14 +80,16 @@ DiskHeaders >> classify: aTarget path: aPath [
 
 { #category : #private }
 DiskHeaders >> along: aVariableChangesOrNil [
-	"{ changes. saved. gone } of a header (the class comment)."
+	"{ changes. saved. gone } of a header (the class comment). A method into which the new name comes by itself, of a class below that
+	has a header of its own here, doesn't come along: the files' version of it may use what only that header brings. The new name
+	comes into the image's version first, and the files' one comes along with its own class."
 	| saved gone missing keys |
 	aVariableChangesOrNil isNil ifTrue: [ ^ { nil. #(). #() } ].
 	saved := OrderedCollection new.
 	gone := OrderedCollection new.
 	missing := OrderedCollection new.
 	keys := Set new.
-	aVariableChangesOrNil users, aVariableChangesOrNil methods do: [ :each |
+	aVariableChangesOrNil users, (aVariableChangesOrNil methods reject: [ :each | (each at: 1) ~~ aVariableChangesOrNil className and: [ self hasHeaderOf: (each at: 1) ] ]) do: [ :each |
 		| key found |
 		key := self class keyOf: each.
 		found := targets select: [ :pair | (self class keyOfTarget: (pair at: 2)) = key ].
@@ -110,6 +112,12 @@ DiskHeaders >> along: aVariableChangesOrNil [
 			methods: (aVariableChangesOrNil methods reject: [ :each | keys includes: (self class keyOf: each) ]).
 		saved asArray.
 		gone asArray }
+]
+
+{ #category : #private }
+DiskHeaders >> hasHeaderOf: aClassName [
+	"Whether the files have a changed header of the class aClassName."
+	^ targets anySatisfy: [ :pair | ((pair at: 2) at: 2) == #class and: [ ((pair at: 2) at: 3) asSymbol == aClassName asSymbol and: [ ((pair at: 2) at: 7) notNil ] ] ]
 ]
 
 { #category : #accessing }

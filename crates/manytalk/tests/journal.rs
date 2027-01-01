@@ -1379,6 +1379,48 @@ fn a_new_variable_is_undone_by_a_rewind_and_replayed_with_its_methods() {
     assert_eq!(read(&file), with_colour);
     let again = mcp.call("replay_entry", &format!(r#"{{"seq":{seq}}}"#));
     assert!(again.contains(r#""outcome":"skipped""#), "{again}");
+
+    // A change that takes the variable away, when no object had a value in it. Made again where one has, it is refused, for a
+    // replay asks nobody, and the sentence says what to call instead, with everything that the call needs.
+    mcp.checkpoint();
+    let workspace = open_for(&mut mcp, Some(SESSION));
+    let tag = format!(r#""workspace":"{workspace}","class":"Tag""#);
+    let class = mcp.call("describe_class", &format!("{{{tag}}}"));
+    let base = base_in(&class).expect("the class's base");
+    let method = mcp.call(
+        "method_source",
+        &format!(r#"{{{tag},"side":"instance","selector":"colour"}}"#),
+    );
+    let of_method = base_in(&method).expect("the method's base");
+    let none = format!(
+        r#"{{"side":"instance","source":"colour ^ nil","category":"accessing","base":"{of_method}"}}"#
+    );
+    let narrowed = define(&mut mcp, &workspace, "'size'", &base, &none);
+    assert!(narrowed.contains(r#""isError":false"#), "{narrowed}");
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    let line = journal
+        .lines()
+        .rfind(|l| l.contains(r#""kind":"classUpdate""#))
+        .expect("the change's line");
+    let seq = number(line, "seq").expect("the line's seq");
+    mcp.call("rewind_image", "{}");
+    let workspace = open_for(&mut mcp, Some(SESSION));
+    mcp.call(
+        "evaluate",
+        &format!(
+            r#"{{"workspace":"{workspace}","source":"Tag new instVarNamed: 'colour' put: 3; yourself"}}"#
+        ),
+    );
+    let refused = mcp.call("replay_entry", &format!(r#"{{"seq":{seq}}}"#));
+    for part in [
+        r#""outcome":"refused""#,
+        "1 object has a value in `colour`, which would be gone, and a replay can't ask the user",
+        r#"Make the change with define_class and \"removed\": {\"colour\": 1}, which asks them"#,
+        "#name : #Tag",
+        r"(instance):\ncolour ^ nil",
+    ] {
+        assert!(refused.contains(part), "{part}: {refused}");
+    }
     mcp.stop();
     let _ = std::fs::remove_dir_all(&project);
 }

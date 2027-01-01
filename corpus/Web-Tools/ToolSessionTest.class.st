@@ -6003,6 +6003,43 @@ ToolSessionTest >> testANewNameReachesEveryFileThatNeedsIt [
 ]
 
 { #category : #tests }
+ToolSessionTest >> testTwoClassesRenameAndAMethodUsesBothNames [
+	"ADR-035 K.8, §28.3, D274: the files call a variable of a class and one of the class below something else, and a method of the one
+	below uses both new names. Neither header can be taken in with the files' version of it alone; the load takes both in all the same,
+	whichever file comes first. Every object keeps its values, and the files stay as they are."
+	#(true false) do: [ :aboveFirst |
+		| files session package above below path edit object listed result texts |
+		files := RecordingFiles new.
+		session := ToolSession on: connection.
+		session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+		package := self scratchPackageIn: session.
+		above := (self freshName: (aboveFirst ifTrue: [ 'DiskATwo' ] ifFalse: [ 'DiskZTwo' ])) asString.
+		below := (self freshName: 'DiskMTwo') asString.
+		path := [ :name | '/sources/', package, '/', name, '.class.st' ].
+		edit := [ :name :old :new | files at: (path value: name) put: (self replace: old with: new in: (files textAt: (path value: name))) ].
+		self define: (self header: above keys: ', #superclass : #IdentityObject, #instVars : [ ''one'' ], #category : ''', package, '''') in: package through: session.
+		self define: (self header: below keys: ', #superclass : #', above, ', #instVars : [ ''two'' ], #category : ''', package, '''') in: package through: session.
+		#( 'both ^ one + two' 'first ^ one' ) do: [ :source |
+			self ask: session op: 'code.save' args: (self args: { 'class'. below. 'side'. 'instance'. 'source'. source. 'category'. 'accessing' }) ].
+		object := (Smalltalk at: below asSymbol) new instVarNamed: #one put: 3; instVarNamed: #two put: 4; yourself.
+		files takeBases.
+		edit value: above value: '''one''' value: '''uno'''.
+		edit value: below value: '''two''' value: '''due'''.
+		edit value: below value: '^ one + two' value: '^ uno * due'.
+		edit value: below value: '^ one' value: '^ uno'.
+		texts := { files textAt: (path value: above). files textAt: (path value: below) }.
+		listed := ((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files'.
+		result := (self ask: session op: 'code.loadFromDisk' args: (self args: {
+			'files'. (listed collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself ]) asArray.
+			'renamed'. (self args: { above. self args: #('one' 'uno'). below. self args: #('two' 'due') }) })) at: 'result'.
+		self assert: #() asArray equals: (result at: 'refused').
+		self assert: #('adopted' 'adopted') asArray equals: ((result at: 'files') collect: [ :each | each at: 'state' ]) asArray.
+		self assert: { 12. 3. 3. 4 } equals: { object both. object first. object instVarNamed: #uno. object instVarNamed: #due }.
+		self assert: texts equals: { files textAt: (path value: above). files textAt: (path value: below) }.
+		self assert: #() asArray equals: (((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files') ]
+]
+
+{ #category : #tests }
 ToolSessionTest >> testAVariableMovesToTheClassAboveOnDisk [
 	"ADR-035 K.8, §28.3: two class files of one load of which the class above gets the variable that the one below leaves out. The
 	first, in the order of the files, clashes with the class below as it still is, and is taken in once the other one is. The values
