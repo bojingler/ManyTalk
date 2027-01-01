@@ -442,7 +442,7 @@ class = "I"
 applies_to = "internal retry"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceLayoutChangeTest>>testAnAttemptThatWroteAFieldRunsAgain"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-249"
@@ -5974,7 +5974,7 @@ source = "spec/foundation_specification.md:15361"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceLayoutChangeTest>>testAnAddedVariableReachesEveryInstance"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-592"
@@ -5984,7 +5984,7 @@ source = "spec/foundation_specification.md:15362"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceLayoutChangeTest>>testALoanAndARegisteredRangeStay"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-593"
@@ -5994,7 +5994,7 @@ source = "spec/foundation_specification.md:15363"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceLayoutChangeTest>>testMembersOfASealedUnitAndOfOneInEscrow"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-594"
@@ -6004,7 +6004,7 @@ source = "spec/foundation_specification.md:15364"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceLayoutChangeTest>>testARemovedVariableTakesItsReferenceAway"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-595"
@@ -6014,7 +6014,7 @@ source = "spec/foundation_specification.md:15365"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceLayoutChangeTest>>testAnActivationLosesTheRemovedFieldAlone"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-596"
@@ -6024,7 +6024,7 @@ source = "spec/foundation_specification.md:15366"
 class = "B"
 stage = 1
 tests = ["Conformance-Schemas.ConformanceLayoutChangeTest>>testWhatIsNoLayoutChangeIsRefused"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-120"
@@ -10320,7 +10320,7 @@ text = "A class that gains an instance variable while one of its instances is le
 source = "spec/foundation_specification.md:14497"
 stage = 1
 tests = ["Examples-ProgrammingModel.Example59ChangedClass>>testEveryCrateHasTheWeight"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-60"

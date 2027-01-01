@@ -432,7 +432,8 @@ them now: rename yours.
   event every instance of the class and of its subclasses has the variable, which holds nil, wherever the instance lies and
   whoever owns it: lent, in a sealed unit, in an actor, in a shared region. Identity and hash stay, and no method of an
   instance runs. Methods, comment, category and class variables may change in the same event. Transactions that are
-  open at that moment begin again.
+  open at that moment begin again. With it the first of the known deviations of 0.11 is gone: all eight requirements that the
+  specification has for this (F-34.3-248, F-34.3-591 to F-34.3-596, E-33.6-59) are met and tested.
 
   ```smalltalk
   Behavior primReshape: {

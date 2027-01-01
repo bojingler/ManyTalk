@@ -3717,6 +3717,10 @@ What the specification requires since the revision of 2026-12-24 and ManyTalk do
 the number of rows that wait for it. The rows were put here by reading the text against the code,
 not by a test of each: a row that turns out to be met gets its test and stage 1.
 
+Met since the revision, of those that were listed here: **a changed class layout that reaches the instances that exist** (§28.3;
+F-34.3-248, F-34.3-591 to F-34.3-596 and E-33.6-59). On 2027-01-01 the tests of these eight rows passed 1,000 seeds each under the reference
+executor, in parallel and with `--low-latency`.
+
 - **contexts of live activations only** (§28.1): 6 rows — a context is an instrument for an activation
   that still runs; it dies with it, changes nothing in it and shows another process nothing of it
 - **protected runtime objects** (§28.2): 4 rows — no reflective copy, instantiation or store makes a
