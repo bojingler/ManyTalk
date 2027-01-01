@@ -51,7 +51,7 @@ answer a value, or a copy that can't change.
 
 | Error | When |
 |---|---|
-| the child's own error | its class declares how it crosses (a *typed escape schema*); most of ManyTalk's own do |
+| the child's own error | its class [declares how it crosses](../language/classes.md#exceptions-that-cross); most of ManyTalk's own do |
 | `IndependentFailure` | any other failure of the child, with a description |
 | `ProducerCancelled` | the child was cancelled |
 | `BoundaryViolation` | something can't cross, see above |

@@ -3,8 +3,8 @@
 *Library reference. Learn it first: [8. Transactions](../../learn/08-transactions.md).
 Exact rules: [specification §16 to §20](../../../spec/foundation_specification.md).*
 
-*This page is a beginning: what isn't here may exist all the same. Not covered yet: how a class declares the way its errors cross,
-answer plans for a transaction, `SharedCache`, lending parts of a shared storage.*
+*This page is a beginning: what isn't here may exist all the same. Not covered yet: answer plans for a transaction, `SharedCache`,
+lending parts of a shared storage.*
 
 A block whose changes become visible all at once, or not at all.
 
@@ -46,7 +46,7 @@ stock at: #bolt put: 3.
 
 | What left the transaction | What arrives outside |
 |---|---|
-| an exception whose class declares how it crosses (a *typed escape schema*), as most of ManyTalk's own do | one of the same class, with the declared fields |
+| an exception whose class [declares how it crosses](../language/classes.md#exceptions-that-cross), as most of ManyTalk's own do | one of the same class, with the declared fields |
 | any other error | a `TransactionFailure`; its `tag` names the class |
 | a `Warning` or a `Notification` | nothing: it stays inside, unless a handler there passes it on |
 

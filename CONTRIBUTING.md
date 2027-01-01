@@ -46,7 +46,7 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   the present, without dates, decision numbers or work slices, and each fact has one home, to which other pages link. The skills in
   `claude-code/` and `tessera/claude-code/` are no layer of them: they are made for a coding agent and keep their dense form.
 - **So are the pages for readers:** `README.md`, `SECURITY.md`, `docs/understand/what-is-different.md`,
-  the steps in `docs/learn/`, `docs/use/installing.md`, `docs/use/language.md`, `docs/use/library/`,
+  the steps in `docs/learn/`, `docs/use/installing.md`, `docs/use/language.md`, `docs/use/language/`, `docs/use/library/`,
   `docs/use/glossary.md`, `docs/use/web-tools.md`,
   `docs/use/claude-code.md`, `docs/use/compatibility-plan.md`, `docs/understand/programming-model/`, `corpus/README.md` and the
   skills in `claude-code/`. Checks run the examples of the skills, of the steps and of the references of the language and the library

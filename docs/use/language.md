@@ -3,23 +3,53 @@
 *Use. For whoever writes ManyTalk. Learn it first: [the eleven steps](../README.md#learn). Coming from another Smalltalk: the
 [compatibility plan](compatibility-plan.md). Exact rules: the [specification](../../spec/foundation_specification.md).*
 
-*This page is a beginning: what isn't here may exist all the same. Not covered yet: value classes, the class header in full,
-packages and their settings, new versions of a class, array literals.*
+**If you don't know Smalltalk,** this is not the place to begin. The [first three steps](../learn/01-the-first-expression.md) have
+what it takes for granted: how a message is written and which one goes first, classes and methods, blocks, lists and dictionaries.
 
-**If you don't know Smalltalk,** this page is not the place to begin. The
-[first three steps](../learn/01-the-first-expression.md) have what it takes for granted: how a message is written and which one
-goes first, classes and methods, blocks, lists and dictionaries. From there you can read on here.
+**If you know Smalltalk,** ManyTalk reads as you are used to. These pages have what differs or is added:
 
-**If you know Smalltalk,** ManyTalk reads as you are used to. This page has what differs: temporaries, class-side state, weak
-references, and errors that let a program go on. What crosses into another process is on the pages of the [library](library/plans.md).
+| Page | What it holds |
+|---|---|
+| this one | [the differences in a table](#the-differences-at-a-glance), temporaries, messages that are not sent, weak references, errors and restarts |
+| [Source text](language/source-text.md) | literals, arrays, blocks, what a name means, pragmas, what the compiler refuses, its limits |
+| [Classes](language/classes.md) | the three branches, the class header in full, making, comparing and copying objects, changing a class |
+| [Value classes](language/values.md) | objects that are their contents: declaring, making and comparing them |
+| [Class-side state](language/class-side.md) | class variables and their forms, when `initialize` runs, globals |
+| [Packages and files](language/packages.md) | the files of a project, a package's settings, adding methods to classes of others |
+
+What the messages do is in the library: [futures](library/futures.md), [task scopes](library/task-scope.md),
+[parallel collections](library/parallel-collections.md), [plans](library/plans.md), [transactions](library/transactions.md) and
+[actors](library/actors.md). The class comments in the browser say the rest.
+
+The examples run as they stand. What the workspace answers is behind `=>`; `…` stands for more text. A class or a method in an example is
+there for the rest of its page. If `=>` stands behind one, ManyTalk refuses to save it, and says that.
+
+## The differences at a glance
+
+| In standard Smalltalk | In ManyTalk | More |
+|---|---|---|
+| `\| x \|` takes a new value as often as you like | it gets its value once; `\| var x \|` is the classic one | [Temporaries](#temporaries) |
+| `Object subclass: #Account …` is a message | a class is its header, a text; its superclass is `IdentityObject`, `ValueObject` or a class below them | [Classes](language/classes.md) |
+| an immutable object needs its own `=` and `hash` | a value class has them from its fields | [Value classes](language/values.md) |
+| `#(1 2) = { 1. 2 }` is true | it is false: the literal is a value, and the braces make an `Array` | [Arrays](language/source-text.md#arrays) |
+| a string can be changed, and two equal ones are two objects | a `String` is a value; a `StringBuilder` builds one | [Text](language/source-text.md#text) |
+| any method may assign a class variable | it is a constant, unless a word in the header says otherwise | [Class-side state](language/class-side.md) |
+| a global can be assigned | `Smalltalk at:put:` is the one way | [Globals](language/class-side.md#globals) |
+| a changed class changes its objects | a change of their variables makes a new version; the objects that exist stay as they are | [Changing a class](language/classes.md#changing-a-class) |
+| an unknown name, or a statement after `^`, is a warning | it is an error, and nothing runs | [What the compiler refuses](language/source-text.md#what-the-compiler-refuses) |
+| a class takes any method from any package | a class of the kernel takes only messages that it doesn't understand yet | [Extensions](language/packages.md#methods-for-a-class-of-another-package) |
+| `fork`, `Semaphore`, `Delay` | futures, task scopes, transactions and actors | [the library](library/futures.md) |
 
 ## Temporaries
 
-| Declaration | Meaning |
-|---|---|
-| `\| x \|` | gets its value once, in one statement `x := …` of its own method or block, before it is read or used in a block |
-| `\| x := (…) \|` | gets it before the first statement: a literal, a variable, a block, or an expression in parentheses |
-| `\| var x \|` | a variable as in classic Smalltalk. Use it for sums, counters, and whatever a block assigns |
+In standard Smalltalk the argument of a block is a name that keeps its value: nothing can be assigned to it. ManyTalk's temporaries
+are such names, unless you say `var`.
+
+| Declaration | Meaning | In standard Smalltalk |
+|---|---|---|
+| `\| x \|` | gets its value once, in one statement `x := …` of its own method or block, before it is read or used in a block | `[ :x \| … ] value: …` |
+| `\| x := (…) \|` | gets it before the first statement: a literal, a variable, a block, or an expression in parentheses | the same |
+| `\| var x \|` | a variable. Use it for sums, counters, and whatever a block assigns. It begins with `nil` | `\| x \|` |
 
 ```smalltalk
 | squares := (#(1 2 3) collect: [ :n | n * n ])  var sum |
@@ -29,7 +59,8 @@ sum
 "=> 14"
 ```
 
-If a temporary breaks its rule, the compiler says so before anything runs, and names the remedy:
+`var` belongs to the one name behind it: two variables are `| var a var b |`. If a temporary breaks its rule, the compiler says so
+before anything runs, and names the remedy:
 
 ```smalltalk
 | x |
@@ -37,6 +68,48 @@ x := 1.
 x := x + 1.
 x
 "=> CompilationError: 3:1: `x` is assigned more than once …"
+```
+
+```smalltalk
+| x |
+#(1 2 3) do: [ :each | x := each ].
+x
+"=> CompilationError: 2:24: `x` is assigned inside a block …"
+```
+
+```smalltalk
+| x |
+^ (x := 3) + 1
+"=> CompilationError: 2:3: `x` is assigned inside an expression …"
+```
+
+```smalltalk
+| x show |
+show := [ x printString ].
+x := 3.
+show value
+"=> CompilationError: 2:11: a block references `x` before its assignment statement and would capture nil …"
+```
+
+```smalltalk
+| x |
+x printString
+"=> CompilationError: 1:3: `x` is never assigned …"
+```
+
+Two branches that assign the same name become one statement: `x := ready ifTrue: [ 1 ] ifFalse: [ 2 ]`. Without the parentheses an
+initial value ends at the first message, and a `var` takes none:
+
+```smalltalk
+| x := 3 + 4 |
+x
+"=> CompilationError: 1:10: '|' or a declaration expected after the initialiser …"
+```
+
+```smalltalk
+| var x := 3 |
+x
+"=> CompilationError: 1:9: a 'var' cell takes no initialiser …"
 ```
 
 The first two kinds go along into other processes. A `var` only does so as a copy, which a [plan](library/plans.md#copies-of-temporaries)
@@ -79,41 +152,9 @@ If your class is to have its own way to loop, give the method another name. Or p
 
 ## Class-side state
 
-A class variable is a constant. The class-side `initialize` sets it, and afterwards every assignment fails with
-`ImmutableError`, so there is no lazy initialisation with `ifNil:`. The same goes for class-side instance variables and for
-globals; `Smalltalk at: #Name put: value` is the one way to give a global another value.
-
-A constant holds what every process may share: numbers, strings, symbols, values, classes. For everything else a word before the
-name, in the class header, says what kind of state it is:
-
-| In the header | Means | In methods | Without the short form |
-|---|---|---|---|
-| `'Limit'` | a constant | `Limit` | |
-| `'once Version := [ … ]'` | computed at the first reading, then fixed | `Version` | `Version := WriteOnce rule: [ … ] asSafeCallable`, read with `Version value` |
-| `'once Settings'` | set once by the program | `Settings := aValue` | `Settings := WriteOnce new` |
-| `'local Cache := [ Dictionary new ]'` | one for each process | `Cache at: #answer put: 42` | `Cache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable` |
-| `'dynamic Current := nil'` | given to the processes that a block starts | `Current value: x during: [ … ]` | `Current := DynamicBinding default: nil` |
-| `'var Hits'` | one variable for all processes | `Hits := Hits + 1` | the classic class variable |
-
-- **`once` with a block:** the first reader computes it. The block must answer something that can be shared, and may do only what
-  a transaction may do: no file, no clock, no new process (`TransactionEffectError`), for two processes may compute it at the same
-  time. For that reason `[ self new ]` suits no class with the inherited `new`; a value's own factory does.
-- **`once` without a block:** the program sets it where it starts. Reading it earlier signals `UnboundBinding`;
-  `self classVarIsBound: 'Settings'` asks first.
-- **`local`:** every process that reads it first gets a value of its own. Without a block it begins with `nil`. Its block is ordinary
-  code and may do anything, outside a transaction.
-- **`dynamic`:** `Current value: x during: [ … ]` holds for the block and for the children that it starts. An assignment is an error
-  of compilation.
-- **`var`:** takes only what can be shared. `Hits := Hits + 1` reads and writes, so it belongs into `Transaction atomic:`. Say in the
-  class comment who writes it.
-- A block of `once` or `local` that reads its own variable signals `RecursiveInitialization`.
-
-In an application, and for a class made in the browser, use the short form. The long one works only in the kernel's own sources,
-whose `initialize` runs while the image is built; elsewhere it fails with `BoundaryViolation`.
-
-State that many processes change, or that has effects, belongs to an [actor](library/actors.md) that a constant names. A cache that
-several processes fill is a `SharedCache`. `manytalk inspect corpus` lists the kinds that a source tree declares, and `manytalk
-convert` marks the variables that classic code assigns outside `initialize`.
+A class variable is a constant, which the class-side `initialize` sets. For everything else a word before its name in the class header
+says what kind of state it is: `once`, `local`, `dynamic` or `var`. [Class-side state](language/class-side.md) has each of them, and the
+globals.
 
 ## Weak references
 
@@ -145,8 +186,8 @@ miss some of those that stay, and meet some twice. Walk a copy, or collect first
 
 ## Errors and restarts
 
-`on:do:`, `ensure:`, `ifCurtailed:`, `return:`, `retry` and `resume:` are as in standard Smalltalk. In addition, code can offer named
-ways to go on, *restarts*, and a handler further out chooses one:
+`on:do:`, `ensure:`, `ifCurtailed:`, `return:`, `retry` and `resume:` are as in standard Smalltalk. `Error` can't be resumed; `Warning`
+and `Notification` can. In addition, code can offer named ways to go on, *restarts*, and a handler further out chooses one:
 
 ```smalltalk
 [ #(1 0 4) collect: [ :each |
@@ -156,6 +197,44 @@ ways to go on, *restarts*, and a handler further out chooses one:
 "=> #(12 0 3)"
 ```
 
-`e restarts` lists them, and `e hasRestart: #useValue` asks for one. Such a restart serves only its own process. One that is
-declared with `withRestart:offering:do:` can also be chosen by the process that made the child:
-[an example](../understand/programming-model/33-supervised-child.md).
+`e restarts` lists them, and `e hasRestart: #useValue` asks for one. Some errors offer one by themselves. `#resume` goes on with a value
+in place of the failed message:
+
+```smalltalk
+[ 10 + (1 / 0) ] on: ZeroDivide do: [ :e | e invokeRestart: #resume with: 5 ]
+"=> 15"
+```
+
+Such a restart serves only its own process. One that is declared with `withRestart:offering:do:` can also be chosen by the process that
+made the child: [an example](../understand/programming-model/33-supervised-child.md).
+
+**A `^` in a cleanup block doesn't take the place of a handler.** If nobody in the process handles the error, the cleanup block runs, its
+`^` is not performed, and the process ends with the error:
+
+```smalltalk
+Class {
+	#name : #Till,
+	#superclass : #IdentityObject,
+	#category : 'Shop'
+}
+```
+
+```smalltalk method Till class
+share: total among: people
+	^ [ total / people ] ifCurtailed: [ ^ 0 ]
+```
+
+```smalltalk
+[ Till share: 9 among: 0 ] on: ZeroDivide do: [ :e | e return: 1 ]
+"=> 0"
+```
+
+```smalltalk
+[ Till share: 9 among: 0 ] future value
+"=> division by zero"
+```
+
+If the method is to answer 0 in any case, write `on: ZeroDivide do: [ :e | e return: 0 ]` in it.
+
+What arrives when an error leaves its process or its transaction is a matter of
+[the exception's class](language/classes.md#exceptions-that-cross).

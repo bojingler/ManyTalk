@@ -33,7 +33,9 @@ Eleven steps of 15 to 35 minutes, each building on the one before. You should kn
 ## Use
 
 - [Installing](use/installing.md) — the release archives, unsigned programs on macOS and Windows, where the image is found
-- [The language](use/language.md), beside standard Smalltalk — temporaries, class-side state, weak references, errors and restarts
+- [The language](use/language.md), beside standard Smalltalk — the differences in a table, temporaries, errors and restarts; and its pages on
+  [source text](use/language/source-text.md), [classes](use/language/classes.md), [value classes](use/language/values.md),
+  [class-side state](use/language/class-side.md) and [packages and files](use/language/packages.md)
 - The library: [Futures and tasks](use/library/futures.md), [TaskScope](use/library/task-scope.md),
   [Parallel collections](use/library/parallel-collections.md), [Plans](use/library/plans.md), what a child may use,
   [Transactions](use/library/transactions.md) and [Actors](use/library/actors.md)
@@ -47,8 +49,8 @@ Eleven steps of 15 to 35 minutes, each building on the one before. You should kn
 - [Releases](use/releases.md) — a line for each
 - [Security](../SECURITY.md) — what is protected, what is not, and where to report a weakness
 
-The references of the language and of the library are a beginning, and each of their pages says what it doesn't cover yet. Until they are
-complete, the class comments say the rest: select a class in the browser. The guides in `claude-code/` are no part of these layers:
+The pages of the library are a beginning, and each says what it doesn't cover yet. Until they are complete, the class comments say the
+rest: select a class in the browser. The guides in `claude-code/` are no part of these layers:
 they are made for a coding agent, dense and complete, and not for reading.
 
 ## Understand
