@@ -271,13 +271,35 @@ fn expect(d: &HashMap<String, i64>, tag: &str, wanted: &[(&str, i64)]) -> HashMa
     lookups
 }
 
-/// Rung 1 and rung 2 against their hand counts, per iteration: the steps (39 and 49, G.2's count
-/// and the five loop steps and five callee steps the store adds), the slot loads by holder — the
-/// doit's method (its literals and selectors), the image's methods and class objects (the callees'
-/// selectors, the classes' `CLASS_INDEX` at every send and `KIND` at `basicNew:`, each body
-/// activation's `NUM_ARGS`, `NUM_TEMPS` and `BYTECODES`), the sealed binding's `VALUE` —, the one
-/// reference store of rung 2 into its aged holder over the previous buffer, the two byte accesses,
-/// and one object of six words.
+/// Rung 1 and rung 2 against their hand counts, per iteration: the steps, the slot loads by holder,
+/// the one reference store of rung 2 into its aged holder over the previous buffer, the two byte
+/// accesses, and one object of six words.
+///
+/// Counted anew on 2027-01-01, before the census ran, for slice WS-SP1: `at:` and `at:put:` have the
+/// primitives `elementAt` and `elementAtPut`, which answer where the body would have sent `basicAt:`
+/// or `basicAt:put:`.
+///
+/// *What one access lost.* Its body: `pushSelf`, `pushTemporary` once or twice, the send and
+/// `returnMethod`, 4 steps of `at:` and 5 of `at:put:`. With it five loads, 3 of an immediate and 2 of a
+/// reference: the activation's `NUM_ARGS`, `NUM_TEMPS` and `BYTECODES`, the inner selector from the
+/// body's literals, and the class's `CLASS_INDEX` at the inner send. What stays is the outer send's:
+/// the selector from the caller's literals and the class's `CLASS_INDEX`. The primitive loads no slot of
+/// its own beside the element: whether the class has its own `basicAt:` is known after the first
+/// access, by the class index in the receiver's header and the epoch, in the worker's table of 16
+/// classes, where `Array` and `ByteBuffer` lie at two places. (Two classes at one place would look
+/// each other up at every access, with the two `CLASS_INDEX` loads of two sends each time.)
+///
+/// *Rung 1*, 30 steps (39 before): the loop's 26 and `new:` 4 (`pushSelf`, `pushTemporary`, the send of
+/// `basicNew:`, `returnMethod`). 22 loads (32 before):
+/// - the doit's method 5 / 5 (immediates / references): the literals 32, 1, 255, 1, 1; `ByteBuffer`'s
+///   binding and the selectors `new:`, `bitAnd:`, `at:put:`, `at:`;
+/// - the image 9 / 2: `CLASS_INDEX` at the four sends of the loop; `new:`'s `NUM_ARGS` and `NUM_TEMPS` /
+///   `BYTECODES`, its send's `CLASS_INDEX` / `basicNew:`, and the primitive's `CLASS_INDEX` and `KIND`;
+/// - the binding's `VALUE`, a reference.
+///
+/// *Rung 2*, 35 steps (49 before): five more in the loop, `holder at: 1 put: buffer` and its `pop`, and
+/// none in a callee. 25 loads (40 before): the literal 1 and the selector from the doit's method, and
+/// `Array`'s `CLASS_INDEX`.
 #[test]
 fn the_census_reproduces_the_hand_counts_of_rungs_one_and_two() {
     let image = image();
@@ -286,9 +308,9 @@ fn the_census_reproduces_the_hand_counts_of_rungs_one_and_two() {
         &r1,
         "rung 1",
         &[
-            ("steps", 39),
-            ("loads", 32),
-            ("refloads", 12),
+            ("steps", 30),
+            ("loads", 22),
+            ("refloads", 8),
             ("stores", 0),
             ("refstores", 0),
             ("initstores", 0),
@@ -307,14 +329,14 @@ fn the_census_reproduces_the_hand_counts_of_rungs_one_and_two() {
                 "load path=plain holder=runtime/young/runtime/other value=ref",
                 5,
             ),
-            // The image's three callee methods and the class objects.
+            // The image's one callee method with a body, `new:`, and the class objects.
             (
                 "load path=plain holder=runtime/old/before/other value=imm",
-                15,
+                9,
             ),
             (
                 "load path=plain holder=runtime/old/before/other value=ref",
-                6,
+                2,
             ),
             // `ByteBuffer`'s sealed binding.
             (
@@ -328,9 +350,9 @@ fn the_census_reproduces_the_hand_counts_of_rungs_one_and_two() {
         &r2,
         "rung 2",
         &[
-            ("steps", 49),
-            ("loads", 40),
-            ("refloads", 15),
+            ("steps", 35),
+            ("loads", 25),
+            ("refloads", 9),
             ("stores", 1),
             ("refstores", 1),
             ("initstores", 0),
@@ -351,11 +373,11 @@ fn the_census_reproduces_the_hand_counts_of_rungs_one_and_two() {
             ),
             (
                 "load path=plain holder=runtime/old/before/other value=imm",
-                19,
+                10,
             ),
             (
                 "load path=plain holder=runtime/old/before/other value=ref",
-                8,
+                2,
             ),
             (
                 "load path=plain holder=immutable/old/before/other value=ref",
@@ -406,7 +428,9 @@ fn the_census_reproduces_the_hand_counts_of_rungs_one_and_two() {
 /// special sends `\\` and `+`, both answered on SmallIntegers without a frame), one more load of
 /// an immediate from the doit's method (`W`) —, and the one store into the window, aged as rung
 /// 2's holder, over the buffer the slot held W iterations before: at 1 000 and 3 000 iterations
-/// of a window of 100 slots every store of the difference overwrites a reference.
+/// of a window of 100 slots every store of the difference overwrites a reference. Since slice WS-SP1
+/// (rung 2's note) 39 steps and 26 loads, 53 and 41 before: rung 2's 35 and 25 with those four steps and
+/// that one load.
 #[test]
 fn the_census_reproduces_the_hand_count_of_rung_three() {
     let image = image();
@@ -415,9 +439,9 @@ fn the_census_reproduces_the_hand_count_of_rung_three() {
         &r3,
         "rung 3",
         &[
-            ("steps", 53),
-            ("loads", 41),
-            ("refloads", 15),
+            ("steps", 39),
+            ("loads", 26),
+            ("refloads", 9),
             ("stores", 1),
             ("refstores", 1),
             ("initstores", 0),
@@ -437,11 +461,11 @@ fn the_census_reproduces_the_hand_count_of_rung_three() {
             ),
             (
                 "load path=plain holder=runtime/old/before/other value=imm",
-                19,
+                10,
             ),
             (
                 "load path=plain holder=runtime/old/before/other value=ref",
-                8,
+                2,
             ),
             (
                 "load path=plain holder=immutable/old/before/other value=ref",
@@ -461,9 +485,12 @@ fn the_census_reproduces_the_hand_count_of_rung_three() {
 /// so every temporary of the loop is read and written in its heap `Context` (`blocks.rs`,
 /// "Materialisation rules"), and no collection ages it: every holder made in the run is young.
 ///
-/// 4a, 47 steps: the doit's 27 (rung 1's 26 with the block's five steps and the temporary's reset
-/// in place of the sum's six), `new:` 4, `at:put:` 5, the block 7 (it reads `checksum` and
-/// `buffer` one scope out and stores `checksum` there), `at:` 4. 52 loads: rung 1's 32 (the
+/// Counted anew for slice WS-SP1 (rung 2's note): in each form one `at:` and one `at:put:` lost their
+/// bodies, 9 steps, and 6 loads of an immediate and 4 of a reference, all of them the image's.
+///
+/// 4a, 38 steps (47 before): the doit's 27 (rung 1's 26 with the block's five steps and the temporary's
+/// reset in place of the sum's six), `new:` 4, the block 7 (it reads `checksum` and
+/// `buffer` one scope out and stores `checksum` there). 42 loads (52 before): rung 1's 22 (the
 /// literal `1` and `#at:` read from the block), eight from the `Context` (`i` three times, the
 /// limit, `buffer`, `step`, and the block's `checksum` and `buffer`), the block literal, the
 /// `value` send's two and `activate_block`'s nine (the closure's COMPILED_BLOCK, OUTER_CONTEXT
@@ -472,12 +499,12 @@ fn the_census_reproduces_the_hand_count_of_rung_three() {
 /// closure, `buffer`, `step :=` the closure over `nil`, `checksum` and `i`. The closure's three
 /// initialising stores. Two objects: the buffer (6 words), the closure (5).
 ///
-/// 4b, 49 steps: the doit's 24, `new:` 4, `at:put:` 5, `add`'s block 5, the inner block 7, `at:`
-/// 4. 67 loads: the doit frame's 42 (rung 1's literals, global and sends but `at:`, seven from the
+/// 4b, 40 steps (49 before): the doit's 24, `new:` 4, `add`'s block 5, the inner block 7.
+/// 57 loads (67 before): the doit frame's 37 (rung 1's literals, global and sends but `at:`, seven from the
 /// doit's `Context`, the `value:` send's two and `activate_block`'s nine), `add`'s frame's 13 (the
 /// block literal, `step` from its `Context`, the `value` send's two, `activate_block`'s nine), the
-/// inner block's 12 (`checksum` two scopes out — the `OUTER` slot, then the slot —, `b`, the
-/// literal, `at:`'s five and its callee's two, the store's `OUTER`). Five stores a barrier sees,
+/// inner block's 7 (`checksum` two scopes out — the `OUTER` slot, then the slot —, `b`, the
+/// literal, `at:`'s selector and `CLASS_INDEX`, the store's `OUTER`). Five stores a barrier sees,
 /// all into `Context`s: the doit's `buffer`, `checksum` and `i`, `add`'s `step` and its PC at the
 /// return (`return_from_top` of a materialised frame). Fourteen initialising stores: `add`'s new
 /// `Context` (nine named slots and its two temporaries) and the closure's three. Three objects:
@@ -490,9 +517,9 @@ fn the_census_reproduces_the_hand_counts_of_rung_four() {
         &r4a,
         "rung 4a",
         &[
-            ("steps", 47),
-            ("loads", 52),
-            ("refloads", 24),
+            ("steps", 38),
+            ("loads", 42),
+            ("refloads", 20),
             ("stores", 5),
             ("refstores", 3),
             ("initstores", 3),
@@ -514,11 +541,11 @@ fn the_census_reproduces_the_hand_counts_of_rung_four() {
             ),
             (
                 "load path=plain holder=runtime/old/before/other value=imm",
-                16,
+                10,
             ),
             (
                 "load path=plain holder=runtime/old/before/other value=ref",
-                6,
+                2,
             ),
             (
                 "load path=plain holder=immutable/old/before/other value=ref",
@@ -576,9 +603,9 @@ fn the_census_reproduces_the_hand_counts_of_rung_four() {
         &r4b,
         "rung 4b",
         &[
-            ("steps", 49),
-            ("loads", 67),
-            ("refloads", 36),
+            ("steps", 40),
+            ("loads", 57),
+            ("refloads", 32),
             ("stores", 5),
             ("refstores", 2),
             ("initstores", 14),
@@ -602,11 +629,11 @@ fn the_census_reproduces_the_hand_counts_of_rung_four() {
             ),
             (
                 "load path=plain holder=runtime/old/before/other value=imm",
-                17,
+                11,
             ),
             (
                 "load path=plain holder=runtime/old/before/other value=ref",
-                6,
+                2,
             ),
             (
                 "load path=plain holder=immutable/old/before/other value=ref",
@@ -753,13 +780,14 @@ fn the_census_names_every_class() {
 /// before the census ran it), per iteration, in the doit's own frame and forked as `gc_costs`
 /// measures it — the same counts in both: every temporary a stack slot, the code's literals those
 /// of the doit's method or of the Task's block (both lowered with the doit, aged by the setup's
-/// collection), the Task's process the running one. 71 steps: the frame's 49 (rung 1's 26, the
-/// block-local `k`'s reset 2, `k := i \\ n` 4, the churn's statement 17) and the callees' 22
-/// (rung 1's 13, `pages at:` 4, the page's `at:put:` 5; `basicNew:` answered by its primitive at
-/// the send). 59 loads: the code's 11 / 9 (rung 1's 5 / 5, the literals `n`, 1000, 1, 1000, 1, 16,
-/// the selectors `at:`, `basicNew:`, `at:put:` and `Array`'s binding), the image's 26 / 10 (rung
-/// 1's 15 / 6; `at:` and `at:put:` 4 / 2 each — the class's CLASS_INDEX, the body's NUM_ARGS and
-/// NUM_TEMPS, the inner send's CLASS_INDEX / BYTECODES, the inner selector —, `basicNew:` 3 / 0 —
+/// collection), the Task's process the running one. Counted anew for slice WS-SP1 (rung 2's note), whose
+/// primitives answer both `at:` and both `at:put:`. 53 steps (71 before): the frame's 49 (rung 1's 26, the
+/// block-local `k`'s reset 2, `k := i \\ n` 4, the churn's statement 17) and `new:` 4, the one callee
+/// with a body (`basicNew:` was answered by its primitive already).
+/// 39 loads (59 before): the code's 11 / 9 (rung 1's 5 / 5, the literals `n`, 1000, 1, 1000, 1, 16,
+/// the selectors `at:`, `basicNew:`, `at:put:` and `Array`'s binding), the image's 14 / 2 (rung
+/// 1's 9 / 2; `pages at:` and the page's `at:put:` 1 / 0 each, the class's CLASS_INDEX at the send;
+/// `basicNew:` 3 / 0 —
 /// `Array class`'s CLASS_INDEX at the send, `Array`'s CLASS_INDEX and KIND in the primitive), the
 /// two sealed bindings' VALUE and the page read from `pages`. One store a barrier sees: into the
 /// page (the process's own, old), the new Array (young) over the Array it replaces. Two objects,
@@ -768,9 +796,9 @@ fn the_census_names_every_class() {
 fn the_census_reproduces_the_hand_count_of_rung_ten() {
     let image = image();
     let wanted: &[(&str, i64)] = &[
-        ("steps", 71),
-        ("loads", 59),
-        ("refloads", 22),
+        ("steps", 53),
+        ("loads", 39),
+        ("refloads", 14),
         ("stores", 1),
         ("refstores", 1),
         ("initstores", 0),
@@ -789,11 +817,11 @@ fn the_census_reproduces_the_hand_count_of_rung_ten() {
         ),
         (
             "load path=plain holder=runtime/old/before/other value=imm",
-            26,
+            14,
         ),
         (
             "load path=plain holder=runtime/old/before/other value=ref",
-            10,
+            2,
         ),
         (
             "load path=plain holder=immutable/old/before/other value=ref",
@@ -920,7 +948,7 @@ fn end_interval(z: &Zoning) -> &HashMap<String, i64> {
 /// the loop's stores into one small holder. Rung 10's goes into a page of 1 000 slots, a holder
 /// over 256 slots whose every record names its slot: two words a record, 512 records a buffer of
 /// 1 024 words, and at 3 001 iterations the fourth buffer filled overflows the worker's pool of
-/// four (the integrator's ruling on question 4).
+/// four (the integrator's ruling on question 4). The steps are the census's, 35 and 53 (slice WS-SP1).
 #[test]
 fn zoning_counts_the_stores_and_records_of_rungs_two_and_ten() {
     let image = image();
@@ -947,7 +975,7 @@ fn zoning_counts_the_stores_and_records_of_rungs_two_and_ten() {
         wanted(&[
             ("stores", 1),
             ("refstores", 1),
-            ("steps", 49),
+            ("steps", 35),
             ("yv_i", 1),
             ("yy_i", 1),
             ("yv_t", 1),
@@ -975,7 +1003,7 @@ fn zoning_counts_the_stores_and_records_of_rungs_two_and_ten() {
         wanted(&[
             ("stores", 2_000),
             ("refstores", 2_000),
-            ("steps", 2_000 * 71),
+            ("steps", 2_000 * 53),
             ("yv_i", 2_000),
             ("yy_i", 2_000),
             ("yv_t", 2_000),

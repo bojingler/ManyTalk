@@ -883,6 +883,20 @@ buffer (own, young) over the previous buffer. The census's difference between 1 
 iterations matched every one of these on its first run, the loads by holder too. It is now
 `crates/manytalk/tests/gc_census.rs`.
 
+*Counted anew on 2027-01-01* (slice WS-SP1), since `at:` and `at:put:` of an Array and a ByteBuffer answer by primitives of their own and no
+longer send `basicAt:`. Each `at:` lost 4 steps and each `at:put:` 5, and each of both 5 loads: `NUM_ARGS`, `NUM_TEMPS` and `BYTECODES` of its activation, the
+inner selector, and the `CLASS_INDEX` of the inner send. Derived by hand in the test's comments before the census ran, which then agreed
+at once. The stores, the byte accesses and the objects are the same. What `RESULTS.md` and these records measured before that day stands on the old counts.
+
+| Per iteration | Steps | Loads | of a reference |
+|---|---|---|---|
+| Rung 1 | 39 → 30 | 32 → 22 | 12 → 8 |
+| Rung 2 | 49 → 35 | 40 → 25 | 15 → 9 |
+| Rung 3 | 53 → 39 | 41 → 26 | 15 → 9 |
+| Rung 4a | 47 → 38 | 52 → 42 | 24 → 20 |
+| Rung 4b | 49 → 40 | 67 → 57 | 36 → 32 |
+| Rung 10 | 71 → 53 | 59 → 39 | 22 → 14 |
+
 **The holder (the brief's point 3): a doit cannot store its mutable `ByteBuffer` into an object
 outside its own domain.** A store into a shared region's object takes only data admissible for
 repeated sharing (§4.14.5 "Stored references", §7.5; F-34.3-225), and so do `var`, write-once and
