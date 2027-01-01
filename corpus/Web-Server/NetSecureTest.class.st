@@ -28,10 +28,16 @@ NetSecureTest >> connectionDo: aBlock [
 
 { #category : #support }
 NetSecureTest >> secure: client with: server [
-	"Take the handshake between both ends to its end: each asked in turn, and waited for together."
-	| var first var second var turns |
 	client secureAs: #initiator.
 	server secureAs: #responder.
+	self takeToItsEndTheHandshakeOf: client with: server
+]
+
+{ #category : #support }
+NetSecureTest >> takeToItsEndTheHandshakeOf: client with: server [
+	"Each asked in turn, and waited for together. Both ends are this process's, so neither may wait for the other: a
+	write before the handshake is over waits for an answer that only a message to the other end sends."
+	| var first var second var turns |
 	turns := 0.
 	[ first := client isSecured.
 	second := server isSecured.
@@ -59,6 +65,7 @@ NetSecureTest >> testBytesGoBothWaysOnceTheHandshakeIsOver [
 		self should: [ client rekey ] raise: NetError.
 		self should: [ client secureAs: #initiator ] raise: NetError.
 		server secureAs: #responder.
+		self takeToItsEndTheHandshakeOf: client with: server.
 		client write: 'ping' utf8Encoded.
 		self assert: (server next: 4 timeout: self patience) equals: 'ping' utf8Encoded.
 		server write: 'pong' utf8Encoded.
