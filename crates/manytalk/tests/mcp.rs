@@ -1828,6 +1828,9 @@ fn a_file_changed_on_disk_is_noticed_refuses_writes_and_is_adopted_only_on_the_u
         ),
     );
     assert!(adopted.contains("\"state\":\"adopted\""), "{adopted}");
+    // The reply says how the files stand after it, and not before.
+    assert!(!adopted.contains("no longer match"), "{adopted}");
+    assert!(!adopted.contains("filesChanged"), "{adopted}");
     let reread = mcp.ask(12, &method_source(12));
     assert!(reread.contains("side * side * 1"), "{reread}");
     let info = mcp.ask(13, &modern_call(13, "image_info", "{}"));

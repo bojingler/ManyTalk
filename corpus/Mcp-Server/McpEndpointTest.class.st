@@ -322,6 +322,15 @@ McpEndpointTest >> testDiscoveryAnswersEveryRevisionTheIdentityAndTheInstruction
 	self assert: McpEndpoint listTtlMillis equals: (result at: 'ttlMs')
 ]
 
+{ #category : #'tests - cancellation' }
+McpEndpointTest >> testCancellingAnUnknownProcessSaysWhereTheRightOneStands [
+	"cancel_evaluation of a pid that runs no evaluation, over stdio without a listener: notFound, with the view that lists those that run. tests/serve.rs has the same words over HTTP."
+	| reply |
+	reply := self call: 'cancel_evaluation' arguments: (Dictionary new at: 'pid' put: 999999; yourself).
+	self assert: ((self text: reply) beginsWith: 'notFound: no evaluation runs in process 999999: it has ended, or').
+	self assert: ((self text: reply) includesSubstring: 'diagnostics { view: evaluations }')
+]
+
 { #category : #'tests - approval' }
 McpEndpointTest >> testTellsAPersonHowLongAgoSomethingWas [
 	"McpTask class >> agoOf:now: for the dialog's text: no clock of another time zone beside the clocks of one's own screen."

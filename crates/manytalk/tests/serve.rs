@@ -3891,6 +3891,14 @@ fn the_mcp_endpoint_serves_both_eras_and_each_token_opens_its_own_routes() {
         .status,
         200
     );
+    // A number that runs no evaluation: the words of `manytalk mcp` (McpEndpointTest).
+    let unknown = modern_call(port, &token, 90, "cancel_evaluation", r#"{"pid":999999}"#);
+    assert!(
+        unknown
+            .body
+            .contains("notFound: no evaluation runs in process 999999: it has ended, or"),
+        "{unknown:?}"
+    );
     for target in [
         format!("/?token={page}"),
         "/web/app.js".to_string(),

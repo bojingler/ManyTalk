@@ -2435,15 +2435,19 @@ McpEndpoint >> completeView: aCall reply: aReply [
 
 { #category : #tools }
 McpEndpoint >> cancelEvaluation: aCall [
-	"cancel_evaluation { pid } (E.2): a workspace's evaluation through its session's own request, a browser tab's through the listener (server.cancelEvaluation)."
-	| pid workspace |
+	"cancel_evaluation { pid } (E.2): a workspace's evaluation through its session's own request, a browser tab's through the listener (server.cancelEvaluation). A pid that runs no evaluation, and every other one where no listener serves tabs, is notFound in the same words over stdio and HTTP: what it may be, and where the right one stands."
+	| pid workspace reply |
 	pid := aCall argument: 'pid'.
 	workspace := workspaces detect: [ :each | each evaluationPid = pid ] ifNone: [ nil ].
 	workspace isNil ifFalse: [
 		(workspace cancelEvaluationIn: pid) ifFalse: [ ^ self fail: aCall tag: 'unavailable' text: 'the workspace ', workspace handle, ' takes no cancel now: try again' ].
 		(workspace hasGivenUp: pid) ifTrue: [ ^ self finishCancelAgain: aCall of: pid in: workspace ].
 		^ self finish: aCall structured: (Dictionary new at: 'cancelled' put: true; at: 'workspace' put: workspace handle; yourself) text: 'cancelled the evaluation in process ', pid printString, ' of workspace ', workspace handle ].
-	self session: aCall op: 'server.cancelEvaluation' args: (Dictionary new at: 'pid' put: pid; yourself) wrap: 'cancelled'
+	(self prepare: aCall) ifFalse: [ ^ self ].
+	reply := listener isNil ifFalse: [ self ask: 'server.cancelEvaluation' args: (Dictionary new at: 'pid' put: pid; yourself) for: aCall ].
+	(reply isNil or: [ ((reply at: 'error' ifAbsent: [ Dictionary new ]) at: 'tag' ifAbsent: [ nil ]) = 'notFound' ]) ifTrue: [
+		^ self fail: aCall tag: 'notFound' text: 'no evaluation runs in process ', pid printString, ': it has ended, or the number is another process''s. diagnostics { view: evaluations } lists the evaluations that run now, each with its pid' ].
+	self finish: aCall reply: reply wrap: 'cancelled'
 ]
 
 { #category : #tools }
@@ -3388,7 +3392,7 @@ McpEndpoint >> rewindImage: aCall [
 	| target |
 	journal isNil ifTrue: [ ^ self fail: aCall tag: 'unavailable' text: 'no change journal is kept here: rewind_image needs manytalk mcp --project' ].
 	(host at: 'transport' ifAbsent: [ nil ]) = 'stdio' ifFalse: [
-		^ self fail: aCall tag: 'unavailable' text: 'rewind_image restarts the image, which manytalk serve --mcp cannot do in place: stop the server and start it again — its start recovers a session a crash left —, or rebuild by hand' ].
+		^ self fail: aCall tag: 'unavailable' text: 'rewind_image restarts the image, which manytalk serve --mcp cannot do in place. The user takes the files back with git, stops the server and starts it again: the image is then built from the files as they are, and nothing is offered for replay, for a clean stop ends the session; its changes can still be read in build/journal/previous/1/journal.jsonl' ].
 	target := (aCall argument: 'unit') ifNil: [ (self compareFiles ifNil: [ Dictionary new ]) at: 'unit' ifAbsent: [ nil ] ].
 	(target notNil and: [ target < 0 or: [ target >= unit ] ]) ifTrue: [
 		^ self fail: aCall tag: 'notFound' text: 'unit ', target printString, ' is not closed: the open unit is ', unit printString ].
@@ -5400,6 +5404,10 @@ McpEndpoint >> adoptChanges: aCall [
 	(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
 	"The adoption's change records — the writer disk — head this reply, which delivers them."
 	self settleNoticesOf: workspace.
+	"The files were compared before the call, as before every call; the reply says how they stand after it."
+	journal isNil ifFalse: [
+		filesState := self compareFiles.
+		aCall filesChanged: filesState ].
 	result := reply at: 'result'.
 	self markReturnedIn: result.
 	unread isEmpty ifTrue: [ ^ self finish: aCall structured: result text: (self textOfAdopting: result) ].

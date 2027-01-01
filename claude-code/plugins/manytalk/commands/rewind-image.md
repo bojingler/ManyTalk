@@ -27,5 +27,8 @@ user names — and every change after that unit is offered again, never lost.
    if its target is as it was —, that an offered evaluation is never run again by itself, and that
    the objects of the image before are gone, with what was stored in them.
 
-Under `manytalk serve --mcp` the image cannot restart in place: say so, and that a restart of the
-server recovers its files the same way.
+Under `manytalk serve --mcp` the image cannot restart in place, and no unit's files are restored: say
+so, and that the user takes the files back with git, stops the server and starts it again. The image
+is then built from the files as they are. Nothing is offered for replay: a clean stop ends the
+session, whose changes stay readable in `build/journal/previous/1/journal.jsonl`. Only a server that
+crashed recovers to its last closed unit at its next start and offers what followed.

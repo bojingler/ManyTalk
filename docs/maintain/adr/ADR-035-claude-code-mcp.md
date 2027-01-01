@@ -10578,3 +10578,15 @@ One statement of the guide did not hold and is corrected: attached, a restart of
 way". After a clean stop the image is built from the files, and nothing is offered. Two were incomplete. A class that was removed is defined again
 on the base that `describe_class` answers for the removed one, and `absent` is refused as `stale`. And a grant may end earlier than an hour
 after the last use of a workspace, because a ninth workspace closes the idle one that was used longest ago.
+
+## Note (2027-01-01): a clean stop offers nothing, and two replies mended
+
+*(J.3, J.4, J.7.)* The command `/manytalk:rewind-image` said that a restart of an attached server recovers its files the same way. It does after a
+crash. Whether a clean stop ought to offer as well was looked at again, and it stays as built ("a clean stop ends it", the notes of WS-RJ1): what the
+tools changed is in the files, and what the files lack at that moment is what somebody took back with git, or what an evaluation installed, of which
+the replies had warned. To offer that at the next start would ask about yesterday's rejected changes each time. The lines stay in
+`build/journal/previous/1` for whoever wants one back. The command and the refusal of `rewind_image` say so.
+
+`adopt_changes` compared the files before it took them in, as every call does, and reported that state after it; it compares again now.
+`cancel_evaluation` of a number that runs no evaluation answered over stdio that the session had no listener; it is `notFound` in the same words over
+both carriers, with the view that lists those that run.
