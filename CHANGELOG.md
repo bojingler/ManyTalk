@@ -176,6 +176,41 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     five counts of pauses by their place: they are the thirteenth to the seventeenth now, no longer the twelfth to the
     sixteenth. The twelfth counts the collections that gave objects new variables.
 
+20. **A class variable whose name a class variable below has is refused.** *With an error,* when the class is saved in a
+    running image: in the browser, with `define_class`, or with a `ClassUpdate`. Say `Savings` is below `Account` and has
+    `#classVars : [ 'Limit' ]`:
+
+    ```smalltalk
+    Class {
+    	#name : #Account,
+    	#superclass : #IdentityObject,
+    	#classVars : [ 'Limit' ],
+    	#category : 'Bank'
+    }
+    ```
+
+    0.11.0 took this header for `Account`, and each class had its own `Limit`. But `manytalk build` never took the files: *class
+    variable Limit of Savings is already defined in Account*. Give one of the two another name. If both mean the same, take `Limit`
+    out of `Savings` in the files and build. If you have saved such a header with 0.11.0, change the files before you build.
+
+21. **A method means a new class variable at once, and no longer the global of its name.** *Without an error.* Say `Tariff` is a
+    global with 7 in it, and `Account` has the method `fee ^ Tariff * 2`. Now `Account` gets a class variable of this name in a
+    running image:
+
+    ```smalltalk
+    Class {
+    	#name : #Account,
+    	#superclass : #IdentityObject,
+    	#classVars : [ 'var Tariff' ],
+    	#category : 'Bank'
+    }
+    ```
+
+    In 0.11.0 `fee` went on answering 14 until somebody saved the method, or built the image from the files. Now it reads the class
+    variable, which is `nil`, and the answer to the save names the method. If the method shall go on with the global, give the class
+    variable another name. Otherwise give it its value in the header, `'local Tariff := [ 7 ]'` or `'once Tariff := [ 7 ]'`, or set the
+    `var` right after the save, with `Account classVarNamed: 'Tariff' put: 7`.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -494,6 +529,7 @@ one that has the same image format and runtime layout.
   answer names it. A new version names the methods for which a name means something else, for instance because a variable was left out
   whose name a global has. And two headers are refused that were taken: a class variable whose name a class below has for one of its
   own, for no image could be built from such files, and one whose name the rule of another variable uses, which needs a new version.
+  See "What to change in a program of 0.11".
 - **The refusal of a replay names what has changed** (ADR-035 J.4). `replay_entry` called everything a method, also a class or a
   package. It names the target now, says what it was and what it is, and that the earlier entries come first. The answer to
   `rewind_image` says that the image's objects are gone, with what was stored in them.
