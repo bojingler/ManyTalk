@@ -2,7 +2,8 @@
 
 A line for each. The [CHANGELOG](../../CHANGELOG.md) has what changed and the known limits, and
 [SECURITY.md](../../SECURITY.md#supported-versions) which versions are supported: the latest series alone. The archives are on
-[GitHub](https://github.com/bojingler/ManyTalk/releases).
+[GitHub](https://github.com/bojingler/ManyTalk/releases), for macOS and Windows, and from 0.12 on
+[for Linux](installing.md#the-archive-for-linux) too.
 
 | Release | Date | What it brought |
 |---|---|---|

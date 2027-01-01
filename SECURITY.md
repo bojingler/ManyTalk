@@ -738,7 +738,10 @@ SSH) and treat the tunnel as granting shell-equivalent access.
   (ADR-024 E.1, E.2), is unsigned too (the administrator's decision D52), with its SHA-256 beside
   it: check the digest (`Get-FileHash`) before you `Unblock-File` the zip, as the
   [SmartScreen note](docs/use/installing.md#smartscreen) describes. Under Smart App Control Windows refuses it outright; turning that off
-  is the user's decision about the whole machine, not one this archive should make for them.
+  is the user's decision about the whole machine, not one this archive should make for them. The Linux archive,
+  `manytalk-<version>-linux-x86_64.tar.gz` (from 0.12 on), is unsigned as well, and no system asks about it: check its digest
+  (`sha256sum -c`). Its program is linked in a container of AlmaLinux 8, whose image is named by its digest in
+  `scripts/linux-build.sh`; the linker there comes from that distribution's signed packages.
 
 ## Supported versions
 

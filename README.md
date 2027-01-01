@@ -61,7 +61,8 @@ It is not for you yet if you have a product to ship, or existing Smalltalk code 
 - **Classic Smalltalk code doesn't run unchanged.** A temporary is assigned once unless it is declared `var`, and there is
   no `Semaphore`, no in-place `sort` and no `become:`. A compatibility package for such code is on the
   [roadmap](docs/maintain/roadmap.md), without a date yet; [its plan](docs/use/compatibility-plan.md) lists the differences.
-- **No download for Linux.** It builds there from source, without the compiler to machine code.
+- **Slower on Linux.** ManyTalk makes machine code on macOS and Windows alone and interprets on Linux. A download for Linux
+  comes with 0.12; until then it builds there from source ([what is missing there](docs/use/installing.md#the-archive-for-linux)).
 - **Its own specification isn't met as a whole.** [What is missing](docs/maintain/conformance.md#the-staged-conformance-statement-of-manytalk-011)
   is listed and tested.
 

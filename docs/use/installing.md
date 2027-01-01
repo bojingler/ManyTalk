@@ -1,6 +1,6 @@
 # Installing ManyTalk
 
-How to unpack the release archive on macOS and Windows, what the systems say to an unsigned program, and how
+How to unpack the release archive on macOS, Windows and Linux, what the systems say to an unsigned program, and how
 `manytalk` finds its image. To build from the sources instead, follow the [README](../../README.md#quickstart).
 
 ## The archive for macOS
@@ -71,6 +71,41 @@ without reinstalling it.
   `[Console]::OutputEncoding`, the console's code page unless you set it to UTF-8.
 - **Windows on ARM64:** ManyTalk builds there from source and is not tested. The x86_64 archive under Windows' x64
   emulation is not supported.
+
+## The archive for Linux
+
+There is one from 0.12 on. 0.11 has none: until 0.12 is out, build ManyTalk from
+[the sources](../../README.md#quickstart). The archive is for processors of the x86-64 kind (Intel, AMD) and is called
+`manytalk-0.12.0-linux-x86_64.tar.gz`, with the same contents as macOS's and its SHA-256 beside it:
+
+```sh
+sha256sum -c manytalk-0.12.0-linux-x86_64.tar.gz.sha256      # "manytalk-0.12.0-linux-x86_64.tar.gz: OK"
+tar xzf manytalk-0.12.0-linux-x86_64.tar.gz                  # unpacks into manytalk-0.12.0-linux-x86_64/
+cd manytalk-0.12.0-linux-x86_64
+./manytalk run --eval '3 + 4'                                # 7
+./manytalk verify corpus kernel.mtimage                      # "ok: kernel.mtimage matches corpus"
+./manytalk serve                                             # prints the address of ManyTalk's tools; type stop to stop
+```
+
+There is nothing to install. The archive is unsigned here too, and Linux doesn't ask about that, so check the digest.
+
+**Which distributions?** All that have the C library glibc in version 2.28 (2018) or later. `ldd --version` names
+yours. Debian has had it since 10, Ubuntu since 18.10, and Red Hat Enterprise Linux and its relatives since 8. Alpine
+has another C library, and the program doesn't start there.
+
+**What is missing on Linux:**
+
+- **Compiled code.** ManyTalk makes machine code on macOS and Windows alone. On Linux it interprets, and a loop that only
+  calculates takes ten to eighteen times as long. Programs that mostly send messages and make objects lose less.
+  They use all cores as elsewhere.
+- **ARM processors.** ManyTalk may build there from source; nobody has tested it.
+- **`serve --open`** opens the browser only where the system has a command `/usr/bin/open`, as Ubuntu's desktop does. Elsewhere
+  it says that it couldn't: open the printed address yourself.
+- **The long tests before a release.** They run on macOS and Windows. On Linux the
+  [checks at GitHub](../maintain/development.md#the-checks-at-github) run for every change, and the archive is tried in four
+  distributions.
+
+Then go on with [the first expression](../learn/01-the-first-expression.md).
 
 ## If you had 0.10 before
 
