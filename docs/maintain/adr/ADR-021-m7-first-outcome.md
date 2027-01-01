@@ -9809,8 +9809,15 @@ it (§28.3; D274): by the header change that they make anyway.
   has no `#classes` and so reaches no object. What a name means before and after is asked of two `ScopeAnalyser`s, one of the
   class as it is and one with the header's variables; only methods for which the two differ are touched. What the rule
   of another class variable has made holds its block already, so a new variable whose name such a rule uses is
-  `#descriptorChanging`, with the sentence. And a class variable whose name a class above or below has on its class side is
+  `#descriptorChanging`, with the sentence. And a class variable whose name a class variable above or below has is
   refused by the classifier: the image took one above a class that has its own, and no image could be built from the files.
+- **A class variable and a class-side instance variable of one name** in two classes of one line go by one rule,
+  `class_object::class_side_names_agree`: for the image builder, for `classDefine`, for `classUpdate`, and as
+  `classSideNamesAgree:with:variableAbove:` for the classifier. On a class side the name means the slot, while the compiler goes by the
+  class variable's form. So with the class variable above, both or none has a facility behind it. With the slot above,
+  none has: `initializeDeclaredBindings` of the class below takes the two for one, and the variable gets the slot's rule. Of all 50
+  pairs of forms the builder took 41 before, 24 of which answered something else than the files say, or an error; it takes 17,
+  and each is right.
 - **A new version says what means something else.** It compiles every method anew, so the image and its files agree. But a
   variable left out of the header whose name a global or a class variable above has, or a new one with the name of what a
   method used, changes the method silently: the answer's warnings name these methods.

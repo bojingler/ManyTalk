@@ -868,28 +868,69 @@ PackageManager class >> clashIn: aClass of: someNames [
 
 { #category : #classifying }
 PackageManager class >> classSideClashIn: aClass with: aDefinition [
-	"Which class above or below aClass has a class variable or a class-side instance variable already by
-	the name of a class variable that aDefinition adds, as a sentence, or nil: sources with both are no
-	image, for a class-side variable has its name alone among the superclasses. Below aClass only the
-	classes count that are bound to their names."
+	"Which class above or below aClass has a class-side variable that does not go together with a class
+	variable that aDefinition adds, as a sentence, or nil: no image can be built from sources with both.
+	A class variable has its name alone among those of the line. With a class-side instance variable of
+	another class it may share it where the forms agree (classSideNamesAgree:with:variableAbove:). Below
+	aClass only the classes count that are bound to their names."
 	| name |
 	name := (Behavior nameOf: aClass) asString.
-	aDefinition classVariableNames do: [ :each |
-		(self class: aClass declaresOnItsClassSide: each) ifFalse: [
+	aDefinition classVariables do: [ :each |
+		(self class: aClass declaresClassVariable: each name) ifFalse: [
+			(self class: aClass declaresOnItsClassSide: each name) ifTrue: [
+				^ name, ' has the class-side instance variable ', each name asString, ' already (#classInstVars): give the class variable another name' ].
 			(Behavior withAllSuperclassesOf: (Behavior superclassOf: aClass)) do: [ :class |
-				(self class: class declaresOnItsClassSide: each) ifTrue: [
-					^ name, ' has the class variable ', each asString, ' already, from ', (Behavior nameOf: class) asString, ' above it' ] ].
+				(self class: class declaresClassVariable: each name) ifTrue: [
+					^ name, ' has the class variable ', each name asString, ' already, from ', (Behavior nameOf: class) asString, ' above it' ].
+				((self class: class declaresOnItsClassSide: each name)
+					and: [ (self classSideNamesAgree: each form with: (self classSideFormOf: each name in: class) variableAbove: false) not ])
+						ifTrue: [ ^ self textOfClash: each name in: class where: ' above ' of: name ] ].
 			(Behavior allSubclassesOf: aClass) do: [ :class |
-				((self class: class declaresOnItsClassSide: each) and: [ self isBound: class ]) ifTrue: [
-					^ 'the class ', (Behavior nameOf: class) asString, ' below ', name, ' has a class variable ', each asString, ' of its own: give the new one another name' ] ] ] ].
+				(self isBound: class) ifTrue: [
+					(self class: class declaresClassVariable: each name) ifTrue: [
+						^ 'the class ', (Behavior nameOf: class) asString, ' below ', name, ' has a class variable ', each name asString, ' of its own: give the new one another name' ].
+					((self class: class declaresOnItsClassSide: each name)
+						and: [ (self classSideNamesAgree: each form with: (self classSideFormOf: each name in: class) variableAbove: true) not ])
+							ifTrue: [ ^ self textOfClash: each name in: class where: ' below ' of: name ] ] ] ] ].
 	^ nil
 ]
 
 { #category : #classifying }
+PackageManager class >> classSideNamesAgree: aVariableForm with: aSlotForm variableAbove: aBoolean [
+	"Whether a class variable and a class-side instance variable of one name may stand in two classes of
+	one line, the class variable in the upper one or not: mt_core's class_object::class_side_names_agree,
+	the one rule for the image builder, a definition at run time and a header change. On a class side the
+	name means the slot, and the compiler goes by the class variable's form, so both or none has a
+	facility (local, dynamic, once) behind it; with the class variable in the lower class none has."
+	| variable slot |
+	variable := ScopeAnalyser facilityForms includes: aVariableForm.
+	slot := ScopeAnalyser facilityForms includes: aSlotForm.
+	^ aBoolean ifTrue: [ variable == slot ] ifFalse: [ (variable or: [ slot ]) not ]
+]
+
+{ #category : #classifying }
+PackageManager class >> textOfClash: aSymbol in: aClass where: aString of: aName [
+	"The sentence for a class-side instance variable aSymbol of aClass, which lies where aString says from
+	the class aName, that gets a class variable of the name."
+	^ 'the class ', (Behavior nameOf: aClass) asString, aString, aName, ' has the class-side instance variable ', aSymbol asString, ' (#classInstVars), and a class variable of this name does not go together with it where one of them is local, dynamic or once: give the new one another name'
+]
+
+{ #category : #classifying }
+PackageManager class >> classSideFormOf: aSymbol in: aClass [
+	"The form that the header of aClass gives its class-side variable aSymbol."
+	^ ScopeAnalyser formOf: aSymbol asSymbol in: (Behavior classSideDeclarationsOf: aClass)
+]
+
+{ #category : #classifying }
+PackageManager class >> class: aClass declaresClassVariable: aSymbol [
+	"Whether aSymbol names a class variable that aClass itself declares."
+	^ (Behavior classVariableNamesOf: aClass) anySatisfy: [ :each | each asSymbol == aSymbol asSymbol ]
+]
+
+{ #category : #classifying }
 PackageManager class >> class: aClass declaresOnItsClassSide: aSymbol [
-	"Whether aSymbol names a class variable or a class-side instance variable that aClass itself declares."
-	^ ((Behavior classVariableNamesOf: aClass) anySatisfy: [ :each | each asSymbol == aSymbol asSymbol ])
-		or: [ (Behavior instanceVariableNamesOf: (Behavior classOf: aClass)) anySatisfy: [ :each | each asSymbol == aSymbol asSymbol ] ]
+	"Whether aSymbol names a class-side instance variable that aClass itself declares."
+	^ (Behavior instanceVariableNamesOf: (Behavior classOf: aClass)) anySatisfy: [ :each | each asSymbol == aSymbol asSymbol ]
 ]
 
 { #category : #classifying }

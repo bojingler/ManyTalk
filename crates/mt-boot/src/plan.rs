@@ -806,6 +806,7 @@ impl<'a> Planner<'a> {
                 self.validate_value_declaration(name, &layout);
                 self.class_side_layout(name);
                 self.class_variables(name);
+                self.validate_class_side_names(name);
                 self.validate_escape_schema(name);
                 self.validate_export_projection(name);
             }
@@ -1136,6 +1137,53 @@ impl<'a> Planner<'a> {
         }
         self.class_variables.insert(name, variables.clone());
         variables
+    }
+
+    /// A class variable and a class-side instance variable of one name, of which `name` has one and a
+    /// class above it the other, as far as their forms go together
+    /// ([`class_object::class_side_names_agree`]).
+    fn validate_class_side_names(&mut self, name: &'a str) {
+        let def = self.def(name);
+        let mut problems = Vec::new();
+        for above in self.chain(name) {
+            if above == name {
+                continue;
+            }
+            for own in &def.class_side {
+                let mut declared = self.def(above).class_side.iter();
+                let Some(other) = declared.find(|d| d.name == own.name && d.list != own.list)
+                else {
+                    continue;
+                };
+                let variable_above = other.list == ClassSideList::ClassVars;
+                let (variable, slot) = if variable_above {
+                    (other.form, own.form)
+                } else {
+                    (own.form, other.form)
+                };
+                if class_object::class_side_names_agree(
+                    variable.has_facility(),
+                    slot.has_facility(),
+                    variable_above,
+                ) {
+                    continue;
+                }
+                let kind = |list| match list {
+                    ClassSideList::ClassVars => "class variable",
+                    ClassSideList::ClassInstVars => "class-side instance variable",
+                };
+                problems.push(format!(
+                    "{} {} of {name}: {above} above it has a {} of this name, and the two do not go \
+                     together where one is local, dynamic or once: give one of them another name",
+                    kind(own.list),
+                    own.name,
+                    kind(other.list),
+                ));
+            }
+        }
+        for message in problems {
+            self.error(BootErrorKind::Hierarchy, &def.path, message);
+        }
     }
 
     /// The forms of the class-side instance variables a class-side method of `name` sees
@@ -2132,6 +2180,61 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             ),
             "{text}"
         );
+    }
+
+    /// §28.3, ADR-014: a class variable and a class-side instance variable of one name in two classes
+    /// of one line, as far as the forms go together, in every pair of forms.
+    #[test]
+    fn a_class_variable_and_a_class_side_instance_variable_of_one_name() {
+        let forms = [
+            "X",
+            "var X",
+            "local X := [ 7 ]",
+            "dynamic X := 7",
+            "once X := [ 7 ]",
+        ];
+        let plain = |form: &str| form.ends_with('X');
+        for (upper, lower) in [
+            ("classVars", "classInstVars"),
+            ("classInstVars", "classVars"),
+        ] {
+            for (above, below) in forms.iter().flat_map(|a| forms.iter().map(move |b| (a, b))) {
+                let mut packages = kernel();
+                for (name, superclass, key, form) in [
+                    ("Upper", "Object", upper, above),
+                    ("Middle", "Upper", "instVars", &"own"),
+                    ("Lower", "Middle", lower, below),
+                ] {
+                    let source = format!(
+                        "Class {{ #name : #{name}, #superclass : #{superclass}, #{key} : [ '{form}' ] }}"
+                    );
+                    let path = format!("corpus/Kernel-Values/{name}.class.st");
+                    let class = parse_class(Path::new(&path), &source).unwrap();
+                    packages[1].classes.push(class);
+                }
+                let plan = BootPlan::build(&packages, &BootOptions::default());
+                let refused: Vec<_> = plan
+                    .errors
+                    .iter()
+                    .filter(|error| error.message.contains("the two do not go together"))
+                    .collect();
+                let agree = if upper == "classVars" {
+                    plain(above) == plain(below)
+                } else {
+                    plain(above) && plain(below)
+                };
+                assert_eq!(refused.is_empty(), agree, "{upper} {above}, {below}");
+                if let [error] = refused[..] {
+                    assert!(
+                        error
+                            .message
+                            .contains("X of Lower: Upper above it has a class"),
+                        "{}",
+                        error.message
+                    );
+                }
+            }
+        }
     }
 
     #[test]

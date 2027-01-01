@@ -520,6 +520,27 @@ pub mod class_object {
     /// a mutable class-side binding, a shared cell that sealing leaves alone. The forms
     /// `local`, `dynamic` and `once` of §4.9.1 join it with WS-B7.1's lowering.
     pub const FORM_VAR: &str = "var";
+
+    /// Whether a class variable of one class and a class-side instance variable of another, above
+    /// or below it, may have the same name (§28.3, ADR-014): the one rule for the image builder, a
+    /// definition at run time and a class variable added in place. Each `facility` says whether the
+    /// form is `local`, `dynamic` or `once`.
+    ///
+    /// On a class side the name means the slot, and the compiler goes by the class variable's form. So
+    /// the two forms have to agree on whether a facility stands behind the name. With the class
+    /// variable in the class below, neither may have one: the code that its header's rule makes takes
+    /// the two for one, and the class variable gets the rule of the slot.
+    pub const fn class_side_names_agree(
+        variable_facility: bool,
+        slot_facility: bool,
+        variable_above: bool,
+    ) -> bool {
+        if variable_above {
+            variable_facility == slot_facility
+        } else {
+            !variable_facility && !slot_facility
+        }
+    }
     /// Symbol: the category, or `nil`.
     pub const CATEGORY: usize = 6;
     /// String: the class comment, or `nil`.

@@ -1825,27 +1825,131 @@ ClassDefinitionTest >> testANewOnceClassVariableIsMeantByWhoUsedAGlobalOfItsName
 
 { #category : #'tests - meanings' }
 ClassDefinitionTest >> testAClassVariableHasItsNameAloneUpAndDownTheLine [
-	"ADR-014, ADR-021 C.4: a header with a class variable whose name a class above or below has on its
-	class side is refused, with the sentence that says so: no image is built from such sources."
+	"ADR-014, ADR-021 C.4: a header with a class variable whose name a class variable above or below has
+	is refused, with the sentence that says so: no image is built from such sources."
 	| package above name below other check |
 	package := self scratchPackage.
 	above := (self define: (self header: (self freshName: 'LyOver') keys: ', #superclass : #IdentityObject, #classVars : [ ''var Rate'' ]') in: package) name.
-	name := (self define: (self header: (self freshName: 'LyMiddle') keys: ', #superclass : #' , above) in: package) name.
-	below := (self define: (self header: (self freshName: 'LyUnder') keys: ', #superclass : #' , name , ', #classVars : [ ''Limit'' ], #classInstVars : [ ''count'' ]') in: package) name.
-	other := self header: name keys: ', #superclass : #' , above , ', #classVars : [ ''Other'' ]'.
+	name := (self define: (self header: (self freshName: 'LyMiddle') keys: ', #superclass : #' , above , ', #classInstVars : [ ''own'' ]') in: package) name.
+	below := (self define: (self header: (self freshName: 'LyUnder') keys: ', #superclass : #' , name , ', #classVars : [ ''Limit'' ]') in: package) name.
+	other := self header: name keys: ', #superclass : #' , above , ', #classVars : [ ''Other'' ], #classInstVars : [ ''own'' ]'.
 	check := [ :declaration :sentence |
-		| header epoch classification refusal |
-		header := self header: name keys: ', #superclass : #' , above , ', #classVars : [ ''' , declaration , ''' ]'.
-		epoch := RuntimeDiagnostics codeModificationEpoch.
-		classification := self classify: header against: (Smalltalk at: name).
-		self assert: classification is: #refused deciding: #(#classVariables).
-		self assert: sentence equals: classification text.
-		refusal := self refusalOf: (ClassUpdate className: name definition: header comment: nil).
-		self assert: { #refused. sentence. epoch } equals: { refusal tag. refusal text. RuntimeDiagnostics codeModificationEpoch } ].
+		self refusedClassVariable: declaration in: name keys: ', #superclass : #' , above , ', #classInstVars : [ ''own'' ]' text: sentence ].
 	check value: 'Rate' value: name , ' has the class variable Rate already, from ' , above , ' above it'.
 	check value: 'local Limit := [ 3 ]' value: 'the class ' , below , ' below ' , name , ' has a class variable Limit of its own: give the new one another name'.
-	check value: 'count' value: 'the class ' , below , ' below ' , name , ' has a class variable count of its own: give the new one another name'.
 	self assert: #classChanged equals: (PackageManager apply: (ClassUpdate className: name definition: other comment: nil)) kind
+]
+
+{ #category : #'tests - meanings' }
+ClassDefinitionTest >> refusedClassVariable: aDeclaration in: aName keys: aString text: aSentence [
+	"The class aName, whose header has the keys aString besides, gets no class variable aDeclaration: the
+	dry run and the change say aSentence, and nothing changes."
+	| header epoch classification refusal |
+	header := self header: aName keys: aString , ', #classVars : [ ''' , aDeclaration , ''' ]'.
+	epoch := RuntimeDiagnostics codeModificationEpoch.
+	classification := self classify: header against: (Smalltalk at: aName).
+	self assert: classification is: #refused deciding: #(#classVariables).
+	self assert: aSentence equals: classification text.
+	refusal := self refusalOf: (ClassUpdate className: aName definition: header comment: nil).
+	self assert: { #refused. aSentence. epoch } equals: { refusal tag. refusal text. RuntimeDiagnostics codeModificationEpoch }
+]
+
+{ #category : #'tests - meanings' }
+ClassDefinitionTest >> clashWith: aClassName where: aString of: aName [
+	"The sentence about the class-side instance variable X of aClassName."
+	^ 'the class ' , aClassName , aString , aName , ' has the class-side instance variable X (#classInstVars), and a class variable of this name does not go together with it where one of them is local, dynamic or once: give the new one another name'
+]
+
+{ #category : #'tests - meanings' }
+ClassDefinitionTest >> testAClassVariableAndAClassSideInstanceVariableOfOneName [
+	"§28.3, ADR-014: two classes of one line may have them where the forms go together, which is the rule
+	by which an image is built from the same files. Above a class-side instance variable both or none is
+	local, dynamic or once. What is taken means the same as in an image from the files: the slot on the
+	class sides that have it, the class variable elsewhere."
+	| forms facility |
+	forms := { 'X'. 'var X'. 'local X := [ 7 ]'. 'dynamic X := 7'. 'once X := [ 7 ]' }.
+	facility := [ :form | (form endsWith: 'X') not ].
+	forms do: [ :variable |
+		forms do: [ :slot |
+			| package above below value |
+			package := self scratchPackage.
+			above := (self define: (self header: (self freshName: 'LyVariableAbove') keys: ', #superclass : #IdentityObject') in: package) name.
+			below := Smalltalk at: (PackageManager apply: (self
+				save: (self header: (self freshName: 'LySlotBelow') keys: ', #superclass : #' , above , ', #classInstVars : [ ''' , slot , ''' ]')
+				in: package
+				methods: (((facility value: slot) ifTrue: [ #() ] ifFalse: [ { { #class. 'initialize X := 7'. nil } } ]) , { { #class. 'slot ^ X'. nil } }))) className.
+			value := (facility value: variable) ifTrue: [ 7 ] ifFalse: [ nil ].
+			self assert: 7 equals: below slot.
+			(facility value: variable) == (facility value: slot)
+				ifTrue: [
+					PackageManager apply: (ClassUpdate className: above definition: (self header: above keys: ', #superclass : #IdentityObject, #classVars : [ ''' , variable , ''' ]') comment: nil).
+					PackageManager apply: (MethodSave behavior: (Smalltalk at: above) class source: 'variable ^ X' category: nil).
+					PackageManager apply: (MethodSave behavior: (Smalltalk at: above) source: 'variable ^ X' category: nil).
+					PackageManager apply: (MethodSave behavior: below class source: 'slot ^ X' category: nil).
+					self assert: { 7. value. value } equals: { below slot. (Smalltalk at: above) variable. below new variable } ]
+				ifFalse: [
+					self
+						refusedClassVariable: variable
+						in: above
+						keys: ', #superclass : #IdentityObject'
+						text: (self clashWith: below name where: ' below ' of: above) ] ] ]
+]
+
+{ #category : #'tests - meanings' }
+ClassDefinitionTest >> testAClassDefinedBesideAClassSideVariableOfTheSameName [
+	"§28.3, ADR-014: a class defined at run time goes by the same rule as one that the image is built
+	with, in both directions."
+	| forms plain |
+	forms := { 'X'. 'var X'. 'local X := [ 7 ]'. 'dynamic X := 7'. 'once X := [ 7 ]' }.
+	plain := [ :form | form endsWith: 'X' ].
+	#( #classVars #classInstVars ) do: [ :upper |
+		forms do: [ :above |
+			| package superclass |
+			package := self scratchPackage.
+			superclass := (self define: (self header: (self freshName: 'LyUpper') keys: ', #superclass : #IdentityObject, #' , upper , ' : [ ''' , above , ''' ]') in: package) name.
+			forms do: [ :below |
+				| save agree lower |
+				lower := upper == #classVars ifTrue: [ #classInstVars ] ifFalse: [ #classVars ].
+				save := self save: (self header: (self freshName: 'LyLower') keys: ', #superclass : #' , superclass , ', #' , lower , ' : [ ''' , below , ''' ]') in: package methods: #().
+				agree := upper == #classVars
+					ifTrue: [ (plain value: above) == (plain value: below) ]
+					ifFalse: [ (plain value: above) and: [ plain value: below ] ].
+				agree
+					ifTrue: [ self assert: #classDefined equals: (PackageManager apply: save) kind ]
+					ifFalse: [ self assert: ((self refusalOf: save) text includesSubstring: 'the two do not go together') ] ] ] ]
+]
+
+{ #category : #'tests - meanings' }
+ClassDefinitionTest >> testAClassVariableBelowAClassSideInstanceVariableOfItsName [
+	"§28.3, ADR-014: the other way round, where both are plain or var, and both in one class, which never
+	goes."
+	| forms plain package |
+	forms := { 'X'. 'var X'. 'local X := [ 7 ]'. 'dynamic X := 7'. 'once X := [ 7 ]' }.
+	plain := [ :form | form endsWith: 'X' ].
+	package := self scratchPackage.
+	forms do: [ :slot |
+		| above |
+		above := (self define: (self header: (self freshName: 'LySlotAbove') keys: ', #superclass : #IdentityObject, #classInstVars : [ ''' , slot , ''' ]') in: package) name.
+		forms do: [ :variable |
+			| below |
+			below := (self define: (self header: (self freshName: 'LyVariableBelow') keys: ', #superclass : #' , above) in: package) name.
+			((plain value: slot) and: [ plain value: variable ])
+				ifTrue: [
+					self assert: #classChanged equals: (PackageManager apply: (ClassUpdate
+						className: below
+						definition: (self header: below keys: ', #superclass : #' , above , ', #classVars : [ ''' , variable , ''' ]')
+						comment: nil)) kind ]
+				ifFalse: [
+					self
+						refusedClassVariable: variable
+						in: below
+						keys: ', #superclass : #' , above
+						text: (self clashWith: above where: ' above ' of: below) ] ].
+		self
+			refusedClassVariable: 'X'
+			in: above
+			keys: ', #superclass : #IdentityObject, #classInstVars : [ ''' , slot , ''' ]'
+			text: above , ' has the class-side instance variable X already (#classInstVars): give the class variable another name' ]
 ]
 
 { #category : #'tests - meanings' }

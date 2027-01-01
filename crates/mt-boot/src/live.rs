@@ -1425,8 +1425,6 @@ struct DefinitionContext {
     /// The constraints of the inherited fields of a value class, field → constraint, as the
     /// nearest superclass that records any has them ([`field_constraints`]).
     chain_constraints: Vec<(String, String)>,
-    /// The class variables of the chain.
-    chain_class_variables: Vec<String>,
     /// The class-side instance variables of the chain.
     chain_class_instance_variables: Vec<String>,
     is_exception: bool,
@@ -1529,11 +1527,6 @@ pub fn define_class(
             .iter()
             .flat_map(|&c| view.instance_variable_names(c))
             .collect();
-        let chain_class_variables: Vec<String> = chain
-            .iter()
-            .flat_map(|&c| view.class_variable_bindings(c))
-            .filter_map(|b| view.slot(b, global_binding::KEY).and_then(|k| view.text(k)))
-            .collect();
         let chain_class_instance_variables: Vec<String> = view
             .superclass_chain(super_meta)
             .iter()
@@ -1608,7 +1601,6 @@ pub fn define_class(
             super_has_domain,
             chain_fields,
             chain_constraints,
-            chain_class_variables,
             chain_class_instance_variables,
             is_exception,
             class_side_len: heap.len(superclass),
@@ -1728,11 +1720,41 @@ pub fn define_class(
                     "{name}: the class-side variable {variable} is declared twice"
                 )));
             }
-            if context.chain_class_variables.contains(variable)
-                || context.chain_class_instance_variables.contains(variable)
-            {
+            let own = declaration.form.has_facility();
+            let variable_above = context
+                .super_class_side
+                .class_variables
+                .iter()
+                .find(|above| above.name == *variable)
+                .map(|above| above.form.has_facility());
+            let slot_above = context
+                .chain_class_instance_variables
+                .contains(variable)
+                .then(|| context.super_class_side.slot_forms.contains_key(variable));
+            let (same, other, what) = if list == "class variable" {
+                let agree = |slot| class_object::class_side_names_agree(own, slot, false);
+                (
+                    variable_above.is_some(),
+                    slot_above.is_some_and(|slot| !agree(slot)),
+                    "class-side instance variable",
+                )
+            } else {
+                let agree = |above| class_object::class_side_names_agree(above, own, true);
+                (
+                    slot_above.is_some(),
+                    variable_above.is_some_and(|above| !agree(above)),
+                    "class variable",
+                )
+            };
+            if same {
                 return Err(invalid(format!(
                     "{name}: the {list} {variable} shadows one of a superclass"
+                )));
+            }
+            if other {
+                return Err(invalid(format!(
+                    "{name}: the {list} {variable} has the name of a {what} of a superclass, and the two \
+                     do not go together where one is local, dynamic or once"
                 )));
             }
             if declaration.rule.is_some() && !declaration.form.has_facility() {

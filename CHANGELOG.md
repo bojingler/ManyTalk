@@ -193,6 +193,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     variable Limit of Savings is already defined in Account*. Give one of the two another name. If both mean the same, take `Limit`
     out of `Savings` in the files and build. If you have saved such a header with 0.11.0, change the files before you build.
 
+    The build now also refuses, *with an error,* a class variable and an entry of `#classInstVars` of one name in a class and one below
+    it, where one of them is `local`, `dynamic` or `once`. Such classes read one variable for the other, or the facility instead of
+    its value. Give one another name. With the class variable above, both may be of these three.
+
 21. **A method means a new class variable at once, and no longer the global of its name.** *Without an error.* Say `Tariff` is a
     global with 7 in it, and `Account` has the method `fee ^ Tariff * 2`. Now `Account` gets a class variable of this name in a
     running image:
@@ -530,6 +534,9 @@ one that has the same image format and runtime layout.
   whose name a global has. And two headers are refused that were taken: a class variable whose name a class below has for one of its
   own, for no image could be built from such files, and one whose name the rule of another variable uses, which needs a new version.
   See "What to change in a program of 0.11".
+- **One rule for a class variable and a class-side instance variable of one name** (§28.3, ADR-014). Two classes of one line may have
+  them where the forms go together. The image builder took some that then read wrongly, and a running image refused some that the
+  builder takes rightly. All three, the builder, a class defined in the image and a changed header, go by the same rule now.
 - **The refusal of a replay names what has changed** (ADR-035 J.4). `replay_entry` called everything a method, also a class or a
   package. It names the target now, says what it was and what it is, and that the earlier entries come first. The answer to
   `rewind_image` says that the image's objects are gone, with what was stored in them.

@@ -2571,14 +2571,16 @@ fn parse_update(interp: &Interpreter, heap: &Heap, update: Oop) -> Result<Parsed
     Ok(parsed)
 }
 
-/// Whether the class or a superclass declares the class variable `name`, or the class side of
-/// the chain a class-side instance variable of that name.
-fn class_side_name_visible(
+/// Why `class` can't get the class variable that `added` declares, or `None`: it or a superclass
+/// has a class variable of the name, it has a class-side instance variable of the name itself, or a
+/// superclass has one that doesn't go together with it ([`class_object::class_side_names_agree`]).
+fn class_side_name_taken(
     interp: &Interpreter,
     heap: &Heap,
     class: Oop,
-    name: &str,
-) -> Result<bool, VmError> {
+    added: &Declaration,
+) -> Result<Option<&'static str>, VmError> {
+    let name = &added.name;
     let mut at = class;
     for _ in 0..256 {
         if !at.is_reference() || at == interp.nil {
@@ -2593,14 +2595,72 @@ fn class_side_name_visible(
                     rt_slot(heap, binding, global_binding::KEY)?,
                     name.as_bytes(),
                 ) {
-                    return Ok(true);
+                    return Ok(Some(
+                        "is a class variable of the class or a superclass already",
+                    ));
                 }
             }
         }
         at = rt_slot(heap, at, class_object::SUPERCLASS)?;
     }
     let metaclass = interp.class_of(heap, class)?;
-    Ok(instance_variable_index(interp, heap, metaclass, name)?.is_some())
+    if instance_variable_index(interp, heap, metaclass, name)?.is_none() {
+        return Ok(None);
+    }
+    let own = rt_slot(heap, metaclass, class_object::INSTANCE_VARIABLE_NAMES)?;
+    let own = own.is_reference() && own != interp.nil && {
+        let mut names = (0..heap.len(own)).map(|i| heap.slot(own, i));
+        names.any(|slot| symbol_is(heap, slot, name.as_bytes()))
+    };
+    if own {
+        return Ok(Some(
+            "is a class-side instance variable of the class already",
+        ));
+    }
+    let slot = slot_has_facility(interp, heap, class, name)?;
+    let agree = class_object::class_side_names_agree(added.has_facility(), slot, false);
+    Ok((!agree).then_some(
+        "is a class-side instance variable of a superclass, and the two do not go together where \
+         one is local, dynamic or once",
+    ))
+}
+
+/// Whether the class-side instance variable `name`, which a superclass of `class` declares, has the
+/// form `local`, `dynamic` or `once`: by the record of the nearest metaclass that has it among its
+/// own.
+fn slot_has_facility(
+    interp: &Interpreter,
+    heap: &Heap,
+    class: Oop,
+    name: &str,
+) -> Result<bool, VmError> {
+    let mut at = class;
+    for _ in 0..256 {
+        if !at.is_reference() || at == interp.nil {
+            break;
+        }
+        let names = interp.class_of(heap, at)?;
+        let names = rt_slot(heap, names, class_object::INSTANCE_VARIABLE_NAMES)?;
+        let declares = names.is_reference()
+            && names != interp.nil
+            && (0..heap.len(names)).any(|i| symbol_is(heap, heap.slot(names, i), name.as_bytes()));
+        if declares {
+            let record = class_side_declarations(interp, heap, at)?;
+            let Some(record) = record.filter(|&record| record != interp.nil) else {
+                return Ok(false);
+            };
+            for i in 0..heap.len(record) {
+                let pair = rt_slot(heap, record, i)?;
+                if symbol_is(heap, rt_slot(heap, pair, 0)?, name.as_bytes()) {
+                    let form = rt_slot(heap, pair, 1)?;
+                    return Ok(!symbol_is(heap, form, class_object::FORM_VAR.as_bytes()));
+                }
+            }
+            return Ok(false);
+        }
+        at = rt_slot(heap, at, class_object::SUPERCLASS)?;
+    }
+    Ok(false)
 }
 
 /// `Class >> primUpdate: aClassUpdate` (ADR-021 C.3, C.4, C.8; §28.3; slice WS-A11.1): the
@@ -2860,10 +2920,10 @@ pub(super) fn prepare_update(
     // Validation before effect: the added names (a repetition is `parse_update`'s refusal) and
     // the initial values.
     for addition in &parsed.additions {
-        if class_side_name_visible(interp, heap, class, &addition.name)? {
+        if let Some(taken) = class_side_name_taken(interp, heap, class, addition)? {
+            let name = &addition.name;
             return Ok(Err(UpdateRefusal::Invalid(format!(
-                "classVars: {} is a class-side variable of the class or a superclass already",
-                addition.name
+                "classVars: {name} {taken}"
             ))));
         }
     }

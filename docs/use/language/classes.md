@@ -254,8 +254,8 @@ Save a method, and every object of the class has it at once. With the header it 
 
 After a change the image means what its files mean. If a method used a global by the name of a new class variable, in the class or in one
 below it, on either side, it means the variable from now on, and the answer names the method. A new version names them too, also where a
-variable was left out and a method means the global of its name now. A class variable whose name a class above or below has on its class side
-is refused. One whose name the rule of another variable uses (`'local Cache := [ Sizes new ]'` and a new `Sizes`) needs another name, or a
+variable was left out and a method means the global of its name now. A class variable whose name a class variable above or below has is
+refused. One whose name the rule of another variable uses (`'local Cache := [ Sizes new ]'` and a new `Sizes`) needs another name, or a
 new version: what the rule has made would go on with the old one.
 
 ### One more instance variable

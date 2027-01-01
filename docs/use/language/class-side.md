@@ -58,6 +58,9 @@ For everything else a word before the name, in the class header, says what kind 
 In an application, and for a class made in the browser, use the short form. The long one works only in the kernel's own sources,
 whose `initialize` runs while the image is built; elsewhere it fails with `BoundaryViolation`.
 
+A class and one below it can't both have a class variable of one name. A class variable and an entry of `#classInstVars` may share
+a name if neither is `once`, `local` or `dynamic`, or if both are and the class variable is in the upper class.
+
 What stands behind `:=` is a block, a literal, or an expression in parentheses. A word and its rule have to fit together:
 
 ```smalltalk
