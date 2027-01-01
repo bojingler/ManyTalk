@@ -764,6 +764,90 @@ fn the_check_reads_h_s_main_clause() {
     heap.local_detach();
 }
 
+/// The checks ask for a global stop once their scans have read mostly what waits for one: the
+/// garbage of the global heap, here. Not for as much that is alive, which a stop would leave.
+#[test]
+fn the_scans_ask_for_a_stop_where_garbage_grows_and_not_where_objects_live() {
+    let _serial = serial();
+    for alive in [false, true] {
+        let (mut heap, class, _) = local_heap(small_budget());
+        let mut roots = RootSet::new();
+        let w = heap.worker();
+        // Below the threshold of a collection of its own.
+        for _ in 0..3 * SCAN_BASE_WORDS / 1000 {
+            let request = AllocRequest::pointers(class, 998);
+            let big = heap.alloc(w, &mut roots, request).unwrap();
+            if alive {
+                roots.push(big);
+            }
+        }
+        if alive {
+            heap.collect(&mut [&mut roots]);
+        } else {
+            // The world as the first scan after a stop reads it, small; then the garbage.
+            heap.shared.note_scan(1);
+        }
+        heap.local_attach(61);
+        let mut scans = 0;
+        while !heap.local_scan_wants_stop() && scans < 100 {
+            collect_from(&mut heap, &[], None);
+            scans += 1;
+        }
+        if alive {
+            assert_eq!(scans, 100, "a stop would leave as much");
+        } else {
+            assert!((8..12).contains(&scans), "{scans} scans");
+            heap.collect(&mut [&mut roots]);
+            assert!(!heap.local_scan_wants_stop(), "the stop was made");
+        }
+        assert_eq!(heap.local_counters().violations, 0);
+        heap.local_detach();
+    }
+}
+
+/// Before a stop that the checks asked for, every domain is read at once: what its own next local
+/// collection would have found, which comes too late after the stop. Each kind by itself, for a
+/// parked domain and for the attached one's objects.
+#[cfg(not(feature = "heap-verify"))]
+#[test]
+fn every_domain_is_read_before_the_stop_that_the_checks_ask_for() {
+    let _serial = serial();
+    for kind in 0..6 {
+        let (mut heap, class, holder) = local_heap(small_budget());
+        let local = |heap: &mut Heap| heap.alloc_local(AllocRequest::pointers(class, 2)).unwrap();
+        heap.local_attach(71);
+        let (a, escaped) = (local(&mut heap), local(&mut heap));
+        heap.set_slot_as::<Engaged>(holder, 1, escaped);
+        heap.local_detach();
+        heap.local_attach(72);
+        let b = local(&mut heap);
+        let reached = local(&mut heap);
+        heap.set_slot_as::<Unengaged>(b, 1, reached);
+        heap.local_detach();
+        heap.local_attach(73);
+        let (c, own) = (local(&mut heap), local(&mut heap));
+        heap.set_slot_as::<Engaged>(holder, 2, own);
+        let mut roots = vec![(71, a), (72, b), (73, c), (72, holder), (73, escaped)];
+        match kind {
+            0 => {}
+            1 => heap.set_slot_as::<Unengaged>(holder, 0, a),
+            2 => heap.set_slot_as::<Unengaged>(escaped, 0, a),
+            3 => heap.set_slot_as::<Unengaged>(own, 0, a),
+            // Reached through another object of its domain.
+            4 => heap.set_slot_as::<Unengaged>(reached, 0, a),
+            _ => roots.push((73, a)),
+        }
+        heap.local_verify_every_domain(&mut |visit: &mut dyn FnMut(u64, Oop)| {
+            for &(pid, oop) in &roots {
+                visit(pid, oop);
+            }
+        });
+        let found = heap.local_counters().violations;
+        assert_eq!(found, u64::from(kind > 0), "kind {kind}");
+        heap.local_detach();
+    }
+}
+
 /// A heap with the local space engaged at the smallest budget under `--gc-compact always`, a
 /// pointers class and a global holder of 8 slots (ADR-037 H; slice WS-Y4).
 fn compacting_heap() -> (Heap, ClassIndex, Oop) {

@@ -483,6 +483,11 @@ one that has the same image format and runtime layout.
 - **A unit goes to an actor only when nothing of it is lent** (§15.11.3; ADR-017's amendment). A region can be lent after its
   `TransferUnit` has been defined, and the send did not ask, in 0.11.0 and before. Now it signals `BorrowConflict`. See "What to
   change in a program of 0.11".
+- **`MANYTALK_LOCAL_VERIFY=1` no longer slows down with the time that a program runs** (ADR-037's note of 2027-01-01). At every
+  end of a process these checks read all that is global. Where a program allocates locally for a long time, no global collection
+  comes, and what was garbage long ago was read again and again. The checks ask for a collection now once they read
+  mostly that, and check every process before it, so that it hides nothing. Half of the image suite took 503 s with them on a Mac,
+  and takes 168 s.
 - **A method means a new class variable and no longer the global of its name** (§28.3; ADR-021's amendment of 2027-01-01). Since class
   variables can be added in place, in 0.11 and before, a method that used the global went on with it, without a warning, until somebody
   saved the method or built the image from the files. It is compiled anew with the variable now, as for a new instance variable, and the

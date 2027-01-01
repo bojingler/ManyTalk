@@ -1825,3 +1825,33 @@ instances another shape collects even where the walk finds none. The stop's copy
 always (E.3 (a)) and reshapes its instances on the way. The room counts space 3 as if every object in it grew by the
 proportion of the class that grows most. Compiled code would be missed by that walk as well; the local
 route refuses it, and the test builds assert that none is allocated there.
+
+## Note (what the checks read, 2027-01-01)
+
+H's main clause is checked at every local collection and so at every process's end: no global and no escaped object names a plain
+object of the domain. Under the reference executor it reads the active space and every escaped object that a
+record or an orphan names. A single test of waiting evaluations has 3 700 such ends. In a fresh process each of them read 0.3 M words; late in a shard of
+the suite it read 5.9 M words of the active space and 2.5 M words of orphans, in 340 000 ranges. Both
+grow until a global stop, and none came for 40 000 collections, since nearly everything was allocated locally. Seven tests took 181 s
+together, and some three minutes each on a loaded Linux machine.
+
+- **What can't be had.** A check of what has been written since the last one alone, which would be proportional to the
+  work of the process, would have to trust the store sites, which are what it checks. So each check goes on reading everything that
+  is global.
+- **What grew was garbage.** The first scan after a global stop says how large the world is that a stop leaves. Once the scans
+  since have read 16 times that much beyond it, the checks ask for a stop (`Heap::local_scan_wants_stop`). That is about what a
+  stop costs in scans. A large live heap asks for none.
+- **Such a stop hides nothing.** After a stop nothing is local, and a wrong reference between two objects that were local
+  or not is an ordinary one. So every domain is checked before it: the running one by a local collection of its own, with every check; the
+  others at once (`Heap::local_verify_every_domain`), for the same kinds of violation that their own next collections would
+  have looked for, a global, an escaped or a foreign object's slot, a process's, the world's, the ledger's and the authority tables'. The stops that the
+  program's allocation brings stay as they were, without these checks.
+- **What is different.** An object that lives over such a stop is global afterwards, in this checking setting alone. In shard 1 that
+  is 428 stops for 130 000 local collections, where there were 169; as many objects are allocated locally.
+- **Several workers.** With more than one attached, the active space is not read (see the delta review of WS-Y3b), and the rule doesn't count.
+
+Shard 1 of the suite took 503 s on the Mac and takes 168 s, the seven tests 18 s together (untimed runs on a machine in use).
+
+Tests: `the_scans_ask_for_a_stop_where_garbage_grows_and_not_where_objects_live` and
+`every_domain_is_read_before_the_stop_that_the_checks_ask_for` in mt-heap, each kind of violation planted by itself;
+`a_stop_that_the_checks_ask_for_comes_after_every_domain_was_read` in mt-interp's `low_latency.rs`.

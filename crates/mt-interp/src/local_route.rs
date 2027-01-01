@@ -316,6 +316,9 @@ impl Interpreter {
                 if heap.local_due() {
                     self.local_collect(heap, process, None);
                 }
+                if heap.local_scan_wants_stop() {
+                    self.local_stop_for_the_checks(heap, process);
+                }
                 match heap.alloc_local(request) {
                     Ok(oop) => {
                         #[cfg(feature = "fault-injection")]
@@ -585,6 +588,50 @@ impl Interpreter {
             return;
         }
         process.trace(Visit::Read, &mut |o: &mut Oop| heap.local_escape(*o));
+    }
+
+    /// The global stop that the checks ask for where what they read has grown by nothing but what waits
+    /// for one ([`Heap::local_scan_wants_stop`]), after every check of every domain: the running one's
+    /// at a local collection of its own, the others' at once. So the stop hides nothing that their own
+    /// collections would have found.
+    #[cold]
+    fn local_stop_for_the_checks(&mut self, heap: &mut Heap, process: &mut Process) {
+        self.local_collect(heap, process, None);
+        self.local_check_shared_holders(heap, process.pid);
+        let sched = &self.sched;
+        heap.local_verify_every_domain(&mut |visit: &mut dyn FnMut(u64, Oop)| {
+            let pid = process.pid;
+            process.trace(Visit::Read, &mut |o: &mut Oop| visit(pid, *o));
+            for pid in sched.pids() {
+                sched.with_process(pid, |parked| {
+                    parked.trace(Visit::Read, &mut |o: &mut Oop| visit(pid.0, *o));
+                });
+            }
+        });
+        let mut roots: [&mut dyn Roots; 2] = [process, self];
+        heap.collect_for_local_space(&mut roots);
+    }
+
+    /// I1 over the shared holders for every domain but `pid`'s: the world, the authority tables and the
+    /// ledger name no plain local object at all.
+    fn local_check_shared_holders(&mut self, heap: &Heap, pid: u64) {
+        let mut found: Vec<(&'static str, Oop)> = Vec::new();
+        let mut check = |kind: &'static str, o: Oop| {
+            if heap.is_plain_local(o) && !heap.is_plain_local_of(pid, o) {
+                found.push((kind, o));
+            }
+        };
+        self.world
+            .trace(Visit::Read, &mut |o: &mut Oop| check("the world", *o));
+        self.authority.trace_roots(Visit::Read, &mut |o: &mut Oop| {
+            check("the authority tables", *o)
+        });
+        crate::actors::trace_ledger(&self.ledger, &mut |o: &mut Oop| check("the ledger", *o));
+        for (kind, o) in found {
+            heap.local_violation(&format!(
+                "before a stop of the checks: {kind} names the plain local object {o:?}"
+            ));
+        }
     }
 
     /// I1 over the holders outside D.2's roots (H; the brief's item 10: no holder outside them

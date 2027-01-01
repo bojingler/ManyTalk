@@ -16,7 +16,10 @@ use mt_boot::{
     open_image_bytes_with, plan_corpus,
 };
 use mt_core::Oop;
-use mt_heap::{Heap, HeapConfig};
+use mt_heap::{
+    AllocRequest, Heap, HeapConfig, LocalConfig, RootSet, Roots, Unengaged, Visit,
+    with_local_config,
+};
 use mt_interp::{
     CompletionFailure, Executor, Interpreter, JIT_OFF, JIT_ON, PrimitiveRegistry, Run,
     ValueSemantics,
@@ -314,6 +317,61 @@ fn compiled_stores_miss_to_the_on_twin() {
         misses[1] >= misses[0] + 200,
         "the compiled store missed at each probe: {misses:?}"
     );
+}
+
+/// ADR-037 H: where the checks' scans read mostly garbage they ask for a global stop, and every
+/// domain is checked before it. So a violation of a process that waits meanwhile is found, though its
+/// own next collection, which would have found it, comes after the stop. Without one, nothing is.
+#[test]
+fn a_stop_that_the_checks_ask_for_comes_after_every_domain_was_read() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let checked = LocalConfig {
+        verify: true,
+        ..LocalConfig::default()
+    };
+    for planted in [false, true] {
+        let mut session =
+            with_local_config(checked, || open(Mode::Reference { seed: 1 }, JIT_OFF, true));
+        let (answer, _) = session.eval(
+            "Task execute: [ | kept | kept := Array new: 3. \
+                 SystemClock sleepMillis: 100000000. kept at: 1 ]. \
+             1 to: 5 do: [ :i | Processor yield ]. RuntimeDiagnostics collectLocalGarbage. 1",
+        );
+        assert_eq!(answer, "1");
+        let sched = Arc::clone(&session.interp.sched);
+        let heap = &mut session.heap;
+        let mut kept = None;
+        for pid in sched.pids() {
+            sched.with_process(pid, |process| {
+                process.trace(Visit::Read, &mut |o: &mut Oop| {
+                    if heap.is_plain_local_of(pid.0, *o) {
+                        kept = Some(*o);
+                    }
+                });
+            });
+        }
+        let kept = kept.expect("the process that waits has a local object");
+        if planted {
+            let array = session.interp.class_of(heap, kept).expect("its class");
+            let array = heap.class_index_of(array).expect("a class");
+            let worker = heap.worker();
+            let request = AllocRequest::pointers(array, 1);
+            let holder = heap
+                .alloc(worker, &mut RootSet::new(), request)
+                .expect("room for a global object");
+            heap.set_slot_as::<Unengaged>(holder, 0, kept);
+        }
+        let stops = heap.local_counters().stops;
+        // Objects past the size cut are global, and garbage at once; each collection scans.
+        let (answer, _) = session.eval(
+            "1 to: 300 do: [ :i | Array new: 4000 ]. \
+             1 to: 400 do: [ :i | RuntimeDiagnostics collectLocalGarbage. Array new: 3 ]. 2",
+        );
+        assert_eq!(answer, "2");
+        let counters = session.heap.local_counters();
+        assert!(counters.stops > stops, "{counters:?}");
+        assert_eq!(counters.violations > 0, planted, "{counters:?}");
+    }
 }
 
 /// Level 0's modes have no on twin (ADR-037 F.3): a `World` given a Level 0 form over a heap that

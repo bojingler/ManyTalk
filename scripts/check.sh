@@ -993,9 +993,10 @@ tail_compact_noregion() {
 # ADR-037 H, ADR-034's amendment of the slice): space 3 marked in place and evacuated to the
 # semispace's tail, the A.2 check before every slide and the heap verifier after every compaction,
 # paired and counted as the others; the interpreter's copying leg stays (the review RV-Y4's S1).
-# MANYTALK_LOCAL_VERIFY looks through the whole heap at each local collection, so that a test which has many of them takes
-# thirty times as long as without, and a minute where the machine has more to do: the limit, which is there for a test that
-# hangs, is 240 s in these legs. The reference executor's leg, the tail's longest on 2026-12-31 (403 to 426 s, and 724 s with
+# MANYTALK_LOCAL_VERIFY looks through all that is global at each local collection, so that a test which has many of them takes
+# two or three times as long as without, and the longest, with a large live heap, some seconds. Until 2027-01-01 the garbage of the
+# tests before it was read as well, for up to minutes: the checks ask for a global stop now where they read mostly that
+# (ADR-037's note). The limit, which is there for a test that hangs, is 240 s in these legs. The reference executor's leg, the tail's longest on 2026-12-31 (403 to 426 s, and 724 s with
 # the tests of waiting evaluations), runs in two shards since, a process each and each with a smaller heap to look through,
 # together the whole suite (tools/suite_shards.py, planned below).
 shard_filters=()

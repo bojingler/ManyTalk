@@ -256,7 +256,7 @@ pub use local::{
     BOUND_BUDGETS, ByFlag, DEFAULT_BUDGET_WORDS, DOMAINS_RESERVED, DomainId, Engaged,
     FOOTPRINT_BUDGETS, FreezeCause, GRANULE_SHIFT, GRANULE_WORDS, LINE_WORDS, LOCAL_SPACE,
     LocalCollection, LocalConfig, LocalCounters, LocalForm, LocalRefused, LocalRoots,
-    MAX_LOCAL_WORDS, MIN_BUDGET_WORDS, OWNER_DOMAIN, OWNER_FROZEN, OWNER_LX, POISON,
+    MAX_LOCAL_WORDS, MIN_BUDGET_WORDS, OWNER_DOMAIN, OWNER_FROZEN, OWNER_LX, POISON, ProcessRoots,
     SLOW_COLLECTION_NS, StackMark, StoreForm, TOP_ROWS, Unengaged, local_slow_paths,
     note_native as local_note_native, report_from_env as local_report_from_env, with_local_config,
 };

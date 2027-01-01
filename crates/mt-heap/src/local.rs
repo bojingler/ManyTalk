@@ -1034,6 +1034,11 @@ pub(crate) struct LocalSpace {
     /// orphans past their allowance): global words the idle trigger reads as allocated (ADR-032
     /// E.10; slice WS-Y3b).
     debited: AtomicUsize,
+    /// The words that H's scan read when a stop had just emptied the space, at least
+    /// [`SCAN_BASE_WORDS`], and those that it has read beyond them since: 0 after a stop
+    /// ([`SharedHeap::note_scan`]).
+    scan_base: AtomicUsize,
+    scan_beyond: AtomicUsize,
     /// Per live domain, by its process's pid, its chunk words and its freezes so far, published at
     /// its slow paths — a refill, a collection, a freeze — for the Processes view (slice
     /// WS-Y4): a domain attached on another worker is out of the registry while it runs.
@@ -1046,6 +1051,14 @@ pub(crate) struct LocalSpace {
 /// domain's end): below it the next stop credits them, above it they count as before, so that
 /// space 3's committed words stay bounded between stops.
 pub const FROZEN_ALLOWANCE_BUDGETS: usize = 16;
+
+/// What a stop costs in H's scans of the world that it leaves (the checking setting): once the scans
+/// since the last one have read this many times that much beyond it, the checks ask for a stop
+/// ([`Heap::local_scan_wants_stop`]).
+const SCAN_STOP_AFTER: usize = 16;
+
+/// The least that a world counts for in that rule, so that a small heap isn't stopped for little.
+const SCAN_BASE_WORDS: usize = 1 << 16;
 
 /// A side table's words for space 3 reserving `words` words, one word per `ratio` of them.
 fn side_words(words: usize, ratio: usize) -> usize {
@@ -1084,6 +1097,8 @@ impl LocalSpace {
             recycles: AtomicU64::new(0),
             frozen_dead: AtomicUsize::new(0),
             debited: AtomicUsize::new(0),
+            scan_base: AtomicUsize::new(0),
+            scan_beyond: AtomicUsize::new(0),
             published: Mutex::new(KeyMap::default()),
             stats: LocalStats::default(),
         })
@@ -1834,6 +1849,8 @@ impl SharedHeap {
         local.recycles.fetch_add(1, Ordering::Release);
         local.frozen_dead.store(0, Ordering::Release);
         local.debited.store(0, Ordering::Release);
+        local.scan_base.store(0, Ordering::Release);
+        local.scan_beyond.store(0, Ordering::Release);
         local.stats.frozen_pending.store(0, Ordering::Relaxed);
         for counts in lock(&local.published).values_mut() {
             counts.0 = 0;
@@ -2146,6 +2163,10 @@ fn keep_spare(dom: Box<Dom>) {
 /// A local collection's roots (D.2): a function that hands every root oop of the domain to the
 /// visitor it is given, read-only.
 pub type LocalRoots<'a> = dyn FnMut(&mut dyn FnMut(Oop)) + 'a;
+
+/// The oops that every process holds, each with its process's pid
+/// ([`Heap::local_verify_every_domain`]).
+pub type ProcessRoots<'a> = dyn FnMut(&mut dyn FnMut(u64, Oop)) + 'a;
 
 /// The objects one local collection reached, its time and what it froze (the collection's
 /// answer, for the interpreter's checks and the tests).
@@ -2731,6 +2752,45 @@ impl Heap {
         });
     }
 
+    /// Whether H's scans, under the checking setting, have read so much that only waits for a global
+    /// stop that the stop is the smaller work. What they read is what is global: the garbage in it,
+    /// and the escaped objects of domains that have ended, stay until a stop and only grow, where
+    /// the program allocates locally for a long time without one. A heap of live objects asks for
+    /// none, however large it is. The caller checks every domain first
+    /// ([`local_verify_every_domain`](Self::local_verify_every_domain)), for after the stop nothing
+    /// is local any more, and what was wrong before it is no longer seen.
+    #[inline]
+    pub fn local_scan_wants_stop(&self) -> bool {
+        let local = &self.shared.local;
+        local.config.verify
+            && local.scan_beyond.load(Ordering::Acquire)
+                > SCAN_STOP_AFTER * local.scan_base.load(Ordering::Acquire)
+    }
+
+    /// H's checks for every domain but the attached one at once, where that one has just had its own
+    /// local collection: no global or escaped object names a plain local object of any of them, and no
+    /// object and no process of a domain names one of another's. `roots` hands the oops of every
+    /// process with its pid, the attached one's too. Each domain's own collection would say the same
+    /// of it later; this is asked before a stop that the checks themselves want. For one attached
+    /// worker.
+    pub fn local_verify_every_domain(&mut self, roots: &mut ProcessRoots<'_>) {
+        self.publish_tlab();
+        let shared = self.shared.clone();
+        let own = SLOT.with(|slot| {
+            let dom = slot.dom.borrow();
+            let dom = dom.as_deref().filter(|dom| {
+                slot.serial.get() == shared.serial
+                    && slot.attached.get()
+                    && dom.epoch == shared.local.epoch.load(Ordering::Acquire)
+            });
+            dom.map(|dom| (dom.id, dom.escaped_ranges.clone()))
+        });
+        let (attached, ranges) = own.unwrap_or_default();
+        let of_another = |s: Oop| shared.plain_local_domain(s).filter(|&d| d != attached);
+        shared.scan_for(&ranges, &of_another);
+        shared.verify_processes(roots);
+    }
+
     /// The attached domain's chunks, for the checks (`(start, end)` word indices of space 3).
     pub fn local_chunks(&self) -> Vec<(usize, usize)> {
         let serial = self.shared.serial;
@@ -2995,7 +3055,7 @@ impl SharedHeap {
         // H's main clause (the review RV-Y3's F5 (a)), under the checking setting: no global or
         // escaped object names a plain object of the domain.
         if local.config.verify {
-            self.verify_main_clause(id, dom.pid);
+            self.verify_main_clause(id);
         }
         // The hole check (K.2; build notes 2), independent of the line map's code: no word of a
         // survivor, an escaped object or a pin lies in a hole the collection hands out.
@@ -3066,17 +3126,46 @@ impl SharedHeap {
     /// chunks are parsable by its own records alone (its holes, its abandoned tails). The frozen
     /// region's (the image's) are not read: its stores pass the site as any global's, and the
     /// region verifier (`frozen-verify`) guards them.
-    fn verify_main_clause(&self, id: u32, pid: u64) {
+    fn verify_main_clause(&self, id: u32) {
+        let own = |s: Oop| self.plain_local_domain(s).filter(|&d| d == id);
+        if let Some(read) = self.scan_for(&[], &own) {
+            self.note_scan(read);
+        }
+    }
+
+    /// Counts a scan of `read` words for [`Heap::local_scan_wants_stop`]: the first after a stop says
+    /// how large the world is that a stop leaves, every later one what it read beyond that.
+    fn note_scan(&self, read: usize) {
+        let local = &self.local;
+        match local.scan_base.load(Ordering::Acquire) {
+            0 => {
+                let base = read.max(SCAN_BASE_WORDS);
+                local.scan_base.store(base, Ordering::Release);
+            }
+            base => {
+                let beyond = read.saturating_sub(base);
+                local.scan_beyond.fetch_add(beyond, Ordering::AcqRel);
+            }
+        }
+    }
+
+    /// The scan of [`verify_main_clause`](Self::verify_main_clause), and of the escaped objects in
+    /// `ranges` beside: a slot whose object `plain` gives a domain for is a violation. Answers the
+    /// words read, `None` where the active space was not (several workers are attached).
+    fn scan_for(&self, ranges: &[Run], plain: &dyn Fn(Oop) -> Option<u32>) -> Option<usize> {
         let local = &self.local;
         let space = self.space3();
         let top = space.top();
-        let named = |what: &str, at: usize, k: usize, s: Oop| {
+        let read = Cell::new(0);
+        // Reported at once, without the pid, which lies under another lock than the records read.
+        let named = |what: &str, at: usize, k: usize, s: Oop, id: u32| {
             self.local_violation(&format!(
-                "{what} at word {at} names the plain local object {s:?} of domain {id} (pid \
-                 {pid}) in its slot {k} (H)"
+                "{what} at word {at} names the plain local object {s:?} of domain {id} in its \
+                 slot {k} (H)"
             ));
         };
         let parse = |view: &Space, start: usize, end: usize, what: &str| {
+            read.set(read.get() + (end - start));
             let mut at = start;
             while at < end {
                 let Some(shape) = view.shape_at(at) else {
@@ -3091,15 +3180,20 @@ impl SharedHeap {
                         let s = Oop::from_raw(view.load(at + shape.body_offset + k));
                         if s.is_reference()
                             && self.in_local_space(s)
-                            && self.plain_local_domain(s) == Some(id)
+                            && let Some(id) = plain(s)
                         {
-                            named(what, at, k, s);
+                            named(what, at, k, s, id);
                         }
                     }
                 }
                 at += n;
             }
         };
+        for &(w, n) in ranges {
+            if w + n <= top {
+                parse(space, w, w + n, "the escaped object");
+            }
+        }
         for shard in local.registry.iter() {
             let shard = lock(shard);
             for dom in shard.values() {
@@ -3129,7 +3223,7 @@ impl SharedHeap {
             .filter(|slot| slot.is_attached())
             .count();
         if attached > 1 {
-            return;
+            return None;
         }
         let chunks: Vec<(usize, usize)> = lock(&self.chunks)
             .chunks
@@ -3141,6 +3235,51 @@ impl SharedHeap {
         for (start, end) in chunks {
             parse(active, start, end, "the global object");
         }
+        Some(read.get())
+    }
+
+    /// No process and no plain local object that one reaches names a plain local object of another
+    /// process's domain ([`Heap::local_verify_every_domain`]). Marks in a set of its own, so that the
+    /// bitmaps stay as they are.
+    fn verify_processes(&self, roots: &mut ProcessRoots<'_>) {
+        let space = self.space3();
+        let pids = lock(&self.local.ids).pid.clone();
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = Vec::new();
+        let mut visit = |pid: u64, oop: Oop| {
+            let Some(id) = self.plain_local_domain(oop) else {
+                return;
+            };
+            if pids.get(&id) != Some(&pid) {
+                self.local_violation(&format!(
+                    "process {pid} names the plain local object {oop:?} of domain {id}"
+                ));
+            }
+            stack.push((id, self.local_index(oop)));
+            while let Some((id, w)) = stack.pop() {
+                if !seen.insert(w) {
+                    continue;
+                }
+                let Some(shape) = space.shape_at(w).filter(|shape| shape.format.holds_oops())
+                else {
+                    continue;
+                };
+                for k in 0..shape.len {
+                    let s = Oop::from_raw(space.load(w + shape.body_offset + k));
+                    let Some(other) = self.plain_local_domain(s) else {
+                        continue;
+                    };
+                    if other != id {
+                        self.local_violation(&format!(
+                            "the object at word {w} of domain {id} names the plain object {s:?} \
+                             of domain {other} in its slot {k}"
+                        ));
+                    }
+                    stack.push((other, self.local_index(s)));
+                }
+            }
+        };
+        roots(&mut visit);
     }
 
     /// Words `s..e` of space 3 handed back: poisoned under the poisoning setting, else opened by a

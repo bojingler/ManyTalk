@@ -216,7 +216,10 @@ checks I1 over the holders outside its roots (the world, the authority tables, t
 scheduler) and the escaped objects' referents, and H's main clause (WS-Y3b, RV-Y3's F5 (a)): no
 survivor names another domain's plain object, no escaped object a registry's record or an orphan
 names (an adopter takes its orphan's) and — the reference executor's one worker attached — no
-global object of the active space names one of the domain's; `MANYTALK_LOCAL_RETAIN=N` checks every
+global object of the active space names one of the domain's. That scan reads all that is global. Where
+it has read mostly what waits for a global stop (garbage, and the escaped objects of ended domains),
+the checks ask for one, and check every domain at once before it (`Heap::local_scan_wants_stop`,
+`local_verify_every_domain`; ADR-037's note of 2027-01-01). `MANYTALK_LOCAL_RETAIN=N` checks every
 N-th safe row's call (B.2's retention); the test build `heap-verify` asserts every `Unengaged`
 store's value is no plain local object (RV-Y2's (d)). Compiled code under the switch locates space 3
 (a span of four spaces) and, on arm64, tests (ii) inline from the context's owner table and running
