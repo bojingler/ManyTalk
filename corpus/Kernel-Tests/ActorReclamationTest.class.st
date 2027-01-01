@@ -51,16 +51,17 @@ ActorReclamationTest >> entriesOf: aLog [
 { #category : #support }
 ActorReclamationTest >> waitUntil: aBlock [
 	"Yield until aBlock answers true (another worker or process makes progress meanwhile). A worker's
-	thread can be off its processor for longer than many looks take, so after 20000 of them this
-	sleeps between two, for up to five seconds."
+	thread can be off its processor for longer than many looks take, so after 200 of them this
+	sleeps between two, for up to thirty seconds. Neither more nor more often, since a look may go
+	through the records of all actors: 20000 looks at 2000 of them take half of a test's steps."
 	| deadline |
-	1 to: 20000 do: [ :i |
+	1 to: 200 do: [ :i |
 		aBlock value ifTrue: [ ^ self ].
 		Processor yield ].
-	deadline := SystemClock monotonicMillis + 5000.
+	deadline := SystemClock monotonicMillis + 30000.
 	[ SystemClock monotonicMillis < deadline ] whileTrue: [
 		aBlock value ifTrue: [ ^ self ].
-		SystemClock sleepMillis: 1 ].
+		SystemClock sleepMillis: 10 ].
 	self fail: 'the awaited condition never held'
 ]
 
