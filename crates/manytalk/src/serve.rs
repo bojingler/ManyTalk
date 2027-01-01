@@ -1412,6 +1412,13 @@ fn serve_with(
         idle_default: true,
         ..args.runtime.clone()
     };
+    // Whoever watches a supervised child starts the next one.
+    let _word = child.is_none().then(|| {
+        crate::session::WordAtAPanic::new(
+            "manytalk serve: start it again. The project's files, a saved image and the change journal are as the \
+             last save left them; what was in this process alone is gone",
+        )
+    });
     phase(crate::mcp::Phase::Loading);
     let mut session = match Session::open_with(&image, false, &options) {
         Ok(session) => session,

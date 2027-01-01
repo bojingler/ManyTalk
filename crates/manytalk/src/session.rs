@@ -46,7 +46,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use mt_boot::{
@@ -1406,12 +1406,39 @@ const PANICKED: i32 = 101;
 /// main thread's worker does. The panic has lost the process that ran there: nobody settles it, and what it
 /// held stays held, so whoever waits for it waits for ever, and the program would go on with wrong
 /// answers or none. The message and the place are printed by then.
+///
+/// What a person can do then, a server says before ([`WordAtAPanic`]).
 fn ending_with_a_panic(end: impl FnOnce(i32), worker: impl FnOnce()) {
     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(worker)).is_err() {
         errln!(
             "manytalk: a worker thread ended by the panic above, a fault of the runtime: the program ends"
         );
+        if let Some(word) = WORD_AT_A_PANIC.get() {
+            errln!("{word}");
+        }
         end(PANICKED);
+    }
+}
+
+static WORD_AT_A_PANIC: OnceLock<&str> = OnceLock::new();
+
+/// What a command says when a panic ends it, in whichever thread: a pool worker's end says it, and this, kept by
+/// the main thread as long as it serves, says it as the main thread's own panic drops it.
+pub struct WordAtAPanic(&'static str);
+
+impl WordAtAPanic {
+    /// From now on `word` is said.
+    pub fn new(word: &'static str) -> WordAtAPanic {
+        let _ = WORD_AT_A_PANIC.set(word);
+        WordAtAPanic(word)
+    }
+}
+
+impl Drop for WordAtAPanic {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            errln!("{}", self.0);
+        }
     }
 }
 
