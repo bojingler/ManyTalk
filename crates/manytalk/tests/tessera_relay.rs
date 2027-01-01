@@ -63,6 +63,58 @@ const SILENCE: Duration = Duration::from_secs(10);
 /// The caller among those who ask the authority and the nodes.
 const CALLER: usize = 0;
 
+/// What a case says of its machine is true: a write that stands still is the longest, from the moment
+/// on when it began, and already while it lasts; one that fails is named; and the file goes.
+#[test]
+fn a_disk_that_stands_still_is_told() {
+    use std::io::Error;
+    let zero = Instant::now();
+    let took = |told: &str, before: &str| -> (f64, f64) {
+        let (_, rest) = told.split_once(before).expect(told);
+        let mut numbers = rest.split(' ').filter_map(|word| word.parse().ok());
+        (numbers.next().expect(told), numbers.next().expect(told))
+    };
+    let (open, gate) = std::sync::mpsc::channel::<()>();
+    let mut writes = 0;
+    let write = move || {
+        writes += 1;
+        match writes {
+            // Until this test has looked at it.
+            2 => gate.recv().map_err(|_| Error::other("no word")),
+            4 => Err(Error::other("the disk is full")),
+            _ => Ok(()),
+        }
+    };
+    let gone = Arc::new(AtomicBool::new(false));
+    let its = Arc::clone(&gone);
+    let waits = waits::Waits::of(write, move || its.store(true, SeqCst));
+    let longest = || took(&waits.told(zero), "the longest took ");
+    let (during, from) = within(SOON, "a write that stands still", || {
+        let (so_long, from) = longest();
+        (so_long > 0.6).then_some((so_long, from))
+    });
+    assert!(from > 0.2, "it is the second write: from {from} s on");
+    open.send(()).unwrap();
+    let told = within(SOON, "a write that fails", || {
+        let told = waits.told(zero);
+        told.ends_with("; a write failed: the disk is full")
+            .then_some(told)
+    });
+    let (after, still) = longest();
+    assert!(after >= during && still == from, "{told}");
+    drop(waits);
+    assert!(gone.load(SeqCst), "the watch ended what it began");
+
+    let path = std::env::temp_dir().join(format!("manytalk-waits-{}.waits", std::process::id()));
+    let waits = waits::Waits::at(&path);
+    within(SOON, "a write to a file", || {
+        (!waits.told(zero).contains(" of 0 writes") && path.exists()).then_some(())
+    });
+    println!("{}", waits.told(zero));
+    drop(waits);
+    assert!(!path.exists(), "the file goes with its watch");
+}
+
 /// A group of three nodes with their authority and a caller, a relay between every two of them.
 struct Group {
     deployed: Arc<Deployed>,

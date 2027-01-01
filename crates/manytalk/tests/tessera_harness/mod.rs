@@ -4,7 +4,7 @@
 //! them, their lines, and their ends. Where a process listens and whom it connects to are places
 //! ([`Place`]), a port of loopback or an address with its port (decision T70). [`relay`] stands in
 //! the path between two of them; [`keys`] looks, when a case ends, for private keys and secrets in
-//! what it wrote (§7.10).
+//! what it wrote (§7.10); and [`waits`] says how long the machine made it wait.
 //! Standard library only (ADR-007). Unix only: the processes are stopped by signals.
 
 // Each test binary takes what it needs.
@@ -12,6 +12,7 @@
 
 pub mod keys;
 pub mod relay;
+pub mod waits;
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -638,12 +639,16 @@ impl Drop for Turn {
 /// its image first (a full check of 2026-12-18 on a second build machine, a node's client port in
 /// `staging_across_homes`). That process then ends saying it cannot listen, and the case fails. A
 /// run that fails so runs again on fresh ports, in a fresh directory, at most three times in all;
-/// a failure of any other kind is the case's own, and stands.
+/// a failure of any other kind is the case's own, and stands. Every run says at its end how long the
+/// machine made it wait ([`waits`]).
 pub fn with_fresh_ports_on_a_taken_port(name: &str, case: impl Fn(&Path)) {
     let _turn = Turn::take();
     for attempt in 1..=3 {
         let dir = scratch(name);
+        let waits = waits::Waits::at(&dir.with_extension("waits"));
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| case(&dir)));
+        println!("{}", waits.told(began()));
+        drop(waits);
         let unsearched = keys::watched(&dir).is_some();
         let Err(failure) = run else {
             if unsearched {
