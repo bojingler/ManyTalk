@@ -11,6 +11,13 @@ Class {
 	#category : 'Conformance-Exhaustion'
 }
 
+{ #category : #running }
+ConformanceLiveOfferExhaustionTest >> setUp [
+	"The tests compare the counts of the whole image (SystemAtRest)."
+	super setUp.
+	SystemAtRest awaitFor: self
+]
+
 { #category : #injecting }
 ConformanceLiveOfferExhaustionTest >> failThePostingDuring: aBlock [
 	"Evaluate aBlock, in whose extent the first posting of an offer fails; it must come to one. Skip the

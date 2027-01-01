@@ -18,6 +18,13 @@ Class {
 	#category : 'Conformance-Borrowing'
 }
 
+{ #category : #running }
+ConformanceBorrowCase >> setUp [
+	"The tests compare the counts of the whole image (SystemAtRest)."
+	super setUp.
+	SystemAtRest awaitFor: self
+]
+
 { #category : #logs }
 ConformanceBorrowCase class >> logEntry: anObject in: aLog [
 	"Append anObject — a Symbol, an Integer, a Boolean or another value — to aLog, whose cell 1

@@ -49,4 +49,4 @@ bind the runtime-internal checkpoints of ADR-018 I (#scopeJoinParked, #collectio
 test checkpoints to roles, one method per order, with occurrence-qualified bindings where
 several processes share a name. WS-D4 wrote them as skeletons in its round 1; every test runs
 since WS-F3.6 (ADR-018 N)."
-Package { #name : #'Conformance-Structured', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Concurrency', #'Kernel-Shared', #'Kernel-Transfer', #'Kernel-Ownership', #'Kernel-Actors', #'Kernel-Transactions' ] }
+Package { #name : #'Conformance-Structured', #requires : [ #SUnit, #'Kernel-Tests', #'Kernel-Structured', #'Kernel-Concurrency', #'Kernel-Shared', #'Kernel-Transfer', #'Kernel-Ownership', #'Kernel-Actors', #'Kernel-Transactions' ] }

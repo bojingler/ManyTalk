@@ -333,6 +333,7 @@ InspectorPrimitivesTest >> testTagBudgetIssuesOneTagPerAllocatingCallback [
 	remaining grows by no more than a census returned meanwhile (a batch's unused tags are
 	reserved, available to nothing else; ADR-022 J row 5)."
 	| before after results |
+	SystemAtRest awaitFor: self.
 	before := RuntimeDiagnostics tagBudget.
 	results := (1 to: 40) parallelCollect: [ :i | (Array with: i) first ].
 	after := RuntimeDiagnostics tagBudget.
@@ -352,6 +353,7 @@ InspectorPrimitivesTest >> testTagBudgetReissuesRetiredTagsAfterAFullCollection 
 	each, until reissued moves: it never falls, and remaining grows by no more than it returned.
 	A tag a live object carries stays out of reach: the callbacks' results are SmallIntegers."
 	| before var after var rounds |
+	SystemAtRest awaitFor: self.
 	before := RuntimeDiagnostics tagBudget.
 	after := before.
 	rounds := 0.

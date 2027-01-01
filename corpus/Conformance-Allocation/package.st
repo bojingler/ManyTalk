@@ -63,4 +63,4 @@ the transactional rows, and ConformanceAllocationFailure F-34.3-103's failure; W
 stage-6 tests in M6's round 1, each skipping until the slices of ADR-020 S it named had merged:
 F-34.3-168 and 169 run since WS-F4.1, F-34.3-103 since WS-X2.1, F-34.3-102, 105 and 135 since
 WS-A10.2 — 105 asserting the error its construction meets, as the owner decided (ADR-020 R.2)."
-Package { #name : #'Conformance-Allocation', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transfer', #'Kernel-Actors' ] }
+Package { #name : #'Conformance-Allocation', #requires : [ #SUnit, #'Kernel-Tests', #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transfer', #'Kernel-Actors' ] }

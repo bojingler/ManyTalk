@@ -28,4 +28,4 @@ runtime-internal checkpoints #leaseReturnBeforeAcceptance and #leaseReturned (AD
 WS-D4 wrote them in its round 1 as the specification demands, as skeletons that skipped until
 WS-A6's grants and returns and WS-F3's plans in structured operations landed; every test runs
 since WS-F3.6 (ADR-018 N)."
-Package { #name : #'Conformance-Borrowing', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transfer', #'Kernel-Actors' ] }
+Package { #name : #'Conformance-Borrowing', #requires : [ #SUnit, #'Kernel-Tests', #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transfer', #'Kernel-Actors' ] }

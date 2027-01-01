@@ -21,28 +21,12 @@ ledgerCounts: { children. childrenCapacity. endpoints. endpointsCapacity. pendin
 readyEndpoints. abandonedEndpoints. discardedUnits. regions. sharedStorages } and, from ADR-018 J,
 { leases. leasesCapacity. scopes. aggregatesCapacity. temporaryFootprints }.
 
-The counts are the whole image's. A test that compares them before and after an operation means the
-operation's own children, so setUp waits until nothing else runs. What an earlier test left can end long
-after that test, and would take itself out of the second count: a child, or a message that an actor has
-still to serve, such as the SystemChangeNotifier's after a test that installs methods. A test that leaves
-something for good makes the next one fail, which says what still runs."
+The counts are the whole image's, so setUp waits until nothing else runs (SystemAtRest)."
 Class {
 	#name : #ConformanceStructuredCase,
 	#superclass : #TestCase,
 	#category : 'Conformance-Structured'
 }
-
-{ #category : #waiting }
-ConformanceStructuredCase class >> whatRunsBesideMe [
-	"The processes { pid. name. state. waitKind } while there is another one than this, and the names of the actors with a
-	turn or a message. Empty when nothing else runs."
-	| processes busy |
-	processes := RuntimeDiagnostics processes.
-	busy := (RuntimeDiagnostics actors reject: [ :row | (row at: 3) isNil and: [ (row at: 4) = 0 ] ])
-		collect: [ :row | row at: 1 ].
-	(processes size = 1 and: [ busy isEmpty ]) ifTrue: [ ^ #() ].
-	^ (processes collect: [ :row | { row at: 1. row at: 2. row at: 4. row at: 5 } ]) , busy
-]
 
 { #category : #logs }
 ConformanceStructuredCase class >> logEntry: anObject in: aLog [
@@ -157,24 +141,9 @@ ConformanceStructuredCase >> log: anObject in: aLog [
 
 { #category : #running }
 ConformanceStructuredCase >> setUp [
-	"See the class comment. In a served image others work beside the tests all the time."
+	"The tests compare the counts of the whole image (SystemAtRest)."
 	super setUp.
-	TestCase isServed ifFalse: [ self waitUntilNothingElseRuns ]
-]
-
-{ #category : #waiting }
-ConformanceStructuredCase >> waitUntilNothingElseRuns [
-	"Let the others run, and look at the clock only if that takes long: under the reference executor a seed's run has to
-	stay the same. Fail after half a minute, and say what runs."
-	| deadline |
-	1 to: 20000 do: [ :i |
-		self class whatRunsBesideMe isEmpty ifTrue: [ ^ self ].
-		Processor yield ].
-	deadline := SystemClock monotonicMillis + 30000.
-	[ SystemClock monotonicMillis < deadline ] whileTrue: [
-		self class whatRunsBesideMe isEmpty ifTrue: [ ^ self ].
-		SystemClock sleepMillis: 1 ].
-	self fail: 'something of an earlier test still runs beside this process: ' , self class whatRunsBesideMe printString
+	SystemAtRest awaitFor: self
 ]
 
 { #category : #waiting }

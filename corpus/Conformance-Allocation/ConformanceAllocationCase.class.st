@@ -14,6 +14,13 @@ Class {
 	#category : 'Conformance-Allocation'
 }
 
+{ #category : #running }
+ConformanceAllocationCase >> setUp [
+	"The tests compare the counts of the whole image (SystemAtRest)."
+	super setUp.
+	SystemAtRest awaitFor: self
+]
+
 { #category : #logs }
 ConformanceAllocationCase >> newLog [
 	"A log a child appends Symbols or Integers to: cell 1 counts the entries that follow it."

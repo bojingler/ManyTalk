@@ -27,6 +27,13 @@ Class {
 	#category : 'Conformance-Exhaustion'
 }
 
+{ #category : #running }
+ConformanceStructuredExhaustionTest >> setUp [
+	"The tests compare the counts of the whole image (SystemAtRest)."
+	super setUp.
+	SystemAtRest awaitFor: self
+]
+
 { #category : #injecting }
 ConformanceStructuredExhaustionTest >> failAt: pointSymbol class: classSymbol operation: operationSymbol nth: anInteger during: aBlock [
 	"Run aBlock with the governor of RuntimeFaultInjection installed; answer true when it fired,
