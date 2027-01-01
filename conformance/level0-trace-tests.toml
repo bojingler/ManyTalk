@@ -57,7 +57,6 @@ tests = [
     "Conformance-Transactions.ConformanceRetryTest>>testCancellationHeldAtTheRetryPointEndsTheProcess",
     "Conformance-Transactions.ConformanceRetryTest>>testCancellationInTheRetriedBodyRunsItsEnsureOnce",
     "Conformance-Transactions.ConformanceRetryTest>>testCancellationRecordedBeforeTheConflictSurvivesTheRetry",
-    "Conformance-Transactions.ConformanceRollbackTest>>testAllocationDomainRestoredAcrossARetry",
     "Conformance-Transactions.ConformanceRollbackTest>>testEveryForcedRetryRestartsFromZero",
     "Conformance-Transfer.ConformanceTransferTest>>testCancellationAfterClaimAcceptance",
     "Conformance-Transfer.ConformanceTransferTest>>testCancellationBeforeClaimAcceptance",

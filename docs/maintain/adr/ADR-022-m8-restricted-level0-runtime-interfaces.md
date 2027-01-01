@@ -7957,3 +7957,14 @@ All properties hold: 2 491 706 states bounded, 15 524 696 at the full bound, 74 
 
 **Tests.** `a_slot_is_issued_again_only_after_a_late_look_has_ended` in `mt-process` holds a look up right
 after its CAS and lets the owner go on; without the lock it fails every time.
+
+## Amendment (F.2: a traced test that has two processes, 2027-01-01)
+
+`ConformanceRollbackTest>>testAllocationDomainRestoredAcrossARetry` leaves the list of compared pass traces
+(`conformance/level0-trace-tests.toml`, F.2): 64 tests stay. In the gate of 0.11.1 its trace under the flag began with
+`childAccepted`, and the oracle's with the region that the child makes. Its script orders neither.
+
+The fork falls on the boundary of a quantum of 1 024 steps since the test case does a few steps more before the test
+(`TestEnding`). Shown at seeds 1 to 4, both ways round: with one more round of a loop before the fork the library of 0.11.1
+has the old order, and so has the library of 0.11.0 the new one; eleven longer loops leave the old order in both. Level 0
+has no part in it: the program's own steps decide.
