@@ -362,6 +362,9 @@ them now: rename yours.
 
 ### Added
 
+- **A `SharedCache` with a limit:** `SharedCache new: 64 keeping: 1000` keeps about 1000 results, and a new one drops the oldest of its part. What
+  goes is what was filled first, not what was used least. `limit` answers 1000, and `nil` for a cache of `new:`, which keeps everything as
+  before. [When to take it](docs/use/library/shared-collections.md#sharedcache-what-can-be-computed-again).
 - **A project says what it runs** (D273; ADR-035's amendment). With `#run : 'Account demo'` in its `project.st`, `manytalk run
   --project ../bank` needs no `--eval`. The image that `build` makes of it runs it too, `manytalk run
   bank/build/Bank.mtimage`, in the image format as it was. An expression that cannot run is said with its line and column by

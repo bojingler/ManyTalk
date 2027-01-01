@@ -298,7 +298,8 @@ Beside the manager, `Kernel-Shared` holds the facilities of D19's forms (ADR-021
   ([Initialization rules](#initialization-rules)).
 - **`SharedCache`**, a cache over buckets of immutable chains with any number of writers. A fill
   is one linearizable write that may be lost but never leaves a bucket inconsistent; inside a
-  transaction it is deferred to the commit (K.2).
+  transaction it is deferred to the commit (K.2). With a limit (`new:keeping:`), which lies in one more
+  cell, a fill leaves the end of a full chain out, the oldest fill.
 
 ## Packages, declarations and the image format
 

@@ -31,13 +31,20 @@ fill passes the checkpoint #sharedCacheFilling between its read of the bucket an
 test can script the lost fill. Effects (§30.1): managed reads and managed writes of shared
 storage, never pure.
 
+A limit (new: 64 keeping: 1000) is for a cache whose keys do not come to an end. It lies in one more cell
+of the storage, the last: a bucket holds nil or an entry and never an Integer, so on: tells the two kinds
+apart. Each bucket keeps its part, limit / buckets rounded up, and a fill of a full one leaves the end of the
+chain out, which is the oldest fill. So there is no count over all and no second write, a lookup writes
+nothing, and what goes is what was filled first, not what was used least. about 1000 is at most 1024 here
+and fewer where the hashes are uneven.
+
 Copying (slice WS-K72, D178): copy is refused (shouldNotImplement) — a cache promises no contents
 and has no enumeration, and a second facade would share my pending fills; on: reference builds
 another facade over the same storage —, and deepCopy answers me, a protocol object (D174 (3))."
 Class {
 	#name : #SharedCache,
 	#superclass : #IdentityObject,
-	#instVars : [ 'reference', 'bucketCount', 'pending' ],
+	#instVars : [ 'reference', 'bucketCount', 'limit', 'pending' ],
 	#category : 'Kernel-Shared'
 }
 
@@ -49,7 +56,7 @@ SharedCache class >> new [
 
 { #category : #'instance creation' }
 SharedCache class >> new: anInteger [
-	"A fresh, empty cache of anInteger buckets over fresh shared storage (§4.14.1); the receiver
+	"A fresh, empty cache of anInteger buckets without a limit, over fresh shared storage (§4.14.1); the receiver
 	holds the read-write reference, which it hands to other writers through reference, and
 	readers the read-only one. TransactionEffectError inside a transaction (the storage's creation)."
 	(anInteger isInteger and: [ anInteger >= 1 ]) ifFalse: [ ^ InvalidArgument signal: 'the bucket count must be a positive Integer' ].
@@ -57,9 +64,22 @@ SharedCache class >> new: anInteger [
 ]
 
 { #category : #'instance creation' }
+SharedCache class >> new: anInteger keeping: aLimit [
+	"As new:, for about aLimit entries: a fill beyond that drops the oldest fill of its bucket. Never more
+	buckets than entries are made, so that a small limit is kept too."
+	| buckets storage |
+	(anInteger isInteger and: [ anInteger >= 1 ]) ifFalse: [ ^ InvalidArgument signal: 'the bucket count must be a positive Integer' ].
+	(aLimit isInteger and: [ aLimit >= 1 ]) ifFalse: [ ^ InvalidArgument signal: 'the number of entries to keep must be a positive Integer' ].
+	buckets := anInteger min: aLimit.
+	storage := SharedStorage size: buckets + 1 initial: nil.
+	storage at: buckets + 1 put: aLimit.
+	^ self on: storage
+]
+
+{ #category : #'instance creation' }
 SharedCache class >> on: aSharedReference [
 	"A facade over the storage of an existing cache: read-write for a writer, read-only for a
-	reader that received the attenuated reference."
+	reader that received the attenuated reference. Reads the last cell, which says whether there is a limit."
 	(aSharedReference isKindOf: SharedReference) ifFalse: [ ^ InvalidArgument signal: 'a SharedCache is built over a SharedReference' ].
 	aSharedReference size >= 1 ifFalse: [ ^ InvalidArgument signal: 'a SharedCache needs at least one bucket cell' ].
 	^ self basicNew setReference: aSharedReference
@@ -67,8 +87,13 @@ SharedCache class >> on: aSharedReference [
 
 { #category : #initialization }
 SharedCache >> setReference: aSharedReference [
+	| last |
 	reference := aSharedReference.
 	bucketCount := aSharedReference size.
+	last := aSharedReference at: bucketCount.
+	last isInteger ifTrue: [
+		limit := last.
+		bucketCount := bucketCount - 1 ].
 	pending := Dictionary new
 ]
 
@@ -93,6 +118,12 @@ SharedCache >> isReadOnly [
 { #category : #accessing }
 SharedCache >> bucketCount [
 	^ bucketCount
+]
+
+{ #category : #accessing }
+SharedCache >> limit [
+	"About how many entries I keep (new:keeping:), or nil: then I drop none by myself."
+	^ limit
 ]
 
 { #category : #private }
@@ -172,12 +203,18 @@ SharedCache >> publishFill: aKey with: aValue [
 	"Publish a new chain of aKey's bucket holding aValue under aKey: read the bucket, pass
 	#sharedCacheFilling, write — one linearizable write, which a concurrent fill of the same
 	bucket may overwrite (the lost fill). The write validates the chain (BoundaryViolation
-	before the cell changes; OwnershipError through a read-only view)."
-	| index chain |
+	before the cell changes; OwnershipError through a read-only view). With a limit the new chain has
+	no more entries than a bucket keeps, the oldest left out."
+	| index chain var rest |
 	index := self bucketIndexFor: aKey.
 	chain := reference at: index.
 	Checkpoint reach: #sharedCacheFilling.
-	reference at: index put: (SharedCacheEntry key: aKey value: aValue next: (chain ifNil: [ nil ] ifNotNil: [ :c | c withoutKey: aKey ])).
+	rest := chain ifNil: [ nil ] ifNotNil: [ :c | c withoutKey: aKey ].
+	(limit isNil or: [ rest isNil ]) ifFalse: [
+		| most |
+		most := (limit + bucketCount - 1) // bucketCount - 1.
+		rest size > most ifTrue: [ rest := rest first: most ] ].
+	reference at: index put: (SharedCacheEntry key: aKey value: aValue next: rest).
 	^ aValue
 ]
 
@@ -201,7 +238,9 @@ SharedCache >> deferFill: aKey with: aValue [
 
 { #category : #printing }
 SharedCache >> printOn: aStream [
-	aStream nextPutAll: 'a SharedCache('; print: bucketCount; nextPutAll: ' buckets '; nextPutAll: reference mode; nextPut: $)
+	aStream nextPutAll: 'a SharedCache('; print: bucketCount; nextPutAll: ' buckets '.
+	limit ifNotNil: [ :most | aStream nextPutAll: 'keeping '; print: most; space ].
+	aStream nextPutAll: reference mode; nextPut: $)
 ]
 
 { #category : #copying }

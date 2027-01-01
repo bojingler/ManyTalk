@@ -36,7 +36,7 @@ store, which wins once and for all; a read while unbound evaluates the declared 
 process (inside the transaction when there is one) and publishes its result with one Transaction
 atomic: of read-check-store; a later store is ImmutableError before effect; the unbound marker a
 private region-0 object, so nil is bindable — and SharedCache, a cache of values over buckets of
-immutable SharedCacheEntry chains with any number of writers, where a fill is one linearizable
+immutable SharedCacheEntry chains with any number of writers, with a limit or without one, where a fill is one linearizable
 write of its bucket that a concurrent fill may overwrite (lost, recomputed at the next lookup) but a
 bucket is never inconsistent, and where a fill inside a transaction is deferred to the commit
 through Transaction afterCommit: (K.2)."

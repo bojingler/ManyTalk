@@ -265,3 +265,88 @@ SharedCacheTest >> testARetriedAttemptPublishesItsFillOnce [
 	self assert: 2 equals: (cache at: #k ifAbsent: [ #none ]).
 	self assert: 1 equals: fills
 ]
+
+{ #category : #tests }
+SharedCacheTest >> testALimitDropsTheOldestFill [
+	"new:keeping: in one bucket, where the order is plain: a fill beyond the limit drops what was filled first, whether it was looked up since or not. Filling a key again makes it the newest and drops nobody."
+	| cache |
+	cache := SharedCache new: 1 keeping: 3.
+	#(#a #b #c) do: [ :each | cache at: each put: each size ].
+	self assert: 1 equals: (cache at: #a ifAbsent: [ nil ]).
+	cache at: #d put: 4.
+	self assert: #(false true true true) equals: (#(#a #b #c #d) collect: [ :each | cache includesKey: each ]) asLiteralArray.
+	cache at: #b put: 2.
+	self assert: #(true true true) equals: (#(#b #c #d) collect: [ :each | cache includesKey: each ]) asLiteralArray.
+	self assert: 5 equals: (cache at: #e ifAbsentPut: [ 5 ]).
+	self assert: #(true false true true) equals: (#(#b #c #d #e) collect: [ :each | cache includesKey: each ]) asLiteralArray.
+	self assert: 3 equals: (cache reference at: 1) size.
+	cache flush.
+	self deny: (cache includesKey: #e).
+	1 to: 9 do: [ :i | cache at: i put: i ].
+	self assert: 3 equals: (cache reference at: 1) size
+]
+
+{ #category : #tests }
+SharedCacheTest >> testALimitHoldsForAllBucketsTogether [
+	"Every facade over the reference knows it, a read-only one and one in another process too. 64 buckets for 1000 entries keep 16 each; a limit below the buckets makes fewer buckets."
+	| var cache filled |
+	cache := SharedCache new: 64 keeping: 1000.
+	self assert: 1000 equals: cache limit.
+	self assert: 64 equals: cache bucketCount.
+	self assert: 1000 equals: (SharedCache on: cache reference) limit.
+	self assert: 1000 equals: cache readOnly limit.
+	filled := [ :reference | [ | mine | mine := SharedCache on: reference. 1 to: 3000 do: [ :i | mine at: i put: i * i ]. #done ] future ] value: cache reference.
+	self assert: #done equals: filled value.
+	self assert: 1024 equals: ((1 to: 3000) count: [ :i | cache includesKey: i ]).
+	self assert: (cache includesKey: 3000).
+	cache := SharedCache new: 64 keeping: 5.
+	1 to: 100 do: [ :i | cache at: i put: i ].
+	self assert: 5 equals: ((1 to: 100) count: [ :i | cache includesKey: i ]).
+	self assert: 'a SharedCache(5 buckets keeping 5 readWrite)' equals: cache printString
+]
+
+{ #category : #tests }
+SharedCacheTest >> testWithoutALimitNothingIsDropped [
+	| cache |
+	cache := SharedCache new: 2.
+	1 to: 500 do: [ :i | cache at: i put: i ].
+	self assert: 500 equals: ((1 to: 500) count: [ :i | cache includesKey: i ]).
+	self assert: cache limit isNil.
+	self assert: (SharedCache on: cache reference) limit isNil.
+	self should: [ SharedCache new: 0 keeping: 3 ] raise: InvalidArgument.
+	self should: [ SharedCache new: 3 keeping: 0 ] raise: InvalidArgument.
+	self should: [ SharedCache new: 3 keeping: 2.5 ] raise: InvalidArgument
+]
+
+{ #category : #tests }
+SharedCacheTest >> testTwoFillersOfAFullBucketKeepTheLimit [
+	"One is held between its read of the full bucket and its write; the other fills meanwhile, and that fill is lost, as without a limit. The bucket never holds more than it keeps."
+	| cache script var first |
+	cache := SharedCache new: 1 keeping: 2.
+	cache at: #x put: 1; at: #y put: 2.
+	script := ScheduleScript named: #fullBucket.
+	script checkpoint: #sharedCacheFilling for: 'first'.
+	script checkpoint: #otherFilled.
+	script order: #otherFilled before: #sharedCacheFilling.
+	self runSchedule: script during: [
+		first := [ :reference | [ Processor activeProcess name: 'first'. (SharedCache on: reference) at: #a put: 3 ] future ] value: cache reference.
+		Checkpoint await: #sharedCacheFilling.
+		cache at: #b put: 4.
+		self assert: #(false true true) equals: (#(#x #y #b) collect: [ :each | cache includesKey: each ]) asLiteralArray.
+		Checkpoint reach: #otherFilled.
+		first value ].
+	self assert: #(false true false true) equals: (#(#x #y #b #a) collect: [ :each | cache includesKey: each ]) asLiteralArray
+]
+
+{ #category : #tests }
+SharedCacheTest >> testFillsOfATransactionKeepTheLimitAtTheCommit [
+	"Inside, the transaction sees each of its own fills, more than the cache keeps too. The commit publishes them one after the other, and the limit holds."
+	| cache |
+	cache := SharedCache new: 1 keeping: 2.
+	cache at: #old put: 0.
+	Transaction atomic: [
+		#(#a #b #c) do: [ :each | cache at: each put: each ].
+		#(#a #b #c #old) do: [ :each | self assert: (cache includesKey: each) ] ].
+	self assert: 2 equals: (cache reference at: 1) size.
+	self deny: (cache includesKey: #old)
+]

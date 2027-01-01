@@ -1296,6 +1296,15 @@ ordinary fill, dropped by a retry or an abort —; values must be admissible for
 (`BoundaryViolation` otherwise). `SharedCacheTest` in `Kernel-Tests` covers the lost fill, the
 consistency under writers, and the deferred fill (the stage-6 soak's selection takes it).
 
+*A limit* (slice WS-LF2, 2027-01-01). `SharedCache new: nBuckets keeping: n` keeps about n entries; `new:`
+has no limit, as before. The limit is an Integer in one more cell, the last, and a bucket never holds an
+Integer, so `on:` reads that cell and tells the two kinds apart, older storages too. Each bucket keeps
+n / nBuckets rounded up; a fill, which writes the whole chain anyway, newest entry first, leaves the end
+of a full one out. So no count over all buckets, no second write and no transaction were needed, and a lookup
+still writes nothing. The price: what goes is the oldest fill of a bucket, not what was used least, and n is
+met only about. No age: it would need the clock in each entry and a look at it at each lookup. With fewer
+entries than buckets asked for, fewer buckets are made.
+
 **F.3 Where the corpus uses the forms.** The kernel declares none today and needs none for 0.1:
 its class-side state is constants and services (ADR-014). The forms land with their tests
 (`ClassSideStateTest` gains a leg per form: the standard form and the shortcut compile to the same

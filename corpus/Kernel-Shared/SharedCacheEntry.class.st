@@ -68,6 +68,14 @@ SharedCacheEntry >> withoutKey: aKey [
 	^ self class key: key value: value next: (next ifNil: [ nil ] ifNotNil: [ :rest | rest withoutKey: aKey ])
 ]
 
+{ #category : #converting }
+SharedCacheEntry >> first: anInteger [
+	"A chain of the anInteger entries from me on, the newest ones, or of all if there are fewer; nil for 0. Pure."
+	anInteger < 1 ifTrue: [ ^ nil ].
+	next isNil ifTrue: [ ^ self ].
+	^ self class key: key value: value next: (next first: anInteger - 1)
+]
+
 { #category : #enumerating }
 SharedCacheEntry >> keysAndValuesDo: aBlock [
 	"Evaluate aBlock (ordinary local block input, §6.9.11) with each key and value of the chain

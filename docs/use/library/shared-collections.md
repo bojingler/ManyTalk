@@ -124,14 +124,28 @@ shared := sizes reference.
 
 Each number is computed once, or perhaps twice, if two ask at the same moment.
 
+**If there is no end to the keys,** such as the addresses that strangers ask for, or if the program runs for weeks, give the cache a limit. What goes is what was
+filled first, and not what was used least:
+
+```smalltalk
+| squares |
+squares := SharedCache new: 64 keeping: 1000.
+1 to: 5000 do: [ :n | squares at: n put: n * n ].
+{ squares includesKey: 5000. squares includesKey: 1. squares limit }
+"=> #(true false 1000)"
+```
+
 | Message | |
 |---|---|
+| `SharedCache new: 64` | no limit. 64 is the number of parts that it is divided into: say about as many as results |
+| `SharedCache new: 64 keeping: 1000` | keeps about 1000 results. Each part keeps its share, so it can be a few more, or fewer |
+| `limit` | 1000, or `nil` without a limit |
 | `at: key ifAbsentPut: [ … ]` | looks it up, or computes it and keeps the result |
 | `at: key ifAbsent: [ … ]`, `includesKey:` | looks it up |
 | `at: key put: value`, `removeKey:`, `flush` | keeps it, drops it, drops all |
 
 - **A result may be lost,** if two processes store something at the same moment. So keep nothing there that you can't compute again. For the rest it is never wrong.
-- **It doesn't forget by itself:** nothing has an end date, and nothing is thrown out when it gets full. `flush` empties it.
+- **Without a limit it doesn't forget by itself.** And nothing has an end date, with a limit or without one. `flush` empties it.
 - It has no `size`, no `keys` and no `do:`.
 - Inside a transaction a new result counts for that transaction at once. Others get it when the transaction has ended, and never if it has failed.
 

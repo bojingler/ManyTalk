@@ -322,7 +322,9 @@ log send: #removeFirst.
   update a transaction of its own (part of the caller's inside one); `at:put:`, `at:ifAbsent:`,
   `at:ifAbsentPut:`, `removeKey:`, `keys`, `values`, `do:` over a consistent snapshot.
 - `SharedCache new: buckets`: `at:ifAbsentPut:` and `at:put:` without a transaction; a fill may
-  be lost under contention, a bucket is never inconsistent; no enumeration.
+  be lost under contention, a bucket is never inconsistent; no enumeration. It never forgets by
+  itself; `SharedCache new: buckets keeping: 1000` keeps about 1000 entries, and the oldest fills go
+  first (`limit`).
 - `SharedRegion create`: ordinary objects many processes read and write slot by slot;
   `allocateDuring:` allocates into it; stores of owned objects are refused.
 
