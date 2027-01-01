@@ -408,3 +408,12 @@ TesseraObjectsTest >> testAKeyWithAHashOfItsOwnIsAskedThreeTimesAtMost [
 		registers := self installed: versions root: (TesseraObjectVersions oidOf: versions first).
 		(registers at: 1) keys asArray first asked ]) asArray equals: #(3 3) asArray
 ]
+
+{ #category : #tests }
+TesseraObjectsTest >> testWhyAStoredClassKeepsItsVariablesIsSaid [
+	"Where the kernel's tools look for it: in a pragma of the class side, one String."
+	| pragmas |
+	pragmas := (Behavior methodOf: (Behavior classOf: TesseraObject) at: #layoutAdvice) pragmas.
+	self assert: (pragmas collect: [ :each | each key ]) asArray equals: { #layoutAdvice: }.
+	self assert: (pragmas first value first beginsWith: 'may be stored by a TESSERA home')
+]

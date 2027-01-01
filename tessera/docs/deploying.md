@@ -709,7 +709,8 @@ keys where nobody else can read them, and exclude a machine as soon as you doubt
   and move the state by a request. Methods may change: stop every node, then start all of them with the new code.
 - **A variable that only gets another name** keeps its values, since a stored object holds them in their order and without names. Stop every node, remove the file `classes` in the
   data directory of each, and start them with the new class. The nodes write that file anew. So do that for a mere renaming alone: nothing looks at the order then.
-- **The names are looked at from the second start on** with this version or a later one. ManyTalk 0.11 does not look at them: a changed order passes there without a word.
+- **The names are looked at from the second start on** with this version or a later one: at the first each node takes them as it finds them. So don't change a stored class in the same step as the update from ManyTalk 0.11. An order that changed
+  just then isn't noticed, nor one that changed while 0.11 ran: that looks at the number alone.
 - **A node at rest uses 5 to 9 % of a processor core**, measured on a Linux machine, and 500 MB of memory; the identity
   authority uses 3 %. The first request after more than a second without one takes some 10 ms longer than the ones
   that follow it, and some 25 where the node that the caller asks first does not lead: a node at rest looks every

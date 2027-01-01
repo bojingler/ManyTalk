@@ -4,3 +4,10 @@ Class {
 	#superclass : #RemoteObject,
 	#category : 'Tessera-Objects'
 }
+
+{ #category : #'class definition' }
+TesseraObject class >> layoutAdvice [
+	"Why a subclass of mine keeps its variables, and what to do instead: the end of a sentence that begins with 'the objects of Crate'. The kernel's tools read it from the pragma where a change of such a class is asked for, and run nothing."
+	<layoutAdvice: 'may be stored by a TESSERA home, which keeps their values in the order of the variables and without names: add a class of another name and move the contents over with a request (tessera/docs/deploying.md)'>
+	^ self
+]
