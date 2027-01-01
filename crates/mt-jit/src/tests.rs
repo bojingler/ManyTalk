@@ -2152,7 +2152,7 @@ mod running {
     }
 
     /// A backtrace taken in a helper that compiled code called, as a panic there prints one: it names the
-    /// helper and comes to an end. Windows knows the region's frames and goes on to the Rust code below
+    /// helper, where the build has names, and comes to an end. Windows knows the region's frames and goes on to the Rust code below
     /// (`unwinding`). Nobody has told Linux of them, where the walk ends at the helper's trampoline
     /// (ADR-036 C.6).
     #[test]
@@ -2199,7 +2199,14 @@ mod running {
         let mut rt = Traced(careless, String::new());
         let (cause, _) = jit.run(&mut process, &mut rt, at, 1_000_000).unwrap();
         assert_eq!(cause, EXIT_STEP_CONTEXT, "compiled code went on after it");
-        assert!(rt.1.contains("create_block"), "{}", rt.1);
+        // Windows names a frame from the debug information, which a release build is without.
+        if cfg!(debug_assertions) || !cfg!(windows) {
+            assert!(rt.1.contains("create_block"), "{}", rt.1);
+        }
+        // The first frame of every thread there.
+        if cfg!(windows) {
+            assert!(rt.1.contains("RtlUserThreadStart"), "{}", rt.1);
+        }
     }
 
     /// A safe runtime whose send leaves the frames otherwise than any send does (slice WS-J1b): it
