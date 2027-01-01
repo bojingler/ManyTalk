@@ -1064,12 +1064,9 @@ fn a_connect_reaches_own_listeners_and_granted_ports_alone() {
     let other = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     other.set_nonblocking(true).unwrap();
     let other_port = other.local_addr().unwrap().port().to_string();
-    let closed_port = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-        .to_string();
+    // Nobody listens on port 1, and no system gives it to a program that asks for any free port. One
+    // that this test had opened and closed again could belong to another test a moment later.
+    let closed_port = "1".to_string();
     for executor in [&["--reference"][..], &["--parallel"][..]] {
         let run = |grants: &[&str], expression: &str| {
             let output = manytalk(
@@ -1232,11 +1229,8 @@ fn a_grant_is_for_one_address_in_any_spelling() {
     };
     other.set_nonblocking(true).unwrap();
     let port = other.local_addr().unwrap().port();
-    let closed = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    // Port 1, as in the test above: no other test is given it.
+    let closed = 1;
     let grant = format!("[::1]:{port}");
     for executor in [&["--reference"][..], &["--parallel"][..]] {
         let run = |grants: &[&str], expression: &str| {
