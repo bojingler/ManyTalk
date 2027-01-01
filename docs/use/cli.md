@@ -937,9 +937,10 @@ slice WS-K80), and below its limit at least one step a byte while full, so that 
 show whether the working set fits; then it is flushed whole in a world stop and methods compile
 afresh as they run. At the limit the dead code's flush and the payback rule are left. A method
 whose code is larger than the region's whole size grows it at once. A grown region keeps its
-pages after a flush — resident on macOS, committed on Windows — and each worker's inline-cache
-array grows with the code, about 32 bytes a kilobyte at the suite's density (2 MiB at 64 MiB,
-32 MiB at 1 GiB, for each worker). The limit's sizes take `K`, `M` or `G`
+pages after a flush — resident on macOS, committed on Windows — and each worker's inline caches
+grow with the code, about 32 bytes a kilobyte at the suite's density (2 MiB at 64 MiB,
+32 MiB at 1 GiB, for each worker), and 96 bytes more for each send that saw receivers of several
+classes. The limit's sizes take `K`, `M` or `G`
 (powers of 1024), from `16K` to `1024G` — on Windows to `4095M`, since the unwind table's offsets
 from the region's base are 32 bits —; below `64M` the region starts at the limit and does not
 grow; `MANYTALK_JIT_CODE_LIMIT` stands for the option, which wins; another value of either is a
@@ -955,8 +956,8 @@ made through the interpreter, inline caches filled, flushes, since slice WS-J3b1
 compiled for attempts, the entries into their code and their stores made through the runtime
 (`attempt_compiled`, `attempt_entries`, `helper_stores`), since slice WS-K80 the steps counted
 (`steps`), the lookups and compilations a full region deferred (`deferred`), the largest
-inline-cache array of one worker in bytes (`ic_bytes`), the region's size (`budget`) and its
-growths (`grows`), exits by cause and, since slice WS-J1c, the collections `MANYTALK_GC_STRESS` forced
+inline caches of one worker in bytes (`ic_bytes`), the sends among them that saw several classes
+(`ic_wide`), the region's size (`budget`) and its growths (`grows`), exits by cause and, since slice WS-J1c, the collections `MANYTALK_GC_STRESS` forced
 (`jit-stats: <the command line>: compiled=… attempt_entries=… exit_step_return=… gc_stress=…`),
 since slice WS-Y2 the reference stores compiled under `--low-latency` (`local_stores`: each with
 the store's test inline on arm64, out of line on x86-64) and the quanta the interpreter's

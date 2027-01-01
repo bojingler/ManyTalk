@@ -178,7 +178,9 @@ layout and every change of one are `mt_heap::method_dictionary`'s
 **Sends and returns** are compiled (WS-J1b):
 
 1. A send tries its worker's inline cache: the receiver's class index and the code-modification
-   epoch it was filled under, held as data, no oop.
+   epoch it was filled under, held as data, no oop. A place where receivers of one class come has one
+   entry of 32 bytes. When a second class comes, the place gets three more, so it remembers four
+   classes (`mt_jit`'s `InlineCaches`). A fifth takes the entry of one of them.
 2. On a hit it pushes the callee's frame record and jumps into its code.
 3. On a miss it calls the interpreter's own send (`send_prelude`, the one function the
    interpreter's send and the caches' fill go through), entering the code of a frame the send

@@ -47,7 +47,7 @@ use crate::{
     CodeMode, ContTable, Ctx, EXIT_BUDGET, EXIT_CAUSES, EXIT_FATAL, EXIT_STEP_BOOL,
     EXIT_STEP_CONTEXT, EXIT_STEP_INSTR, EXIT_STEP_MISS, EXIT_STEP_NONLOCAL, EXIT_STEP_POLL,
     EXIT_STEP_RETURN, EXIT_STEP_SEND, EXIT_STEP_STORE, EXIT_STRESS, Helpers, IMMEDIATE_KEY,
-    IcEntry, NO_SITE, SUPER_KEY, SendKind,
+    IcEntry, MORE_ENTRIES, NO_SITE, SUPER_KEY, SendKind,
 };
 
 const CTX: R = R(19);
@@ -953,7 +953,8 @@ impl Cx {
 
     /// A `send` or `superSend` of `arity` arguments (A.5, B.6), the poll passed: the frame's send
     /// fields, the inline cache of site `site` — the receiver's key ([`IMMEDIATE_KEY`] with an
-    /// immediate's tag, a reference's class index, [`SUPER_KEY`]), the epoch, the method and its
+    /// immediate's tag, a reference's class index, [`SUPER_KEY`]), looked for in the site's own
+    /// entry and then, out of line, in the three of its block, the epoch, the method and its
     /// bytecodes held by the code table, room for the frame record and the callee's operands —,
     /// the callee's frame record pushed and a jump to its code; else the send helper.
     fn send(&mut self, next: u32, ordinal: u32, site: u32, kind: SendKind, arity: u32, depth: u32) {
@@ -961,7 +962,7 @@ impl Cx {
         let slow = self.a.label();
         let done = self.a.label();
         let sup = matches!(kind, SendKind::Super(_));
-        // The cache's slot.
+        // The site's own entry.
         let a = &mut self.a;
         a.mov_imm(R(2), u64::from(site));
         a.ldr(R(3), CTX, ctx!(ic_len));
@@ -1002,9 +1003,13 @@ impl Cx {
             a.bind(have);
         }
         let a = &mut self.a;
+        // A `super` send has one key for every receiver, so nothing beside its own entry.
+        let others = if sup { slow } else { a.label() };
+        let hit = a.label();
         a.ldr_w(R(5), R(3), ic!(key));
         a.cmp_w(R(5), R(4));
-        a.b_cond(Cond::Ne, slow);
+        a.b_cond(Cond::Ne, others);
+        a.bind(hit);
         a.ldr(R(5), R(3), ic!(epoch));
         a.ldr(R(6), CTX, ctx!(code_epoch));
         a.ldar(R(6), R(6));
@@ -1040,7 +1045,7 @@ impl Cx {
         a.cmp(R(14), R(15));
         a.b_cond(Cond::Hs, slow);
         // Room for the callee's temporaries and its deepest point.
-        a.ldr_w(R(15), R(3), ic!(extra));
+        a.ldrh(R(15), R(3), ic!(extra));
         a.ldr(R(9), CTX, ctx!(stack));
         a.ldr(R(9), R(9), STACK_CAP);
         a.sub(R(12), ST, SB);
@@ -1100,6 +1105,23 @@ impl Cx {
         a.add_lsl(TB, SB, R(12), 3);
         a.ldr(T16, R(3), ic!(entry));
         a.br(T16);
+        if !sup {
+            // The site's other entries, 96 bytes a block.
+            a.bind(others);
+            a.ldr_w(R(5), R(3), ic!(more));
+            a.cbz(R(5), slow);
+            a.add_lsl(R(5), R(5), R(5), 1);
+            a.ldr(R(3), CTX, ctx!(ic_more));
+            a.add_lsl(R(3), R(3), R(5), 5);
+            for k in 0..MORE_ENTRIES {
+                if k > 0 {
+                    a.add_imm(R(3), R(3), size_of::<IcEntry>() as u32);
+                }
+                a.ldr_w(R(5), R(3), ic!(key));
+                a.cmp_w(R(5), R(4));
+                a.b_cond(Cond::Eq, hit);
+            }
+        }
         a.bind(slow);
         let depth_after = depth - arity;
         self.send_helper(kind, arity, u64::from(site), depth_after, done);

@@ -60,6 +60,106 @@ fn every_small_integer_has_one_inline_cache_key() {
     assert_eq!(super::immediate_key(Oop::NULL), None);
 }
 
+/// A site's entries (ADR-036's amendment of B.6, slice WS-SP1): one class takes the site's own, the
+/// second asks for the block, four find room, and none is ever in two of them. What an earlier epoch
+/// left is taken before anything of this one.
+#[test]
+fn a_site_keeps_four_classes_and_never_one_of_them_twice() {
+    use crate::{IcEntry, InlineCaches};
+    let mut ic = InlineCaches::new();
+    ic.own.resize(3, IcEntry::EMPTY);
+    let fill = |ic: &mut InlineCaches, site: usize, key: u32, epoch: u64, n: u64| {
+        let slot = ic.slot(site, key, epoch, n);
+        let more = slot.more;
+        *slot = IcEntry {
+            key,
+            epoch,
+            more,
+            ..IcEntry::EMPTY
+        };
+    };
+    let held = |ic: &InlineCaches, site: usize| -> Vec<(u32, u64)> {
+        let own = ic.own[site];
+        let block = ic.more[own.more as usize];
+        let entries = std::iter::once(own).chain(block);
+        (entries.filter(|e| e.key != crate::EMPTY_KEY))
+            .map(|e| (e.key, e.epoch))
+            .collect()
+    };
+    for (n, epoch) in [(1, 7), (2, 7), (3, 8)] {
+        fill(&mut ic, 0, 10, epoch, n);
+        assert_eq!((held(&ic, 0), ic.more.len()), (vec![(10, epoch)], 1));
+    }
+    for (n, key) in (4..).zip([11, 12, 13, 11, 10, 13]) {
+        fill(&mut ic, 0, key, 8, n);
+    }
+    assert_eq!(held(&ic, 0), [(10, 8), (11, 8), (12, 8), (13, 8)]);
+    assert_eq!((ic.more.len(), ic.own[0].more), (2, 1), "one block");
+    // A later epoch: the key's own entry first, then those the change made worthless.
+    for (n, key) in (10..).zip([12, 20, 21]) {
+        fill(&mut ic, 0, key, 9, n);
+    }
+    assert_eq!(held(&ic, 0), [(20, 9), (21, 9), (12, 9), (13, 8)]);
+    // Another class under that epoch has only an entry of another site to hope for, and leaves it.
+    fill(&mut ic, 1, 20, 9, 13);
+    assert_eq!((held(&ic, 1), ic.more.len()), (vec![(20, 9)], 2));
+    let mut rng = generated::Rng(0x5EED_0000_0000_0036);
+    let mut epoch = 9;
+    for n in 14..4000 {
+        epoch += u64::from(rng.below(50) == 0);
+        let (site, key) = (rng.below(3) as usize, rng.below(7) as u32);
+        let others: Vec<_> = (0..3)
+            .filter(|&k| k != site)
+            .map(|k| held(&ic, k))
+            .collect();
+        let before = held(&ic, site);
+        fill(&mut ic, site, key, epoch, n);
+        let after = held(&ic, site);
+        assert!(after.contains(&(key, epoch)));
+        let mut keys: Vec<u32> = after.iter().map(|e| e.0).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), after.len(), "{after:?}");
+        // Nothing of this epoch goes while there is another entry to take.
+        let current = |held: &[(u32, u64)]| held.iter().filter(|e| e.1 == epoch).count();
+        let new = usize::from(!before.contains(&(key, epoch)));
+        assert_eq!(current(&after), (current(&before) + new).min(4));
+        let still: Vec<_> = (0..3)
+            .filter(|&k| k != site)
+            .map(|k| held(&ic, k))
+            .collect();
+        assert_eq!(others, still);
+    }
+    assert_eq!(ic.more.len(), 4, "a block a site");
+    ic.clear();
+    assert_eq!((ic.own.len(), ic.more.len()), (0, 1));
+}
+
+/// Five classes in turn find their entries in part: which one is given up has no period.
+#[test]
+fn a_fifth_class_does_not_empty_the_cache() {
+    use crate::{IcEntry, InlineCaches};
+    let mut ic = InlineCaches::new();
+    ic.own.resize(1, IcEntry::EMPTY);
+    let mut fills = 0;
+    for k in 0..10_000 {
+        let key = k % 5;
+        let own = ic.own[0];
+        let mut entries = std::iter::once(&own).chain(&ic.more[own.more as usize]);
+        if !entries.any(|e| e.key == key) {
+            fills += 1;
+            let slot = ic.slot(0, key, 1, fills);
+            *slot = IcEntry {
+                key,
+                epoch: 1,
+                more: slot.more,
+                ..IcEntry::EMPTY
+            };
+        }
+    }
+    assert!(fills < 5_000, "{fills} fills of 10,000 sends");
+}
+
 #[test]
 fn the_trampolines_assemble() {
     let prefix = compile::prefix();
@@ -1019,6 +1119,10 @@ fn emission_digest(compile: CompileFn) -> u64 {
 /// `compile.rs` and `compile_x64.rs`, m3 be59e826). A change to the emitters' off form changes
 /// it; a deliberate one writes the new digests here with its reason. Not in the builds that
 /// observe every store, whose stores are branches to the interpreter.
+///
+/// Slice WS-SP1 wrote them anew: a send that isn't to `super` looks through the site's three other
+/// entries before it goes to the helper, and an entry's `extra` has 16 bits. Nothing else in the
+/// x86-64 listing changed.
 #[test]
 fn the_off_emission_is_the_emitters_before_the_switch() {
     if mt_heap::STORE_SITE_OBSERVED {
@@ -1028,12 +1132,12 @@ fn the_off_emission_is_the_emitters_before_the_switch() {
     let x64 = emission_digest(compile_x64::compile);
     // The send prelude's mask is the stand-in's bit (`Header0::REMOTE`; ADR-T01 D.2, ADR-036's
     // amendment of 2026-12-04), so every compiled cache hit but a super send's tests it. The first
-    // pair of digests holds under the mask 0, the one before TESSERA was merged (checked on
-    // 2026-12-17 with the mask set to 0 for the run).
+    // pair of digests holds under the mask 0, the one before TESSERA was merged (taken on
+    // 2027-01-01 with the mask set to 0 for the run).
     let expected = if mt_core::Header0::SEND_PRELUDE_MASK == 0 {
-        (0x08A1_AA26_536D_CD48, 0x5C61_AEE7_2379_F426)
+        (0x912D_AEF2_CC60_43B9, 0x0309_01F6_7864_9462)
     } else {
-        (0x709C_5673_F69C_01AF, 0x0DAD_BD69_99D9_4658)
+        (0xF831_4009_FFAF_A18C, 0x947A_32B5_52F4_475C)
     };
     assert_eq!(
         (arm64, x64),
@@ -1775,7 +1879,7 @@ mod running {
     use mt_platform::CodeRegion;
     use mt_process::{Frame, FrameKind, Process};
 
-    use std::sync::atomic::AtomicU64;
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
     use crate::{
         CodeMode, EXIT_RESULT, EXIT_STEP_CONTEXT, Jit, Lookup, MethodInfo, Region, Runtime, View,
@@ -3587,6 +3691,207 @@ mod running {
             sends > 20 && sends as usize + 1 == frames,
             "another epoch: every send to the runtime ({sends} sends, {frames} frames)"
         );
+    }
+
+    /// A runtime of several classes, each with a method of its own for selector 0 and all with one for
+    /// selector 1: its send activates the receiver's and fills the site's inline cache, counted.
+    struct Classes {
+        heap: Heap,
+        epoch: AtomicU64,
+        /// The code table's entry of each class' method for selector 0, by class index.
+        entries: Vec<(u32, u32)>,
+        /// The entry of the method for selector 1.
+        common: u32,
+        temps: u16,
+        sends: u32,
+        methods: Vec<AtomicU64>,
+    }
+
+    impl Runtime for Classes {
+        fn view(&mut self) -> Option<View<'_>> {
+            let int = |v| Oop::small_integer(v).unwrap();
+            Some(View {
+                heap: self.heap.jit_view()?,
+                nil: int(0),
+                true_object: int(1),
+                false_object: int(2),
+                methods: &self.methods,
+                code_epoch: &self.epoch,
+            })
+        }
+
+        fn create_block(&mut self, _: &mut Process, _: u32) -> bool {
+            false
+        }
+
+        fn send(
+            &mut self,
+            process: &mut Process,
+            kind: crate::SendKind,
+            arity: u32,
+        ) -> crate::SendOutcome {
+            self.sends += 1;
+            let base = process.stack.len() - arity as usize;
+            let receiver = process.stack[base - 1];
+            let idx = match kind {
+                crate::SendKind::Literal(0) => self.entry_of(receiver),
+                _ => self.common,
+            };
+            let code = Oop::from_raw(self.methods[2 * idx as usize].load(Relaxed));
+            process.frames.push(Frame::new(
+                FrameKind::Method,
+                code,
+                base,
+                self.temps,
+                receiver,
+            ));
+            crate::SendOutcome::Went(Some(crate::IcFill {
+                key: self.heap.class_index(receiver).get(),
+                epoch: self.epoch.load(Relaxed),
+            }))
+        }
+
+        fn top_entry(&mut self, jit: &mut Jit, process: &mut Process) -> Option<crate::EntryPoint> {
+            let code = process.frames.last()?.code.raw();
+            let idx = (self.methods.iter().step_by(2)).position(|m| m.load(Relaxed) == code)?;
+            jit.entry(idx as u32, 0, false)
+        }
+    }
+
+    impl Classes {
+        fn entry_of(&self, receiver: Oop) -> u32 {
+            let class = self.heap.class_index(receiver).get();
+            self.entries.iter().find(|e| e.0 == class).unwrap().1
+        }
+    }
+
+    /// A send that sees several classes in turn (ADR-036's amendment of B.6, slice WS-SP1). One method
+    /// sends selector 0 to its first argument, with the others and itself behind it, so that the
+    /// receivers go round; each class' method for it sends selector 1, the first method, to itself.
+    /// Every frame has its receiver's method, whichever entry led there. Up to four classes go to the
+    /// runtime once each, and once more after a change of the code; five do so at times.
+    #[test]
+    fn a_send_enters_the_method_of_every_class_it_sees() {
+        for n in [1u16, 2, 3, 4, 5, 9] {
+            let mut heap = Heap::new(HeapConfig::default());
+            let mut roots = mt_heap::RootSet::new();
+            let w = heap.worker();
+            let objects: Vec<Oop> = (0..n)
+                .map(|_| {
+                    let class = heap
+                        .classes_mut()
+                        .define(mt_heap::ClassRecord {
+                            name_symbol: Oop::NULL,
+                            class_object: Oop::NULL,
+                            format: mt_core::Format::Pointers,
+                            branch: mt_core::Branch::Identity,
+                            instance_size: 0,
+                            superclass: None,
+                            descriptor: None,
+                        })
+                        .unwrap();
+                    let request = mt_heap::AllocRequest::pointers(class, 1);
+                    heap.alloc(w, &mut roots, request).unwrap()
+                })
+                .collect();
+            let arity = n - 1;
+            let region = Region::new(1 << 20, false).expect("a code region");
+            let mut jit = Jit::new(region);
+            let mut method = |hash: u32, own_first: bool, selector: u16| {
+                let mut code = Vec::new();
+                if own_first {
+                    Instruction::PushSelf.encode(&mut code);
+                }
+                for k in 0..arity {
+                    Instruction::PushTemporary(k).encode(&mut code);
+                }
+                if !own_first {
+                    Instruction::PushSelf.encode(&mut code);
+                }
+                Instruction::Send { selector, arity }.encode(&mut code);
+                Instruction::ReturnMethod.encode(&mut code);
+                let idx = add(&mut jit, hash);
+                let info = MethodInfo {
+                    bytecodes: &code,
+                    num_temps: arity,
+                    num_args: arity,
+                    literals: 2,
+                };
+                jit.compile(idx, &info).unwrap();
+                idx
+            };
+            let common = method(100, false, 0);
+            let entries: Vec<(u32, u32)> = (objects.iter().zip(101..))
+                .map(|(&o, hash)| (heap.class_index(o).get(), method(hash, true, 1)))
+                .collect();
+            let last = entries.iter().map(|e| e.1).max().unwrap();
+            let code_of = |k: u32| Oop::small_integer(1000 + i64::from(k)).unwrap();
+            let mut process = Process::new(
+                1,
+                objects[0],
+                AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+            );
+            // Room for every frame and operand, so that only the cache decides.
+            process.frames.reserve(8000);
+            process.stack.reserve(40_000);
+            process.stack.extend(&objects);
+            process.frames.push(Frame::new(
+                FrameKind::Method,
+                code_of(common),
+                1,
+                arity,
+                objects[0],
+            ));
+            let mut rt = Classes {
+                heap,
+                epoch: AtomicU64::new(3),
+                entries,
+                common,
+                temps: arity,
+                sends: 0,
+                methods: (0..=last)
+                    .flat_map(|k| [code_of(k), code_of(k)])
+                    .map(|m| AtomicU64::new(m.raw()))
+                    .collect(),
+            };
+            let n = u32::from(n);
+            let mut sends = Vec::new();
+            for epoch in [3, 4] {
+                rt.epoch.store(epoch, Relaxed);
+                rt.sends = 0;
+                // Where the frame the quantum before ended in goes on.
+                let top = process.frames.last().unwrap();
+                let (pc, code) = (top.pc, top.code);
+                let idx = (0..=last).find(|&k| code_of(k) == code).unwrap();
+                let at = jit.entry(idx, pc, false).unwrap();
+                let _ = jit.run(&mut process, &mut rt, at, 6000).unwrap();
+                sends.push(rt.sends);
+            }
+            let frames = process.frames.len();
+            assert!(frames > 800, "{n} classes: {frames} frames");
+            for (k, frame) in process.frames.iter().enumerate() {
+                let receiver = objects[k.div_ceil(2) % n as usize];
+                assert_eq!(frame.receiver, receiver, "{n} classes, frame {k}");
+                let idx = match k % 2 {
+                    0 => common,
+                    _ => rt.entry_of(receiver),
+                };
+                assert_eq!(frame.code, code_of(idx), "{n} classes, frame {k}");
+            }
+            if n <= 4 {
+                assert_eq!(sends, [2 * n, 2 * n], "{n} classes");
+            } else {
+                assert!(sends[0] > 2 * n, "{n} classes: {sends:?}");
+            }
+            if n == 5 {
+                assert!((sends[0] as usize) < frames / 8, "{sends:?} of {frames}");
+            }
+            let wide = u64::from(n > 1);
+            assert_eq!(
+                (jit.stats().ic_wide, jit.ic.more.len() as u64),
+                (wide, 1 + wide)
+            );
+        }
     }
 
     /// The region's unwind data on Windows on x86-64 (ADR-036's notes of slice WS-J2b, the

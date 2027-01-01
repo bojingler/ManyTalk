@@ -360,7 +360,8 @@ compiles every method of its subset at its first activation.
   and refills it (giving pages back at a flush is a follow-up, the slice's notes). Each worker's
   inline-cache array grows with the sites, 32 bytes a site: about 2 MiB at 64 MiB of the suite's
   density, about 32 MiB at 1 GiB, for each worker (15 workers: 480 MiB at the default cap), 128
-  MiB at the sites' bound. `MANYTALK_JIT_CODE_BUDGET`
+  MiB at the sites' bound; 96 bytes more for a site that saw several classes (B.6's amendment of slice WS-SP1).
+  `MANYTALK_JIT_CODE_BUDGET`
   stays a test knob of a fixed size, never grown; under the exit stress a full region is flushed at
   once, never grown. *Test*: a region at the smallest size grows on its misses without moving its
   code, compiles what it refused, grows to its limit and waits under the payback rule there; the
@@ -631,8 +632,9 @@ assumptions.").
 
 - *What can go stale is a lookup, never machine code.* A method's bytecodes never change once it
   exists (ADR-033 G.4), so its compiled code is never wrong; an edit installs a new method. An
-  inline cache's entry is stamped with the epoch it was filled under and compared at every hit (a
-  load and a compare, as the method cache's entries are), a stale entry refilled. Sealed bindings
+  inline cache's entry (one of up to four, by the amendment of slice WS-SP1) is stamped with the
+  epoch it was filled under and compared at every hit (a load and a compare, as the method cache's
+  entries are), a stale entry refilled. Sealed bindings
   and class-side slots are read when they run, as the interpreter reads them, never folded into code
   (J1).
 - *Ordering*: H7's handshake round orders the epoch's advance before any other worker runs the new
@@ -4938,3 +4940,50 @@ four steps less. The ways out stay, one for each element: the next step is about
 
 Tests: `ElementAccessTest`. While this was built, 60,000 random accesses were compared with the version before, in six settings, with the
 errors' stacks.
+
+## Amendment of B.6 (slice WS-SP1: an inline cache of four classes, 2027-01-01)
+
+An inline cache held the last class alone. Where receivers of two classes come to a send in turn, every send missed, went to the
+runtime and filled the cache for the next one to miss. `Richards` and `List` do little else. The third of D276's steps lets a send
+remember four classes.
+
+**A site's own entry stays what it was,** 32 bytes, tried first and by the same instructions. When a second class comes, the site gets a
+block of three more entries, 96 bytes, whose number its own entry holds (`IcEntry::more`; 0 is none). Compiled code compares the
+receiver's key with these out of line, after the jump of the hit, and goes back into the hit's code with the entry it found. So every
+entry is checked as the one was: the epoch, the attempt's epoch, the cleared method, the room. A send to `super` has one key for every
+receiver and never looks further.
+
+Four entries for each site from the start would have been simpler and would take 128 MiB for each worker where code fills 1 GiB, for
+sends that nearly all see one class. For the number of the block, an entry gave up the count of arguments, which nobody read, and half
+of the room that the callee needs. A callee that needs more than 65,535 slots is entered through the runtime each time.
+
+**Which entry a fill takes** (`InlineCaches::slot`): the one with the key, or else one that holds nothing under the present epoch, or else
+any of the four, by a number without a period. The oldest would be wrong: five classes in turn would each find their entry just
+given away. No key is ever in two entries of a site. A change of the code makes all entries stale at once, as before, and they are
+filled again without new blocks. A flush empties both tables.
+
+What a cache may hold hasn't changed: a compiled method without a primitive, found by the interpreter's own send for a receiver that
+`send_prelude` calls cacheable; no stand-in, no `=`, nothing of `doesNotUnderstand:`. Every worker still has caches of its own.
+
+| Receivers of so many classes in turn | 1 | 2 | 4 | 5 | 20 |
+|---|---|---|---|---|---|
+| Sends that go to the runtime, before | 0 | 1 | 1 | 1 | 1 |
+| now | 0 | 0 | 0 | 0.40 | 1 |
+| Instructions for a round of the loop, before | 2,036 | 3,652 | 3,658 | 3,653 | 3,653 |
+| now | 2,043 | 2,048 | 2,052 | 2,725 | 3,747 |
+
+The round has a send of `at:` beside the one that is counted, some 1,700 instructions.
+
+Of the fourteen programs of `examples/are-we-fast-yet`, two change, in instructions retired for an iteration, one worker: `Richards` to
+0.61 and `List` to 0.68. Their ways out of compiled code go to 0.43 and 0.01. The others lie between 0.96 (`DeltaBlue`) and 1.02
+(`Sieve`). All take as many steps as before.
+
+*Memory*: 30,000 classes whose 150,000 methods all ran had 330,000 sends in compiled code. The caches of a worker take 10.6 MB for them
+where each sees one class, which is what they took before, 11.2 MB where 2 % of the sends see more, and 16.6 MB where 18 % do. The code is
+4 to 5 % longer, 48 bytes for a send on average, once for all workers.
+
+Tests: `a_site_keeps_four_classes_and_never_one_of_them_twice`, `a_fifth_class_does_not_empty_the_cache` and, in compiled code,
+`a_send_enters_the_method_of_every_class_it_sees` (`mt-jit`); `SendCacheTest`. While this was built, 60,000 random steps were compared
+with the version before, in ten settings: classes made, changed in their layout and let go, methods saved, removed and overridden,
+`perform:`, `super`, `doesNotUnderstand:`, transactions, and two processes at one place. None differed. Five defects put in one at a time
+were all seen.

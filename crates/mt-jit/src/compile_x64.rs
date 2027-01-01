@@ -49,7 +49,7 @@ use crate::x64::{Alu, Asm, Cond, Label, Mem, Reg, Shift, Size};
 use crate::{
     CodeMode, ContTable, Ctx, EXIT_BUDGET, EXIT_CAUSES, EXIT_FATAL, EXIT_STEP_BOOL,
     EXIT_STEP_INSTR, EXIT_STEP_MISS, EXIT_STEP_POLL, EXIT_STEP_RETURN, EXIT_STRESS, Helpers,
-    IMMEDIATE_KEY, IcEntry, NO_SITE, SUPER_KEY, SendKind,
+    IMMEDIATE_KEY, IcEntry, MORE_ENTRIES, NO_SITE, SUPER_KEY, SendKind,
 };
 
 const CTX: Reg = RBX;
@@ -893,7 +893,7 @@ impl Cx {
         let slow = self.a.label();
         let done = self.a.label();
         let sup = matches!(kind, SendKind::Super(_));
-        // The cache's slot, in `rcx`.
+        // The site's own entry, in `rcx`.
         let a = &mut self.a;
         a.mov_imm(RDX, u64::from(site));
         a.alu_load(Alu::Cmp, Size::Q, RDX, m(CTX, ctx!(ic_len)));
@@ -933,8 +933,12 @@ impl Cx {
             a.bind(have);
         }
         let a = &mut self.a;
+        // A `super` send has one key for every receiver, so nothing beside its own entry.
+        let others = if sup { slow } else { a.label() };
+        let hit = a.label();
         a.alu_load(Alu::Cmp, Size::D, RDX, m(RCX, ic!(key)));
-        a.jcc(Cond::Ne, slow);
+        a.jcc(Cond::Ne, others);
+        a.bind(hit);
         // The epoch: x86-TSO's load is an acquire load (arm64's `ldar`).
         a.load(Size::Q, R8, m(CTX, ctx!(code_epoch)));
         a.load(Size::Q, R8, m(R8, 0));
@@ -975,7 +979,7 @@ impl Cx {
         a.alu(Alu::Sub, Size::Q, RBP, SB);
         a.shift(Shift::Shr, RBP, 3);
         a.alu(Alu::Sub, Size::Q, R10, RBP);
-        a.load(Size::D, RAX, m(RCX, ic!(extra)));
+        a.load(Size::W, RAX, m(RCX, ic!(extra)));
         a.alu(Alu::Cmp, Size::Q, R10, RAX);
         a.jcc(Cond::B, slow);
         // The record, in `r10`: `push_frame`'s stamps (the generation counter beside the header,
@@ -1048,6 +1052,23 @@ impl Cx {
         a.mov(FP, R10);
         a.lea(TB, Mem::idx(SB, RBP, 3, 0));
         a.jmp_mem(m(RCX, ic!(entry)));
+        if !sup {
+            // The site's other entries, 96 bytes a block.
+            a.bind(others);
+            a.load(Size::D, RCX, m(RCX, ic!(more)));
+            a.test(Size::D, RCX, RCX);
+            a.jcc(Cond::E, slow);
+            a.lea(RCX, Mem::idx(RCX, RCX, 1, 0));
+            a.shift(Shift::Shl, RCX, 5);
+            a.alu_load(Alu::Add, Size::Q, RCX, m(CTX, ctx!(ic_more)));
+            for k in 0..MORE_ENTRIES {
+                if k > 0 {
+                    a.alu_imm(Alu::Add, Size::Q, RCX, imm(size_of::<IcEntry>()));
+                }
+                a.alu_load(Alu::Cmp, Size::D, RDX, m(RCX, ic!(key)));
+                a.jcc(Cond::E, hit);
+            }
+        }
         a.bind(slow);
         let depth_after = depth - arity;
         self.send_helper(kind, arity, u64::from(site), depth_after, done);

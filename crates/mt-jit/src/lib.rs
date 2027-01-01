@@ -273,7 +273,7 @@ const ABSENT: u32 = u32::MAX - 1;
 pub const IMMEDIATE_KEY: u32 = 0x8000_0000;
 /// The key of a super send's inline cache: its lookup class is the method's, not the receiver's.
 pub const SUPER_KEY: u32 = 0xFFFF_FFFE;
-/// An empty inline cache.
+/// An entry of an inline cache that holds nothing.
 const EMPTY_KEY: u32 = 0xFFFF_FFFF;
 /// A helper call outside any inline cache's site.
 pub(crate) const NO_SITE: u64 = u64::MAX;
@@ -558,10 +558,13 @@ struct Compiled {
     bytes: usize,
 }
 
-/// One inline cache (B.6): a send site's last resolution in one worker, as data — the receiver's
-/// key, the code-table index of the method it resolved to (a compiled method without a primitive
-/// or a marker), the epoch it was filled under, the callee code's entry at `pc` 0, its temporaries
-/// and arguments, and the value stack's room its activation needs. Never an oop (B.2).
+/// An entry of a send site's inline cache (B.6): one resolution in one worker, as data — the
+/// receiver's key, the code-table index of the method it resolved to (a compiled method without a
+/// primitive or a marker), the epoch it was filled under, the callee code's entry at `pc` 0, its
+/// temporaries, and the value stack's room its activation needs. Never an oop (B.2).
+///
+/// A site has one entry of its own. When a second class comes to it, it gets three more, the block
+/// `more` of [`InlineCaches`]; until then `more` is 0. No key is in two entries of a site.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub(crate) struct IcEntry {
@@ -570,8 +573,9 @@ pub(crate) struct IcEntry {
     pub(crate) epoch: u64,
     pub(crate) entry: u64,
     pub(crate) temps: u16,
-    pub(crate) args: u16,
-    pub(crate) extra: u32,
+    pub(crate) extra: u16,
+    /// The block with the site's other entries, in its own entry alone.
+    pub(crate) more: u32,
 }
 
 impl IcEntry {
@@ -581,12 +585,71 @@ impl IcEntry {
         epoch: 0,
         entry: 0,
         temps: 0,
-        args: 0,
         extra: 0,
+        more: 0,
     };
 }
 
-const _: () = assert!(std::mem::size_of::<IcEntry>() == 32);
+/// The entries a site has beside its own once two classes came to it.
+pub(crate) const MORE_ENTRIES: usize = 3;
+type IcBlock = [IcEntry; MORE_ENTRIES];
+
+/// A worker's inline caches (B.6). Every site has an entry of its own, and a block of three more once
+/// a second class comes to it, so that the sites of one class, nearly all, take 32 bytes each.
+struct InlineCaches {
+    own: Vec<IcEntry>,
+    /// The blocks; the first is no site's.
+    more: Vec<IcBlock>,
+}
+
+impl InlineCaches {
+    fn new() -> InlineCaches {
+        InlineCaches {
+            own: Vec::new(),
+            more: vec![[IcEntry::EMPTY; MORE_ENTRIES]],
+        }
+    }
+
+    fn clear(&mut self) {
+        self.own.clear();
+        self.more.truncate(1);
+    }
+
+    /// The entry of `site` for the resolution of `key` under `epoch`: the one that has the key, or
+    /// else one that holds nothing of this epoch, or else any. Which one that is changes with the
+    /// number `n` of the fill, without a period: were it the oldest, five classes in turn would each
+    /// find that their entry has just been taken.
+    fn slot(&mut self, site: usize, key: u32, epoch: u64, n: u64) -> &mut IcEntry {
+        let holds_nothing = |e: &IcEntry| e.key == EMPTY_KEY || e.epoch != epoch;
+        let own = &self.own[site];
+        let mut block = own.more as usize;
+        let others = &self.more[block];
+        let entry = if own.key == key {
+            0
+        } else if let Some(k) = others.iter().position(|e| e.key == key) {
+            k + 1
+        } else if holds_nothing(own) {
+            0
+        } else if let Some(k) = others.iter().position(holds_nothing) {
+            k + 1
+        } else {
+            let n = n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            ((n ^ (n >> 29)) >> 7) as usize % (1 + MORE_ENTRIES)
+        };
+        if entry == 0 {
+            return &mut self.own[site];
+        }
+        if block == 0 {
+            block = self.more.len();
+            self.more.push([IcEntry::EMPTY; MORE_ENTRIES]);
+            self.own[site].more = block as u32;
+        }
+        &mut self.more[block][entry - 1]
+    }
+}
+
+// The templates reckon with both.
+const _: () = assert!(std::mem::size_of::<IcEntry>() == 32 && MORE_ENTRIES == 3);
 const _: () = assert!(std::mem::size_of::<Cont>() == 32);
 const _: () = assert!(std::mem::size_of::<ContTable>() == 16);
 
@@ -1447,9 +1510,11 @@ pub struct Stats {
     /// Methods and blocks left interpreted because the region was full and waited for its
     /// payback (slice WS-K80): lookups that found no entry, compilations not made.
     pub deferred: u64,
-    /// The largest inline-cache array of a worker, in bytes (sites × 32; slice WS-K80): merged by
-    /// the maximum, not the sum.
+    /// The most bytes a worker's inline caches took (32 a site, and 96 more for one that saw a
+    /// second class; slices WS-K80, WS-SP1): merged by the maximum, not the sum.
     pub ic_bytes: u64,
+    /// The most sites of a worker that saw a second class: merged by the maximum.
+    pub ic_wide: u64,
     /// The region's code budget, in bytes (slice WS-K80): its size when last read, merged by the
     /// maximum.
     pub budget: u64,
@@ -1485,6 +1550,7 @@ impl Stats {
         self.steps += other.steps;
         self.deferred += other.deferred;
         self.ic_bytes = self.ic_bytes.max(other.ic_bytes);
+        self.ic_wide = self.ic_wide.max(other.ic_wide);
         self.budget = self.budget.max(other.budget);
         self.grows = self.grows.max(other.grows);
         self.local_stores += other.local_stores;
@@ -1501,7 +1567,7 @@ impl Stats {
             "compiled={} refused={} bytecode_bytes={} code_bytes={} compile_ns={} entries={} \
              not_entered={} interpreted={} helper_sends={} entered={} ic_fills={} mirrored={} \
              flushes={} attempt_compiled={} attempt_entries={} helper_stores={} steps={} \
-             deferred={} ic_bytes={} budget={} grows={} local_stores={}",
+             deferred={} ic_bytes={} budget={} grows={} local_stores={} ic_wide={}",
             self.compiled,
             self.refused,
             self.bytecode_bytes,
@@ -1524,6 +1590,7 @@ impl Stats {
             self.budget,
             self.grows,
             self.local_stores,
+            self.ic_wide,
         );
         for (name, n) in EXIT_NAMES.iter().zip(self.exits.iter()).skip(1) {
             s.push_str(&format!(" exit_{name}={n}"));
@@ -1565,7 +1632,7 @@ pub struct Jit {
     conts: Vec<ContTable>,
     /// This worker's copy of the table's indexes, one per mode.
     local: [HashIndex; 2],
-    ic: Vec<IcEntry>,
+    ic: InlineCaches,
     /// The generation this worker's instruction stream is synchronised at (B.6).
     synced: u64,
     /// An `isb` before the next jump into compiled code.
@@ -1612,7 +1679,7 @@ impl Jit {
             mirror: Vec::new(),
             conts: Vec::new(),
             local: Default::default(),
-            ic: Vec::new(),
+            ic: InlineCaches::new(),
             synced: 0,
             // The first entry synchronises the instruction stream.
             isb: true,
@@ -1892,18 +1959,23 @@ impl Jit {
             len: record.conts.len(),
         };
         let sites = record.sites as usize + record.conts.len();
-        if self.ic.len() < sites {
-            self.ic.resize(sites, IcEntry::EMPTY);
-            self.stats.ic_bytes = self
-                .stats
-                .ic_bytes
-                .max((sites * std::mem::size_of::<IcEntry>()) as u64);
+        if self.ic.own.len() < sites {
+            self.ic.own.resize(sites, IcEntry::EMPTY);
+            self.count_ic_bytes();
         }
         if record.generation > self.synced {
             self.synced = record.generation;
             self.isb = true;
         }
         self.mirror[i] = Some(record);
+    }
+
+    /// Counts the most bytes this worker's inline caches took, and the most sites with a block.
+    fn count_ic_bytes(&mut self) {
+        let wide = self.ic.more.len() - 1;
+        let bytes = std::mem::size_of_val(&self.ic.own[..]) + wide * std::mem::size_of::<IcBlock>();
+        self.stats.ic_bytes = self.stats.ic_bytes.max(bytes as u64);
+        self.stats.ic_wide = self.stats.ic_wide.max(wide as u64);
     }
 
     /// Refuses entry `idx` for good without compiling it (its method could not be read): it runs
@@ -2151,7 +2223,10 @@ impl Jit {
     /// Records an inline cache's fill at `site` (B.6): the send's resolution `at`, a compiled
     /// method's code at `pc` 0 entered for a frame of its own, with `arity` arguments.
     fn fill_ic(&mut self, site: u64, fill: IcFill, at: &EntryPoint, arity: u32) {
-        let Some(slot) = usize::try_from(site).ok().and_then(|s| self.ic.get_mut(s)) else {
+        let Some(site) = usize::try_from(site)
+            .ok()
+            .filter(|&s| s < self.ic.own.len())
+        else {
             return;
         };
         if at.pc != 0
@@ -2161,16 +2236,26 @@ impl Jit {
         {
             return;
         }
+        // A callee that needs more room than an entry can say is entered by the helper each time.
+        let extra = u32::from(at.num_temps - at.num_args) + at.reserve;
+        let Ok(extra) = u16::try_from(extra) else {
+            return;
+        };
+        self.stats.ic_fills += 1;
+        let blocks = self.ic.more.len();
+        let slot = (self.ic).slot(site, fill.key, fill.epoch, self.stats.ic_fills);
         *slot = IcEntry {
             key: fill.key,
             index: at.index,
             epoch: fill.epoch,
             entry: at.address as u64,
             temps: at.num_temps,
-            args: at.num_args,
-            extra: u32::from(at.num_temps - at.num_args) + at.reserve,
+            extra,
+            more: slot.more,
         };
-        self.stats.ic_fills += 1;
+        if self.ic.more.len() > blocks {
+            self.count_ic_bytes();
+        }
     }
 
     /// Enters compiled code at `at` for `process` with `budget` steps of its quantum (B.1, B.3):
@@ -2329,7 +2414,7 @@ pub(crate) struct Ctx {
     pub(crate) methods: usize,
     /// Their count in words.
     pub(crate) methods_len: usize,
-    /// This worker's inline caches: the first's address.
+    /// This worker's inline caches, each site's own entry: the first's address.
     pub(crate) ic: usize,
     /// Their count.
     pub(crate) ic_len: usize,
@@ -2375,6 +2460,9 @@ pub(crate) struct Ctx {
     /// Space 3's escaped bitmap's first word (ADR-037 C.3 (ii); slice WS-Y4): the predicate reads
     /// a holder's bit where its granule's entry is the running domain's LX.
     pub(crate) local_escaped: u64,
+    /// This worker's inline caches, the blocks of the sites that saw more than one class: the first's
+    /// address.
+    pub(crate) ic_more: usize,
 }
 
 /// A runtime that is never called: the context's placeholder before the entry fills it in.
@@ -2431,6 +2519,7 @@ impl Ctx {
             local_owner: 0,
             running_domain: u64::MAX,
             local_escaped: 0,
+            ic_more: 0,
         }
     }
 
@@ -2452,8 +2541,9 @@ impl Ctx {
 
     /// The worker's tables compiled code reads: its inline caches and continuations.
     fn lend_jit(&mut self, jit: &Jit) {
-        self.ic = jit.ic.as_ptr() as usize;
-        self.ic_len = jit.ic.len();
+        self.ic = jit.ic.own.as_ptr() as usize;
+        self.ic_len = jit.ic.own.len();
+        self.ic_more = jit.ic.more.as_ptr() as usize;
         self.conts = jit.conts.as_ptr() as usize;
         self.conts_len = jit.conts.len();
     }
