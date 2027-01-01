@@ -667,6 +667,8 @@ struct ListenerEntry {
     /// The address it is bound to, which [`ServicePool::listens_on`] compares (TESSERA's
     /// decision T32).
     local: SocketAddr,
+    /// When it was bound, in milliseconds of the wall clock ([`ServicePool::listeners`]).
+    since: u64,
     closed: Arc<AtomicBool>,
     /// What a connection passes before its accept answers it, if anything.
     gate: Option<Gate>,
@@ -806,6 +808,7 @@ impl HandleTable {
             ListenerEntry {
                 listener: Arc::new(listener),
                 local,
+                since: clock::wall_millis(),
                 closed: Arc::new(AtomicBool::new(false)),
                 gate,
             },
@@ -1111,6 +1114,17 @@ impl ServicePool {
     /// granted when it starts); the pool itself refuses no port.
     pub fn listens_on(&self, addr: SocketAddr) -> bool {
         lock(&self.shared.handles).listens_on(addr)
+    }
+
+    /// Every open listener of this pool, the oldest first: the address it is bound to and when it was, in
+    /// milliseconds of the wall clock. Who holds it makes no difference.
+    pub fn listeners(&self) -> Vec<(SocketAddr, u64)> {
+        let handles = lock(&self.shared.handles);
+        let mut open: Vec<_> = handles.listeners.iter().collect();
+        open.sort_by_key(|(handle, _)| **handle);
+        open.into_iter()
+            .map(|(_, entry)| (entry.local, entry.since))
+            .collect()
     }
 
     /// The queue completions are delivered to; the scheduler keeps a clone of the `Arc`.

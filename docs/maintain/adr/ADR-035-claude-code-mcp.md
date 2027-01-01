@@ -10641,6 +10641,10 @@ which object is whose, so the dialog says it of all of them: how often code was 
 made in memory is gone. The listener counts an evaluation as it begins (`ApprovalBoard >> noteActivity:`), and the yes is bound to the number. An
 image that was built anew starts at none.
 
+A third reason is an application that the image serves, whoever started it: whoever uses it in a browser has no session here, and nobody counts what they
+enter. So the rewind asks while a program has a listener open, and names the port and since when (`NetListener openPorts`; the primitive `netLocalPort` with
+nil answers for all of them). The browser tools' own port is left out. The yes is bound to the listeners.
+
 Whether a page is open is asked now, not assumed from the listener: a session whose connection ended takes its approvals' queue back
 (`ToolSession >> detach`), and a page subscribes as it connects. So `force` goes on where the page is served and nobody has it open.
 

@@ -109,6 +109,7 @@ the time while its name stays. A round that fails is reported on the Transcript,
 
 The actor takes the messages of its own protocol alone (`HttpServer class >> listenerProtocol`), with plain data as their
 arguments, whoever holds its reference, and what asks for an approval or answers one (`approvalsProtocol`) from no evaluation of a workspace.
+The MCP endpoint asks it for its port, to tell it from those that the image's programs listen on (`NetListener openPorts`).
 
 **The connection table** belongs to the listener, and its turns alone read and write it. A `Task` belongs to the process that
 made it, and the next turn is another one; so the table keeps for each connection what any later turn may use: the task's

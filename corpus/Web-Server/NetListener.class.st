@@ -32,6 +32,15 @@ NetListener class >> onHandle: aHandle port: aPort [
 	^ self basicNew setHandle: aHandle port: aPort
 ]
 
+{ #category : #querying }
+NetListener class >> openPorts [
+	"{ port. when it was bound, in milliseconds of the wall clock } of each listener that is open in this image, whoever holds it, the oldest first."
+	| bytes number |
+	bytes := self primLocalPort: nil.
+	number := [ :from :to | (from to: to) inject: 0 into: [ :all :each | all * 256 + (bytes at: each) ] ].
+	^ ((1 to: bytes size by: 10) collect: [ :each | { number value: each value: each + 1. number value: each + 2 value: each + 9 } ]) asArray
+]
+
 { #category : #primitives }
 NetListener class >> primListen: aPort [
 	<primitive: #netListen>
@@ -46,9 +55,10 @@ NetListener class >> primListen: aString port: aPort [
 ]
 
 { #category : #primitives }
-NetListener class >> primLocalPort: aHandle [
+NetListener class >> primLocalPort: aHandleOrNil [
+	"The port of a listener; for nil ten bytes for each open one (openPorts)."
 	<primitive: #netLocalPort>
-	^ NetError signal: 'not an open listener: ', aHandle printString
+	^ NetError signal: 'not an open listener: ', aHandleOrNil printString
 ]
 
 { #category : #primitives }

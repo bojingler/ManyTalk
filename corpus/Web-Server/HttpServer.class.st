@@ -51,7 +51,7 @@ HttpServer class >> newActorBehaviour: anHttpListenerSpec [
 { #category : #constants }
 HttpServer class >> listenerProtocol [
 	"The selectors my actor takes a turn of (acceptsActorMessage:; slice WS-MV6): what the host (stop), my own slices (serveNext), the connection tasks, the tabs' sessions and the MCP endpoint send me, and the barrier yourself. Every other is refused before it runs, whoever holds my reference."
-	^ #(#serveNext #stop #cancelConnection: #attach:handle:queue:token: #attach:handle:key:queue:token: #retireSession: #cancelEvaluation: #adoptMcpCancels: #addMcpWorkspace:control: #removeMcpWorkspace: #workspaceNumbers #subscribeActivity: #unsubscribeActivity: #noteActivity: #adoptMcpApprovals: #approvalAsked: #approvalSettled:how: #pendingApprovals #showsApprovals #tabEvaluations #subscribeApprovals: #unsubscribeApprovals: #answerApproval:decision:presenting: #grantGiven: #grantEnded:how: #standingGrants #revokeGrant:presenting: #reserveSessionNumber #isRunning #yourself)
+	^ #(#serveNext #stop #cancelConnection: #attach:handle:queue:token: #attach:handle:key:queue:token: #retireSession: #cancelEvaluation: #adoptMcpCancels: #addMcpWorkspace:control: #removeMcpWorkspace: #workspaceNumbers #subscribeActivity: #unsubscribeActivity: #noteActivity: #adoptMcpApprovals: #approvalAsked: #approvalSettled:how: #pendingApprovals #showsApprovals #tabEvaluations #port #subscribeApprovals: #unsubscribeApprovals: #answerApproval:decision:presenting: #grantGiven: #grantEnded:how: #standingGrants #revokeGrant:presenting: #reserveSessionNumber #isRunning #yourself)
 ]
 
 { #category : #constants }
@@ -103,7 +103,7 @@ HttpServer >> adoptListenerHandle: aHandle [
 
 { #category : #accessing }
 HttpServer >> port [
-	"The configured port, or the bound one once started."
+	"The configured port, or the bound one once started; a request of the MCP endpoint too, which tells the tools' port from those of the programs."
 	^ port
 ]
 

@@ -73,7 +73,8 @@ still as the change found it. An evaluation is never repeated by itself, for nob
 The question names the changes and says how many objects go. Claude can't answer it, and nothing happens without your yes.
 
 The image itself starts anew. Its objects and workspaces are gone. **If you have run code in the browser**, you are asked for that reason too: what you
-have made there in memory is in no file, and nothing can offer it again.
+have made there in memory is in no file, and nothing can offer it again. The same holds while an application in the image serves on a port of its own,
+for people may have entered something there.
 
 With [a server of your own](shared-image.md#a-server-of-your-own) this command can't work, because the server is yours. Take
 the files back with git, stop the server, and start it again. It builds the image from the files, and offers nothing.

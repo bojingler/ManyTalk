@@ -662,7 +662,8 @@ from `code.loadFromDisk`'s `check`. A standing grant covers code, never values. 
 **A rewind** (`rewind_image`) asks where somebody else has changed code since the unit: `othersSinceUnit:force:` reads it off the record of latest writers,
 by the change's number that the unit noted when it closed. It asks too where a tab has evaluated anything in this image, for what that made in
 memory goes and no record tells of it: the listener's board counts what the tabs begin (`ApprovalBoard >> tabEvaluations`). The approval (`#rewind`) is
-bound to these changes, to that count and to the unit. `force` passes it only where nobody can be asked now: no dialog, and no page that is open
+bound to these changes, to that count and to the unit. And it asks while a program in the image listens on a port, an evaluation of Claude's own too, since
+people may have put data into it (`serversOfPrograms`, of `NetListener openPorts` all but the browser tools' port); the yes is for these ports. `force` passes it only where nobody can be asked now: no dialog, and no page that is open
 (`showsApprovals`).
 
 ### Files on disk and a second process

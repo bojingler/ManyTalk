@@ -14,7 +14,7 @@
 //! | Name | Arguments | `mt_net` operation | Answer |
 //! |---|---|---|---|
 //! | `netListen` | port, or address (String, without brackets) and port | `listen` on `127.0.0.1:port`, or on the address, which beyond loopback must be granted (T70) | listener handle (SmallInteger) |
-//! | `netLocalPort` | listener | `local_port` | SmallInteger |
+//! | `netLocalPort` | listener, or nil for all of them | `local_port`, or `ServicePool::listeners` | SmallInteger, or a ByteArray: of each open listener the port in 2 bytes and when it was bound, in milliseconds of the wall clock, in 8 |
 //! | `netAccept` (submitted) | listener, ms or nil | `Operation::Accept` | connection handle, or `nil` on timeout |
 //! | `netConnect` (submitted) | port (1–65535), or address (String, without brackets) and port; ms or nil (the operating system's own limit) | `Operation::Connect` to `127.0.0.1:port` or to the address (ADR-T01 F row H4), when it is granted ([`connectable`], T32, T70) | connection handle, or `nil` when refused or not made in time |
 //! | `netConnectBegin` (submitted) | as `netConnect` | `Operation::Begin` (H4's amendment), under the same grant | connection handle at once; `netReady` says when it is made or has failed |
@@ -1707,6 +1707,15 @@ impl Host for CliHost {
                     .borrow()
                     .hold(listener, self.caller);
                 small(listener.0)
+            }
+            // Nobody has to hold them: a port is no secret, and no handle is given out.
+            "netLocalPort" if arg(1)? == nil => {
+                let mut bytes = Vec::new();
+                for (local, since) in self.net().pool().listeners() {
+                    bytes.extend(local.port().to_be_bytes());
+                    bytes.extend(since.to_be_bytes());
+                }
+                self.byte_array(heap, roots, &bytes)
             }
             "netLocalPort" => {
                 let port = self.net().local_port(self.held(arg(1)?)?).map_err(io)?;

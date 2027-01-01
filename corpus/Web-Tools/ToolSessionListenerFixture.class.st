@@ -69,6 +69,12 @@ ToolSessionListenerFixture >> noteActivity: aRecord [
 	board noteActivity: aRecord
 ]
 
+{ #category : #accessing }
+ToolSessionListenerFixture >> port [
+	"I serve nothing."
+	^ nil
+]
+
 { #category : #approvals }
 ToolSessionListenerFixture >> showsApprovals [
 	^ board isShown

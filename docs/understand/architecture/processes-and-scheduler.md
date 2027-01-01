@@ -615,6 +615,7 @@ and `fileWrite`, all external effects refused inside a transaction:
   the handle table as an accepted one, held by the process that connected. A refusal, or a connection
   not made in time, answers `nil`. The connection is one attempt for all of its time, on a thread of its
   own; the worker waits for it in slices, so that it sees the pool's stop (TM7's slice 7r). `netListen` binds loopback, or an address granted for it.
+  `netLocalPort` with nil tells which listeners are open, whoever holds them, and since when (`ServicePool::listeners`).
 - **`netConnectBegin`** (`Operation::Begin`, `pool/attempt.rs`) answers the handle at once and makes
   the connection on a thread of its own, at most 64 at a time: over a network an attempt takes a round
   trip, or its whole time where nobody answers, and a loop that keeps connections to several machines

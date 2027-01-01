@@ -1255,7 +1255,26 @@ McpEndpointTest >> testARewindKnowsWhatOthersChangedSinceTheUnit [
 		self assert: { name, ' >> evaluated'. name, ' >> theirs' } equals: (keys value: 5 value: false).
 		self assert: { name, ' >> filed'. name, ' >> evaluated'. name, ' >> theirs' } equals: (keys value: 5 value: true).
 		self assert: ((keys value: 4 value: false) includes: name, ' >> before').
-		self assert: ((endpoint messageOfRewinding: (endpoint othersSinceUnit: 5 force: false) evaluations: nil to: 5) includesSubstring: 'from the files of unit 5 ("a name"), closed ') description: (endpoint messageOfRewinding: (endpoint othersSinceUnit: 5 force: false) evaluations: nil to: 5) ]
+		self assert: ((endpoint messageOfRewinding: (endpoint othersSinceUnit: 5 force: false) evaluations: nil servers: #() to: 5) includesSubstring: 'from the files of unit 5 ("a name"), closed ') description: (endpoint messageOfRewinding: (endpoint othersSinceUnit: 5 force: false) evaluations: nil servers: #() to: 5) ]
+]
+
+{ #category : #'tests - writers' }
+McpEndpointTest >> testARewindKnowsWhichServersRun [
+	"ADR-035 J.7, K.4 item 6: people may have put data into a program that serves, whoever started it. Its port is known as long as it listens, one that
+	an evaluation opened too, and the question names it. tests/supervisor.rs has the browser tools' own port, which asks nothing."
+	| w evaluated var port found var message |
+	w := self open: 'serves'.
+	evaluated := [ :source | (self structured: (self evaluate: source in: w)) at: 'printString' ].
+	found := [ endpoint serversOfPrograms detect: [ :each | (each at: 1) printString = port ] ifNone: [ nil ] ].
+	port := evaluated value: '| listener | listener := NetListener on: 0. Smalltalk at: #McpEndpointTestServer put: listener handle. listener port'.
+	self assert: (SystemClock wallMillis - (found value at: 2) between: 0 and: 60000).
+	evaluated value: 'NetListener primClose: (Smalltalk at: #McpEndpointTestServer). Smalltalk removeKey: #McpEndpointTestServer. 0'.
+	self assert: nil equals: found value.
+	message := endpoint messageOfRewinding: #() evaluations: nil servers: { { 7400. SystemClock wallMillis - 120000 } } to: nil.
+	self assert: (message includesSubstring: 'An application in this image serves on port 7400. What people have entered there since it began, 2 minutes ago, is gone, unless it has been written to a file.
+Every object') description: message.
+	message := endpoint messageOfRewinding: #() evaluations: nil servers: { { 7400. 0 }. { 7401. 1 }. { 7500. 2 } } to: nil.
+	self assert: (message includesSubstring: 'Applications in this image serve on the ports 7400, 7401 and 7500. What people have entered there since the first began, ') description: message
 ]
 
 { #category : #'tests - writers' }
@@ -1269,12 +1288,12 @@ McpEndpointTest >> testARewindKnowsWhatTabsHaveEvaluated [
 	note value: #evaluationEnded value: #tab.
 	self assert: nil equals: endpoint evaluationsOfTabs.
 	note value: #evaluationStarted value: #tab.
-	message := endpoint messageOfRewinding: #() evaluations: endpoint evaluationsOfTabs to: nil.
+	message := endpoint messageOfRewinding: #() evaluations: endpoint evaluationsOfTabs servers: #() to: nil.
 	self assert: (message includesSubstring: 'the files of its start.
 Code was run in the browser once, less than a minute ago. Everything that it has made in memory is gone, for no file holds it, and what still runs of it ends.
 Every object in the image goes') description: message.
 	note value: #evaluationStarted value: #tab.
-	message := endpoint messageOfRewinding: #() evaluations: endpoint evaluationsOfTabs to: nil.
+	message := endpoint messageOfRewinding: #() evaluations: endpoint evaluationsOfTabs servers: #() to: nil.
 	self assert: (message includesSubstring: 'run in the browser 2 times, first less than a minute ago and last less than a minute ago. ') description: message
 ]
 

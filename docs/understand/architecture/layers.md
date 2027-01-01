@@ -103,7 +103,8 @@ project's image into `<dir>` ([part
 repeatable, grants `netConnect` a loopback port besides those of the image's own open listeners;
 `--connect <address>:<port>` and `--listen <address>:<port>`, repeatable, grant an address beyond
 loopback to connect to and one to listen on. The pool holds them all (`Session::grant_network`, an
-`mt_net::Reach`; `mt_net::address` reads an address). `--data-dir <dir>` grants one data directory,
+`mt_net::Reach`; `mt_net::address` reads an address). The ports that the image listens on are no secret within it: the host tells any
+process of it which they are (`netLocalPort` with nil). `--data-dir <dir>` grants one data directory,
 made when it is missing, opened before anything runs and held open (`HostSettings::data_root`, `mt_net::DataRoot`)
 and locked for the process, so that a second process over it is refused. `--keys-dir <dir>` and
 `--secrets-dir <dir>` grant a directory of key pairs and one of enrollment secrets, which the image

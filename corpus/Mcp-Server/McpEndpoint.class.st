@@ -3491,14 +3491,16 @@ McpEndpoint >> rewindImage: aCall [
 { #category : #approval }
 McpEndpoint >> approvesRewind: aCall unit: aUnitOrNil [
 	"Whether the image may go back to the files of a unit, the last closed one for nil (K.4 item 6, J.7): where somebody else has changed code since, or has evaluated anything in this image, only with the user's yes: that code leaves the image and the files that ManyTalk wrote, and every object goes, when it was made too. The yes is bound to the unit, to the changes that the dialog named and to the evaluations so far: another one by then, and the user is asked again. With force, which is there for an image that is broken, nobody is asked where nobody can be; otherwise force is no answer."
-	| goal others evaluations var targets approval |
+	| goal others evaluations servers var targets approval |
 	goal := aUnitOrNil ifNil: [ (closedUnits isNil or: [ closedUnits isEmpty ]) ifTrue: [ nil ] ifFalse: [ closedUnits first at: 'unit' ifAbsent: [ nil ] ] ].
 	others := self othersSinceUnit: goal force: (aCall argument: 'force') == true.
 	evaluations := self evaluationsOfTabs.
-	(others isEmpty and: [ evaluations isNil ]) ifTrue: [ ^ true ].
+	servers := self serversOfPrograms.
+	(others isEmpty and: [ evaluations isNil and: [ servers isEmpty ] ]) ifTrue: [ ^ true ].
 	((aCall argument: 'force') == true and: [ (self canAsk: aCall) not ]) ifTrue: [ ^ true ].
 	targets := { { 'unit'. goal. nil } }, (others collect: [ :each | { each at: 1. (each at: 2) at: 'seq'. nil } ]).
 	evaluations isNil ifFalse: [ targets := targets copyWith: { 'evaluations'. evaluations at: 1. nil } ].
+	servers do: [ :each | targets := targets copyWith: { 'server'. each at: 1. each at: 2 } ].
 	approval := self answeredApprovalOf: aCall.
 	approval == #refused ifTrue: [ ^ false ].
 	approval isNil ifFalse: [
@@ -3513,7 +3515,7 @@ McpEndpoint >> approvesRewind: aCall unit: aUnitOrNil [
 			arguments: aCall arguments
 			workspace: nil
 			targets: targets
-			message: (self messageOfRewinding: others evaluations: evaluations to: goal)
+			message: (self messageOfRewinding: others evaluations: evaluations servers: servers to: goal)
 			choices: { 'rewind'. 'keep'. 'the image is built anew from the files of that unit'. 'the image and the files stay as they are' }
 			theirs: nil)
 		for: aCall.
@@ -3540,6 +3542,14 @@ McpEndpoint >> evaluationsOfTabs [
 	| found |
 	found := self askListener: #tabEvaluations.
 	^ (found isNil or: [ (found at: 1) = 0 ]) ifTrue: [ nil ] ifFalse: [ found ]
+]
+
+{ #category : #approval }
+McpEndpoint >> serversOfPrograms [
+	"{ port. when it was bound } of each listener that a program in this image has open, whoever started it (NetListener openPorts): people may have put data into it, and nobody can say who. The port of the browser tools is not one of them."
+	| own |
+	own := self askListener: #port.
+	^ ([ NetListener openPorts ] on: Error do: [ :error | error return: #() ]) reject: [ :each | (each at: 1) = own ]
 ]
 
 { #category : #approval }
@@ -3575,8 +3585,8 @@ McpEndpoint >> isOthers: anEntry own: someNames force: aBoolean [
 ]
 
 { #category : #approval }
-McpEndpoint >> messageOfRewinding: someOthers evaluations: someEvaluationsOrNil to: aUnitOrNil [
-	"The dialog's text for rewind_image: whose changes leave the image, what others have evaluated in it, and how many objects go."
+McpEndpoint >> messageOfRewinding: someOthers evaluations: someEvaluationsOrNil servers: someServers to: aUnitOrNil [
+	"The dialog's text for rewind_image: whose changes leave the image, what others have evaluated in it, which ports its programs serve on, and how many objects go."
 	| text closed label counts objects ago |
 	ago := [ :time | McpTask agoOf: time now: SystemClock wallMillis ].
 	closed := (closedUnits ifNil: [ #() ]) detect: [ :each | (each at: 'unit' ifAbsent: [ nil ]) = aUnitOrNil ] ifNone: [ Dictionary new ].
@@ -3602,6 +3612,13 @@ Code was run in the browser '; nextPutAll: (times = 1
 			ifTrue: [ 'once, ', (ago value: (someEvaluationsOrNil at: 2)) ]
 			ifFalse: [ times printString, ' times, first ', (ago value: (someEvaluationsOrNil at: 2)), ' and last ', (ago value: (someEvaluationsOrNil at: 3)) ]);
 			nextPutAll: '. Everything that it has made in memory is gone, for no file holds it, and what still runs of it ends.' ].
+	someServers isEmpty ifFalse: [
+		text nextPutAll: '
+'; nextPutAll: (someServers size = 1 ifTrue: [ 'An application in this image serves on port ' ] ifFalse: [ 'Applications in this image serve on the ports ' ]).
+		someServers doWithIndex: [ :each :index |
+			index > 1 ifTrue: [ text nextPutAll: (index = someServers size ifTrue: [ ' and ' ] ifFalse: [ ', ' ]) ].
+			text nextPutAll: (each at: 1) printString ].
+		text nextPutAll: '. What people have entered there since '; nextPutAll: (someServers size = 1 ifTrue: [ 'it began, ' ] ifFalse: [ 'the first began, ' ]); nextPutAll: (ago value: (someServers first at: 2)); nextPutAll: ', is gone, unless it has been written to a file.' ].
 	counts := [ PackageManager objectsOfPackages: (session applicationPackages ifNil: [ #() ]) asArray ] on: Error do: [ :error | error return: #() ].
 	objects := counts inject: 0 into: [ :sum :each | sum + (each at: 2) ].
 	text nextPutAll: '

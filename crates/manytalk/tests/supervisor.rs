@@ -1640,6 +1640,77 @@ fn a_rewind_asks_where_a_tab_has_only_evaluated() {
     let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }
 
+/// ADR-035 J.7, K.4 item 6: people may have put data into an application that the image serves, whoever started
+/// it, so `rewind_image` asks while it listens, and names its port. Where the browser tools alone serve it asks
+/// nothing, and the image after the rewind serves nothing of the one before.
+#[test]
+fn a_rewind_asks_where_an_application_serves() {
+    let Some(project) = shapes("page-application") else {
+        return;
+    };
+    let file = project.parent().unwrap().join("page.url");
+    let mut args = project_args(&project);
+    args.extend([
+        "--web-port".to_string(),
+        "0".to_string(),
+        "--token-file".to_string(),
+        file.to_str().unwrap().to_string(),
+    ]);
+    let mut mcp = Mcp::start(&args);
+    mcp.initialize();
+    let rewound = mcp.ask(1, &call(1, "rewind_image", "{}"));
+    assert!(rewound.contains("recovered to unit"), "{rewound}");
+    let (port, token) = page_of_file(&mcp, &file, 2);
+    let opened = mcp.ask(2, &call(2, "open_workspace", "{}"));
+    let workspace = json_string(&opened, "workspace").expect("a handle");
+    let serves = format!(
+        r#"{{"workspace":"{workspace}","source":"Smalltalk at: #ServesHere put: (NetListener on: 0) port. Smalltalk at: #ServesHere"}}"#
+    );
+    let served = mcp.ask(3, &call(3, "evaluate", &serves));
+    let serving = json_string(&served, "printString").expect("its port");
+    let pending = mcp.ask(4, &call(4, "rewind_image", "{}"));
+    assert!(pending.contains("approvalPending"), "{pending}");
+    let number = number_of(&pending, "approval").expect("its number");
+    let mut page = tab(port, &token);
+    tab_send(
+        &mut page,
+        r#"{"id": 1, "op": "approvals.list", "args": {}}"#,
+    );
+    let shown = tab_reply(&mut page, 1);
+    assert!(
+        shown.contains(&format!(
+            "An application in this image serves on port {serving}. What people have entered there since it \
+             began, less than a minute ago, is gone, unless it has been written to a file."
+        )),
+        "{shown}"
+    );
+    tab_send(
+        &mut page,
+        &format!(
+            r#"{{"id": 2, "op": "approvals.answer", "args": {{"approval": {number}, "decision": "rewind"}}}}"#
+        ),
+    );
+    let answered = tab_reply(&mut page, 2);
+    assert!(answered.contains(r#""decision":"rewind""#), "{answered}");
+    let deadline = Instant::now() + PATIENCE;
+    let mut id = 4;
+    let rewound = loop {
+        id += 1;
+        let answer = mcp.ask(id, &call(id, "rewind_image", "{}"));
+        if !answer.contains("approvalPending") || Instant::now() > deadline {
+            break answer;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(rewound.contains("recovered to unit"), "{rewound}");
+    let again = mcp.ask(id + 1, &call(id + 1, "rewind_image", "{}"));
+    assert!(again.contains("recovered to unit"), "{again}");
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(Duration::from_secs(60));
+    assert!(status.success(), "{status:?}\n{errors}");
+    let _ = std::fs::remove_dir_all(project.parent().unwrap());
+}
+
 /// Slice WS-K53 (WS-MC5's re-check, its nit): the second test above without the stub opener, so
 /// that it runs in a release build too. Another process takes the kept port the moment the rewound
 /// image lets it go: the image gives way to a free port under a fresh token, which the file then
