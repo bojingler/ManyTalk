@@ -167,6 +167,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     part in the region, `[ :each | shared allocateDuring: [ Part from: each ] ]`, or collect outside `allocateDuring:`.
     Values, and objects of a shared region, pass as before.
 
+18. **A unit of which a part is lent can't be sent to an actor.** *With an error.* This concerns a program only where a child
+    of a task scope borrows a part of a region whose `TransferUnit` is defined already, and the owner sends the unit while the
+    child runs. The send was accepted; now it signals `BorrowConflict`, as `TransferUnit define:` does while something is
+    lent, and the unit stays with its sender. Send it once the child has settled, after `scope join` for example.
+
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
@@ -406,6 +411,9 @@ one that has the same image format and runtime layout.
 
 ### Fixed
 
+- **A unit goes to an actor only when nothing of it is lent** (§15.11.3; ADR-017's amendment). A region can be lent after its
+  `TransferUnit` has been defined, and the send did not ask, in 0.11.0 and before. Now it signals `BorrowConflict`. See "What to
+  change in a program of 0.11".
 - **No owned object gets into a shared region through `parallelCollect:`** (§4.21.2, §11.6; ADR-018 F.4). While a shared region is
   selected, the result collection lies in it. The runtime stored the results there without the check that every other store
   into the region makes, in 0.11.0 and before, outside a transaction and inside one. See "What to change in a program of 0.11".

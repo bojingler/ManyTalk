@@ -1908,7 +1908,8 @@ enum EnvelopeRefusal {
 impl Interpreter {
     /// Step 2 for a `TransferResult` argument (B.2): its unit must seal, outside escrow, a region
     /// the sender owns — `OwnershipError` for another principal's region, `TransferStateError`
-    /// for a dissolved or escrowed unit or a malformed descriptor.
+    /// for a dissolved or escrowed unit or a malformed descriptor, `BorrowConflict` while a part of it
+    /// is lent.
     fn check_envelope(
         &self,
         heap: &Heap,
@@ -1947,6 +1948,9 @@ impl Interpreter {
                 well_known_classes::TRANSFER_STATE_ERROR,
                 "the envelope's unit no longer seals its region",
             ));
+        }
+        if self.authority.read().region_has_grants(region) {
+            return Err(UNIT_IS_LENT);
         }
         Ok(Envelope {
             index,
@@ -1990,8 +1994,8 @@ impl Interpreter {
 
     /// Step 7 with envelopes (B.4): inside a world stop — the quiescence round of ADR-015 H4,
     /// after which the sender's retained aliases fault — every envelope is revalidated (the
-    /// sender still owns the region, the unit still seals it, the unit's outgoing references
-    /// pass `Recipient::Transfer` to the actor, Companion §3.5), the message is accepted, and
+    /// sender still owns the region, the unit still seals it, no part of it is lent (§15.11.3), the
+    /// unit's outgoing references pass `Recipient::Transfer` to the actor, Companion §3.5), the message is accepted, and
     /// every unit's region moves into the actor's domain, staying sealed (§4.17.3): all or
     /// none, nothing allocated inside the stop. The message, the reply handle and the `Task`
     /// are read from the scratch holder inside the stop (`binding`, `accept_bound`),
@@ -2042,6 +2046,10 @@ impl Interpreter {
                         well_known_classes::TRANSFER_STATE_ERROR,
                         "the envelope's unit no longer seals its region",
                     ));
+                    break;
+                }
+                if authority.read().region_has_grants(region) {
+                    checked = Err(UNIT_IS_LENT);
                     break;
                 }
                 if let Err(violation) = validate(
@@ -2130,6 +2138,13 @@ impl Interpreter {
         })
     }
 }
+
+/// The refusal of a unit over part of which a grant is live (§15.11.3): the holder would go on with what
+/// belongs to the actor. A unit's definition asks the same, and a loan can begin after it.
+const UNIT_IS_LENT: Refusal = Refusal::Named(
+    global_names::BORROW_CONFLICT,
+    "a part of the unit is lent: it can be sent once the loan has returned (§15.11.3)",
+);
 
 /// Why `actorSend` refuses a message before acceptance (ADR-017 B.2).
 enum Refusal {

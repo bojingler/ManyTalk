@@ -831,6 +831,35 @@ ActorTest >> testEnvelopeMovesItsUnitIntoTheActor [
 	self should: [ envelope unit unseal ] raise: TransferStateError
 ]
 
+{ #category : #tests }
+ActorTest >> testAUnitOfWhichAPartIsLentStaysWithItsSender [
+	"§15.11.3: a loan can begin after the unit has been defined, of the whole region or of a part, and the borrower would
+	go on with what is the actor's. The send is refused before it is accepted, and succeeds once the loan has returned."
+	| log actor |
+	log := self newLog.
+	actor := self recorderOn: log named: 'awaitingTheLoan'.
+	#(#whole #range) do: [ :part | | region root footprint envelope flag |
+		region := OwnedRegion create.
+		root := region allocateDuring: [ Array with: #lent with: #apart ].
+		footprint := part == #whole
+			ifTrue: [ region control wholeRegionFootprint ]
+			ifFalse: [ region control registerRangeOf: root from: 1 length: 1 ].
+		envelope := TransferResult root: root unit: (TransferUnit define: region).
+		flag := SharedStorage size: 1 initial: 0.
+		TaskScope run: [ :scope | | borrower |
+			borrower := scope
+				fork: [ [ (flag at: 1) = 0 ] whileTrue: [ Processor yield ]. root at: 1 put: #written ]
+				under: (BorrowRequest exclusive: footprint).
+			self should: [ actor send: #receive: with: envelope ] raise: BorrowConflict.
+			flag at: 1 put: 1.
+			scope join.
+			self assert: #written equals: borrower value ].
+		actor send: #receive: with: envelope.
+		self settle: actor.
+		self should: [ root at: 1 ] raise: OwnershipError ].
+	self assert: #(#written #changedByTheActor #written #changedByTheActor) asArray equals: (self entriesOf: log) asArray
+]
+
 { #category : #support }
 ActorTest >> foreignRoot [
 	"A retained alias the current process may no longer read (sections 4.2, 14.1): the root —
