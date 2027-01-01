@@ -7354,11 +7354,14 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         assert_eq!(loops.taken.load(Ordering::SeqCst), 0, "nobody was woken");
         polling.fetch_sub(1, Ordering::SeqCst);
+        let mut takes_one = false;
         as_worker_0(|| {
             assert!(sched.poll_for_work(0));
-            assert!(sched.pick(WorkerId(0)).is_some(), "it takes one of the two");
+            takes_one = sched.pick(WorkerId(0)).is_some();
         });
-        taken_soon(&loops, 1);
+        // Who is woken and sees two waiting wakes the next. Where this thread lies asleep between its two steps,
+        // those two may have taken both.
+        taken_soon(&loops, if takes_one { 1 } else { 2 });
         loops.end();
     }
 
