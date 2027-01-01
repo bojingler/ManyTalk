@@ -354,17 +354,26 @@ Before changing a header, ask `classify_class` (a dry run) what the change is:
 
 - `noChange`; `ordinary`: the comment, the category, class variables added with their forms. Then
   `define_class` applies it in place and keeps the class, its instances and its methods.
-- `layoutChanging`: instance variables added behind those the class has, and nothing else beside
+- `layoutChanging`: other instance variables, added, left out, renamed or in another order, and nothing else beside
   what is ordinary. `define_class` applies it in place, **to the class and to every instance that
-  exists**, those of its subclasses included: the variable holds `nil` there, the other contents and
-  the identity stay, and no method of an instance runs (no `initialize`). Send the methods that use
-  the variable with it (`methods`): header and methods take effect together or not at all, in one
-  stop of the image as long as a collection of its whole memory. Code that reads the variable has
-  to expect `nil` in old instances, or fill them in an `evaluate`.
-- `descriptorChanging`: the superclass, the kind, the type, the instance variables in any other way,
+  exists**, those of its subclasses included. A new variable holds `nil` there, the values of the
+  others and the identity stay, and no method of an instance runs (no `initialize`). Header and
+  `methods` take effect together or not at all, in one stop of the image as long as a collection of
+  its whole memory. Code that reads a new variable has to expect `nil` in old instances, or fill them
+  in an `evaluate`.
+  - **Left out**, a variable is gone with its values. `changes.removed` says how many objects have one:
+    if any does, **ask the user before you save** ("412 objects have a value in `limit`. Remove it, and
+    the values are gone."). `changes.users` are the methods to correct: send them in `methods`, one of a
+    class below with its `class`.
+  - **Renamed:** where one goes and another comes, `changes.open` is true and the kind is `refused` until
+    `renamed` says whether they are one: `{ "ceiling": "limit" }`, and the values stay and the new name
+    comes into the methods by itself, or `{}`. Ask the user if you don't know.
+  - Tell the user what the answer's `report` says.
+- `descriptorChanging`: the superclass, the kind, the type,
   a value's fields, key or constraints, a class variable removed or its form or rule changed, any
-  change of the class-side instance variables. `define_class` refuses it unless `newVersion` is true;
-  `reason` says what to write instead, where that helps (a new variable goes last).
+  change of the class-side instance variables, the variables of a class with an escape schema.
+  `define_class` refuses it unless `newVersion` is true;
+  `reason` says what to write instead, where that helps.
 - `refused`: a rename (define the new class, remove the old), `Object` as the superclass, a class
   of the kernel's packages beyond its comment and category.
 

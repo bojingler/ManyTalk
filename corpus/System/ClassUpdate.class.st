@@ -8,8 +8,10 @@ the methods that come with the change. The manager classifies the header first (
   and to every object of it that exists (§28.3, Layout modification of identity classes; D274),
   together with what it changes besides and with my methods, in one event. Each object keeps what it
   has in each variable that stays, wherever it stands. A variable that goes while another one comes may
-  be the same under another name: renamed says so, { #amount -> #balance }, or that none is, #(). And
-  the methods that used a variable which goes, or gets another name, come along;
+  be the same under another name: renamed says so, { #amount -> #balance }, or that none is, #(). Until
+  it says something, the change is refused. The methods that use a variable which goes come along; those
+  whose variable gets another name have it in their sources afterwards, by themselves. And a method of a
+  class below the changed one comes along too, with its class's name as a fourth element;
 - any other is refused with its Classification, and nothing changes.
 Each change applied is published as #classChanged, and my methods as #methodAdded or #methodChanged.
 Only a change of the instance variables takes methods: any other saves them one by one (MethodSave).
@@ -30,7 +32,8 @@ ClassUpdate class >> className: aName definition: aHeaderString comment: aString
 
 { #category : #'instance creation' }
 ClassUpdate class >> className: aName definition: aHeaderString comment: aStringOrNil methods: aCollectionOfTriples [
-	"The same with the methods aCollectionOfTriples gives as { side. source. category } Arrays: each
+	"The same with the methods aCollectionOfTriples gives as { side. source. category } Arrays, one of a class
+	below with its name as a fourth element: each
 	is compiled for the class as the header leaves it, and replaces the one of its selector. Nothing is
 	said of a variable that gets another name."
 	^ self className: aName definition: aHeaderString comment: aStringOrNil methods: aCollectionOfTriples renamed: nil

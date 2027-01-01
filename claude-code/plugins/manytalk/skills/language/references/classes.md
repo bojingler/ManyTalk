@@ -124,7 +124,7 @@ does not make that object immutable or shareable.
 ## The classifier
 
 `classify_class` takes a proposed header (and the class it edits) and answers, changing nothing,
-`{ kind, properties, text, newVersionPossible, subclasses, reason, objects }`:
+`{ kind, properties, text, newVersionPossible, subclasses, reason, objects, changes }`:
 
 | Property changed | Kind |
 |---|---|
@@ -134,9 +134,9 @@ does not make that object immutable or shareable.
 | the package, when both packages have the same policies | `ordinary` |
 | a class variable removed, or its form or rule changed | `descriptorChanging` |
 | any class-side instance variable | `descriptorChanging` |
-| instance variables added behind all others, of an identity class | `layoutChanging` |
-| instance variables added before another, removed, reordered; `#type` | `descriptorChanging` |
-| instance variables added above a class that has some of its own, or to an exception class with an escape schema | `descriptorChanging` |
+| instance variables of an identity class added anywhere, removed, reordered, or renamed with `renamed` | `layoutChanging` |
+| instance variables of which one goes and another comes, without `renamed` | `refused`, `changes.open` true: say whether they are one |
+| `#type`; instance variables of an exception class with an escape schema, or above one | `descriptorChanging` |
 | an instance variable that a class above or below has already | `refused` |
 | a value's `#fields`, `#equalityKey`, `#constraints` | `descriptorChanging` |
 | `#kind`, the superclass | `descriptorChanging` |
@@ -153,21 +153,40 @@ descriptor-changing change of Square (fields, equalityKey): never applied to the
 the class's comment.
 
 `reason` (null where there is none) says why the instances that exist can't take the variables, and
-what to write instead: "write currency after owner, for the objects that exist get a new variable
-behind those that they have". `objects`, for `layoutChanging`, is about how many instances there are
-(garbage may be counted): the dry run counts them in a short stop.
+what to do instead. `objects`, for other instance variables, is about how many instances there are
+(garbage may be counted): the dry run counts them in a short stop. `changes` says what becomes of each
+variable:
 
-## New instance variables
+| `changes` | Says |
+|---|---|
+| `added`, `moved` | the new names; whether those that stay have another order |
+| `removed` | `[{ name, objects }]`: how many objects have a value other than `nil` in it |
+| `renamed`, `open` | what `renamed` has said; whether it still has to be said |
+| `classes` | `[{ name, objects }]`, the class and those below it that have objects |
+| `users` | the methods that have to come along corrected: `why` is null where one uses a variable that goes, else it says why the new name can't come into it by itself |
+| `methods` | those that get the new name by themselves, in the same save |
+
+## Changed instance variables
 
 `define_class` of a `layoutChanging` header answers `classChanged`, the version unchanged, with
-`variables` (the names added) and `objects` (how many instances that existed have them now, those of
-the subclasses included):
+`variables` (the names added), `objects` (how many instances that existed have changed, those of
+the subclasses included), `changes`, and `report`, which says it in a sentence: "412 objects no longer have
+`limit`", "`ceiling` is called `limit` now in 412 objects, and its values stay", "the order of the variables has
+changed, every value stays". Tell it to the user.
 
+- **Before values go, ask the user.** A variable left out of the header is gone with the values in it, and
+  nothing brings them back. `define_class` doesn't ask: `classify_class` says how many objects have one
+  ("412 objects have a value in `limit`. Remove it, and the values are gone.").
+- **Another name is said, never guessed.** `renamed: { "ceiling": "limit" }` keeps the values, and the new name comes
+  into the source of each method that uses the variable, in the subclasses too; their files are written.
+  `{}` says that none is the same. Without it the header is refused, with the words to send. A
+  method with an argument or a temporary of the new name is refused by name: send it corrected;
 - each instance has the variables at once, wherever it lies (a process's region, an actor's, a shared
-  one, lent or in transfer), holding `nil`; contents, identity and hash stay; no method of an
+  one, lent or in transfer), a new one holding `nil`; the other values, identity and hash stay; no method of an
   instance runs. A transaction that runs begins again with the new layout;
-- `methods` come along, each that exists with its `base`: compiled for the new layout first, a
-  failure refuses everything (`compileFailed`, each listed). The comment, the category and a class
+- `methods` come along, each that exists with its `base`, and one of a subclass with its `class`: compiled for the
+  new layout first, a failure refuses everything (`compileFailed`, each listed). So does a method that uses a
+  variable which goes and isn't among them. The comment, the category and a class
   variable may change in the same call. Any other header change takes no methods (`save_method`);
 - a method of the class or of one below it that used a class variable or a global by a new
   variable's name is compiled anew and means the variable; `warnings` names it;
@@ -177,7 +196,8 @@ the subclasses included):
 - the class keeps its identity and version: nothing is retired.
 
 From Smalltalk code: `PackageManager apply: (ClassUpdate className: aSymbol definition: aHeader
-comment: aStringOrNil methods: { { #instance. source. category } })`.
+comment: aStringOrNil methods: { { #instance. source. category } } renamed: { #ceiling -> #limit })`, a method of a
+subclass with its class's name as a fourth element.
 
 ```smalltalk run
 | old |

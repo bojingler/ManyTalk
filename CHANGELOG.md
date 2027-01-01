@@ -277,7 +277,7 @@ one that has the same image format and runtime layout.
   classes of the packages `Kernel-…`, `System` and `SUnit`. So is the removal of a variable that methods still use, unless the change brings these anew.
 - **A new instance variable reaches the objects that exist** (§28.3; D274; ADR-021's amendments of 2027-01-01). Write it
   into the class's header and press Save: the browser says "Saved Account: 12,408 objects have the new
-  variable", and each of them holds `nil` in it. What the objects had stays, no method of theirs runs, and the class stays
+  variable currency", and each of them holds `nil` in it. What the objects had stays, no method of theirs runs, and the class stays
   the one that it was. Until now such a header was refused, and a new version of the class left the objects as they were.
   - Claude does the same with `define_class`, which takes the `methods` that use the variable along, and a program with
     `PackageManager apply: (ClassUpdate className:definition:comment:methods:)`. Header and methods take effect together or not
@@ -286,15 +286,24 @@ one that has the same image format and runtime layout.
     A transaction that is open at that moment begins again. Everything waits while the change is made, about as long as one
     garbage collection of the whole memory takes.
   - A method that used a class variable or a global of the same name means the variable from then on, and a warning names it.
-  - **Variables go, change places and get other names too.** Each object keeps what it has in every variable that stays. If one
-    goes and another comes, say whether they are the same: `define_class` takes `renamed`, `{ "amount": "balance" }` or `{}`, and a program
-    `ClassUpdate className:definition:comment:methods:renamed:`. Nobody guesses: without it the header is refused, and the
-    sentence says so. Nor does a variable take over the name of another one that the class still has, whose contents would be lost. The browser can't ask for it yet. Methods that use a variable which goes, or is called something else, come
-    along changed; otherwise the change is refused with their names.
+  - **Variables go, change places and get other names too,** and the browser asks before something is lost. Each object keeps what it has in every
+    variable that stays.
+    - Leave a variable out: "412 objects have a value in `limit`. Remove it, and the values are gone." The browser asks this before it saves, and
+      not where no object has a value. Methods that use the variable, those of classes below too, come along corrected: the browser
+      shows them under the question, and `define_class` takes each in `methods`, with its `class` if it isn't the changed one. Otherwise the change is refused with their names.
+    - Write a new name in the place of an old one: "Is `limit` the new name of `ceiling`?" Yes keeps the values, and the new name comes
+      into the source of every method that uses the variable. Nobody guesses. `define_class` and `classify_class` take `renamed`, `{ "ceiling": "limit" }` or
+      `{}`, a program `ClassUpdate className:definition:comment:methods:renamed:`; without it the header is refused, and the sentence shows what to send. Nor
+      does a variable take over the name of another one that the class still has, whose contents would be lost.
+    - Afterwards the page and the answer's `report` say what has happened: what came, went, moved or is called something else, and to how many
+      objects of each class.
+    - A method in `methods` with a key that `define_class` doesn't know is refused. A `class` was passed over until now, and the method landed in the
+      changed class.
   - Code that runs while its variable is removed gets a `FieldRemoved` error at the access, and nothing else happens to it.
   - An exception class that has an escape schema still needs a new version. The classes of the packages `Kernel-…`, `System` and `SUnit` get no variable, nor does a
     subclass of `RemoteObject`, whose sentence says what to do.
-  - `classify_class` answers `layoutChanging`, about how many objects there are, and which methods have to come along. The journal keeps the methods and the other names with the
+  - `classify_class` answers `layoutChanging`, about how many objects there are, and `changes`: what becomes of each variable, how many objects have
+    a value in one that goes, and which methods it concerns. The journal keeps the methods and the other names with the
     change, so that `replay_entry` makes the whole of it again. `RuntimeDiagnostics collections` counts these collections as
     `byLayoutChange`.
   - **Version 0.11 stops reading a change journal at a line of such a change that has methods or other names with it**, and sets the rest of the
@@ -690,8 +699,8 @@ The limits of 0.11.0 below hold here too, but for these two:
 
 Two belong to the changed class layouts:
 
-- **The browser doesn't ask whether a variable that goes is one that comes.** It refuses such a header and shows the sentence. Save in two
-  steps if what the objects have may go, or use `define_class` with `renamed`, or a `ClassUpdate`.
+- **A variable that gets another name in a file is not taken in from the disk.** A file says nothing of names, so the change is refused as
+  long as one goes and another comes. Rename the variable in the browser or with `define_class`, which write the files.
 - **One save changes one class.** To move a variable to the class above, with what the objects hold in it, use `Behavior primReshape:`, which
   takes several classes at once.
 

@@ -197,10 +197,12 @@ Which tool for what:
   selector of your own, or file it under `*<YourPackage>`.
 - **Headers and new versions.** `classify_class` tells whether a new header changes the class in
   place or changes its descriptor (fields, equality key, constraints), which needs a new version:
-  `define_class` with `newVersion: true`. Instance variables added behind the others are made in
-  place (`layoutChanging`) and reach every object that exists, holding `nil`: send the methods that
-  use them in the same `define_class` (`methods`), and tell the user how many `objects` have them. The old version stays alive for the objects that have
-  it (`manytalk:language`). Tonel arrays separate their elements with commas:
+  `define_class` with `newVersion: true`; the old version stays alive for the objects that have
+  it (`manytalk:language`). Other instance variables are made in place (`layoutChanging`) and reach every
+  object that exists. **If `changes.removed` says that objects have a value in a variable that goes, ask
+  the user before you save.** If one goes and another comes, say with `renamed` whether they are the same:
+  then the values stay, and the methods get the new name by themselves. Send the methods that use a
+  variable which goes, or a new one, in the same `define_class` (`methods`), and tell the user what `report` says. Tonel arrays separate their elements with commas:
   `#fields : [ #side, #colour ]`.
 - **Removals delete no file.** The image's writer replaces files and deletes none: `remove_class`
   and `remove_package` answer a warning naming the file or directory to delete by hand; delete it

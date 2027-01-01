@@ -131,8 +131,11 @@ Choose the class, change its definition or its comment, and press **Save**. Many
 |---|---|
 | *No change* | the definition is as it was |
 | *An ordinary change …: applied in place* | done. The comment, the category, the package and a further class variable are such changes |
-| *Saved Account: 12,408 objects have the new variable* | done. You have written a further instance variable behind the others: the class has it, and so has every object that was there, with `nil` in it. A warning names the methods that used something else of that name |
-| *The existing class can't take this change: …* | the sentence goes on with the reason and what to write instead, for example *write currency after owner*: a new variable goes behind the others |
+| *Saved Account: 12,408 objects have the new variable currency* | done. You have written a further instance variable: the class has it, and so has every object that was there, with `nil` in it. A warning names the methods that used something else of that name |
+| *Saved Account: 412 objects no longer have limit* | done. You have left a variable out, and it is gone with its values. Where an object had one, the page [has asked before](#remove-or-rename-a-variable) |
+| *Saved Account: ceiling is called limit now in 412 objects, and its values stay* | done. The methods that use the variable have the new name, and the line names them |
+| *Saved Account: the order of the variables has changed, every value stays* | done |
+| *The existing class can't take this change: …* | the sentence goes on with the reason and what to do instead |
 | *The existing class can't take this change (…)* | the objects that exist already have another shape. So it is with the superclass, the fields of a value class, and a class variable that goes |
 | *… and there is no new version* | the class has subclasses, which would stay behind under the old one. The sentence names them |
 | *Refused …* | for example a new name: define a class with the new name and remove the old one |
@@ -141,7 +144,23 @@ Where the objects that exist can't have the change, the button **Create new vers
 name, with your definition and all its methods. Objects made before keep the old class, which is now
 [retired](#retired-classes). Whatever the image makes from now on is of the new one.
 
-What a further variable does to running code, and how a program makes the same change, is in [Changing a
+### Remove or rename a variable
+
+When objects would lose something, or ManyTalk can't know what you mean, **Save** asks under the definition. Nothing is saved until you
+answer. **Cancel** and the Escape key change nothing, and your text stays.
+
+- **You have left a variable out.** *412 objects have a value in `limit`. Remove it, and the values are gone.* **Remove** saves the class. If no
+  object has a value in it, the page doesn't ask.
+- **Methods use a variable that you have left out.** The page shows each of them, also those of classes below. Correct them there: they are
+  saved together with the class. As long as one doesn't compile, nothing is saved, and the page says which.
+- **You have written a new name in the place of an old one.** *Is `limit` the new name of `ceiling`?* **Yes, its values stay** also puts the
+  new name into every method that uses the variable. **No, remove ceiling and add limit** makes it another variable; if objects have a value
+  in the old one, the first question follows. With several variables at once you choose for each one what becomes of it.
+
+If classes below have objects, the line after it counts them for each class: *412 objects no longer have limit (400 of Account, 12 of
+Savings)*. Values that are gone don't come back with the variable: write it into the definition again, and it holds `nil`.
+
+What this does to running code, and how a program makes the same change, is in [Changing a
 class](../language/classes.md#one-more-instance-variable).
 
 To move a class to another package, write `#package : #OtherPackage` into its definition. The old file stays and has to be deleted

@@ -279,7 +279,8 @@ basket instVarNamed: 'owner'
 
 - **The variable holds `nil` in every object that existed.** What the objects had stays, and so does their identity. No method of theirs
   runs, `initialize` neither. So let a method that reads the variable expect `nil`, or go through the objects and fill it.
-- The change is made as a whole or not at all. With `className:definition:comment:methods:` the methods that use the variable come along.
+- The change is made as a whole or not at all. With `className:definition:comment:methods:` the methods that use the variable come along,
+  each `{ side. source. category }`, and one of a class below with its class's name as a fourth element.
 - Everything waits while it is made, about as long as one garbage collection of the whole memory takes.
 - It needs room for a copy of what is alive. If that is missing below a limit that you have set yourself (`--heap-limit`), the change is
   refused. The sentence says how much is missing: start the program with a larger limit, or with none.
@@ -291,10 +292,15 @@ basket instVarNamed: 'owner'
 Write the variables into the header as they shall be, in any order. Each object keeps what it has in every variable that stays, and the
 objects of the classes below follow, whatever variables these have of their own.
 
-- **A variable that you leave out is gone, with its contents.** Methods that use it have to come along changed, or go first. Otherwise
+- **A variable that you leave out is gone, and the values that the objects have in it are gone too.** The browser asks first, if any object has
+  one. A program isn't asked. Methods that use the variable have to come along corrected, those of classes below too, or go first. Otherwise
   nothing happens, and the sentence names them. Code that runs at that moment gets a `FieldRemoved` error if it still reaches for the variable.
-- **If one goes and another one comes, say whether they are the same.** ManyTalk doesn't guess: a wrong guess would lose what the objects have, or
-  leave it under a name that it was not meant for.
+- **If one goes and another one comes, say whether the new one is the old one under another name.** ManyTalk doesn't guess: a wrong guess would
+  lose the values, or leave them under a name that they were not meant for. The browser asks, and a program says it with `renamed`.
+- **A new name comes into the methods by itself.** Each method that uses the variable, in the class and in those below it, has the new name in its
+  source afterwards. One that has an argument or a temporary of this name can't get it so: the change is refused and names the method, and
+  you send it corrected with the change. A name in a comment or in a string stays as it is.
+- **Another order is only that:** every value stays.
 
 ```smalltalk
 | basket |
@@ -308,20 +314,19 @@ PackageManager apply: (ClassUpdate
 		#instVars : [ ''contents'' ],
 		#category : ''Shop'' }'
 	comment: nil
-	methods: {
-		{ #instance. 'initialize contents := OrderedCollection new'. nil }.
-		{ #instance. 'items ^ contents'. nil }.
-		{ #instance. 'postCopy contents := contents copy'. nil } }
+	methods: #()
 	renamed: { #items -> #contents }).
 basket items size
 "=> 1"
 ```
 
-`renamed: #()` says that none is the same: what was in `items` goes, and `contents` holds `nil`. The browser can't ask for this yet. It
-refuses such a header and shows the sentence. Save in two steps there if what the objects have may go: first without the old variable, then
-with the new one.
+The method `items` now reads `contents`, and so do the other methods of the class. `renamed: #()` says that none is the same: the values in
+`items` are gone, and `contents` holds `nil`. Without `renamed:` the header is refused, and the sentence shows what to send.
 
-The type, the superclass and the kind of a class still need a new version.
+The answer's `report` says what has happened: `` `items` is called `contents` now in 1 object, and its values stay. Basket>>initialize, Basket>>items and
+Basket>>postCopy use the new name now ``.
+
+The type, the superclass and the kind of a class need a new version.
 
 An exception class with an [escape schema](#exceptions-that-cross) names all its variables there: change both, and make a new version.
 
