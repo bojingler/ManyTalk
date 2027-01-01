@@ -49,6 +49,7 @@ crates/mt-interp/src/primitives/objects.rs | methods_holding_bindings_named | SY
 crates/mt-interp/src/primitives/objects.rs | perform_with_arguments | SYMBOL | completed | the function asks, since a method cache can keep the selector of a send
 crates/mt-interp/src/primitives/objects.rs | primitive_effect | SYMBOL | read | looked up by its text
 crates/mt-interp/src/primitives/objects.rs | value_class_declare | SYMBOL | read | the host takes the text of the name and interns that
+crates/mt-interp/src/primitives/objects.rs | variable_named | STRING SYMBOL | read | its bytes are compared with the names of the variables
 crates/mt-interp/src/primitives/ownership.rs | resolve_borrows_decided | SYMBOL | read | a Symbol here is refused, for a cell cannot be borrowed
 crates/mt-interp/src/primitives/processes.rs | process_set_name | STRING | completed | others read the name of a process: the function asks, and keeps a copy made outside every attempt
 crates/mt-interp/src/primitives/remote.rs | oid_bytes | BYTE_ARRAY | completed | sixteen bytes, copied

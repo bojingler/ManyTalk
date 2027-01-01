@@ -49,16 +49,14 @@
 //! Level 0 never speculates such code (`mt_bytecode::summary`), the JIT leaves the instruction to
 //! the interpreter, the verifier refuses it, and no image is saved with one.
 //!
-//! **Nothing calls this yet** but the tests, through [`by_hand`]: the event is slice WS-LY3's.
-
-#![cfg_attr(not(debug_assertions), allow(dead_code))]
+//! The event that calls this is [`crate::reshaping`].
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::{PoisonError, RwLock};
 
 use mt_bytecode::layout::{block, method};
-use mt_bytecode::{Instruction, RenumberError, entries_used, renumber};
+use mt_bytecode::{Instruction, RenumberError, entries_used, renumber, variables_used};
 use mt_core::layout::{class_object, well_known_classes};
 use mt_core::reshape::{ReshapePlan, SlotMap, To, Var};
 use mt_core::{AllocationClass, ClassIndex, Oop, Tag};
@@ -67,6 +65,7 @@ use mt_heap::{Heap, SharedHeap, WorldStop};
 use mt_process::{DropCause, FaultCompletion, Process};
 
 use crate::placeholders::global_names;
+use crate::reshaping::Changed;
 use crate::runtime::rt_bytes;
 use crate::{Interpreter, Step, VmError};
 
@@ -134,6 +133,17 @@ impl VariableLists {
 
     fn read<R>(&self, f: impl FnOnce(&HashMap<ClassIndex, Entries>) -> R) -> R {
         f(&self.0.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// For the tests: what each entry of `class`'s list was called, and the places of its variable.
+    #[cfg(debug_assertions)]
+    pub(crate) fn entries_of(&self, class: ClassIndex) -> Vec<(Var, Vec<(ClassIndex, u32)>)> {
+        self.read(|lists| {
+            let entries = lists.get(&class).into_iter().flatten().flatten();
+            entries
+                .map(|entry| (entry.called.clone(), entry.places.clone()))
+                .collect()
+        })
     }
 
     fn write(&self, lists: HashMap<ClassIndex, Entries>) {
@@ -206,8 +216,9 @@ pub(crate) struct PreparedCode {
     /// Where the code objects given lie in the scratch, `count` of them, each once.
     first: usize,
     count: usize,
-    /// For each that changes, its place in the scratch and that of its new bytecodes.
-    changed: Vec<(usize, usize)>,
+    /// For each that changes, its place in the scratch, that of its new bytecodes, and the class that
+    /// it was compiled for.
+    changed: Vec<(usize, usize, ClassIndex)>,
     /// Every class's list after the change.
     lists: HashMap<ClassIndex, Entries>,
 }
@@ -231,14 +242,36 @@ impl PreparedCode {
         &interp.scratch[self.first..self.first + self.count]
     }
 
-    /// How many code objects get new bytecodes.
-    pub(crate) fn changed(&self) -> usize {
-        self.changed.len()
+    /// How many code objects of each class get new bytecodes.
+    pub(crate) fn by_class(&self) -> HashMap<ClassIndex, usize> {
+        let mut counts = HashMap::new();
+        for (_, _, class) in &self.changed {
+            *counts.entry(*class).or_default() += 1;
+        }
+        counts
+    }
+
+    /// What the tests want to know, in the stop, before anything is stored.
+    pub(crate) fn counts(
+        &self,
+        interp: &Interpreter,
+        stop: &WorldStop<'_>,
+        plan: &ReshapePlan,
+    ) -> Changed {
+        let is_frozen = |code: usize| stop.in_frozen_region(interp.scratch[code]);
+        let changed = self.changed.iter();
+        Changed {
+            code: self.count,
+            renumbered: self.changed.len(),
+            frozen: changed.filter(|&&(code, ..)| is_frozen(code)).count(),
+            elsewhere: self.count.saturating_sub(interp.code_of(stop, plan).len()),
+            instances: 0,
+        }
     }
 }
 
 /// The map of the affected class `class` where a number in its code changes.
-fn moving(plan: &ReshapePlan, class: ClassIndex) -> Option<&SlotMap> {
+pub(crate) fn moving(plan: &ReshapePlan, class: ClassIndex) -> Option<&SlotMap> {
     plan.map(class).filter(|map| map.moves_numbers())
 }
 
@@ -336,22 +369,80 @@ impl Interpreter {
                     .class_of(heap, method)
                     .is_some_and(|class| moving(plan, class).is_some())
                 {
-                    code.push(method);
-                    let mut at = code.len() - 1;
-                    // The blocks are in the literal frames, each in that of the code around it.
-                    while at < code.len() {
-                        for k in method::LITERALS_START..heap.len(code[at]) {
-                            let literal = heap.slot(code[at], k);
-                            if self.is_runtime_block(heap, literal) {
-                                code.push(literal);
-                            }
-                        }
-                        at += 1;
-                    }
+                    self.push_with_blocks(heap, method, &mut code);
                 }
             }
         }
         code
+    }
+
+    /// Adds `method` and its blocks at every depth to `code`.
+    pub(crate) fn push_with_blocks(&self, heap: &Heap, method: Oop, code: &mut Vec<Oop>) {
+        let mut at = code.len();
+        code.push(method);
+        // The blocks are in the literal frames, each in that of the code around it.
+        while at < code.len() {
+            for k in method::LITERALS_START..heap.len(code[at]) {
+                let literal = heap.slot(code[at], k);
+                if self.is_runtime_block(heap, literal) {
+                    code.push(literal);
+                }
+            }
+            at += 1;
+        }
+    }
+
+    /// The methods of classes that somebody can edit, those that `is_bound` names, which use a
+    /// variable that the change `plan` takes from the class that they were compiled for, by the
+    /// numbers in their code; but for the methods that `is_replaced` says the change brings anew, by
+    /// class and selector. Each with the variables, as `(class, selector, names)`. No GC point.
+    pub(crate) fn uses_of_removed(
+        &self,
+        heap: &Heap,
+        plan: &ReshapePlan,
+        is_bound: &dyn Fn(ClassIndex) -> bool,
+        is_replaced: &dyn Fn(ClassIndex, Oop) -> bool,
+    ) -> Result<Vec<(ClassIndex, String, Vec<String>)>, VmError> {
+        let gone = |map: &SlotMap| (0..map.old_named()).any(|slot| map.named(slot) == To::Gone);
+        if !plan.maps().iter().any(gone) {
+            return Ok(Vec::new());
+        }
+        let reader = self.code_reader();
+        let mut uses = Vec::new();
+        for map in plan.maps().iter().filter(|map| map.moves_numbers()) {
+            let holder = map.class();
+            let Some(record) = heap.classes().get(holder).filter(|_| is_bound(holder)) else {
+                continue;
+            };
+            let Ok(Some(dictionary)) = MethodDictionary::of_class(heap, record.class_object) else {
+                continue;
+            };
+            for (selector, method) in dictionary.entries(heap) {
+                let map = reader.class_of(heap, method);
+                let Some(map) = map.and_then(|class| moving(plan, class)) else {
+                    continue;
+                };
+                if !gone(map) || is_replaced(holder, selector) {
+                    continue;
+                }
+                let mut code = Vec::new();
+                self.push_with_blocks(heap, method, &mut code);
+                let mut names = std::collections::BTreeSet::new();
+                for code in code {
+                    variables_used(self.bytecodes(heap, code)?, &mut |slot| {
+                        if slot < map.old_named() && map.named(slot) == To::Gone {
+                            names.insert(map.old_vars()[slot as usize].name.to_string());
+                        }
+                    });
+                }
+                if !names.is_empty() {
+                    let selector = String::from_utf8_lossy(rt_bytes(heap, selector)?).into_owned();
+                    uses.push((holder, selector, names.into_iter().collect()));
+                }
+            }
+        }
+        uses.sort();
+        Ok(uses)
     }
 
     /// Makes what the plan changes in `code`: the new bytecodes of each method and block in which a
@@ -406,7 +497,7 @@ impl Interpreter {
             }
         }
 
-        let mut renumbered: Vec<(usize, Vec<u8>)> = Vec::new();
+        let mut renumbered: Vec<(usize, ClassIndex, Vec<u8>)> = Vec::new();
         for (k, &(class, code)) in code.iter().enumerate() {
             let Some(map) = moving(plan, class) else {
                 continue;
@@ -425,7 +516,7 @@ impl Interpreter {
                         }
                     }
                 })?;
-            renumbered.extend(new.map(|new| (k, new)));
+            renumbered.extend(new.map(|new| (k, class, new)));
         }
 
         // From here on allocations: everything lies in the scratch, which is traced.
@@ -433,7 +524,7 @@ impl Interpreter {
         let count = code.len();
         self.scratch.extend(code.into_iter().map(|(_, code)| code));
         let mut changed = Vec::with_capacity(renumbered.len());
-        for (k, bytes) in renumbered {
+        for (k, class, bytes) in renumbered {
             // Outside every attempt and every local space, as the lowering allocates code.
             let new = self.new_byte_value_for(
                 heap,
@@ -445,7 +536,7 @@ impl Interpreter {
             );
             match new {
                 Ok(new) => {
-                    changed.push((first + k, self.scratch.len()));
+                    changed.push((first + k, self.scratch.len(), class));
                     self.scratch.push(new);
                 }
                 Err(error) => {
@@ -469,7 +560,7 @@ impl Interpreter {
     /// the code epoch.
     pub(crate) fn store_code(&self, stop: &mut WorldStop<'_>, prepared: &PreparedCode) {
         let mut frozen = Vec::new();
-        for &(code, bytecodes) in &prepared.changed {
+        for &(code, bytecodes, _) in &prepared.changed {
             let (code, bytecodes) = (self.scratch[code], self.scratch[bytecodes]);
             if stop.in_frozen_region(code) {
                 frozen.push((code, method::BYTECODES, bytecodes));
@@ -499,7 +590,7 @@ impl Interpreter {
         region.drop_code();
     }
 
-    fn bytecodes<'h>(&self, heap: &'h Heap, code: Oop) -> Result<&'h [u8], VmError> {
+    pub(crate) fn bytecodes<'h>(&self, heap: &'h Heap, code: Oop) -> Result<&'h [u8], VmError> {
         rt_bytes(heap, heap.slot(code, method::BYTECODES))
     }
 
@@ -587,232 +678,6 @@ impl Interpreter {
         .unwrap_or(Step::Error(VmError::MissingClass(
             global_names::FIELD_REMOVED,
         )))
-    }
-}
-
-/// Debug builds, for the tests: a whole change of class layouts as the event makes it, in a session
-/// of one worker, with the instances changed where they lie instead of copied. So a changed class
-/// keeps the number of its variables.
-#[cfg(debug_assertions)]
-pub mod by_hand {
-    use std::collections::{HashSet, VecDeque};
-
-    use mt_core::reshape::{LayoutChange, ReshapePlan, SlotMap};
-    use mt_heap::{AllocRequest, Roots, Visit, open_plan};
-
-    use super::*;
-
-    /// What a change went through.
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct Changed {
-        /// The code objects of the affected classes in the whole heap.
-        pub code: usize,
-        /// Those of them that got new bytecodes.
-        pub renumbered: usize,
-        /// Those with new bytecodes that lie in the frozen region.
-        pub frozen: usize,
-        /// The code that no dictionary led to.
-        pub elsewhere: usize,
-        /// The instances.
-        pub instances: usize,
-    }
-
-    /// Every object that the roots of `process` and `interp` reach. Nothing moves meanwhile.
-    fn reachable(interp: &mut Interpreter, heap: &Heap, process: &mut Process) -> Vec<Oop> {
-        let mut seen = HashSet::new();
-        let mut found = Vec::new();
-        let mut waiting = VecDeque::new();
-        let mut meet = |oop: Oop, waiting: &mut VecDeque<Oop>| {
-            if oop.is_reference() && seen.insert(oop.raw()) {
-                waiting.push_back(oop);
-            }
-        };
-        process.trace(Visit::Read, &mut |oop| meet(*oop, &mut waiting));
-        interp.trace(Visit::Read, &mut |oop| meet(*oop, &mut waiting));
-        for (_, record) in heap.classes().iter() {
-            meet(record.class_object, &mut waiting);
-        }
-        while let Some(oop) = waiting.pop_front() {
-            found.push(oop);
-            if heap.format(oop).holds_oops() {
-                (0..heap.len(oop)).for_each(|k| meet(heap.slot(oop, k), &mut waiting));
-            }
-        }
-        found
-    }
-
-    /// What the event does to the epochs, with no layout changed: every attempt that is open now
-    /// runs no further instruction.
-    pub fn move_layout_epoch(interp: &mut Interpreter) {
-        interp.bump_code_epoch();
-        let epoch = interp.code_epoch();
-        interp.world.layout_epoch.store(epoch, Ordering::Release);
-    }
-
-    /// Changes the layouts as `changes` says, one for every class at or below a changed one.
-    ///
-    /// # Panics
-    ///
-    /// Where the plan is refused, and where a class gets more variables or fewer.
-    pub fn change(
-        interp: &mut Interpreter,
-        heap: &mut Heap,
-        process: &mut Process,
-        changes: Vec<LayoutChange>,
-    ) -> Result<Changed, VmError> {
-        let maps = changes
-            .into_iter()
-            .map(|change| SlotMap::of(change).unwrap());
-        let plan = ReshapePlan::new(maps.collect(), heap.classes().len(), interp.code_epoch());
-        let plan = plan.unwrap();
-        let mark = interp.scratch.len();
-        // Each changed class's own names, before anything is changed.
-        for map in plan.maps() {
-            let own: Vec<&Var> = map
-                .new_vars()
-                .iter()
-                .filter(|var| var.declarer == map.class())
-                .collect();
-            let array = interp.require_class(well_known_classes::ARRAY)?;
-            let names = interp.alloc(
-                heap,
-                process,
-                AllocRequest::pointers(array, own.len()).with_tag(Tag::RUNTIME),
-            )?;
-            interp.scratch.push(names);
-            for (k, var) in own.into_iter().enumerate() {
-                let name = interp.intern(heap, process, var.name.as_bytes())?;
-                heap.set_slot(*interp.scratch.last().unwrap(), k, name);
-            }
-        }
-        let mut elsewhere = Vec::new();
-        loop {
-            let prepared = interp.scratch.len();
-            let mut code = interp.code_of(heap, &plan);
-            code.append(&mut elsewhere);
-            let new = interp.prepare_code(heap, process, &plan, code)?;
-            let mut stop = interp.stop_world(heap, process);
-            assert!(plan.still_holds(stop.classes().len(), interp.code_epoch()));
-            let all = reachable(interp, &stop, process);
-            let reader = interp.code_reader();
-            let found: Vec<Oop> = all
-                .iter()
-                .copied()
-                .filter(|oop| {
-                    reader
-                        .class_of(&stop, *oop)
-                        .is_some_and(|class| moving(&plan, class).is_some())
-                })
-                .collect();
-            elsewhere = new.missing(interp, &found);
-            if !elsewhere.is_empty() {
-                drop(stop);
-                interp.scratch.truncate(prepared);
-                continue;
-            }
-            let dictionaries = interp.code_of(&stop, &plan).len();
-            let mut changed = Changed {
-                code: found.len(),
-                renumbered: new.changed(),
-                elsewhere: found.len().saturating_sub(dictionaries),
-                frozen: new
-                    .changed
-                    .iter()
-                    .filter(|(code, _)| stop.in_frozen_region(interp.scratch[*code]))
-                    .count(),
-                instances: 0,
-            };
-            interp.store_code(&mut stop, &new);
-            {
-                let _open = open_plan::open(stop.shared(), &plan);
-                process.trace(Visit::Read, &mut |_| {});
-                interp.trace(Visit::Read, &mut |_| {});
-            }
-            for instance in all {
-                let Some(map) = plan.map(stop.class_index(instance)) else {
-                    continue;
-                };
-                changed.instances += 1;
-                let was: Vec<Oop> = (0..stop.len(instance))
-                    .map(|k| stop.slot(instance, k))
-                    .collect();
-                assert_eq!(map.len(was.len()), was.len(), "{instance:?} keeps its size");
-                for (new, old) in map.from().iter().enumerate() {
-                    let value = old.map_or(interp.nil, |old| was[old as usize]);
-                    stop.set_slot(instance, new, value);
-                }
-            }
-            for (k, map) in plan.maps().iter().enumerate() {
-                let mut record = stop.classes().get(map.class()).unwrap();
-                let names = interp.scratch[mark + k];
-                stop.set_slot(
-                    record.class_object,
-                    class_object::INSTANCE_VARIABLE_NAMES,
-                    names,
-                );
-                record.instance_size = map.new_named();
-                stop.classes_mut().set(map.class(), record).unwrap();
-            }
-            interp.drop_compiled(&mut stop);
-            interp.bump_code_epoch();
-            drop(stop);
-            interp.scratch.truncate(mark);
-            return Ok(changed);
-        }
-    }
-
-    /// The class `name`, by the class table alone.
-    fn class_named(heap: &Heap, name: &str) -> ClassIndex {
-        let mut classes = heap.classes().iter();
-        let is_it = |oop: Oop| oop.is_reference() && heap.bytes(oop) == name.as_bytes();
-        classes
-            .find(|(_, record)| is_it(record.name_symbol))
-            .unwrap()
-            .0
-    }
-
-    /// The class `name`, its superclass and its whole layout, as they are now.
-    pub fn layout(heap: &Heap, name: &str) -> (ClassIndex, Option<ClassIndex>, Vec<Var>) {
-        let class = class_named(heap, name);
-        let mut line = vec![class];
-        while let Some(above) = heap.classes().get(line[line.len() - 1]).unwrap().superclass {
-            line.push(above);
-        }
-        let mut vars = Vec::new();
-        for class in line.iter().rev() {
-            let object = heap.classes().get(*class).unwrap().class_object;
-            let names = heap.slot(object, class_object::INSTANCE_VARIABLE_NAMES);
-            if names != heap.nil() {
-                for k in 0..heap.len(names) {
-                    let name = String::from_utf8_lossy(heap.bytes(heap.slot(names, k)));
-                    vars.push(Var::new(*class, name.as_ref()));
-                }
-            }
-        }
-        (class, line.get(1).copied(), vars)
-    }
-
-    /// The variables that the code compiled for `name` goes to by an entry, free entries left out:
-    /// what each was called, and what it is called in each class that has it, as `name of
-    /// declarer`.
-    pub fn entries(interp: &Interpreter, heap: &Heap, name: &str) -> Vec<Vec<String>> {
-        let name_of = |class: ClassIndex| {
-            let name = heap.classes().get(class).unwrap().name_symbol;
-            String::from_utf8_lossy(heap.bytes(name)).into_owned()
-        };
-        let text = |var: &Var| format!("{} of {}", var.name, name_of(var.declarer));
-        let class = class_named(heap, name);
-        interp.world.variable_lists.read(|lists| {
-            let entries = lists.get(&class).into_iter().flatten().flatten();
-            let texts = entries.map(|entry| {
-                let places = entry.places.iter().map(|&(class, slot)| {
-                    let (_, _, layout) = layout(heap, &name_of(class));
-                    text(&layout[slot as usize])
-                });
-                std::iter::once(text(&entry.called)).chain(places).collect()
-            });
-            texts.collect()
-        })
     }
 }
 

@@ -6031,10 +6031,9 @@ group = "Value evolution"
 text = "a named instance variable removed while it holds, in a member of a sealed unit, a reference that the recipient does not admit: the transfer of the unit, rejected with `BoundaryViolation` before the modification, being accepted after it"
 source = "spec/foundation_specification.md:15363"
 class = "B"
-stage = 10
-awaits = "layout change of existing instances"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Schemas.ConformanceLayoutChangeTest>>testARemovedVariableTakesItsReferenceAway"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-595"
@@ -6042,10 +6041,9 @@ group = "Value evolution"
 text = "an activation that was entered before a modification removed a named instance variable: its access to that field signaling `FieldRemoved` before effect, and its accesses to the retained fields proceeding"
 source = "spec/foundation_specification.md:15364"
 class = "B"
-stage = 10
-awaits = "layout change of existing instances"
-tests = []
-status = "missing"
+stage = 1
+tests = ["Conformance-Schemas.ConformanceLayoutChangeTest>>testAnActivationLosesTheRemovedFieldAlone"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-596"

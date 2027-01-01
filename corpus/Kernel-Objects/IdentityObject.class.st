@@ -138,10 +138,9 @@ IdentityObject >> deepCopyInto: copies [
 { #category : #copying }
 IdentityObject >> deepCopySlotsIn: copies [
 	"Replace each of my named slots, and my indexed slots when they hold objects, by what copies
-	answers for the object it holds (DeepCopies >> copyOf:inSlot:of:, copyOf:inElement:of:): its deep
-	copy. Each of the two parts is numbered from 1."
-	1 to: self class instSize do: [ :index |
-		self instVarAt: index put: (copies copyOf: (self instVarAt: index) inSlot: index of: self) ].
+	answers for the object it holds (DeepCopies >> copyOf:inVariable:of:, copyOf:inElement:of:): its
+	deep copy."
+	self deepCopyNamedSlotsAfter: nil in: copies.
 	(self class instanceShape == #pointers) ifTrue: [
 		1 to: self basicSize do: [ :index |
 			self
@@ -151,12 +150,21 @@ IdentityObject >> deepCopySlotsIn: copies [
 
 { #category : #copying }
 IdentityObject >> deepCopyNamedSlotsAfter: aClass in: copies [
-	"Replace each of my named slots past aClass's by what copies answers for the object it holds
-	(DeepCopies >> copyOf:inSlot:of:), numbered as deepCopySlotsIn: numbers them: the slots a
-	subclass of aClass adds, when aClass rebuilds its own state in its deepCopyInto: (the hashed
-	collections, the weak ones, Bag) rather than copying it slot by slot. Sent to a copy."
-	aClass instSize + 1 to: self class instSize do: [ :index |
-		self instVarAt: index put: (copies copyOf: (self instVarAt: index) inSlot: index of: self) ]
+	"Replace each of my named slots past aClass's, all for nil, by what copies answers for the object
+	it holds (DeepCopies >> copyOf:inVariable:of:): the slots a subclass of aClass adds, when aClass
+	rebuilds its own state in its deepCopyInto: (the hashed collections, the weak ones, Bag) rather
+	than copying it slot by slot. Sent to a copy. I go by the names, for while the copies are made a
+	change of my class's variables (§28.3) may give them other numbers; one that is removed meanwhile
+	is left out, and one that is added holds nil."
+	| names |
+	names := self class allInstanceVariableNames.
+	(aClass isNil ifTrue: [ 1 ] ifFalse: [ aClass instSize + 1 ]) to: names size do: [ :index |
+		| name |
+		name := names at: index.
+		self
+			basicInstVarNamed: name
+			at: index
+			put: (copies copyOf: (self basicInstVarNamed: name at: index) inVariable: name of: self) ]
 ]
 
 { #category : #accessing }

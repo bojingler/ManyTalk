@@ -264,41 +264,19 @@ pub(crate) fn is_kind_of(
     Ok(false)
 }
 
-/// The 0-based slot index of the instance variable `name` of `class` (a class object), looking
-/// through the superclass chain in layout order; `None` when the class has no such variable.
-/// Reads class metadata only (untracked, ADR-019 C.9, B.10).
+/// The 0-based slot index of the instance variable `name` of `class` (a class object); `None` when the
+/// class has no such variable. Reads class metadata only (untracked, ADR-019 C.9, B.10).
 pub(crate) fn slot_index_of(
     interp: &Interpreter,
     heap: &Heap,
     class: Oop,
     name: Oop,
 ) -> Result<Option<usize>, VmError> {
-    let mut chain = Vec::new();
-    let mut c = class;
-    while !is_nil(interp, c) {
-        chain.push(c);
-        c = rt_slot(heap, c, class_object::SUPERCLASS)?;
-    }
-    let wanted = if name.is_reference() && heap.format(name) == Format::Bytes {
-        heap.bytes(name).to_vec()
-    } else {
+    if !name.is_reference() || heap.format(name) != Format::Bytes {
         return Ok(None);
-    };
-    let mut index = 0usize;
-    for &c in chain.iter().rev() {
-        let names = rt_slot(heap, c, class_object::INSTANCE_VARIABLE_NAMES)?;
-        if is_nil(interp, names) {
-            continue;
-        }
-        for i in 0..heap.len(names) {
-            let n = rt_slot(heap, names, i)?;
-            if symbol_is(heap, n, &wanted) {
-                return Ok(Some(index));
-            }
-            index += 1;
-        }
     }
-    Ok(None)
+    let class = interp.class_index_of_class(heap, class)?;
+    Ok(interp.slot_of_variable(heap, class, heap.bytes(name), None))
 }
 
 /// Whether `oop` is an instance of the well-known class at `position`.

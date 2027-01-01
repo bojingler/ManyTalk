@@ -116,6 +116,12 @@ DeepCopies >> copyOf: anObject inSlot: index of: aCopy [
 ]
 
 { #category : #walking }
+DeepCopies >> copyOf: anObject inVariable: aSymbol of: aCopy [
+	"As copyOf:inSlot:of:, for the instance variable aSymbol of aCopy."
+	^ self copyOf: anObject as: #slot extra: aSymbol in: aCopy
+]
+
+{ #category : #walking }
 DeepCopies >> copyOf: anObject inElement: index of: aCopy [
 	"As copyOf:inSlot:of:, for the indexed slot index of aCopy (basicAt:), recorded as { aCopy. #slot.
 	anObject. index }."

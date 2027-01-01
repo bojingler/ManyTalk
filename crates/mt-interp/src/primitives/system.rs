@@ -820,6 +820,22 @@ pub fn compiler_evaluate(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // The numbers of the compiler, or its reader, are those of the declared order.
+    #[cfg(feature = "reshape-stress")]
+    let _declared = {
+        let class = interp.class_of_code_or_scope(
+            heap,
+            interp.class_of(
+                heap,
+                if call.arity > 1 {
+                    call.arg(process, 1)
+                } else {
+                    interp.nil
+                },
+            )?,
+        );
+        class.and_then(|class| interp.in_declared_order(heap, process, Some(class)))
+    };
     let source = call.arg(process, 0);
     if !interp.is_instance_of_well_known(heap, source, well_known_classes::STRING)
         || process.txn.is_some()
@@ -896,6 +912,12 @@ pub fn compiler_compile(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // The numbers of the compiler, or its reader, are those of the declared order.
+    #[cfg(feature = "reshape-stress")]
+    let _declared = {
+        let class = interp.class_of_code_or_scope(heap, call.arg(process, 1));
+        class.and_then(|class| interp.in_declared_order(heap, process, Some(class)))
+    };
     let source = call.arg(process, 0);
     let scope = call.arg(process, 1);
     let category = call.arg(process, 2);
@@ -2199,8 +2221,14 @@ pub fn class_define(
     if !super::code_change_permitted(interp, heap, process, call) {
         return Ok(PrimResult::Fail);
     }
+    if process.txn.is_some() {
+        return Ok(PrimResult::Fail);
+    }
+    // The superclass's layout is read by its names.
+    #[cfg(feature = "reshape-stress")]
+    let _declared = interp.in_declared_order(heap, process, None);
     let definition = call.arg(process, 0);
-    if process.txn.is_some() || !is_array(interp, heap, definition) {
+    if !is_array(interp, heap, definition) {
         return Ok(PrimResult::Fail);
     }
     if let Some(refused) = authorize_definition_reads(interp, heap, process, call, definition, None)

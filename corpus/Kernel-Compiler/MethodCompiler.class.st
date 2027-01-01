@@ -71,14 +71,17 @@ MethodCompiler class >> compile: aString in: aBehavior classified: aSymbolOrNil 
 	or a metaclass CompilationError as Compiler's primitive fallback words it; code modification,
 	refused before effect inside a transaction and in a write-once rule (§4.9.5) — before compiling, as the Rust path's effect gate
 	refuses even a source that does not compile. ADR-019 H.1."
-	| model |
+	| model epoch |
 	Transaction restrictsEffects ifTrue: [
 		^ TransactionEffectError signal: '#compile:in:classified: inside a transaction or the initialization rule of a write-once binding: code is not changed there (§28.3), so nothing was compiled; compile it afterwards' ].
 	(aString isString and: [ aString isSymbol not and: [ Behavior isClass: aBehavior ] ])
 		ifFalse: [ ^ CompilationError signal: 'cannot compile: ' , aString printString ].
+	epoch := RuntimeDiagnostics layoutEpoch.
 	model := [ self modelFor: aString in: aBehavior ] on: CompileError do: [ :error |
 		^ CompilationError signal: (self compilationErrorTextOf: error source: aString in: aBehavior) ].
-	^ model privateAssembleIn: aBehavior source: aString category: aSymbolOrNil
+	"The model names instance variables by their numbers: where these have changed before it is assembled, it is compiled again."
+	^ (model privateAssembleIn: aBehavior source: aString category: aSymbolOrNil since: epoch)
+		ifNil: [ self compile: aString in: aBehavior classified: aSymbolOrNil ]
 ]
 
 { #category : #compiling }

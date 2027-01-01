@@ -1491,7 +1491,9 @@ pub(crate) fn temporary_footprints(
                         "no such named slot (§4.23.4: every location exists)",
                     ));
                 }
-                spans.push((NAMED_SLOTS_U32 + (k - 1) as u32, 1, k, 1));
+                let class = heap.class_index(object);
+                let slot = interp.slot_of_number(heap, class, (k - 1) as usize);
+                spans.push((NAMED_SLOTS_U32 + slot as u32, 1, k, 1));
             }
         }
         Ok(spans)

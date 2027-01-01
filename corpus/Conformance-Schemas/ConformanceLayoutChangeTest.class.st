@@ -1,12 +1,9 @@
 "Conformance tests of the change of an identity class's instance variables while instances exist (spec
-§28.3, 'Layout modification of identity classes'; rows F-34.3-591 to F-34.3-593, F-34.3-596 and
+§28.3, 'Layout modification of identity classes'; rows F-34.3-591 to F-34.3-596 and
 F-34.3-248). Each test defines a class of its own name in this package, makes instances of it where the
 row wants them, changes the class with Behavior primReshape: and removes it. The class has an
 instance variable alpha and, behind it, whatever the test adds; it counts in made how often its
-initialize has run, so that a test sees whether a change ran code of an instance.
-
-What the rows say of a removed variable (F-34.3-594, F-34.3-595) waits until the change moves slot
-numbers."
+initialize has run, so that a test sees whether a change ran code of an instance."
 Class {
 	#name : #ConformanceLayoutChangeTest,
 	#superclass : #TestCase,
@@ -52,6 +49,20 @@ ConformanceLayoutChangeTest class >> add: aVariable to: aClass [
 	PackageManager apply: (MethodSave behavior: aClass source: aVariable , ': anObject
 	' , aVariable , ' := anObject' category: 'accessing').
 	^ answer
+]
+
+{ #category : #fixtures }
+ConformanceLayoutChangeTest class >> remove: aVariable from: aClass methods: sources [
+	"Remove the instance variable and the accessors that add:to: made, with the methods sources in place
+	of those that used it. Answers what the change says of each class."
+	| epoch |
+	(Array with: aVariable asSymbol with: (aVariable , ':') asSymbol) do: [ :each |
+		PackageManager apply: (MethodRemoval behavior: aClass selector: each) ].
+	epoch := RuntimeDiagnostics layoutEpoch.
+	^ Behavior primReshape: {
+		#classes -> { { aClass. aClass instanceVariableNames reject: [ :each | each asString = aVariable ] } }.
+		#methods -> (sources collect: [ :each | { aClass. MethodCompiler modelFor: each in: aClass. each. #accessing } ]) asArray.
+		#layoutEpoch -> epoch }
 ]
 
 { #category : #fixtures }
@@ -216,6 +227,89 @@ ConformanceLayoutChangeTest >> testMembersOfASealedUnitAndOfOneInEscrow [
 		first perform: #beta: with: 1.
 		second perform: #beta: with: 2.
 		self assert: { 1. 2 } equals: { first perform: #beta. second perform: #beta } ]
+]
+
+{ #category : #tests }
+ConformanceLayoutChangeTest >> testARemovedVariableTakesItsReferenceAway [
+	<conforms: 'F-34.3-594'>
+	"§28.3, 'Transfer validation': an acceptance examines an instance with the layout that is current at
+	the acceptance, and a modification before it 'can make a transfer acceptable that would have been
+	rejected, by removing the field that held an inadmissible reference'. A member of a sealed unit
+	holds in beta an object of the sender, which an actor may not receive. What only the variable
+	reached is unreachable from the event on (§4.12.4)."
+	self with: #normal do: [ :class |
+		| region member unit envelope actor held |
+		self class add: 'beta' to: class.
+		region := OwnedRegion create.
+		member := region allocateDuring: [ class new alpha: #moves; yourself ].
+		held := WeakArray new: 1.
+		held at: 1 put: (OrderedCollection with: #private).
+		member perform: #beta: with: (held at: 1).
+		unit := TransferUnit define: region.
+		envelope := TransferResult root: member unit: unit.
+		actor := Actor spawn: class.
+		self should: [ (actor reference request: #alpha: with: envelope) value ] raise: BoundaryViolation.
+		self assert: unit isSealed.
+		self class remove: 'beta' from: class methods: #().
+		self assert: #moves equals: member alpha.
+		(actor reference request: #alpha: with: envelope) value.
+		self should: [ member alpha ] raise: OwnershipError.
+		RuntimeDiagnostics collectGarbage.
+		self assert: nil equals: (held at: 1).
+		actor close ]
+]
+
+{ #category : #tests }
+ConformanceLayoutChangeTest >> testAnActivationLosesTheRemovedFieldAlone [
+	<conforms: 'F-34.3-595'>
+	"§28.3, 'Activations entered before the event': a method that the modification replaces 'remains the
+	code of the activations that were entered with it ... An access to a retained field proceeds. An
+	access to a removed field signals FieldRemoved in the activation, before effect'. The activation
+	has read beta, which lies before gamma, and a block of it has read it too. Whoever sends the message
+	afterwards runs the new method."
+	self with: #normal do: [ :class |
+		| instance script var task source |
+		self class add: 'beta' to: class.
+		self class add: 'gamma' to: class.
+		source := 'use: aBlock
+	| log read try |
+	log := OrderedCollection new.
+	try := [ :block | block on: FieldRemoved do: [ :e | e return: #removed ] ].
+	read := [ beta ].
+	log add: beta; add: read value; add: gamma.
+	aBlock value.
+	log add: (try value: [ beta ]); add: (try value: read); add: (try value: [ beta := gamma := #lost ]).
+	log add: gamma; add: alpha.
+	gamma := #stored.
+	log add: gamma; add: (alpha := alpha + 1).
+	^ log asArray'.
+		PackageManager apply: (MethodSave behavior: class source: source category: 'accessing').
+		instance := class new alpha: 1; yourself.
+		instance perform: #beta: with: 2.
+		instance perform: #gamma: with: 3.
+		script := ScheduleScript named: #layoutChangeUnderAnActivation.
+		script checkpoint: #read595.
+		script checkpoint: #changes595.
+		script checkpoint: #changed595.
+		script checkpoint: #goesOn595.
+		script order: #read595 before: #changes595.
+		script order: #changed595 before: #goesOn595.
+		self runSchedule: script during: [
+			task := Task execute: [
+				| own |
+				own := class new alpha: 1; yourself.
+				own perform: #beta: with: 2.
+				own perform: #gamma: with: 3.
+				(own perform: #use: with: [ Checkpoint reach: #read595. Checkpoint reach: #goesOn595 ]) printString ].
+			Checkpoint reach: #changes595.
+			self class remove: 'beta' from: class methods: #('use: aBlock
+	^ #replaced').
+			Checkpoint reach: #changed595.
+			"The store into gamma beside the refused one into beta had happened before it."
+			self assert: '#(2 2 3 #removed #removed #removed #lost 1 #stored 2)' equals: task observation value ].
+		self assert: #replaced equals: (instance perform: #use: with: nil).
+		self assert: 3 equals: (instance perform: #gamma).
+		self assert: 1 equals: instance alpha ]
 ]
 
 { #category : #tests }

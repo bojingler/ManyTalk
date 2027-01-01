@@ -3015,6 +3015,26 @@ impl AuthorityTables {
         }
     }
 
+    /// Gives the valid range `id` another first slot, in its record and in the index.
+    pub(crate) fn move_range(&mut self, id: FootprintId, to: u32) {
+        self.unindex_range(id);
+        let Some(record) = self.footprints.get_mut(&id.0) else {
+            return;
+        };
+        let FootprintKind::Range {
+            object_hash,
+            ref mut first,
+            len,
+            ..
+        } = record.kind
+        else {
+            return;
+        };
+        *first = to;
+        let ranges = self.ranges.entry(record.region.0).or_default();
+        ranges.insert((object_hash, to, id.0), len);
+    }
+
     /// Unregisters `id` on behalf of `principal` (§4.13.5): `OwnershipError` for a non-owner, or for
     /// a range of a shared storage for anyone but the storage's manager (§4.14.1),
     /// `InvalidFootprint` for an unknown, already invalid, union or whole-region footprint,

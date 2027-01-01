@@ -250,7 +250,7 @@ to 64 slots ascending and a larger table in seven lanes, slots 1, 8, 15 and so o
   runs, no freeze. The audit read the rows in the census's ranking (WS-GC3: the administrator's
   recorded MCP sequence and the image suite) and gave 77 rows `Safe` (78 with WS-Y3's
   `collectLocalGarbage`, 125 with WS-Y3b's reads of the suite's hottest freezes, 126 with WS-RG's
-  `allocationDomainAdmits`, 140 with fourteen of TESSERA's (ADR-T01, table F and B.4); `Handover` for
+  `allocationDomainAdmits`, 140 with fourteen of TESSERA's (ADR-T01, table F and B.4), 142 with the two accesses by name of WS-LY5; `Handover` for
   `childCreate`, `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate` and
   `regionCreate`)
   and 2 `EscapeArgs` (`actorSend`, `sharedAtPut`), each with the reason its code gives in
@@ -424,13 +424,16 @@ One change may carry several classes, methods compiled for the new layout, and h
 1. **Before the stop** the plan is made for every class at or below a changed one. The class table says
    which these are, so classes that no name is bound to are among them: a removed one, a retired version,
    one whose definition was given up. What the change may not do is refused here. Then everything is allocated: lists of names,
-   methods, larger dictionaries, bindings.
+   methods, larger dictionaries, bindings, and new bytecodes for all code whose slot numbers move
+   ([part 2](syntax-sources-image.md)).
 2. **In a clean stop** ([part 5](heap-and-collector.md#collection-rounds)) the plan is made again if code has changed
    meanwhile, and the rest compared: room in the dictionaries, the updated classes. Then the walk counts, and the heap's room is tested.
-   Where it isn't enough, the event collects once and asks again.
-3. **The stores**: methods, headers, names, class records.
+   Where it isn't enough, the event collects once and asks again. If the walk finds code that nobody had prepared, the event begins
+   again with it.
+3. **The stores**: methods, headers, names, class records, the renumbered bytecodes. All machine code goes.
 4. **Every root is visited** with the plan open. The undo logs of open attempts ([part 6](transactions.md#conflicts-and-retry))
    and the grants over named variables ([part 3](ownership-and-authority.md)) take their new numbers.
+   Temporary footprints over named variables follow them.
 5. **The copy** gives the instances their new shape and counts them.
 6. Every cached verdict on authority goes, and the code epoch advances. It is the **layout epoch** from now on
    (`Interpreter::layout_epoch`): an attempt that began before it runs no further instruction.
@@ -440,11 +443,23 @@ If another change came in between, it is refused with `CodeChangeConflict`, and 
 
 **What is refused**, always before any effect: value classes; classes of protected objects, blocks and contexts
 and those below them; remote objects, whose homes and replicas would hold different layouts; every class of the kernel's packages,
-which is stricter than §28.3; a class with an escape schema; a name twice in one layout. Today also each change that would move
-a number: a variable that is removed or not added behind all others, and one added where a class below has variables of its own.
+which is stricter than §28.3; a class with an escape schema; a name twice in one layout. A removal is refused as long as a
+bound method uses the variable and the change doesn't bring that method anew. And a change that takes one variable away
+and brings another has to say (`#renamed`) whether they are the same.
+
+**Who knows a variable by its number** finds the same one afterwards, or is asked to begin again:
+
+| Who | How |
+|---|---|
+| methods, blocks, frames that run | renumbered in the event; an access to a removed variable signals `FieldRemoved` |
+| undo logs, grants, temporary footprints | translated in the event; a grant over a removed variable covers nothing |
+| machine code, inline caches | dropped |
+| `instVarNamed:`, deep copies, the inspector | look the name up at each access, in one step with it |
+| a compiler at work | the layout epoch under which it read the class is compared when its method is made |
+| `instVarAt:` in a loop | nobody: it sees what is there at that moment |
 
 **The layout stress** (`mt_interp::reshape_stress`, a test build) makes such events all the time while the image's own tests
-run, with a variable that no program sees ([development.md](../../maintain/development.md)).
+run: the variables in another order, and some that no program sees ([development.md](../../maintain/development.md)).
 
 ## The §34.4 baseline
 

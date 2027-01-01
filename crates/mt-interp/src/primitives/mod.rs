@@ -1934,6 +1934,29 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         exceptions::exception_is_nested,
     ),
+    // What a change of a class's variables has to bring anew (§28.3).
+    entry(
+        "methodsUsingInstanceVariables",
+        E::ImmutableRead,
+        layouts::methods_using_variables,
+    ),
+    // §28.1, §28.3 (slice WS-LY5): a variable found by its name and read or written in one step.
+    entry(
+        "instVarNamed",
+        E::ManagedReadWrite,
+        objects::inst_var_named::<Plain>,
+    )
+    .in_attempt(objects::inst_var_named::<InAttempt>)
+    .speculative(objects::inst_var_named::<Speculative>)
+    .safe(),
+    entry(
+        "instVarNamedPut",
+        E::ManagedReadWrite,
+        objects::inst_var_named_put::<Plain>,
+    )
+    .in_attempt(objects::inst_var_named_put::<InAttempt>)
+    .speculative(objects::inst_var_named_put::<Speculative>)
+    .safe(),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -1973,6 +1996,10 @@ pub static LOW_LATENCY_FUNS: &[(&str, PrimFn)] = &[
     ("basicNewSize", objects::basic_new_size::<PlainLowLatency>),
     ("shallowCopy", objects::shallow_copy::<PlainLowLatency>),
     ("instVarAtPut", objects::inst_var_at_put::<PlainLowLatency>),
+    (
+        "instVarNamedPut",
+        objects::inst_var_named_put::<PlainLowLatency>,
+    ),
     ("basicAtPut", objects::basic_at_put::<PlainLowLatency>),
     (
         "stringBuilderNextPut",
@@ -2583,8 +2610,9 @@ mod tests {
         }
         // 70 since WS-L1.1; slice WS-K76's three reads of the globals and the class list; without
         // `identityEqual` and `identityHash`, which the runtime answers itself (§1.7.4);
-        // `numberAsFloat`; and of TESSERA's (ADR-T01 F) H9's two, H6's one, H11's two and H8's one.
-        assert_eq!(with_column, 78, "the third column of the kernel table");
+        // `numberAsFloat`; of TESSERA's (ADR-T01 F) H9's two, H6's one, H11's two and H8's one; and
+        // the two accesses to a variable by its name (§28.1).
+        assert_eq!(with_column, 80, "the third column of the kernel table");
         let object_id = PRIMITIVES
             .iter()
             .find(|e| e.name == "objectId")
@@ -2904,7 +2932,9 @@ mod tests {
             + 1
             + 1
             // The event of a changed class layout and its epoch (§28.3; WS-LY3).
-            + 2;
+            + 2
+            // A variable read and written by its name, and who uses one (§28.1, §28.3; WS-LY5).
+            + 3;
         const FLOAT_BYTES_ROWS: usize = 2;
         const STAND_IN_ROWS: usize = 3;
         const RESIDENT_ROWS: usize = 1;
@@ -3058,7 +3088,9 @@ mod tests {
                 "contextTempAtPut",
                 "exceptionSignal",
                 "globalAt",
-                "globalBoundClasses"
+                "globalBoundClasses",
+                "instVarNamed",
+                "instVarNamedPut"
             ]
         );
         assert_eq!(TxClass::of(E::Diagnostics), TxClass::Diagnostic);

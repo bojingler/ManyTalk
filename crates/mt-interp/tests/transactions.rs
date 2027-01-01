@@ -4110,6 +4110,57 @@ fn the_reader_of_a_fatal_report_is_not_held_up_when_the_transaction_ran_alone() 
     }
 }
 
+/// §28.3, §27.2: no code of an attempt calls the host, but a process that ends fatally reports it before
+/// its attempt is undone. While that report waits for its reader, the class of an object that the
+/// attempt has written changes: the undoing finds each variable where it is then.
+#[test]
+fn a_layout_changes_while_an_attempt_waits_for_its_report() {
+    for workers in [2, 4] {
+        let (mut s, pool) = open_parallel_with(workers, |sched, transcript| {
+            Box::new(WaitingHost {
+                sched: Arc::clone(sched),
+                transcript: Arc::clone(transcript),
+                until: "changed",
+            })
+        });
+        s.sched.clear_trace();
+        let kept = s.int(
+            "| region own shared request task | \
+             region := OwnedRegion create. \
+             own := region allocateDuring: [ ConformanceGraphNode basicNew instVarNamed: #payload put: 7; \
+               instVarNamed: #link put: 8; yourself ]. \
+             shared := SharedRegion create allocateDuring: [ ConformanceGraphNode basicNew \
+               instVarNamed: #payload put: 5; instVarNamed: #link put: 6; yourself ]. \
+             task := Task execute: [ \
+               ConformanceProgressTest waitForPass: #hostWaits. \
+               Behavior primReshape: { \
+                 #layoutEpoch -> RuntimeDiagnostics layoutEpoch. \
+                 #classes -> { { ConformanceGraphNode. #(#link #between #children #payload) } } }. \
+               ConformanceProgressTest note: #changed ]. \
+             request := BorrowRequest exclusive: (region registerSubregionContaining: { own }). \
+             [ TaskScope run: [ :scope | \
+                 scope \
+                   fork: [ Transaction atomic: [ \
+                     own instVarNamed: #payload put: 70. own instVarNamed: #link put: 80. \
+                     shared instVarNamed: #payload put: 50. shared instVarNamed: #link put: 60. \
+                     Array new: 300000000 ] ] \
+                   under: request ] ] on: Error do: [ :e | nil ]. \
+             task observation value. \
+             ({ own. shared } inject: 0 into: [ :sum :each | \
+               (sum * 100) + ((each instVarNamed: #payload) * 10) + (each instVarNamed: #link) ]) * 10 \
+                 + (own instVarAt: 1)",
+        );
+        drop(pool);
+        let transcript = s.transcript.lock().unwrap();
+        assert!(
+            transcript.contains("fatal interpreter error"),
+            "{transcript}"
+        );
+        assert!(!transcript.contains("for ever"), "{transcript}");
+        assert_eq!(kept, 78_568, "{workers} workers");
+    }
+}
+
 /// §16.8.2: the first element of a `parallelDo:` ends fatally, and what settles it waits for its own
 /// child. The driver that ran it starts none of the other elements beside the transaction.
 #[test]

@@ -199,7 +199,7 @@ pub mod level0_trace;
 pub use level0::Level0Form;
 #[cfg(debug_assertions)]
 #[doc(hidden)]
-pub use renumbering::by_hand as layouts_by_hand;
+pub use reshaping::by_hand as layouts_by_hand;
 pub mod local_grants;
 // ADR-037 (slice WS-Y3): the process-local young space's route, freezes, escapes and checks.
 mod local_route;

@@ -2,10 +2,12 @@
 //! image asks of the event ([`crate::reshaping`]), and the answer.
 
 use mt_bytecode::layout::method;
+use mt_bytecode::variables_used;
 use mt_core::layout::{class_object, well_known_classes};
 use mt_core::reshape::ClassAfter;
 use mt_core::{ClassIndex, Oop};
 use mt_heap::Heap;
+use mt_heap::method_dictionary::MethodDictionary;
 use mt_process::Process;
 
 use super::objects::{MethodGroup, protected_selector};
@@ -16,7 +18,7 @@ use super::system::{
 use super::{PrimCall, PrimResult};
 use crate::placeholders::global_names;
 use crate::reshaping::{LayoutRequest, ReshapeRefusal};
-use crate::runtime::{rt_slot, small};
+use crate::runtime::{rt_bytes, rt_slot, small};
 use crate::{Interpreter, VmError};
 
 type Out = Result<PrimResult, VmError>;
@@ -49,6 +51,88 @@ pub fn layout_epoch(
 ) -> Out {
     let epoch = interp.asked_layout_epoch().min(1 << 60) as i64;
     Ok(PrimResult::Return(small(epoch)))
+}
+
+/// `Behavior class >> methodsUsingInstanceVariables: someNames of: aClass` (§28.3; slice WS-LY5):
+/// which methods read or store the variables `someNames` that `aClass` itself declares, by the
+/// numbers in their code and in that of their blocks: what a change that takes one of them away, or
+/// gives it another name, has to bring anew. A flat `Array` of `behavior, selector, name` triples,
+/// a method once for each name, over the classes at and below `aClass`, bound to a name or not. Reads
+/// only, and no change of code comes in between. Fails for a class that is none or whose names are
+/// no Array of Symbols or Strings.
+pub fn methods_using_variables(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (names, class) = (call.arg(process, 0), call.arg(process, 1));
+    if let Some(refused) = authorize_definition_reads(interp, heap, process, call, names, None) {
+        return Ok(refused);
+    }
+    let Ok(names) = names_of(interp, heap, names, "names") else {
+        return Ok(PrimResult::Fail);
+    };
+    let Some(index) = interp
+        .recorded_behavior_index(heap, class)
+        .filter(|_| interp.is_class_object(heap, class))
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    let declared = rt_slot(heap, class, class_object::INSTANCE_VARIABLE_NAMES)?;
+    let mut wanted: Vec<(u32, Oop)> = Vec::new();
+    if declared.is_reference() && declared != interp.nil {
+        for k in 0..heap.len(declared) {
+            let name = heap.slot(declared, k);
+            let text = rt_bytes(heap, name)?;
+            if names.iter().any(|name| name.as_bytes() == text)
+                && let Some(slot) = interp.slot_of_variable(heap, index, text, None)
+            {
+                wanted.push((slot as u32, name));
+            }
+        }
+    }
+    let mark = interp.scratch.len();
+    let below = Interpreter::at_or_below(heap, &std::iter::once(index).collect());
+    let reader = interp.code_reader();
+    for &holder in below.iter().filter(|_| !wanted.is_empty()) {
+        let holder = interp.class_object(heap, holder)?;
+        let Ok(Some(dictionary)) = MethodDictionary::of_class(heap, holder) else {
+            continue;
+        };
+        for (selector, method) in dictionary.entries(heap) {
+            // One that was compiled for a class above has no number of this one's.
+            if !reader
+                .class_of(heap, method)
+                .is_some_and(|class| below.binary_search(&class).is_ok())
+            {
+                continue;
+            }
+            let (mut code, mut used) = (Vec::new(), vec![false; wanted.len()]);
+            interp.push_with_blocks(heap, method, &mut code);
+            for code in code {
+                variables_used(interp.bytecodes(heap, code)?, &mut |slot| {
+                    if let Some(k) = wanted.iter().position(|(wanted, _)| *wanted == slot) {
+                        used[k] = true;
+                    }
+                });
+            }
+            for (_, (_, name)) in used.iter().zip(&wanted).filter(|(used, _)| **used) {
+                interp.scratch.extend([holder, selector, *name]);
+            }
+        }
+    }
+    let count = interp.scratch.len() - mark;
+    let filled = interp
+        .new_array_to_fill(heap, process, count)
+        .and_then(|(result, rule)| {
+            for k in 0..count {
+                interp.fill_slot(heap, rule, result, k, interp.scratch[mark + k])?;
+            }
+            Ok(result)
+        });
+    interp.scratch.truncate(mark);
+    Ok(PrimResult::Return(filled?))
 }
 
 /// `Behavior class >> privateReshape: aLayoutChange` (§28.3, "Layout modification of identity
@@ -149,6 +233,10 @@ fn refused(
 ) -> Out {
     match refusal {
         ReshapeRefusal::Change(message) => invalid(interp, heap, process, call, message),
+        ReshapeRefusal::Uses(uses) => {
+            let message = uses_text(interp, heap, uses);
+            uncompiled(interp, heap, process, call, &message)
+        }
         ReshapeRefusal::Stale => interp.signal_from_primitive(
             heap,
             process,
@@ -307,6 +395,23 @@ fn uncompiled(
     interp.signal_from_primitive(heap, process, call, "CompilationError", message)
 }
 
+/// Which methods use a removed variable, one line each.
+fn uses_text(
+    interp: &Interpreter,
+    heap: &Heap,
+    uses: &[(ClassIndex, String, Vec<String>)],
+) -> String {
+    let uses = uses.iter().map(|(class, selector, variables)| {
+        let class = interp.name_of(heap, *class);
+        format!("{class}>>{selector} uses {}", variables.join(", "))
+    });
+    let uses: Vec<String> = uses.collect();
+    format!(
+        "methods use what the change removes, and it doesn't bring them anew:\n{}",
+        uses.join("\n")
+    )
+}
+
 fn parse(interp: &Interpreter, heap: &Heap, change: Oop) -> Result<Parsed, String> {
     let mut request = LayoutRequest::default();
     let mut methods = Vec::new();
@@ -345,9 +450,10 @@ fn parse(interp: &Interpreter, heap: &Heap, change: Oop) -> Result<Parsed, Strin
                     .and_then(|epoch| u64::try_from(epoch).ok());
             }
             "renamed" => {
+                let renamed = request.renamed.get_or_insert_default();
                 for entry in elements(interp, heap, value, "renamed")? {
                     let entry = parts(entry, 3, "renamed")?;
-                    request.renamed.push((
+                    renamed.push((
                         class_of(entry[0], "renamed")?,
                         name_of(entry[1], "renamed")?,
                         name_of(entry[2], "renamed")?,

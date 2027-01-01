@@ -160,7 +160,17 @@ MethodModel >> privateAssembleIn: aBehavior source: aStringOrNil category: aSymb
 	with the verifier's message), with aStringOrNil as its SOURCE and aSymbolOrNil as its
 	CATEGORY; installed nowhere (Behavior >> addSelector:withMethod: installs, §28.3). I must name
 	the class I am assembled in. Code modification: refused inside a transaction before effect.
-	MethodCompiler compile:in:classified: is the façade."
+	MethodCompiler compile:in:classified: is the façade. I name instance variables by their numbers:
+	whoever compiled me while the class's variables may have changed asks
+	privateAssembleIn:source:category:since:."
+	^ self privateAssembleIn: aBehavior source: aStringOrNil category: aSymbolOrNil since: nil
+]
+
+{ #category : #assembling }
+MethodModel >> privateAssembleIn: aBehavior source: aStringOrNil category: aSymbolOrNil since: anEpochOrNil [
+	"The same, or nil where the instance variables of any class have changed (§28.3) since
+	RuntimeDiagnostics layoutEpoch answered anEpochOrNil: my numbers may be old ones then, and the
+	source has to be compiled again. nil takes me as I am."
 	<primitive: #compiledMethodAssemble>
 	^ CompilationError signal: 'cannot assemble ' , self reference , ' in ' , aBehavior printString
 ]

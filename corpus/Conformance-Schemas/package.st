@@ -44,6 +44,6 @@ ConformanceComputedLocalCondition and ConformanceProjectedValue, and of the kern
 and ConformanceOfferedNotUnderstood.
 
 Slice WS-LY3: ConformanceLayoutChangeTest, the change of an identity class's instance variables while its
-instances exist (§28.3; F-34.3-248, F-34.3-591 to F-34.3-593, F-34.3-596), and such changes beside
+instances exist (§28.3; F-34.3-248, F-34.3-591 to F-34.3-596), and such changes beside
 processes that make, read, copy, lend and transact over instances."
 Package { #name : #'Conformance-Schemas', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer', #'Kernel-Structured', #'Kernel-Transactions', #'Kernel-Actors', #'Conformance-Values' ] }

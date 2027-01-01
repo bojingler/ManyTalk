@@ -307,25 +307,62 @@ Object >> instVarAt: index put: anObject [
 Object >> instVarNamed: aString [
 	"The named instance variable aString (a String or a Symbol) of the receiver, read as
 	instVarAt: reads it, through the access barrier (§28.1); InvalidArgument when the receiver's
-	class has no instance variable of that name."
-	^ self instVarAt: (self indexOfInstVarNamed: aString)
+	class has no instance variable of that name. The variable is found and read in one step, so a
+	change of the class's variables (§28.3) gives me another number and never another variable, as it
+	may to a number that a program keeps for instVarAt:."
+	^ self instVarNamed: aString at: 0
 ]
 
 { #category : #reflection }
 Object >> instVarNamed: aString put: anObject [
 	"Store anObject into the named instance variable aString as instVarAt:put: does: a completed
-	value and a read-only object refuse with ImmutableError (compatibility row 7)."
-	^ self instVarAt: (self indexOfInstVarNamed: aString) put: anObject
+	value and a read-only object refuse with ImmutableError (compatibility row 7). Found and stored
+	in one step, as instVarNamed: reads."
+	^ self instVarNamed: aString at: 0 put: anObject
 ]
 
 { #category : #reflection }
-Object >> indexOfInstVarNamed: aString [
-	"The index of the named instance variable aString, a String or a Symbol, compared as a String
-	so that 'key' and #key name the same variable (a String is never = to a Symbol, §1.8)."
-	| names |
-	names := self class allInstanceVariableNames.
-	1 to: names size do: [ :index | (names at: index) asString = aString asString ifTrue: [ ^ index ] ].
-	^ InvalidArgument signal: self class name , ' has no instance variable named ' , aString asString printString
+Object >> instVarNamed: aString at: index [
+	"instVarNamed: for one who knows that the variable had the number index (instVarAt:), 0 for
+	none: where that number still has the name, it is that variable. So a loop over
+	allInstanceVariableNames finds each, also in an object of a removed class with two variables
+	of one name; by the name alone it is the one of the class nearest to the object's."
+	<primitive: #instVarNamed>
+	^ self instVarNamed: (self nameForInstVarNamed: aString) at: index
+]
+
+{ #category : #reflection }
+Object >> instVarNamed: aString at: index put: anObject [
+	"The store that instVarNamed:at: is the read of."
+	<primitive: #instVarNamedPut>
+	^ self instVarNamed: (self nameForInstVarNamed: aString) at: index put: anObject
+]
+
+{ #category : #reflection }
+Object >> basicInstVarNamed: aSymbol at: index [
+	"instVarNamed:at: with nil for a variable that my class has no more: for a loop over names read
+	before, in which a change of the class (§28.3) may come between two steps."
+	<primitive: #instVarNamed>
+	^ nil
+]
+
+{ #category : #reflection }
+Object >> basicInstVarNamed: aSymbol at: index put: anObject [
+	"instVarNamed:at:put:, which stores nothing where my class has the variable no more."
+	<primitive: #instVarNamedPut>
+	^ anObject
+]
+
+{ #category : #reflection }
+Object >> nameForInstVarNamed: anObject [
+	"What instVarNamed: takes for anObject, which is no String or Symbol: the String that it answers to
+	asString. InvalidArgument where anObject is one already, for then my class has no variable of that
+	name ('key' and #key name the same one)."
+	| name |
+	name := anObject asString.
+	^ name == anObject
+		ifTrue: [ InvalidArgument signal: self class name , ' has no instance variable named ' , name printString ]
+		ifFalse: [ name ]
 ]
 
 { #category : #reflection }

@@ -418,10 +418,8 @@ program still hold.
 - **The verifier refuses these opcodes**, and the save of an image refuses a method that has one. A
   load doesn't look for them.
 
-`mt_interp::renumbering` prepares the new bytecodes before the world stop and stores them in it. So
-far only tests call it: the change of a class that programs can ask for
-([part 8](bootstrap-and-corpus.md#a-changed-class-layout)) adds variables behind all others, which moves
-no number.
+`mt_interp::renumbering` prepares the new bytecodes before the world stop and stores them in it, as a part of
+the change of a class ([part 8](bootstrap-and-corpus.md#a-changed-class-layout)).
 
 ## The one writer
 

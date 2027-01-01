@@ -189,14 +189,11 @@ pub(crate) fn instance_size(heap: &Heap, oop: Oop) -> usize {
         .map_or(0, |r| r.instance_size as usize)
 }
 
-/// How many of them a program reaches by number ([`instance_size`]): all, but for the hidden one of
+/// How many of them a program reaches by number ([`instance_size`]): all, but for the hidden ones of
 /// the layout stress (a test build).
 pub(crate) fn declared_size(interp: &Interpreter, heap: &Heap, oop: Oop) -> usize {
-    let size = instance_size(heap, oop);
-    #[cfg(feature = "reshape-stress")]
-    let size = size - interp.hidden_slots(heap, oop);
-    let _ = interp;
-    size
+    let class = heap.class_index_of(oop);
+    class.map_or(0, |class| interp.declared_size(heap, class))
 }
 
 /// `Object >> instVarAt:` through the barrier, in mode `M` (ADR-019 C.5, C.11): a reflective
@@ -218,13 +215,64 @@ pub fn inst_var_at<M: Mode>(
     {
         return Ok(PrimResult::Fail);
     }
+    let slot = interp.slot_of_number(heap, heap.class_index(receiver), index as usize - 1);
+    read_variable::<M>(interp, heap, process, call, slot)
+}
+
+/// `Object >> instVarNamed:at:` and `basicInstVarNamed:at:` (§28.1; slice WS-LY5) through the barrier, in mode `M`: the variable is
+/// found by its name and read at once, so that no change of the class's layout (§28.3) lies between
+/// the two, as one may between a number that a program has computed and `instVarAt:`. The second
+/// argument is the number that the caller knows it by, which decides between two variables of one
+/// name, 0 for none. Fails for a name that the receiver's class has no variable of, and for what is
+/// no String or Symbol.
+pub fn inst_var_named<M: Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    match variable_named(interp, heap, process, call) {
+        Ok(Some(slot)) => read_variable::<M>(interp, heap, process, call, slot),
+        Ok(None) => Ok(PrimResult::Fail),
+        Err(f) => Ok(fault(interp, heap, process, call, f)),
+    }
+}
+
+/// The slot of the receiver's variable that the first argument names; `None` without one.
+fn variable_named(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<Option<usize>, AccessFault> {
+    let (receiver, name) = (call.receiver(process), call.arg(process, 0));
+    let is_name = [well_known_classes::SYMBOL, well_known_classes::STRING]
+        .iter()
+        .any(|&class| interp.is_instance_of_well_known(heap, name, class));
+    if !receiver.is_reference() || !is_name {
+        return Ok(None);
+    }
+    let name = string_bytes(interp, heap, process, name)?;
+    let class = heap.class_index(receiver);
+    let number = int_arg(call, process, 1).and_then(|number| usize::try_from(number - 1).ok());
+    Ok(interp.slot_of_variable(heap, class, &name, number))
+}
+
+fn read_variable<M: Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    slot: usize,
+) -> Out {
+    let receiver = call.receiver(process);
     let read = read_slot_resolving(
         &mut M::access(&mut process.attempt),
         &interp.authority,
         &mut process.authority,
         heap,
         receiver,
-        index as usize - 1,
+        slot,
     );
     match read {
         Ok(v) => ret(v),
@@ -243,30 +291,63 @@ pub fn inst_var_at_put<M: Mode>(
     call: &PrimCall,
 ) -> Out {
     let receiver = call.receiver(process);
-    let value = call.arg(process, 1);
     let Some(index) = int_arg(call, process, 0) else {
         return Ok(PrimResult::Fail);
     };
+    // D47 (ADR-023 A.3, A.6; slice WS-W2.1): a `#weak` class has no named instance variable —
+    // every reader refuses one —, so the bound below fails every index of a weak object and this
+    // never writes a weak slot: reflection places a value there only through `basicAt:put:`,
+    // which refuses it.
+    if !interp.is_closure(heap, receiver)
+        && (!receiver.is_reference()
+            || index < 1
+            || index as usize > declared_size(interp, heap, receiver))
+    {
+        return Ok(PrimResult::Fail);
+    }
+    // A closure has no named slot; every index of one is refused where the store is.
+    let slot = heap.class_index_of(receiver).map_or(0, |class| {
+        interp.slot_of_number(heap, class, (index - 1).max(0) as usize)
+    });
+    write_variable::<M>(interp, heap, process, call, slot, 1)
+}
+
+/// `Object >> instVarNamed:at:put:` and its basic form (§28.1; slice WS-LY5) through the barrier, in mode `M`: see
+/// [`inst_var_named`].
+pub fn inst_var_named_put<M: Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    match variable_named(interp, heap, process, call) {
+        Ok(Some(slot)) => write_variable::<M>(interp, heap, process, call, slot, 2),
+        Ok(None) => Ok(PrimResult::Fail),
+        Err(f) => Ok(fault(interp, heap, process, call, f)),
+    }
+}
+
+/// Stores the argument `value` into the receiver's named slot `slot`.
+fn write_variable<M: Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    slot: usize,
+    value: usize,
+) -> Out {
+    let receiver = call.receiver(process);
+    let value = call.arg(process, value);
     // Slice WS-K40 (§6.8.1, §28.2): a closure's slots are the runtime's alone
     // (`Interpreter::is_closure`); `BlockClosure` names no instance variable, so this is the
     // refusal of every index, before the bound.
     if interp.is_closure(heap, receiver) {
         return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
     }
-    // D47 (ADR-023 A.3, A.6; slice WS-W2.1): a `#weak` class has no named instance variable —
-    // every reader refuses one —, so the bound below fails every index of a weak object and this
-    // never writes a weak slot: reflection places a value there only through `basicAt:put:`,
-    // which refuses it.
-    if !receiver.is_reference()
-        || index < 1
-        || index as usize > declared_size(interp, heap, receiver)
-    {
-        return Ok(PrimResult::Fail);
-    }
     // D47 (ADR-023 A.3, D.1; slice WS-W2.2): an ephemeron's key, its first named slot, refuses a
     // value before any change, as a weak slot does — the reflective store of the key, which
     // `Ephemeron >> setKey:value:` makes itself; the value part takes any object.
-    if index == 1
+    if slot == 0
         && heap.format(receiver) == Format::Ephemeron
         && let Some(refusal) = weak_store_refusal(interp, heap, receiver, value, " as its key")
     {
@@ -285,7 +366,7 @@ pub fn inst_var_at_put<M: Mode>(
         &mut process.authority,
         heap,
         receiver,
-        index as usize - 1,
+        slot,
         value,
     );
     match written {
@@ -1527,6 +1608,22 @@ impl MethodGroup {
     /// One more.
     pub(crate) fn add(&mut self, method: usize) {
         self.methods.push(method);
+    }
+
+    /// The methods.
+    pub(crate) fn methods<'a>(&'a self, interp: &'a Interpreter) -> impl Iterator<Item = Oop> + 'a {
+        self.methods.iter().map(|&method| interp.scratch[method])
+    }
+
+    /// The class or metaclass object with the selector of each method.
+    pub(crate) fn selectors<'a>(
+        &'a self,
+        interp: &'a Interpreter,
+        heap: &'a Heap,
+    ) -> impl Iterator<Item = (Oop, Oop)> + 'a {
+        let class = interp.scratch[self.class];
+        self.methods(interp)
+            .map(move |method| (class, heap.slot(method, method::SELECTOR)))
     }
 
     /// How many entries the class's dictionary has with them all, and how many it has slots for now.
@@ -2908,8 +3005,8 @@ fn string_bytes(
     Err(AccessFault::Ownership)
 }
 
-/// `MethodModel >> privateAssembleIn: aBehavior source: aStringOrNil category: aSymbolOrNil`
-/// (ADR-021 B.2, slice WS-B6.2): the receiver, a `MethodModel` value of `Kernel-Compiler`, read
+/// `MethodModel >> privateAssembleIn: aBehavior source: aStringOrNil category: aSymbolOrNil
+/// since: anEpochOrNil` (ADR-021 B.2, slice WS-B6.2): the receiver, a `MethodModel` value of `Kernel-Compiler`, read
 /// back into `mt_bytecode`'s model (`crate::compiled_code`) and handed to the host
 /// (`Host::assemble_method`, `mt_boot::assemble_method_into_image`), which re-verifies it with
 /// `mt_bytecode::verify_method` against the class's instance size — the verifier of record: the
@@ -2926,6 +3023,10 @@ fn string_bytes(
 /// that is neither a class nor a metaclass the class table records (slice WS-K34), a source that
 /// is neither a String nor `nil`, a category that is neither a Symbol nor `nil`, and a host
 /// without a compiler fail into the body.
+/// A model names instance variables by their numbers. `anEpochOrNil` is what `layoutEpoch` answered
+/// before the model was compiled: where a class's layout has changed since (§28.3), nothing is
+/// assembled and the answer is `nil`, and the caller compiles again. Without one the model is taken
+/// for a current one. An assembled method is found and renumbered by every later change.
 /// Reflective modification: the effect gate refuses it inside a transaction before it runs, and
 /// it fails if reached there.
 pub fn compiled_method_assemble(
@@ -2934,12 +3035,30 @@ pub fn compiled_method_assemble(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    if process.txn.is_some() {
+        return Ok(PrimResult::Fail);
+    }
+    // The numbers of the compiler, or its reader, are those of the declared order.
+    #[cfg(feature = "reshape-stress")]
+    let _declared = {
+        let class = interp.class_of_code_or_scope(heap, call.arg(process, 0));
+        class.and_then(|class| interp.in_declared_order(heap, process, Some(class)))
+    };
     let model = call.receiver(process);
     let scope = call.arg(process, 0);
     let source = call.arg(process, 1);
     let category = call.arg(process, 2);
-    if process.txn.is_some() || !model.is_reference() {
+    if !model.is_reference() {
         return Ok(PrimResult::Fail);
+    }
+    let since = call.arg(process, 3);
+    if since != interp.nil {
+        let Some(since) = since.small_integer_value() else {
+            return Ok(PrimResult::Fail);
+        };
+        if u64::try_from(since) != Ok(interp.asked_layout_epoch()) {
+            return ret(interp.nil);
+        }
     }
     // Slice WS-K34: a recorded class or metaclass, never one forged by `basicNew`, whose slots
     // the host would read as the scope's instance variables and class-variable bindings and
@@ -3005,6 +3124,12 @@ pub fn method_bytecodes(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // The numbers of the compiler, or its reader, are those of the declared order.
+    #[cfg(feature = "reshape-stress")]
+    let _declared = {
+        let class = interp.class_of_code_or_scope(heap, call.receiver(process));
+        class.and_then(|class| interp.in_declared_order(heap, process, Some(class)))
+    };
     let code = call.receiver(process);
     if compiled_code_kind(interp, heap, code).is_none() {
         return Ok(PrimResult::Fail);
@@ -3157,6 +3282,12 @@ pub fn method_disassemble(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // The numbers of the compiler, or its reader, are those of the declared order.
+    #[cfg(feature = "reshape-stress")]
+    let _declared = {
+        let class = interp.class_of_code_or_scope(heap, call.receiver(process));
+        class.and_then(|class| interp.in_declared_order(heap, process, Some(class)))
+    };
     let code = call.receiver(process);
     let Some(is_method) = compiled_code_kind(interp, heap, code) else {
         return Ok(PrimResult::Fail);

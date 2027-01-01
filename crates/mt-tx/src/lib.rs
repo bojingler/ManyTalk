@@ -491,7 +491,7 @@ mod tests {
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 392);
+        assert_eq!(entries.len(), 395);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -501,7 +501,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 52),
                 ("forbidden", 135),
-                ("transactional", 205),
+                ("transactional", 208),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -598,8 +598,8 @@ mod tests {
             .collect();
         assert_eq!(
             admitted.len(),
-            78,
-            "the kernel table's third column (WS-L1.1; WS-K76 three; TESSERA's H9 two, H6 one, H11 two, H8 one)"
+            80,
+            "the kernel table's third column (WS-L1.1; WS-K76 three; TESSERA's H9 two, H6 one, H11 two, H8 one; WS-LY5 two)"
         );
         assert!(
             PRIMITIVES.iter().all(|e| e.fun_speculative.is_none()),
@@ -631,6 +631,8 @@ mod tests {
                 "exceptionSignal",
                 "globalAt",
                 "globalBoundClasses",
+                "instVarNamed",
+                "instVarNamedPut",
                 "sharedAt",
                 "sharedAtPut",
                 "sharedAwaitAt",

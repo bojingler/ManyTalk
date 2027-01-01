@@ -630,7 +630,9 @@ and `code.classify` says so before a save. The table stays as decided.
 *Amendment (§28.3, D274, 2027-01-01): instance variables added.* The row "instance variables added,
 removed or reordered" holds for an identity class whose variables are removed, moved or added before
 another. Added behind all others they are **layout-changing**: applied in place, to the class and to the
-objects that exist. See the amendment "New variables by the tools" at the end.
+objects that exist. See the amendment "New variables by the tools" at the end. *Since slice WS-LY5* that holds for every
+change of an ordinary identity class's variables, and the row is left with what the amendment "Variables go, move and
+get other names" names.
 
 A class-side `initialize` of a run-time class that allocates a fresh identity object is not a
 header property: it fails under ADR-011 E.3 when it runs, and `code.defineClass` answers
@@ -9751,7 +9753,8 @@ checkout, and refuses what names one of them. A build by hand is as before.
 
 C.5 makes a new version of a class whose layout changes, and its instances stay with the old one. §28.3 says since
 2026-12-24 what the change of an ordinary identity class is: one event, after which every instance has the new layout. Slice
-WS-LY3 builds the event for changes that move no slot number. Removing, moving and inserting variables follow with WS-LY5.
+WS-LY3 builds the event for changes that move no slot number. Removing, moving and inserting variables follow with WS-LY5
+(the amendment "Variables go, move and get other names").
 A program reaches it by `Behavior class >> primReshape:`, the tools by `PackageManager` (the amendment after this one).
 
 - **One primitive, one event.** `classReshape` takes all that belongs to one change: the classes with their own
@@ -9789,7 +9792,7 @@ it (§28.3; D274): by the header change that they make anyway.
   instance variables are added behind those of an ordinary identity class and nothing else beside them is more than ordinary.
   Save applies it without a question, for nothing is lost and it can be told afterwards how many objects have the variable. A
   variable that is removed, moved or written before another stays `#descriptorChanging`, and so does one above a class with
-  variables of its own, as long as the event moves no slot numbers.
+  variables of its own, as long as the event moves no slot numbers (until WS-LY5).
 - **A refusal says what to write instead.** `Classification >> reason` is a sentence for a person: "write currency after owner, for
   the objects that exist get a new variable behind those that they have". `PackageManager class >> layoutChangeOf:to:` decides it
   from the classes that have a name or had one. The primitive has the last word, since it knows classes that no list names
@@ -9848,3 +9851,48 @@ Tests: `ClassDefinitionTest` (the protocol `tests - layout`), `ToolSessionTest`,
 testANewVariableReachesTheObjectsWithItsMethods`, `McpJournalTest >> testAHeaderChangesLineHasTheMethodsThatCameWithIt`,
 `a_new_variable_is_undone_by_a_rewind_and_replayed_with_its_methods` in `manytalk`'s `tests/journal.rs`, and the browser
 check's leg `--edit`.
+
+## Amendment (C.4, C.5: variables go, move and get other names, 2027-01-01)
+
+Slice WS-LY5 lets the event of the two amendments before this one change slot numbers (§28.3; D274). Any order, any place,
+removals, other names, and classes below with variables of their own.
+
+- **The code is renumbered in the event.** What ADR-005's amendment prepares, the event stores: every method and block at or below a
+  changed class whose numbers move, whether installed, replaced and still running, or only held by somebody. The walk of the stop
+  finds them, so that no list of installed methods has to be complete. If it finds one that nobody had prepared, the event begins
+  again with it. All machine code goes (ADR-036 A.4).
+- **The event's own garbage dies with its copy.** The prepared bytecodes are roots until they are stored, and not for a moment
+  longer. Otherwise each event would find the code of those before it, and keep it.
+- **A used variable isn't removed without its methods.** Where a bound method reads or stores a variable that goes, and the change doesn't
+  bring it anew, the change is refused before any effect, with the methods' names. Code that still runs signals `FieldRemoved` at the access
+  itself (F-34.3-595). Methods of classes that no name is bound to refuse nothing, since nobody can correct them.
+- **A renaming is said and never guessed.** If a class loses a variable and gets one, the change says with `#renamed` which is which, or that none
+  is. Silence is refused. `ClassUpdate renamed` has the pairs, `define_class` and `classify_class` take `renamed`, and the
+  classifier's sentence says so. Without a word, what the objects hold would be lost, or stay under a name that it was not meant for.
+  For the runtime a renamed variable needs no new method. For the tools it does: the source of a method that names it would
+  no longer compile, so it has to come along. A method without a source here stays as it is.
+- **Names reach a slot in one step.** `instVarNamed:` looked up a number and then read by it, and a change could come in
+  between. `instVarNamed` and `instVarNamedPut` do both in one primitive. So do the deep copies and the inspector, which
+  kept numbers over a whole walk.
+- **Loops by number** stay as they are. `instVarAt:` in a loop sees each variable at the place that it has at that moment; after a change in the middle of
+  the loop it may see one twice or not at all. Kernel classes, value classes and the subclasses of `RemoteObject` don't change, and
+  the loops over those rest on that (ADR-004, TESSERA's transfer).
+- **A compiler's numbers** are guarded by the layout epoch: `compiledMethodAssemble` makes nothing from a model whose class has
+  changed since it was read, and the compiler begins again.
+- **Temporary footprints over a named variable** (§4.23.4) follow it. The record of one whose variable is removed is invalid, as if its
+  object were gone.
+- **What the records say is read before the event,** and the event leaves room for them beside what stays. An allocation that failed
+  after it would leave a changed class of which nobody is told. The records of the new methods can't be made before these are. What they
+  take is bounded by the change: 256 KiB, 4 KiB for each class and method, and six times the sources, those of the replaced methods among them
+  (`Interpreter::words_of_the_announcement`, with the measurement). Without that room the change is refused.
+- **Still a new version:** a superclass, a kind or a type that changes; a value class; a class with an escape schema, at or below the changed
+  one; and an export projection that names a variable which goes or is renamed.
+
+Left out: one change of several headers by the tools. The primitive takes several classes; a `CodeChange`, its journal line, its
+expectations and its conflicts are each of one class. So a variable moves to the class above in two changes by the tools, and what it holds is lost
+unless the program keeps it; with `primReshape:` it takes one, and the contents stay. Also left out: the browser asks nobody for a renaming. Its
+class pane shows the sentence.
+
+Tests: `ConformanceLayoutChangeTest` (F-34.3-594, F-34.3-595), `LayoutChangeTest`, `ClassDefinitionTest >>
+testVariablesGoAndMoveAndGetOtherNames`, `mt-interp/tests/renumbering.rs`, and the layout stress in both of its modes
+([development.md](../development.md)).

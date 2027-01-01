@@ -13,37 +13,53 @@
 //! 1. **Before the stop** ([`Interpreter::reshape`]): the plan ([`mt_core::reshape`]) for every
 //!    class at or below a changed one, by the class table, which has the classes too that no name is
 //!    bound to; what the change may not do is refused here. Then what has to be allocated: the
-//!    answer, the lists of names, the new methods, larger dictionaries. Nothing is allocated once the
-//!    event has happened: a failure then would hide it from the caller.
+//!    bytecodes of the code whose slot numbers change ([`crate::renumbering`]), the answer, the lists
+//!    of names, the new methods, larger dictionaries. Nothing is allocated once the event has
+//!    happened: a failure then would hide it from the caller.
 //! 2. **In the stop**: whatever changed while this worker waited for it is found, and the preparation
-//!    made again. The walk counts the instances, and the room is tested.
-//! 3. **The stores**: methods, names, formats, class records.
+//!    made again. The walk counts the instances, finds the code of the affected classes that no
+//!    dictionary leads to — methods that only a program or an activation holds, doits, their blocks —,
+//!    for which the preparation is made again too, and the descriptors of footprints over named
+//!    variables. Then the room is tested.
+//! 3. **The stores**: methods, bytecodes, names, formats, class records.
 //! 4. **Every root is visited** with the plan open: undo logs and the grants over named variables
-//!    take their new numbers (`mt_process::UndoEntry`, `mt_authority`'s coverages).
+//!    take their new numbers (`mt_process::UndoEntry`, `mt_authority`'s coverages), and each frame
+//!    the new bytecodes of its code. All machine code is dropped.
 //! 5. **The collection whose copy reshapes the instances.** It is left out where the walk found
 //!    none, but never under `--low-latency`, where no walk sees the process-local young space.
 //! 6. Every cached verdict on authority goes stale, and the code epoch advances, which discards every
 //!    attempt before its next instruction (`Interpreter::poll_layout`).
 //!
-//! # What it takes today
+//! # Which change it takes
 //!
-//! Variables added behind the others, and a new name in the same place: a change that moves no slot
-//! number. Anything else would move the numbers in compiled code, which `crate::renumbering` can do
-//! and the event doesn't ask for yet (slice WS-LY5). So a class whose subclass has variables of its
-//! own gets none either.
+//! Every one of the named instance variables: added and removed, in another order, under another name,
+//! moved between a class and its superclass. Two things the change has to say, for the event neither
+//! guesses nor leaves anything broken:
+//!
+//! - **Whether a variable got another name.** A change that takes one from a class and gives it
+//!   another says which of them are one ([`LayoutRequest::renamed`], an empty list where none are), or
+//!   it is refused: the contents would be lost without a word (D274).
+//! - **The methods that used what is removed.** A method of a class that a name is bound to and that
+//!   uses a removed variable refuses the change, unless the change brings it anew. What nobody can
+//!   edit refuses nothing: an activation, a block, a method that only a program holds, a class without
+//!   a name. Their code goes on with the other variables, and an access to the removed one signals
+//!   `FieldRemoved` (F-34.3-595).
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+#[cfg(feature = "reshape-stress")]
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use mt_core::layout::{class_object, well_known_classes};
-use mt_core::reshape::{LayoutChange, PlanError, ReshapePlan, SlotMap, Var};
+use mt_core::reshape::{LayoutChange, PlanError, ReshapePlan, SlotMap, To, Var};
 use mt_core::{Branch, ClassIndex, Format, Oop, Tag};
 use mt_heap::{AllocRequest, Heap, Roots, SharedHeap};
 use mt_process::Process;
 
-use crate::placeholders::global_names;
+use crate::placeholders::{footprint_descriptor_object as fd, global_names};
 use crate::primitives::{MethodGroup, PreparedUpdate};
+use crate::renumbering::{CodeReader, moving};
 use crate::runtime::{rt_bytes, rt_slot, small};
 use crate::{Interpreter, VmError};
 
@@ -53,13 +69,17 @@ pub(crate) struct LayoutRequest {
     /// The changed classes, each once, with the names of its own variables after the change.
     pub(crate) classes: Vec<(ClassIndex, Vec<String>)>,
     /// The variables that get another name: the class that declares it, the name before and the
-    /// name after.
-    pub(crate) renamed: Vec<(ClassIndex, String, String)>,
+    /// name after. `None` where the change doesn't say whether there are any.
+    pub(crate) renamed: Option<Vec<(ClassIndex, String, String)>>,
     /// The layout epoch under which the change was made up ([`Interpreter::layout_epoch`]).
     pub(crate) epoch: u64,
-    /// Whether nothing is to be changed: what can refuse the change is asked, and the instances
-    /// are counted.
+    /// Whether nothing is to be changed: what can refuse the change is asked, but for the methods that
+    /// use what it removes (`methodsUsingInstanceVariables` names those), and the instances are
+    /// counted.
     pub(crate) check: bool,
+    /// For the tests of old code: the methods that use what is removed stay as they are, and their
+    /// accesses signal.
+    pub(crate) keeps_uses: bool,
 }
 
 /// What the event did to one class.
@@ -82,6 +102,24 @@ pub(crate) struct Reshaped {
     /// Where in the scratch the Array `{ aClass. instances. renumbered }` of each of them lies, whose
     /// places nobody has filled; `None` for a caller that wanted none.
     answer: Option<usize>,
+    /// What it went through, for the tests.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    counts: Changed,
+}
+
+/// What the event went through, beside what became of the classes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Changed {
+    /// The code objects of the classes in whose code a number could change.
+    pub code: usize,
+    /// Those of them that got new bytecodes.
+    pub renumbered: usize,
+    /// Those with new bytecodes that lie in the frozen region.
+    pub frozen: usize,
+    /// The code that no dictionary led to.
+    pub elsewhere: usize,
+    /// The instances.
+    pub instances: usize,
 }
 
 /// Why a change was not carried out. Nothing has changed.
@@ -89,6 +127,9 @@ pub(crate) struct Reshaped {
 pub(crate) enum ReshapeRefusal {
     /// The change itself is none that the event performs: what, and why.
     Change(String),
+    /// Methods use a variable that the change removes, and it doesn't bring them anew: which, as
+    /// `(class, selector, variables)`.
+    Uses(Vec<(ClassIndex, String, Vec<String>)>),
     /// Another change of a layout, or of a class whose header changes too, came between: the caller's
     /// picture of the classes is out of date.
     Stale,
@@ -229,6 +270,22 @@ impl<'a> Layouts<'a> {
 impl Interpreter {
     /// The variables that `class` declares, in slot order.
     fn own_variables(&self, heap: &Heap, class: ClassIndex) -> Result<Vec<Var>, VmError> {
+        let own = self.declared_variables(heap, class)?;
+        #[cfg(feature = "reshape-stress")]
+        let own = {
+            let order = self.world.stress.order_of(class);
+            crate::reshape_stress::in_order(class, own, order.as_deref())
+        };
+        Ok(own)
+    }
+
+    /// The variables that `class` declares, in the order of its header, which is that of its slots but
+    /// under the layout stress of a test build.
+    pub(crate) fn declared_variables(
+        &self,
+        heap: &Heap,
+        class: ClassIndex,
+    ) -> Result<Vec<Var>, VmError> {
         let object = self.class_object(heap, class)?;
         let names = rt_slot(heap, object, class_object::INSTANCE_VARIABLE_NAMES)?;
         if !names.is_reference() || names == self.nil {
@@ -240,6 +297,82 @@ impl Interpreter {
                 Ok(Var::new(class, String::from_utf8_lossy(name)))
             })
             .collect()
+    }
+
+    /// The number, counted from 0 over the names (`allInstanceVariableNames`), of the variable `name` of
+    /// the instances of `class`; where two classes of its line have one of that name, as they may where
+    /// no name is bound to the class, `number` where it is one of them, else the nearest's, which its
+    /// own methods mean.
+    fn number_of_variable(
+        &self,
+        heap: &Heap,
+        class: ClassIndex,
+        name: &[u8],
+        number: Option<usize>,
+    ) -> Option<usize> {
+        let mut at = Some(class);
+        let mut end = self.declared_size(heap, class);
+        let mut nearest = None;
+        while let Some(class) = at {
+            let record = heap.classes().get(class)?;
+            let names = rt_slot(
+                heap,
+                record.class_object,
+                class_object::INSTANCE_VARIABLE_NAMES,
+            )
+            .ok()?;
+            if names.is_reference() && names != self.nil {
+                let own = heap.len(names);
+                let is_it = |k: usize| rt_bytes(heap, heap.slot(names, k)).is_ok_and(|n| n == name);
+                let first = end.checked_sub(own)?;
+                let numbered = number.and_then(|number| number.checked_sub(first));
+                if let Some(k) = numbered.filter(|&k| k < own && is_it(k)) {
+                    return Some(first + k);
+                }
+                if nearest.is_none() {
+                    nearest = (0..own).find(|&k| is_it(k)).map(|k| first + k);
+                }
+                if nearest.is_some() && number.is_none() {
+                    return nearest;
+                }
+                end = first;
+            }
+            at = record.superclass;
+        }
+        nearest
+    }
+
+    /// The named slot that holds the variable `name` of the instances of `class`, `number` what its
+    /// caller knows it by, if anything, which decides between two of one name.
+    pub fn slot_of_variable(
+        &self,
+        heap: &Heap,
+        class: ClassIndex,
+        name: &[u8],
+        number: Option<usize>,
+    ) -> Option<usize> {
+        let number = self.number_of_variable(heap, class, name, number)?;
+        Some(self.slot_of_number(heap, class, number))
+    }
+
+    /// The named slot of the instances of `class` that has the variable with the number `number`, counted
+    /// from 0 over the names: the same one, but under the layout stress of a test build.
+    #[inline]
+    pub fn slot_of_number(&self, heap: &Heap, class: ClassIndex, number: usize) -> usize {
+        #[cfg(feature = "reshape-stress")]
+        let number = self.slot_in_order(heap, class, number);
+        let _ = (heap, class);
+        number
+    }
+
+    /// How many named variables the instances of `class` have by their names: as many as slots, but for
+    /// the hidden ones of the layout stress.
+    pub(crate) fn declared_size(&self, heap: &Heap, class: ClassIndex) -> usize {
+        let record = heap.classes().get(class);
+        let size = record.map_or(0, |record| record.instance_size as usize);
+        #[cfg(feature = "reshape-stress")]
+        let size = size - self.hidden_slots(heap, class);
+        size
     }
 
     /// What `class` is called, for a text.
@@ -267,7 +400,7 @@ impl Interpreter {
     /// Every class at or below one of `changed`, by the class table, which has the classes too that
     /// no list of subclasses names: one whose definition was abandoned, one that was removed, a
     /// retired version.
-    fn at_or_below(heap: &SharedHeap, changed: &HashSet<ClassIndex>) -> Vec<ClassIndex> {
+    pub(crate) fn at_or_below(heap: &SharedHeap, changed: &HashSet<ClassIndex>) -> Vec<ClassIndex> {
         let classes = heap.classes();
         let mut known: HashMap<ClassIndex, bool> = HashMap::new();
         let mut line = Vec::new();
@@ -429,7 +562,8 @@ impl Interpreter {
                     self.name_of(heap, second.declarer)
                 );
             }
-            let renamed = request.renamed.iter().filter_map(|(declarer, was, is)| {
+            let renamed = request.renamed.iter().flatten();
+            let renamed = renamed.filter_map(|(declarer, was, is)| {
                 let (was, is) = (Var::new(*declarer, &**was), Var::new(*declarer, &**is));
                 (old.contains(&was) || new.contains(&is)).then_some((was, is))
             });
@@ -456,13 +590,15 @@ impl Interpreter {
                     self.name_of(heap, class)
                 );
             }
-            if map.moves_numbers() {
-                refuse!(
-                    "{}: variables are only added behind all others today, where no class below has variables of its own",
-                    self.name_of(heap, class)
-                );
-            }
             maps.push(map);
+        }
+        if request.renamed.is_none()
+            && let Some((class, lost, got)) = unsaid(&maps, &after)
+        {
+            refuse!(
+                "{} loses the variable {lost} and gets {got}, and the change doesn't say whether that is the same one: #renamed names each variable that got another name, and is empty where none did",
+                self.name_of(heap, class)
+            );
         }
         Ok(ReshapePlan::new(maps, heap.classes().len(), epoch)
             .map_err(|error| self.refusal_of(heap, &error)))
@@ -560,6 +696,9 @@ impl Interpreter {
     ) -> Result<Result<Reshaped, ReshapeRefusal>, VmError> {
         let mark = self.scratch.len();
         let mut collected = false;
+        // The code that the last stop found and nobody had prepared: good until the next GC point,
+        // which is in `prepare_code`.
+        let mut elsewhere: Vec<Oop> = Vec::new();
         // From the second time on the others wait while this is prepared, or they could put it out of
         // date again and again.
         let mut gate = None;
@@ -569,9 +708,35 @@ impl Interpreter {
             if std::mem::replace(&mut again, true) {
                 gate.get_or_insert_with(|| heap.hold_the_gate());
             }
+            let layouts = self.layout_epoch();
             let mut plan = match plan_of(self, heap)? {
                 Ok(plan) => plan,
                 Err(refusal) => return Ok(Err(refusal)),
+            };
+            if let Some(refusal) = self.refuse_uses(heap, &plan, request, groups)? {
+                return Ok(Err(refusal));
+            }
+            let code = if plan.moves_numbers() {
+                let mut code = self.code_of(heap, &plan);
+                code.append(&mut elsewhere);
+                match self.prepare_code(heap, process, &plan, code) {
+                    Ok(code) => Some(code),
+                    // The walk finds code too that nothing reaches any more, as it does instances.
+                    Err(VmError::NamesExhausted(_)) if !collected => {
+                        heap.collect(&mut [process, self]);
+                        collected = true;
+                        continue;
+                    }
+                    Err(VmError::NamesExhausted(class)) => {
+                        refuse!(
+                            "code of {} that still runs would have to find more than 256 removed or far variables by name",
+                            self.name_of(heap, class)
+                        )
+                    }
+                    Err(error) => return Err(error),
+                }
+            } else {
+                None
             };
             let answers = answers
                 .then(|| self.push_answer(heap, process, plan.maps().len()))
@@ -585,14 +750,23 @@ impl Interpreter {
             }
             process.authority.flush();
             let mut stop = self.stop_world_clean(heap, process);
+            if self.layout_epoch() != layouts {
+                // Another event came between: what was prepared has the numbers from before it. Whether
+                // the request is out of date with it, its plan says.
+                continue;
+            }
             if !plan.still_holds(stop.classes().len(), self.code_epoch()) {
                 // Code changed meanwhile. That alone is no reason to begin anew, or a worker that
                 // installs one method after the other would hold this change up as long as it goes on.
+                // A method that came meanwhile is found by the walk.
                 plan = match plan_of(self, &stop)? {
                     Ok(now) if now.maps() == plan.maps() => now,
                     Ok(_) => continue,
                     Err(refusal) => return Ok(Err(refusal)),
                 };
+                if let Some(refusal) = self.refuse_uses(&stop, &plan, request, groups)? {
+                    return Ok(Err(refusal));
+                }
             }
             if !updates.iter().all(|update| update.still_holds(self, &stop)) {
                 return Ok(Err(ReshapeRefusal::Stale));
@@ -600,7 +774,44 @@ impl Interpreter {
             if !groups.iter().all(|group| group.fits(self, &stop)) {
                 continue;
             }
-            let walked = stop.walk(&plan, &|_, _| false);
+            let looks = Looks {
+                code: self.code_reader(),
+                descriptor: self.global_class(&stop, global_names::FOOTPRINT_DESCRIPTOR),
+                plan: &plan,
+            };
+            let mut walked = if code.is_some() {
+                stop.walk(&plan, &|heap, oop| looks.wants(heap, oop))
+            } else {
+                stop.walk(&plan, &|_, _| false)
+            };
+            let mut counts = Changed::default();
+            let mut descriptors = Vec::new();
+            if let Some(code) = &code {
+                let found = std::mem::take(&mut walked.wanted);
+                let is_code = |oop: &Oop| looks.is_code(&stop, *oop);
+                let (mut found, others): (Vec<Oop>, Vec<Oop>) =
+                    found.into_iter().partition(is_code);
+                descriptors = others;
+                // A frozen method is found from its class, but for one that was replaced there.
+                if stop.region_code_was_replaced() {
+                    found.extend(stop.walk_region(&|heap, oop| looks.is_code(heap, oop)));
+                }
+                // The methods that come with the change have the new numbers.
+                let mut new = Vec::new();
+                for group in groups.iter() {
+                    for method in group.methods(self) {
+                        self.push_with_blocks(&stop, method, &mut new);
+                    }
+                }
+                let mut new: Vec<u64> = new.into_iter().map(Oop::raw).collect();
+                new.sort_unstable();
+                found.retain(|code| new.binary_search(&code.raw()).is_err());
+                elsewhere = code.missing(self, &found);
+                if !elsewhere.is_empty() {
+                    continue;
+                }
+                counts = code.counts(self, &stop, &plan);
+            }
             let copies = plan.reshapes() && (!walked.instances.is_empty() || stop.low_latency());
             let room = match copies.then(|| stop.room_for(&plan, &walked)).transpose() {
                 Ok(room) => room,
@@ -620,8 +831,10 @@ impl Interpreter {
                 }
             };
             let mut instances = walked.instances;
+            let renumbered = code.as_ref().map(|code| code.by_class());
+            let renumbered = renumbered.unwrap_or_default();
             if request.check {
-                return Ok(Ok(answer(&plan, instances, answers)));
+                return Ok(Ok(answer(&plan, instances, &renumbered, counts, answers)));
             }
 
             // From here on nothing is refused and nothing is allocated. A panic ends the process.
@@ -631,6 +844,10 @@ impl Interpreter {
             for update in updates {
                 update.install(self, &stop);
             }
+            if let Some(code) = &code {
+                self.store_code(&mut stop, code);
+            }
+            self.move_descriptors(&stop, &plan, &descriptors, request);
             let record_of = |heap: &Heap, class| {
                 let record = heap.classes().get(class);
                 record.expect("the plan was made by the class table")
@@ -640,6 +857,14 @@ impl Interpreter {
                 let names = self.scratch[names + k];
                 stop.set_slot(class, class_object::INSTANCE_VARIABLE_NAMES, names);
             }
+            // All of it is stored. The code among it that nothing else holds dies with this collection,
+            // or each event would find the code of all those before. The answer alone stays.
+            let answers = answers.map(|at| self.scratch[at]);
+            self.scratch.truncate(mark);
+            let answers = answers.map(|answer| {
+                self.scratch.push(answer);
+                mark
+            });
             for map in plan.maps() {
                 let mut record = record_of(&stop, map.class());
                 record.instance_size = map.new_named();
@@ -652,6 +877,10 @@ impl Interpreter {
             if plan.reshapes() {
                 stop.visit_with(&mut roots, &plan);
             }
+            if code.is_some() {
+                self.drop_compiled(&mut stop);
+            }
+            let mut roots: [&mut dyn Roots; 2] = [process, self];
             if let Some(room) = room {
                 instances = stop.collect_with(&mut roots, &plan, room);
             } else {
@@ -675,7 +904,14 @@ impl Interpreter {
                 #[cfg(feature = "reshape-stress")]
                 {
                     let instances = instances.iter().map(|(_, n)| n).sum();
-                    self.world.stress.note(&plan, instances, asked);
+                    let renumbered = counts.renumbered;
+                    let names = |class| {
+                        let vars = self.declared_variables(&stop, class);
+                        let vars = vars.expect("a class of the plan").into_iter();
+                        vars.map(|var| var.name.into_string()).collect()
+                    };
+                    let stress = Arc::clone(&self.world.stress);
+                    stress.note(&plan, &names, instances, renumbered, asked);
                     if asked {
                         self.note_real_epoch();
                     }
@@ -684,7 +920,78 @@ impl Interpreter {
             }
             drop(stop);
             process.authority.flush();
-            return Ok(Ok(answer(&plan, instances, answers)));
+            return Ok(Ok(answer(&plan, instances, &renumbered, counts, answers)));
+        }
+    }
+
+    /// Why `plan` can't be carried out with the methods that there are: those of classes that
+    /// somebody can edit which use a removed variable and that `groups` don't bring anew (§28.3,
+    /// D274's third answer).
+    fn refuse_uses(
+        &self,
+        heap: &Heap,
+        plan: &ReshapePlan,
+        request: &LayoutRequest,
+        groups: &[MethodGroup],
+    ) -> Result<Option<ReshapeRefusal>, VmError> {
+        if request.keeps_uses || request.check {
+            return Ok(None);
+        }
+        let brought: HashSet<(u64, u64)> = groups
+            .iter()
+            .flat_map(|group| group.selectors(self, heap))
+            .map(|(class, selector)| (class.raw(), selector.raw()))
+            .collect();
+        let is_brought = |class, selector: Oop| {
+            let class = heap.classes().get(class).map(|record| record.class_object);
+            class.is_some_and(|class| brought.contains(&(class.raw(), selector.raw())))
+        };
+        let is_bound = |class| self.is_bound(heap, class);
+        let uses = self.uses_of_removed(heap, plan, &is_bound, &is_brought)?;
+        Ok((!uses.is_empty()).then_some(ReshapeRefusal::Uses(uses)))
+    }
+
+    /// Gives the descriptors `found` of temporary footprints over named variables (§4.23.4) the
+    /// numbers that these have after `plan`, and their records in the authority tables too. One over
+    /// a removed variable keeps its number, and its footprint is invalid from then on.
+    fn move_descriptors(
+        &self,
+        stop: &Heap,
+        plan: &ReshapePlan,
+        found: &[Oop],
+        request: &LayoutRequest,
+    ) {
+        if found.is_empty() {
+            return;
+        }
+        let mut tables = self.authority.write();
+        for &descriptor in found {
+            let target = stop.slot(descriptor, fd::PLACEHOLDER_TARGET);
+            let Some(map) = stop
+                .class_index_of(target)
+                .and_then(|class| plan.map(class))
+            else {
+                continue;
+            };
+            let number = |slot| stop.slot(descriptor, slot).small_integer_value();
+            let id = number(fd::PLACEHOLDER_FOOTPRINT_ID).and_then(|id| u64::try_from(id).ok());
+            let Some(id) = id else {
+                continue;
+            };
+            let now = |slot| match map.named(slot) {
+                To::At(now) => Some(now),
+                To::Gone => None,
+            };
+            tables.move_temporary(mt_authority::FootprintId(id), &now);
+            // What the program reads is the variable's number, which the layout stress's own events
+            // leave alone: they change no class that a request names.
+            let first =
+                number(fd::PLACEHOLDER_FIRST).and_then(|first| u32::try_from(first - 1).ok());
+            if !request.classes.is_empty()
+                && let Some(now) = first.filter(|first| *first < map.old_named()).and_then(now)
+            {
+                stop.set_slot(descriptor, fd::PLACEHOLDER_FIRST, small(i64::from(now) + 1));
+            }
         }
     }
 
@@ -726,23 +1033,66 @@ impl Interpreter {
     }
 }
 
-/// What became of each class of `plan`, of which there are `instances`, `answer` the place of the
-/// image's Array in the scratch.
+/// What became of each class of `plan`, of which there are `instances` and as many code objects with
+/// new numbers as `renumbered` says, `answer` the place of the image's Array in the scratch.
 fn answer(
     plan: &ReshapePlan,
     instances: Vec<(ClassIndex, u64)>,
+    renumbered: &HashMap<ClassIndex, usize>,
+    counts: Changed,
     answer: Option<usize>,
 ) -> Reshaped {
     let instances: HashMap<ClassIndex, u64> = instances.into_iter().collect();
     let classes = plan.maps().iter().map(|map| ReshapedClass {
         class: map.class(),
         instances: instances.get(&map.class()).copied().unwrap_or(0),
-        renumbered: 0,
+        renumbered: renumbered.get(&map.class()).copied().unwrap_or(0),
     });
     Reshaped {
         classes: classes.collect(),
         answer,
+        counts: Changed {
+            instances: instances.values().sum::<u64>() as usize,
+            ..counts
+        },
     }
+}
+
+/// What the event's walk looks for where slot numbers change, on several threads at once.
+struct Looks<'a> {
+    code: CodeReader,
+    descriptor: Option<ClassIndex>,
+    plan: &'a ReshapePlan,
+}
+
+impl Looks<'_> {
+    /// Code of a class whose numbers change.
+    fn is_code(&self, heap: &SharedHeap, oop: Oop) -> bool {
+        let class = self.code.class_of(heap, oop);
+        class.is_some_and(|class| moving(self.plan, class).is_some())
+    }
+
+    fn wants(&self, heap: &SharedHeap, oop: Oop) -> bool {
+        // The descriptor of a temporary footprint alone has a target. What covers indexed slots, which
+        // are counted from the first of them, says so by its record (`AuthorityTables::move_temporary`).
+        (Some(heap.class_index(oop)) == self.descriptor && heap.tag(oop) == Tag::VALUE)
+            || self.is_code(heap, oop)
+    }
+}
+
+/// A class of `maps` whose instances lose a variable and get another one, of which the change of
+/// `changed` doesn't say whether they are one: the class and the names of both.
+fn unsaid<'a>(
+    maps: &'a [SlotMap],
+    changed: &HashMap<ClassIndex, &[String]>,
+) -> Option<(ClassIndex, &'a str, &'a str)> {
+    let changed = maps.iter().filter(|map| changed.contains_key(&map.class()));
+    changed.into_iter().find_map(|map| {
+        let gone = (0..map.old_named()).find(|slot| map.named(*slot) == To::Gone)?;
+        let added = map.from().iter().position(Option::is_none)?;
+        let (lost, got) = (&map.old_vars()[gone as usize], &map.new_vars()[added]);
+        Some((map.class(), &*lost.name, &*got.name))
+    })
 }
 
 /// Two variables of one name.
@@ -751,4 +1101,98 @@ fn same_name(layout: &[Var]) -> Option<(&Var, &Var)> {
     layout
         .iter()
         .find_map(|var| Some((seen.insert(&var.name, var)?, var)))
+}
+
+/// Debug builds, for the tests: the event without the primitive that asks for it.
+#[cfg(debug_assertions)]
+pub mod by_hand {
+    pub use super::Changed;
+    use super::*;
+
+    /// What the event does to the epochs, with no layout changed: every attempt that is open now
+    /// runs no further instruction.
+    pub fn move_layout_epoch(interp: &mut Interpreter) {
+        interp.bump_code_epoch();
+        let epoch = interp.code_epoch();
+        interp.world.layout_epoch.store(epoch, Ordering::Release);
+    }
+
+    /// Gives each class of `own` these variables of its own, `renamed` saying which got another name.
+    /// A method that uses a removed variable doesn't refuse the change: its access signals. The text
+    /// of a refusal otherwise.
+    pub fn change(
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        own: Vec<(ClassIndex, Vec<String>)>,
+        renamed: Vec<(ClassIndex, String, String)>,
+    ) -> Result<Result<Changed, String>, VmError> {
+        let request = LayoutRequest {
+            classes: own,
+            renamed: Some(renamed),
+            epoch: interp.asked_layout_epoch(),
+            check: false,
+            keeps_uses: true,
+        };
+        let mark = interp.scratch.len();
+        let plan = |interp: &Interpreter, heap: &Heap| interp.plan_of(heap, &request);
+        let done = interp.reshape_prepared(heap, process, &plan, &request, &mut [], &[], false);
+        interp.scratch.truncate(mark);
+        Ok(match done? {
+            Ok(done) => Ok(done.counts),
+            Err(refusal) => Err(format!("{refusal:?}")),
+        })
+    }
+
+    /// The class `name`, by the class table alone.
+    fn class_named(heap: &Heap, name: &str) -> ClassIndex {
+        let mut classes = heap.classes().iter();
+        let is_it = |oop: Oop| oop.is_reference() && heap.bytes(oop) == name.as_bytes();
+        classes
+            .find(|(_, record)| is_it(record.name_symbol))
+            .unwrap()
+            .0
+    }
+
+    /// The class `name`, its superclass and its whole layout, as they are now.
+    pub fn layout(heap: &Heap, name: &str) -> (ClassIndex, Option<ClassIndex>, Vec<Var>) {
+        let class = class_named(heap, name);
+        let mut line = vec![class];
+        while let Some(above) = heap.classes().get(line[line.len() - 1]).unwrap().superclass {
+            line.push(above);
+        }
+        let mut vars = Vec::new();
+        for class in line.iter().rev() {
+            let object = heap.classes().get(*class).unwrap().class_object;
+            let names = heap.slot(object, class_object::INSTANCE_VARIABLE_NAMES);
+            if names != heap.nil() {
+                for k in 0..heap.len(names) {
+                    let name = String::from_utf8_lossy(heap.bytes(heap.slot(names, k)));
+                    vars.push(Var::new(*class, name.as_ref()));
+                }
+            }
+        }
+        (class, line.get(1).copied(), vars)
+    }
+
+    /// The variables that the code compiled for `name` goes to by an entry, free entries left out:
+    /// what each was called, and what it is called in each class that has it, as `name of
+    /// declarer`.
+    pub fn entries(interp: &Interpreter, heap: &Heap, name: &str) -> Vec<Vec<String>> {
+        let name_of = |class: ClassIndex| {
+            let name = heap.classes().get(class).unwrap().name_symbol;
+            String::from_utf8_lossy(heap.bytes(name)).into_owned()
+        };
+        let text = |var: &Var| format!("{} of {}", var.name, name_of(var.declarer));
+        let class = class_named(heap, name);
+        let entries = interp.world.variable_lists.entries_of(class).into_iter();
+        let texts = entries.map(|(called, places)| {
+            let places = places.into_iter().map(|(class, slot)| {
+                let (_, _, layout) = layout(heap, &name_of(class));
+                text(&layout[slot as usize])
+            });
+            std::iter::once(text(&called)).chain(places).collect()
+        });
+        texts.collect()
+    }
 }

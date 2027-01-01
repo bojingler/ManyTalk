@@ -5,9 +5,9 @@
 //! event itself (slice WS-LY3): what it does to an open attempt, and what another worker may change
 //! while it waits for its stop.
 //!
-//! The changes are made by hand (`mt_interp::layouts_by_hand`): as the event makes them, but
-//! with the instances changed where they lie, so that no heap with a plan is needed. The image is
-//! the corpus and the package in `tests/renumbering/`, built once per test binary.
+//! The changes are events as `classReshape` makes them, asked for by a primitive of the test's
+//! (`mt_interp::layouts_by_hand`), so that a method may use what is removed. The image is the corpus
+//! and the package in `tests/renumbering/`, built once per test binary.
 #![cfg(debug_assertions)]
 
 use std::cell::RefCell;
@@ -20,7 +20,7 @@ use mt_boot::{
     compile_doit_into_image, open_image_bytes_with,
 };
 use mt_bytecode::{EffectCategory, Literal};
-use mt_core::reshape::{ClassAfter, LayoutChange, Var};
+use mt_core::reshape::ClassAfter;
 use mt_core::{Oop, Xorshift64Star};
 use mt_heap::{Heap, HeapConfig};
 use mt_interp::layouts_by_hand::{self as by_hand, Changed};
@@ -103,35 +103,6 @@ fn wide_class() -> String {
     )
 }
 
-/// The changes of all the classes under `step`.
-fn changes(heap: &Heap, step: &Step) -> Vec<LayoutChange> {
-    let layouts = CLASSES.map(|name| by_hand::layout(heap, name));
-    let index = |name: &str| layouts[CLASSES.iter().position(|c| *c == name).unwrap()].0;
-    let mut changes: Vec<LayoutChange> = Vec::new();
-    for (name, (class, superclass, old)) in CLASSES.iter().zip(&layouts) {
-        // The superclass's new layout, where it is one of these, and the class's own variables.
-        let above = changes.iter().find(|c| Some(c.class) == *superclass);
-        let mut new = above.map_or_else(Vec::new, |above| above.new.clone());
-        match step.own.iter().find(|(class, _)| class == name) {
-            Some((_, own)) => new.extend(own.iter().map(|var| Var::new(*class, var.as_str()))),
-            None => new.extend(old.iter().filter(|v| v.declarer == *class).cloned()),
-        }
-        let renamed = step
-            .renamed
-            .iter()
-            .map(|(class, was, is)| (Var::new(index(class), *was), Var::new(index(class), *is)));
-        changes.push(LayoutChange {
-            class: *class,
-            superclass: *superclass,
-            ephemeron: false,
-            renamed: renamed.filter(|(was, _)| old.contains(was)).collect(),
-            old: old.clone(),
-            new,
-        });
-    }
-    changes
-}
-
 /// `Renumbered class >> change:`.
 fn change(
     interp: &mut Interpreter,
@@ -159,12 +130,18 @@ fn change(
         }),
     });
     if let Some(step) = step {
-        let changes = changes(heap, &step);
-        match by_hand::change(interp, heap, process, changes) {
+        let index = |name: &str| by_hand::layout(heap, name).0;
+        let own = step.own.into_iter().map(|(name, own)| (index(name), own));
+        let renamed = step.renamed.into_iter();
+        let renamed = renamed.map(|(name, was, is)| (index(name), was.into(), is.into()));
+        let (own, renamed) = (own.collect(), renamed.collect());
+        match by_hand::change(interp, heap, process, own, renamed)? {
             Ok(done) => with_script(|script| script.done.push(done)),
             // Refused before effect: the program sees nil.
-            Err(VmError::NamesExhausted(_)) => return Ok(PrimResult::Return(interp.nil())),
-            Err(error) => return Err(error),
+            Err(refusal) => {
+                assert!(refusal.contains("more than 256"), "{refusal}");
+                return Ok(PrimResult::Return(interp.nil()));
+            }
         }
     }
     Ok(PrimResult::Return(call.arg(process, 0)))
@@ -969,7 +946,7 @@ impl Known {
                 let class = below(2);
                 let k = below(next.own[class].len());
                 let id = next.own[class][k];
-                match below(4) {
+                match below(6) {
                     0 => {
                         let other = below(next.own[class].len());
                         next.own[class].swap(k, other);
@@ -979,6 +956,14 @@ impl Known {
                         next.names.push(NAMES[below(NAMES.len())]);
                     }
                     2 => next.names[id] = NAMES[below(NAMES.len())],
+                    // One more, and one less: the instances get another size.
+                    3 => {
+                        next.own[class].insert(k, next.names.len());
+                        next.names.push(NAMES[below(NAMES.len())]);
+                    }
+                    4 if next.own[class].len() > 1 => {
+                        next.own[class].remove(k);
+                    }
                     _ => {
                         let other = below(next.own[1 - class].len());
                         next.own[class][k] = next.own[1 - class][other];
@@ -1107,8 +1092,10 @@ fn a_random_life_of_two_instances(seed: u64) -> usize {
         program.push_str(&format!(
             "Renumbered change: {change}. kept do: [ :each | (each at: 1) do: [ :read | out add: (try \
              value: read) ] ]. kept do: [ :each | (each at: 2) do: [ :write | n := n + 1. try value: [ \
-             write value: n ] ] ]. both with: #(5 8) do: [ :each :size | 1 to: size do: [ :k | out add: \
-             (each instVarAt: k) ] ]. "
+             write value: n ] ] ]. both with: #({} {}) do: [ :each :size | 1 to: size do: [ :k | out add: \
+             (each instVarAt: k) ] ]. ",
+            known.layout(0).len(),
+            known.layout(1).len()
         ));
         for (class, vars) in &mut kept {
             let layout = known.layout(*class);

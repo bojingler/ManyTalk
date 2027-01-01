@@ -164,6 +164,17 @@ Behavior class >> commentOf: aBehavior [
 ]
 
 { #category : #reflection }
+Behavior class >> methodsUsingInstanceVariables: someNames of: aClass [
+	"Which methods of aClass and of the classes below it read or store one of the instance variables
+	someNames that aClass itself declares, told by their code and not by a source: a flat Array of
+	behavior, selector, name triples, a method once for each name, classes that no name is bound to
+	among them. It is what a change that removes or renames such a variable has to bring anew
+	(§28.3)."
+	<primitive: #methodsUsingInstanceVariables>
+	^ InvalidArgument signal: 'methodsUsingInstanceVariables:of: takes names and a class'
+]
+
+{ #category : #reflection }
 Behavior class >> methodsHoldingBindingsNamed: aSymbol [
 	"Every method of every class and metaclass the class table records whose literal frame, or a
 	nested block's, holds a binding of the key aSymbol — the { key. value } Array Smalltalk
@@ -846,7 +857,8 @@ Behavior class >> privateReshape: aLayoutChange [
 	#classes — { aClass. names } for each changed class, its own variables after the change, in
 	order; the classes below are found and not listed;
 	#layoutEpoch — what RuntimeDiagnostics layoutEpoch answered before the caller read the layouts;
-	#renamed — { aClass. oldName. newName } for each variable that gets another name;
+	#renamed — { aClass. oldName. newName } for each variable that only gets another name, whose contents
+	stay; it has to be there, if only empty, where a class loses a variable and gets one;
 	#methods — { aBehavior. aMethodModel. aSourceOrNil. aCategoryOrNil }, compiled for the layout
 	after the change, installed in the same event;
 	#update — { aClass. aClassUpdate } for each class whose comment, category, package or class
@@ -857,10 +869,10 @@ Behavior class >> privateReshape: aLayoutChange [
 	instances it has, some of them perhaps garbage, and how many of its methods and blocks got
 	new slot numbers. Refused before any effect: with InvalidDeclaration the change itself — a
 	value class, a class of the kernel's packages or of protected objects, a name that a class
-	above or below has, a header change that privateUpdate: refuses; with CompilationError a method;
-	with CodeChangeConflict where another change of a layout or of an updated class came between; with ResourceExhausted where memory is short. Today variables are
-	added behind all others only, where no class below has variables of its own. Changes code
-	without a record of its own: primReshape: announces."
+	above or below has, a removed variable that a method uses which #methods doesn't bring anew
+	(methodsUsingInstanceVariables:of:), a header change that privateUpdate: refuses; with CompilationError a method;
+	with CodeChangeConflict where another change of a layout or of an updated class came between; with ResourceExhausted where memory is short. Code that
+	runs while its variable goes signals FieldRemoved at the access. Changes code without a record of its own: primReshape: announces."
 	<primitive: #classReshape>
 	^ InvalidArgument signal: 'privateReshape: takes an Array of pairs, from a caller that announces the change'
 ]

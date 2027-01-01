@@ -1590,6 +1590,26 @@ impl AuthorityTables {
         true
     }
 
+    /// What a change of the layout of its object makes of the temporary footprint `id` over a named
+    /// variable (§28.3): `now` answers the slot that a named slot of the object has after it, both
+    /// counted from 0. Where there is none, its variable being removed, the footprint is invalid from then on; its record goes with its
+    /// issuer, for a borrow of it may live, which covers nothing any more. In a world stop, where
+    /// the grants' parts get their numbers too. Nothing for a footprint that lives no more.
+    pub fn move_temporary(&mut self, id: FootprintId, now: &dyn Fn(u32) -> Option<u32>) {
+        if !self.fresh.temporaries.contains_key(&id.0) || !self.footprint_is_valid(id) {
+            return;
+        }
+        let named = self.footprint(id).and_then(|record| match record.kind {
+            crate::tables::FootprintKind::Range { first, .. } => first.checked_sub(NAMED_SLOTS),
+            _ => None,
+        });
+        let Some(slot) = named else { return };
+        match now(slot) {
+            Some(slot) => self.move_range(id, NAMED_SLOTS + slot),
+            None => self.invalidate(id),
+        }
+    }
+
     /// Releases the unused temporary footprint `id` for `ctx` (C.7, §4.23.6: "an explicit
     /// descriptor-release operation may invalidate an unused descriptor"): `InvalidFootprint` for
     /// a registration, an unknown or an invalid footprint, `OwnershipError` unless `ctx` holds its
