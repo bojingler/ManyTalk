@@ -355,7 +355,12 @@ a diff as that method alone, a new one after the last. A file that does not exis
 reads the new text back, so that it never writes what the next build could not read.
 
 **Failures.** A file that can't be written becomes a sentence in the reply's `warnings`, and the image keeps its change.
-Saving again, or an export, closes the gap.
+Saving again, or an export, closes the gap. A method of the class that no file holds, because its category names no package, or
+one of the kernel, is such a sentence too, by whatever way it came into the image.
+
+**The folder of a package** is the one of its name, and it has a `package.st`, for a build passes over a folder without one.
+A process that writes does not start where a `package.st` names another package than its folder (`Sources::take`), the
+host writes no class's file beside a missing `package.st`, and the writer makes the one of a package that an evaluation has defined.
 
 **What is not written:** a method that an evaluation compiles and installs changes the image alone. Under a project, no file
 of the kernel's packages is written, and [no change of the kernel's code is accepted](web-protocol.md#under-a-project).

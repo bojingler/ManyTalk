@@ -6377,3 +6377,108 @@ McpEndpointTest >> testAChoiceOfAWorkspaceIsJournaled [
 	entries do: [ :each | self assert: handle equals: each workspace ].
 	self assert: #succeeded equals: entries last outcome
 ]
+
+{ #category : #'tests - code' }
+McpEndpointTest >> testTheUserIsAskedForWhatComesInAlone [
+	"adopt_changes judges the files before its question: that names what would come in, and apart from it what stays out whatever the answer is, and why. Where nothing would come in nobody is asked. The yes is good for no more than it was told of: if the image has the package by now that a category names, the question is asked again."
+	| files path var w package var adopt method |
+	files := RecordingFiles new.
+	path := '/sources/Mcp-Server/McpEndpointFixture.class.st'.
+	package := (self freshName: 'McpCategory') asString.
+	method := [ :selector :category | '
+{ #category : ', category, ' }
+McpEndpointFixture >> ', selector, ' [
+	^ #disk
+]
+' ].
+	[ | base var reply var message state |
+	base := (ToolSession on: nil) tonelOfClass: McpEndpointFixture.
+	files at: path put: base.
+	files takeBases.
+	endpoint stop.
+	endpoint := (McpEndpoint on: transport) sourcesWriter: (SourcesWriter on: '/sources' files: files); start; yourself.
+	w := self open: 'judged'.
+	capabilities := self asking.
+	adopt := [
+		self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
+		self call: 'adopt_changes' arguments: (Dictionary new at: 'workspace' put: w; yourself) ].
+	files at: path put: base, (method value: 'mcpOut' value: '#''*Nowhere-x''').
+	reply := adopt value.
+	self assert: false equals: (reply at: 'isError' ifAbsent: [ 'asked' ]).
+	self assert: ((self text: reply) beginsWith: 'Nothing was taken in, and the user was not asked, since none of it could be:
+- McpEndpointFixture >> mcpOut in Mcp-Server/McpEndpointFixture.class.st: McpEndpointFixture is a class of Mcp-Server itself, and `*Nowhere-x` names no package') description: (self text: reply).
+	self assert: #('refused') asArray equals: (((self structured: reply) at: 'files') collect: [ :each | each at: 'state' ]) asArray.
+	files at: path put: base, (method value: 'mcpIn' value: '#checks'), (method value: 'mcpOut' value: '#''*', package, '''').
+	reply := adopt value.
+	self assert: 'input_required' equals: (reply at: 'resultType').
+	message := (((reply at: 'inputRequests') at: 'approval') at: 'params') at: 'message'.
+	self assert: (message includesSubstring: '- McpEndpointFixture >> mcpIn: changed on disk; the file''s version is taken') description: message.
+	self deny: (message includesSubstring: '- McpEndpointFixture >> mcpOut: changed on disk').
+	self assert: (message includesSubstring: 'Not taken in, whatever you answer:
+- McpEndpointFixture >> mcpOut in Mcp-Server/McpEndpointFixture.class.st: McpEndpointFixture is a class of Mcp-Server itself, and `*', package, '` names no package') description: message.
+	state := reply at: 'requestState'.
+	reply := self retryTool: 'adopt_changes' arguments: (Dictionary new at: 'workspace' put: w; yourself) state: state decision: 'adopt'.
+	self assert: false equals: (reply at: 'isError' ifAbsent: [ 'asked again' ]).
+	self assert: { true. false } equals: { McpEndpointFixture includesSelector: #mcpIn. McpEndpointFixture includesSelector: #mcpOut }.
+	self assert: ((self text: reply) includesSubstring: 'McpEndpointFixture >> mcpOut was not taken in: McpEndpointFixture is a class') description: (self text: reply).
+	"What was said to stay out would compile by now: no yes to it."
+	files at: path put: base, (method value: 'mcpIn' value: '#checks'), '
+{ #category : #checks }
+McpEndpointFixture >> mcpOut [
+	^ ', package, '
+]
+'.
+	reply := adopt value.
+	self assert: false equals: (reply at: 'isError' ifAbsent: [ 'asked' ]).
+	files at: path put: (self replace: '#disk' with: '#again' in: (files textAt: path)).
+	reply := adopt value.
+	message := (((reply at: 'inputRequests') at: 'approval') at: 'params') at: 'message'.
+	self assert: (message includesSubstring: 'Not taken in, whatever you answer:
+- McpEndpointFixture >> mcpOut') description: message.
+	Smalltalk at: package asSymbol put: 1.
+	reply := self retryTool: 'adopt_changes' arguments: (Dictionary new at: 'workspace' put: w; yourself) state: (reply at: 'requestState') decision: 'adopt'.
+	self assert: 'input_required' equals: (reply at: 'resultType' ifAbsent: [ self text: reply ]).
+	self assert: { #disk. false } equals: { McpEndpointFixture new mcpIn. McpEndpointFixture includesSelector: #mcpOut } ]
+		ensure: [
+			capabilities := nil.
+			self removeGlobal: package asSymbol.
+			#(#mcpIn #mcpOut) do: [ :each | self removeFixtureSelector: each ] ]
+]
+
+{ #category : #'tests - code' }
+McpEndpointTest >> testNoToolTakesAMethodUnderAStarThatNamesNoPackage [
+	"save_method, define_class with methods, an evaluation's own PackageManager apply:, and the journal's replay of an entry that an older image wrote. An evaluation that installs a method itself writes none; its method is said to be in no file."
+	| w package name var line var outcome var reply |
+	w := self open: 'stars'.
+	package := (self freshName: 'McpStars') asString.
+	name := (self freshName: 'McpStar') asString.
+	[ PackageManager apply: (PackageDefinition name: package asSymbol requires: #() comment: 'A scratch package of McpEndpointTest.').
+	reply := self call: 'save_method' arguments: (Dictionary new at: 'workspace' put: w; at: 'class' put: 'McpEndpointFixture'; at: 'side' put: 'instance'; at: 'source' put: 'mcpOut ^ 1'; at: 'category' put: '*Nowhere-x'; at: 'base' put: 'absent'; yourself).
+	self assert: 'refused' equals: (self tagOf: reply).
+	self deny: (McpEndpointFixture includesSelector: #mcpOut).
+	reply := self call: 'define_class' arguments: (Dictionary new
+		at: 'workspace' put: w; at: 'package' put: package; at: 'base' put: 'absent';
+		at: 'definition' put: 'Class { #name : #', name, ', #superclass : #IdentityObject, #category : ''', package, ''' }';
+		at: 'methods' put: { (self method: 'lost ^ 1' base: nil) at: 'category' put: '*Nowhere-x'; yourself }; yourself).
+	self assert: 'refused' equals: (self tagOf: reply).
+	self assert: ((self text: reply) includesSubstring: name, '>>lost in `*Nowhere-x`: the category names no package that the image has') description: (self text: reply).
+	reply := self evaluate: '(PackageManager apply: (ClassSave package: #', package, ' definition: ''Class { #name : #', name, ', #superclass : #IdentityObject, #category : #', package, ' }'' comment: nil newVersion: false methods: { { #instance. ''lost ^ 1''. #''*Nowhere-x'' } }) ifRefused: [ :each | each ]) text' in: w.
+	self assert: ((self text: reply) includesSubstring: name, '>>lost in `*Nowhere-x`') description: (self text: reply).
+	line := Dictionary new
+		at: 'change' put: (Dictionary new
+			at: 'kind' put: 'classSave'; at: 'package' put: package;
+			at: 'definition' put: 'Class { #name : #', name, ', #superclass : #IdentityObject, #category : ''', package, ''' }';
+			at: 'methods' put: { Dictionary new at: 'side' put: 'instance'; at: 'source' put: 'lost ^ 1'; at: 'category' put: '*Nowhere-x'; yourself };
+			yourself);
+		at: 'writer' put: 'workspace ', w;
+		at: 'prior' put: #();
+		yourself.
+	outcome := endpoint replayChange: line seq: 1 for: McpCall new into: Dictionary new.
+	self assert: 'refused' equals: (outcome at: 'outcome').
+	self assert: ((outcome at: 'text') includesSubstring: name, '>>lost in `*Nowhere-x`') description: (outcome at: 'text').
+	self deny: (Smalltalk includesKey: name asSymbol) ]
+		ensure: [
+			self removeFixtureSelector: #mcpOut.
+			PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ].
+			PackageManager apply: (PackageRemoval name: package asSymbol) ifRefused: [ :refusal | nil ] ]
+]

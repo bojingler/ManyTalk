@@ -5684,7 +5684,7 @@ McpEndpoint >> divergedInformation [
 { #category : #'disk changes' }
 McpEndpoint >> adoptChanges: aCall [
 	"adopt_changes { workspace, paths?, keep?, renamed?, removed? } (ADR-035 K.8; the administrator's decision D140, K7 (a); slice WS-MV5): take into the image what changed on disk in the project's files — those paths names, or every file that differs —, after the user's approval by elicitation, the answer reaching the image, never the model (K4 (a); WS-MV3's path, ask:for: and settle:decision:answer:for:). The dialog shows each target, what of it is taken and the difference from the image's version to the disk's, cut to the dialog's lines, and binds the answer to the files' hashes as shown: a file changed after it asks again. A target changed in both takes the file's version unless keep names its key, whose image version is then written over the file. On yes my session's code.loadFromDisk applies the disk's versions under the writer disk — so that a later write over them asks the user again, as over any other writer's version — and the reply heads the notices they make. Held by the notice gate (K.4 item 2). A header that takes values from objects that exist, or has a new instance variable where another is missing, is refused before the user is asked, as long as the call doesn't say with renamed and removed what they want (code.loadFromDisk's check; §28.3, D274); the dialog says what becomes of the objects."
-	| workspace var reply var files unread keep digest joined approval same var losses request result |
+	| workspace var reply var files unread keep joined approval var same var losses var out request var result |
 	(self prepare: aCall) ifFalse: [ ^ self ].
 	workspace := self workspaceOf: aCall required: true.
 	workspace isNil ifTrue: [ ^ self ].
@@ -5703,7 +5703,6 @@ McpEndpoint >> adoptChanges: aCall [
 			ifFalse: [ 'No code differs on disk, but the files'' bytes differ from the last unit''s snapshot (blank lines, comments outside methods, a rewind of no code): adopt_changes took nothing. checkpoint { accept: true } asks the user to close the unit over the files as they are.' ]) ].
 	keep := (aCall argument: 'keep') ifNil: [ #() ].
 	joined := (files collect: [ :file | file at: 'path' ]) inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ].
-	digest := files inject: '' into: [ :all :file | all, (file at: 'path'), '@', ((file at: 'hash') ifNil: [ 'absent' ]), ';' ].
 	request := Dictionary new
 		at: 'files' put: (files collect: [ :file |
 			Dictionary new
@@ -5716,27 +5715,44 @@ McpEndpoint >> adoptChanges: aCall [
 		yourself.
 	approval := self answeredApprovalOf: aCall.
 	approval == #refused ifTrue: [ ^ self ].
-	same := approval notNil and: [ ((approval targets first) at: 3) = digest ].
-	"The values that may go are those that the user was told of with the yes, never what the call says. If more objects have one by now, the load says so and takes nothing in, and the user is asked again."
-	reply := (same and: [ approval decision == #yes ])
-		ifTrue: [ self ask: 'code.loadFromDisk' args: (request copy at: 'removed' put: approval agreed; yourself) for: aCall ]
-		ifFalse: [ nil ].
+	"The yes is good for the files as they were shown, and for what of them was said to stay out: if something else comes in by now, the user is asked again. The values that may go are those that the user was told of with the yes, never what the call says. If more objects have one by now, the load says so and takes nothing in, and the user is asked again."
+	reply := nil.
+	(approval notNil and: [ approval decision == #yes ]) ifTrue: [
+		request at: 'removed' put: approval agreed.
+		reply := self ask: 'code.loadFromDisk' args: (request copy at: 'check' put: true; yourself) for: aCall.
+		(reply includesKey: 'error') ifFalse: [
+			reply := ((approval targets first) at: 3) = (self digestOf: files out: (self outOf: files keep: keep check: (reply at: 'result')))
+				ifTrue: [ self ask: 'code.loadFromDisk' args: request for: aCall ]
+				ifFalse: [ nil ] ].
+		request at: 'removed' put: (aCall argument: 'removed') ].
 	(reply isNil or: [ self hasQuestions: reply ]) ifTrue: [
 		reply := self ask: 'code.loadFromDisk' args: (request copy at: 'check' put: true; yourself) for: aCall.
 		(reply includesKey: 'error') ifTrue: [ ^ self fail: aCall error: (reply at: 'error') ].
 		losses := ((reply at: 'result') at: 'plans') inject: #() into: [ :all :plan |
 			all, ((plan at: 'removed') collect: [ :each | { plan at: 'class'. each at: 'name'. each at: 'objects' } ]) asArray ].
+		out := self outOf: files keep: keep check: (reply at: 'result').
+		same := approval notNil and: [ ((approval targets first) at: 3) = (self digestOf: files out: out) ].
 		"A call that is made again while the user hasn't answered finds the approval too: it is asked again, as in approvesAccept:, and is no yes."
 		(approval notNil and: [ approval decision isNil ]) ifTrue: [
 			(same and: [ approval tellsOf: losses ]) ifTrue: [ ^ self ask: approval for: aCall ].
 			self drop: approval how: #withdrawn ].
+		"Nobody is asked about files of which nothing would come in."
+		out size = (files inject: 0 into: [ :sum :file | sum + (file at: 'targets') size ]) ifTrue: [
+			result := Dictionary new
+				at: 'files' put: (files collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'state' put: 'refused'; yourself ]) asArray;
+				at: 'refused' put: out;
+				yourself.
+			unread isEmpty ifFalse: [ result at: 'unread' put: unread asArray ].
+			^ self finish: aCall structured: result text: 'Nothing was taken in, and the user was not asked, since none of it could be:', (self textOfOut: out limit: nil), '
+Correct the files, and call adopt_changes again', (unread isEmpty ifTrue: [ '' ] ifFalse: [ '
+', (self textOfUnread: unread) ]) ].
 		self ask: (McpApproval
 				kind: #adopt
 				tool: 'adopt_changes'
 				arguments: aCall arguments
 				workspace: (aCall argument: 'workspace')
-				targets: { { 'files'. joined. digest } }, (losses collect: [ :each | McpApproval targetOfLoss: each ])
-				message: (self messageOfAdopting: files keep: keep plans: ((reply at: 'result') at: 'plans'))
+				targets: { { 'files'. joined. self digestOf: files out: out } }, (losses collect: [ :each | McpApproval targetOfLoss: each ])
+				message: (self messageOfAdopting: files keep: keep plans: ((reply at: 'result') at: 'plans') out: out)
 				choices: { 'adopt'. 'keep'. 'take the files'' versions into the image'. 'leave the image as it is' }
 				theirs: nil)
 			for: aCall.
@@ -5754,6 +5770,61 @@ McpEndpoint >> adoptChanges: aCall [
 	result at: 'unread' put: unread asArray.
 	self finish: aCall structured: result text: (self textOfAdopting: result), '
 ', (self textOfUnread: unread)
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> outOf: someFiles keep: someKeys check: aResult [
+	"What of someFiles is not taken in, as code.loadFromDisk's check aResult judges it before anything happens: { path, target, text } each, in the files' order. A target whose image version the call keeps is none of them."
+	| out |
+	out := OrderedCollection new.
+	someFiles do: [ :file |
+		(file at: 'targets') do: [ :target |
+			(someKeys includes: (target at: 'key')) ifFalse: [
+				(self whyOut: target of: file check: aResult) ifNotNil: [ :text |
+					out add: (Dictionary new at: 'path' put: (file at: 'path'); at: 'target' put: (target at: 'key'); at: 'text' put: text; yourself) ] ] ] ].
+	^ out asArray
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> whyOut: aTarget of: aFile check: aResult [
+	"Why aTarget, a target of aFile, stays out, or nil: what the check refuses, a header whose plan isn't taken, a package added or removed on disk."
+	| path |
+	path := aFile at: 'path'.
+	((aResult at: 'refused') detect: [ :each | (each at: 'path') = path and: [ (each at: 'target') = (aTarget at: 'key') ] ] ifNone: [ nil ]) ifNotNil: [ :each | ^ each at: 'text' ].
+	(aTarget at: 'kind') = 'class' ifTrue: [
+		^ ((aResult at: 'plans') detect: [ :each | (each at: 'path') = path and: [ (each at: 'class') = (aTarget at: 'class') ] ] ifNone: [ nil ])
+			ifNotNil: [ :plan | (plan at: 'taken') ifTrue: [ nil ] ifFalse: [ plan at: 'text' ] ] ].
+	(aTarget at: 'kind') = 'package' ifFalse: [ ^ nil ].
+	(aTarget at: 'disk') isNil ifTrue: [ ^ 'a package removed on disk stays in the image until a restart from the files' ].
+	^ (aTarget at: 'image') isNil ifTrue: [ 'a package added on disk is built by a restart from the files' ] ifFalse: [ nil ]
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> digestOf: someFiles out: someTargets [
+	"What a yes to adopt_changes is bound to: the files' contents, and what of them was said to stay out."
+	^ (someFiles inject: '' into: [ :all :file | all, (file at: 'path'), '@', ((file at: 'hash') ifNil: [ 'absent' ]), ';' ])
+		, (someTargets inject: '' into: [ :all :each | all, '-', (each at: 'path'), ' ', (each at: 'target'), ';' ])
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> textOfOut: someTargets limit: aLimitOrNil [
+	"someTargets (outOf:keep:check:) as lines, the first aLimitOrNil of them, and how many more."
+	| text shown |
+	text := StringBuilder new.
+	shown := aLimitOrNil isNil ifTrue: [ someTargets size ] ifFalse: [ someTargets size min: aLimitOrNil ].
+	(someTargets copyFrom: 1 to: shown) do: [ :each |
+		text lf; nextPutAll: '- '; nextPutAll: (each at: 'target'); nextPutAll: ' in '; nextPutAll: (each at: 'path'); nextPutAll: ': '; nextPutAll: (self reasonOf: each) ].
+	shown < someTargets size ifTrue: [ text lf; nextPutAll: '- and '; nextPutAll: (someTargets size - shown) printString; nextPutAll: ' more, which the reply names' ].
+	^ text contents
+]
+
+{ #category : #'disk changes' }
+McpEndpoint >> reasonOf: aRefusedTarget [
+	"The text of a { path, target, text } without the target's name, where it begins with that: whoever shows it has named it."
+	| name text |
+	name := (aRefusedTarget at: 'target'), ': '.
+	text := aRefusedTarget at: 'text'.
+	^ (text beginsWith: name) ifTrue: [ text copyFrom: name size + 1 to: text size ] ifFalse: [ text ]
 ]
 
 { #category : #'disk changes' }
@@ -5779,15 +5850,17 @@ McpEndpoint >> textOfUnread: somePaths [
 ]
 
 { #category : #'disk changes' }
-McpEndpoint >> messageOfAdopting: someFiles keep: someKeys plans: somePlans [
-	"The approval dialog's text for adopt_changes: who asks, each file's targets with what is taken — the file's version, with what becomes of the objects where a header gives them other instance variables (somePlans, code.loadFromDisk's check), or the image's kept; since slice WS-K45 a package.st's requirements and comment, or why they are not (wordsOfAdoptingPackage:) — and the difference from the image's version to the disk's, at most the dialog's lines in all."
+McpEndpoint >> messageOfAdopting: someFiles keep: someKeys plans: somePlans out: someTargets [
+	"The approval dialog's text for adopt_changes: who asks, each file's targets with what is taken — the file's version, with what becomes of the objects where a header gives them other instance variables (somePlans, code.loadFromDisk's check), or the image's kept; since slice WS-K45 a package.st's requirements and comment, (wordsOfAdoptingPackage) — and the difference from the image's version to the disk's, at most the dialog's lines in all. What stays out whatever the answer is, someTargets, comes after them, with the reasons."
 	| text var budget |
 	text := StringBuilder new.
 	text nextPutAll: 'Claude asks to take into the image what changed on disk in the project''s files (a hand edit, a checkout, another process). adopt: the image takes the files'' versions below, and writes no file but where it says so; keep: the image stays as it is, and its writes of these targets stay refused until the files are taken in or are the image''s again.'.
 	budget := McpApproval diffLineLimit.
 	someFiles do: [ :file |
-		text lf; lf; nextPutAll: (file at: 'path'), ':'.
-		(file at: 'targets') do: [ :target | | kept var lines plan |
+		| taken |
+		taken := (file at: 'targets') reject: [ :target | someTargets anySatisfy: [ :each | (each at: 'path') = (file at: 'path') and: [ (each at: 'target') = (target at: 'key') ] ] ].
+		taken isEmpty ifFalse: [ text lf; lf; nextPutAll: (file at: 'path'), ':' ].
+		taken do: [ :target | | kept var lines plan |
 			kept := someKeys includes: (target at: 'key').
 			plan := (target at: 'kind') = 'class' ifTrue: [ somePlans detect: [ :each | (each at: 'path') = (file at: 'path') and: [ (each at: 'class') = (target at: 'class') ] ] ifNone: [ nil ] ] ifFalse: [ nil ].
 			text lf; nextPutAll: '- '; nextPutAll: (target at: 'key'); nextPutAll: ': '.
@@ -5795,21 +5868,21 @@ McpEndpoint >> messageOfAdopting: someFiles keep: someKeys plans: somePlans [
 			text nextPutAll: (kept
 				ifTrue: [ 'the image''s version is kept and written over the file' ]
 				ifFalse: [ (target at: 'kind') = 'package'
-					ifTrue: [ self wordsOfAdoptingPackage: target ]
+					ifTrue: [ self wordsOfAdoptingPackage ]
 					ifFalse: [ (target at: 'disk') isNil ifTrue: [ 'removed from the image, as on disk' ] ifFalse: [
-						plan isNil ifTrue: [ 'the file''s version is taken' ] ifFalse: [ ((plan at: 'taken') ifTrue: [ 'the file''s version is taken: ' ] ifFalse: [ 'not taken in: ' ]), (plan at: 'text') ] ] ] ]).
+						plan isNil ifTrue: [ 'the file''s version is taken' ] ifFalse: [ 'the file''s version is taken: ', (plan at: 'text') ] ] ] ]).
 			(kept or: [ budget <= 0 ]) ifFalse: [
 				lines := McpApproval diffFrom: (target at: 'image') to: (target at: 'disk') limit: (budget max: 1).
 				budget := budget - lines size.
 				lines do: [ :line | text lf; nextPutAll: '    '; nextPutAll: line ] ] ] ].
+	someTargets isEmpty ifFalse: [
+		text lf; lf; nextPutAll: 'Not taken in, whatever you answer:'; nextPutAll: (self textOfOut: someTargets limit: 20) ].
 	^ text contents
 ]
 
 { #category : #'disk changes' }
-McpEndpoint >> wordsOfAdoptingPackage: aTarget [
-	"What adopt_changes does with a package.st that changed on disk (slice WS-K45; ToolSession >> adoptPackage:path:application:), in the dialog's words: its requirements and comment taken as a redefinition, unless they name a package the image does not hold or make a cycle; a package.st removed on disk, or one of a package the image does not hold, not taken in."
-	(aTarget at: 'disk') isNil ifTrue: [ ^ 'not taken in: a package removed on disk stays in the image until a restart from the files' ].
-	(aTarget at: 'image') isNil ifTrue: [ ^ 'not taken in: a package added on disk is built by a restart from the files, not taken in' ].
+McpEndpoint >> wordsOfAdoptingPackage [
+	"What adopt_changes does with a package.st that changed on disk (slice WS-K45; ToolSession >> adoptPackage:path:application:), in the dialog's words: its requirements and comment taken as a redefinition, unless they name a package the image does not hold or make a cycle. One removed on disk, or of a package the image does not hold, stays out (whyOut:of:check:)."
 	^ 'its requirements and comment are taken, a redefinition of the package — left as it is, and said so, when they name a package the image does not hold, make a cycle or change what only the build reads (the policies, #globals)'
 ]
 
@@ -5838,7 +5911,7 @@ McpEndpoint >> textOfAdopting: aResult [
 	(aResult at: 'reports' ifAbsent: [ #() ]) do: [ :each |
 		text nextPutAll: (each at: 'class'); nextPutAll: ': '; nextPutAll: (each at: 'text'); lf ].
 	(aResult at: 'refused') do: [ :each |
-		text nextPutAll: (each at: 'target'); nextPutAll: ' was not taken in: '; nextPutAll: (each at: 'text'); lf ].
+		text nextPutAll: (each at: 'target'); nextPutAll: ' was not taken in: '; nextPutAll: (self reasonOf: each); lf ].
 	(aResult at: 'written' ifAbsent: [ #() ]) isEmpty ifFalse: [
 		text nextPutAll: 'written: '; nextPutAll: ((aResult at: 'written') inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]); lf ].
 	(aResult at: 'warnings') do: [ :each | text nextPutAll: 'warning: '; nextPutAll: each; lf ].

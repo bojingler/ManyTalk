@@ -4346,6 +4346,18 @@ ToolSession >> kernelRefusalOfMethod: aSelector in: aBehavior category: aCategor
 ]
 
 { #category : #'operations - project' }
+ToolSession >> kernelRefusalOfMethods: someTriples forClassNamed: aName application: someApplicationPackages [
+	"Under a project: why the methods that come with a class, { side. source. category } or with the name of a class below it, would change what the kernel has or go into none of the project's files, a star in a category naming a package of the kernel (kernelRefusalOfMethod:in:category:application: has the same of a method saved by itself); nil where they don't. All of them are named."
+	| wrong |
+	wrong := someTriples select: [ :each | self isKernelPackage: (self extensionPackageOf: (each at: 3)) among: someApplicationPackages ].
+	wrong isEmpty ifTrue: [ ^ nil ].
+	^ (wrong inject: '' into: [ :text :each | | selector |
+		selector := [ (Parser parseMethod: (each at: 2)) selector asString ] on: Error do: [ :error | error return: 'a method that does not parse' ].
+		text, (text isEmpty ifTrue: [ '' ] ifFalse: [ ', ' ]), (each size = 3 ifTrue: [ aName ] ifFalse: [ each at: 4 ]) asString, ((each at: 1) == #class ifTrue: [ ' class >> ' ] ifFalse: [ ' >> ' ]), selector, ' in `', (each at: 3) asString, '`' ]),
+		': a category with the star of a package of the kernel, whose files a project never writes, so that the method would be in no file. Write a protocol without a star, or the star of a package of yours (', (self extensionCategoryExampleFrom: someApplicationPackages), ')'
+]
+
+{ #category : #'operations - project' }
 ToolSession >> extensionCategoryExampleFrom: someApplicationPackages [
 	"An extension category of the application's first package, for a refusal's fix: *Shapes."
 	someApplicationPackages isEmpty ifTrue: [ ^ '*<your package>' ].
@@ -4830,6 +4842,8 @@ ToolSession >> defineClass: args id: id [
 		in PackageManager's turn (classBaseOf:class:)."
 		bound == nil ifTrue: [ ^ self replyClassStale: id class: nil ].
 		(self class: bound isAtBase: base) ifFalse: [ ^ self replyClassStale: id class: bound ] ].
+	(self applicationPackages ifNotNil: [ :application | self kernelRefusalOfMethods: methods forClassNamed: definition name application: application ])
+		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: #(#methods) ].
 	(self applicationPackages ifNotNil: [ :application |
 		(bound ~~ nil and: [ newVersion not ])
 			ifTrue: [
@@ -6674,6 +6688,7 @@ ToolSession >> loadFromDisk: args id: id [
 	saved := Set new.
 	moved := self movesIn: toApply.
 	taken := Dictionary new.
+	headers judging: [ :pair | self problemOfMethod: (pair at: 2) path: (pair at: 1) among: toApply ].
 	headers targets: (toApply reject: [ :pair | self isRemovalKeptBy: moved of: (pair at: 2) in: (pair at: 1) ]).
 	(states isEmpty and: [ headers strangers notEmpty ]) ifTrue: [
 		^ self replyError: id tag: 'badRequest' text: 'renamed and removed name classes whose headers are taken in here, and no file has the one of ', (headers strangers inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all, ', ', each ] ]) ].
@@ -6684,7 +6699,10 @@ ToolSession >> loadFromDisk: args id: id [
 		^ self reply: id result: (Dictionary new at: 'plans' put: (headers plans collect: [ :each |
 			Dictionary new at: 'path' put: (each at: 1); at: 'class' put: (each at: 2); at: 'text' put: (each at: 3); at: 'taken' put: (each at: 4);
 				at: 'removed' put: ((each at: 5) collect: [ :pair | Dictionary new at: 'name' put: (pair at: 1) asString; at: 'objects' put: (pair at: 2); yourself ]) asArray;
-				yourself ]) asArray; yourself) ].
+				yourself ]) asArray;
+			at: 'refused' put: ((self problemsAmong: (toApply reject: [ :pair | self isRemovalKeptBy: moved of: (pair at: 2) in: (pair at: 1) ]) headers: headers) collect: [ :each |
+				Dictionary new at: 'path' put: (each at: 1); at: 'target' put: (each at: 2); at: 'text' put: (each at: 3); yourself ]) asArray;
+			yourself) ].
 	take := [ :pair | | target var text |
 		target := pair at: 2.
 		(self isRemovalKeptBy: moved of: target in: (pair at: 1)) ifTrue: [
@@ -6861,11 +6879,11 @@ ToolSession >> adoptTarget: aTarget path: aPath headers: headers [
 	kind == #file ifTrue: [ ^ 'the file is past a poll''s limit or does not read as Tonel text: restart from the files (Reconnect, or start the server again) to take it in' ].
 	application := self applicationPackages.
 	outcome := kind == #class
-		ifTrue: [ self adoptClass: aTarget path: aPath application: application headers: headers ]
+		ifTrue: [ self adoptClass: aTarget path: aPath headers: headers ]
 		ifFalse: [
 			kind == #package
 				ifTrue: [ self adoptPackage: aTarget path: aPath application: application ]
-				ifFalse: [ self adoptMethod: aTarget path: aPath application: application ] ].
+				ifFalse: [ self adoptMethod: aTarget path: aPath ] ].
 	outcome isNil ifTrue: [ ^ nil ].
 	outcome isString ifTrue: [ ^ outcome ].
 	outcome isRefusal ifTrue: [ ^ outcome tag asString, ': ', (outcome text ifNil: [ 'refused' ]) asString ].
@@ -6876,61 +6894,120 @@ ToolSession >> adoptTarget: aTarget path: aPath headers: headers [
 ]
 
 { #category : #'operations - disk' }
-ToolSession >> adoptMethod: aTarget path: aPath application: someApplicationPackagesOrNil [
-	"A method's disk version applied: saved with its source and category on disk, which has to name the package in whose directory the file is, as the builder has it (Package class >> problemOfCategory:ofMethod:in:onClassOf:known:), or removed when the disk has none; nil when there is nothing to do, a sentence when it is refused before the manager, else the manager's outcome."
+ToolSession >> adoptMethod: aTarget path: aPath [
+	"A method's disk version applied: saved with its source and category on disk, or removed when the disk has none; nil when there is nothing to do, a sentence when it is refused before the manager (problemOfMethod:path:among:), else the manager's outcome."
 	| class behavior selector source |
+	(self problemOfMethod: aTarget path: aPath among: #()) ifNotNil: [ :text | ^ text ].
 	class := self boundClassNamed: (aTarget at: 3).
+	class == nil ifTrue: [ ^ nil ].
 	source := aTarget at: 7.
-	class == nil ifTrue: [
-		^ source isNil ifTrue: [ nil ] ifFalse: [ 'no class named ', (aTarget at: 3), ' in the image: take its class file in first' ] ].
 	behavior := (aTarget at: 4) == #class ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ].
 	selector := (aTarget at: 5) asSymbol.
 	source isNil ifTrue: [
 		(Behavior methodOf: behavior at: selector) isNil ifTrue: [ ^ nil ].
-		someApplicationPackagesOrNil ifNotNil: [ :application |
-			(self kernelRefusalOfRemoving: { selector asString } from: behavior application: application) ifNotNil: [ :text | ^ text ] ].
 		^ [ self applyCodeChange: (MethodRemoval behavior: behavior selector: selector) ] on: Error do: [ :e | e return: (self failureText: e) ] ].
-	(self categoryProblemOf: selector in: behavior category: (aTarget at: 8) path: aPath) ifNotNil: [ :text | ^ text ].
-	someApplicationPackagesOrNil ifNotNil: [ :application |
-		(self kernelRefusalOfMethod: selector in: behavior category: (aTarget at: 8) application: application) ifNotNil: [ :text | ^ text ] ].
 	^ [ self applyCodeChange: (MethodSave behavior: behavior source: source category: (aTarget at: 8) epoch: nil) ] on: Error do: [ :e | e return: (self failureText: e) ]
 ]
 
 { #category : #'operations - disk' }
-ToolSession >> categoryProblemOf: aSelector in: aBehavior category: aCategoryOrNil path: aPath [
-	"Why the category of a method in the file aPath, <Package>/<Class>.class.st or .extension.st, does not name that package, or nil; for a class of no package too, which no file holds. A class file says itself that the class is of its package, also where it has been moved there (git mv) and the image has the class under the old one."
+ToolSession >> problemOfMethod: aTarget path: aPath among: somePairs [
+	"Why the disk's version of the method aTarget, in the file aPath, is not taken in, a sentence, or nil: its class is not in the image, nor among the { path. target } somePairs that are taken in with it; its category does not name the package in whose directory the file is, as the builder has it; or it is the kernel's (B.5). Changes nothing: code.loadFromDisk asks before it takes anything in, and for its check, so that nobody is asked about what stays out."
+	| class behavior selector var home |
+	class := self boundClassNamed: (aTarget at: 3).
+	selector := (aTarget at: 5) asSymbol.
+	class == nil ifTrue: [
+		(aTarget at: 7) isNil ifTrue: [ ^ nil ].
+		home := somePairs detect: [ :pair | ((pair at: 2) at: 2) == #class and: [ ((pair at: 2) at: 3) = (aTarget at: 3) and: [ ((pair at: 2) at: 7) notNil ] ] ] ifNone: [ nil ].
+		home isNil ifTrue: [ ^ 'no class named ', (aTarget at: 3), ' in the image: take its class file in first' ].
+		^ self categoryProblemOf: aTarget path: aPath owner: (self packageOfFile: (home at: 1)) ].
+	behavior := (aTarget at: 4) == #class ifTrue: [ (Behavior classOf: class) ] ifFalse: [ class ].
+	(aTarget at: 7) isNil ifTrue: [
+		^ self applicationPackages ifNotNil: [ :application | self kernelRefusalOfRemoving: { selector asString } from: behavior application: application ] ].
+	"A class of no package is in no file."
+	(Behavior packageOf: behavior) isNil ifFalse: [
+		(self categoryProblemOf: aTarget path: aPath owner: (Behavior packageOf: behavior)) ifNotNil: [ :text | ^ text ] ].
+	^ self applicationPackages ifNotNil: [ :application | self kernelRefusalOfMethod: selector in: behavior category: (aTarget at: 8) application: application ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> problemsAmong: somePairs headers: headers [
+	"{ path. key. sentence } of each target among somePairs, { path. target } each, that code.loadFromDisk would not take in, as far as that shows before anything is taken in: a method's problem (problemOfMethod:path:among:), a class that is the kernel's, a header that is refused by itself, and, where no class and no package comes in too on which it could hang, a method that does not compile. What a header does to objects is headers plans'."
+	| alone found |
+	alone := somePairs noneSatisfy: [ :pair | self isPackageOrHeader: (pair at: 2) ].
+	found := OrderedCollection new.
+	somePairs do: [ :pair |
+		| target text |
+		target := pair at: 2.
+		text := (target at: 2) == #method
+			ifTrue: [ (self problemOfMethod: target path: (pair at: 1) among: somePairs) ifNil: [ alone ifTrue: [ self compileProblemOf: target ] ifFalse: [ nil ] ] ]
+			ifFalse: [ (target at: 2) == #class
+				ifTrue: [ (self kernelRefusalOfClassTarget: target path: (pair at: 1)) ifNil: [ (somePairs count: [ :each | self isPackageOrHeader: (each at: 2) ]) = 1 ifTrue: [ headers refusalOfItself: (target at: 3) ] ifFalse: [ nil ] ] ]
+				ifFalse: [ nil ] ].
+		text isNil ifFalse: [ found add: { pair at: 1. target at: 1. text } ] ].
+	^ found asArray
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> compileProblemOf: aTarget [
+	"Why the disk's version of the method aTarget does not compile in the class as it is, or nil; nothing is installed."
+	| class |
+	class := self boundClassNamed: (aTarget at: 3).
+	(class == nil or: [ (aTarget at: 7) isNil ]) ifTrue: [ ^ nil ].
+	^ [ Compiler compile: (aTarget at: 7) in: ((aTarget at: 4) == #class ifTrue: [ Behavior classOf: class ] ifFalse: [ class ]) classified: nil. nil ]
+		on: Error
+		do: [ :error | error return: (self failureText: error) ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> kernelRefusalOfClassTarget: aTarget path: aPath [
+	"Under a project (B.5): why the class header aTarget of the file aPath is not taken in, a class of the kernel's packages removed, defined or changed; or nil."
+	| bound application |
+	application := self applicationPackages.
+	application isNil ifTrue: [ ^ nil ].
+	bound := self boundClassNamed: (aTarget at: 3).
+	bound == nil ifTrue: [
+		^ (aTarget at: 7) isNil ifTrue: [ nil ] ifFalse: [ self kernelRefusalOfPackage: (aPath copyFrom: 1 to: (aPath indexOf: $/) - 1) change: 'defining ', (aTarget at: 3) application: application ] ].
+	^ self kernelRefusalOfPackage: (Behavior packageOf: bound) change: ((aTarget at: 7) isNil ifTrue: [ 'removing ' ] ifFalse: [ 'changing the header of ' ]), (aTarget at: 3) application: application
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> categoryProblemOf: aTarget path: aPath owner: aPackageName [
+	"Why the category of the method aTarget in the file aPath, <Package>/<Class>.class.st or .extension.st, does not name that package, or nil (Package class >> problemOfCategory:ofMethod:in:onClassOf:known:), aPackageName being the class's. A class file says itself that the class is of its package, also where it has been moved there (git mv) and the image has the class under the old one."
 	| names package |
-	(Behavior packageOf: aBehavior) isNil ifTrue: [ ^ nil ].
 	names := PackageManager packageNames.
-	package := aPath copyFrom: 1 to: (aPath indexOf: $/) - 1.
+	package := self packageOfFile: aPath.
 	^ Package
-		problemOfCategory: aCategoryOrNil
-		ofMethod: (Behavior nameOf: aBehavior) asString , ' >> ' , aSelector asString
+		problemOfCategory: (aTarget at: 8)
+		ofMethod: (aTarget at: 3) , ((aTarget at: 4) == #class ifTrue: [ ' class >> ' ] ifFalse: [ ' >> ' ]) , (aTarget at: 5) asString
 		in: package
-		onClassOf: ((aPath endsWith: '.class.st') ifTrue: [ package ] ifFalse: [ (Behavior packageOf: aBehavior) ])
+		onClassOf: ((aPath endsWith: '.class.st') ifTrue: [ package ] ifFalse: [ aPackageName ])
 		known: [ :name | names anySatisfy: [ :each | each asString = name ] ]
 ]
 
 { #category : #'operations - disk' }
-ToolSession >> adoptClass: aTarget path: aPath application: someApplicationPackagesOrNil headers: headers [
+ToolSession >> packageOfFile: aPath [
+	"The package of the file aPath: its folder's name, and where that is no package of the image, the name that the folder's package.st has, as the builder goes by it."
+	| folder |
+	folder := aPath copyFrom: 1 to: (aPath indexOf: $/) - 1.
+	(PackageManager includesPackage: folder asSymbol) ifTrue: [ ^ folder ].
+	^ ([ self askSourcesWriter: #packageInFolder: with: { folder } ] on: Error do: [ :error | error return: nil ]) ifNil: [ folder ]
+]
+
+{ #category : #'operations - disk' }
+ToolSession >> adoptClass: aTarget path: aPath headers: headers [
 	"A class header's disk version applied: a class removed on disk removed, a new one defined into the file's package with no method (its methods are targets of their own), an existing one's header changed in place (a ClassUpdate, refused when it needs a new version), which brings the files' versions of the methods that use an instance variable it leaves out or calls something else (headers, a DiskHeaders; those that the files no longer have are removed before); nil when there is nothing to do, a sentence when it is refused before the manager, else the manager's outcome."
 	| name header bound package parts outcome |
 	name := aTarget at: 3.
 	header := aTarget at: 7.
 	bound := self boundClassNamed: name.
 	package := aPath copyFrom: 1 to: (aPath indexOf: $/) - 1.
+	(self kernelRefusalOfClassTarget: aTarget path: aPath) ifNotNil: [ :text | ^ text ].
 	header isNil ifTrue: [
 		bound == nil ifTrue: [ ^ nil ].
-		someApplicationPackagesOrNil ifNotNil: [ :application |
-			(self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'removing ', name application: application) ifNotNil: [ :text | ^ text ] ].
 		^ [ self applyCodeChange: (ClassRemoval className: name) ] on: Error do: [ :e | e return: (self failureText: e) ] ].
 	parts := SourcesWriter commentAndDefinitionOf: header.
 	bound == nil ifTrue: [
-		someApplicationPackagesOrNil ifNotNil: [ :application |
-			(self kernelRefusalOfPackage: package change: 'defining ', name application: application) ifNotNil: [ :text | ^ text ] ].
 		^ [ self applyCodeChange: (ClassSave package: package definition: (parts at: 2) comment: (parts at: 1)) ] on: Error do: [ :e | e return: (self failureText: e) ] ].
-	someApplicationPackagesOrNil ifNotNil: [ :application |
-		(self kernelRefusalOfPackage: (Behavior packageOf: bound) change: 'changing the header of ', name application: application) ifNotNil: [ :text | ^ text ] ].
 	(headers headerOf: name) ifNotNil: [ :entry |
 		(headers refusalOf: name) ifNotNil: [ :text | ^ text ].
 		(entry at: 6) do: [ :pair | (self adoptTarget: (pair at: 2) path: (pair at: 1) headers: headers) ifNotNil: [ :text | ^ text ] ] ].

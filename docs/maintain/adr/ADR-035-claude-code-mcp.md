@@ -10672,8 +10672,22 @@ Tonel's convention says already, and a file could still have said one thing and 
 
 What a category names is the longest name of a package that there is, capitals counting. One function in the builder decides it and one in the image,
 where five places had each its own. Two of them took a prefix for the name: the export and the writer's files, and the tests that `--project` chooses.
-The interpreter's `is_kernel_code`, which chooses the frames of a report, still knows the kernel's packages by how their names begin. A package defined later can
-change what a category names, `*Shop-Core-accessing` in Shop once there is a Shop-Core; the next build says so.
+The interpreter's `is_kernel_code`, which chooses the frames of a report, still knows the kernel's packages by how their names begin.
 
-In a running image `PackageManager` refuses a star that names no package, and taking in a file from the disk has the builder's rule and sentence. An
-evaluation that compiles a method by itself is not asked: it has no directory.
+*Amended the same day, after the review.* A method enters a running image by several doors, and the rule holds at each, for where it did not the method
+got into no file and was gone after a restart. `PackageManager` refuses a star that names no package for a method saved by itself, for those that
+come with a class, a new version or other variables, and so for an evaluation's `apply:` and the journal's replay. Under a project the session
+refuses the kernel's star on a method that comes with a class. Taking in a file has the builder's rule and sentence, for a method that comes along with a
+header too. An evaluation that installs a method itself is not asked: it writes no file, and says so. Last, the sources' writer warns of every
+method of the class it writes that no file holds, so that a door which nobody has thought of loses nothing in silence.
+
+A package defined later changes what a category names: `*Shop-Core-accessing` is Shop's until there is a Shop-Core. To move the methods at that moment takes
+three writes, and a crash between them leaves a method in two files or in none; so the new package is refused, with the category to save
+each method in first. The removal of a package is refused while it has methods on other packages' classes. They stand in the folder that is deleted
+by hand afterwards. Both walk over the image's methods once, 15,000 in some 30 ms, the first only where a package has the beginning of the new name.
+
+The image writes a package into the folder of its name, and a build passes over a folder without a `package.st`. So whoever writes the project does not start
+where a folder has another name than its package, and an evaluation's package gets its `package.st` with its first file.
+
+`adopt_changes` asks the user what `code.loadFromDisk` with `check` says can come in. The yes is bound to that too: if something that was said to stay
+out can come in by then, the question is asked again.

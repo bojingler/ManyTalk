@@ -86,6 +86,7 @@ build/                      git-ignored: the image and the server's files
   (`Kernel-Objects`, `Kernel-Numbers`, `SUnit`, …) as they name each other.
 - **The application's packages** are the package directories under the sources root, and a
   package defined through `define_package` joins them at once (`remove_package` takes it out).
+  A package's directory has the package's name, or the server does not start.
   `image_info` lists them (`applicationPackages`), `run_tests` runs their tests by default;
   `list_packages` marks every package `application` or `kernel`.
 - **The kernel is read-only.** Under a project the image refuses, before any effect, a change to a

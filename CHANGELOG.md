@@ -391,8 +391,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     `{ #category : #accessing }` and with `#'*Kernel-Objects-shop'`, and in the image both passed for the kernel's own. Write
     `#'*Shop-Core-accessing'`, as the message says. In a class's own file a star that names another package, or none, is refused too.
     [One line changes a whole folder](docs/use/language/packages.md#methods-for-a-class-of-another-package).
-    *In the browser and for Claude,* saving under a star that names no package is refused, `*shop-core` for a package Shop-Core: such a method
-    got into no file.
+    *In the browser and for Claude,* a method under a star that names no package is refused, `*shop-core` for a package Shop-Core, whether it is
+    saved by itself or comes with its class. So are a new package whose name would take methods from another one, Shop-Core while Shop has
+    some in `*Shop-Core-accessing`, and the removal of a package that has methods on other packages' classes. Each refusal names the methods
+    and what to save first.
+
+36. **`serve` and `mcp` start only where each package's folder has the package's name.** *With an error,* which says which folder to rename to
+    what, capitals included: `src/Laden/package.st` names the package Shop. What the tools save goes into `src/Shop`, and no build read that.
+    `build`, `run`, `test` and `lint` take such a folder as before, and so do `serve` and `mcp` where another process writes the project.
 
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
@@ -798,6 +804,18 @@ them now: rename yours.
 - **A reference into a region that you have handed over may be sent to its new owner,** if that is an actor (§15.11.4): in a message of its
   own, in a value, or in another unit. To you it is no use any more, and the actor can use it like everything that it owns. Until now
   the message was refused with `BoundaryViolation`. Any other actor still gets none.
+- **Three ways in which saved code was gone after the next start are closed.** Nothing had said so. Seen with 0.8.1 and 0.11.0; as its source
+  reads, 0.1.0 had them too, for the browser.
+  - A method that came with its class, in a category whose star names no package (`define_class` with `methods`, `*Nowhere-x`), or
+    under a project a package of the kernel. It got into no file. It is refused now, and whatever way a method comes, a class's file that is
+    written without it says so in a warning. *To find what was lost:* under `mcp --project` and `serve --project --mcp` the project's
+    record has the source, in `build/journal/journal.jsonl` and in `build/journal/previous/`. Search for the method's name.
+  - Everything that was saved in a package whose folder has another name than the package. *It is still there:* in `src/Shop`, a folder
+    without a `package.st`, if the package is Shop.
+  - Everything that was saved in a package which an evaluation had defined: its folder got no `package.st`. It gets one now. *It is still
+    there:* define the package again with the browser or `define_package`, and the next start reads the folder.
+- **`adopt_changes` asks you only about what it will take in.** The question said that a method's version in the file is taken, and then it was
+  refused. What stays out stands apart now, with the reason, and if nothing would come in, you are not asked.
 - **Packages whose names begin alike no longer take each other's methods.** With Shop and Shop-Core, a method in `*Shop-Core-accessing` went
   into the extension files of both, in an export and when the browser saved, and the next build found it twice. `manytalk test --project` ran a
   test of the kernel's Web-Tools with an application's package Web. The longest name of a package that there is counts now, everywhere.

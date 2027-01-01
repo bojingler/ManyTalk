@@ -310,6 +310,8 @@ SystemChangeNotifierTest >> testAPackagesNameComesFromTheManagersRecordsAlone [
 	changes := self changesDuring: [
 		SystemChangeFixture addSelector: #k46Packaged withMethod: (Compiler compile: 'k46Packaged ^ 3' in: SystemChangeFixture classified: ('*' , real , '-probes') asSymbol) ].
 	self assert: { real } equals: (changes collect: [ :each | each package ]) asArray.
+	"A package goes once it has no method left on another one's class."
+	SystemChangeFixture removeSelector: #k46Packaged.
 	PackageManager apply: (PackageRemoval name: real).
 	changes := self changesDuring: [
 		SystemChangeFixture addSelector: #k46Packaged withMethod: (Compiler compile: 'k46Packaged ^ 4' in: SystemChangeFixture classified: ('*' , real) asSymbol) ].

@@ -38,7 +38,7 @@ PackageCategoryTest >> problemOf: aCategoryOrNil method: aMethodName in: aPackag
 PackageCategoryTest >> testTheProblemSaysWhatTheCategoryNamesAndWhatToWrite [
 	#(#('*Nowhere-adding' 'Order >> a' 'Shop' 'Shop' 'Order >> a: Order is a class of Shop itself, and `*Nowhere-adding` names no package (capitals count). Write a protocol without a star')
 		#('*Shop-Core' 'Order class >> b' 'Shop' 'Shop' 'Order class >> b: Order is a class of Shop itself, and `*Shop-Core` names Shop-Core, the longest name of a package that is there. Write a protocol without a star')
-		#('*Shop-Core-asking' 'Object >> c' 'Shop' 'Kernel-Objects' 'Object >> c: Shop adds this method to a class of Kernel-Objects, so its category has to name Shop, and `*Shop-Core-asking` names Shop-Core, the longest name of a package that is there. Write { #category : #''*Shop-asking'' }')
+		#('*Shop-Core---asking' 'Object >> c' 'Shop' 'Kernel-Objects' 'Object >> c: Shop adds this method to a class of Kernel-Objects, so its category has to name Shop, and `*Shop-Core---asking` names Shop-Core, the longest name of a package that is there. Write { #category : #''*Shop-asking'' }, or move the method into the folder of Shop-Core if it is that one''s')
 		#('Core-asking' 'Object >> d' 'Shop' 'Kernel-Objects' 'Object >> d: Shop adds this method to a class of Kernel-Objects, so its category has to name Shop, and `Core-asking` names none. Write { #category : #''*Shop'' }')
 		#('*Kernel-Objects-shop' 'Object >> f' 'Shop-Core' 'Kernel-Objects' 'Object >> f: Shop-Core adds this method to a class of Kernel-Objects, so its category has to name Shop-Core, and `*Kernel-Objects-shop` names Kernel-Objects. Write { #category : #''*Shop-Core-shop'' }')
 		#('accessing' 'Object class >> g' 'Shop-Core' 'Kernel-Objects' 'Object class >> g: Shop-Core adds this method to a class of Kernel-Objects, so its category has to name Shop-Core, and `accessing` names none. Write { #category : #''*Shop-Core-accessing'' }')
@@ -63,4 +63,85 @@ PackageCategoryTest >> testAStarThatNoFileWouldHoldIsRefused [
 	#('*Kernel-Actors-probe' '*Kernel-Actors' '*Kernel-Tests-probe' 'probes') do: [ :each |
 		self deny: (save value: each) isRefusal.
 		self assert: each equals: (SystemChangeFixture compiledMethodAt: #categoryProbe) category asString ]
+]
+
+{ #category : #support }
+PackageCategoryTest >> withPackage: aBlock [
+	"aBlock with the name of a package of its own and of a class Sub below Base in it, { package. base. sub }; all of it is gone afterwards, and what aBlock defined as the package's -Core with it."
+	| number package base sub |
+	number := (Array new: 1) identityHash printString.
+	package := ('CategoryTest', number) asSymbol.
+	base := ('CategoryBase', number) asSymbol.
+	sub := ('CategorySub', number) asSymbol.
+	[ PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of PackageCategoryTest.').
+	PackageManager apply: (ClassSave package: package definition: (self headerOf: base under: #IdentityObject variables: '''size''' in: package) comment: nil).
+	PackageManager apply: (ClassSave package: package definition: (self headerOf: sub under: base variables: '' in: package) comment: nil).
+	aBlock value: package value: base value: sub ]
+		ensure: [
+			{ sub. base } do: [ :each | PackageManager apply: (ClassRemoval className: each) ifRefused: [ :refusal | nil ] ].
+			#(#categoryProbe #categoryOther) do: [ :each | (SystemChangeFixture includesSelector: each) ifTrue: [ PackageManager apply: (MethodRemoval behavior: SystemChangeFixture selector: each) ] ].
+			{ (package, '-Core') asSymbol. package } do: [ :each | PackageManager apply: (PackageRemoval name: each) ifRefused: [ :refusal | nil ] ] ]
+]
+
+{ #category : #support }
+PackageCategoryTest >> headerOf: aName under: aSuperclassName variables: aString in: aPackageName [
+	^ 'Class { #name : #', aName, ', #superclass : #', aSuperclassName, ', #instVars : [ ', aString, ' ], #category : ''', aPackageName, ''' }'
+]
+
+{ #category : #support }
+PackageCategoryTest >> refusalOf: aCodeChange [
+	"The refusal of aCodeChange, which has to be one."
+	| answer |
+	answer := PackageManager apply: aCodeChange ifRefused: [ :each | each ].
+	self assert: answer isRefusal.
+	self assert: #refused equals: answer tag.
+	^ answer text
+]
+
+{ #category : #tests }
+PackageCategoryTest >> testMethodsThatComeWithAClassAreRefusedUnderAStarThatNamesNoPackage [
+	"A class's definition, its new version and a change of its variables bring methods. Since 0.1.0 one under such a star came in without a word, got into no file and was gone after a restart."
+	self withPackage: [ :package :base :sub |
+		| fresh methods var text old |
+		fresh := (base, 'Fresh') asSymbol.
+		methods := { { #instance. 'lost ^ 1'. #'*Nowhere-x' }. { #instance. 'kept ^ 1'. #accessing }. { #class. 'lostToo ^ 1'. #'*nowhere' } }.
+		text := self refusalOf: (ClassSave package: package definition: (self headerOf: fresh under: #IdentityObject variables: '' in: package) comment: nil newVersion: false methods: methods).
+		self assert: fresh, '>>lost in `*Nowhere-x`, ', fresh, ' class>>lostToo in `*nowhere`: these categories name no package that the image has (capitals count), and the methods would get into no file: write *Package or *Package-protocol for a method that another package adds to the class, and a protocol without a star for one of its own' equals: text.
+		self deny: (Smalltalk includesKey: fresh).
+		old := Smalltalk at: sub.
+		text := self refusalOf: (ClassSave package: package definition: (self headerOf: sub under: base variables: '''more''' in: package) comment: nil newVersion: true methods: { { #instance. 'lost ^ 1'. #'*Nowhere-x' } }).
+		self assert: (text beginsWith: sub, '>>lost in `*Nowhere-x`: the category names no package').
+		self assert: old == (Smalltalk at: sub).
+		"Of the class itself and of one below it."
+		{ { { #instance. 'lost ^ weight'. #'*Nowhere-x' } } -> base. { { #instance. 'lost ^ weight'. #'*Nowhere-x'. sub } } -> sub } do: [ :each |
+			text := self refusalOf: (ClassUpdate className: base definition: (self headerOf: base under: #IdentityObject variables: '''size'', ''weight''' in: package) comment: nil methods: each key).
+			self assert: (text beginsWith: each value, '>>lost in `*Nowhere-x`: the category names no package').
+			self assert: 1 equals: (Smalltalk at: base) instSize ].
+		"The star of the class's own package, and of another one that there is, as well as none."
+		PackageManager apply: (ClassUpdate className: base definition: (self headerOf: base under: #IdentityObject variables: '''size'', ''weight''' in: package) comment: nil methods: { { #instance. 'own ^ weight'. ('*', package, '-x') asSymbol }. { #instance. 'others ^ weight'. #'*Kernel-Tests' }. { #instance. 'plain ^ weight'. nil } }).
+		self assert: 2 equals: (Smalltalk at: base) instSize ]
+]
+
+{ #category : #tests }
+PackageCategoryTest >> testAPackageThatWouldTakeMethodsFromAnotherIsRefused [
+	"*Shop-Core-x is Shop's as long as there is no Shop-Core, and lies in Shop's folder. With Shop-Core it would be that one's, and the next build would refuse the folder."
+	self withPackage: [ :package :base :sub |
+		| core star save |
+		core := (package, '-Core') asSymbol.
+		star := '*', core, '-x'.
+		save := [ :selector :category | PackageManager apply: (MethodSave behavior: SystemChangeFixture source: selector, ' ^ 1' category: category epoch: nil) ].
+		save value: 'categoryProbe' value: star.
+		save value: 'categoryOther' value: '*', package, '-Corner'.
+		self assert: 'a package ', core, ' would take a method from another one, since a category names the longest name of a package that there is. Save first SystemChangeFixture >> categoryProbe under `*', package, '-x` instead of `', star, '`. What belongs to ', core, ' gets its category back once the package is there'
+			equals: (self refusalOf: (PackageDefinition name: core)).
+		self deny: (PackageManager includesPackage: core).
+		save value: 'categoryProbe' value: '*', package, '-x'.
+		PackageManager apply: (PackageDefinition name: core).
+		save value: 'categoryProbe' value: star.
+		"And back: the package is not removed while it has a method on another one's class."
+		self assert: 'the package ', core printString, ' has a method on classes of other packages, which would be left without a file: SystemChangeFixture >> categoryProbe in `', star, '`. Remove it first, or save it under another package''s category'
+			equals: (self refusalOf: (PackageRemoval name: core)).
+		save value: 'categoryProbe' value: '*', package, '-x'.
+		PackageManager apply: (PackageRemoval name: core).
+		self deny: (PackageManager includesPackage: core) ]
 ]

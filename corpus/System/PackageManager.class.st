@@ -1722,7 +1722,8 @@ PackageManager >> applyMethodRemoval: aMethodRemoval [
 PackageManager >> applyPackageDefinition: aPackageDefinition [
 	"ADR-021 C.6: the definition joins the registry as a Package record — its policies #immutable,
 	code written in the image being ADR-012's and ADR-014's — and #packageDefined is published; a
-	name already defined or a requirement the registry does not know is refused. A redefinition
+	name already defined, a requirement the registry does not know, and a name that would take
+	methods from another package (refusalOfTakingMethods:) is refused. A redefinition
 	is applyPackageRedefinition:'s (slice WS-K42)."
 	| name |
 	aPackageDefinition redefines ifTrue: [ ^ self applyPackageRedefinition: aPackageDefinition ].
@@ -1732,6 +1733,7 @@ PackageManager >> applyPackageDefinition: aPackageDefinition [
 	aPackageDefinition requires do: [ :each |
 		(packages includesKey: each)
 			ifFalse: [ ^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' requires the unknown package ', each printString ] ].
+	(self refusalOfTakingMethods: name) ifNotNil: [ :refusal | ^ refusal ].
 	packages at: name put: (Package
 		name: name
 		requires: aPackageDefinition requires
@@ -1810,8 +1812,8 @@ PackageManager >> textOfRequirementPath: somePackageNames [
 
 { #category : #applying }
 PackageManager >> applyPackageRemoval: aPackageRemoval [
-	"ADR-021 C.6: a package with classes bound to their names in the image, or one another package
-	requires, is refused; an unknown one is notFound; otherwise the record leaves the registry and
+	"ADR-021 C.6: a package with classes bound to their names in the image, one another package
+	requires, or one with methods on other packages' classes (refusalOfLeavingMethods:), is refused; an unknown one is notFound; otherwise the record leaves the registry and
 	#packageRemoved is published. A retired or removed class of the package does not keep it."
 	| name classes dependants |
 	name := aPackageRemoval name.
@@ -1823,6 +1825,7 @@ PackageManager >> applyPackageRemoval: aPackageRemoval [
 	dependants := packages values select: [ :each | each requires includes: name ].
 	dependants isEmpty
 		ifFalse: [ ^ CodeChangeRefusal tag: #refused text: 'the package ', name printString, ' is required by ', (dependants collect: [ :each | each name ]) asArray sorted printString ].
+	(self refusalOfLeavingMethods: name) ifNotNil: [ :refusal | ^ refusal ].
 	packages removeKey: name.
 	applied := applied + 1.
 	^ self publish: #packageRemoved for: name
@@ -1846,6 +1849,7 @@ PackageManager >> applyClassSave: aClassSave [
 	aClassSave methods do: [ :each |
 		(each size = 3 or: [ (each at: 4) == definition name asSymbol ]) ifFalse: [
 			^ self refused: 'a method of ', (each at: 4) asString, ' comes with the definition of ', definition name asString, ', whose own methods alone do: save any other by itself (save_method)' properties: #(#methods) ] ].
+	(self categoryRefusalOfMethods: aClassSave methods forClassNamed: definition name) ifNotNil: [ :refusal | ^ refusal ].
 	^ aClassSave newVersion
 		ifTrue: [ self applyNewVersion: aClassSave definition: definition ]
 		ifFalse: [ self applyNewClass: aClassSave definition: definition ]
@@ -1864,6 +1868,7 @@ PackageManager >> applyClassUpdate: aClassUpdate [
 	class == nil ifTrue: [ ^ self noClassNamed: aClassUpdate className ].
 	definition := ClassDefinitionReader read: aClassUpdate definition.
 	definition isExtension ifTrue: [ ^ CodeChangeRefusal tag: #refused text: 'an Extension header changes no class header: a ClassUpdate takes a Class { ... } header' ].
+	(self categoryRefusalOfMethods: aClassUpdate methods forClassNamed: definition name) ifNotNil: [ :refusal | ^ refusal ].
 	"Read before the class's variables are: a layout that changes after this refuses the change, which is made up again."
 	epoch := RuntimeDiagnostics layoutEpoch.
 	classification := self classificationOf: definition package: nil comment: aClassUpdate comment renamed: aClassUpdate renamed against: class.
@@ -3135,10 +3140,80 @@ PackageManager >> packageOfCategory: aCategoryOrNil [
 { #category : #private }
 PackageManager >> categoryRefusalFor: aMethodSave [
 	"The refusal of a method filed under a star that names no package, or nil: the category alone says to which package a method belongs, and the sources' writer puts one with a star into the files of the package it names, so this one would get into none. Refused before anything is compiled."
-	| category |
-	category := (aMethodSave category ifNil: [ '' ]) asString.
-	((category beginsWith: '*') not or: [ (self packageOfCategory: category) notNil ]) ifTrue: [ ^ nil ].
-	^ CodeChangeRefusal tag: #refused text: '`' , category , '` names no package that the image has (capitals count), and the method would get into no file: write *Package or *Package-protocol for a method that another package adds to the class, and a protocol without a star for one of its own'
+	^ (self namesNoPackage: aMethodSave category)
+		ifTrue: [ CodeChangeRefusal tag: #refused text: '`' , aMethodSave category asString , '` names no package that the image has (capitals count), and the method would get into no file: ' , self wordsOfWritingAStar ]
+		ifFalse: [ nil ]
+]
+
+{ #category : #private }
+PackageManager >> categoryRefusalOfMethods: someTriples forClassNamed: aName [
+	"The same of the methods that come with a class's definition, its new version or a change of its header, CodeChange class >> methodTriples:'s: all of them are named, and nothing of the change is made."
+	| wrong |
+	wrong := someTriples select: [ :each | self namesNoPackage: (each at: 3) ].
+	wrong isEmpty ifTrue: [ ^ nil ].
+	^ self
+		refused: (self listOf: (wrong collect: [ :each |
+			(self describe: each selector: nil inClassNamed: (each size = 3 ifTrue: [ aName ] ifFalse: [ each at: 4 ]) asString) , ' in `' , (each at: 3) asString , '`' ]))
+			, (wrong size = 1 ifTrue: [ ': the category names' ] ifFalse: [ ': these categories name' ]) , ' no package that the image has (capitals count), and the '
+			, (wrong size = 1 ifTrue: [ 'method' ] ifFalse: [ 'methods' ]) , ' would get into no file: ' , self wordsOfWritingAStar
+		properties: #(#methods)
+]
+
+{ #category : #private }
+PackageManager >> namesNoPackage: aCategoryOrNil [
+	"Whether aCategoryOrNil has a star and no package of my registry behind it."
+	^ aCategoryOrNil notNil and: [ (aCategoryOrNil asString beginsWith: '*') and: [ (self packageOfCategory: aCategoryOrNil) isNil ] ]
+]
+
+{ #category : #private }
+PackageManager >> wordsOfWritingAStar [
+	^ 'write *Package or *Package-protocol for a method that another package adds to the class, and a protocol without a star for one of its own'
+]
+
+{ #category : #private }
+PackageManager >> methodsUnderStarOf: aPackageName where: aBlock [
+	"{ 'Object >> early'. category } of every method of a class bound to its name whose category begins with the star and aPackageName and for whose category aBlock answers true, by the methods' names. One walk over the image's methods, in the definition or the removal of a package alone."
+	| star found |
+	star := '*' , aPackageName asString.
+	found := OrderedCollection new.
+	Smalltalk boundClasses do: [ :class |
+		{ class. Behavior classOf: class } do: [ :behavior |
+			(Behavior methodDictionaryOf: behavior) keysAndValuesDo: [ :selector :method |
+				| category |
+				category := method category.
+				(category notNil and: [ (category asString beginsWith: star) and: [ aBlock value: category asString ] ]) ifTrue: [
+					found add: { (Behavior nameOf: behavior) asString , ' >> ' , selector asString. category asString } ] ] ] ].
+	^ (found asArray sorted: [ :a :b | (a at: 1) <= (b at: 1) ])
+]
+
+{ #category : #private }
+PackageManager >> refusalOfTakingMethods: aName [
+	"The refusal of a new package aName that would take methods from others, or nil. A category names the longest name of a package that there is: *Shop-Core-x is Shop's as long as there is no Shop-Core, and lies in Shop's folder. With Shop-Core it would be that one's, for the image and for the next build, which refuses it in Shop's folder. Moving it takes three files, and whoever defines a package has not asked for it. Only a package whose name begins as aName does, up to a hyphen, can have such methods."
+	| known taken |
+	(self packageOfCategory: '*' , aName asString) isNil ifTrue: [ ^ nil ].
+	known := [ :name | name = aName asString or: [ packages includesKey: name asSymbol ] ].
+	taken := self methodsUnderStarOf: aName where: [ :category |
+		(Package nameInCategory: category known: known) == aName asSymbol and: [ (self packageOfCategory: category) notNil ] ].
+	taken isEmpty ifTrue: [ ^ nil ].
+	^ self
+		refused: 'a package ' , aName asString , ' would take ' , (taken size = 1 ifTrue: [ 'a method' ] ifFalse: [ taken size printString , ' methods' ])
+			, ' from another one, since a category names the longest name of a package that there is. Save first '
+			, (self listOf: (taken collect: [ :each |
+				(each at: 1) , ' under `' , (Package categoryOf: (self packageOfCategory: (each at: 2)) asString insteadOf: (each at: 2) known: known) , '` instead of `' , (each at: 2) , '`' ]))
+			, '. What belongs to ' , aName asString , ' gets its category back once the package is there'
+		properties: #(#name)
+]
+
+{ #category : #private }
+PackageManager >> refusalOfLeavingMethods: aName [
+	"The refusal of a removal of the package aName that would leave its methods on other packages' classes without a file, or nil: they stand in its folder, which is deleted by hand after the removal, and under its star, which would name another package then, or none."
+	| left |
+	left := self methodsUnderStarOf: aName where: [ :category | (self packageOfCategory: category) == aName asSymbol ].
+	left isEmpty ifTrue: [ ^ nil ].
+	^ self
+		refused: 'the package ' , aName printString , ' has ' , (left size = 1 ifTrue: [ 'a method' ] ifFalse: [ left size printString , ' methods' ]) , ' on classes of other packages, which would be left without a file: '
+			, (self listOf: (left collect: [ :each | (each at: 1) , ' in `' , (each at: 2) , '`' ])) , '. Remove ' , (left size = 1 ifTrue: [ 'it' ] ifFalse: [ 'them' ]) , ' first, or save ' , (left size = 1 ifTrue: [ 'it' ] ifFalse: [ 'them' ]) , ' under another package''s category'
+		properties: #(#name)
 ]
 
 { #category : #'selector index' }

@@ -27,7 +27,7 @@ SourcesWriter class >> actorName [
 { #category : #constants }
 SourcesWriter class >> writerProtocol [
 	"The selectors my actor takes a turn of (acceptsActorMessage:; ADR-017's amendment on an actor's protocol, slice WS-MV6; the audit's group 8): what the sessions and the MCP endpoint ask me, my own poll, and the barrier yourself. Every other — write:to:, instVarAt:put:, perform:with: — is refused before it runs, whoever holds my reference."
-	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollCounting #pollIfDue #divergedFiles #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #writeNewNames: #hostFloor #refloor #yourself #returnedOf:)
+	^ #(#syncMethod:side:className:categories: #syncClass:categories: #syncPackage: #headerExtrasOfClassNamed: #packageInFolder: #snapshotUnit: #classRemoved:package: #packageRemoved: #applicationPackages #readOnly #pollCounting #pollIfDue #divergedFiles #diskChangesOf: #refusalForTargets: #classFileOf:except: #methodKeysIn: #adopted:hash:keep:taken: #writeNewNames: #hostFloor #refloor #yourself #returnedOf:)
 ]
 
 { #category : #'instance creation' }
@@ -201,6 +201,17 @@ SourcesWriter >> syncPackage: aPackageName [
 ]
 
 { #category : #requests }
+SourcesWriter >> packageInFolder: aFolderName [
+	"The name that the package.st in the folder aFolderName gives its package, a String, or nil where there is none that reads."
+	| bytes parts |
+	(aFolderName ~~ nil and: [ self isPlain: aFolderName ]) ifFalse: [ ^ nil ].
+	bytes := self read: aFolderName asString, '/package.st'.
+	bytes isNil ifTrue: [ ^ nil ].
+	parts := self class partsOfPackageText: (bytes decodeUtf8From: (self bomSizeOf: bytes) + 1 to: bytes size).
+	^ parts isArray ifTrue: [ (parts at: 1) asString ] ifFalse: [ nil ]
+]
+
+{ #category : #requests }
 SourcesWriter >> headerExtrasOfClassNamed: aClassName [
 	"What the class's file declares and the image cannot answer, for code.export under --sources-dir (ToolSession >> headerExtrasOf:): a read-only { type. exportDescriber } of its header — Symbols or nil (headerExtrasOf:) —, both nil without a readable file."
 	| class bytes headerEnd extras |
@@ -264,7 +275,24 @@ SourcesWriter >> sync: aClassName categories: someCategories only: aKeyOrNil hea
 			(self mayWrite: package) ifTrue: [ extensions add: package asString ] ] ].
 	(extensions asArray sorted: [ :a :b | a <= b ]) do: [ :package |
 		self update: class kind: #extension package: package only: aKeyOrNil header: false written: written warnings: warnings ].
+	self warnOfMethodsInNoFile: class only: aKeyOrNil among: known in: warnings.
 	^ self answerWritten: written asArray warnings: warnings asArray
+]
+
+{ #category : #syncing }
+SourcesWriter >> warnOfMethodsInNoFile: aClass only: aKeyOrNil among: somePackageNames in: warnings [
+	"The last net: whatever brought a method into the image, one that the files just written do not hold since its category names no package, or one whose files I do not write, is said, never lost in silence. Of the method that aKeyOrNil names, or of every method of aClass. A class of the kernel has methods of other packages of the kernel, which are in the kernel's files."
+	| ofKernel |
+	ofKernel := (Behavior packageOf: aClass) notNil and: [ (self mayWrite: (Behavior packageOf: aClass)) not ].
+	{ aClass. Behavior classOf: aClass } do: [ :behavior |
+		(renderer methodsOf: behavior) do: [ :method |
+			((renderer isExtensionCategory: method category) and: [ aKeyOrNil isNil or: [ (self keyOf: method) = aKeyOrNil ] ]) ifTrue: [
+				| package |
+				package := self packageOfCategory: method category among: somePackageNames.
+				(package notNil and: [ (self mayWrite: package) or: [ ofKernel and: [ aKeyOrNil isNil ] ] ]) ifFalse: [
+					warnings add: (Behavior nameOf: behavior) asString, ' >> ', method selector asString, ' is in no file and would be gone after a restart: its category `', method category asString, '` names '
+						, (package isNil ifTrue: [ 'no package that the image has (capitals count)' ] ifFalse: [ package, ', a package of the kernel, whose files a project never writes' ])
+						, '. Save it in a category of a package of yours' ] ] ] ]
 ]
 
 { #category : #syncing }
@@ -288,9 +316,21 @@ SourcesWriter >> update: aClass kind: aKind package: aPackageName only: aKeyOrNi
 			text = (bytes decodeUtf8From: 1 to: bytes size) ifTrue: [ ^ self ] ].
 	(self text: text readsBackAs: methods only: aKeyOrNil) ifFalse: [
 		^ warnings add: path, ' was not written: its new text would not read back as the image''s methods, a file the next build could not read; the image keeps the change — report it with the method''s source' ].
+	self writePackageFileOf: aPackageName written: written warnings: warnings.
 	(self write: text to: path)
 		ifTrue: [ written add: path ]
 		ifFalse: [ warnings add: (self notWritten: path) ]
+]
+
+{ #category : #syncing }
+SourcesWriter >> writePackageFileOf: aPackageName written: written warnings: warnings [
+	"Before a file of a package that was defined in the running image: its package.st, where there is none. An evaluation that defines a package writes no file, and without package.st no build would read the folder."
+	| answer |
+	(self isBootPackage: aPackageName asSymbol) ifTrue: [ ^ self ].
+	(self read: aPackageName asString, '/package.st') isNil ifFalse: [ ^ self ].
+	answer := self syncPackage: aPackageName.
+	written addAll: (answer at: 1).
+	warnings addAll: (answer at: 2)
 ]
 
 { #category : #syncing }
@@ -492,6 +532,8 @@ SourcesWriter >> reasonOfRefusal: anError of: aRelativePath [
 	answer := [ Json parse: (self host diverged: { aRelativePath } asReadOnlyCopy texts: false) ] on: Error do: [ :error | error return: nil ].
 	((answer isKindOf: Dictionary) and: [ (answer at: 'files' ifAbsent: [ #() ]) notEmpty ])
 		ifTrue: [ ^ 'conflict: ', aRelativePath, ' changed on disk since the image read or wrote it' ].
+	((aRelativePath endsWith: '/package.st') or: [ (self read: (aRelativePath copyFrom: 1 to: (aRelativePath indexOf: $/)), 'package.st') notNil ]) ifFalse: [
+		^ 'noPackage: its folder has no package.st, and no build would read it. Put the package.st back, and save again' ].
 	^ text
 ]
 
@@ -502,6 +544,8 @@ SourcesWriter >> notWritten: aRelativePath [
 		^ aRelativePath, ' was not written: it changed on disk since the image read or wrote it (a hand edit, a checkout, another process) and is never overwritten; the image keeps the change — take the file''s version in first (Load from disk… in the browser, adopt_changes over MCP), then save again' ].
 	(lastRefusal notNil and: [ lastRefusal beginsWith: 'readOnly:' ]) ifTrue: [
 		^ aRelativePath, ' was not written: ', (lastRefusal copyFrom: 11 to: lastRefusal size) ].
+	(lastRefusal notNil and: [ lastRefusal beginsWith: 'noPackage:' ]) ifTrue: [
+		^ aRelativePath, ' was not written, the image alone has the change: ', (lastRefusal copyFrom: 12 to: lastRefusal size) ].
 	^ aRelativePath, ' was not written: the host refused the write or could not complete it (manytalk serve --sources-dir grants the Tonel files of one directory); the image keeps the change'
 ]
 

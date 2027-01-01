@@ -281,13 +281,43 @@ fn ignores_case(root: &Path) -> bool {
     }
 }
 
+/// Why nothing may be written where the directory `dir` holds the package `name`, and what to do.
+fn misnamed(dir: &Path, name: &str) -> String {
+    let folder = dir.file_name().unwrap_or_default().to_string_lossy();
+    let right = dir.with_file_name(name);
+    // On a file system that ignores case the directory itself is found under the package's name.
+    let other = right.is_dir() && !right.join("package.st").is_file();
+    let what_to_do = if other {
+        format!(
+            "The folder {name} is there already, without a package.st: it has what was saved there and was missing after the next start. Take that over into the files of {folder}, remove the folder {name}, then rename {folder} to {name}, and start again"
+        )
+    } else {
+        format!("Rename the folder {folder} to {name}, and start again")
+    };
+    format!(
+        "{}/package.st names the package {name}, and what is saved in the browser or by Claude goes into the folder of that name, {}, where no build would find a package.st. {what_to_do}",
+        dir.display(),
+        right.display(),
+    )
+}
+
 impl Sources {
     /// The bases of the root at `root` — every Tonel file read now (the grant, before the image's
     /// build) —, read-only when `read_only` names the process that writes the project.
+    ///
+    /// A writer doesn't start where a package's directory has another name than the package: the image
+    /// writes `<package>/<class>.class.st`, which would lie in a directory without a `package.st`, and the
+    /// next build would pass over it.
     pub fn take(root: &Path, read_only: Option<String>) -> Result<Sources, String> {
         let root = root
             .canonicalize()
             .map_err(|error| format!("cannot use the sources root: {error}"))?;
+        if read_only.is_none()
+            && let Some((dir, name)) =
+                mt_syntax::tonel::misnamed_package_dir(&root).map_err(|error| error.to_string())?
+        {
+            return Err(misnamed(&dir, &name));
+        }
         let mut bases = BTreeMap::new();
         let checked = SystemTime::now();
         for file in list_stamped(&root)? {
@@ -424,6 +454,12 @@ impl Sources {
         let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
             return Err("fileWrite needs the path of a file".to_string());
         };
+        if name != "package.st" && !parent.join("package.st").is_file() {
+            return Err(format!(
+                "the folder {} has no package.st, so that no build would read the file; not written",
+                parent.display()
+            ));
+        }
         if !parent.is_dir() {
             match fs::create_dir(parent) {
                 Ok(()) => {}
@@ -772,6 +808,7 @@ mod tests {
                 .join(format!("manytalk-sources-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(dir.join("Shapes")).unwrap();
+            fs::write(dir.join("Shapes/package.st"), "Package { #name : #Shapes }").unwrap();
             Scratch(dir)
         }
 
@@ -788,6 +825,75 @@ mod tests {
 
     fn write(sources: &Sources, path: &Path, text: &str) -> Result<usize, String> {
         sources.write_checked(path, text.as_bytes())
+    }
+
+    /// What the image writes goes into the directory of the package's name, so a writer starts only where
+    /// that is the one with the `package.st`; who reads alone, or has no package yet, starts as before.
+    #[test]
+    fn a_writer_starts_where_each_directory_has_its_packages_name() {
+        let scratch = Scratch::new("names");
+        let writer = || Sources::take(&scratch.0, None).map(|_| ());
+        let record = |folder: &str, name: &str, requires: &str| {
+            fs::create_dir_all(scratch.0.join(folder)).unwrap();
+            let text = format!("Package {{ #name : #'{name}', #requires : [ {requires} ] }}");
+            fs::write(scratch.0.join(folder).join("package.st"), text).unwrap();
+        };
+        // A package of another root, which this one requires, is none of its directories.
+        record("Shapes", "Shapes", "#'Elsewhere-Core'");
+        // No package, and one whose record the build will refuse.
+        fs::create_dir_all(scratch.0.join("drafts")).unwrap();
+        fs::create_dir_all(scratch.0.join("Broken")).unwrap();
+        fs::write(scratch.0.join("Broken/package.st"), "Package {").unwrap();
+        assert_eq!(writer(), Ok(()));
+        record("Laden", "Shop", "");
+        let error = writer().unwrap_err();
+        assert!(
+            error.contains("Laden/package.st names the package Shop, and"),
+            "{error}"
+        );
+        assert!(
+            error.ends_with("Rename the folder Laden to Shop, and start again"),
+            "{error}"
+        );
+        assert!(Sources::take(&scratch.0, Some("another".to_string())).is_ok());
+        // What was saved there before is still there.
+        fs::create_dir_all(scratch.0.join("Shop")).unwrap();
+        let error = writer().unwrap_err();
+        assert!(
+            error.contains("The folder Shop is there already, without a package.st"),
+            "{error}"
+        );
+        fs::remove_dir_all(scratch.0.join("Shop")).unwrap();
+        fs::rename(scratch.0.join("Laden"), scratch.0.join("Shop")).unwrap();
+        assert_eq!(writer(), Ok(()));
+        // Capitals alone, on a file system that ignores them too.
+        record("circles", "Circles", "");
+        let error = writer().unwrap_err();
+        assert!(
+            error.ends_with("Rename the folder circles to Circles, and start again"),
+            "{error}"
+        );
+    }
+
+    /// A directory that lost its `package.st`, or never had one, takes no class's file: no build reads it.
+    #[test]
+    fn nothing_is_written_beside_a_missing_package_file() {
+        let scratch = Scratch::new("record");
+        let sources = Sources::take(&scratch.0, None).unwrap();
+        fs::remove_file(scratch.file("Shapes/package.st")).unwrap();
+        for path in ["Shapes/Circle.class.st", "New/Circle.class.st"] {
+            let error = write(&sources, &scratch.file(path), "x").unwrap_err();
+            assert!(error.contains("has no package.st"), "{error}");
+            assert!(!scratch.file(path).exists());
+        }
+        assert!(!scratch.file("New").exists());
+        write(
+            &sources,
+            &scratch.file("New/package.st"),
+            "Package { #name : #New }",
+        )
+        .unwrap();
+        write(&sources, &scratch.file("New/Circle.class.st"), "x").unwrap();
     }
 
     fn parse(text: &str) -> Value {
@@ -822,7 +928,8 @@ mod tests {
         )
         .unwrap();
         assert!(fs::read_to_string(&shape).unwrap().contains("^ 2"));
-        assert_eq!(fs::read_dir(scratch.file("Shapes")).unwrap().count(), 1);
+        // The class's file and package.st.
+        assert_eq!(fs::read_dir(scratch.file("Shapes")).unwrap().count(), 2);
         // A hand edit: the next write is refused, the file kept.
         fs::write(&shape, "Class { #name : #Shape }\n\nShape >> a [ ^ 3 ]\n").unwrap();
         let error = write(&sources, &shape, "x").unwrap_err();
@@ -847,6 +954,8 @@ mod tests {
             .parent()
             .unwrap()
             .join("Other/Thing.class.st");
+        let record = other.with_file_name("package.st");
+        write(&sources, &record, "Package { #name : #Other }\n").unwrap();
         write(&sources, &other, "Class { #name : #Thing }\n").unwrap();
         assert!(other.is_file());
     }

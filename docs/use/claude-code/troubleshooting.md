@@ -82,6 +82,13 @@ Most of these are meant to be. Claude knows what to do and tells you.
 - **Claude goes on with something else**: Claude Code puts a call that takes more than two minutes into the background.
 - **A long result is in a file**: Claude Code does that, and Claude can read it there. Ask for less, such as one class.
 
+## Nothing starts
+
+- **`… names the package Shop … Rename the folder`**: a package's folder has the package's name, with the same capitals. Rename it as the message
+  says. If it says that the folder is there already, that one has what was saved before and then was missing.
+- **`… its category has to name Shop`**: a method stands in the wrong [category](../language/packages.md#methods-for-a-class-of-another-package).
+  The message says which one to write.
+
 ## After a crash
 
 | You see | What it means |

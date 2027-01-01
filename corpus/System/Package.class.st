@@ -65,44 +65,49 @@ Package class >> nameInCategory: aCategoryOrNil known: aBlock [
 { #category : #'extension categories' }
 Package class >> problemOfCategory: aCategoryOrNil ofMethod: aMethodName in: aPackageName onClassOf: anOwnerName known: aBlock [
 	"Why aCategoryOrNil does not say that the method aMethodName ('Object >> orderUp'), which stands in the directory of the package aPackageName and is on a class of anOwnerName, belongs to aPackageName, with the category to write; nil where it says so. The words of the image builder (mt_boot's category_problem), which refuses the same."
-	| category package star named protocol says write |
+	| category package star named longest says var write |
 	category := (aCategoryOrNil ifNil: [ '' ]) asString.
 	package := aPackageName asString.
 	star := category beginsWith: '*'.
 	named := (self nameInCategory: category known: aBlock) ifNotNil: [ :name | name asString ].
 	(named = package or: [ star not and: [ package = anOwnerName asString ] ]) ifTrue: [ ^ nil ].
-	protocol := star
-		ifFalse: [ category ]
-		ifTrue: [ self protocolIn: category after: (named ifNil: [ package ]) ].
+	longest := named notNil and: [ named size > package size and: [ named beginsWith: package ] ].
 	says := named
-		ifNotNil: [ '`' , category , '` names ' , named , ((named size > package size and: [ named beginsWith: package ]) ifTrue: [ ', the longest name of a package that is there' ] ifFalse: [ '' ]) ]
+		ifNotNil: [ '`' , category , '` names ' , named , (longest ifTrue: [ ', the longest name of a package that is there' ] ifFalse: [ '' ]) ]
 		ifNil: [
 			category isEmpty
 				ifTrue: [ 'it has none' ]
 				ifFalse: [ '`' , category , (star ifTrue: [ '` names no package (capitals count)' ] ifFalse: [ '` names none' ]) ] ].
 	package = anOwnerName asString ifTrue: [
+		write := star ifTrue: [ self protocolIn: category after: (named ifNil: [ package ]) ] ifFalse: [ category ].
 		^ aMethodName , ': ' , (aMethodName copyFrom: 1 to: (aMethodName indexOf: $ ) - 1) , ' is a class of ' , package , ' itself, and '
-			, says , '. Write ' , (protocol isEmpty ifTrue: [ 'a protocol without a star' ] ifFalse: [ '#''' , protocol , '''' ]) ].
-	write := '*' , package , '-' , protocol.
-	(protocol isEmpty or: [ (self nameInCategory: write known: aBlock) asString ~= package ]) ifTrue: [
-		^ self addedMethod: aMethodName by: package to: anOwnerName but: says write: '*' , package ].
-	^ self addedMethod: aMethodName by: package to: anOwnerName but: says write: write
+			, says , '. Write ' , (write isEmpty ifTrue: [ 'a protocol without a star' ] ifFalse: [ '#''' , write , '''' ]) ].
+	^ aMethodName , ': ' , package , ' adds this method to a class of ' , anOwnerName asString , ', so its category has to name ' , package , ', and ' , says
+		, '. Write { #category : #''' , (self categoryOf: package insteadOf: category known: aBlock) , ''' }'
+		, (longest ifTrue: [ ', or move the method into the folder of ' , named , ' if it is that one''s' ] ifFalse: [ '' ])
+]
+
+{ #category : #'extension categories' }
+Package class >> categoryOf: aPackageName insteadOf: aCategory known: aBlock [
+	"The category with the star of aPackageName to write for a method that stands in aCategory: with the protocol that aCategory says beside a package, where *Package-protocol then still names aPackageName, and else *Package alone."
+	| protocol write |
+	protocol := (aCategory beginsWith: '*')
+		ifTrue: [ self protocolIn: aCategory after: ((self nameInCategory: aCategory known: aBlock) ifNil: [ aPackageName ] ifNotNil: [ :named | named asString ]) ]
+		ifFalse: [ aCategory ].
+	write := '*' , aPackageName , '-' , protocol.
+	^ (protocol isEmpty or: [ (self nameInCategory: write known: aBlock) asString ~= aPackageName ]) ifTrue: [ '*' , aPackageName ] ifFalse: [ write ]
 ]
 
 { #category : #'extension categories' }
 Package class >> protocolIn: aCategory after: aPackageName [
-	"What aCategory says behind its star and aPackageName, whatever its capitals: 'accessing' of *Shop-accessing after Shop; empty where it does not begin so."
-	| rest |
+	"What aCategory says behind its star and aPackageName, whatever its capitals, without the hyphens between: 'accessing' of *Shop-accessing after Shop; empty where it does not begin so."
+	| rest var start |
 	rest := aCategory copyFrom: 2 to: aCategory size.
 	rest size > aPackageName size ifFalse: [ ^ '' ].
-	(((rest copyFrom: 1 to: aPackageName size) sameAs: aPackageName) and: [ (rest at: aPackageName size + 1) = $- ]) ifFalse: [ ^ '' ].
-	^ rest copyFrom: aPackageName size + 2 to: rest size
-]
-
-{ #category : #'extension categories' }
-Package class >> addedMethod: aMethodName by: aPackageName to: anOwnerName but: aString write: aCategory [
-	^ aMethodName , ': ' , aPackageName , ' adds this method to a class of ' , anOwnerName asString , ', so its category has to name ' , aPackageName , ', and ' , aString
-		, '. Write { #category : #''' , aCategory , ''' }'
+	start := aPackageName size + 1.
+	(((rest copyFrom: 1 to: aPackageName size) sameAs: aPackageName) and: [ (rest at: start) = $- ]) ifFalse: [ ^ '' ].
+	[ start <= rest size and: [ (rest at: start) = $- ] ] whileTrue: [ start := start + 1 ].
+	^ rest copyFrom: start to: rest size
 ]
 
 { #category : #initialization }

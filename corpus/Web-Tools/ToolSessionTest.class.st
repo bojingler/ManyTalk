@@ -6329,3 +6329,143 @@ ToolSessionEditFixture >> toolOnDisk [
 	self assert: #disk equals: ToolSessionEditFixture new toolOnDisk ]
 		ensure: [ self removeSelector: #toolOnDisk from: ToolSessionEditFixture ]
 ]
+
+{ #category : #'tests - project' }
+ToolSessionTest >> testUnderAProjectAMethodThatComesWithAClassIsNeverUnderTheKernelsStar [
+	"Of the class's own method: its category would name a package of the kernel, whose files a project never writes."
+	| files session name var error var reply |
+	files := RecordingFiles new.
+	session := self projectSessionOver: files.
+	name := 'ToolCategory', (Array new: 1) identityHash printString.
+	[ | define |
+	define := [ :category | self ask: session op: 'code.defineClass' args: (self args: {
+		'package'. 'Web-Tools'. 'definition'. 'Class { #name : #', name, ', #superclass : #IdentityObject, #category : ''Web-Tools'' }'.
+		'methods'. { self args: { 'side'. 'instance'. 'source'. 'lost ^ 1'. 'category'. category }. self args: { 'side'. 'class'. 'source'. 'kept ^ 1'. 'category'. 'checks' } } }) ].
+	error := self assertRefusedKernel: (define value: '*Kernel-Objects-x').
+	self assert: name, ' >> lost in `*Kernel-Objects-x`: a category with the star of a package of the kernel, whose files a project never writes, so that the method would be in no file. Write a protocol without a star, or the star of a package of yours (*Web-Tools)' equals: (error at: 'text').
+	self assert: 'refused' equals: ((self errorOf: (define value: '*Nowhere')) at: 'tag').
+	self deny: (Smalltalk includesKey: name asSymbol).
+	self assert: #() asArray equals: files writes.
+	reply := (define value: '*Web-Tools-x') at: 'result'.
+	self assert: #() asArray equals: (reply at: 'warnings' ifAbsent: [ #() ]) asArray.
+	self assert: #('class' 'extension') asArray equals: ((reply at: 'written') collect: [ :path | (path endsWith: '.class.st') ifTrue: [ 'class' ] ifFalse: [ 'extension' ] ]) asArray sorted ]
+		ensure: [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :each | nil ] ]
+]
+
+{ #category : #'tests - disk' }
+ToolSessionTest >> testTheCheckOfFilesSaysWhatWouldNotComeIn [
+	"code.loadFromDisk with check changes nothing and names every target that it would refuse, in the words that it has then: a wrong category, a method that does not compile, and one of a class that is not there."
+	| files session target var check load listed var refused |
+	files := RecordingFiles new.
+	target := '/sources/Web-Server/ToolSessionEditFixture.extension.st'.
+	files at: target put: 'Extension { #name : #ToolSessionEditFixture }
+'.
+	files at: '/sources/Web-Server/ToolNobody.extension.st' put: 'Extension { #name : #ToolNobody }
+'.
+	files takeBases.
+	files at: '/sources/Web-Server/ToolNobody.extension.st' put: 'Extension { #name : #ToolNobody }
+
+{ #category : #''*Web-Server'' }
+ToolNobody >> nobody [
+	^ 1
+]
+'.
+	files at: target put: 'Extension { #name : #ToolSessionEditFixture }
+
+{ #category : #accessing }
+ToolSessionEditFixture class >> toolPlain [
+	^ 1
+]
+
+{ #category : #''*Web-Server'' }
+ToolSessionEditFixture >> toolRight [
+	^ 1
+]
+
+{ #category : #''*Web-Server'' }
+ToolSessionEditFixture >> toolWrong [
+	^ noSuchVariable
+]
+'.
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	listed := (((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files') collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself ].
+	load := [ :check0 | (self ask: session op: 'code.loadFromDisk' args: (self args: { 'files'. listed. 'check'. check0 })) at: 'result' ].
+	[ check := (load value: true) at: 'refused'.
+	self assert: #('ToolNobody >> nobody' 'ToolSessionEditFixture >> toolWrong' 'ToolSessionEditFixture class >> toolPlain') asArray equals: (check collect: [ :each | each at: 'target' ]) asArray sorted.
+	self deny: (ToolSessionEditFixture includesSelector: #toolRight).
+	refused := (load value: false) at: 'refused'.
+	self assert: (check collect: [ :each | each at: 'target' ]) asArray sorted equals: (refused collect: [ :each | each at: 'target' ]) asArray sorted.
+	self assert: (((refused detect: [ :each | (each at: 'target') endsWith: 'toolPlain' ]) at: 'text') beginsWith: 'ToolSessionEditFixture class >> toolPlain: Web-Server adds this method to a class of Web-Tools').
+	self assert: ((refused detect: [ :each | (each at: 'target') endsWith: 'toolPlain' ]) at: 'text') equals: ((check detect: [ :each | (each at: 'target') endsWith: 'toolPlain' ]) at: 'text').
+	self assert: (ToolSessionEditFixture includesSelector: #toolRight) ]
+		ensure: [ self removeSelector: #toolRight from: ToolSessionEditFixture ]
+]
+
+{ #category : #'tests - disk' }
+ToolSessionTest >> testAFoldersPackageIsTheOneItsRecordNames [
+	"The builder goes by package.st, whatever its folder is called, and so does taking a file in."
+	| files session listed var reply |
+	files := RecordingFiles new.
+	files at: '/sources/Folder/package.st' put: '"A folder of another name."
+Package { #name : #''Web-Server'' }
+'.
+	files at: '/sources/Folder/ToolSessionEditFixture.extension.st' put: 'Extension { #name : #ToolSessionEditFixture }
+'.
+	files takeBases.
+	files at: '/sources/Folder/ToolSessionEditFixture.extension.st' put: 'Extension { #name : #ToolSessionEditFixture }
+
+{ #category : #''*Web-Server-x'' }
+ToolSessionEditFixture >> toolRight [
+	^ 1
+]
+'.
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	listed := ((((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files') collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself ]) select: [ :file | (file at: 'path') endsWith: '.extension.st' ].
+	[ reply := (self ask: session op: 'code.loadFromDisk' args: (self args: { 'files'. listed })) at: 'result'.
+	self assert: #() asArray equals: (reply at: 'refused').
+	self assert: (ToolSessionEditFixture includesSelector: #toolRight) ]
+		ensure: [ self removeSelector: #toolRight from: ToolSessionEditFixture ]
+]
+
+{ #category : #'tests - disk' }
+ToolSessionTest >> testAMethodThatComesWithAHeaderOnDiskHasToNameItsPackage [
+	"A header that leaves a variable out takes the files' versions of the methods that used it along. One of them in an extension file without the star would pass for the class's own, so the header stays out with it, before anything is taken in."
+	| files session package name other path extension var load var result |
+	files := RecordingFiles new.
+	session := ToolSession on: connection.
+	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
+	package := self scratchPackageIn: session.
+	name := 'ToolAlong', (Array new: 1) identityHash printString.
+	other := 'Web-Server'.
+	path := '/sources/', package, '/', name, '.class.st'.
+	extension := '/sources/', other, '/', name, '.extension.st'.
+	[ self deny: ((self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. 'Class { #name : #', name, ', #superclass : #IdentityObject, #instVars : [ ''a'', ''b'' ], #category : ''', package, ''' }' })) includesKey: 'error').
+	self deny: ((self ask: session op: 'code.save' args: (self args: { 'class'. name. 'side'. 'instance'. 'source'. 'sum ^ a'. 'category'. '*', other })) includesKey: 'error').
+	files takeBases.
+	files at: path put: (self replace: '''a'', ''b''' with: '''b''' in: (files textAt: path)).
+	load := [ :category :check |
+		files at: extension put: 'Extension { #name : #', name, ' }
+
+{ #category : #', category, ' }
+', name, ' >> sum [
+	^ b
+]
+'.
+		(self ask: session op: 'code.loadFromDisk' args: (self args: {
+			'files'. ((((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files') collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself ]).
+			'check'. check })) at: 'result' ].
+	result := load value: 'accessing' value: true.
+	self assert: { false } equals: ((result at: 'plans') collect: [ :each | each at: 'taken' ]) asArray.
+	self assert: ((((result at: 'plans') at: 1) at: 'text') includesSubstring: name, ' >> sum: Web-Server adds this method to a class of ', package).
+	result := load value: 'accessing' value: false.
+	self assert: 2 equals: (result at: 'refused') size.
+	self assert: 2 equals: (Smalltalk at: name asSymbol) instSize.
+	result := load value: '''*Web-Server''' value: false.
+	self assert: #() asArray equals: (result at: 'refused').
+	self assert: { 1. #'*Web-Server' } equals: { (Smalltalk at: name asSymbol) instSize. ((Smalltalk at: name asSymbol) >> #sum) category } ]
+		ensure: [
+			PackageManager apply: (ClassRemoval className: name) ifRefused: [ :each | nil ].
+			PackageManager apply: (PackageRemoval name: package asSymbol) ifRefused: [ :each | nil ] ]
+]

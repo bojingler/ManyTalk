@@ -414,7 +414,8 @@ Removes a class. Its file stays, and a warning names it.
 
 ### `define_package`
 
-Makes a package, or changes its comment and what it requires.
+Makes a package, or changes its comment and what it requires. A new one is refused if methods of another package stand in a category
+that would be its own. The answer says what to save first.
 
 <!-- tool: define_package -->
 *destructive*
@@ -431,7 +432,7 @@ Makes a package, or changes its comment and what it requires.
 
 ### `remove_package`
 
-Removes a package without classes. Its folder stays, and a warning names it.
+Removes a package without classes, and without methods in classes of other packages. Its folder stays, and a warning names it.
 
 <!-- tool: remove_package -->
 *destructive*
@@ -614,6 +615,9 @@ Waits until somebody else changes something that the workspace relies on, ten mi
 Takes files into the image that were changed outside. You are asked first, with each difference. If a class's file leaves out a variable in
 which objects have a value, or has a new name in the place of an old one, Claude has to say with `removed` that it knows how many, and with
 `renamed` what you want. As long as it doesn't, nothing is taken in. The dialog then tells you the number too.
+
+What can't be taken in stands apart in the question, with the reason: a method whose category names another package, for instance, or one that
+doesn't compile. If nothing can, you are not asked.
 
 <!-- tool: adopt_changes -->
 *destructive*

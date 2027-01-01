@@ -578,7 +578,10 @@ Under `--project` every change that would alter what the kernel defines is `refu
 A new method for a class of the kernel is filed under an extension category of a package of the application, `*Shapes`, and
 goes into that package's `<Class>.extension.st`.
 
-With and without a project, a method is `refused` in a category whose star names no package: it would get into no file.
+With and without a project, a method is `refused` in a category whose star names no package, whether it is saved or comes with its
+class: it would get into no file. So is a new package that would take methods from another, as the longest name that a category
+can mean, and the removal of one that has methods on other packages' classes: each would leave a method in a file where the next build refuses
+it, or doesn't look. The refusals name the methods, and for a new package the category to save each in first.
 
 ## Files on disk
 
@@ -608,8 +611,9 @@ has to say what they want: `renamed`, `{ class: { old: new } }`, and `removed`, 
 `[{ path, class, text, changes }]`: `changes` as in `code.classify`, its `users` only those that no file corrects, or null where the
 request itself is at fault, and `text` with what to send. If a variable's new name has to come into a method whose file differs on
 disk and isn't among `files`, it is a `conflict` that names it in `files`, and nothing is taken in either. `check: true` takes nothing in either, and answers
-`{ plans: [{ path, class, text, taken, removed }] }`: what would become of the objects, or why the header would be left out, and in `removed`,
-`[{ name, objects }]`, how many have a value in what goes.
+`{ plans: [{ path, class, text, taken, removed }], refused: [{ path, target, text }] }`: in `plans` what would become of the objects, or why the
+header would be left out, and in `removed`, `[{ name, objects }]`, how many have a value in what goes; in `refused` the other targets that would
+not be taken in, as far as that shows beforehand. A method that doesn't compile is among them only if no class and no package comes in with it.
 
 It answers `{ files: [{ path, state }], refused: [{ path, target, text }], remaining: [{ path, targets }], written, warnings, reports }`, where
 `reports`, `[{ class, text }]`, says what has happened to the objects, and `written` has the files of the methods that got a

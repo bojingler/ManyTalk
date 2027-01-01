@@ -8,7 +8,8 @@ where somebody has to say something I have a question. As long as I have one, no
   name, #() where none does; removed — a class's name to the { name. count } of those whose values may go, each with
   the number of objects that somebody was told.
 - targets — the { path. target } that are to be taken in (SourcesWriter >> targetsOfFile:base:disk:).
-- headers — a class's name to { path. target. Classification. changes. saved. gone }: changes the VariableChanges whose
+- judge — answers why a method { path. target } that would come along can't be taken in, a sentence, or nil.
+- headers — a class's name to { path. target. Classification. changes. saved. gone. along }: along the { path. target } of saved; changes the VariableChanges whose
   users are only the methods that no file corrects, or nil where the variables stay as they are; saved the methods of
   the files that come along with the header, as a ClassUpdate takes them; gone the targets of those that the
   files no longer have.
@@ -17,7 +18,7 @@ where somebody has to say something I have a question. As long as I have one, no
 Class {
 	#name : #DiskHeaders,
 	#superclass : #IdentityObject,
-	#instVars : [ 'renamed', 'removed', 'targets', 'headers', 'carried', 'results' ],
+	#instVars : [ 'renamed', 'removed', 'targets', 'headers', 'carried', 'results', 'judge' ],
 	#category : 'Web-Tools'
 }
 
@@ -56,6 +57,11 @@ DiskHeaders >> setRenamed: aDictionary removed: anotherDictionary [
 	results := OrderedCollection new
 ]
 
+{ #category : #initialization }
+DiskHeaders >> judging: aBlock [
+	judge := aBlock
+]
+
 { #category : #accessing }
 DiskHeaders >> targets: somePairs [
 	"Classify the headers among somePairs, { path. target } each."
@@ -80,12 +86,13 @@ DiskHeaders >> classify: aTarget path: aPath [
 
 { #category : #private }
 DiskHeaders >> along: aVariableChangesOrNil [
-	"{ changes. saved. gone } of a header (the class comment). A method into which the new name comes by itself, of a class below that
+	"{ changes. saved. gone. along } of a header (the class comment). A method into which the new name comes by itself, of a class below that
 	has a header of its own here, doesn't come along: the files' version of it may use what only that header brings. The new name
 	comes into the image's version first, and the files' one comes along with its own class."
-	| saved gone missing keys |
-	aVariableChangesOrNil isNil ifTrue: [ ^ { nil. #(). #() } ].
+	| saved gone missing keys alongside |
+	aVariableChangesOrNil isNil ifTrue: [ ^ { nil. #(). #(). #() } ].
 	saved := OrderedCollection new.
+	alongside := OrderedCollection new.
 	gone := OrderedCollection new.
 	missing := OrderedCollection new.
 	keys := Set new.
@@ -103,6 +110,7 @@ DiskHeaders >> along: aVariableChangesOrNil [
 						ifNotNil: [ :pair |
 							| target |
 							target := pair at: 2.
+							alongside add: pair.
 							saved add: { (target at: 4) asSymbol. target at: 7. (target at: 8) ifNotNil: [ :category | category asSymbol ]. (target at: 3) asSymbol } ] ] ] ].
 	^ {
 		aVariableChangesOrNil
@@ -111,7 +119,8 @@ DiskHeaders >> along: aVariableChangesOrNil [
 			users: missing
 			methods: (aVariableChangesOrNil methods reject: [ :each | keys includes: (self class keyOf: each) ]).
 		saved asArray.
-		gone asArray }
+		gone asArray.
+		alongside asArray }
 ]
 
 { #category : #private }
@@ -187,7 +196,7 @@ DiskHeaders >> questionOf: aName [
 	losses := changes lossesBeyond: (self removedOf: aName).
 	changes isOpen ifTrue: [ ^ self textOfOpen: changes losses: losses in: (header at: 1) ].
 	"A header that is refused for its methods takes nothing away."
-	(losses isEmpty or: [ changes users notEmpty ]) ifTrue: [ ^ nil ].
+	(losses isEmpty or: [ changes users notEmpty or: [ (self problemAlong: header) notNil ] ]) ifTrue: [ ^ nil ].
 	^ aName, ' in ', (header at: 1), ' no longer has ', (VariableChanges textOfNames: (losses collect: [ :each | each at: 1 ])), '. '
 		, (VariableChanges textOfLosses: losses), ', which would be gone. Tell the user. If they may go, send this again with '
 		, (self textOfRemoved: losses class: aName), '. If not, put the variable back into the file, or leave the file out'
@@ -221,6 +230,7 @@ DiskHeaders >> refusalOf: aName [
 	| header changes gone stuck texts |
 	header := headers at: aName ifAbsent: [ ^ nil ].
 	changes := header at: 4.
+	(self problemAlong: header) ifNotNil: [ :text | ^ text, '. This method comes with the header, which stays out with it' ].
 	(changes isNil or: [ changes isOpen or: [ changes users isEmpty ] ]) ifTrue: [ ^ self questionOf: aName ].
 	gone := changes users select: [ :each | (each at: 5) isNil ].
 	stuck := changes users reject: [ :each | (each at: 5) isNil ].
@@ -233,6 +243,25 @@ DiskHeaders >> refusalOf: aName [
 	stuck do: [ :each | texts add: (VariableChanges textOfMethod: each), ' ', (each at: 5) ].
 	^ (texts inject: '' into: [ :text :each | text isEmpty ifTrue: [ each ] ifFalse: [ text, '; ', each ] ])
 		, '. Correct ', (changes users size = 1 ifTrue: [ 'it in its file too, and take both in together' ] ifFalse: [ 'them in their files too, and take all of it in together' ])
+]
+
+{ #category : #private }
+DiskHeaders >> problemAlong: aHeader [
+	"Why a method that comes with aHeader can't be taken in, or nil."
+	judge isNil ifTrue: [ ^ nil ].
+	(aHeader at: 7) do: [ :pair | (judge value: pair) ifNotNil: [ :text | ^ text ] ].
+	^ nil
+]
+
+{ #category : #accessing }
+DiskHeaders >> refusalOfItself: aName [
+	"Why PackageManager refuses the header of the class aName whatever its methods are, in the words that it answers then, or nil; for the only header that is taken in, since another one may clear the way."
+	| header classification refusal |
+	header := headers at: aName ifAbsent: [ ^ nil ].
+	classification := header at: 3.
+	((header at: 4) notNil or: [ classification isNoChange or: [ classification isOrdinary ] ]) ifTrue: [ ^ nil ].
+	refusal := CodeChangeRefusal refusedBy: classification.
+	^ refusal tag asString, ': ', (refusal text ifNil: [ 'refused' ]) asString
 ]
 
 { #category : #accessing }

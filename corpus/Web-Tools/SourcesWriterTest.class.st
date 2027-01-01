@@ -810,3 +810,48 @@ SourcesWriterTest >> testAMethodWhoseStarNamesTheClasssOwnPackageIsInItsExtensio
 	self assert: (files textAt: extensionFile) equals: ((exported detect: [ :each | (each at: 'path') = 'Web-Tools/ToolSessionEditFixture.extension.st' ]) at: 'tonel') ]
 		ensure: [ (ToolSessionEditFixture includesSelector: #toolWriterMoved) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolWriterMoved ] ]
 ]
+
+{ #category : #tests }
+SourcesWriterTest >> testAMethodThatNoFileHoldsIsSaid [
+	"The last net: by whatever way a method came into the image, a file that is written says of the class's methods which are in none. Here one that was installed without PackageManager."
+	| confined |
+	files at: self classFile put: self fixtureFile.
+	confined := SourcesWriter on: '/sources' files: files applicationPackages: #(#'Web-Tools').
+	[ | var answer |
+	self install: 'toolWriterMoved
+	^ #lost' in: ToolSessionEditFixture classified: #'*Nowhere-x'.
+	answer := writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #().
+	self assert: #('ToolSessionEditFixture >> toolWriterMoved is in no file and would be gone after a restart: its category `*Nowhere-x` names no package that the image has (capitals count). Save it in a category of a package of yours') asArray equals: (answer at: 2).
+	answer := writer syncClass: 'ToolSessionEditFixture' categories: #().
+	self assert: 1 equals: (answer at: 2) size.
+	"Another method of the class says nothing of it."
+	answer := writer syncMethod: #original side: #instance className: 'ToolSessionEditFixture' categories: #().
+	self assert: #() asArray equals: (answer at: 2).
+	"Under a project neither are the kernel's files written."
+	self install: 'toolWriterMoved
+	^ #lost' in: ToolSessionEditFixture classified: #'*Kernel-Actors-x'.
+	answer := confined syncClass: 'ToolSessionEditFixture' categories: #().
+	self assert: 1 equals: (answer at: 2) size.
+	self assert: (((answer at: 2) at: 1) includesSubstring: 'names Kernel-Actors, a package of the kernel, whose files a project never writes').
+	self assert: #() asArray equals: ((writer syncClass: 'ToolSessionEditFixture' categories: #()) at: 2) ]
+		ensure: [ (ToolSessionEditFixture includesSelector: #toolWriterMoved) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolWriterMoved ] ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAFileIsNeverWrittenBesideAMissingPackageFile [
+	"An evaluation that defines a package writes no file. The first class saved in it took its folder without a package.st, which no build reads: it gets one. And where somebody removed the package.st of a package that the image was built with, the host refuses the class's file, and the warning says what to do."
+	| package var answer |
+	package := ('WriterTest', (Array new: 1) identityHash printString) asSymbol.
+	[ PackageManager apply: (PackageDefinition name: package requires: #(#'Web-Tools') comment: 'A scratch package of SourcesWriterTest.').
+	self install: 'toolWriterMoved
+	^ #moved' in: ToolSessionEditFixture classified: ('*', package) asSymbol.
+	answer := writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #().
+	self assert: { package, '/package.st'. package, '/ToolSessionEditFixture.extension.st' } equals: (answer at: 1).
+	self assert: ((files textAt: '/sources/', package, '/package.st') includesSubstring: '#requires : [ #''Web-Tools'' ]') ]
+		ensure: [
+			(ToolSessionEditFixture includesSelector: #toolWriterMoved) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolWriterMoved ].
+			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :each | nil ] ].
+	self assert: 'noPackage: its folder has no package.st, and no build would read it. Put the package.st back, and save again' equals: (writer reasonOfRefusal: (Error new messageText: 'refused'; yourself) of: 'Web-Tools/Order.class.st').
+	files at: '/sources/Web-Tools/package.st' put: 'Package { #name : #''Web-Tools'' }'.
+	self assert: 'refused' equals: (writer reasonOfRefusal: (Error new messageText: 'refused'; yourself) of: 'Web-Tools/Order.class.st')
+]

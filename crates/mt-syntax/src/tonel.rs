@@ -2574,19 +2574,38 @@ fn read_root(root: &Path) -> Result<Vec<TonelPackage>> {
 /// `package.st`), read from their manifests, in directory-name order: an application's package
 /// set (ADR-035 B.4), read without reading the class files.
 pub fn package_names(root: &Path) -> Result<Vec<String>> {
+    package_dirs(root)?
+        .iter()
+        .map(|dir| package_name(dir))
+        .collect()
+}
+
+/// The first package directory under `root` that has another name than its package, with the package's:
+/// the tools of a running image write a package's files into the directory of its name. A manifest that
+/// doesn't read is the build's to report.
+pub fn misnamed_package_dir(root: &Path) -> Result<Option<(PathBuf, String)>> {
+    Ok(package_dirs(root)?.into_iter().find_map(|dir| {
+        let name = package_name(&dir).ok()?;
+        (dir.file_name() != Some(name.as_ref())).then_some((dir, name))
+    }))
+}
+
+/// The directories under `root` that hold a `package.st`, by their names.
+fn package_dirs(root: &Path) -> Result<Vec<PathBuf>> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
         .map_err(|error| TonelError::file(root, format!("cannot read directory: {error}")))?
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .filter(|path| path.is_dir() && path.join("package.st").is_file())
         .collect();
     dirs.sort();
-    dirs.iter()
-        .map(|dir| {
-            let manifest = dir.join("package.st");
-            let text = read_text(&manifest)?;
-            Ok(parse_package(&manifest, &text)?.name)
-        })
-        .collect()
+    Ok(dirs)
+}
+
+/// The name that the manifest in `dir` gives its package.
+fn package_name(dir: &Path) -> Result<String> {
+    let manifest = dir.join("package.st");
+    let text = read_text(&manifest)?;
+    Ok(parse_package(&manifest, &text)?.name)
 }
 
 /// Orders packages so that every package follows its requirements.

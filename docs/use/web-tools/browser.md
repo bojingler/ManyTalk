@@ -185,9 +185,9 @@ not change it.
 
 | **Package ▾** | |
 |---|---|
-| **New package…** | asks for a name, for the packages that it needs, with spaces or commas between them, and for a comment. **Define** makes it |
+| **New package…** | asks for a name, for the packages that it needs, with spaces or commas between them, and for a comment. **Define** makes it. If [methods of another package](../language/packages.md#methods-for-a-class-of-another-package) would be its own by their category, it is refused, and says what to save first |
 | **Edit package…** | changes what it needs and its comment. The name stays. With `--project` it is off for ManyTalk's own packages |
-| **Remove package…** | removes an empty package. Remove its classes first. The folder has to be deleted by hand |
+| **Remove package…** | removes an empty package. Remove its classes first, and its methods in classes of other packages. The folder has to be deleted by hand |
 
 What a package needs are the packages whose classes its own code names. `Kernel-Objects` is filled in already; nearly every
 package needs it.

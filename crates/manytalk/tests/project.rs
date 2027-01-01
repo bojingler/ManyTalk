@@ -834,6 +834,55 @@ fn an_extension_names_the_package_in_whose_directory_it_stands() {
     let _ = std::fs::remove_dir_all(&project);
 }
 
+/// What the tools save goes into the folder of the package's name, which no build reads if the `package.st` is
+/// in another one: everything saved was gone after the next start. So a server that writes says which
+/// folder to rename and doesn't start; what only reads takes the folder as it is.
+#[test]
+fn a_server_that_writes_wants_each_packages_folder_under_its_name() {
+    let Some(kernel) = kernel() else { return };
+    let project = scratch("folders");
+    write(
+        &project,
+        &[
+            (
+                "project.st",
+                "Project { #name : 'Shop', #run : '3 orderUp' }",
+            ),
+            (
+                "src/Laden/package.st",
+                "\"Orders.\"\nPackage { #name : #Shop, #requires : [ #'Kernel-Objects' ] }",
+            ),
+            (
+                "src/Laden/Object.extension.st",
+                "Extension { #name : #Object }\n\n{ #category : #'*Shop' }\nObject >> orderUp [\n\t^ 1\n]\n",
+            ),
+        ],
+    );
+    let (p, k) = (project.to_str().unwrap(), kernel.to_str().unwrap());
+    let ran = run(&["run", "--project", p, "--kernel", k]);
+    assert_eq!(ran.status.code(), Some(0), "{}", text(&ran.stderr));
+    for command in [
+        &["serve", "--project", p, "--kernel", k, "--port", "0"][..],
+        &[
+            "serve",
+            "--sources-dir",
+            project.join("src").to_str().unwrap(),
+            "--port",
+            "0",
+        ][..],
+    ] {
+        let refused = run(command);
+        assert_eq!(refused.status.code(), Some(1), "{command:?}");
+        let err = text(&refused.stderr);
+        assert!(
+            err.contains("names the package Shop, and what is saved")
+                && err.contains("Rename the folder Laden to Shop, and start again"),
+            "{command:?}: {err}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&project);
+}
+
 /// ADR-035 B.7 (D119 question 5 (a)): the application's class-side `initialize` runs after the
 /// boot in an ordinary process, under ADR-011 E.3 as a run-time class's: an `initialize` that
 /// stores a fresh identity object into a class variable — which the privileged boot process

@@ -143,7 +143,8 @@ Integer >> dozens [
 ```
 
 Capitals count. If there is a package Shop-Core too, `*Shop-Core-accessing` names that one, wherever it stands: the longest name of a
-package counts. The build names all such methods at once. Where a whole folder has plain protocols, this line puts the star before them, on macOS
+package counts. So the browser refuses a new package Shop-Core as long as Shop has a method in such a category, and says what to save first.
+The build names all such methods at once. Where a whole folder has plain protocols, this line puts the star before them, on macOS
 and Linux:
 
 ```sh

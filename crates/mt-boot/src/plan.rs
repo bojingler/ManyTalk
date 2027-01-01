@@ -1469,8 +1469,10 @@ impl<'a> Planner<'a> {
                 .filter(|rest| rest.is_empty() || rest.starts_with('-'))
                 .map_or("", |rest| rest.trim_start_matches('-')),
         };
+        let longest =
+            named.filter(|named| named.len() > package.len() && named.starts_with(package));
         let says = match named {
-            Some(named) if named.len() > package.len() && named.starts_with(package) => {
+            Some(named) if longest.is_some() => {
                 format!("`{category}` names {named}, the longest name of a package that is there")
             }
             Some(named) => format!("`{category}` names {named}"),
@@ -1500,8 +1502,11 @@ impl<'a> Planner<'a> {
         } else {
             with_protocol
         };
+        let or = longest.map_or(String::new(), |named| {
+            format!(", or move the method into the folder of {named} if it is that one's")
+        });
         Some(format!(
-            "{method}: {package} adds this method to a class of {owner}, so its category has to name {package}, and {says}. Write {{ #category : #'{write}' }}"
+            "{method}: {package} adds this method to a class of {owner}, so its category has to name {package}, and {says}. Write {{ #category : #'{write}' }}{or}"
         ))
     }
 
@@ -2364,7 +2369,7 @@ Order class >> b [ ^ 1 ]
 Order >> right [ ^ 1 ]
 Order >> bare [ ^ 1 ]"];
         let shop = ["Extension { #name : #Object }
-{ #category : #'*Shop-Core-asking' }
+{ #category : #'*Shop-Core---asking' }
 Object >> c [ ^ 1 ]
 { #category : #'Core-asking' }
 Object >> d [ ^ 1 ]
@@ -2403,7 +2408,7 @@ Object >> l [ ^ 1 ]"];
             [
                 "Order >> a: Order is a class of Shop itself, and `*Nowhere-adding` names no package (capitals count). Write a protocol without a star",
                 "Order class >> b: Order is a class of Shop itself, and `*Shop-Core` names Shop-Core, the longest name of a package that is there. Write a protocol without a star",
-                "Object >> c: Shop adds this method to a class of Kernel-Objects, so its category has to name Shop, and `*Shop-Core-asking` names Shop-Core, the longest name of a package that is there. Write { #category : #'*Shop-asking' }",
+                "Object >> c: Shop adds this method to a class of Kernel-Objects, so its category has to name Shop, and `*Shop-Core---asking` names Shop-Core, the longest name of a package that is there. Write { #category : #'*Shop-asking' }, or move the method into the folder of Shop-Core if it is that one's",
                 "Object >> d: Shop adds this method to a class of Kernel-Objects, so its category has to name Shop, and `Core-asking` names none. Write { #category : #'*Shop' }",
                 "Object >> f: Shop-Core adds this method to a class of Kernel-Objects, so its category has to name Shop-Core, and `*Kernel-Objects-shop` names Kernel-Objects. Write { #category : #'*Shop-Core-shop' }",
                 "Object class >> g: Shop-Core adds this method to a class of Kernel-Objects, so its category has to name Shop-Core, and `accessing` names none. Write { #category : #'*Shop-Core-accessing' }",
