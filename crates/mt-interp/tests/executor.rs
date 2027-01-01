@@ -30,6 +30,10 @@ use mt_process::{Process, Termination, WaitReason};
 use mt_sched::{Clock, Mode, Scheduler, SlotState};
 use mt_values::Values;
 
+/// How long a test waits for what comes sooner or later: longer than any machine takes, however busy it
+/// is, so that what has not come by then never will.
+const HANG: Duration = Duration::from_secs(600);
+
 static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
 
 /// The registry of the product: the kernel table, the facilities, the transactions' (ADR-011 C.4).
@@ -90,11 +94,13 @@ impl ValueSemantics for Semantics {
 
 /// A host whose blocking services complete through a programmable table: `submit` hands out
 /// ids and either wakes the scheduler at once (the `wake_pending` race) or from a thread after
-/// a delay (the idle wait); `completion` answers once the completion is marked ready.
+/// a delay (the idle wait), or, with the delay `Duration::MAX`, when the test says so
+/// ([`Session::complete_services`]); `completion` answers once the completion is marked ready.
 struct FakeHost {
     sched: Arc<Scheduler>,
     next: AtomicU64,
     ready: Arc<Mutex<Vec<u64>>>,
+    held: Arc<Mutex<Vec<u64>>>,
     delay: Option<Duration>,
     transcript: Arc<Mutex<String>>,
     submitted: Arc<Mutex<Vec<String>>>,
@@ -145,6 +151,7 @@ impl Host for FakeHost {
                 ready.lock().unwrap().push(id);
                 sched.service_completed(ServiceId(id));
             }
+            Some(Duration::MAX) => self.held.lock().unwrap().push(id),
             Some(delay) => {
                 std::thread::spawn(move || {
                     std::thread::sleep(delay);
@@ -178,6 +185,8 @@ struct Session {
     transcript: Arc<Mutex<String>>,
     submitted: Arc<Mutex<Vec<String>>>,
     polls: Arc<Mutex<u32>>,
+    ready: Arc<Mutex<Vec<u64>>>,
+    held: Arc<Mutex<Vec<u64>>>,
 }
 
 impl Session {
@@ -214,10 +223,13 @@ impl Session {
         let transcript = Arc::new(Mutex::new(String::new()));
         let submitted = Arc::new(Mutex::new(Vec::new()));
         let polls = Arc::new(Mutex::new(0));
+        let ready = Arc::new(Mutex::new(Vec::new()));
+        let held = Arc::new(Mutex::new(Vec::new()));
         interp.set_host(Box::new(FakeHost {
             sched: Arc::clone(&sched),
             next: AtomicU64::new(0),
-            ready: Arc::new(Mutex::new(Vec::new())),
+            ready: Arc::clone(&ready),
+            held: Arc::clone(&held),
             delay,
             transcript: Arc::clone(&transcript),
             submitted: Arc::clone(&submitted),
@@ -234,6 +246,16 @@ impl Session {
             transcript,
             submitted,
             polls,
+            ready,
+            held,
+        }
+    }
+
+    /// Completes the services that wait for the test's word.
+    fn complete_services(&self) {
+        for id in self.held.lock().unwrap().drain(..) {
+            self.ready.lock().unwrap().push(id);
+            self.sched.service_completed(ServiceId(id));
         }
     }
 
@@ -453,26 +475,25 @@ fn sleeps_end_on_the_virtual_clock_without_waiting() {
     let mut s = Session::open(1, None);
     let started = std::time::Instant::now();
     assert_eq!(
-        s.int("SystemClock sleepMillis: 5000. SystemClock sleepMillis: 0. 9"),
+        s.int("SystemClock sleepMillis: 3600000. SystemClock sleepMillis: 0. 9"),
         9
     );
     assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "a five-second sleep is instantaneous on the virtual clock"
+        started.elapsed() < HANG,
+        "an hour's sleep is instantaneous on the virtual clock"
     );
-    assert!(s.sched.now() >= 5000);
+    assert!(s.sched.now() >= 3_600_000);
 }
 
 /// ADR-011 notes "WS-K3" (the reproduction): on the virtual clock a sleep ends only when no
 /// service operation is pending, so a process that waits for a service — `manytalk serve`'s
-/// listener waiting for a connection, here an accept that completes after 800 ms — keeps a
+/// listener waiting for a connection, here an accept that completes when the test says so — keeps a
 /// 100 ms sleep from ending; on the monotonic clock (`manytalk run`, `serve`) the sleep ends
 /// after its 100 ms while the service is still pending.
 #[test]
 fn a_pending_service_holds_a_virtual_sleep_but_not_a_monotonic_one() {
-    let service = Duration::from_millis(800);
-    for clock in [Clock::Virtual, Clock::Monotonic] {
-        let mut s = Session::open_on(clock, Some(service));
+    for (clock, limit) in [(Clock::Virtual, 500), (Clock::Monotonic, 60_000)] {
+        let mut s = Session::open_on(clock, Some(Duration::MAX));
         let accept = s.admit("NetListener primAccept: 3 timeout: 50");
         let sleeper = s.admit("SystemClock sleepMillis: 100. 7");
         let started = std::time::Instant::now();
@@ -480,9 +501,8 @@ fn a_pending_service_holds_a_virtual_sleep_but_not_a_monotonic_one() {
         let run = executor.run_until(
             sleeper,
             Some(50_000_000),
-            Some(started + Duration::from_millis(500)),
+            Some(started + Duration::from_millis(limit)),
         );
-        let elapsed = started.elapsed();
         match clock {
             Clock::Virtual => {
                 assert_eq!(run, Run::Timeout, "the sleep waits for the service");
@@ -490,13 +510,11 @@ fn a_pending_service_holds_a_virtual_sleep_but_not_a_monotonic_one() {
             }
             Clock::Monotonic => {
                 assert_eq!(run, Run::Done(Oop::small_integer(7).unwrap()));
-                assert!(
-                    elapsed >= Duration::from_millis(100) && elapsed < service,
-                    "the sleep ends after its duration, before the service: {elapsed:?}"
-                );
-                assert_eq!(s.sched.pending_services(), 1, "the accept is still pending");
+                assert!(started.elapsed() >= Duration::from_millis(100));
             }
         }
+        assert_eq!(s.sched.pending_services(), 1, "the accept is still pending");
+        s.complete_services();
         // Either way the accept completes, and on the virtual clock the sleep follows it.
         let mut executor = Executor::new(&mut s.interp, &mut s.heap);
         assert_eq!(
@@ -508,7 +526,6 @@ fn a_pending_service_holds_a_virtual_sleep_but_not_a_monotonic_one() {
             Run::Done(Oop::small_integer(7).unwrap()),
             "{clock:?}"
         );
-        assert!(started.elapsed() >= service, "the accept took its time");
     }
 }
 
@@ -529,19 +546,18 @@ fn a_sleep_on_the_monotonic_clock_lasts_its_duration() {
         "{elapsed:?}"
     );
     assert!(s.sched.now() >= 300);
-    // Futures that sleep overlap: two 200 ms sleeps take about 200 ms, not 400.
+    // Futures that sleep overlap: each begins before the other ends, however slow the machine is.
     let started = std::time::Instant::now();
     assert_eq!(
         s.int(
-            "| a b | a := [ SystemClock sleepMillis: 200. 20 ] future. b := [ SystemClock sleepMillis: 200. 22 ] future. a value + b value"
+            "| begun a b | begun := SharedStorage size: 2 initial: 0. \
+             a := [ begun at: 1 put: 1. SystemClock sleepMillis: 200. begun at: 2 ] future. \
+             b := [ begun at: 2 put: 2. SystemClock sleepMillis: 200. begun at: 1 ] future. \
+             a value + b value"
         ),
-        42
+        3
     );
-    let elapsed = started.elapsed();
-    assert!(
-        elapsed >= Duration::from_millis(200) && elapsed < Duration::from_millis(390),
-        "{elapsed:?}"
-    );
+    assert!(started.elapsed() >= Duration::from_millis(200));
 }
 
 #[test]
@@ -627,7 +643,7 @@ fn an_own_budget_counts_the_targets_steps_on_every_worker() {
         Scheduler::new(Mode::Parallel { workers: 1 }).with_secondary_pool(1),
         || Box::new(mt_interp::NullHost::default()),
     );
-    let deadline = || Some(std::time::Instant::now() + Duration::from_secs(60));
+    let deadline = || Some(std::time::Instant::now() + HANG);
     let maker = s.admit("Task execute: [ [ true ] whileTrue ] on: #secondary. 7");
     let mut executor = Executor::new(&mut s.interp, &mut s.heap);
     assert_eq!(
@@ -640,7 +656,8 @@ fn an_own_budget_counts_the_targets_steps_on_every_worker() {
         Run::Looped
     );
     // The host's worker is asleep when a longer budget is spent, and is woken for it (ADR-011, "An
-    // idle worker sleeps until it is woken").
+    // idle worker sleeps until it is woken"). Where the wake is lost the build `idle-events-only`
+    // tells: here the backstop wakes the worker after a second, which a busy machine takes too.
     let budget = 30_000_000;
     let sched = Arc::clone(&s.sched);
     // When the budget was spent, or `None` where the host was faster than the look at the count,
@@ -671,7 +688,7 @@ fn an_own_budget_counts_the_targets_steps_on_every_worker() {
     if let Some(spent) = watch.join().unwrap() {
         let late = ended.saturating_duration_since(spent);
         assert!(
-            late < Duration::from_millis(500),
+            late < Duration::from_secs(30),
             "{late:?} after it was spent"
         );
     }
@@ -1453,7 +1470,7 @@ fn a_hold_outlasts_a_wake_for_nothing() {
     }
     for round in 0..8 {
         let (mut s, pool) = open_parallel(2);
-        let deadline = || Some(std::time::Instant::now() + Duration::from_secs(120));
+        let deadline = || Some(std::time::Instant::now() + HANG);
         assert_eq!(s.int_until(WK_SCRIPT, deadline()), 0);
         let closer = s.admit(WK_CLOSER);
         // The wake it is left with, unless it holds already.
@@ -1726,7 +1743,7 @@ fn a_slice_ends_at_its_deadline_or_at_quiescence() {
     let mut s = Session::open(1, None);
     let (run, _) = s.eval("3 + 4");
     assert!(matches!(run, Run::Done(_)), "{run:?}");
-    let far = std::time::Instant::now() + Duration::from_secs(60);
+    let far = std::time::Instant::now() + HANG;
     let mut executor = Executor::new(&mut s.interp, &mut s.heap);
     let nil = executor.interp.nil();
     assert_eq!(executor.run_all_until(None, Some(far)), Run::Done(nil));
@@ -2605,7 +2622,7 @@ fn no_operation_ends_with_the_generations_of_a_slot() {
                 "| each | each := [ {program} ].
                  1 to: 40 do: [ :i | each value = 3 ifFalse: [ ^ i ] ]. 0"
             );
-            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            let deadline = std::time::Instant::now() + HANG;
             let wrong = s.int_until(&source, Some(deadline));
             assert_eq!(wrong, 0, "{kind}, {workers} workers");
         };
@@ -3664,6 +3681,8 @@ fn open_parallel_on(
         transcript: Arc::new(Mutex::new(String::new())),
         submitted: Arc::new(Mutex::new(Vec::new())),
         polls: Arc::new(Mutex::new(0)),
+        ready: Arc::default(),
+        held: Arc::default(),
     };
     (session, pool)
 }
@@ -3684,7 +3703,7 @@ fn a_clean_stop_comes_beside_workers_that_allocate_and_collect() {
     // the executor passed the gate by, its workers would end a quantum at every poll from then on.
     let (done, waits) = std::sync::mpsc::channel::<()>();
     let watch = std::thread::spawn(move || {
-        if waits.recv_timeout(Duration::from_secs(60)) == Err(RecvTimeoutError::Timeout) {
+        if waits.recv_timeout(HANG) == Err(RecvTimeoutError::Timeout) {
             eprintln!("no clean stop beside eight busy workers, or one that kept them");
             std::process::abort();
         }
@@ -3783,7 +3802,7 @@ fn a_worker_sent_to_the_gate_goes_on_after_a_wait() {
     assert!(rounds > 1, "the allocation stood inside an operation");
     s.interp.hold_processes(None);
     let pid = s.admit("| var n | n := 0. 1 to: 1000 do: [ :i | n := n + i ]. n");
-    let until = std::time::Instant::now() + Duration::from_secs(30);
+    let until = std::time::Instant::now() + HANG;
     let finished = |s: &Session| {
         let slot = s.sched.slot(pid);
         slot.is_none_or(|slot| slot.state() == SlotState::Terminal)
@@ -3826,7 +3845,7 @@ fn lent_across_workers(stress: Option<u32>) {
     if let Some(every) = stress {
         s.heap.set_gc_stress_every(every);
     }
-    let deadline = || Some(std::time::Instant::now() + Duration::from_secs(120));
+    let deadline = || Some(std::time::Instant::now() + HANG);
     let method = s.compile(
         "| r arrays | \
          r := OwnedRegion create. \
@@ -3985,7 +4004,7 @@ fn lent_across_workers(stress: Option<u32>) {
 #[test]
 fn an_await_cancelled_under_the_parallel_executor_leaves_the_unscripted_pass_free() {
     let (mut s, pool) = open_parallel(2);
-    let deadline = || Some(std::time::Instant::now() + Duration::from_secs(120));
+    let deadline = || Some(std::time::Instant::now() + HANG);
     assert!(s.sched.pass_if_unscripted("k29Probe"), "nobody awaits");
     assert_eq!(
         s.int_until(
@@ -4011,7 +4030,7 @@ fn an_await_cancelled_under_the_parallel_executor_leaves_the_unscripted_pass_fre
 /// it meanwhile; the test thread stays inside the executor, so it answers the other workers'
 /// world stops. Panics when the process settles instead or two minutes pass.
 fn until_parked(s: &mut Session, pid: Pid) {
-    let deadline = Some(std::time::Instant::now() + Duration::from_secs(120));
+    let deadline = Some(std::time::Instant::now() + HANG);
     loop {
         match s.sched.slot(pid).map(|slot| slot.state()) {
             Some(SlotState::Waiting) if s.sched.with_process(pid, |_| ()).is_some() => return,
@@ -4043,7 +4062,7 @@ impl HeldHost {
         let Some(&behind) = self.behind.get() else {
             return;
         };
-        let limit = std::time::Instant::now() + Duration::from_secs(60);
+        let limit = std::time::Instant::now() + HANG;
         let ended = || {
             let state = self.sched.slot(behind).map(|slot| slot.state());
             matches!(state, None | Some(SlotState::Terminal))
@@ -4135,7 +4154,7 @@ fn a_call_was_held_beside_an_endless_process(call: &str) -> bool {
         .pass(second, "released", None, &mt_sched::FrameContext::none())
         .expect("no script is installed");
     let steals = s.sched.steals();
-    let limit = Some(std::time::Instant::now() + Duration::from_secs(120));
+    let limit = Some(std::time::Instant::now() + HANG);
     let run = Executor::new(&mut s.interp, &mut s.heap).run_until(caller, None, limit);
     assert!(
         matches!(run, Run::Done(_) | Run::Terminated(_)),
@@ -4155,7 +4174,7 @@ fn a_call_was_held_beside_an_endless_process(call: &str) -> bool {
 impl Session {
     /// Runs `pid` to its end within two minutes and answers its small integer.
     fn run_to_its_end(&mut self, pid: Pid) -> i64 {
-        let deadline = Some(std::time::Instant::now() + Duration::from_secs(120));
+        let deadline = Some(std::time::Instant::now() + HANG);
         match Executor::new(&mut self.interp, &mut self.heap).run_until(pid, None, deadline) {
             Run::Done(v) => v.small_integer_value().unwrap(),
             other => panic!("{pid:?}: {other:?}"),
@@ -4187,7 +4206,7 @@ fn run_invocations_in_parallel(workers: u32, stress: Option<u32>, k: i64) {
     if let Some(every) = stress {
         s.heap.set_gc_stress_every(every);
     }
-    let deadline = || Some(std::time::Instant::now() + Duration::from_secs(120));
+    let deadline = || Some(std::time::Instant::now() + HANG);
     let sum = |k: i64| k * (k + 1);
     assert_eq!(
         s.int_until(
@@ -4313,7 +4332,7 @@ fn fill_symbol_table(s: &mut Session, held: bool) -> SymbolCounts {
 fn the_symbol_table_rehashes_under_concurrent_interning(held: bool) {
     const NAMES: i64 = 24;
     let (mut s, pool) = open_parallel(4);
-    let deadline = Some(std::time::Instant::now() + Duration::from_secs(300));
+    let deadline = Some(std::time::Instant::now() + HANG);
     let method = s.compile(&format!(
         "| prefix cells futures | \
          prefix := 'growRace'. \
@@ -4565,7 +4584,7 @@ fn run_beside(points: Vec<mt_interp::held::Point>, program: &str) -> (String, Ve
             }
             true
         })));
-    let limit = Some(std::time::Instant::now() + Duration::from_secs(120));
+    let limit = Some(std::time::Instant::now() + HANG);
     let run = Executor::new(&mut s.interp, &mut s.heap).run_until(main, None, limit);
     let Run::Done(answer) = run else {
         panic!("{program}: {run:?}, told {:?}", told.lines);

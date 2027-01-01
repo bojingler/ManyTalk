@@ -389,6 +389,21 @@ to read the repository and no other, there are no secrets, and the one action th
 named by the full hash of its commit, with its version beside it. To update it, take the hash of the new version's tag
 from the action's own repository.
 
+### The tests on one processor
+
+Now and then, and not in every check: the Rust tests on one processor beside six loops, where a test fails that counts on
+somebody having been quick. On Linux, for the crates that you have changed:
+
+```sh
+for i in 1 2 3 4 5 6; do taskset -c 3 sh -c 'while :; do :; done' & done
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER='taskset -c 3' cargo test -p mt-sched -p mt-interp
+kill $(jobs -p)
+```
+
+It takes an hour or two for these two. A test that fails there has a limit that is too short, or the program has a fault: on
+2027-01-01 it was six tests, and one process that waited for ever. Two tests of `mt-heap` and two of `manytalk` fail there in
+any case, since they are about more copy threads than one processor gets.
+
 ### The package for Linux
 
 `scripts/package.sh` makes the archive on Linux on x86-64 as on the other systems, with one difference: the program is linked in

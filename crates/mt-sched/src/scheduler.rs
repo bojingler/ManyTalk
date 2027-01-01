@@ -7082,11 +7082,16 @@ mod tests {
         })
     }
 
-    /// Waits until `holds` does; fails after `limit`.
-    fn soon(limit: Duration, what: &str, holds: impl Fn() -> bool) {
+    /// How long a worker may take for what it is woken for. Where the wake is lost the build
+    /// `idle-events-only` tells, whose [`IDLE_BACKSTOP`] is longer than this. In the others the
+    /// backstop wakes the worker after a second, which a busy machine takes too.
+    const SOON: Duration = Duration::from_secs(60);
+
+    /// Waits until `holds` does; fails after [`SOON`].
+    fn soon(what: &str, holds: impl Fn() -> bool) {
         let started = Instant::now();
         while !holds() {
-            assert!(started.elapsed() < limit, "{what}: not after {limit:?}");
+            assert!(started.elapsed() < SOON, "{what}: not after {SOON:?}");
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -7124,7 +7129,7 @@ mod tests {
         /// after they count as asleep: from then on only a wake shows them what is pushed.
         fn wait_until_asleep(&self, workers: usize) {
             let idle = &self.sched.idle;
-            soon(Duration::from_secs(10), "asleep", || {
+            soon("asleep", || {
                 let looked = |looked: &&AtomicBool| looked.load(Ordering::SeqCst);
                 idle.asleep(PoolId::DEFAULT).load(Ordering::SeqCst) == workers
                     && idle.has_looked.iter().filter(looked).count() == workers
@@ -7150,10 +7155,7 @@ mod tests {
         // A hundred slices later nobody has looked again, and a stop still ends all at once.
         let started = Instant::now();
         let waits = loops.end();
-        assert!(
-            started.elapsed() < Duration::from_millis(500),
-            "the stop waited"
-        );
+        assert!(started.elapsed() < SOON, "the stop waited");
         for waits in waits {
             assert!(waits <= IDLE_LOOKS as usize + 3, "{waits} waits");
         }
@@ -7169,7 +7171,7 @@ mod tests {
             loops.sched.push_parallel(pid, &slot, false);
         }
         loops.sched.wake_one(PoolId::DEFAULT, None);
-        soon(Duration::from_millis(500), "all three run at once", || {
+        soon("all three run at once", || {
             loops.taken.load(Ordering::SeqCst) == 3
         });
         loops.end();
@@ -7192,9 +7194,7 @@ mod tests {
         let started = Instant::now();
         sleeper(&loops.sched, 60);
         loops.sched.hand_deadlines_on();
-        soon(Duration::from_millis(500), "the sleep ends", || {
-            loops.taken.load(Ordering::SeqCst) == 1
-        });
+        soon("the sleep ends", || loops.taken.load(Ordering::SeqCst) == 1);
         assert!(started.elapsed() >= Duration::from_millis(60));
         CURRENT_WORKER.with(|w| w.set(None));
         loops.end();
@@ -7204,22 +7204,29 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn a_worker_that_kept_a_deadline_and_is_given_work_hands_it_on() {
-        let loops = Loops::asleep(2);
-        CURRENT_WORKER.with(|w| w.set(Some(0)));
-        sleeper(&loops.sched, 250);
-        loops.sched.hand_deadlines_on();
-        loops.wait_until_asleep(2);
-        soon(Duration::from_millis(200), "kept", || {
-            loops.sched.idle.attended.load(Ordering::SeqCst) != UNATTENDED
-        });
-        // Whichever of the two gets this one: the other has the deadline, or is given it.
-        let pid = loops.sched.next_pid().expect("a pid");
-        loops.sched.spawn(process(pid), 1, PoolId::DEFAULT);
-        soon(Duration::from_millis(700), "the other fires it", || {
-            loops.taken.load(Ordering::SeqCst) == 2
-        });
-        CURRENT_WORKER.with(|w| w.set(None));
-        loops.end();
+        // Whether a worker kept the deadline of a sleep of `millis`, seen before the sleep ended.
+        let kept = |millis| {
+            let loops = Loops::asleep(2);
+            CURRENT_WORKER.with(|w| w.set(Some(0)));
+            sleeper(&loops.sched, millis);
+            loops.sched.hand_deadlines_on();
+            soon("kept, or over", || {
+                loops.sched.idle.attended.load(Ordering::SeqCst) != UNATTENDED
+                    || loops.taken.load(Ordering::SeqCst) == 1
+            });
+            let kept = loops.taken.load(Ordering::SeqCst) == 0;
+            // Whichever of the two gets this one: the other has the deadline, or is given it.
+            let pid = loops.sched.next_pid().expect("a pid");
+            loops.sched.spawn(process(pid), 1, PoolId::DEFAULT);
+            soon("the other fires it", || {
+                loops.taken.load(Ordering::SeqCst) == 2
+            });
+            CURRENT_WORKER.with(|w| w.set(None));
+            loops.end();
+            kept
+        };
+        // A busy machine may look for it when the sleep is over: then a longer one.
+        assert!([250, 2_500, 25_000].into_iter().any(kept));
     }
 
     #[test]
@@ -7235,9 +7242,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
             let waited = loops.taken.load(Ordering::SeqCst) == 0;
             loops.sched.leave_loop();
-            soon(Duration::from_millis(500), "taken", || {
-                loops.taken.load(Ordering::SeqCst) == 1
-            });
+            soon("taken", || loops.taken.load(Ordering::SeqCst) == 1);
             CURRENT_WORKER.with(|w| w.set(None));
             loops.end();
             waited
@@ -7264,7 +7269,7 @@ mod tests {
         CURRENT_WORKER.with(|w| w.set(Some(0)));
         assert_eq!(sched.pick(WorkerId(0)), Some(injected));
         sched.begin_run(WorkerId(0));
-        soon(Duration::from_millis(500), "the own one runs", || {
+        soon("the own one runs", || {
             loops.taken.load(Ordering::SeqCst) == 1
         });
         CURRENT_WORKER.with(|w| w.set(None));
@@ -7322,17 +7327,13 @@ mod tests {
             })
         };
         let asleep = sched.idle.asleep(PoolId::DEFAULT);
-        soon(Duration::from_secs(10), "the host sleeps", || {
-            asleep.load(Ordering::SeqCst) == 1
-        });
+        soon("the host sleeps", || asleep.load(Ordering::SeqCst) == 1);
         let before = woken.load(Ordering::SeqCst);
         sched.enter_worker(WorkerId(1));
         for _ in 0..=IDLE_LOOKS {
             sched.wait_for_work(sched.stirs(false), Some(Duration::from_millis(1)), false);
         }
-        soon(Duration::from_millis(500), "the host looks", || {
-            woken.load(Ordering::SeqCst) > before
-        });
+        soon("the host looks", || woken.load(Ordering::SeqCst) > before);
         CURRENT_WORKER.with(|w| w.set(None));
         while !host.is_finished() {
             sched.wake_workers();
@@ -7348,13 +7349,11 @@ mod tests {
         CURRENT_WORKER.with(|w| w.set(None));
     }
 
-    /// `n` of the loops' workers have taken a process each, before a sleep's backstop ends.
+    /// `n` of the loops' workers have taken a process each.
     fn taken_soon(loops: &Loops, n: usize) {
-        soon(
-            Duration::from_millis(500),
-            "a sleeping worker takes it",
-            || loops.taken.load(Ordering::SeqCst) == n,
-        );
+        soon("a sleeping worker takes it", || {
+            loops.taken.load(Ordering::SeqCst) == n
+        });
     }
 
     #[test]
@@ -7425,15 +7424,13 @@ mod tests {
         sched.install_running(pid, 1, PoolId::DEFAULT);
         sched.register_service(ServiceId(77), pid);
         sched.forget_settled(pid);
-        soon(Duration::from_secs(10), "the host sleeps", || {
+        soon("the host sleeps", || {
             sched.idle.asleep(PoolId::DEFAULT).load(Ordering::SeqCst) == 1
         });
         std::thread::sleep(Duration::from_millis(20));
         let before = woken.load(Ordering::SeqCst);
         sched.service_completed(ServiceId(77));
-        soon(Duration::from_millis(500), "the host looks", || {
-            woken.load(Ordering::SeqCst) > before
-        });
+        soon("the host looks", || woken.load(Ordering::SeqCst) > before);
         end.store(true, Ordering::SeqCst);
         while !host.is_finished() {
             sched.wake_workers();
@@ -7458,13 +7455,13 @@ mod tests {
                 }
             })
         };
-        soon(Duration::from_secs(10), "the other host sleeps", || {
+        soon("the other host sleeps", || {
             sched.idle.asleep(PoolId::DEFAULT).load(Ordering::SeqCst) == 1
         });
         std::thread::sleep(Duration::from_millis(20));
         let before = woken.load(Ordering::SeqCst);
         as_worker_0(|| sched.leave_loop());
-        soon(Duration::from_millis(500), "the other host looks", || {
+        soon("the other host looks", || {
             woken.load(Ordering::SeqCst) > before
         });
         end.store(true, Ordering::SeqCst);

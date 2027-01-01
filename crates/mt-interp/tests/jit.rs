@@ -34,9 +34,9 @@ use mt_values::Values;
 static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
 /// The tests share the process-wide counts ([`mt_interp::jit::take_totals`]): one at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
-/// The longest a doit under collections forced may run, where it takes a second or two: a stale
-/// cache can send a program round for ever, and the test then fails instead of hanging.
-const STRESSED_LIMIT: Duration = Duration::from_secs(60);
+/// The longest a doit under collections forced may run, where it takes a second or two, and a minute on a
+/// busy machine: a stale cache can send a program round for ever, and the test then fails instead of hanging.
+const STRESSED_LIMIT: Duration = Duration::from_secs(600);
 
 fn registry() -> PrimitiveRegistry {
     // The transactions' primitives (`Transaction atomic:`) for the doits inside attempts.

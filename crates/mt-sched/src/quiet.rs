@@ -696,8 +696,19 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
     use crate::Mode;
+
+    /// `holds` is what a look made less than `limit` after `began` finds. On a busy machine the look may
+    /// have been made later, and tells nothing.
+    fn before(began: Instant, limit: u64, holds: bool, what: &str) {
+        assert!(
+            holds || began.elapsed() >= Duration::from_millis(limit),
+            "{what}"
+        );
+    }
 
     fn reading(live: usize, carved: usize, budget: usize) -> IdleReading {
         IdleReading {
@@ -855,8 +866,10 @@ mod tests {
         sched.note_pick(w1, true);
         sched.note_pick(w0, false);
         assert_eq!(sched.idle_due(), None, "one worker still busy");
+        let began = Instant::now();
         sched.note_pick(w1, false);
-        assert_eq!(sched.idle_due(), None, "quiet, but not for T");
+        let early = sched.idle_due();
+        before(began, 20, early.is_none(), "quiet, but not for T");
         std::thread::sleep(Duration::from_millis(25));
         let due = sched.idle_due().expect("due after T");
         assert_eq!(due.kind, IdleKind::Collect);
@@ -872,9 +885,11 @@ mod tests {
         sched.note_pick(w0, false);
         assert_eq!(sched.idle_due(), None);
         // Busy again: a new gap, due after T.
+        let began = Instant::now();
         sched.note_pick(w0, true);
         sched.note_pick(w0, false);
-        assert_eq!(sched.idle_due(), None);
+        let early = sched.idle_due();
+        before(began, 20, early.is_none(), "a new gap, but not for T");
         std::thread::sleep(Duration::from_millis(25));
         let next = sched.idle_due().expect("the next gap");
         assert!(next.gap > due.gap);
@@ -893,11 +908,14 @@ mod tests {
         sched.set_requests_in_progress(1);
         std::thread::sleep(Duration::from_millis(25));
         assert_eq!(sched.idle_due(), None, "a request in progress");
+        let ended = Instant::now();
         sched.set_requests_in_progress(0);
-        assert_eq!(
-            sched.idle_due(),
-            None,
-            "the quiet counts from the request's end"
+        let early = sched.idle_due();
+        before(
+            ended,
+            20,
+            early.is_none(),
+            "the quiet counts from the request's end",
         );
         std::thread::sleep(Duration::from_millis(25));
         assert!(sched.idle_due().is_some());
@@ -910,13 +928,15 @@ mod tests {
             backstop: Some(Duration::from_millis(40)),
             ..IdleSetting::DEFAULT
         }));
+        let began = Instant::now();
         sched.note_pick(WorkerId(0), true);
         sched.note_pick(WorkerId(0), false);
         std::thread::sleep(Duration::from_millis(10));
         let due = sched.idle_due().unwrap();
         assert_eq!(due.kind, IdleKind::Collect);
         assert!(sched.claim_idle(due));
-        assert_eq!(sched.idle_due(), None, "the backstop's quiet not yet");
+        let early = sched.idle_due();
+        before(began, 40, early.is_none(), "the backstop's quiet not yet");
         std::thread::sleep(Duration::from_millis(40));
         let backstop = sched.idle_due().unwrap();
         assert_eq!(backstop.kind, IdleKind::Backstop);
@@ -958,8 +978,10 @@ mod tests {
         assert!(sched.idle_waited(gap), "a process queued");
         assert_eq!(sched.pick(WorkerId(0)), Some(pid));
         let taken = sched.take(pid).unwrap();
+        let parked = Instant::now();
         sched.park(pid, taken, WaitReason::Sleep(sched.deadline_in(20)));
-        assert!(!sched.idle_waited(gap), "its sleep not yet over");
+        let waited = sched.idle_waited(gap);
+        before(parked, 20, !waited, "its sleep not yet over");
         std::thread::sleep(Duration::from_millis(25));
         assert!(
             sched.idle_waited(gap),
@@ -988,9 +1010,10 @@ mod tests {
         // Gaps of about 10 ms, each decided once; the reading's words move by `allocates` a gap.
         let run = |allocates: usize, requests: bool| {
             let sched = Scheduler::new(Mode::Reference { seed: 1 }).with_idle(Some(setting));
-            let started = std::time::Instant::now();
+            let started = Instant::now();
             let mut words = 1000;
             for _ in 0..60 {
+                let gap = Instant::now();
                 sched.note_pick(WorkerId(0), true);
                 if requests {
                     sched.set_requests_in_progress(1);
@@ -1009,6 +1032,8 @@ mod tests {
                 }
                 if let Some(due) = sched.idle_due()
                     && due.kind == IdleKind::Backstop
+                    // On a busy machine one gap alone may last as long, whatever happens in it.
+                    && (allocates == 0 && !requests || gap.elapsed() < Duration::from_millis(200))
                 {
                     return Some((started.elapsed(), due.quiet_for));
                 }
