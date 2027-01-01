@@ -3107,6 +3107,13 @@ fn deepest(s: &mut Session, process: &mut Process, quantum: u32) -> (Oop, usize)
     loop {
         let step = s.interp.run_for(&mut s.heap, process, quantum);
         most = most.max(process.stack_bytes().saturating_sub(from));
+        // A recursion that nothing ends, or room asked for without measure, must not take the machine's memory with it.
+        let held = process.frames.capacity() * size_of::<mt_process::Frame>()
+            + process.stack.capacity() * size_of::<Oop>();
+        assert!(
+            held <= 1 << 30,
+            "the stacks hold {held} bytes, {most} in use"
+        );
         match step {
             Step::Yield => {}
             Step::Done(answer) => return (answer, most),
@@ -3127,6 +3134,8 @@ fn an_endless_recursion_ends_at_the_allocation_limit() {
             for quantum in [13, 1_024, u32::MAX] {
                 let mut s = Session::open(1);
                 s.interp.world.set_level0_form(form);
+                // Far above the limit, and far below what a machine has.
+                s.interp.world.set_stack_bound(128 << 20);
                 let mut process = s.spawn(&format!(
                     "| var deep all cell | deep := nil. all := Array new: {arguments}. deep := {block}. \
                      cell := SharedStorage size: 1 initial: 0. \
@@ -3154,6 +3163,39 @@ fn an_endless_recursion_ends_at_the_allocation_limit() {
                 }
                 assert!(!process.has_large_stacks(), "{arguments} arguments");
             }
+        }
+    }
+}
+
+#[test]
+fn where_the_stacks_end_before_the_limit_the_program_handles_it() {
+    // The bound of the stacks, and a system that gives them no more memory, are a `ResourceExhausted` like any other (§27.6.1;
+    // ADR-003), under a limit too: a handler inside takes it and the transaction goes on, with what was written before and
+    // what the handler writes; without one it crosses the transaction, which has done nothing. It comes before a step and
+    // breaks none off, so neither an exception nor the recursion's own value is ever the answer.
+    for quantum in [13, 1_024, u32::MAX] {
+        for (inside, want) in [
+            (
+                "on: ResourceExhausted do: [ :e | owned at: 2 put: #written. e return: #taken ]",
+                "taken before written",
+            ),
+            (
+                "on: ZeroDivide do: [ :e | e return: #wrong ]",
+                "crossed entry entry",
+            ),
+        ] {
+            let mut s = Session::open(1);
+            s.interp.world.set_stack_bound(2 << 20);
+            let source = format!(
+                "| var deep owned answer | deep := nil. deep := [ deep value. #never ]. owned := {{ #entry. #entry }}. \
+                 answer := [ Transaction atomic: [ owned at: 1 put: #before. \
+                     Transaction allocationLimit: 1000000000 during: [ [ deep value ] {inside} ] ] ] \
+                   on: ResourceExhausted do: [ :e | e return: #crossed ]. \
+                 (answer printString , ' ' , (owned at: 1) , ' ' , (owned at: 2)) copyWithout: $#"
+            );
+            let mut process = s.spawn(&source);
+            let (answer, _) = deepest(&mut s, &mut process, quantum);
+            assert_eq!(text_of(&s, answer), want, "quanta of {quantum}");
         }
     }
 }

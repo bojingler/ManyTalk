@@ -309,6 +309,44 @@ fn levels(message: &str) -> usize {
 }
 
 #[test]
+fn a_quantum_without_end_asks_the_system_for_no_more_room_than_one_that_has_an_end() {
+    // Room for 2^32 steps is 640 GiB. A system that hands out addresses alone gives them, one that counts them as memory
+    // takes that much or refuses it, and a refusal passed for the end of the memory: a recursion that was nowhere near the
+    // bound of its stacks was signalled for it. So what the storage holds is looked at here, in use or not.
+    in_every_way(|s, way| {
+        for (source, want) in [
+            (rec!("rec value: 9000"), "9000"),
+            (
+                rec!("[ rec value: DEEP ] on: ResourceExhausted do: [ :e | #taken ]"),
+                "#taken",
+            ),
+        ] {
+            for quantum in [1_024, 1 << 20, u32::MAX] {
+                let mut process = s.process(&source);
+                let (mut most, mut large) = (0, false);
+                let answer = loop {
+                    let step = s.interp.run_for(&mut s.heap, &mut process, quantum);
+                    large |= process.has_large_stacks();
+                    most = most.max(
+                        process.frames.capacity() * size_of::<mt_process::Frame>()
+                            + process.stack.capacity() * size_of::<Oop>(),
+                    );
+                    match step {
+                        Step::Yield => {}
+                        Step::Done(value) => break s.text(&Run::Done(value)),
+                        other => panic!("{way:?}, {source}: {other:?}"),
+                    }
+                };
+                assert_eq!(answer, want, "{way:?}, quanta of {quantum}");
+                assert!(large, "{way:?}: no large stack");
+                // All that a process may use, and twice that while it is not mapped; never more by the quantum.
+                assert!(most <= 2 * MOST, "{way:?}, quanta of {quantum}: {most}");
+            }
+        }
+    });
+}
+
+#[test]
 fn a_recursion_past_the_bound_is_an_exception_that_a_handler_takes() {
     in_every_way(|s, way| {
         let source = rec!("[ rec value: DEEP ] on: ResourceExhausted do: [ :e | e messageText ]");

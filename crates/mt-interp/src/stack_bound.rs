@@ -31,6 +31,12 @@ use crate::{Interpreter, Step, VmError};
 /// bound that a test or a small heap sets would be less.
 const LEAST_ROOM: usize = 4 << 20;
 
+/// The steps of the longest quantum that an executor gives: the scheduler's, scaled for compiled code. A large
+/// stack gets room for no more than these ahead. A longer quantum, which only a host can ask for, ends after
+/// them, so that the stacks are asked again. Room for all of it would be 640 GiB for 2^32 steps. Some systems
+/// reserve that, others count it as memory in use or refuse it, and a refusal passes for the end of the memory.
+const LONGEST_QUANTUM: u32 = crate::jit::JIT_QUANTUM_SCALE * mt_sched::DEFAULT_QUANTUM;
+
 /// The room above the bound `bound` for what the signal runs.
 fn room(bound: usize) -> usize {
     (bound / 8).max(LEAST_ROOM)
@@ -48,8 +54,8 @@ enum Asked {
 
 impl Interpreter {
     /// Before a quantum of `budget` steps: asks whether the stacks of `process` are within their bound, and
-    /// secures their room for the quantum, or makes it shorter. `None` where the quantum runs. Otherwise how
-    /// it has ended.
+    /// secures their room for the quantum. It makes the quantum shorter for want of room, and where it is
+    /// longer than any that an executor gives. `None` where the quantum runs. Otherwise how it has ended.
     ///
     /// A process that is over the bound where no signal may come takes the quantum step by step here, until
     /// one may or the stacks are within the bound. A question for each quantum alone could meet the same
@@ -62,6 +68,7 @@ impl Interpreter {
         process: &mut Process,
         budget: &mut u32,
     ) -> Option<Step> {
+        *budget = (*budget).min(LONGEST_QUANTUM);
         match self.ask_stacks(heap, process, budget) {
             Asked::Runs => return None,
             Asked::Ends(step) => return Some(step),

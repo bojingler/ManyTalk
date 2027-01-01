@@ -928,6 +928,11 @@ them now: rename yours.
   `tar` an option that only macOS's knows, and one of the TESSERA tools' tests took the machine for a Mac. A fourth step, the
   comparison of `THIRD-PARTY-NOTICES.txt`, compared nothing. At its end the check now lists what the system can't run.
 
+- **A host that runs a process in very long quanta no longer reserves room for all of their steps** (ADR-003's amendment "the
+  bound of a process's stacks"). `Interpreter::run_for` with a budget of 2^32 steps asked the system for 640 GiB as soon as
+  the process had a deep recursion, and where the system refused, the process got a `ResourceExhausted` with hardly any memory
+  used. Now such a quantum ends after 8,192 steps with a yield. The program `manytalk` has no quantum that long.
+
 - **A change journal that could not be read to its end says so** (ADR-035 J.3). A start that finds a line that it doesn't know sets it aside
   with all that follow, and no rewind and no replay offers them. Only standard error said that. Now the first reply does, and
   `image_info`'s `journal` has `linesSetAside` and `setAsideIn`.

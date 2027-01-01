@@ -967,6 +967,12 @@ push asks nothing, and a send costs what it did. At the same place a large stack
 quantum ahead, by `try_reserve`: doubled, but not past the bound and its room. So the doubling happens where a
 refusal by the system can still be told.
 
+*Amended 2027-01-01:* the room is for 8,192 steps at the most, the longest quantum that an executor gives (1,024
+steps, times 8 for compiled code). A longer one, which only a host in Rust can ask for, ends after them with a yield.
+Before, the room was for the whole quantum. For one of 2^32 steps that is 640 GiB: macOS reserved it, Windows
+counted it as memory in use, and where the system refused it, a recursion of 1 MB was signalled as if there were
+no memory left.
+
 A quantum pushes a frame a step at the most, but an activation may have 65,535 temporaries. A push that finds
 no room grows a large stack by an eighth and sets a bit in the worker's attention word (`ATTN_STACK`). The
 interpreter and compiled code load that word at every send and backward jump anyway, so the quantum ends there
