@@ -103,26 +103,79 @@ Behavior class >> primDefine: aClassDefinition [
 Behavior class >> primReshape: aLayoutChange [
 	"Change the instance variables of classes whose instances exist (Behavior privateReshape:, the
 	primitive method, says what it takes and refuses; §28.3) and announce it to
-	SystemChangeNotifier, a #classChanged for each class that #classes, #update and #methods name:
-	the first for the one advance of the epoch, the others for none. A change with #check announces nothing, for it
-	changes nothing. Answers what the primitive answers. A workspace's evaluation or test run is
-	refused with CodeChangeConflict, before any effect, when another writer changed one of the
-	classes or of their methods last (SystemChangeNotifier conflictOfEvaluationForName:methods:)."
-	| classes before answer |
-	classes := self classesInLayoutChange: aLayoutChange.
-	classes do: [ :each |
+	SystemChangeNotifier: a #classChanged for each class whose header changes, with the properties that
+	do, #instanceVariables for one of #classes and what its pairs say for one of #update; then the
+	record of each method, as of one that is installed by itself. The first record is for the one
+	advance of the epoch, the others for none. A change with #check announces nothing, for it changes
+	nothing. Answers what the primitive answers. A workspace's evaluation or test run is refused with
+	CodeChangeConflict, before any effect, when another writer changed one of the classes or of their
+	methods last (SystemChangeNotifier conflictOfEvaluationForName:methods:)."
+	| methods before answer records |
+	(self classesInLayoutChange: aLayoutChange) do: [ :each |
 		(SystemChangeNotifier conflictOfEvaluationForName: (self nameOf: each) methods: true) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ] ].
+	methods := self methodsInLayoutChange: aLayoutChange.
 	before := RuntimeDiagnostics codeModificationEpoch.
 	answer := self privateReshape: aLayoutChange.
 	RuntimeDiagnostics codeModificationEpoch = before ifTrue: [ ^ answer ].
-	classes doWithIndex: [ :each :index |
-		SystemChangeNotifier notify: (SystemChange
-			changeOfClass: each
-			properties: #(#instanceVariables)
-			lists: #()
-			since: (index = 1 ifTrue: [ before ] ifFalse: [ before + 1 ])
-			advances: (index = 1 ifTrue: [ 1 ] ifFalse: [ 0 ])) ].
+	records := OrderedCollection new.
+	(self headersInLayoutChange: aLayoutChange) do: [ :each |
+		records add: [ :since :advances | SystemChange changeOfClass: (each at: 1) properties: (each at: 2) lists: #() since: since advances: advances ] ].
+	methods do: [ :each |
+		records add: [ :since :advances |
+			SystemChange
+				installed: (self methodOf: (each at: 1) at: (each at: 2))
+				in: (each at: 1)
+				selector: (each at: 2)
+				replacing: (each at: 3)
+				since: since
+				advances: advances ] ].
+	records doWithIndex: [ :each :index |
+		SystemChangeNotifier notify: (index = 1 ifTrue: [ each value: before value: 1 ] ifFalse: [ each value: before + 1 value: 0 ]) ].
 	^ answer
+]
+
+{ #category : #'*System' }
+Behavior class >> headersInLayoutChange: aLayoutChange [
+	"The classes whose headers a layout change (privateReshape:) changes, each once: { class. the
+	properties that change, in the words of PackageManager classifiedProperties }."
+	| headers note |
+	headers := OrderedCollection new.
+	note := [ :class :properties |
+		| known |
+		known := headers detect: [ :each | (each at: 1) == class ] ifNone: [ nil ].
+		known == nil
+			ifTrue: [ headers add: { class. properties } ]
+			ifFalse: [ known at: 2 put: (known at: 2) , (properties reject: [ :each | (known at: 2) includes: each ]) ] ].
+	(self entriesOf: #(#classes) in: aLayoutChange) do: [ :each | note value: (each at: 1) value: #(#instanceVariables) ].
+	(self entriesOf: #(#update) in: aLayoutChange) do: [ :each |
+		note value: (each at: 1) value: ((each at: 2) collect: [ :pair |
+			| key |
+			key := (pair isKindOf: Association) ifTrue: [ pair key ] ifFalse: [ pair at: 1 ].
+			key == #classVars ifTrue: [ #classVariables ] ifFalse: [ key ] ]) asArray ].
+	^ headers
+]
+
+{ #category : #'*System' }
+Behavior class >> methodsInLayoutChange: aLayoutChange [
+	"The methods that come with a layout change (privateReshape:): { class or metaclass. selector. the
+	method there now, or nil }. An entry of another shape, which the primitive refuses, is left out."
+	^ ((self entriesOf: #(#methods) in: aLayoutChange)
+		select: [ :each | each size > 1 and: [ ((each at: 2) isKindOf: MethodModel) and: [ (self isClass: (each at: 1)) or: [ self isMeta: (each at: 1) ] ] ] ])
+		collect: [ :each | { each at: 1. (each at: 2) selector. self methodOf: (each at: 1) at: (each at: 2) selector } ]
+]
+
+{ #category : #'*System' }
+Behavior class >> entriesOf: someKeys in: aLayoutChange [
+	"The entries that lie in the parts someKeys of a layout change (privateReshape:), whose pairs are Associations or Arrays. What has another shape is left out: the primitive refuses it."
+	| entries |
+	entries := OrderedCollection new.
+	aLayoutChange isArray ifFalse: [ ^ entries ].
+	aLayoutChange do: [ :each |
+		| pair |
+		pair := (each isKindOf: Association) ifTrue: [ { each key. each value } ] ifFalse: [ each ].
+		(pair isArray and: [ pair size = 2 and: [ (someKeys includes: (pair at: 1)) and: [ (pair at: 2) isArray ] ] ]) ifTrue: [
+			(pair at: 2) do: [ :entry | (entry isArray and: [ entry isEmpty not ]) ifTrue: [ entries add: entry ] ] ] ].
+	^ entries
 ]
 
 { #category : #'*System' }
@@ -132,17 +185,11 @@ Behavior class >> classesInLayoutChange: aLayoutChange [
 	of another shape."
 	| classes |
 	classes := OrderedCollection new.
-	aLayoutChange isArray ifFalse: [ ^ classes ].
-	aLayoutChange do: [ :each |
-		| pair |
-		pair := (each isKindOf: Association) ifTrue: [ { each key. each value } ] ifFalse: [ each ].
-		(pair isArray and: [ pair size = 2 and: [ (#(#classes #update #methods) includes: (pair at: 1)) and: [ (pair at: 2) isArray ] ] ]) ifTrue: [
-			(pair at: 2) do: [ :entry |
-				(entry isArray and: [ entry isEmpty not ]) ifTrue: [
-					| named |
-					named := entry at: 1.
-					((self isClass: named) or: [ self isMeta: named ]) ifTrue: [
-						(classes includes: (self instanceSideOf: named)) ifFalse: [ classes add: (self instanceSideOf: named) ] ] ] ] ] ].
+	(self entriesOf: #(#classes #update #methods) in: aLayoutChange) do: [ :entry |
+		| named |
+		named := entry at: 1.
+		((self isClass: named) or: [ self isMeta: named ]) ifTrue: [
+			(classes includes: (self instanceSideOf: named)) ifFalse: [ classes add: (self instanceSideOf: named) ] ] ].
 	^ classes
 ]
 

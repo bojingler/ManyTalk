@@ -118,6 +118,42 @@ LayoutChangeTest >> testARefusedPartRefusesTheWhole [
 ]
 
 { #category : #tests }
+LayoutChangeTest >> testEachClassAndMethodIsAnnouncedWithWhatChanged [
+	"A class with new variables, one whose header alone changes, one with both, and a method of a class
+	that changes in nothing else: each record says that and no more. Together they are one advance."
+	| one two three queue records before names |
+	one := self define: (self freshName: 'LayoutWithVariable') instVars: #() classVars: #().
+	two := self define: (self freshName: 'LayoutWithHeader') instVars: #() classVars: #().
+	three := self define: (self freshName: 'LayoutWithMethod') instVars: #() classVars: #().
+	three addSelector: #old withMethod: (Compiler compile: 'old ^ 1' in: three classified: #accessing).
+	names := { one name asSymbol. two name asSymbol. three name asSymbol }.
+	queue := SharedQueue new: 64.
+	SystemChangeNotifier flush.
+	before := RuntimeDiagnostics codeModificationEpoch.
+	SystemChangeNotifier subscribe: queue reference.
+	[ Behavior primReshape: {
+		#layoutEpoch -> RuntimeDiagnostics layoutEpoch.
+		#classes -> { { one. #(#alpha) } }.
+		#update -> { { one. { #comment -> 'both' } }. { two. { #classVars -> #(#Added). #comment -> 'alone' } } }.
+		#methods -> { self method: 'old ^ 2' for: three compiledIn: three. self method: 'new ^ 3' for: three class compiledIn: three class } }.
+	SystemChangeNotifier flush ] ensure: [ SystemChangeNotifier unsubscribe: queue reference ].
+	records := OrderedCollection new.
+	[ queue isEmpty ] whileFalse: [
+		| change |
+		change := queue next.
+		(names includes: change className) ifTrue: [ records add: change ] ].
+	self
+		assert: {
+			{ #classChanged. names at: 1. nil. #(#instanceVariables #comment) asArray. before. 1 }.
+			{ #classChanged. names at: 2. nil. #(#classVariables #comment) asArray. before + 1. 0 }.
+			{ #methodChanged. names at: 3. #old. nil. before + 1. 0 }.
+			{ #methodAdded. names at: 3. #new. nil. before + 1. 0 } }
+		equals: (records collect: [ :each |
+			{ each kind. each className. each selector. each properties ifNotNil: [ :some | some asArray ]. each since. each advances } ]) asArray.
+	self assert: { #instance. #class. 'old ^ 1' } equals: { (records at: 3) side. (records at: 4) side. (records at: 3) previousSourceText }
+]
+
+{ #category : #tests }
 LayoutChangeTest >> testTheAnnouncementNamesEveryClassOfTheChange [
 	"Each class once, in whatever part it stands and on whichever side, in both forms of a pair."
 	| one two three named |
