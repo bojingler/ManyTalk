@@ -163,18 +163,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 `manytalk build` refuses an application that adds `keepSettled` or `nextSettled` to `TaskScope`, since the kernel has
 them now: rename yours.
 
+The program of 0.11.0 still accepts an image that this version has built, but there `isNested` always signals
+`CannotReturn`, since that program lacks its primitive. Run an image with the version that has built it, or with a later
+one that has the same image format and runtime layout.
+
 ### Performance
 
 - **Arithmetic with Floats takes about half the time.** Every Float that a program computes is hashed when it is made, and that hash
   went through two big integers. It now comes from the Float's 64 bits, with the same result: saved images and dictionaries stay
   as they are. In first comparisons of the well-known benchmarks, `NBody` and `Mandelbrot` took 0.52 of the time and `CD` 0.74. These are
   medians of five runs on a machine in use, not measurements by the rule of `RESULTS.md`.
-- **`to:by:do:` with a literal step is a loop in the method**, as `to:do:` is, where the block makes no closure: `n to: 1 by: -1 do:
-  [ :i | … ]`. `Permute` took 0.80 of the time. With another block or step it is a send as before (ADR-004's amendment). For a class
-  with a `to:by:do:` of its own see "What to change in a program of 0.11".
-The program of 0.11.0 still accepts an image that this version has built, but there `isNested` always signals
-`CannotReturn`, since that program lacks its primitive. Run an image with the version that has built it, or with a later
-one that has the same image format and runtime layout.
 - **`to:by:do:` with a literal step is a loop in the method**, as `to:do:` is: `n to: 1 by: -1 do: [ :i | … ]`. `Permute` took 0.80 of
   the time. With another step it is a send as before (ADR-004's amendment). For a class with a `to:by:do:` of its own see "What to
   change in a program of 0.11".

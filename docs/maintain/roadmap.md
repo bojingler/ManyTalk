@@ -138,7 +138,8 @@ What is released from `main` from now on is **0.12**. The 0.11 series is repaire
   amendment);
 - the first minutes: `manytalk new` (D270), a page that says where to begin, and messages that name no internal document (D269);
 - checks that run at GitHub, where everybody sees them, on Linux, macOS and Windows (D269);
-- the programs of fourteen well-known benchmarks (D269).
+- the programs of fourteen well-known benchmarks (D269);
+- loops whose rounds have their own variables (D272).
 
 What follows, in this order (D258, D262, D269): the rest of what 0.10.0 leaves; the extensions; then one version with repairs
 alone, and after it the debugger.
@@ -157,7 +158,7 @@ alone, and after it the debugger.
   has ended, 1.2 KB each;
 - **the known deviations of stage 10** ([the statement](conformance.md#the-known-deviations-stage-10) has their 95 rows), what
   is left of the ten cases that D221 put off, in this order (D265), each part with an estimate of its cost before it begins:
-  1. a changed class layout reaches the instances that exist (§28.3; 8 rows);
+  1. a changed class layout reaches the instances that exist (§28.3; 8 rows), as decided in D274: being built;
   2. transfers, each step built on the one before: a transfer judged by its whole unit (§4.17; 22), a message that
      carries a unit (§15.11.2; 12), an actor that starts with one (§15.12; 14), and the control of its region for the new
      owner (§4.17.5; 6);
@@ -178,6 +179,12 @@ alone, and after it the debugger.
 - **extensions such as TESSERA**, in this order (D257): a project that names other projects it builds on, where today
   it knows the kernel alone; a skill of the plugin `manytalk` by which Claude proposes TESSERA where it fits, and
   sets it up once the user has said yes; a dialog of the browser tools that adds an extension;
+- **a project that says what runs** when it is started, in its `project.st` (D273);
+- **headers of classes that `manytalk build` accepts and the running image refuses** (found with the language's reference): `ValueObject`
+  as superclass without `#kind`, whose objects don't understand `=`; `#kind : #value` below `IdentityObject`; a variable named
+  `self`; `#bytes` with `#instVars`; subclasses of `String`. Unknown keys are ignored without a word. Both should apply one rule.
+  Beside them: an exception's `messageText` still crosses where `#omitting` names it (§19.11.8), a value made by `#globals` gets
+  no `initialize`, and an object from `basicNew` can be used without `complete` (§1.3);
 - **the first start of a large project:** the snapshot of its sources leaves the slice of the image, which answers
   nobody meanwhile, and which the supervisor still ends after 120 s;
 - **a stop of the world with many processes:** `flush_parked_caches` costs about 400 instructions for every live
