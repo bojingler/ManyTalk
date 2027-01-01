@@ -5838,3 +5838,31 @@ no store changes it, and a copy has none. It stands beside the collection in a t
 descriptors of shared storages are held (ADR-018 G.3's amendment), and has the regions' numbers alone. It is written before the
 acceptance, where a lack of memory is still a failure of the operation. *Not chosen: a subclass of `Array` with a hidden slot.*
 Its instances would have another class, be unequal to an `Array` with the same elements, and take the association along when copied.
+
+## Amendment (A.2: nobody leads twice past a worker that waits, 2027-01-01)
+
+**What happened.** On a machine with one processor and two or more workers, two processes that asked for
+`RuntimeDiagnostics processes` in a loop stopped the world in turns only in name: one of them got every stop, and the
+other waited for its first one for ever. Neither held anything back. A worker that waits for the lead parks through the
+rounds of others, and every wait yields the processor after 256 looks. But whoever closes a round frees the lead and
+runs on, so that its next request finds the lead free, while the one that waits runs only when the other yields, which
+is inside a round. The lead was never free while it looked. This was so in every release that could be run again, from
+0.3.0 on, and the code is as old as the parallel executor. On two processors chance ends the wait.
+
+**The turn** (`mt_heap::handshake`, "Whose turn it is"). A worker that waits says so in its slot, with the number of the
+last round when it began. A worker that has led that round or a later one doesn't take the lead past it. So each of the
+others leads once more at most, however many they are and whatever they lead a round for: a collection, a diagnostic, a
+question of a transfer, a changed class, the checks of the local space. They share one lead, so they share the turn.
+
+- *No two wait for each other.* One worker leaves the turn to another that began to wait no later than the first one last
+  led. A worker begins to wait after it has last led. Where two left the turn to each other, all four moments would be the
+  same round, which both would have led.
+- *The collector.* A worker that wants a collection looks between two attempts whether it still needs one (`Heap::lead`).
+  It counts as waiting during each attempt, since its first one, and not in between.
+- *The clean stop* keeps its gate, which holds everybody else back until the stop has come. Its first attempt, without the
+  gate, leaves the turn like any other.
+- *What it costs* where nobody waits: a load and a comparison. A stop of the world with nothing in it takes 331 instructions
+  where it took 327 (one worker; 564 and 559 with three), the way into a collection 450 and 448.
+
+Rejected: the lead by numbered tickets, where a worker that no longer needs its collection would hold everybody up; and a
+yield at the end of each round, which costs every stop a call of the system and orders nothing where several wait.

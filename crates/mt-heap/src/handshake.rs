@@ -19,6 +19,18 @@
 //!    stopped workers that sleep (below), waits until nobody is `PARKED` any more and drops
 //!    leadership.
 //!
+//! # Whose turn it is (ADR-011 A.2 as amended)
+//!
+//! Nobody leads a second round while a worker waits that waited in the first. Whoever closes a round runs
+//! on and may want the next one at once; where the machine has one processor to give, the worker that
+//! waits runs only while the other waits for it, which is inside a round, and so it would never find the
+//! lead free. A worker that waits says so in its slot, with the number of the last round when it began
+//! ([`WorkerSlot::wait_to_lead`]); one that has led that round or a later one leaves it the turn
+//! (`Heap::try_lead`). So each of the others leads once more at most. Two workers never leave each other
+//! the turn: each would have begun to wait no later than the other last led, and a worker begins to wait
+//! after it last led, so both would have led the same round. Where nobody waits this is one look at
+//! [`Handshake::waiting`].
+//!
 //! # Sleeping through a long stop (slice WS-PF7; ADR-011 A.2, ADR-032 B.1 as amended)
 //!
 //! A stopped worker — `PARKED` in its safepoint's wait, or `HELD` in its managed wait's — spins
@@ -109,6 +121,8 @@ const ASKS: u64 = u64::MAX;
 
 /// No requester holds leadership.
 const NO_LEADER: u32 = u32::MAX;
+/// The worker of a slot does not wait to lead.
+pub(crate) const WAITS_NOT: u64 = u64::MAX;
 
 /// The waits of a round (ADR-011 A.2): a round completes in about a microsecond (the spike's
 /// 1.4 µs across 16 workers), so a waiter spins first — [`SPINS`](Backoff::SPINS) looks — and
@@ -122,6 +136,29 @@ const NO_LEADER: u32 = u32::MAX;
 #[derive(Debug, Default)]
 pub(crate) struct Backoff {
     looks: u32,
+}
+
+#[cfg(not(test))]
+use std::thread::yield_now as give_the_processor_up;
+
+#[cfg(test)]
+thread_local! {
+    /// What this thread does where it would yield, in a test that lets one thread run at a time.
+    pub(crate) static YIELDS_TO: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn lets_one_run_at_a_time() -> bool {
+    YIELDS_TO.with(|to| to.borrow().is_some())
+}
+
+#[cfg(test)]
+fn give_the_processor_up() {
+    YIELDS_TO.with(|to| match &*to.borrow() {
+        Some(to) => to(),
+        None => std::thread::yield_now(),
+    });
 }
 
 impl Backoff {
@@ -138,7 +175,7 @@ impl Backoff {
             self.looks += 1;
             std::hint::spin_loop();
         } else {
-            std::thread::yield_now();
+            give_the_processor_up();
         }
     }
 
@@ -164,7 +201,7 @@ impl Backoff {
             false
         } else if self.looks < Self::SPINS + Self::YIELDS {
             self.looks += 1;
-            std::thread::yield_now();
+            give_the_processor_up();
             false
         } else {
             true
@@ -305,6 +342,8 @@ pub struct WorkerSlot {
     /// Where the worker stands at the gate ([`ATTN_GATE`]): one more than the openings there were when
     /// it came ([`Handshake::openings`]); [`ASKS`] where it waits for a clean stop itself, else 0.
     at_gate: AtomicU64,
+    /// The last round when the worker began to wait for the lead, or [`WAITS_NOT`].
+    waits_since: AtomicU64,
     lent: Mutex<Lent>,
     hash_state: AtomicU64,
     attached: AtomicBool,
@@ -354,6 +393,7 @@ impl WorkerSlot {
             state: AtomicU32::new(DETACHED),
             between: AtomicBool::new(false),
             at_gate: AtomicU64::new(0),
+            waits_since: AtomicU64::new(WAITS_NOT),
             lent: Mutex::new(Lent(None)),
             hash_state: AtomicU64::new(0),
             attached: AtomicBool::new(false),
@@ -379,6 +419,30 @@ impl WorkerSlot {
     /// The worker index.
     pub fn id(&self) -> u32 {
         self.id
+    }
+
+    /// The slot's worker waits to lead, since the round `since`, until
+    /// [`wait_no_more`](Self::wait_no_more). It tries again and again meanwhile and parks through the
+    /// rounds of others, who leave it the turn.
+    pub(crate) fn wait_to_lead(&self, handshake: &Handshake, since: u64) {
+        self.waits_since.store(since, Ordering::Release);
+        handshake.waiting.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Takes [`wait_to_lead`](Self::wait_to_lead) back.
+    pub(crate) fn wait_no_more(&self, handshake: &Handshake) {
+        self.waits_since.store(WAITS_NOT, Ordering::Release);
+        handshake.waiting.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    /// Whether a worker has the slot and is at no safepoint and in no managed wait.
+    pub(crate) fn is_running(&self) -> bool {
+        self.is_attached() && self.state.load(Ordering::Acquire) == RUNNING
+    }
+
+    /// Since which round the slot's worker waits to lead, or [`WAITS_NOT`].
+    pub(crate) fn waits_since(&self) -> u64 {
+        self.waits_since.load(Ordering::Acquire)
     }
 
     /// The attention word (one relaxed load: the poll of the dispatch loop).
@@ -548,6 +612,12 @@ impl WorkerSlot {
     /// counted as a timeout's (a lost wake); the sleeping thread is recorded first, so that a
     /// waker can count a wake it sends elsewhere. Inside a settlement zone it yields instead.
     pub(crate) fn sleep(&self, wait: impl Fn() -> Option<u64>) {
+        // Whom it waits for could not run beside a thread that sleeps.
+        #[cfg(test)]
+        if lets_one_run_at_a_time() {
+            give_the_processor_up();
+            return;
+        }
         // `thread::current` may allocate on a thread's first call, which a settlement refuses.
         if mt_core::no_alloc::is_active() {
             std::thread::yield_now();
@@ -668,6 +738,8 @@ impl WorkerSlot {
 /// The three heap-level words of the protocol.
 pub(crate) struct Handshake {
     leader: AtomicU32,
+    /// How many workers wait to lead ([`WorkerSlot::wait_to_lead`]).
+    waiting: AtomicU32,
     epoch: AtomicU64,
     released: AtomicU64,
     /// How many workers wait for a clean stop after a round in vain: what keeps others at the gate.
@@ -684,6 +756,7 @@ impl Handshake {
     pub(crate) fn new() -> Handshake {
         Handshake {
             leader: AtomicU32::new(NO_LEADER),
+            waiting: AtomicU32::new(0),
             epoch: AtomicU64::new(0),
             released: AtomicU64::new(0),
             asking: AtomicU32::new(0),
@@ -724,7 +797,19 @@ impl Handshake {
         self.released.load(Ordering::Acquire) < self.epoch.load(Ordering::Acquire)
     }
 
-    /// Takes leadership for `me`; `false` when another requester leads.
+    /// Who leads, if anybody does.
+    pub(crate) fn leader(&self) -> Option<u32> {
+        Some(self.leader.load(Ordering::Acquire)).filter(|&leader| leader != NO_LEADER)
+    }
+
+    /// Whether a worker waits to lead.
+    #[inline]
+    pub(crate) fn is_waited_for(&self) -> bool {
+        self.waiting.load(Ordering::Acquire) > 0
+    }
+
+    /// Takes leadership for `me`; `false` when another requester leads. `Heap::try_lead` asks first
+    /// whose turn it is.
     pub(crate) fn try_lead(&self, me: u32) -> bool {
         self.leader
             .compare_exchange(NO_LEADER, me, Ordering::AcqRel, Ordering::Acquire)

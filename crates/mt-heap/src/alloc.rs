@@ -816,6 +816,7 @@ impl Heap {
             }
             // Another requester led a round meanwhile (this worker parked through it).
             if let Some(start) = self.reserve(total, self.shared.threshold_words(), fi) {
+                self.needs_no_round();
                 return Ok(start);
             }
         }

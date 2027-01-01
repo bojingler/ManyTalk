@@ -230,6 +230,8 @@ pub mod symbols;
 // ADR-038 E (slice WS-S1): the symbol table's forcing tests, each at the size it forces itself.
 #[cfg(test)]
 mod symbol_tests;
+#[cfg(test)]
+mod turn_tests;
 // ADR-034 E.4, ADR-033 D.4 (slice WS-RC0): the heap verifier, for the tests and the never-shipped
 // feature `heap-verify` alone.
 #[cfg(any(test, feature = "heap-verify"))]
@@ -1558,6 +1560,8 @@ impl SharedHeap {
             stress_count: 0,
             stopping: false,
             lead_backoff: handshake::Backoff::new(),
+            lead_since: handshake::WAITS_NOT,
+            led: 0,
             published: std::cell::Cell::new(None),
             running_domain: DomainId::NONE,
             local_tally: local::LocalTally::default(),
@@ -1612,6 +1616,24 @@ impl SharedHeap {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Which worker stops the world now and which of the others have not come to a safepoint yet, in words,
+    /// or `None`. A look from outside, for a session that hangs: it waits for no worker.
+    pub fn world_stop(&self) -> Option<String> {
+        let leader = self.handshake.leader()?;
+        let running: Vec<String> = self
+            .slots()
+            .iter()
+            .filter(|slot| slot.id() != leader && slot.is_running())
+            .map(|slot| slot.id().to_string())
+            .collect();
+        Some(if !self.handshake.in_progress() || running.is_empty() {
+            format!("worker {leader} has the world stopped")
+        } else {
+            let running = running.join(", ");
+            format!("worker {leader} stops the world and waits for {running}")
+        })
     }
 
     /// Sets `ATTN_STOP` on every slot (the executor's shutdown of its worker threads).
@@ -3077,6 +3099,11 @@ pub struct Heap {
     pub(crate) stopping: bool,
     /// The wait of a requester for leadership while another leads ([`Heap::lead`]).
     lead_backoff: handshake::Backoff,
+    /// The last round when this worker began to ask for the lead it has not got yet, or
+    /// [`handshake::WAITS_NOT`].
+    lead_since: u64,
+    /// The last round this worker led, 0 for none.
+    led: u64,
     /// What `publish_tlab` last wrote into the chunk table — `(collections_seen, chunk, top)`
     /// of a single allocation frame — so that an unchanged TLAB is not published again.
     pub(crate) published: std::cell::Cell<Option<(u64, usize, usize)>>,
@@ -3364,12 +3391,15 @@ impl Heap {
         );
         self.may_stop();
         let me = self.worker.0;
-        if !self.shared.handshake.try_lead(me) {
+        if !self.try_lead() {
+            // The others know of it until the caller looks whether it still needs the round.
+            self.wait_to_lead();
             if self.park_if_requested(roots, Place::Inside) {
                 self.lead_backoff.reset();
             } else {
                 self.lead_backoff.snooze();
             }
+            self.slot.wait_no_more(&self.shared.handshake);
             return false;
         }
         self.lead_backoff.reset();
@@ -3384,6 +3414,7 @@ impl Heap {
         #[cfg(feature = "gc-log")]
         let log = StopLog::begin();
         let (epoch, others) = self.shared.handshake.open(me, kind, &slots);
+        self.led = epoch;
         let stopped = others.len();
         // Slice WS-K88: from the open to the close the other workers wait for this leader, so a
         // panic in between ends the process, its message printed first; a leader alone unwinds
@@ -3567,6 +3598,7 @@ impl Heap {
                 return true;
             }
             if self.shared.collections() != seen {
+                self.needs_no_round();
                 return false;
             }
         }
@@ -3628,16 +3660,65 @@ impl Heap {
     }
 
     /// Takes the lead of the rounds, parking at `place` through those of other requesters
-    /// meanwhile. A GC point.
+    /// meanwhile, of which each leads once more at most. A GC point.
+    #[inline(always)]
     pub(crate) fn take_lead(&mut self, roots: &mut [&mut dyn Roots], place: Place) {
+        if !self.try_lead() {
+            self.wait_for_the_lead(roots, place);
+        }
+    }
+
+    /// [`take_lead`](Self::take_lead) where another worker leads or has the turn.
+    #[cold]
+    #[inline(never)]
+    fn wait_for_the_lead(&mut self, roots: &mut [&mut dyn Roots], place: Place) {
+        self.wait_to_lead();
         let mut backoff = handshake::Backoff::new();
-        while !self.shared.handshake.try_lead(self.worker.0) {
+        while !self.try_lead() {
             if self.park_if_requested(roots, place) {
                 backoff.reset();
             } else {
                 backoff.snooze();
             }
         }
+        self.slot.wait_no_more(&self.shared.handshake);
+    }
+
+    /// Takes the lead where nobody has it and no other worker has the turn (`handshake`'s "Whose turn it
+    /// is").
+    #[inline(always)]
+    pub(crate) fn try_lead(&mut self) -> bool {
+        if self.shared.handshake.is_waited_for() && self.leaves_the_turn() {
+            return false;
+        }
+        let leads = self.shared.handshake.try_lead(self.worker.0);
+        if leads {
+            self.lead_since = handshake::WAITS_NOT;
+        }
+        leads
+    }
+
+    /// Whether another worker waits that waited already when this one last led.
+    #[cold]
+    fn leaves_the_turn(&self) -> bool {
+        let waits =
+            |slot: &Arc<WorkerSlot>| slot.id() != self.worker.0 && slot.waits_since() <= self.led;
+        self.led > 0 && self.shared.slots().iter().any(waits)
+    }
+
+    /// This worker waits to lead, since it first asked for the round it still wants.
+    #[cold]
+    fn wait_to_lead(&mut self) {
+        if self.lead_since == handshake::WAITS_NOT {
+            self.lead_since = self.shared.handshake.epoch();
+        }
+        self.slot
+            .wait_to_lead(&self.shared.handshake, self.lead_since);
+    }
+
+    /// The round that [`lead`](Self::lead) could not lead is not needed any more.
+    pub(crate) fn needs_no_round(&mut self) {
+        self.lead_since = handshake::WAITS_NOT;
     }
 
     /// Opens a quiescence round, whose lead this worker has, and answers once every other worker is
@@ -3647,6 +3728,7 @@ impl Heap {
         let slots = self.shared.slots();
         let (epoch, others) = {
             let (epoch, others) = self.shared.handshake.open(me, RoundKind::Quiesce, &slots);
+            self.led = epoch;
             // Slice WS-K88 (its review's nit): from the open on the others wait for this leader,
             // so a panic before the stop is handed out ends the process too.
             handshake::or_abort_in_stop(me, RoundKind::Quiesce, others.len(), || {

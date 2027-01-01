@@ -841,6 +841,10 @@ them now: rename yours.
   thread does, or as an abort (134 in a shell) where compiled code called it. Until now it ended the thread alone: the process that ran
   there was lost, whoever waited for it waited for ever, and `manytalk test` could report success all the same. This holds for `serve` too,
   which says then what is saved and that you can start it again.
+- **No worker waits for ever to stop the world.** A collection, `RuntimeDiagnostics` and a change of code stop all workers for a moment. With several
+  workers on one processor, a process that asked for this again and again could get every turn, and another one that asked for it once never
+  got its own. That needed `--workers`, since a program on one processor has one worker by default. It was so in every version from 0.3.0 on, at the
+  least. Now each of the others has one more turn at most.
 - **A limit on steps holds in the rule of a write-once binding too** (ADR-019 B.12). The first read of such a binding evaluates
   its rule in the process that reads, and inside `Transaction stepLimit:during:` the steps of the rule counted, but nothing
   ended it: an endless one went on for ever. The transaction ends at its limit now, and the next read evaluates the rule.

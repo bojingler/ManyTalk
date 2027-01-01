@@ -265,6 +265,10 @@ An allocation that finds the space above the threshold leads a round of the safe
   [part 3](ownership-and-authority.md#the-authority-tables-and-the-tag-budget)).
 - **Waiting.** Every wait of a round spins 256 looks and then yields its thread between looks, so
   a worker the system has descheduled gets a core back (ADR-011 amendment at M4's close).
+- **Whose turn it is** (ADR-011 A.2 as amended on 2027-01-01). All rounds share one lead, which a worker takes by a
+  compare-and-swap. One that waits for it notes that in its slot, and a worker that has led meanwhile leaves it the turn: each of
+  the others leads once more at most. Without that, on a machine with one processor, one worker could take every round and the
+  other wait for ever.
 - **Sleeping through a long stop** (WS-PF7; ADR-011 A.2 and ADR-032 B.1 as amended). A stopped
   worker's wait for the release — a parked one's at its safepoint, a held one's in its managed wait
   — sleeps after 64 yields more (`WorkerSlot::sleep`): it raises its slot's `sleeping` flag,

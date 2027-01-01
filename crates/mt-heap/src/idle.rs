@@ -174,7 +174,10 @@ impl Heap {
                 inside: waited,
             });
         });
-        if led { answer } else { None }
+        if !led {
+            self.needs_no_round();
+        }
+        answer
     }
 }
 
