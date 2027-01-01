@@ -9602,15 +9602,16 @@ F.1's `once` form follows the Foundation's new §4.9.3 to §4.9.5. Five points c
    progress (ADR-018's amendment). *Since 2026-12-31* so is one that a handler block or a `handles:` test of point 5
    creates, for the text says that every structured descendant created during the evaluation is part of it; up to 0.11.0
    such a child evaluated the rule itself. A child that one of them forks into a task scope opened before the evaluation
-   is not, since the scope hands its children what was in progress at its opening: the text's reason, that the descendants
-   settle before the rule completes, does not hold for it. A child is handed each evaluation with whether the rule held
+   is not, nor are its descendants, since the scope hands its children what was in progress at its opening. Such a child
+   need not settle before the rule completes; the text says so since 2027-01-01 (F-34.3-911). A child is handed each evaluation with whether the rule held
    its creator, and only then the rule holds the child (`Process::rules_in_progress`).
 4. **The rule does what a transaction may do** (§4.9.5), whoever reads first. Inside a transaction
    the effect gate says so already. Outside one the process is of kind `ProcessKind::Rule` for the
    extent and runs in the mode `InRule` (ADR-019's amendment); no ordinary send, access or
    allocation tests anything new.
 5. **What is not the rule's** is not held to it: a handler block and a `handles:` test of an `on:do:`
-   that encloses the read, although they run above the extent's frame; and the block of `Transaction
+   that encloses the read, although they run above the extent's frame, unless the `on:do:` stands in another rule or in a
+   transaction, which holds them (§4.9.5; F-34.3-911); and the block of `Transaction
    afterCommit:`, which a transaction would run after its commit and which outside one is evaluated
    at once. `TranscriptStream` writes through `afterCommit:`, so a rule may use the `Transcript`,
    as a transaction may. `unhandledException` is let through: a refusal would signal an `Error`

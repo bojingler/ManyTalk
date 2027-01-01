@@ -1,7 +1,8 @@
 "The rows of §34.3 for initialization rules (Foundation §4.9.4, §4.9.5; ADR-021 F.1): a rule that
 reads its own binding (F-34.3-475 to -478) or stores into it (F-34.3-479, -480), and what a rule of a
 write-once binding may not do, whoever reads first: outside a transaction what a transaction would
-refuse it too (F-34.3-481 to -483), and an exception selector around the read is not held to that."
+refuse it too (F-34.3-481 to -483). A handler around the read, its selector and their children are not held
+to that (F-34.3-911), unless a rule or a transaction around the handler holds them."
 Class {
 	#name : #ConformanceInitializationRuleTest,
 	#superclass : #ConformanceBindingCase,
@@ -112,9 +113,9 @@ ConformanceInitializationRuleTest >> testAStructuredChildOfTheRuleIsPartOfItsEva
 { #category : #'tests - recursion' }
 ConformanceInitializationRuleTest >> testAChildOfAHandlerAroundTheReadIsPartOfTheEvaluation [
 	<conforms: 'F-34.3-478'>
-	"§4.9.4: 'The structured descendants that the evaluating process creates during the evaluation are part of it,
-	because they settle before the rule completes. A read of the binding by such a descendant is a nested read.' So
-	whoever creates them: here the block of a handler around the read, or its exception selector, asked for a signal
+	"§4.9.4: 'The structured descendants that the evaluating process creates during the evaluation are part of it', but for
+	those of a scope entered before (testAChildInAScopeEnteredBeforeTheReadIsNoPartOfTheEvaluation), and 'A read of the
+	binding by such a descendant is a nested read.' So whoever creates them: here the block of a handler around the read, or its exception selector, asked for a signal
 	of the rule or by isNested in a handler of the rule. In 0.11.0 the children of the first two evaluated the
 	rule themselves."
 	| run |
@@ -286,4 +287,118 @@ ConformanceInitializationRuleTest >> testAnExceptionSelectorAroundTheReadIsNotTh
 				do: [ :e | e return: #own ]).
 	self assert: #own equals: ([ (WriteOnce rule: [ Warning signal ]) value ] on: selector do: [ :e | e return: #own ]).
 	self assert: { false. false } equals: log asArray
+]
+
+{ #category : #support }
+ConformanceInitializationRuleTest class >> region [
+	"#ok, or what the creation of a region signals: a rule may not do it (§4.9.5)."
+	^ self refusalOf: [ OwnedRegion create ]
+]
+
+{ #category : #'tests - handlers around the read' }
+ConformanceInitializationRuleTest >> testAHandlerAroundTheReadIsNotTheRules [
+	<conforms: 'F-34.3-911'>
+	"§34.3 'an initialization rule that signals a Warning, read outside every transaction, with a handler around the read
+	that creates a region, reads the binding in a structured child, and then resumes: the region created, the child
+	receiving RecursiveInitialization, and the creation of a region by the rule after the resume still signaling
+	TransactionEffectError'. The child is a callback, or a member of a scope that the handler opens."
+	#(#callback #member) do: [ :kind |
+		| w seen |
+		seen := OrderedCollection new.
+		w := self once: [ | resumed |
+			resumed := Warning signal.
+			resumed -> ConformanceInitializationRuleTest region ].
+		self assert: #resumed -> #TransactionEffectError equals: ([ w value ] on: Warning do: [ :e |
+			seen add: self class region.
+			seen add: (kind == #callback
+				ifTrue: [ (#(1) parallelCollect: [ :i | ConformanceInitializationRuleTest refusalOf: [ w value ] ]) first ]
+				ifFalse: [ TaskScope run: [ :scope |
+					(scope fork: [ ConformanceInitializationRuleTest refusalOf: [ w value ] ]) value ] ]).
+			e resume: #resumed ]).
+		self assert: #(#ok #RecursiveInitialization) asArray equals: seen asArray ]
+]
+
+{ #category : #support }
+ConformanceInitializationRuleTest class >> read: aWriteOnce as: aString [
+	"The process takes the name aString, reads, and lets a rule that it evaluates go on."
+	Processor activeProcess name: aString.
+	^ [ aWriteOnce value ] on: Warning do: [ :e | e resume: nil ]
+]
+
+{ #category : #support }
+ConformanceInitializationRuleTest class >> read: aWriteOnce inAScopeEnteredBefore: aBlock [
+	"The process 'reader911' reads aWriteOnce in the body of a scope. Its handler forks aBlock in that scope, waits for
+	what it answers, and resumes. Answers { that. whether the binding was bound then. what the read answers }."
+	Processor activeProcess name: 'reader911'.
+	^ TaskScope run: [ :scope |
+		| var childs var bound answer |
+		answer := [ aWriteOnce value ] on: Warning do: [ :e |
+			childs := (scope fork: aBlock) value.
+			bound := aWriteOnce isBound.
+			e resume: nil ].
+		{ childs. bound. answer } asReadOnlyCopy ]
+]
+
+{ #category : #'tests - handlers around the read' }
+ConformanceInitializationRuleTest >> testAChildInAScopeEnteredBeforeTheReadIsNoPartOfTheEvaluation [
+	<conforms: 'F-34.3-911'>
+	"§34.3 'with a rule that signals the Warning but creates no region, where the handler forks the child into a task scope
+	that was entered before the read, and resumes only after the child's read has completed: the child evaluating the rule
+	itself and its result becoming the binding, and the outer read discarding its own result and answering the child's'.
+	The rule answers the name of the process that evaluates it. In the second round a callback of the child reads (§4.9.4
+	'and the descendants of such a child')."
+	#(#child #descendant) do: [ :reader |
+		| w answer |
+		w := self once: [ | name |
+			name := Processor activeProcess name.
+			Checkpoint reach: ('evaluated911' , reader) asSymbol.
+			Warning signal.
+			name ].
+		answer := [ ConformanceInitializationRuleTest
+			read: w
+			inAScopeEnteredBefore: (reader == #child
+				ifTrue: [ [ ConformanceInitializationRuleTest read: w as: 'child911' ] ]
+				ifFalse: [ [ (#(1) parallelCollect: [ :i |
+					ConformanceInitializationRuleTest read: w as: 'child911' ]) first ] ]) ] future value.
+		self assert: #('child911' true 'child911') asArray equals: answer asArray.
+		self assert: 2 equals: (self arrivalsAt: ('evaluated911' , reader) asSymbol).
+		self assert: 'child911' equals: w value ]
+]
+
+{ #category : #'tests - handlers around the read' }
+ConformanceInitializationRuleTest >> testAHandlerWithinAnEnclosingRuleOrTransactionIsHeldToIt [
+	"§4.9.5 'The restriction of an enclosing evaluation within which the handler was established still covers them, and so do
+	the rules of a transaction in which they run': the handler around the read of the inner binding is not the inner rule's,
+	but the outer rule or the transaction evaluates it. Neither it nor a child of it may create a region, and the child is
+	part of both evaluations."
+	#(#rule #transaction) do: [ :around |
+		| cells inner outer log |
+		cells := SharedStorage size: 1 initial: nil.
+		log := SharedStorage size: 1 initial: nil.
+		inner := self once: [ Warning signal. ConformanceInitializationRuleTest region ].
+		outer := self once: [
+			[ inner value ] on: Warning do: [ :e |
+				log at: 1 put: (ConformanceInitializationRuleTest whatIsRefusedReading: { inner. cells at: 1 }).
+				e resume: nil ] ].
+		cells at: 1 put: (around == #rule ifTrue: [ outer ] ifFalse: [ inner ]).
+		self assert: #TransactionEffectError equals: (around == #rule
+			ifTrue: [ outer value ]
+			ifFalse: [ Transaction atomic: [
+				[ inner value ] on: Warning do: [ :e |
+					log at: 1 put: (ConformanceInitializationRuleTest whatIsRefusedReading: { inner. inner }).
+					e resume: nil ] ] ]).
+		self
+			assert: #(#TransactionEffectError #TransactionEffectError #RecursiveInitialization #RecursiveInitialization) asArray
+			equals: (log at: 1) asArray ]
+]
+
+{ #category : #support }
+ConformanceInitializationRuleTest class >> whatIsRefusedReading: bindings [
+	"What the creation of a region signals here and in a child, and what a child's reads of the two bindings signal."
+	| first second |
+	first := bindings at: 1.
+	second := bindings at: 2.
+	^ ({ self region } , (#(1 2 3) parallelCollect: [ :i |
+		i = 1 ifTrue: [ ConformanceInitializationRuleTest region ] ifFalse: [
+			ConformanceInitializationRuleTest refusalOf: [ (i = 2 ifTrue: [ first ] ifFalse: [ second ]) value ] ] ])) asReadOnlyCopy
 ]
