@@ -707,21 +707,22 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
             r[4]
         );
     }
-    // The integrator's ruling of 2026-11-13 (the review's M1): a ceiling of 32 MiB holds the
-    // sweep's scratch but, on a machine whose copy beyond the cache needs more, not the knee's:
+    // The integrator's ruling of 2026-11-13 (the review's M1): a ceiling just above the image, 32 MiB
+    // then and 4 MiB beside the kernel since it has outgrown that, holds the sweep's scratch but, on a machine whose copy beyond the cache needs more, not the knee's:
     // no knee is counted, D.6's count placed `spread`, the reason kept, no step read. Slice
     // WS-K88: V₀ fixed by the test knob, the sweep not run, since D.4's order checks the knee's
     // copy only after a sweep that found V₀ — at `opt-level` 1 beside the binary's other tests on
     // the administrator's Windows machine no size gave two threads their 10 % (1 run in 3), and
     // the count-up ended at `#noBreakEven` before the ceiling was looked at.
+    let ceiling = common::mib_beside(image, 4);
     let plan = mt_heap::count_up::CountUpPlan {
-        ceiling_bytes: 32 << 20,
+        ceiling_bytes: ceiling << 20,
         ..mt_heap::count_up::CountUpPlan::for_machine(15, topology.cache_bytes)
     };
     if !plan.knee_fits() {
         let fixed = (4 * mt_heap::count_up::SWEEP_FIRST_WORDS).to_string();
         let bounded = run_with(
-            &["--heap-limit", "32M"],
+            &["--heap-limit", &format!("{ceiling}M")],
             true,
             &[(mt_heap::count_up::BREAK_EVEN_KNOB, &fixed)],
         );
@@ -740,7 +741,7 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
             (v0, "#spread", reason, "0"),
             "{bounded:?}"
         );
-        println!("count-up under --heap-limit 32M: {bounded:?}");
+        println!("count-up under --heap-limit {ceiling}M: {bounded:?}");
     }
     let spread = run(&["--gc-placement", "spread"], true);
     assert_eq!(spread[2], "#spread");
