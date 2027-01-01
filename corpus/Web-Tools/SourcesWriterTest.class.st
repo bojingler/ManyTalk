@@ -220,12 +220,12 @@ toolWriterCommented: aName
 %^ aName
 ]
 ').
-	self assert: (writer text: good readsBackAs: { method } only: { #instance. #toolWriterCommented: }).
-	self assert: (writer text: good readsBackAs: { method } only: nil).
-	self deny: (writer text: broken readsBackAs: { method } only: { #instance. #toolWriterCommented: }).
-	self deny: (writer text: broken readsBackAs: { method } only: nil).
+	self assert: (writer text: good readsBackAs: { method } onlyKeys: { { #instance. #toolWriterCommented: } }).
+	self assert: (writer text: good readsBackAs: { method } onlyKeys: nil).
+	self deny: (writer text: broken readsBackAs: { method } onlyKeys: { { #instance. #toolWriterCommented: } }).
+	self deny: (writer text: broken readsBackAs: { method } onlyKeys: nil).
 	"A method twice in a file, which the reader refuses (the review of slice WS-MC5, N6)."
-	self deny: (writer text: good, (String with: Character lf), (self rendering: #toolWriterCommented:) readsBackAs: { method } only: nil) ]
+	self deny: (writer text: good, (String with: Character lf), (self rendering: #toolWriterCommented:) readsBackAs: { method } onlyKeys: nil) ]
 		ensure: [ self removeSelector: #toolWriterCommented: ]
 ]
 
@@ -856,4 +856,146 @@ SourcesWriterTest >> testAFileIsNeverWrittenBesideAMissingPackageFile [
 		self assert: 'notWritten: the tools write packages whose names have the letters A to Z and a to z, digits, - and _, and no - in front. Give the package such a name, in its package.st, for its folder and behind the star of its categories' equals: (writer reasonOfRefusal: (Error new messageText: 'refused'; yourself) of: each, '/Order.class.st') ].
 	files at: '/sources/Web-Tools/package.st' put: 'Package { #name : #''Web-Tools'' }'.
 	self assert: 'refused' equals: (writer reasonOfRefusal: (Error new messageText: 'refused'; yourself) of: 'Web-Tools/Order.class.st')
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testThePackagesThatAPackageRequiresAreWrittenBeforeIt [
+	"An evaluation defines one package and then another that requires it, and writes neither. The first method saved in the second one brought its package.st alone, which required a package that no build found, and the project did not start any more."
+	| number first second third var answer |
+	number := (Array new: 1) identityHash printString.
+	first := ('WriterFirst', number) asSymbol.
+	second := ('WriterSecond', number) asSymbol.
+	third := ('WriterThird', number) asSymbol.
+	[ PackageManager apply: (PackageDefinition name: first requires: #(#'Web-Tools') comment: nil).
+	PackageManager apply: (PackageDefinition name: second requires: { first } comment: nil).
+	PackageManager apply: (PackageDefinition name: third requires: { second. first } comment: nil).
+	files refuse: '/sources/', first, '/package.st'.
+	answer := writer syncPackage: third.
+	self assert: #() asArray equals: (answer at: 1).
+	self assert: 3 equals: (answer at: 2) size.
+	self assert: third, '/package.st was not written: the package requires ', second, ', ', first, ', and with no package.st of those no build would take the project' equals: (answer at: 2) last.
+	files accept: '/sources/', first, '/package.st'.
+	self install: 'toolWriterMoved
+	^ #moved' in: ToolSessionEditFixture classified: ('*', third) asSymbol.
+	answer := writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #().
+	self assert: { first, '/package.st'. second, '/package.st'. third, '/package.st'. third, '/ToolSessionEditFixture.extension.st' } equals: (answer at: 1).
+	self assert: #() asArray equals: (answer at: 2) ]
+		ensure: [
+			(ToolSessionEditFixture includesSelector: #toolWriterMoved) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: #toolWriterMoved ].
+			{ third. second. first } do: [ :each | PackageManager apply: (PackageRemoval name: each) ifRefused: [ :refusal | nil ] ] ]
+]
+
+{ #category : #support }
+SourcesWriterTest >> moveFrom: aCategory to: anotherCategory text: aString during: aBlock [
+	"aBlock with toolWriterMoved written in aCategory and then changed in the image to aString, in anotherCategory, but not yet written: aBlock writes it. One file is the class's own, the other Web-Server's."
+	files at: self classFile put: self fixtureFile.
+	files at: '/sources/Web-Server/ToolSessionEditFixture.extension.st' put: 'Extension { #name : #ToolSessionEditFixture }
+'.
+	[ | before |
+	self install: 'toolWriterMoved
+	^ #before' in: ToolSessionEditFixture classified: aCategory.
+	writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #().
+	before := (ToolSession on: nil) extensionCategoriesOf: ToolSessionEditFixture.
+	self install: aString in: ToolSessionEditFixture classified: anotherCategory.
+	aBlock value: before ]
+		ensure: [ #(#toolWriterMoved #toolWriterOther) do: [ :each | (ToolSessionEditFixture includesSelector: each) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: each ] ] ]
+]
+
+{ #category : #support }
+SourcesWriterTest >> filesWithTheMethod [
+	"The files of the sources that have toolWriterMoved, each with the text of its first line of code."
+	^ (#('Web-Tools/ToolSessionEditFixture.class.st' 'Web-Server/ToolSessionEditFixture.extension.st') collect: [ :path |
+		| text at |
+		text := files textAt: '/sources/', path.
+		at := text indexOfSubstring: 'toolWriterMoved ['.
+		at = 0
+			ifTrue: [ nil ]
+			ifFalse: [ path -> (((text copyFrom: at to: text size) lines at: 2) trimBoth) ] ]) reject: [ :each | each isNil ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testAMethodIsInItsNewFileBeforeItLeavesTheOldOne [
+	"Whatever file can't be written, and wherever the process ends, a method that is saved in another category is in a file: in both for a moment, never in none. Both ways, with its text and with another one."
+	| own other |
+	own := 'Web-Tools/ToolSessionEditFixture.class.st'.
+	other := 'Web-Server/ToolSessionEditFixture.extension.st'.
+	{ { #checks. #'*Web-Server'. own. other }. { #'*Web-Server'. #checks. other. own } } do: [ :row |
+		#('#before' '#after') do: [ :text |
+			| old new source |
+			old := row at: 3.
+			new := row at: 4.
+			source := 'toolWriterMoved
+	^ ', text.
+			self moveFrom: (row at: 1) to: (row at: 2) text: source during: [ :before |
+				| states answer |
+				states := OrderedCollection new.
+				files afterEachWrite: [ states add: self filesWithTheMethod ].
+				answer := writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: before.
+				files afterEachWrite: nil.
+				self assert: { new. old } equals: (answer at: 1).
+				self assert: #() asArray equals: (answer at: 2).
+				self assert: 2 equals: states first size.
+				self assert: { new -> ('^ ', text) } equals: states last asArray.
+				self assert: 2 equals: states size ].
+			"The new file can't be written: the old one keeps the method as it was, and the next save of the class writes both."
+			self moveFrom: (row at: 1) to: (row at: 2) text: source during: [ :before |
+				| var answer |
+				files refuse: '/sources/', new.
+				answer := writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: before.
+				self assert: #() asArray equals: (answer at: 1).
+				self assert: ((answer at: 2) anySatisfy: [ :each | each beginsWith: new, ' was not written' ]).
+				self assert: ((answer at: 2) includes: 'ToolSessionEditFixture >> toolWriterMoved stays in ', old, ' as it was, until its new file is written').
+				self assert: { old -> '^ #before' } equals: self filesWithTheMethod asArray.
+				files accept: '/sources/', new.
+				self install: 'toolWriterOther ^ 1' in: ToolSessionEditFixture classified: #checks.
+				answer := writer syncMethod: #toolWriterOther side: #instance className: 'ToolSessionEditFixture' categories: #().
+				self assert: #() asArray equals: (answer at: 2).
+				self assert: { new -> ('^ ', text) } equals: self filesWithTheMethod asArray ].
+			"The old one can't be: the method is in two files, which is said, and the next save takes it out."
+			self moveFrom: (row at: 1) to: (row at: 2) text: source during: [ :before |
+				| var answer |
+				files refuse: '/sources/', old.
+				answer := writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: before.
+				self assert: { new } equals: (answer at: 1).
+				self assert: ((answer at: 2) includes: 'ToolSessionEditFixture >> toolWriterMoved is in two files now, and no build takes that: delete it in ', old, ', or save again').
+				self assert: 2 equals: self filesWithTheMethod size.
+				files accept: '/sources/', old.
+				answer := writer syncMethod: #original side: #instance className: 'ToolSessionEditFixture' categories: #().
+				self assert: { { old }. #() asArray } equals: { answer at: 1. answer at: 2 }.
+				self assert: { new -> ('^ ', text) } equals: self filesWithTheMethod asArray ] ] ]
+]
+
+{ #category : #tests }
+SourcesWriterTest >> testWhatCouldNotBeWrittenIsWrittenOrSaidWithTheNextSave [
+	"A failed write was forgotten with its warning: the next save succeeded without the method. Here the next save is one of another class."
+	| fixture var answer |
+	fixture := '/sources/Web-Tools/RecordingFiles.class.st'.
+	files at: fixture put: ((ToolSession on: nil) tonelOfClass: RecordingFiles).
+	files at: self classFile put: self fixtureFile.
+	files refuse: self classFile.
+	[ | var said |
+	self install: 'toolWriterMoved
+	^ #owed' in: ToolSessionEditFixture classified: #checks.
+	said := (writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #()) at: 2.
+	self assert: 1 equals: said size.
+	answer := writer syncMethod: #accept: side: #instance className: 'RecordingFiles' categories: #().
+	self assert: { #() asArray. { 'From a save before this one: ', said first } } equals: { answer at: 1. answer at: 2 }.
+	"A method that is removed is owed like one that is saved."
+	self install: 'toolWriterOther ^ 1' in: ToolSessionEditFixture classified: #checks.
+	writer syncMethod: #toolWriterOther side: #instance className: 'ToolSessionEditFixture' categories: #().
+	files accept: self classFile.
+	answer := writer syncMethod: #accept: side: #instance className: 'RecordingFiles' categories: #().
+	self assert: { { 'Web-Tools/ToolSessionEditFixture.class.st' }. #() asArray } equals: { answer at: 1. answer at: 2 }.
+	#('#owed' 'toolWriterOther') do: [ :each | self assert: ((files textAt: self classFile) includesSubstring: each) ].
+	files refuse: self classFile.
+	#(#toolWriterMoved #toolWriterOther) do: [ :each |
+		ToolSessionEditFixture privateRemoveSelector: each.
+		writer syncMethod: each side: #instance className: 'ToolSessionEditFixture' categories: #() ].
+	files accept: self classFile.
+	answer := writer syncPackage: 'Web-Tools'.
+	self assert: #('Web-Tools/package.st' 'Web-Tools/ToolSessionEditFixture.class.st') asArray equals: (answer at: 1).
+	self assert: (files textAt: self classFile) equals: self fixtureFile.
+	"Nothing is owed any more."
+	self assert: { #() asArray. #() asArray } equals: (writer syncMethod: #accept: side: #instance className: 'RecordingFiles' categories: #()) asArray ]
+		ensure: [ #(#toolWriterMoved #toolWriterOther) do: [ :each | (ToolSessionEditFixture includesSelector: each) ifTrue: [ ToolSessionEditFixture privateRemoveSelector: each ] ] ]
 ]
