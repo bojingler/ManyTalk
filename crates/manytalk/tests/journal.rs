@@ -1228,6 +1228,215 @@ fn a_new_variable_is_undone_by_a_rewind_and_replayed_with_its_methods() {
     let _ = std::fs::remove_dir_all(&project);
 }
 
+/// The journal's writer is in the image, its reader in the host, and a start after a crash is where they meet: a key
+/// that the one writes and the other doesn't know cuts the journal there, which nobody sees who looks at the
+/// written line alone. So every kind of change is made here through the tools, each of its fields
+/// written at least once, and the next start reads all of it. The kinds and their fields are the
+/// image's own (`PackageManager changeClasses`): a new one fails here until a change with it is among these.
+#[test]
+fn every_field_of_every_kind_of_change_is_read_by_the_next_start() {
+    const SESSION: &str = "5b4f3c2d-1e0a-4f9b-8c8d-7e6f5a4b3c22";
+    /// Checked against the image as the change is made, and of no use to a later one.
+    const NOT_WRITTEN: [(&str, &str); 1] = [("methodSave", "epoch")];
+    let Some(project) = shapes("kinds") else {
+        return;
+    };
+    let header = |variables: &str, category: &str| {
+        quoted(&format!(
+            "Class {{\n\t#name : #Tag,\n\t#superclass : #IdentityObject,\n\t#instVars : [ {variables} ],\n\t#category : '{category}'\n}}"
+        ))
+    };
+    let method = |source: &str, base: &str| {
+        format!(
+            r#"{{"side":"instance","source":{},"category":"accessing"{base}}}"#,
+            quoted(source)
+        )
+    };
+    let fine = |reply: String| {
+        assert!(reply.contains(r#""isError":false"#), "{reply}");
+        reply
+    };
+    let mut mcp = Mcp::start(&project);
+    let workspace = open_for(&mut mcp, Some(SESSION));
+    let w = format!(r#""workspace":"{workspace}""#);
+    let of_method = |mcp: &mut Mcp, selector: &str| {
+        let read = mcp.call(
+            "method_source",
+            &format!(r#"{{{w},"class":"Tag","side":"instance","selector":"{selector}"}}"#),
+        );
+        base_in(&read).unwrap_or_else(|| panic!("{read}"))
+    };
+    let of_class = |mcp: &mut Mcp| {
+        let read = mcp.call("describe_class", &format!(r#"{{{w},"class":"Tag"}}"#));
+        base_in(&read).unwrap_or_else(|| panic!("{read}"))
+    };
+    let define = |mcp: &mut Mcp, header: &str, base: &str, rest: &str| {
+        fine(mcp.call(
+            "define_class",
+            &format!(r#"{{{w},"package":"Extra","definition":{header},"base":"{base}"{rest}}}"#),
+        ))
+    };
+    fine(define_package_through(
+        &mut mcp,
+        &workspace,
+        "Extra",
+        r#","requires":["Shapes"],"comment":"one more""#,
+    ));
+    fine(define_package_through(
+        &mut mcp,
+        &workspace,
+        "Extra",
+        r#","comment":"said again""#,
+    ));
+    let first = format!(
+        r#","comment":"a tag","methods":[{}]"#,
+        method("size ^ size", "")
+    );
+    define(
+        &mut mcp,
+        &header("'size', 'owner'", "Extra"),
+        "absent",
+        &first,
+    );
+    let base = of_class(&mut mcp);
+    define(
+        &mut mcp,
+        &header("'size', 'owner'", "Extra-Tags"),
+        &base,
+        r#","comment":"a tag of a thing""#,
+    );
+    // Another name, which the method that uses it follows; then one that goes while another comes.
+    let base = of_class(&mut mcp);
+    let old = format!(r#","base":"{}""#, of_method(&mut mcp, "size"));
+    let follows = format!(
+        r#","renamed":{{"size":"width"}},"methods":[{}]"#,
+        method("size ^ width", &old)
+    );
+    define(
+        &mut mcp,
+        &header("'owner', 'width'", "Extra-Tags"),
+        &base,
+        &follows,
+    );
+    let base = of_class(&mut mcp);
+    define(
+        &mut mcp,
+        &header("'width', 'colour'", "Extra-Tags"),
+        &base,
+        r#","renamed":{}"#,
+    );
+    let base = of_class(&mut mcp);
+    define(
+        &mut mcp,
+        &header("'width', 'colour'", "Extra-Tags"),
+        &base,
+        r#","newVersion":true"#,
+    );
+    for (source, category) in [
+        ("colour ^ colour", "accessing"),
+        ("isWide ^ width > 1", "testing"),
+    ] {
+        fine(mcp.call(
+            "save_method",
+            &format!(
+                r#"{{{w},"class":"Tag","side":"instance","source":{},"category":"{category}","base":"absent"}}"#,
+                quoted(source)
+            ),
+        ));
+    }
+    let base = of_method(&mut mcp, "isWide");
+    fine(mcp.call(
+        "remove_method",
+        &format!(r#"{{{w},"class":"Tag","side":"instance","selector":"isWide","base":"{base}"}}"#),
+    ));
+    let bases = ["colour", "size"].map(|s| format!(r#""{s}":"{}""#, of_method(&mut mcp, s)));
+    fine(mcp.call(
+        "remove_protocol",
+        &format!(
+            r#"{{{w},"class":"Tag","side":"instance","protocol":"accessing","bases":{{{}}}}}"#,
+            bases.join(",")
+        ),
+    ));
+    // What an evaluation changes: by the package manager, and past it.
+    for source in [
+        "PackageManager apply: (MethodSave className: #Tag side: #class source: 'new ^ super new' category: #creating epoch: nil). 1",
+        "Tag class removeSelector: #new. Smalltalk at: #TagCount put: 3. 2",
+        "3 + 4",
+    ] {
+        fine(mcp.call(
+            "evaluate",
+            &format!(r#"{{{w},"source":{}}}"#, quoted(source)),
+        ));
+    }
+    let base = of_class(&mut mcp);
+    fine(mcp.call(
+        "remove_class",
+        &format!(r#"{{{w},"class":"Tag","base":"{base}"}}"#),
+    ));
+    let listed = mcp.call("list_packages", &format!(r#"{{{w}}}"#));
+    let base = package_base_in(&listed, "Extra").expect("the package's base");
+    fine(mcp.call(
+        "remove_package",
+        &format!(r#"{{{w},"name":"Extra","base":"{base}"}}"#),
+    ));
+    // The kinds and the fields that there are: `kind field field …;` for each.
+    let fields = fine(mcp.call(
+        "evaluate",
+        &format!(
+            r#"{{{w},"source":{}}}"#,
+            quoted(
+                "PackageManager changeClasses inject: '<<' into: [ :all :each | \
+                 (each allInstanceVariableNames inject: all , each basicNew kind asString into: [ :text :name | \
+                 text , ' ' , name asString ]) , ';' ]"
+            )
+        ),
+    ));
+    mcp.call("image_info", "{}");
+    mcp.kill();
+    let journal = read(&project.join("build/journal/journal.jsonl"));
+    let changes: Vec<&str> = journal
+        .lines()
+        .filter(|line| line.contains(r#""kind":"codeChange""#))
+        // The change alone: the line has an epoch of its own, for instance.
+        .filter_map(|line| line.split(r#""change":"#).nth(1))
+        .filter_map(|rest| rest.split(r#","prior":"#).next())
+        .collect();
+    let fields = fields.split("<<").nth(1).expect("the fields");
+    let kinds: Vec<&str> = fields
+        .split(';')
+        .filter(|kind| kind.contains(' '))
+        .collect();
+    assert!(kinds.len() >= 7, "{fields}");
+    for kind in kinds.iter().filter(|kind| !kind.contains('\'')) {
+        let mut names = kind.split(' ');
+        let kind = names.next().unwrap();
+        let of_kind = format!(r#""kind":"{kind}""#);
+        for field in names.filter(|field| !NOT_WRITTEN.contains(&(kind, field))) {
+            let key = format!(r#""{field}":"#);
+            assert!(
+                changes
+                    .iter()
+                    .any(|line| line.contains(&of_kind) && line.contains(&key)),
+                "no change of the kind {kind} has {field} in the journal: make one above"
+            );
+        }
+    }
+    assert!(
+        journal.contains(r#""renamed":{}"#) && journal.contains(r#""renamed":{"size":"width"}"#)
+    );
+    assert!(journal.contains(r#""kind":"installed""#), "{journal}");
+
+    let mut mcp = Mcp::start(&project);
+    let info = mcp.call("image_info", "{}");
+    assert!(info.contains(r#""reason":"crash""#), "{info}");
+    let errors = mcp.stderr();
+    assert!(!errors.contains("did not read"), "{errors}");
+    assert_eq!(number(&info, "linesSetAside"), Some(0), "{info}");
+    assert!(info.contains(r#""setAsideIn":[]"#), "{info}");
+    mcp.stop();
+    let _ = std::fs::remove_dir_all(&project);
+}
+
 /// Of two changes of a class the second can't be made again before the first: the refusal names the
 /// class and says what to do. And the answer to a rewind says that the objects are gone.
 #[test]
