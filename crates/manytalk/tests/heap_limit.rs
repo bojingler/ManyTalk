@@ -1227,7 +1227,7 @@ fn a_changed_layout_has_its_room_before_or_changes_nothing() {
 
 /// §28.3: a change that is made is also told. Forty classes change in one event, with a thousand methods,
 /// half of which replace one with a long source, in a heap that the program has filled until the change
-/// was refused, and lets go bit by bit. It is refused, with everything as it was, until there is room for it and for the
+/// was refused, and a little more, and lets go bit by bit. It is refused, with everything as it was, until there is room for it and for the
 /// records of it (`words_of_the_announcement` in `mt_interp::reshaping`); then it comes, and the notifier
 /// has a record of each class and each method.
 #[test]
@@ -1256,6 +1256,7 @@ fn a_changed_layout_is_told_or_not_made() {
             [ try value: true ] whileTrue: [ ballast := { Array new: words. ballast } ].
             refused := refused + 1.
             words = 2000 ifFalse: [ ballast := (ballast at: 2) ] ].
+        1 to: 4 do: [ :k | ballast := { Array new: 2000. ballast } ].
         [ try value: false ] whileFalse: [
             (RuntimeDiagnostics codeModificationEpoch = before and: [ classes allSatisfy: [ :class | class instSize = 1 ] ])
                 ifFalse: [ Error signal: 'refused, and changed' ].
