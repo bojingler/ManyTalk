@@ -10608,9 +10608,8 @@ the class, and could sign as a tab. The checks are in the turns now, which are t
 Queries stay open to everybody. A tab's evaluation is the user's own and is not held to this, nor is a program. The sources writer and the
 listener have no name by which an evaluation could reach them; a `ToolSession` made in an evaluation sends as the evaluation.
 
-What this is not: a wall. An evaluation runs in the image, with the image's reflection, and the system's own primitives (`Behavior primReshape:`, a
-method installed in a kernel class) are in its reach. It closes the doors that stand open by name, so that nobody goes through one
-unawares.
+What this is not: a wall. An evaluation runs in the image, with the image's reflection, and can reach the system's own objects. It closes the doors
+that stand open by name, so that nobody goes through one unawares: the questions protect against mistakes, not against intent.
 
 *Amended the same day, after the review.* The notifier took a record that an evaluation had made itself, signed it with the evaluation's writer, and
 kept the user as the method's. But it went out to the endpoint, which notes writers on its own: it took Claude for the last one, and four tools asked
@@ -10653,5 +10652,6 @@ values from objects, and the objects are nobody's version of anything. So that i
 have a value, as the image counts them. The yes is good for so many, and the grant (D145) for none. The call's `removed` is what the model says it
 knows, and is only compared before anybody is asked; what the change is made with is the yes. A replay asks nobody and is refused where objects
 of now have values; its sentence names `define_class`, with all that the call needs (`textOfReplayedLosses:error:`). An evaluation can ask nobody, so its
-`ClassUpdate` takes no values, whatever it says in `removed`, and a test run's neither: a test that wants to see values go runs in `manytalk test`. This
-holds for `PackageManager apply:`, not for the system's own `Behavior primReshape:`. Details: ADR-021, "the tools say what happens".
+`ClassUpdate` takes no values, whatever it says in `removed`, and a test run's neither: a test that wants to see values go runs in `manytalk test`. The
+system's own `Behavior primReshape:` refuses an evaluation the same, whatever its `#agreed` says: where a variable goes, it has the event count first
+(`lossesOfEvaluationIn:`). Details: ADR-021, "the tools say what happens".

@@ -1416,6 +1416,14 @@ McpEndpointTest >> testAnEvaluationTakesNoValuesFromObjects [
 			text := update value: '''a'', ''c''' value: more.
 			self assert: (text includesSubstring: 'an evaluation or a test run in an MCP workspace takes no values from objects that exist: 1 object has a value in `b`. Change the header of ', name, ' with define_class, which asks the user whether they may go') description: text ].
 		self assert: { 3. 2 } equals: { (Smalltalk at: name) instSize. object instVarNamed: #b }.
+		"The system's own message for it refuses as much, whatever it says of them, and changes what takes nothing."
+		#('' ' #agreed -> #(1000).') do: [ :more |
+			text := self text: (self evaluate: '[ Behavior primReshape: { #classes -> { { ', name, '. #(#a #c) } }. #layoutEpoch -> RuntimeDiagnostics layoutEpoch.', more, ' } ] on: CodeChangeConflict do: [ :error | error return: error messageText asString ]' in: w).
+			self assert: (text includesSubstring: 'takes no values from objects that exist: objects of `', name, '` have a value in a variable that goes. Change the header with define_class, which asks the user whether they may go') description: text ].
+		self assert: { 3. 2 } equals: { (Smalltalk at: name) instSize. object instVarNamed: #b }.
+		#('#a #b #c #e' '#a #b #c') do: [ :variables |
+			self evaluate: 'Behavior primReshape: { #classes -> { { ', name, '. #(', variables, ') } }. #layoutEpoch -> RuntimeDiagnostics layoutEpoch }. 0' in: w.
+			self assert: { (variables occurrencesOf: $#). 2 } equals: { (Smalltalk at: name) instSize. object instVarNamed: #b } ].
 		self assert: ((update value: '''a'', ''b''' value: '') includesSubstring: 'classChanged').
 		self assert: ((update value: '''a'', ''d''' value: 'renamed: { #b -> #d }') includesSubstring: 'classChanged').
 		self assert: { 2. 1. 2 } equals: { (Smalltalk at: name) instSize. object instVarNamed: #a. object instVarNamed: #d }.

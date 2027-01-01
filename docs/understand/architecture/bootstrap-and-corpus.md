@@ -430,7 +430,8 @@ See: §28.3 ("Layout modification of identity classes"); ADR-021's amendment of 
 instances of them exist. In one event every instance of the class and of the classes below it has the new
 layout, in whichever region, actor or unit it lies. Nobody's authority is asked and nobody's changes: a lent object
 stays lent. No method of an instance runs. `Behavior class >> primReshape:` does the same and announces it:
-a record for each class whose header changes, with the properties that do, and one for each method.
+a record for each class whose header changes, with the properties that do, and one for each method. It refuses an evaluation of an MCP
+workspace the change that takes values from objects, or that changes another writer's class.
 
 One change may carry several classes, methods compiled for the new layout, and header changes
 (comment, category, package, class variables). It is made whole or not at all:

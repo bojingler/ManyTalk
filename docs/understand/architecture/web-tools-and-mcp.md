@@ -657,7 +657,7 @@ the approval has each variable with its number among its targets (`McpApproval >
 that one dialog asks for both. The change is made with the numbers of the yes (`agreed`), which the event compares with the objects; the call's
 `removed` only says that the model knows, and without it nobody is asked. More objects by then, and the user is asked again. A replay can't ask: it is refused, and says how to make the change with `define_class`. `adopt_changes` has them
 from `code.loadFromDisk`'s `check`. A standing grant covers code, never values. An evaluation's `ClassUpdate` that would take any is refused with
-`CodeChangeConflict`, and the sentence names `define_class` (`lossesOfEvaluation:`).
+`CodeChangeConflict`, and the sentence names `define_class` (`lossesOfEvaluation:`); so is its `Behavior primReshape:` (`lossesOfEvaluationIn:`).
 
 **A rewind** (`rewind_image`) asks where somebody else has changed code since the unit: `othersSinceUnit:force:` reads it off the record of latest writers,
 by the change's number that the unit noted when it closed. It asks too where a tab has evaluated anything in this image, for what that made in

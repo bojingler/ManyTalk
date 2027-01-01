@@ -325,7 +325,7 @@ with the version that has built it, or with a later one that has the same image 
   the one that it was. Until now such a header was refused, and a new version of the class left the objects as they were.
   - Claude does the same with `define_class`, which takes the `methods` that use the variable along, and a program with
     `PackageManager apply: (ClassUpdate className:definition:comment:methods:)`. Header and methods take effect together or not
-    at all. Several classes change in one event with `Behavior primReshape:`.
+    at all. Several classes change in one event with `Behavior primReshape:`. In an evaluation of Claude's neither takes a value from an object.
   - An object gets the variable wherever it is, also if it is lent, in a sealed unit, in an actor or in a shared region.
     A transaction that is open at that moment begins again. Everything waits while the change is made, about as long as one
     garbage collection of the whole memory takes.

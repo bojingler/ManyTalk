@@ -109,10 +109,12 @@ Behavior class >> primReshape: aLayoutChange [
 	advance of the epoch, the others for none. A change with #check announces nothing, for it changes
 	nothing. Answers what the primitive answers. A workspace's evaluation or test run is refused with
 	CodeChangeConflict, before any effect, when another writer changed one of the classes or of their
-	methods last (SystemChangeNotifier conflictOfEvaluationForName:methods:)."
+	methods last (SystemChangeNotifier conflictOfEvaluationForName:methods:), and when it takes values
+	from objects (lossesOfEvaluationIn:)."
 	| methods headers before answer records |
 	(self classesInLayoutChange: aLayoutChange) do: [ :each |
 		(SystemChangeNotifier conflictOfEvaluationForName: (self nameOf: each) methods: true) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ] ].
+	(self lossesOfEvaluationIn: aLayoutChange) ifNotNil: [ :text | ^ CodeChangeConflict signal: text ].
 	"Nobody would hear of a change whose records fail. So what they say is read before the event, but for the new methods, which are made in it; and the event is refused where the heap would not keep room for them."
 	methods := self methodsInLayoutChange: aLayoutChange.
 	headers := self headersInLayoutChange: aLayoutChange.
@@ -134,6 +136,24 @@ Behavior class >> primReshape: aLayoutChange [
 	records doWithIndex: [ :each :index |
 		SystemChangeNotifier notify: (index = 1 ifTrue: [ each value: before value: 1 ] ifFalse: [ each value: before + 1 value: 0 ]) ].
 	^ answer
+]
+
+{ #category : #'*System' }
+Behavior class >> lossesOfEvaluationIn: aLayoutChange [
+	"Why a workspace's evaluation or test run may not make a layout change (primReshape:), or nil: it
+	would take values from objects, for which define_class asks the user (§28.3, D274; as PackageManager
+	lossesOfEvaluation: refuses a ClassUpdate), whatever the change says in #agreed. Where a variable
+	goes, the event itself counts who has a value in it, as far as its last check (#check)."
+	| goes rows losers |
+	ChangeJournal isWorkspaceEvaluation ifFalse: [ ^ nil ].
+	goes := (self entriesOf: #(#classes) in: aLayoutChange) anySatisfy: [ :each |
+		each size > 1 and: [ (each at: 2) isArray and: [ (self isClass: (each at: 1)) and: [
+			((PackageManager instanceVariablesOf: (each at: 1)) allSatisfy: [ :name | (each at: 2) includes: name ]) not ] ] ] ].
+	goes ifFalse: [ ^ nil ].
+	rows := self privateReshape: ((aLayoutChange reject: [ :each | ((each isKindOf: Association) ifTrue: [ each key ] ifFalse: [ each at: 1 ]) == #check ]) copyWith: #check -> true).
+	losers := rows select: [ :each | (each at: 4) anySatisfy: [ :count | count > 0 ] ].
+	losers isEmpty ifTrue: [ ^ nil ].
+	^ 'an evaluation or a test run in an MCP workspace takes no values from objects that exist: objects of ', (VariableChanges textOfNames: (losers collect: [ :each | self nameOf: (each at: 1) ])), ' have a value in a variable that goes. Change the header with define_class, which asks the user whether they may go'
 ]
 
 { #category : #'*System' }
