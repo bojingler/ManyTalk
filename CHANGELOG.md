@@ -29,6 +29,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **The browser keeps the warnings of a saved or removed method.** They were gone as soon as they came, since the page shows
   the method again after the save. Among them is that a file was not written, with `--project` or `--sources-dir`: the
   page said `Saved`, and the change was in the image alone.
+- **The description of a failure says what failed in a parallel operation that is one of its causes** (§19.11.9; ADR-011's
+  amendment). When a parallel collection fails in the body of a scope, the scope's failure is caused by the collection's. In
+  the outcome of a process, and after a transaction, the description of that cause had empty `causes`, and `isTruncated`
+  was false. Now `[ TaskScope run: [ :scope | #(1 2) parallelCollect: [ :i | Error signal: 'no ink' ] ] ] future awaitOutcome
+  failureDescription causes first causes` has the failures of the collection's children. Together with those of the
+  outermost failure they are at most sixteen, and a description that lacks some says so. `isTruncated` is also true now where
+  a failure of the operation itself is left out, and in what `FailureDescription of:` answers for a failure with children,
+  which it leaves out.
 
 ## [0.11.0] - 2026-12-31
 

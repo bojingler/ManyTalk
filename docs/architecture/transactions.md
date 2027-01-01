@@ -988,7 +988,9 @@ F.2, F.5, F.6, G.4; §19.9: "after a child abort, they belong to the parent tran
   among the causes of its description (§19.11.9), at the outer boundary too. They are descriptions in
   the discarded label, so `mt_facilities`' module `children` makes them again beside the new one, all
   within one payload, level by level; what does not fit is marked truncated. The same module judges
-  what a process's outcome takes over from its children.
+  what a process's outcome takes over from its children. Where the failure of a structured operation is a
+  cause of the one that leaves, its description keeps the failures below it in the same way, after those of the
+  outermost and within the same bounds.
 - **Arming.** The reservation is armed only when it is delivered: the export answers the tag and
   the origin in its `Export`, the boundary frame keeps them across a hold, and `deliver_reserved`
   writes them with the reason and the record, so an export that retries leaves the reservation

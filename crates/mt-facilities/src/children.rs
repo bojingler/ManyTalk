@@ -1,6 +1,8 @@
 //! The child failures a structured failure brings into its description (§8.9, §19.11.9, §27.6.6;
 //! ADR-011 F.2, ADR-020 F.2): each is a `FailureDescription` already, made when the child settled,
-//! and it becomes one of the root's `CAUSES` ([`Limits::children`](crate::failure::Limits)).
+//! and it becomes one of the root's `CAUSES` ([`Limits::children`](crate::failure::Limits)). A
+//! structured failure can also be a cause: the failure of a collection in a scope's body, say, is the cause
+//! of the scope's. The child failures of such a one become the `CAUSES` of its own description.
 //!
 //! **As itself**, where everything it holds may reach the recipient: the boundary engine judges the
 //! description and what lies below it, and it is read-only, so the root refers to it.
@@ -23,9 +25,13 @@
 //! `payload_bytes`), in which each distinct value counts once and each copied description is a
 //! position, and there are at most [`Limits::child_failures`](crate::failure::Limits) of them. They
 //! are made level by level, in the aggregate's order: a limit keeps the earliest entries of the
-//! nearest levels (§27.6.6), and the description whose causes end there says `TRUNCATED`. So does
+//! nearest levels (§27.6.6), and the description whose causes end there says `TRUNCATED`. The
+//! structured failures among the causes come after the exception itself, with the same limits, and
+//! altogether they bring no more entries than one aggregate retains
+//! ([`Limits::aggregate_entries`](crate::failure::Limits)). `TRUNCATED` is also said by
 //! the root when the aggregate itself retains fewer failures than there were, or one that nothing
-//! could be told of. No recursion follows the nesting.
+//! could be told of, or failures of the operation itself, which are none of its children's (§10.5) and
+//! stay the exception's alone. No recursion follows the nesting.
 
 use mt_authority::boundary::Mode;
 use mt_core::layout::{
@@ -39,7 +45,7 @@ use mt_process::Process;
 
 use crate::carry::attempt;
 use crate::failure::{
-    Attempt, Draft, Encoder, Fallback, Kind, Summary, build_description, reporting_array,
+    Attempt, Draft, Encoder, Fallback, Kind, Limits, Summary, build_description, reporting_array,
 };
 use crate::offers;
 use crate::support::{Pins, is_kind_of, is_nil, is_well_known, rt_slot, symbol_is};
@@ -52,17 +58,73 @@ struct Again {
     cut: bool,
 }
 
-/// Adds to `causes` the child failures that the exception behind `exception`, when it is a
-/// structured operation's, retains as descriptions. Answers whether the export leaves any out. The
-/// fields are the program's to write (`instVarNamed:put:`): a list of children that is no Array, or that
-/// the execution may not read (§19.11.5), is left out as a whole.
-pub(crate) fn child_failures(
+/// The child failures of one export: of its exception, and then of the structured failures among the
+/// causes of that, the nearest first. They share one payload, the encoder's, one list of copies and,
+/// behind the exception's own, one count of entries
+/// ([`Limits::aggregate_entries`](crate::failure::Limits)), so that a chain of such failures brings no more
+/// into its description than one of them.
+pub(crate) struct ChildFailures {
+    copies: Vec<Again>,
+    /// The entries that the next exception may bring.
+    room: usize,
+    /// The entries that the causes may bring altogether, less those the exception has brought.
+    entries: usize,
+}
+
+impl ChildFailures {
+    /// Of an export under `limits`; one that takes no children leaves them all out, and says so.
+    pub(crate) fn new(limits: &Limits) -> ChildFailures {
+        ChildFailures {
+            copies: Vec::new(),
+            room: if limits.children { usize::MAX } else { 0 },
+            entries: if limits.children {
+                limits.aggregate_entries
+            } else {
+                0
+            },
+        }
+    }
+
+    /// Adds to `causes` the child failures that the exception behind `exception`, when it is a
+    /// structured operation's, retains as descriptions, as [`child_failures`] does. The first
+    /// exception asked for is the export's own, whose entries have the first claim.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn of(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        pins: &Pins,
+        encoder: &mut Encoder<'_>,
+        exception: usize,
+        causes: &mut Vec<usize>,
+    ) -> Attempt<bool> {
+        let before = causes.len();
+        let (copies, room) = (&mut self.copies, self.room);
+        let cut = attempt!(child_failures(
+            interp, heap, process, pins, encoder, exception, copies, room, causes
+        ));
+        self.entries = self.entries.saturating_sub(causes.len() - before);
+        self.room = self.entries;
+        Ok(Ok(cut))
+    }
+}
+
+/// Adds to `causes` the first `room` child failures that the exception behind `exception`, when it is a
+/// structured operation's, retains as descriptions; `copies` are the export's so far. Answers whether
+/// the export leaves any out, or a failure of the operation itself. The fields are the program's to write
+/// (`instVarNamed:put:`): a list of children that is no Array, or that the execution may not read
+/// (§19.11.5), is left out as a whole.
+#[allow(clippy::too_many_arguments)]
+fn child_failures(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     pins: &Pins,
     encoder: &mut Encoder<'_>,
     exception: usize,
+    copies: &mut Vec<Again>,
+    room: usize,
     causes: &mut Vec<usize>,
 ) -> Attempt<bool> {
     let structured = pins.get(interp, exception);
@@ -88,6 +150,19 @@ pub(crate) fn child_failures(
         .and_then(Oop::small_integer_value)
         .is_some_and(|n| n > 0)
         || truncated == Some(interp.true_object());
+    let operations = encoder.field(
+        interp,
+        heap,
+        process,
+        structured,
+        structured_failure::OPERATION_FAILURES,
+    )?;
+    cut |= operations.is_some_and(|list| {
+        let empty = interp.is_array(heap, list)
+            && encoder.readable(interp, heap, process, list)
+            && heap.len(list) == 0;
+        !is_nil(interp, list) && !empty
+    });
     let failures = encoder.field(
         interp,
         heap,
@@ -120,9 +195,10 @@ pub(crate) fn child_failures(
     if encoder.conflict.is_some() {
         return Ok(Ok(cut));
     }
-    let mut copies: Vec<Again> = Vec::new();
-    for child in children {
-        let kept = retained(interp, heap, process, pins, encoder, &mut copies, child);
+    let from = copies.len();
+    cut |= children.len() > room;
+    for child in children.into_iter().take(room) {
+        let kept = retained(interp, heap, process, pins, encoder, copies, child);
         match attempt!(kept) {
             Some(kept) => causes.push(kept),
             None => {
@@ -131,7 +207,7 @@ pub(crate) fn child_failures(
             }
         }
     }
-    attempt!(settle(interp, heap, process, pins, encoder, &mut copies));
+    attempt!(settle(interp, heap, process, pins, encoder, copies, from));
     Ok(Ok(cut))
 }
 
@@ -201,7 +277,7 @@ pub(crate) fn description_among_causes(
     let mut copies = Vec::new();
     let kept = retained(interp, heap, process, pins, encoder, &mut copies, source);
     let kept = attempt!(kept);
-    attempt!(settle(interp, heap, process, pins, encoder, &mut copies));
+    attempt!(settle(interp, heap, process, pins, encoder, &mut copies, 0));
     Ok(Ok(kept))
 }
 
@@ -241,7 +317,15 @@ pub(crate) fn carried_description(
             *cut = true;
             return Ok(Ok(None));
         };
-        attempt!(settle(interp, heap, process, &pins, encoder, &mut copies));
+        attempt!(settle(
+            interp,
+            heap,
+            process,
+            &pins,
+            encoder,
+            &mut copies,
+            0
+        ));
         Ok(Ok(Some(pins.get(interp, kept))))
     })();
     pins.release(interp);
@@ -260,8 +344,8 @@ fn delivers_another(interp: &Interpreter, heap: &Heap, schema: Oop) -> Result<bo
             .any(|known| interp.well_known_class(known) == index))
 }
 
-/// Gives every description of `copies` its causes, each as itself or as a further copy, which joins
-/// `copies`, and makes them read-only.
+/// Gives every description of `copies` behind the first `from`, which have them, its causes, each as
+/// itself or as a further copy, which joins `copies`, and makes them read-only.
 fn settle(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -269,8 +353,9 @@ fn settle(
     pins: &Pins,
     encoder: &mut Encoder<'_>,
     copies: &mut Vec<Again>,
+    from: usize,
 ) -> Attempt<()> {
-    let mut next = 0;
+    let mut next = from;
     while next < copies.len() {
         let source = copies[next].source;
         for k in 0..causes_of(interp, heap, pins, source)?.map_or(0, |list| heap.len(list)) {
@@ -289,7 +374,7 @@ fn settle(
         }
         next += 1;
     }
-    for again in copies.iter() {
+    for again in copies[from..].iter() {
         attempt!(finish(interp, heap, process, pins, encoder, again));
     }
     Ok(Ok(()))

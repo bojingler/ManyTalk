@@ -6,7 +6,7 @@ F-34.3-175). I carry the tag name and the schema object that is the nominal tag 
 (#typed, #descriptive or #minimal), the message text, the encoded fields as (name, value) pairs,
 the cause chain bounded by the schema's causalLimit (F-34.3-183) — in the outcome of a process and
 where a failure leaves a transaction or a callback in one also the child failures of a structured
-failure (§19.11.9), and the cancellation of a process that failed while it was being cancelled
+failure, whether that is what I describe or one of its causes (§19.11.9), and the cancellation of a process that failed while it was being cancelled
 (retainsCancellation, §8.9) —, whether a field was omitted or a text, a sequence or the causes were
 truncated (never claimed faithful, §19.8), and the §27.6.4 reason and
 origin when I stand for a minimal failure. lapsedOffer describes the restarts that were on offer
@@ -105,7 +105,9 @@ FailureDescription >> causes [
 	outcome of a process, and where a failure left a transaction or a callback in one, the failures
 	that a structured failure retained of its children follow (StructuredFailure >> failures), with
 	their own causes, and last, when I retain a cancellation (retainsCancellation), one that stands
-	for it."
+	for it. A cause has no causes itself but the failures of its children, when it is a structured failure: the
+	failure of a parallel collection in the body of a scope, for example. All such failures together are at most
+	sixteen, those of the outermost exception first (§27.6.6); a description that lacks some isTruncated."
 	^ causes
 ]
 
@@ -193,7 +195,8 @@ FailureDescription >> isOmitted [
 { #category : #testing }
 FailureDescription >> isTruncated [
 	"Whether a text, a sequence or the causes were cut, a value did not fit, the structured failure
-	that I describe retained fewer failures than there were (§27.6.6), or the describing execution might not
+	that I describe retained fewer failures than there were (§27.6.6) or had some of its operation itself
+	(StructuredFailure >> operationFailures), which are not among the causes, or the describing execution might not
 	read a cause or the exception itself (§19.11.5)."
 	^ truncated
 ]

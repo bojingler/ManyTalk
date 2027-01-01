@@ -11,7 +11,8 @@ the parent's label when its failure is established; an atomicNested: layer's des
 into the enclosing label's chunks once the layer's own label is detached; and a layer's reserved
 TransactionFailure, allocated in the enclosing label's chunks at the layer's entry and delivered
 under exhaustion. What the failed operation retained of its own children goes with it, as the
-causes of the description (§19.11.9, §27.6.6), at a member's, a layer's and the outer boundary: the
+causes of the description (§19.11.9, §27.6.6), at a member's, a layer's and the outer boundary, and so does
+what an operation retained whose failure is a cause of the one that leaves: the
 descriptions of the discarded children are made again outside the discarded chunks, within one
 payload's limits, and a reference in one is judged for the new recipient. So is the description that a
 TransactionFailure carries, which crosses any number of boundaries as itself (ADR-019 L.6). The legs
@@ -530,4 +531,239 @@ ChildFailureExportTest >> testAReferenceBelowIsJudgedForTheRecipient [
 	self assert: 'carries' equals: cause messageText.
 	self assert: cause isOmitted.
 	self assert: #missing equals: (cause fieldAt: #reference ifAbsent: [ #missing ])
+]
+
+{ #category : #fixture }
+ChildFailureExportTest class >> described: aNumber as: aString [
+	"So many descriptions of a failure, told apart by their texts."
+	^ (1 to: aNumber) collect: [ :each | FailureDescription of: (Error new messageText: aString , each printString; yourself) ]
+]
+
+{ #category : #fixture }
+ChildFailureExportTest class >> chainOf: someNumbers failingItselfAt: aLevel [
+	"The failure of a collection that retains as many descriptions as the first of someNumbers says, caused by one that
+	retains as many as the second says, and so on. The one at aLevel, if there is one, has a failure of the operation
+	itself besides."
+	| var failure |
+	failure := nil.
+	someNumbers size to: 1 by: -1 do: [ :level | | next |
+		next := self aggregateOf: (self described: (someNumbers at: level) as: level printString , '.') omitting: 0.
+		level = aLevel ifTrue: [ next instVarNamed: 'operationFailures' put: (self described: 1 as: 'the operation') asArray ].
+		failure isNil ifFalse: [ next cause: failure ].
+		failure := next ].
+	^ failure
+]
+
+{ #category : #fixture }
+ChildFailureExportTest >> linksOfChain: someNumbers failingItselfAt: aLevel [
+	"The descriptions of such a chain, link by link, in the outcome of a process that fails with it, after a transaction
+	that it leaves, and after a closed child and its transaction."
+	^ {
+		[ (ChildFailureExportTest chainOf: someNumbers failingItselfAt: aLevel) signal ] future awaitOutcome failureDescription.
+		(self failureOf: [ (ChildFailureExportTest chainOf: someNumbers failingItselfAt: aLevel) signal ]) description.
+		(self failureOf: [
+			ChildFailureExportTest
+				run: [ (ChildFailureExportTest chainOf: someNumbers failingItselfAt: aLevel) signal ]
+				inChildren: 1 ]) description }
+		collect: [ :each | { each } , (each causes copyFrom: 1 to: someNumbers size - 1) ]
+]
+
+{ #category : #fixture }
+ChildFailureExportTest class >> tellOf: aDescription [
+	"Signal an exception caused by the failure of a collection that retains aDescription."
+	^ (TransactionSchemalessErrorFixture new
+		cause: (self aggregateOf: { aDescription } omitting: 0);
+		yourself) signal: 'told'
+]
+
+{ #category : #'tests - causes' }
+ChildFailureExportTest >> testACauseKeepsTheFailuresOfItsChildren [
+	"§19.11.9: a collection fails in the body of a scope, or a handler tells of its failure with one of its own. What
+	failed in the collection is in the description of its failure, and that is a cause of the other. Up to 0.11.0 that
+	description had no causes and did not say that any were missing."
+	| value scoped |
+	value := ChildFailureExportTest sharingLevels: 20.
+	scoped := [ TaskScope run: [ :scope |
+		ChildFailureExportTest failingAt: 2 with: (ChildFailureExportTest sharingLevels: 20) ] ] future awaitOutcome failureDescription.
+	self assert: #ScopeFailure equals: scoped className.
+	self deny: scoped isTruncated.
+	self assert: 1 equals: scoped causes size.
+	self assert: scoped causes first leadsThrough: 2 to: value.
+	0 to: 2 do: [ :children | | failure |
+		failure := self failureOf: [
+			ChildFailureExportTest
+				run: [
+					[ ChildFailureExportTest failingAt: 2 with: (ChildFailureExportTest sharingLevels: 20) ]
+						on: CollectionFailure
+						do: [ :e | (TransactionSchemalessErrorFixture new cause: e; yourself) signal: 'told' ] ]
+				inChildren: children ].
+		RuntimeDiagnostics collectGarbage.
+		self assert: #TransactionSchemalessErrorFixture equals: failure tag.
+		self deny: failure description isTruncated.
+		self assert: 1 equals: failure description causes size.
+		self assert: failure description causes first leadsThrough: 2 to: value ]
+]
+
+{ #category : #'tests - causes' }
+ChildFailureExportTest >> testTheFailuresOfACausesChildrenShareOneBound [
+	"§27.6.6: a description has as many entries of children as one operation retains, sixteen, however many of the
+	failures in its chain have some: first the exception's own, then those of its causes, the nearest first. A
+	description whose entries are left out says so, and no other does."
+	{ #(10 6) -> #(10 6).
+		#(10 7 0 2) -> #(10 6 0 0).
+		#(16 1) -> #(16 0).
+		#(0 16 1) -> #(0 16 0) } do: [ :each |
+		(self linksOfChain: each key failingItselfAt: 0) do: [ :links |
+			links doWithIndex: [ :link :level | | wanted kept |
+				wanted := each key at: level.
+				kept := each value at: level.
+				self assert: #CollectionFailure equals: link className.
+				self
+					assert: ((1 to: kept) collect: [ :i | level printString , '.' , i printString ]) asArray
+					equals: ((level = 1 ifTrue: [ link causes allButFirst: links size - 1 ] ifFalse: [ link causes ])
+						collect: [ :child | child messageText ]) asArray.
+				self assert: { each key. level. kept < wanted } equals: { each key. level. link isTruncated } ] ] ]
+]
+
+{ #category : #'tests - causes' }
+ChildFailureExportTest >> testTheFailuresOfACausesChildrenShareOnePayload [
+	"§19.8: what is made again for the children of the exception and for those of its cause is one payload. Of two values that
+	do not fit together the exception's child keeps its own, and the description of the cause's child says that one is
+	missing. Equal ones count once."
+	#(#(a a) #(a b)) do: [ :leaves | | description own causes fits |
+		description := (self failureOf: [ | failures |
+			failures := leaves collect: [ :leaf |
+				ChildFailureExportTest
+					aggregateOf: { ChildFailureExportTest descriptionOfAMemberFailingWith: ((1 to: 20000) inject: leaf into: [ :below :each | each -> below ]) }
+					omitting: 0 ].
+			(failures at: 1) cause: (failures at: 2); signal ]) description.
+		self assert: 2 equals: description causes size.
+		own := description causes last.
+		causes := description causes first causes first.
+		fits := leaves first = leaves last.
+		self assert: 20000 equals: (own fieldAt: #payload ifAbsent: [ nil ]) key.
+		self deny: own isTruncated.
+		self assert: { leaves. fits } equals: { leaves. causes isTyped }.
+		self assert: { leaves. fits } equals: { leaves. causes isTruncated not }.
+		self assert: { leaves. fits } equals: { leaves. (causes fieldAt: #payload ifAbsent: [ nil ]) notNil } ]
+]
+
+{ #category : #'tests - causes' }
+ChildFailureExportTest >> testAReferenceBelowACauseIsJudgedForTheRecipient [
+	"§19.4, §19.11.10: what a child of the cause has described is judged like what a child of the exception has. The
+	outcome of a process leaves out a reference to the process's own object. At the end of a transaction one to an object of the
+	transaction goes, also when a closed child ends before it, and one to an older object stays."
+	| before outcome lost |
+	outcome := [ | owned kept |
+		owned := Array with: #owned.
+		kept := [ Transaction atomic: [ (TransactionRegionZeroFailure new setNote: 3 reference: owned; yourself) signal: 'carries' ] ]
+			on: TransactionFailure
+			do: [ :e | e return: e description ].
+		(kept fieldAt: #reference ifAbsent: [ nil ]) == owned ifTrue: [ ChildFailureExportTest tellOf: kept ] ifFalse: [ #notKept ] ] future awaitOutcome.
+	self assert: outcome isFailed.
+	lost := outcome failureDescription causes first causes first.
+	self assert: 'carries' equals: lost messageText.
+	self assert: lost isOmitted.
+	self assert: #missing equals: (lost fieldAt: #reference ifAbsent: [ #missing ]).
+	before := Array with: #before.
+	0 to: 1 do: [ :children |
+		#(#before #inside) do: [ :which | | failure cause |
+			failure := self failureOf: [ | carried |
+				carried := which == #before ifTrue: [ before ] ifFalse: [ Array with: #inside ].
+				[ Transaction atomicNested: [
+					(TransactionRegionZeroFailure new setNote: 3 reference: carried; yourself) signal: 'carries' ] ]
+					on: TransactionFailure
+					do: [ :e |
+						(e description fieldAt: #reference ifAbsent: [ #missing ]) == carried
+							ifTrue: [ Checkpoint reach: #keptInTheTransaction ].
+						ChildFailureExportTest run: [ ChildFailureExportTest tellOf: e description ] inChildren: children ] ].
+			RuntimeDiagnostics collectGarbage.
+			cause := failure description causes first causes first.
+			self assert: 'carries' equals: cause messageText.
+			self assert: cause isOmitted.
+			self assert: (cause fieldAt: #reference ifAbsent: [ #missing ])
+				== (which == #before ifTrue: [ before ] ifFalse: [ #missing ]) ] ].
+	self assert: 4 equals: (self arrivalsAt: #keptInTheTransaction)
+]
+
+{ #category : #'tests - causes' }
+ChildFailureExportTest >> testAFailureOfTheOperationItselfIsNoCause [
+	"§10.5, §27.6.6: a failure of the operation itself is none of a child's, and the description of the operation's
+	failure doesn't have it among its causes. It says that something is missing, as a cause too."
+	0 to: 2 do: [ :failing |
+		(self linksOfChain: #(1 1) failingItselfAt: failing) do: [ :links |
+			self assert: 2 equals: links first causes size.
+			self assert: 1 equals: links last causes size.
+			self
+				assert: { failing. failing = 1. failing = 2 }
+				equals: { failing. links first isTruncated. links last isTruncated } ] ]
+]
+
+{ #category : #'tests - causes' }
+ChildFailureExportTest >> testADescriptionThatTakesNoChildrenSaysSo [
+	"§19.11.9: FailureDescription of: describes the exception and its causes alone. Where one of them retains
+	failures of children, its description says that they are missing."
+	#(#(0 0) #(1 0) #(0 1)) do: [ :numbers | | description |
+		description := FailureDescription of: (ChildFailureExportTest chainOf: numbers failingItselfAt: 0).
+		self assert: 1 equals: description causes size.
+		self assert: description causes first causes isEmpty.
+		self
+			assert: { numbers. (numbers at: 1) > 0. (numbers at: 2) > 0 }
+			equals: { numbers. description isTruncated. description causes first isTruncated } ]
+]
+
+{ #category : #'tests - causes' }
+ChildFailureExportTest >> testAnExhaustedDescriptionOfACausesChildrenIsMinimal [
+	"§27.6.4: wherever memory for the reporting runs out while the children of a cause are described, the minimal
+	record is delivered, with the tag of the exception, and nothing half made."
+	| fail reasons outcomes |
+	self skipWithoutFaultInjection.
+	fail := [
+		[ #(1) parallelCollect: [ :i | (TransactionValueFailureFixture new setPayload: 'inside' -> i; yourself) signal: 'below' ] ]
+			on: CollectionFailure
+			do: [ :e | (TransactionSchemalessErrorFixture new cause: e; yourself) signal: 'told' ] ].
+	reasons := OrderedCollection new.
+	outcomes := OrderedCollection new.
+	{ [ :nth |
+			| failure |
+			failure := [ Transaction atomic: [
+					[ fail value ] on: TransactionSchemalessErrorFixture do: [ :e |
+						Checkpoint reach: #described.
+						e pass ] ] ]
+				on: TransactionFailure
+				do: [ :e | e return: e ].
+			self assert: { nth. #TransactionSchemalessErrorFixture } equals: { nth. failure tag }.
+			reasons add: failure reason.
+			failure description ].
+		[ :nth |
+			| outcome |
+			outcome := fail future awaitOutcome.
+			self assert: outcome isFailed.
+			outcomes add: outcome failureDescription isMinimal.
+			outcome failureDescription ] } do: [ :run |
+		| var nth var fired |
+		nth := 0.
+		fired := true.
+		[ fired ] whileTrue: [
+			nth := nth + 1.
+			fired := RuntimeFaultInjection
+				failAt: #duringFailureEncoding
+				class: #reporting
+				operation: #failureEncode
+				nth: nth
+				during: [ | description |
+					description := run value: nth.
+					"The fault in the child's own description leaves the child a minimal one."
+					(description isNil or: [ description isMinimal ]) ifFalse: [ | below |
+						below := description causes first.
+						self assert: { nth. #CollectionFailure } equals: { nth. below className }.
+						self assert: 1 equals: below causes size.
+						self
+							assert: { nth. true }
+							equals: { nth. below causes first isMinimal or: [ below causes first messageText = 'below' ] } ] ] ].
+		self assert: nth > 8 description: nth printString ].
+	self assert: (reasons includes: #encodingExhaustion) description: reasons printString.
+	self assert: #descriptive equals: reasons last.
+	self assert: (outcomes includes: true).
+	self deny: outcomes last
 ]
