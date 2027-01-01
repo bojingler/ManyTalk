@@ -160,6 +160,9 @@ pub enum AllocError {
     LengthTooLarge(usize),
     /// [`Allocator::instantiate`] met an undefined class index.
     NoSuchClass(ClassIndex),
+    /// The request would take the run past the limit on what it may allocate
+    /// ([`Heap::limit_allocation`]). Nothing was allocated, and no collection was led for it.
+    RunLimit,
     /// The failure requested through `Heap::inject_allocation_failure`.
     InjectedFault(AllocationClass),
 }
@@ -189,6 +192,7 @@ impl std::fmt::Display for AllocError {
                 write!(f, "element count {n} exceeds the allocation limit")
             }
             AllocError::NoSuchClass(c) => write!(f, "class index {} is not defined", c.get()),
+            AllocError::RunLimit => f.write_str("the run has allocated all that its limit allows"),
             AllocError::InjectedFault(c) => write!(f, "injected allocation failure ({c:?})"),
         }
     }
@@ -637,7 +641,11 @@ impl Heap {
             frame.top += total;
             return Some(start);
         }
-        // The slow path: a new chunk (no shared state is read on the fast path above).
+        // The slow path: a new chunk (no shared state is read on the fast path above). Whatever a
+        // limited run may not have gets none (`run_limit`).
+        if self.run_limit.in_force() && self.past_run_limit(total) {
+            return None;
+        }
         let (chunk_words, bounded) = self.chunk_words();
         let frame = &self.state.frames[fi];
         // A request above today's size gets a chunk of its own size; where the room bounds the
@@ -683,7 +691,7 @@ impl Heap {
         );
         self.may_stop();
         if request.len > MAX_LEN {
-            return Err(AllocError::LengthTooLarge(request.len));
+            return Err(self.too_long(request.len));
         }
         let header = header_words(request.len);
         let total = header + body_words(request.format, request.len);
@@ -785,6 +793,10 @@ impl Heap {
         total: usize,
         fi: usize,
     ) -> Result<usize, AllocError> {
+        // No collection makes room under the limit of a run: what it has allocated counts, alive or not.
+        if self.past_run_limit(total) {
+            return Err(self.refuse_by_run_limit());
+        }
         loop {
             // ADR-034 B.2: the request carried into the round, for `auto`'s switch; and carved in
             // it, the world still stopped, its TLABs forgotten first (`refresh`), so that the round's

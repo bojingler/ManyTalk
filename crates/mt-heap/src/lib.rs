@@ -200,6 +200,7 @@ pub mod nursery;
 pub mod open_plan;
 pub mod roots;
 pub mod rule;
+mod run_limit;
 // ADR-034 E.4 (slice WS-RC0): the layout oracle against the copy and its seeded defects.
 #[cfg(test)]
 mod settings_tests;
@@ -276,6 +277,7 @@ pub use roots::{
     RecordDifference, RootRecord, TEST_BUILD, VisitRecords, VisitsDiffer, check_visits,
 };
 pub use rule::RuleClock;
+pub use run_limit::OVERSHOOT_WORDS as RUN_LIMIT_OVERSHOOT_WORDS;
 pub use space::{
     ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, LEVEL0_CHUNK_WORDS, MEMBER_CHUNK_WORDS,
     NESTED_CHUNK_WORDS, SPACE_SHIFT, SPACE_STRIDE,
@@ -1549,6 +1551,7 @@ impl SharedHeap {
             worker,
             state,
             alloc_stats: AllocStats::default(),
+            run_limit: run_limit::RunLimit::default(),
             collections_seen: self.collections(),
             stress_count: 0,
             stopping: false,
@@ -3048,6 +3051,8 @@ pub struct Heap {
     worker: WorkerId,
     state: WorkerState,
     alloc_stats: AllocStats,
+    /// What the run on this worker may still allocate, while it has a limit ([`run_limit`]).
+    run_limit: run_limit::RunLimit,
     /// The collection count this worker's TLAB was opened under: a change means the TLAB is
     /// gone (the chunk table was rebuilt while this worker was parked or idle).
     collections_seen: u64,

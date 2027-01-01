@@ -52,6 +52,11 @@ with its domains, local allocation, escapes and local collections (WS-Y3;
   no longer take the whole room while the others' chunks are dropped nearly empty. Where that
   bound binds, a request above half the chunk gets a chunk of its own; one worker's chunk is
   bounded only under `--low-latency` (F3 (c)), and the default heap's sizes are unchanged.
+- **The limit of a run** (`mt_heap::Heap::limit_allocation`; ADR-019 B.12, "a limit on what a run allocates"). Whoever runs
+  a process may set the words that the worker still allocates for it, and takes the count back afterwards. An allocation that
+  finds room in its chunk asks nothing. `Heap::reserve` compares before it opens a chunk, a large object's own among them,
+  and `Heap::could_hold_bytes` before a primitive builds a long answer beside the heap. Past the limit the request is
+  refused with `AllocError::RunLimit`, and no collection is led, since what was allocated counts, alive or not.
 - **Stretches** (`mt_heap::Stretches`; ADR-011's amendment "what lies in the region first"): where the objects lie that one owner
   has allocated, so that they are found again without a walk from a root. An object is noted right after its allocation
   (`Heap::note_in`), and lengthens the last stretch if it lies close behind the one before in the same chunk. After a
