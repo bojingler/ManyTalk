@@ -371,6 +371,8 @@ Removes all methods of a protocol. `bases` names each, so that none is removed u
 Makes a class, or changes its header. Other instance variables reach the objects that exist, together with the methods in `methods`:
 a new one holds `nil`, one that is left out is gone with its values, and every other value stays, in whatever order. If one goes and another
 comes, `renamed` says whether the new one is the old one under another name. Then its values stay, and the new name comes into the methods by itself.
+Values go only when you have agreed: `removed` says how many objects have one, as Claude has told you, and if there are more by then, it
+is refused.
 With `newVersion` a second version is made, and old objects keep the old one.
 
 <!-- tool: define_class -->
@@ -383,6 +385,7 @@ With `newVersion` a second version is made, and old objects keep the old one.
 - `comment` (string): The class comment.
 - `methods` (array of object): The methods of a new class, a new version or other instance variables (any other header change takes none: save_method), each { class, side, source, category, base }: class for a method of a class below the changed one, base for a method that exists.
 - `newVersion` (boolean): True for a new version of an existing class, whose objects keep the old one.
+- `removed` (object): The instance variables whose values may go, { "name": 412 }, each with the number of objects that the user was told, from classify_class or a refusal. More objects with a value by then, and it is refused again.
 - `renamed` (object): The instance variables that only get another name, { "old": "new" }, whose contents stay; {} says that none does. Needed where one goes and another comes.
 
 <!-- /tool -->
@@ -608,7 +611,9 @@ Waits until somebody else changes something that the workspace relies on, ten mi
 
 ### `adopt_changes`
 
-Takes files into the image that were changed outside. You are asked first, with each difference.
+Takes files into the image that were changed outside. You are asked first, with each difference. If a class's file leaves out a variable in
+which objects have a value, or has a new name in the place of an old one, Claude has to ask you before that what you want, and says it
+with `removed` and `renamed`. As long as it doesn't, nothing is taken in.
 
 <!-- tool: adopt_changes -->
 *destructive*
@@ -616,10 +621,13 @@ Takes files into the image that were changed outside. You are asked first, with 
 - `workspace` (string, required)
 - `keep` (array of string): The keys of targets changed in both whose image version stays and is written over the file.
 - `paths` (array of string): The files, relative to the sources root (Shapes/Shape.class.st); every file that differs by default.
+- `removed` (object): By class, the instance variables whose values may go, { "Account": { "name": 412 } }, each with the number of objects that the user was told.
+- `renamed` (object): By class, the instance variables that only have another name in the file, { "Account": { "old": "new" } }, whose values stay; {} for a class says that none does.
 
 <!-- /tool -->
 
-**It answers** `files`, each with its `state`; `refused`, `remaining`, `written`, `warnings` and `filesChanged`.
+**It answers** `files`, each with its `state`; `refused`, `remaining`, `written`, `warnings` and `filesChanged`; and `reports`, what has happened to
+the objects of a class.
 
 ### `notices`
 
