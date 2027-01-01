@@ -1448,13 +1448,15 @@ fn jobs_run_the_selection_in_sessions_side_by_side_as_one_job_does() {
         "{}",
         stderr(&again)
     );
-    // More sessions than the machine's cap (the review of 70773fe4) runs the cap's, here as many
-    // as the tests beside.
+    // More sessions than the machine's cap (the review of 70773fe4) runs the cap's, two for each
+    // hardware thread: as many as the tests beside from five threads on, and fewer below.
     let many = run(&["--jobs", "1024"]);
     assert_eq!(many.status.code(), Some(1));
+    let cap = 2 * std::thread::available_parallelism().map_or(1, usize::from);
+    let sessions = cap.min(9);
     assert!(
-        stderr(&many).contains("--jobs 1024: at most ")
-            && stderr(&many).contains("then 9 in 9 session(s) side by side"),
+        stderr(&many).contains(&format!("--jobs 1024: at most {cap} sessions"))
+            && stderr(&many).contains(&format!("then 9 in {sessions} session(s) side by side")),
         "{}",
         stderr(&many)
     );

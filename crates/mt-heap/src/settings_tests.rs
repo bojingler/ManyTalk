@@ -112,8 +112,10 @@ fn copy_threads_are_refused_where_a_seed_must_repeat_and_outside_their_range() {
         ..HeapConfig::default()
     });
     let mut roots = RootSet::new();
+    // Four, or the most that this machine allows: a count beyond that is refused for itself, first.
+    let threads = heap.copy_threads_maximum().min(4);
     assert_eq!(
-        set_threads(&mut heap, &mut roots, 4),
+        set_threads(&mut heap, &mut roots, threads),
         Err(SettingRefused::SerialCopies)
     );
     assert_eq!(heap.copy_threads(), 1);

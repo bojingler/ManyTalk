@@ -737,17 +737,35 @@ fn held(slide: &SlideReadings, regions: usize) -> bool {
 /// machine may still give, and a wake that loses a race and comes by a timeout looks like load on
 /// a quiet machine; the test does not measure the machine's load. Either way the run fails; only
 /// the diagnosis differs.
+///
+/// **The seats are asked for from T hardware threads on**, T the slide's copy threads: from 4 for
+/// the runs at 4 threads, from 15 for those at 15 (decision D269). Fewer processors than threads
+/// cannot have them side by side, whatever the slide wakes. There some slide's chain must be within
+/// the bound of as many threads as the machine has, n ÷ P + k + 64 for P hardware threads: 1 360
+/// for 15 threads on 4, where 48 slides ran 771 to 1 032. That still tells one buffer for all
+/// threads, which never ran below 2 119, from a buffer a thread, and to tell the two apart is what
+/// the test is for. What a run left out it says in a line of the form that `tools/test_binaries.py`
+/// collects for the end of `scripts/check.sh`, on standard error itself: the test harness keeps
+/// what a passing test prints by the macros.
 fn within_the_chain_bound(what: &str, regions: usize, slide: impl FnMut() -> SlideReadings) {
-    within_the_chain_bound_in(what, regions, CHAIN_BUDGET, slide);
+    let hardware = std::thread::available_parallelism().map_or(1, usize::from);
+    if let Some(left_out) = within_the_chain_bound_in(what, regions, CHAIN_BUDGET, hardware, slide)
+    {
+        use std::io::Write;
+        let line = format!("not run on this system: {left_out}\n");
+        let _ = std::io::stderr().write_all(line.as_bytes());
+    }
 }
 
-/// [`within_the_chain_bound`] over `budget` (the diagnosis's own tests take a short one).
+/// [`within_the_chain_bound`] over `budget`, on a machine of `hardware` threads (the diagnosis's
+/// own tests take a short budget and a number of their own): what it left out, and why.
 fn within_the_chain_bound_in(
     what: &str,
     regions: usize,
     budget: Duration,
+    hardware: usize,
     mut slide: impl FnMut() -> SlideReadings,
-) {
+) -> Option<String> {
     let start = Instant::now();
     let mut within = None;
     let (mut held_at, mut held_slides, mut excused) = (None, 0, Vec::new());
@@ -756,7 +774,10 @@ fn within_the_chain_bound_in(
     let mut slides: Vec<(Vec<usize>, usize, usize)> = Vec::new();
     for attempt in 1.. {
         let reading = slide();
-        let bound = run_chain_bound(&reading, regions);
+        let asks_for_the_seats = hardware >= reading.threads;
+        // The threads that can be side by side at all, in the bound.
+        let beside = reading.threads.min(hardware);
+        let bound = regions / beside + SHADOW_CAP + 64;
         seen.resize(reading.threads, false);
         let seats = seats_side_by_side(&reading, regions);
         for &seat in &seats {
@@ -787,10 +808,9 @@ fn within_the_chain_bound_in(
         if held(&reading, regions) {
             assert!(
                 reading.run_chain <= bound,
-                "{what}: the run's chain {} past n / {} + k + 64 = {bound} at a slide that had its \
-                 threads side by side: {reading:?}",
-                reading.run_chain,
-                reading.threads
+                "{what}: the run's chain {} past n / {beside} + k + 64 = {bound} at a slide that \
+                 had its threads side by side: {reading:?}",
+                reading.run_chain
             );
             held_at.get_or_insert(attempt);
             held_slides += 1;
@@ -801,8 +821,13 @@ fn within_the_chain_bound_in(
             within.get_or_insert(attempt);
         }
         let every_seat = seen.iter().all(|&s| s);
+        let done = if asks_for_the_seats {
+            held_at.is_some() && every_seat
+        } else {
+            within.is_some()
+        };
         let out = start.elapsed() >= budget;
-        if !(held_at.is_some() && every_seat) && !out {
+        if !done && !out {
             continue;
         }
         eprintln!(
@@ -820,12 +845,18 @@ fn within_the_chain_bound_in(
         );
         assert!(
             within.is_some(),
-            "{what}: no slide in {} s ({attempt} slides) ran its chain within n / {} + k + 64 = \
-             {bound}, and none had its threads side by side — a pool short of buffers, or a \
+            "{what}: no slide in {} s ({attempt} slides) ran its chain within n / {beside} + k + 64 \
+             = {bound}, and none had its threads side by side — a pool short of buffers, or a \
              machine too busy for the test: {reading:?}",
-            budget.as_secs(),
-            reading.threads
+            budget.as_secs()
         );
+        if !asks_for_the_seats {
+            return Some(format!(
+                "{what}: whether each copy thread is woken for a slide: {} threads can't be side by \
+                 side on {hardware} hardware threads",
+                reading.threads
+            ));
+        }
         let never: Vec<usize> = (0..seen.len()).filter(|&seat| !seen[seat]).collect();
         let others = others_together(&slides, &never);
         assert!(
@@ -847,8 +878,9 @@ fn within_the_chain_bound_in(
                 .map(|(seats, ..)| seats.len())
                 .collect::<Vec<_>>()
         );
-        return;
+        return None;
     }
+    None
 }
 
 /// The slides whose seats outside `never` were side by side together (slice WS-K88): at least S of
@@ -889,7 +921,7 @@ fn made_up(threads: usize, away: &[usize]) -> SlideReadings {
 }
 
 /// The panic message of `f`, which must panic.
-fn panic_of(f: impl FnOnce()) -> String {
+fn panic_of<T: std::fmt::Debug>(f: impl FnOnce() -> T) -> String {
     let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).expect_err("a failure");
     payload
         .downcast_ref::<String>()
@@ -910,7 +942,7 @@ fn a_seat_never_side_by_side_is_a_missing_helper_only_where_the_others_were_toge
     let pace = || std::thread::sleep(Duration::from_millis(25));
     for threads in [4, 63] {
         let what = panic_of(|| {
-            within_the_chain_bound_in("absent", regions, budget, || {
+            within_the_chain_bound_in("absent", regions, budget, threads, || {
                 pace();
                 made_up(threads, &[3])
             })
@@ -923,7 +955,7 @@ fn a_seat_never_side_by_side_is_a_missing_helper_only_where_the_others_were_toge
     }
     let mut slide = 0;
     let what = panic_of(|| {
-        within_the_chain_bound_in("overloaded", regions, budget, || {
+        within_the_chain_bound_in("overloaded", regions, budget, 8, || {
             pace();
             slide += 1;
             made_up(8, &[3, slide % 3, 4 + slide % 4])
@@ -935,11 +967,53 @@ fn a_seat_never_side_by_side_is_a_missing_helper_only_where_the_others_were_toge
         "{what}"
     );
     let mut slide = 0;
-    within_the_chain_bound_in("now and then", regions, budget, || {
+    let left_out = within_the_chain_bound_in("now and then", regions, budget, 4, || {
         pace();
         slide += 1;
         made_up(4, if slide % 2 == 0 { &[] } else { &[3] })
     });
+    assert_eq!(left_out, None);
+}
+
+/// With fewer hardware threads than the slide has copy threads (decision D269) the seats are not
+/// asked for: the first slide within the bound ends the run. A chain that never comes within the
+/// bound fails it as elsewhere, and with one hardware thread more the seats are asked for.
+#[test]
+fn a_machine_with_fewer_processors_than_threads_is_asked_for_the_chain_alone() {
+    let regions = 4096 + 64;
+    let budget = Duration::from_millis(300);
+    let away: Vec<usize> = (4..15).collect();
+    let mut slides = 0;
+    let left_out = within_the_chain_bound_in("run chain", regions, budget, 14, || {
+        slides += 1;
+        made_up(15, &away)
+    });
+    assert_eq!(slides, 1);
+    assert_eq!(
+        left_out.as_deref(),
+        Some(
+            "run chain: whether each copy thread is woken for a slide: 15 threads can't be side by \
+             side on 14 hardware threads"
+        )
+    );
+    let pace = || std::thread::sleep(Duration::from_millis(25));
+    let what = panic_of(|| {
+        within_the_chain_bound_in("one buffer", regions, budget, 14, || {
+            pace();
+            SlideReadings {
+                run_chain: 2_119,
+                ..made_up(15, &away)
+            }
+        })
+    });
+    assert!(what.contains("ran its chain within"), "{what}");
+    let what = panic_of(|| {
+        within_the_chain_bound_in("fifteen on fifteen", regions, budget, 15, || {
+            pace();
+            made_up(15, &away)
+        })
+    });
+    assert!(what.contains("were never side by side"), "{what}");
 }
 
 /// A slide's threads side by side and its bound, for the readings.

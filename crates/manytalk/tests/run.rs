@@ -632,8 +632,19 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
     };
     let run = |flags: &[&str], counted: bool| run_with(flags, counted, &[]);
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let topology = mt_platform::topology();
+    // The session counts up to the cores less one: with two cores (four hardware threads, a small
+    // rented machine) there is nothing to count, and D.6's count stays, the hardware threads less
+    // one, placed `spread`, with no V₀ and no step (`Ended::OneCore`).
+    let counts = topology.cores().min(cores) > 2;
+    let uncounted = cores.saturating_sub(1).clamp(1, 16).to_string();
     for flags in [&[][..], &["--workers", "4"][..]] {
         let r = run(flags, true);
+        if !counts {
+            assert_eq!(r[..3], [uncounted.as_str(), "0", "#spread"], "{r:?}");
+            assert_eq!(r[4..7], ["#oneCore", "0", "true"], "{r:?}");
+            continue;
+        }
         let knee: usize = r[0].parse().unwrap();
         let v0: usize = r[1].parse().unwrap();
         assert!(knee >= 1 && knee < cores.max(2), "{flags:?} {r:?}");
@@ -672,7 +683,6 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
     // copy only after a sweep that found V₀ — at `opt-level` 1 beside the binary's other tests on
     // the administrator's Windows machine no size gave two threads their 10 % (1 run in 3), and
     // the count-up ended at `#noBreakEven` before the ceiling was looked at.
-    let topology = mt_platform::topology();
     let plan = mt_heap::count_up::CountUpPlan {
         ceiling_bytes: 32 << 20,
         ..mt_heap::count_up::CountUpPlan::for_machine(15, topology.cache_bytes)
@@ -684,6 +694,11 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
             true,
             &[(mt_heap::count_up::BREAK_EVEN_KNOB, &fixed)],
         );
+        let (v0, reason) = if counts {
+            (fixed.as_str(), "#memory")
+        } else {
+            ("0", "#oneCore")
+        };
         assert_eq!(
             (
                 bounded[1].as_str(),
@@ -691,7 +706,7 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
                 bounded[4].as_str(),
                 bounded[5].as_str()
             ),
-            (fixed.as_str(), "#spread", "#memory", "0"),
+            (v0, "#spread", reason, "0"),
             "{bounded:?}"
         );
         println!("count-up under --heap-limit 32M: {bounded:?}");
