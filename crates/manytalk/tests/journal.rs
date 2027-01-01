@@ -1236,8 +1236,9 @@ fn a_new_variable_is_undone_by_a_rewind_and_replayed_with_its_methods() {
 #[test]
 fn every_field_of_every_kind_of_change_is_read_by_the_next_start() {
     const SESSION: &str = "5b4f3c2d-1e0a-4f9b-8c8d-7e6f5a4b3c22";
-    /// Checked against the image as the change is made, and of no use to a later one.
-    const NOT_WRITTEN: [(&str, &str); 1] = [("methodSave", "epoch")];
+    /// Checked against the image as the change is made, and of no use to a later one: the epoch that a source was
+    /// read at, and how many values somebody was told would go. A replay asks anew.
+    const NOT_WRITTEN: [(&str, &str); 2] = [("methodSave", "epoch"), ("classUpdate", "removed")];
     let Some(project) = shapes("kinds") else {
         return;
     };
@@ -1346,6 +1347,29 @@ fn every_field_of_every_kind_of_change_is_read_by_the_next_start() {
         &base,
         r#","renamed":{}"#,
     );
+    // A variable that goes with the value that an object has in it, which the user was told.
+    fine(mcp.call(
+        "evaluate",
+        &format!(r#"{{{w},"source":"Tag new instVarNamed: 'colour' put: 3; yourself"}}"#),
+    ));
+    let base = of_class(&mut mcp);
+    let narrow = header("'width'", "Extra-Tags");
+    let asked = mcp.call(
+        "define_class",
+        &format!(r#"{{{w},"package":"Extra","definition":{narrow},"base":"{base}"}}"#),
+    );
+    assert!(
+        asked.contains("1 object has a value in `colour`") && asked.contains(r#""isError":true"#),
+        "{asked}"
+    );
+    define(&mut mcp, &narrow, &base, r#","removed":{"colour":1}"#);
+    let base = of_class(&mut mcp);
+    define(
+        &mut mcp,
+        &header("'width', 'colour'", "Extra-Tags"),
+        &base,
+        "",
+    );
     let base = of(&mut mcp, "Badge");
     fine(mcp.call(
         "remove_class",
@@ -1451,6 +1475,7 @@ fn every_field_of_every_kind_of_change_is_read_by_the_next_start() {
         journal.contains(r#""renamed":{}"#) && journal.contains(r#""renamed":{"size":"width"}"#)
     );
     assert!(journal.contains(r#""kind":"installed""#), "{journal}");
+    assert!(!changes.iter().any(|line| line.contains(r#""removed":"#)));
     let along = changes
         .iter()
         .find(|line| line.contains(r#""renamed":{"size":"width"}"#))
